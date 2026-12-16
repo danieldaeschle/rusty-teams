@@ -29,6 +29,7 @@ fn serialize(settings: &Settings) -> String {
     });
     [
         ("all_off".to_owned(), settings.all_off.to_string()),
+        ("in_app_only".to_owned(), settings.in_app_only.to_string()),
         ("sound".to_owned(), sounds.notification_sound.to_string()),
         (
             "sound_type".to_owned(),
@@ -82,6 +83,7 @@ fn parse(text: &str) -> Settings {
             "call_sound" => sounds.call_and_meeting_sound = flag,
             "sound_when_busy" => sounds.sound_when_busy = flag,
             "all_off" => settings.all_off = flag,
+            "in_app_only" => settings.in_app_only = flag,
             "corner" => settings.corner = Corner::from_key(value).unwrap_or_default(),
             "taskbar_flash" => settings.flash = flag,
             "show_in_tray" => settings.show_in_tray = flag,
@@ -117,6 +119,7 @@ mod tests {
     fn round_trips_every_field() {
         let settings = Settings {
             all_off: true,
+            in_app_only: true,
             account: Default::default(),
             corner: Corner::TopLeft,
             flash: false,
