@@ -7,7 +7,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::teardown::poll_broker;
 use crate::CallEngine;
-use crate::roster::Roster;
+use crate::roster::{Member, Roster};
 use crate::signaling::{LeaveReason, MeetingTarget, Signaling};
 use crate::timeline::Timeline;
 use crate::trouter_events::{CallEvent, classify, decode_body};
@@ -74,25 +74,39 @@ impl PreviewRoster {
             .as_u64()
             .filter(|_| !stale_count)
             .and_then(|n| usize::try_from(n).ok());
+        let excluded_member = |member: &Member| {
+            member.mri.eq_ignore_ascii_case(own_mri) || member.mri.starts_with("28:")
+        };
+        let newer = |member: &Member| sequence.is_some_and(|seq| member.version > seq);
         // One delta only describes the people who changed. Never present its
         // length as the meeting size if we missed the initial roster.
         if let Some(total) = total {
-            let known = self.roster.members().len();
+            let known = self
+                .roster
+                .members()
+                .iter()
+                .filter(|member| !newer(member) || body["participants"].get(&member.mri).is_some())
+                .count();
             if total > known {
                 self.complete = false;
             } else if total < known && !has_list {
-                // A count-only decrease doesn't say which people left.
-                self.roster = Roster::default();
+                // We can't tell whose names to show. Keep known exclusions
+                // for subsequent totals and arrivals after this count.
+                self.roster.retain_preview_members(|member| {
+                    newer(member) || (total > 0 && member.joined && excluded_member(member))
+                });
                 self.complete = false;
             }
         }
         let mut attendance = Attendance::default();
         let mut excluded = 0;
+        let mut later_arrivals = 0;
         for member in self.roster.members().iter().filter(|member| member.joined) {
-            if member.mri.eq_ignore_ascii_case(own_mri) || member.mri.starts_with("28:") {
-                excluded += 1;
+            if excluded_member(member) {
+                excluded += usize::from(!newer(member));
                 continue;
             }
+            later_arrivals += usize::from(newer(member));
             attendance.count += 1;
             if !member.display_name.trim().is_empty() {
                 attendance.people.push(Attendee {
@@ -113,10 +127,12 @@ impl PreviewRoster {
                 // without changing the number of members in the roster.
                 self.complete = false;
             }
+            let covered = attendance.count - later_arrivals;
+            let confirmed = covered.min(in_meeting) + later_arrivals;
             attendance.count = if self.complete {
-                attendance.count.min(in_meeting)
+                confirmed
             } else {
-                in_meeting
+                in_meeting.max(confirmed)
             };
         }
         if self.complete || total.is_some() {
@@ -227,10 +243,23 @@ impl CallEngine {
         }
         inner.unregister_route(links.call_id());
         updates.send_replace(Arc::default());
-        let _ = signaling
-            .leave(&conversation, &from, LeaveReason::Cancel)
-            .await;
+        if cancel_preview(|| signaling.leave(&conversation, &from, LeaveReason::Cancel))
+            .await
+            .is_err()
+        {
+            report("preview leave failed after retry");
+        }
     }
+}
+
+async fn cancel_preview<F: Future<Output = crate::Result<()>>>(
+    mut leave: impl FnMut() -> F,
+) -> crate::Result<()> {
+    if leave().await.is_ok() {
+        return Ok(());
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    leave().await
 }
 
 #[cfg(test)]
@@ -240,6 +269,70 @@ mod tests {
     use super::*;
 
     const ME: &str = "8:orgid:me";
+
+    #[tokio::test]
+    async fn preview_cancel_retries_once_and_returns_the_final_result() {
+        for failures in 0..=2 {
+            let mut attempts = 0;
+            let result = cancel_preview(|| {
+                attempts += 1;
+                std::future::ready(if attempts <= failures {
+                    Err(crate::Error::Signaling("HTTP 503".into()))
+                } else {
+                    Ok(())
+                })
+            })
+            .await;
+            assert_eq!(attempts, (failures + 1).min(2));
+            assert_eq!(result.is_ok(), failures < 2);
+        }
+    }
+
+    #[test]
+    fn count_decrease_clears_names_but_keeps_exclusions_and_member_versions() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":5, "participants":{
+            "8:orgid:me":{"state":"active"}, "28:bot":{"state":"active"},
+            "a":{"state":"active"}, "b":{"state":"active"},
+            "c":{"state":"active"}, "d":{"state":"active"}
+        }});
+        roster.update(&list, true, ME).unwrap();
+        let change = json!({"sequenceNumber":8, "participants":{
+            "a":null, "b":{"state":"active","details":{"displayName":"Bo"}}
+        }});
+        roster.update(&change, false, ME).unwrap();
+        let count = json!({"sequenceNumber":9, "participantCounts":{"totalParticipants":4}});
+        let attendance = roster.update(&count, false, ME).unwrap();
+        assert_eq!(attendance.count, 2);
+        assert!(attendance.people.is_empty());
+        let mut delta = json!({"sequenceNumber":7, "participants":{
+            "a":{"state":"active","details":{"displayName":"Ana"}},
+            "b":{"state":"active","details":{"displayName":"Bo"}}
+        }});
+        assert!(roster.update(&delta, false, ME).is_none());
+        delta["sequenceNumber"] = json!(10);
+        assert_eq!(roster.update(&delta, false, ME).unwrap().people.len(), 2);
+    }
+
+    #[test]
+    fn snapshot_after_a_count_only_answer_keeps_newer_arrivals() {
+        let mut roster = PreviewRoster::default();
+        let count = json!({"sequenceNumber":5, "participantCounts":{"totalParticipants":2}});
+        roster.update(&count, true, ME).unwrap();
+        let arrival = json!({"sequenceNumber":7, "participants":{
+            "c":{"state":"active","details":{"displayName":"Cam"}}
+        }});
+        roster.update(&arrival, false, ME).unwrap();
+        let list = json!({"sequenceNumber":6, "participantCounts":{"totalParticipants":2},
+            "participants":{
+                "a":{"state":"active","details":{"displayName":"Ana"}},
+                "b":{"state":"active","details":{"displayName":"Bo"}}
+            }
+        });
+        let attendance = roster.update(&list, true, ME).unwrap();
+        assert_eq!(attendance.count, 3);
+        assert_eq!(attendance.people.len(), 3);
+    }
 
     #[tokio::test]
     async fn roster_callbacks_update_the_snapshot_until_the_meeting_ends() {

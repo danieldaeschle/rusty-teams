@@ -94,7 +94,7 @@ pub struct Member {
     pub limits: AttendeeLimits,
     pub captions: Option<CaptionBot>,
     pub replacement: Option<Replacement>,
-    version: u64,
+    pub(crate) version: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -253,6 +253,20 @@ impl Roster {
 
     pub(crate) fn apply_preview_snapshot(&mut self, snapshot: &Value) {
         self.apply_full(snapshot);
+    }
+
+    pub(crate) fn retain_preview_members(&mut self, keep: impl Fn(&Member) -> bool) {
+        self.members.retain(|member| {
+            if keep(member) {
+                return true;
+            }
+            // A delayed delta must not restore a name invalidated by a headcount.
+            if member.version > 0 {
+                self.departed_versions
+                    .insert(member.mri.clone(), member.version);
+            }
+            false
+        });
     }
 
     fn apply_full(&mut self, snapshot: &Value) -> bool {
