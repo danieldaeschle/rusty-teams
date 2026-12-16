@@ -58,6 +58,12 @@ const ROW_HEIGHT: f32 = CELL_SIZE + 2.;
 /// Rows shown while browsing every emoji by category.
 const BROWSE_ROWS: usize = 7;
 const CATEGORY_TAB_SIZE: f32 = 28.;
+/// One line of 11px text.
+const HEADER_HEIGHT: f32 = 18.;
+const GAP: f32 = 8.;
+const RECENT_LABEL: &str = "fun_picker.recent";
+/// 🕘, the tab of the recent emoji.
+const RECENT_TAB: &str = "\u{1F558}";
 
 /// One line of the grid: a category name, or up to a row of emoji with their cell index.
 enum GridRow {
@@ -210,8 +216,14 @@ impl ReactionPicker {
     /// `to_top` for a new search or tab; custom emoji that load later keep the scroll position.
     fn refresh_results(&mut self, to_top: bool, cx: &mut Context<Self>) {
         self.results = self.results(cx);
-        let mut rows = grid_cells(self.results.iter().cloned().enumerate());
+        let mut rows = Vec::new();
         self.category_rows.clear();
+        if self.browsing() {
+            // Like Teams: the recent emoji are the first section, behind a clock tab.
+            self.category_rows.push((RECENT_LABEL, RECENT_TAB, 0));
+            rows.push(GridRow::Header(RECENT_LABEL));
+        }
+        rows.extend(grid_cells(self.results.iter().cloned().enumerate()));
         if self.browsing() {
             // The quick reactions take the indices right after the results.
             let mut next = self.results.len() + PICKER_QUICK.len();
@@ -495,7 +507,7 @@ impl ReactionPicker {
             .id(if custom {
                 "custom-reactions"
             } else {
-                "recent-reactions"
+                "all-reactions"
             })
             .cursor_pointer()
             .when(self.custom_tab == custom, |tab| {
@@ -505,7 +517,7 @@ impl ReactionPicker {
             .child(tr(if custom {
                 "fun_picker.custom"
             } else {
-                "fun_picker.recent"
+                "fun_picker.all_emojis"
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.custom_tab = custom;
@@ -542,27 +554,41 @@ fn search_reactions(query: &str, recent: &[String], custom: &[String]) -> Vec<St
 impl Render for ReactionPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = h_flex()
+            .h(px(HEADER_HEIGHT))
+            .flex_none()
             .gap(px(12.))
             .text_size(px(11.))
             .text_color(theme::text_muted());
         let header = if self.query.is_empty() && !self.custom(cx).is_empty() {
-            header
-                .child(self.category(false, cx))
-                .child(self.category(true, cx))
+            Some(
+                header
+                    .child(self.category(false, cx))
+                    .child(self.category(true, cx)),
+            )
+        } else if self.browsing() {
+            // The list names its own sections, the recent ones first.
+            None
         } else {
-            header.child(if self.query.is_empty() {
-                tr("fun_picker.recent")
-            } else if self.results.is_empty()
-                && !self.customizing
-                && self.app.read(cx).custom_emoji_loading()
-            {
-                tr("new_chat.searching")
-            } else if self.results.is_empty() {
-                tr("fun_picker.no_emoji_found")
-            } else {
-                tr("fun_picker.results")
-            })
+            Some(header.child(
+                if self.results.is_empty()
+                    && !self.customizing
+                    && self.app.read(cx).custom_emoji_loading()
+                {
+                    tr("new_chat.searching")
+                } else if self.results.is_empty() {
+                    tr("fun_picker.no_emoji_found")
+                } else {
+                    tr("fun_picker.results")
+                },
+            ))
         };
+        // The list takes the room of a missing header, so the popup keeps its height.
+        let list_height = ROW_HEIGHT * BROWSE_ROWS as f32
+            + if header.is_none() {
+                HEADER_HEIGHT + GAP
+            } else {
+                0.
+            };
         let quick = PICKER_QUICK
             .iter()
             .enumerate()
@@ -573,7 +599,7 @@ impl Render for ReactionPicker {
 
         v_flex()
             .w(px(PICKER_WIDTH))
-            .gap(px(8.))
+            .gap(px(GAP))
             .p(px(8.))
             .child(h_flex().gap(px(2.)).children(quick))
             .child(
@@ -593,7 +619,7 @@ impl Render for ReactionPicker {
                     )
                     .children(self.customize_button(cx)),
             )
-            .child(header)
+            .children(header)
             // One height for browsing and search, so the popup does not jump while typing.
             .child(
                 uniform_list(
@@ -603,7 +629,7 @@ impl Render for ReactionPicker {
                 )
                 .track_scroll(&self.scroll)
                 .w_full()
-                .h(px(ROW_HEIGHT * BROWSE_ROWS as f32)),
+                .h(px(list_height)),
             )
             .child(self.category_tabs(cx))
             .children(self.tone_menu(cx))
