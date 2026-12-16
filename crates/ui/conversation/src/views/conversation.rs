@@ -27,6 +27,7 @@ pub use channel_details::{
     CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
     CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,
 };
+mod agents_chat;
 pub mod chat_header_actions;
 mod copilot;
 mod deletes;
@@ -374,6 +375,8 @@ pub struct ConversationView {
     pin_index: usize,
     channel_details_open: bool,
     copilot: copilot::CopilotPane,
+    agents_chat: agents_chat::AgentsChatPane,
+    agents_in_chat: bool,
     pinned_posts_expanded: bool,
     details_people_expanded: bool,
     channel_details_scroll: ScrollHandle,
@@ -988,6 +991,7 @@ impl ConversationView {
         });
         let last_channel_post_order = app.read(cx).channel_post_order;
         let last_message_density = app.read(cx).account_chat_settings().message_density;
+        let agents_in_chat = crate::agents::show_agents_instead_of_copilot(cx);
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
@@ -1045,6 +1049,8 @@ impl ConversationView {
             pin_index: 0,
             channel_details_open: false,
             copilot: copilot::CopilotPane::default(),
+            agents_chat: agents_chat::AgentsChatPane::default(),
+            agents_in_chat,
             pinned_posts_expanded: false,
             details_people_expanded: false,
             channel_details_scroll: ScrollHandle::new(),
@@ -1700,8 +1706,18 @@ impl ConversationView {
     fn sync_agent_chips(&mut self, cx: &mut Context<Self>) {
         let (snapshot_changed, changed) = self.refresh_agent_runs(cx);
         let any_running = self.agent_runs.borrow().values().any(AgentRun::is_running);
+        let agents_in_chat = crate::agents::show_agents_instead_of_copilot(cx);
+        let mode_changed = agents_in_chat != self.agents_in_chat;
+        if mode_changed {
+            self.agents_in_chat = agents_in_chat;
+            if agents_in_chat {
+                self.close_copilot();
+            } else {
+                self.reset_agents_chat();
+            }
+        }
         self.remeasure_rows_of(&changed, cx);
-        if snapshot_changed || any_running {
+        if snapshot_changed || any_running || mode_changed {
             cx.notify();
         }
     }
@@ -2277,7 +2293,11 @@ impl Render for ConversationView {
             scroller.into_any_element()
         };
         let channel_details = self.render_channel_details(cx);
-        let copilot_island = self.render_copilot(cx);
+        let assistant_island = if crate::agents::show_agents_instead_of_copilot(cx) {
+            self.render_agents_chat(cx)
+        } else {
+            self.render_copilot(cx)
+        };
         let find_panel = self.find_panel.clone().filter(|_| !drafting);
         let find_overlays =
             self.header_width(window, cx) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
@@ -2388,7 +2408,7 @@ impl Render for ConversationView {
                 }
             }));
         let root = root.child(crate::inline_video::sentinel());
-        let body = match copilot_island {
+        let body = match assistant_island {
             Some(island) => h_flex()
                 .size_full()
                 .min_w_0()

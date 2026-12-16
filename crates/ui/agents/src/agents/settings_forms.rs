@@ -681,6 +681,39 @@ impl AgentsSettings {
     }
 }
 
+pub(super) fn agents_chat_toggle(shown: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {
+    h_flex()
+        .id("show-agents-instead-of-copilot")
+        .w_full()
+        .px(px(PAGE_PADDING))
+        .pt(px(16.))
+        .gap(px(12.))
+        .items_center()
+        .cursor_pointer()
+        .child(
+            v_flex()
+                .flex_1()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr("agents.settings.show_agents")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr("agents.settings.show_agents_detail")),
+                ),
+        )
+        .child(switch(shown))
+        .on_click(move |_, _, cx| {
+            settings.update(cx, |this, cx| {
+                this.set_show_agents_instead_of_copilot(!shown, cx)
+            })
+        })
+}
+
 pub(super) fn resume_toggle(resume: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {
     h_flex()
         .id("resume-interrupted-runs")
