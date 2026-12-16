@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Voice measurement for #816, headless: one speech clip through Teams web and through our engine
+# (Echo test call each), and offline through our mic chain; prints the band tables.
+# Needs a headless, signed-in Chrome with CDP on 127.0.0.1:9222 (voice-echo-web.mjs header).
+# Usage: scripts/voice-measure.sh <speech.wav (48 kHz mono 16-bit)> <work dir>
+set -euo pipefail
+speech=$(realpath "$1")
+work=$(realpath -m "$2")
+repo=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$work"
+cargo build -q -p calling --release --example echo_call --example mic_chain_wav --example voice_bands --manifest-path "$repo/Cargo.toml"
+examples="${CARGO_TARGET_DIR:-$repo/target}/release/examples"
+
+node "$repo/scripts/voice-echo-web.mjs" "$speech" "$work/web-received.wav" 50 >/dev/null
+CALLING_AUDIO=file CALLING_AUDIO_FILE="$speech" "$examples/echo_call" --wav "$work/ours-received.wav" --seconds 45 >"$work/echo_call.log"
+rm -rf "$work/chain"
+"$examples/mic_chain_wav" "$speech" "$work/chain" 2>/dev/null
+
+echo "## Receive only (Echo bot prompt)"
+"$examples/voice_bands" --part prompt "$work/web-received.wav" "$work/ours-received.wav"
+echo
+echo "## Send and receive (our clip played back by the bot)"
+"$examples/voice_bands" --part echo "$work/web-received.wav" "$work/ours-received.wav"
+echo
+echo "## Our mic chain, offline (raw, then each stage)"
+"$examples/voice_bands" "$work"/chain/*-1-raw.wav "$work"/chain/*-2-*.wav "$work"/chain/*-3-*.wav "$work"/chain/*-4-*.wav
