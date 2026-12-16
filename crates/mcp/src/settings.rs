@@ -84,6 +84,7 @@ fn serialize(policy: &AgentPolicy) -> String {
         ("write", policy.write.to_string()),
         ("review", policy.review.to_string()),
         ("calendar", policy.calendar.to_string()),
+        ("calendar_details", policy.calendar_details.to_string()),
         ("transcripts", policy.transcripts.to_string()),
         ("meetings", policy.meetings.to_string()),
     ]
@@ -108,6 +109,7 @@ fn parse(text: &str) -> AgentPolicy {
             "write" | "propose" => policy.write = flag,
             "review" => policy.review = flag,
             "calendar" => policy.calendar = flag,
+            "calendar_details" => policy.calendar_details = flag,
             "transcripts" => policy.transcripts = flag,
             "meetings" => policy.meetings = flag,
             _ => {}
@@ -135,6 +137,7 @@ mod tests {
             write: true,
             review: false,
             calendar: true,
+            calendar_details: true,
             transcripts: true,
             meetings: true,
             granted: BTreeSet::new(),

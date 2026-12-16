@@ -1,10 +1,12 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use chatsvc::{Attendee, Calendar, NewEvent, Repeat, ShowAs, Transcripts};
+use chatsvc::{
+    Attendee, Calendar, NewEvent, Repeat, ResponseType, ShowAs, Transcripts, apply_event_details,
+};
 use chrono::{DateTime, Utc};
 use mcp::{
-    BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingDraft, MessageExtras,
+    BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingAttendee, MeetingDraft, MessageExtras,
     PersonAvailability, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use store::{MessageRecord, Store};
@@ -160,24 +162,90 @@ impl TeamsSource for AppSource {
         })
     }
 
-    fn calendar(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> SourceFuture<'_, Vec<Meeting>> {
+    fn calendar(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        include_details: bool,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
         Box::pin(async move {
-            let events = self
-                .calendar_api()?
+            let calendar = self.calendar_api()?;
+            let mut events = calendar
                 .calendar_view(start, end)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
+            if include_details {
+                for event in &mut events {
+                    if event.cancelled {
+                        continue;
+                    }
+                    if let Ok(details) = calendar
+                        .event_details(&event.object_id, event.ical_uid.as_deref())
+                        .await
+                    {
+                        apply_event_details(event, &details);
+                    }
+                }
+            } else {
+                events.retain(|event| !event.cancelled);
+            }
             Ok(events
                 .into_iter()
-                .filter(|event| !event.cancelled)
-                .map(|event| Meeting {
-                    title: event.subject,
-                    start: event.start,
-                    end: event.end,
-                    all_day: event.all_day,
-                    organizer: event.organizer_name,
-                    join_url: event.join_url,
-                    meeting_chat_id: event.thread_id,
+                .map(|event| {
+                    let description = if include_details {
+                        event
+                            .body_html
+                            .as_deref()
+                            .and_then(teams_core::preview_text)
+                            .or_else(|| event.body_preview.clone())
+                    } else {
+                        None
+                    };
+                    let attendees = if include_details {
+                        event
+                            .attendees
+                            .iter()
+                            .map(|attendee| MeetingAttendee {
+                                name: attendee.name.clone(),
+                                address: attendee.address.clone(),
+                                response: attendee_response(attendee.response).to_owned(),
+                                required: attendee.required,
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let is_series_master = include_details.then(|| {
+                        event
+                            .event_type
+                            .as_deref()
+                            .is_some_and(|kind| kind.eq_ignore_ascii_case("seriesMaster"))
+                    });
+                    Meeting {
+                        title: event.subject,
+                        start: event.start,
+                        end: event.end,
+                        all_day: event.all_day,
+                        organizer: event.organizer_name,
+                        join_url: event.join_url,
+                        meeting_chat_id: event.thread_id,
+                        id: include_details.then_some(event.object_id),
+                        ical_uid: include_details.then_some(event.ical_uid).flatten(),
+                        event_type: include_details.then_some(event.event_type).flatten(),
+                        series: include_details.then_some(event.series),
+                        series_master_id: include_details
+                            .then_some(event.series_master_id)
+                            .flatten(),
+                        is_series_master,
+                        cancelled: include_details.then_some(event.cancelled),
+                        last_modified: include_details.then_some(event.last_modified).flatten(),
+                        time_zone: include_details.then_some(event.time_zone).flatten(),
+                        show_as: include_details.then(|| event.show_as.graph_value().to_owned()),
+                        sensitivity: include_details.then_some(event.sensitivity).flatten(),
+                        location: include_details.then_some(event.location).flatten(),
+                        description,
+                        attendees,
+                    }
                 })
                 .collect())
         })
@@ -340,6 +408,16 @@ mod tests {
             .unwrap();
         assert_eq!(source.image_dimensions(&png), Some((3, 2)));
         assert_eq!(source.image_dimensions(b"nope"), None);
+    }
+}
+
+fn attendee_response(response: ResponseType) -> &'static str {
+    match response {
+        ResponseType::Organizer => "organizer",
+        ResponseType::Accepted => "accepted",
+        ResponseType::Tentative => "tentative",
+        ResponseType::Declined => "declined",
+        ResponseType::NotResponded => "none",
     }
 }
 
