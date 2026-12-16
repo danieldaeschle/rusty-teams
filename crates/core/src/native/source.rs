@@ -348,6 +348,21 @@ pub fn remember_external(profiles: Vec<UserProfile>) -> Vec<graph::User> {
         .collect()
 }
 
+/// Who is on the chat's roster as last read from the chat service; empty for a 1:1.
+pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
+    ROSTERS
+        .lock()
+        .unwrap()
+        .get(chat_id)
+        .map(|(_, members)| {
+            members
+                .iter()
+                .map(|member| member.user_id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Fills the roster and profile caches from the store, once per process; unreadable data is ignored.
 pub fn load_caches(store: &Store) {
     CACHES_LOADED.call_once(|| read_caches(store));
@@ -558,6 +573,11 @@ mod tests {
         );
         assert_eq!(super::PROFILES.lock().unwrap()["cache-test-bot"], None);
         drop(rosters);
+        assert_eq!(
+            super::roster_user_ids("19:cache-test@thread.v2"),
+            ["cache-test-user"]
+        );
+        assert!(super::roster_user_ids("19:never-listed@thread.v2").is_empty());
         super::ROSTERS
             .lock()
             .unwrap()
