@@ -22,6 +22,8 @@ pub fn border_thickness(scale: f32) -> i32 {
 }
 
 pub const BAR_POSITION_KEY: &str = "share_bar_position";
+/// Far beyond any monitor, in logical px: the bar is clamped onto the monitor anyway.
+const MAX_BAR_OFFSET: i32 = 100_000;
 
 /// The bar at the top centre of `work`, or where the user dropped it. `offset` is the expanded
 /// bar's centre from the work area's top centre, in logical pixels, so it carries over to a
@@ -30,7 +32,13 @@ pub const BAR_POSITION_KEY: &str = "share_bar_position";
 pub fn bar_rect(work: WorkArea, collapsed: bool, offset: Option<(i32, i32)>) -> ScreenRect {
     let bar_width = scaled(BAR_WIDTH, work.scale);
     let bar_height = scaled(BAR_HEIGHT, work.scale);
-    let (dx, dy) = offset.unwrap_or((0, 0));
+    // A saved offset is clamped first: a corrupt one must not overflow the arithmetic below.
+    let (dx, dy) = offset.map_or((0, 0), |(dx, dy)| {
+        (
+            dx.clamp(-MAX_BAR_OFFSET, MAX_BAR_OFFSET),
+            dy.clamp(-MAX_BAR_OFFSET, MAX_BAR_OFFSET),
+        )
+    });
     let centre = work.left + (work.right - work.left) / 2 + scaled(dx as f32, work.scale);
     let left = (centre - bar_width / 2).clamp(work.left, (work.right - bar_width).max(work.left));
     let top = (work.top + scaled(dy as f32, work.scale))
@@ -290,9 +298,12 @@ mod tests {
         let offset = dropped_bar_offset(work(1.), (-10, 5000));
         let rect = bar_rect(work(1.), false, Some(offset));
         assert_eq!((rect.left, rect.top), (0, 1040 - 40));
-        // A saved offset from a bigger monitor is clamped too.
+        // A saved offset from a bigger monitor is clamped too, and a corrupt one does not
+        // overflow.
         let rect = bar_rect(work(1.), false, Some((5000, 5000)));
         assert_eq!((rect.left, rect.top), (1920 - 380, 1040 - 40));
+        let rect = bar_rect(work(2.), false, Some((i32::MAX, i32::MIN)));
+        assert_eq!((rect.left, rect.top), (1920 - 760, 0));
     }
 
     #[test]

@@ -2,6 +2,8 @@ use crate::i18n::tr;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, tooltip::Tooltip};
 use gpui_kit::*;
+#[cfg(target_os = "linux")]
+use std::{cell::Cell, rc::Rc};
 
 use super::call_view::{camera_button, mute_button, round_control};
 use crate::app_state::AppState;
@@ -14,11 +16,15 @@ const BAR_RADIUS: f32 = 10.;
 const HANDLE_RADIUS: f32 = 3.;
 const STOP_HEIGHT: f32 = 26.;
 #[cfg(target_os = "linux")]
+const BAR_BORDER: i32 = 1;
+#[cfg(target_os = "linux")]
 const DRAG_STEP: std::time::Duration = std::time::Duration::from_millis(16);
 
 pub struct ShareBarView {
     windows: Entity<CallWindows>,
     app: Entity<AppState>,
+    #[cfg(target_os = "linux")]
+    inset_measured: Rc<Cell<bool>>,
     _windows_subscription: Subscription,
     _app_subscription: Subscription,
 }
@@ -31,6 +37,8 @@ impl ShareBarView {
         ShareBarView {
             windows,
             app,
+            #[cfg(target_os = "linux")]
+            inset_measured: Rc::default(),
             _windows_subscription: windows_subscription,
             _app_subscription: app_subscription,
         }
@@ -112,21 +120,83 @@ fn bottom_corners(radius: f32) -> Corners<Pixels> {
 
 /// Drags the bar from its grip. On X11 the bar is an override-redirect popup that window
 /// managers will not move, so the app follows the pointer itself until the button is up.
+/// Elsewhere the grip is a caption the platform moves.
 fn start_bar_drag(windows: &Entity<CallWindows>, window: &mut Window, cx: &mut App) {
-    windows.update(cx, |windows, cx| windows.begin_bar_drag(cx));
     #[cfg(target_os = "linux")]
     if let Some(drag) = crate::notify::platform::x11_pointer_drag(window) {
+        let generation = windows.update(cx, |windows, cx| windows.begin_bar_drag(true, cx));
         let windows = windows.clone();
         cx.spawn(async move |cx| {
-            while drag.step() {
+            loop {
+                // The share or the bar may be gone mid-drag: stop moving a closed window.
+                let current =
+                    windows.read_with(cx, |windows, _| windows.bar_drag_current(generation));
+                if !current || !drag.step() {
+                    break;
+                }
                 cx.background_executor().timer(DRAG_STEP).await;
             }
-            let _ = windows.update(cx, |windows, _| windows.end_bar_drag());
+            let _ = windows.update(cx, |windows, _| windows.end_bar_drag(generation));
         })
         .detach();
         return;
     }
+    windows.update(cx, |windows, cx| {
+        windows.begin_bar_drag(false, cx);
+    });
     window.start_window_move();
+}
+
+/// On Linux GPUI draws a client frame around the bar's content and grows the window for it,
+/// which would push the visible bar off centre. Once the content's place in the window is
+/// known, the window moves back by that inset and the bar's position is taken from the
+/// visible bar.
+#[cfg(target_os = "linux")]
+fn measure_inset(windows: Entity<CallWindows>, measured: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            if measured.get() {
+                return;
+            }
+            // The probe sits inside the bar's 1 px border; the bar itself starts there.
+            let inset = (
+                f32::from(bounds.origin.x).round() as i32 - BAR_BORDER,
+                f32::from(bounds.origin.y).round() as i32 - BAR_BORDER,
+            );
+            // The first frames can come before GPUI knows it draws the frame: wait for it.
+            if inset.0 <= 0 && inset.1 <= 0 {
+                return;
+            }
+            measured.set(true);
+            let scale = window.scale_factor();
+            crate::notify::platform::x11_move_window_by(
+                window,
+                -(inset.0 as f32 * scale).round() as i32,
+                -(inset.1 as f32 * scale).round() as i32,
+            );
+            cx.defer(move |cx| windows.update(cx, |windows, _| windows.set_bar_inset(inset)));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+impl ShareBarView {
+    #[cfg(target_os = "linux")]
+    fn inset_probe(&self) -> Option<impl IntoElement> {
+        Some(measure_inset(
+            self.windows.clone(),
+            self.inset_measured.clone(),
+        ))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn inset_probe(&self) -> Option<Div> {
+        None
+    }
 }
 
 impl Render for ShareBarView {
@@ -203,6 +273,7 @@ impl Render for ShareBarView {
             .child(sound_button(&self.app, state.call_share_sound))
             .child(stop_button(&self.app))
             .child(pin_button(&self.windows, pinned))
+            .children(self.inset_probe())
             .into_any_element()
     }
 }

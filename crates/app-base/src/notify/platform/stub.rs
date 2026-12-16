@@ -83,6 +83,20 @@ pub fn x11_pointer_drag(window: &Window) -> Option<super::x11_monitors::PointerD
     super::x11_monitors::PointerDrag::start(super::x11_input::x11_window_id(window)?)
 }
 
+/// Whether GPUI drew `window` on X11 (not Wayland, not XWayland under a Wayland session).
+#[cfg(target_os = "linux")]
+pub fn is_x11_window(window: &Window) -> bool {
+    super::x11_input::x11_window_id(window).is_some()
+}
+
+/// Moves an X11 `window` by `(dx, dy)` physical pixels. Nothing happens elsewhere.
+#[cfg(target_os = "linux")]
+pub fn x11_move_window_by(window: &Window, dx: i32, dy: i32) {
+    if let Some(id) = super::x11_input::x11_window_id(window) {
+        let _ = super::x11_monitors::move_window_by(id, dx, dy);
+    }
+}
+
 /// The shared monitor and target on X11, in physical pixels with `scale` 1: divide by GPUI's
 /// scale factor for window positions.
 #[cfg(target_os = "linux")]

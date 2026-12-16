@@ -116,13 +116,18 @@ impl Placed {
 
 #[derive(Debug, Clone, Copy, Default)]
 struct BarDrag {
+    generation: u64,
+    /// The app moves the bar itself (X11): the drag ends only on `end_bar_drag`, at mouse-up.
+    pointer_driven: bool,
     ended: bool,
+    start: Option<(i32, i32)>,
     seen: Option<(i32, i32)>,
     still_ticks: u32,
 }
 
-/// A platform-driven move (`start_window_move`) has ended once the bar stood still this long.
-const BAR_DRAG_STILL_TICKS: u32 = 5;
+/// Where the platform moves the bar (a Windows caption drag), the drag has ended once the bar
+/// moved and then stood still this long. A pause shorter than this keeps it going.
+const BAR_DRAG_STILL_TICKS: u32 = 20;
 
 struct ShareSession {
     started: Instant,
@@ -159,6 +164,12 @@ pub struct CallWindows {
     /// A drag of the bar is under way: started on its grip, ended by `end_bar_drag` or, where
     /// the platform moves the window itself, by the bar standing still.
     bar_drag: Option<BarDrag>,
+    bar_drag_generation: u64,
+    /// Where the bar's content starts inside its window: the client frame GPUI draws around it
+    /// on Linux. Positions are those of the visible bar, so it is centred and kept on screen.
+    bar_inset: (i32, i32),
+    /// GPUI draws on X11, so RandR knows the monitors (not under Wayland or XWayland).
+    on_x11: bool,
     /// GPUI's scale on the main window, to turn X11 pixels into logical ones.
     display_scale: f32,
     mini_saved: Option<(i32, i32)>,
@@ -197,6 +208,27 @@ fn monitor_work_area(_kind: ShareKind, _id: u64, _scale: f32) -> Option<WorkArea
     None
 }
 
+#[cfg(target_os = "linux")]
+fn on_x11(window: &Window) -> bool {
+    platform::is_x11_window(window)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn on_x11(_window: &Window) -> bool {
+    false
+}
+
+/// The bar window's rect for a visible bar at `bar`: the window starts `inset` earlier, by the
+/// client frame drawn around the content.
+fn window_rect_for_bar(bar: ScreenRect, inset: (i32, i32)) -> ScreenRect {
+    ScreenRect {
+        left: bar.left - inset.0,
+        top: bar.top - inset.1,
+        right: bar.right - inset.0,
+        bottom: bar.bottom - inset.1,
+    }
+}
+
 fn overlay_options(role: Role, rect: ScreenRect, scale: f32) -> WindowOptions {
     let bounds = Bounds::new(
         point(px(rect.left as f32 / scale), px(rect.top as f32 / scale)),
@@ -230,6 +262,7 @@ impl CallWindows {
     pub fn attach_main_window(&mut self, window: &Window) {
         self.main_native = platform::native_handle(window);
         self.display_scale = window.scale_factor();
+        self.on_x11 = on_x11(window);
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -266,6 +299,9 @@ impl CallWindows {
             shown_second: 0,
             bar_offset: bar_saved,
             bar_drag: None,
+            bar_drag_generation: 0,
+            bar_inset: (0, 0),
+            on_x11: on_x11(window),
             display_scale: window.scale_factor(),
             mini_saved,
             mini_seen: None,
@@ -565,7 +601,7 @@ impl CallWindows {
                 .and_then(|source| platform::share_geometry(source.kind, source.id));
         }
         // Once per source: an open bar does not follow on Linux, where this is used.
-        if new_source && session.geometry.is_none() {
+        if new_source && session.geometry.is_none() && self.on_x11 {
             let scale = self.display_scale;
             session.bar_work = session
                 .source
@@ -601,7 +637,8 @@ impl CallWindows {
         }
         // While the user drags the bar nothing places it; the drop decides where it stays.
         if !self.follow_bar_drag(work, cx) {
-            let rect = bar_rect(work, collapsed, self.bar_offset);
+            let rect =
+                window_rect_for_bar(bar_rect(work, collapsed, self.bar_offset), self.bar_inset);
             self.ensure_window(Role::Bar, rect, work.scale, true, cx);
         }
         match border_visibility(shared_window.is_some(), geometry.is_some()) {
@@ -629,59 +666,95 @@ impl CallWindows {
     }
 
     /// The grip of the bar was pressed: a drag starts, and the bar stays expanded during it.
-    pub fn begin_bar_drag(&mut self, cx: &mut Context<Self>) {
-        self.bar_drag = Some(BarDrag::default());
+    /// `pointer_driven` when the app moves the bar itself until mouse-up (X11). The returned
+    /// generation ends exactly this drag.
+    pub fn begin_bar_drag(&mut self, pointer_driven: bool, cx: &mut Context<Self>) -> u64 {
+        self.bar_drag_generation = self.bar_drag_generation.wrapping_add(1);
+        self.bar_drag = Some(BarDrag {
+            generation: self.bar_drag_generation,
+            pointer_driven,
+            ..BarDrag::default()
+        });
         self.wake_bar(cx);
+        self.bar_drag_generation
     }
 
-    /// The app moved the bar itself (X11) and the button is up: the next tick takes the drop.
-    pub fn end_bar_drag(&mut self) {
-        if let Some(drag) = self.bar_drag.as_mut() {
+    /// Whether drag `generation` is still the one under way (the share or bar may be gone).
+    pub fn bar_drag_current(&self, generation: u64) -> bool {
+        self.bar_drag
+            .is_some_and(|drag| drag.generation == generation)
+    }
+
+    /// The mouse button is up after a drag the app moved itself: the next tick takes the drop.
+    pub fn end_bar_drag(&mut self, generation: u64) {
+        if let Some(drag) = self.bar_drag.as_mut()
+            && drag.generation == generation
+        {
             drag.ended = true;
         }
     }
 
-    /// The bar window's top-left as the platform sees it, in the units of `work`.
-    fn bar_position(&self, work: WorkArea, cx: &mut Context<Self>) -> Option<(i32, i32)> {
-        let placed = self.windows.get(&Role::Bar)?;
-        if let Some(rect) = placed.native.and_then(platform::window_rect) {
-            return Some((rect.left, rect.top));
-        }
-        let origin = placed
-            .handle
-            .update(cx, |_, window, _| window.bounds().origin)
-            .ok()?;
-        Some((
-            (f32::from(origin.x) * work.scale).round() as i32,
-            (f32::from(origin.y) * work.scale).round() as i32,
-        ))
+    /// The bar view measured where its content starts inside the window, in logical px.
+    pub fn set_bar_inset(&mut self, inset: (i32, i32)) {
+        self.bar_inset = inset;
     }
 
-    /// `true` while a drag of the bar is under way. When it ends, the drop becomes the offset of
-    /// later placements (kept on the monitor) and is saved for the next share.
+    /// The visible bar's top-left as the platform sees it, in the units of `work`.
+    fn bar_position(&self, work: WorkArea, cx: &mut Context<Self>) -> Option<(i32, i32)> {
+        let placed = self.windows.get(&Role::Bar)?;
+        let (left, top) = match placed.native.and_then(platform::window_rect) {
+            Some(rect) => (rect.left, rect.top),
+            None => {
+                let origin = placed
+                    .handle
+                    .update(cx, |_, window, _| window.bounds().origin)
+                    .ok()?;
+                (
+                    (f32::from(origin.x) * work.scale).round() as i32,
+                    (f32::from(origin.y) * work.scale).round() as i32,
+                )
+            }
+        };
+        Some((left + self.bar_inset.0, top + self.bar_inset.1))
+    }
+
+    /// `true` while a drag of the bar is under way. A drop where the bar really moved becomes
+    /// the offset of later placements (kept on the monitor) and is saved for the next share.
+    /// A press without a move, or a position the platform does not report (Wayland), keeps
+    /// the old place.
     fn follow_bar_drag(&mut self, work: WorkArea, cx: &mut Context<Self>) -> bool {
         let Some(mut drag) = self.bar_drag else {
             return false;
         };
         let position = self.bar_position(work, cx);
+        if drag.start.is_none() {
+            drag.start = position;
+        }
         let still = position.is_some() && drag.seen == position;
         drag.seen = position;
         drag.still_ticks = if still { drag.still_ticks + 1 } else { 0 };
-        if !drag.ended && drag.still_ticks < BAR_DRAG_STILL_TICKS {
+        let done = if drag.pointer_driven {
+            drag.ended
+        } else {
+            drag.still_ticks >= BAR_DRAG_STILL_TICKS
+        };
+        if !done {
             self.bar_drag = Some(drag);
             return true;
         }
         self.bar_drag = None;
-        let Some(position) = position else {
+        let Some(position) = position.filter(|position| drag.start != Some(*position)) else {
             return false;
         };
         let offset = dropped_bar_offset(work, position);
-        self.bar_offset = Some(offset);
-        let _ = self
-            .app
-            .read(cx)
-            .store
-            .set_meta(BAR_POSITION_KEY, &format_position(offset.0, offset.1));
+        if self.bar_offset != Some(offset) {
+            self.bar_offset = Some(offset);
+            let _ = self
+                .app
+                .read(cx)
+                .store
+                .set_meta(BAR_POSITION_KEY, &format_position(offset.0, offset.1));
+        }
         false
     }
 

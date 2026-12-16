@@ -187,6 +187,27 @@ impl PointerDrag {
     }
 }
 
+/// Moves X11 window `id` by `(dx, dy)` pixels, for an override-redirect popup that has to
+/// make room for the frame its toolkit draws around the content.
+pub(crate) fn move_window_by(id: u32, dx: i32, dy: i32) -> Option<()> {
+    let (connection, screen_number) = connect()?;
+    let root = connection.setup().roots.get(screen_number)?.root;
+    let origin = connection
+        .translate_coordinates(id, root, 0, 0)
+        .ok()?
+        .reply()
+        .ok()?;
+    connection
+        .configure_window(
+            id,
+            &ConfigureWindowAux::new()
+                .x(i32::from(origin.dst_x) + dx)
+                .y(i32::from(origin.dst_y) + dy),
+        )
+        .ok()?;
+    connection.flush().ok()
+}
+
 /// Where the window goes when the pointer moved from `pointer_start` to `pointer`.
 fn dragged_origin(
     window_start: (i32, i32),
