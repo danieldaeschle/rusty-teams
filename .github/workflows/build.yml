@@ -365,18 +365,25 @@ jobs:
             exit 0
           fi
           sha="$(sha256sum "$zip" | cut -d' ' -f1)"
-          git fetch origin main
-          git checkout --detach FETCH_HEAD
           cask=Casks/rusty-teams.rb
-          current="$(sed -n -E 's/^  version "(.*)"$/\1/p' "$cask")"
-          if [[ "$(printf '%s\n%s\n' "$current" "$ver" | sort -V | tail -1)" != "$ver" || "$current" == "$ver" ]]; then
-            echo "The cask is already at $current."
-            exit 0
-          fi
-          sed -i -E "s/^  version \".*\"$/  version \"$ver\"/; s/^  sha256 \".*\"$/  sha256 \"$sha\"/" "$cask"
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "chore(release): Homebrew cask $ver" -- "$cask"
-          git push origin HEAD:main
+          # A push to main between the fetch and the push makes it fail; try again on top of it.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -q --detach FETCH_HEAD
+            current="$(sed -n -E 's/^  version "(.*)"$/\1/p' "$cask")"
+            [[ -n "$current" ]] || { echo "No version line in $cask." >&2; exit 1; }
+            newest="$(printf '%s\n%s\n' "$current" "$ver" | sort -V | tail -1)"
+            if [[ "$newest" != "$ver" ]] || grep -q "^  sha256 \"$sha\"$" "$cask"; then
+              echo "The cask is already at $current."
+              exit 0
+            fi
+            sed -i -E "s/^  version \".*\"$/  version \"$ver\"/; s/^  sha256 \".*\"$/  sha256 \"$sha\"/" "$cask"
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "chore(release): Homebrew cask $ver" -- "$cask"
+            git push origin HEAD:main && exit 0
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: Fail when an asset is missing
         if: always() && !cancelled() && steps.package.outputs.complete != 'true'
