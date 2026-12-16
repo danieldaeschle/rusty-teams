@@ -12,14 +12,17 @@ use crate::invocation::Invocation;
 use crate::panel_session::jsonrpc::{IncomingMessage, JsonRpcWriter, parse_incoming};
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
-    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
-    read_bounded_line, resolve_session_cwd, spawn_stderr_collector, wrap_environment,
+    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand,
+    kill_child_process, normalized_model_override, read_bounded_line, resolve_session_cwd,
+    spawn_stderr_collector, wrap_environment,
 };
-use crate::profile::Environment;
+use crate::profile::{AgentProfile, Environment};
 use crate::runner::command_for;
 use crate::template::split_command;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
+const MODEL_LIST_MAX_PAGES: usize = 5;
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 const MCP_TOKEN_ENV: &str = "RUSTY_TEAMS_MCP_TOKEN";
 /// Codex features disabled inside the read-only chat Agents panel so prompt-injected messages
@@ -70,13 +73,26 @@ pub(crate) fn build_codex_app_server_invocation(
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| "codex".to_owned());
 
+    let model_override = normalized_model_override(config.model_override.as_deref());
+
     // Codex requires global flags such as `-m`/`--model` and `-p`/`--profile` BEFORE `app-server`.
     let mut args = Vec::new();
     let mut index = 1;
     while index < raw_tokens.len() {
         let token = &raw_tokens[index];
         match token.as_str() {
-            "-m" | "--model" | "-p" | "--profile" => {
+            "-m" | "--model" => {
+                if let Some(value) = raw_tokens.get(index + 1) {
+                    if model_override.is_none() {
+                        args.push(token.clone());
+                        args.push(value.clone());
+                    }
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            "-p" | "--profile" => {
                 if let Some(value) = raw_tokens.get(index + 1) {
                     args.push(token.clone());
                     args.push(value.clone());
@@ -85,7 +101,13 @@ pub(crate) fn build_codex_app_server_invocation(
                     index += 1;
                 }
             }
-            _ if token.starts_with("--model=") || token.starts_with("--profile=") => {
+            _ if token.starts_with("--model=") => {
+                if model_override.is_none() {
+                    args.push(token.clone());
+                }
+                index += 1;
+            }
+            _ if token.starts_with("--profile=") => {
                 args.push(token.clone());
                 index += 1;
             }
@@ -93,6 +115,11 @@ pub(crate) fn build_codex_app_server_invocation(
                 index += 1;
             }
         }
+    }
+
+    if let Some(model) = model_override {
+        args.push("-m".to_owned());
+        args.push(model.to_owned());
     }
 
     args.extend([
@@ -132,6 +159,138 @@ pub(crate) fn build_codex_app_server_invocation(
         args,
     );
     (invocation, mcp_env)
+}
+
+/// Queries Codex's `app-server` `model/list` RPC for the live list of supported models.
+pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+    let config = PanelSessionConfig {
+        profile: profile.clone(),
+        working_dir: "~".to_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    };
+    let (invocation, _) = build_codex_app_server_invocation(&config);
+    let mut command = command_for(&invocation);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        kill_child_process(&mut child).await;
+        return Err("cannot attach to Codex app-server pipes".to_owned());
+    };
+    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let mut writer = JsonRpcWriter::new(stdin);
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut line_buf = Vec::new();
+
+    let result = tokio::time::timeout(MODEL_LIST_TIMEOUT, async {
+        let init_id = writer
+            .send_request(
+                "initialize",
+                json!({
+                    "clientInfo": {
+                        "name": "rusty-teams",
+                        "title": "Rusty Teams",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                    "capabilities": null,
+                }),
+            )
+            .await?;
+        wait_for_response(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &init_id,
+            &stderr_tail,
+        )
+        .await?;
+        writer.send_notification("initialized", Value::Null).await?;
+
+        let mut options = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MODEL_LIST_MAX_PAGES {
+            let params = match &cursor {
+                Some(next) => json!({ "cursor": next }),
+                None => json!({}),
+            };
+            let req_id = writer.send_request("model/list", params).await?;
+            let page = wait_for_response(
+                &mut writer,
+                &mut stdout_reader,
+                &mut line_buf,
+                &req_id,
+                &stderr_tail,
+            )
+            .await?;
+            append_codex_models(&page, &mut options);
+            let next = page
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            if next.is_none() || next == cursor {
+                break;
+            }
+            cursor = next;
+        }
+        Ok(options)
+    })
+    .await
+    .map_err(|_| "Codex app-server timed out listing models".to_owned())?;
+
+    drop(writer);
+    kill_child_process(&mut child).await;
+    stderr_task.abort();
+    result
+}
+
+fn append_codex_models(page: &Value, out: &mut Vec<PanelModelOption>) {
+    let Some(items) = page.get("data").and_then(Value::as_array) else {
+        return;
+    };
+    for entry in items {
+        if entry.get("hidden").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(id) = entry
+            .get("model")
+            .or_else(|| entry.get("id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let label = entry
+            .get("displayName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .unwrap_or(id)
+            .to_owned();
+        let is_default = entry
+            .get("isDefault")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !out.iter().any(|existing| existing.id == id) {
+            out.push(PanelModelOption {
+                id: id.to_owned(),
+                label,
+                is_default,
+            });
+        }
+    }
 }
 
 async fn spawn_and_initialize(
@@ -196,20 +355,20 @@ async fn spawn_and_initialize(
 
     let developer_instructions =
         (!config.system_prompt.is_empty()).then_some(&config.system_prompt);
+    let model_override = normalized_model_override(config.model_override.as_deref());
 
     let (thread_response, started_fresh) = if let Some(existing_id) = resume_thread_id {
-        let resume_id = writer
-            .send_request(
-                "thread/resume",
-                json!({
-                    "threadId": existing_id,
-                    "cwd": cwd,
-                    "approvalPolicy": "untrusted",
-                    "sandbox": "read-only",
-                    "developerInstructions": developer_instructions,
-                }),
-            )
-            .await?;
+        let mut resume_params = json!({
+            "threadId": existing_id,
+            "cwd": cwd,
+            "approvalPolicy": "untrusted",
+            "sandbox": "read-only",
+            "developerInstructions": developer_instructions,
+        });
+        if let Some(model) = model_override {
+            resume_params["model"] = json!(model);
+        }
+        let resume_id = writer.send_request("thread/resume", resume_params).await?;
         match wait_for_response(
             &mut writer,
             &mut stdout_reader,
@@ -222,17 +381,16 @@ async fn spawn_and_initialize(
             Ok(result) => (result, false),
             Err(_) => {
                 let _ = events.send(PanelSessionEvent::SessionReset);
-                let start_id = writer
-                    .send_request(
-                        "thread/start",
-                        json!({
-                            "cwd": cwd,
-                            "approvalPolicy": "untrusted",
-                            "sandbox": "read-only",
-                            "developerInstructions": developer_instructions,
-                        }),
-                    )
-                    .await?;
+                let mut start_params = json!({
+                    "cwd": cwd,
+                    "approvalPolicy": "untrusted",
+                    "sandbox": "read-only",
+                    "developerInstructions": developer_instructions,
+                });
+                if let Some(model) = model_override {
+                    start_params["model"] = json!(model);
+                }
+                let start_id = writer.send_request("thread/start", start_params).await?;
                 let result = wait_for_response(
                     &mut writer,
                     &mut stdout_reader,
@@ -245,17 +403,16 @@ async fn spawn_and_initialize(
             }
         }
     } else {
-        let start_id = writer
-            .send_request(
-                "thread/start",
-                json!({
-                    "cwd": cwd,
-                    "approvalPolicy": "untrusted",
-                    "sandbox": "read-only",
-                    "developerInstructions": developer_instructions,
-                }),
-            )
-            .await?;
+        let mut start_params = json!({
+            "cwd": cwd,
+            "approvalPolicy": "untrusted",
+            "sandbox": "read-only",
+            "developerInstructions": developer_instructions,
+        });
+        if let Some(model) = model_override {
+            start_params["model"] = json!(model);
+        }
+        let start_id = writer.send_request("thread/start", start_params).await?;
         let result = wait_for_response(
             &mut writer,
             &mut stdout_reader,
@@ -364,8 +521,14 @@ pub(crate) async fn run_actor(
                 } else {
                     &prompt
                 };
-                let (outcome, keep_process, should_exit) =
-                    run_single_turn(proc, turn_prompt, &events, &mut commands).await;
+                let (outcome, keep_process, should_exit) = run_single_turn(
+                    proc,
+                    turn_prompt,
+                    normalized_model_override(config.model_override.as_deref()),
+                    &events,
+                    &mut commands,
+                )
+                .await;
                 if let Some(id) = outcome.session_id() {
                     active_thread_id = Some(id.to_owned());
                 }
@@ -395,28 +558,26 @@ pub(crate) async fn run_actor(
 async fn run_single_turn(
     proc: &mut CodexProcess,
     prompt: &str,
+    model_override: Option<&str>,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
 ) -> (PanelTurnOutcome, bool, bool) {
-    let start_id = match proc
-        .writer
-        .send_request(
-            "turn/start",
-            json!({
-                "threadId": proc.thread_id,
-                "input": [{
-                    "type": "text",
-                    "text": prompt,
-                    "text_elements": [],
-                }],
-                "approvalPolicy": "untrusted",
-                "sandboxPolicy": {
-                    "type": "readOnly",
-                },
-            }),
-        )
-        .await
-    {
+    let mut turn_params = json!({
+        "threadId": proc.thread_id,
+        "input": [{
+            "type": "text",
+            "text": prompt,
+            "text_elements": [],
+        }],
+        "approvalPolicy": "untrusted",
+        "sandboxPolicy": {
+            "type": "readOnly",
+        },
+    });
+    if let Some(model) = model_override {
+        turn_params["model"] = json!(model);
+    }
+    let start_id = match proc.writer.send_request("turn/start", turn_params).await {
         Ok(id) => id,
         Err(message) => {
             return (
@@ -752,6 +913,7 @@ mod tests {
             working_dir: "~/.rusty-teams/answer".to_owned(),
             system_prompt: "Stay read-only.".to_owned(),
             resume_session_id: None,
+            model_override: None,
             mcp: Some(McpEndpoint {
                 url: "http://127.0.0.1:41234/mcp-readonly".to_owned(),
                 token: "super-secret-token".to_owned(),
@@ -836,6 +998,7 @@ mod tests {
             working_dir: "~/.rusty-teams/answer".to_owned(),
             system_prompt: String::new(),
             resume_session_id: None,
+            model_override: None,
             mcp: None,
             mcp_config_directory: None,
         };
@@ -875,5 +1038,48 @@ mod tests {
             Some(json!({ "action": "decline" }))
         );
         assert_eq!(codex_approval_response("unknown/method"), None);
+    }
+
+    #[test]
+    fn codex_model_override_replaces_flag_and_model_list_skips_hidden() {
+        let mut profile = AgentProfile::codex_host();
+        profile.command = "codex exec -m old-model --profile work {prompt}".to_owned();
+        let config = PanelSessionConfig {
+            profile,
+            working_dir: "~/.rusty-teams/answer".to_owned(),
+            system_prompt: String::new(),
+            resume_session_id: None,
+            model_override: Some("gpt-6.3-astra".to_owned()),
+            mcp: None,
+            mcp_config_directory: None,
+        };
+        let (invocation, _) = build_codex_app_server_invocation(&config);
+        assert!(invocation.args.starts_with(&[
+            "--profile".to_owned(),
+            "work".to_owned(),
+            "-m".to_owned(),
+            "gpt-6.3-astra".to_owned(),
+            "app-server".to_owned(),
+        ]));
+        assert!(!invocation.args.iter().any(|arg| arg == "old-model"));
+
+        let mut models = Vec::new();
+        append_codex_models(
+            &json!({
+                "data": [
+                    { "id": "gpt-6.3-astra", "displayName": "GPT-6.3-Astra", "hidden": false, "isDefault": true },
+                    { "id": "internal-hidden", "displayName": "Hidden", "hidden": true, "isDefault": false }
+                ]
+            }),
+            &mut models,
+        );
+        assert_eq!(
+            models,
+            vec![PanelModelOption {
+                id: "gpt-6.3-astra".to_owned(),
+                label: "GPT-6.3-Astra".to_owned(),
+                is_default: true,
+            }]
+        );
     }
 }

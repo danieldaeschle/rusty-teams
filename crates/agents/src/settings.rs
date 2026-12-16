@@ -37,6 +37,9 @@ pub struct AgentSettings {
     pub show_agents_instead_of_copilot: bool,
     /// Agent selected in the chat Agents panel. Empty picks the first configured agent.
     pub chat_agent_id: String,
+    /// Model selected in the chat Agents panel, keyed by agent id.
+    /// Missing or empty uses the agent's default model.
+    pub chat_agent_models: HashMap<String, String>,
 }
 
 impl Default for AgentSettings {
@@ -59,6 +62,7 @@ impl Default for AgentSettings {
             write_with: String::new(),
             show_agents_instead_of_copilot: false,
             chat_agent_id: String::new(),
+            chat_agent_models: HashMap::new(),
         }
     }
 }
@@ -114,6 +118,15 @@ impl AgentSettings {
             .iter()
             .find(|agent| agent.id == self.chat_agent_id)
             .or_else(|| self.agents.first())
+    }
+
+    /// Selected panel model override for an agent, or `None` when using the agent's default.
+    pub fn chat_agent_model(&self, agent_id: &str) -> Option<&str> {
+        self.chat_agent_models
+            .get(agent_id)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
     }
 
     /// True when the agent exists and has a command to open its sessions.

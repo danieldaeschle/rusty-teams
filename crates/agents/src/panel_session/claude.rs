@@ -15,14 +15,16 @@ use crate::panel_session::policy::{
     is_allowed_claude_tool,
 };
 use crate::panel_session::{
-    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
-    read_bounded_line, spawn_stderr_collector, wrap_environment,
+    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand,
+    kill_child_process, normalized_model_override, read_bounded_line, spawn_stderr_collector,
+    wrap_environment,
 };
-use crate::profile::Environment;
+use crate::profile::{AgentProfile, Environment};
 use crate::runner::{command_for, run_stop_invocation};
 use crate::template::split_command;
 
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Strict allowlist of user-configured Claude flags forwarded into read-only panel sessions.
 /// Dangerous flags such as `--dangerously-skip-permissions`, `--settings`, and `--add-dir`
 /// are never forwarded.
@@ -115,14 +117,19 @@ pub(crate) fn build_claude_panel_invocation(
         args.push(config.system_prompt.clone());
     }
 
+    let model_override = normalized_model_override(config.model_override.as_deref());
+
     // Forward only explicitly allowlisted safe user flags (e.g. --model, --effort).
+    // When the panel overrides the model, drop any `--model` from the profile command so we don't duplicate it.
     let mut index = 1;
     while index < raw_tokens.len() {
         let token = &raw_tokens[index];
         if ALLOWED_USER_VALUE_FLAGS.contains(&token.as_str()) {
             if let Some(value) = raw_tokens.get(index + 1) {
-                args.push(token.clone());
-                args.push(value.clone());
+                if !(model_override.is_some() && token == "--model") {
+                    args.push(token.clone());
+                    args.push(value.clone());
+                }
                 index += 2;
                 continue;
             }
@@ -130,9 +137,16 @@ pub(crate) fn build_claude_panel_invocation(
             .iter()
             .any(|flag| token.starts_with(&format!("{flag}=")))
         {
-            args.push(token.clone());
+            if !(model_override.is_some() && token.starts_with("--model=")) {
+                args.push(token.clone());
+            }
         }
         index += 1;
+    }
+
+    if let Some(model) = model_override {
+        args.push("--model".to_owned());
+        args.push(model.to_owned());
     }
 
     let mut cleanup = Vec::new();
@@ -160,6 +174,137 @@ pub(crate) fn build_claude_panel_invocation(
         args,
     );
     Ok((invocation, cleanup))
+}
+
+/// Queries Claude Code's `initialize` control request for the live list of models supported
+/// by the user's current account.
+pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+    let raw_tokens = split_command(&profile.command);
+    let program = raw_tokens
+        .first()
+        .cloned()
+        .filter(|token| !token.is_empty())
+        .unwrap_or_else(|| "claude".to_owned());
+    let args = vec![
+        "-p".to_owned(),
+        "--input-format".to_owned(),
+        "stream-json".to_owned(),
+        "--output-format".to_owned(),
+        "stream-json".to_owned(),
+        "--verbose".to_owned(),
+        "--strict-mcp-config".to_owned(),
+        "--tools=".to_owned(),
+    ];
+    let invocation = wrap_environment(&profile.environment, "~", program, args);
+    let mut command = command_for(&invocation);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
+    let (Some(mut stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        kill_child_process(&mut child).await;
+        return Err("cannot attach to Claude Code pipes".to_owned());
+    };
+    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let request_id = "list-models";
+    let init = json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "initialize" },
+    });
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut line_buf = Vec::new();
+    let result = async {
+        write_json_line(&mut stdin, &init).await?;
+        let deadline = tokio::time::Instant::now() + MODEL_LIST_TIMEOUT;
+        loop {
+            let line = tokio::time::timeout_at(
+                deadline,
+                read_bounded_line(&mut stdout_reader, &mut line_buf),
+            )
+            .await
+            .map_err(|_| "Claude Code timed out listing models".to_owned())?
+            .map_err(|error| format!("failed reading from Claude Code: {error}"))?;
+            let Some(line) = line else {
+                let tail = stderr_tail
+                    .lock()
+                    .ok()
+                    .and_then(|lines| lines.back().cloned());
+                return Err(
+                    tail.unwrap_or_else(|| "Claude Code exited before listing models".to_owned())
+                );
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if value.get("type").and_then(Value::as_str) != Some("control_response") {
+                continue;
+            }
+            let Some(resp) = value.get("response") else {
+                continue;
+            };
+            if resp.get("request_id").and_then(Value::as_str) != Some(request_id) {
+                continue;
+            }
+            if resp.get("subtype").and_then(Value::as_str) == Some("error") {
+                let message = resp
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Claude Code rejected model discovery");
+                return Err(message.to_owned());
+            }
+            return Ok(parse_claude_models(resp.get("response")));
+        }
+    }
+    .await;
+
+    let _ = stdin.shutdown().await;
+    kill_child_process(&mut child).await;
+    stderr_task.abort();
+    result
+}
+
+fn parse_claude_models(response: Option<&Value>) -> Vec<PanelModelOption> {
+    let Some(models) = response
+        .and_then(|value| value.get("models"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut options = Vec::new();
+    for entry in models {
+        let Some(id) = entry
+            .get("value")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case("default"))
+        else {
+            continue;
+        };
+        let label = entry
+            .get("displayName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .unwrap_or(id)
+            .to_owned();
+        if !options
+            .iter()
+            .any(|existing: &PanelModelOption| existing.id == id)
+        {
+            options.push(PanelModelOption {
+                id: id.to_owned(),
+                label,
+                is_default: false,
+            });
+        }
+    }
+    options
 }
 
 fn spawn_claude(
@@ -787,6 +932,7 @@ mod tests {
             working_dir: "~/.rusty-teams/answer".to_owned(),
             system_prompt: "Stay read-only.".to_owned(),
             resume_session_id: resume.map(str::to_owned),
+            model_override: None,
             mcp: None,
             mcp_config_directory: None,
         }
@@ -942,6 +1088,45 @@ mod tests {
         assert_eq!(
             denied_write_mcp.pointer("/response/response/behavior"),
             Some(&json!("deny"))
+        );
+    }
+
+    #[test]
+    fn claude_model_override_replaces_profile_model_and_parses_live_models() {
+        let mut config = test_config(None);
+        config.profile.command =
+            "claude -p --model claude-haiku-4-5 --output-format stream-json".to_owned();
+        config.model_override = Some("opus".to_owned());
+        let (invocation, _) = build_claude_panel_invocation(&config, "sid-1", false).unwrap();
+        let models: Vec<&str> = invocation
+            .args
+            .windows(2)
+            .filter(|pair| pair[0] == "--model")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        assert_eq!(models, vec!["opus"]);
+
+        let parsed = parse_claude_models(Some(&json!({
+            "models": [
+                { "value": "default", "displayName": "Default (recommended)" },
+                { "value": "opus", "displayName": "Opus 5.5" },
+                { "value": "sonnet", "displayName": "Sonnet 5.5" }
+            ]
+        })));
+        assert_eq!(
+            parsed,
+            vec![
+                PanelModelOption {
+                    id: "opus".to_owned(),
+                    label: "Opus 5.5".to_owned(),
+                    is_default: false,
+                },
+                PanelModelOption {
+                    id: "sonnet".to_owned(),
+                    label: "Sonnet 5.5".to_owned(),
+                    is_default: false,
+                },
+            ]
         );
     }
 }

@@ -18,7 +18,7 @@ use tokio::sync::{mpsc, oneshot as tokio_oneshot};
 use crate::invocation::{
     Invocation, McpEndpoint, WSL_PROGRAM, WSL_SCRIPT, expand_home, supports_resume, wsl_prefix,
 };
-use crate::profile::{AgentProfile, Environment, OutputFormat};
+use crate::profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
 use crate::runner::{command_for, run_stop_invocation};
 use crate::template::split_command;
 
@@ -36,11 +36,22 @@ pub enum PanelProtocol {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelModelOption {
+    /// Wire/CLI model identifier (e.g. `"opus"`, `"gpt-6.3-astra"`, `"gpt-4o"`).
+    pub id: String,
+    /// Human-friendly display name (e.g. `"Opus 5.5"`, `"GPT-6.3-Astra"`).
+    pub label: String,
+    /// True when the agent reports this model as its default.
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PanelSessionConfig {
     pub profile: AgentProfile,
     pub working_dir: String,
     pub system_prompt: String,
     pub resume_session_id: Option<String>,
+    pub model_override: Option<String>,
     pub mcp: Option<McpEndpoint>,
     pub mcp_config_directory: Option<PathBuf>,
 }
@@ -249,6 +260,38 @@ pub fn is_stateful_panel_profile(profile: &AgentProfile) -> bool {
             true
         }
         PanelProtocol::CliOneShot => supports_resume(profile),
+    }
+}
+
+/// Queries the live list of supported models from the agent's native protocol or API.
+pub async fn list_panel_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+    if let AgentBackend::OpenAi { model, .. } | AgentBackend::Anthropic { model, .. } =
+        &profile.backend
+    {
+        let models = crate::chat::list_models(profile).await?;
+        return Ok(models
+            .into_iter()
+            .map(|id| PanelModelOption {
+                is_default: id == *model,
+                label: id.clone(),
+                id,
+            })
+            .collect());
+    }
+    match detect_panel_protocol(profile) {
+        PanelProtocol::ClaudeStreamJson => claude::list_models(profile).await,
+        PanelProtocol::CodexAppServer => codex::list_models(profile).await,
+        PanelProtocol::Acp => acp::list_models(profile).await,
+        PanelProtocol::CliOneShot => Ok(Vec::new()),
+    }
+}
+
+pub(crate) fn normalized_model_override(model: Option<&str>) -> Option<&str> {
+    let trimmed = model?.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+        None
+    } else {
+        Some(trimmed)
     }
 }
 

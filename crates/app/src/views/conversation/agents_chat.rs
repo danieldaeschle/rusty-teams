@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,6 +7,7 @@ use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,7 +20,7 @@ use state::notice::errors::localize_agent_message;
 
 use super::ConversationView;
 use crate::agents::message_context;
-use crate::agents::settings_controls::{Choice, MenuEntry, dropdown};
+use crate::agents::settings_controls::{Choice, MenuEntry};
 use crate::i18n::{tr, tr_with};
 use crate::render::{Block, layout_card_blocks, render_blocks};
 use crate::runtime;
@@ -48,6 +49,7 @@ const HEADER_HEIGHT: f32 = 48.;
 const BUTTON_SIZE: f32 = 32.;
 const BUBBLE_RADIUS: f32 = 8.;
 const AT_BOTTOM_SLACK: f32 = 24.;
+const MODEL_MENU_MAX_HEIGHT: f32 = 320.;
 const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
 struct ActiveTurnStop {
@@ -72,10 +74,22 @@ struct LivePanelSession {
     chat_id: String,
     agent_id: String,
     profile: agents::AgentProfile,
+    model_override: Option<String>,
     mcp: Option<agents::McpEndpoint>,
     session: Arc<tokio::sync::Mutex<agents::PanelSession>>,
     interrupt: agents::PanelInterruptHandle,
     stateful: bool,
+}
+
+enum AgentModelsState {
+    Loading,
+    Loaded(Vec<agents::PanelModelOption>),
+    Failed,
+}
+
+struct CachedAgentModels {
+    profile: agents::AgentProfile,
+    state: AgentModelsState,
 }
 
 #[derive(Default)]
@@ -84,6 +98,7 @@ pub(super) struct AgentsChatPane {
     loaded_key: Option<(String, String)>,
     session_id: Option<String>,
     live_session: Option<LivePanelSession>,
+    model_cache: HashMap<String, CachedAgentModels>,
     sent_initial_context: bool,
     seen_message_ids: HashSet<String>,
     turns: Vec<AgentsChatTurn>,
@@ -286,6 +301,7 @@ impl ConversationView {
         self.agents_chat.open = !self.agents_chat.open;
         if self.agents_chat.open {
             self.restore_agents_chat_if_needed(cx);
+            self.ensure_agents_chat_models(false, cx);
             self.ensure_agents_input(window, cx);
             self.channel_details_open = false;
             self.find_panel = None;
@@ -309,7 +325,75 @@ impl ConversationView {
         if !self.agents_chat.open && self.agents_chat.loaded_key.is_none() {
             return false;
         }
-        self.restore_agents_chat_if_needed(cx)
+        let changed = self.restore_agents_chat_if_needed(cx);
+        if self.agents_chat.open {
+            self.ensure_agents_chat_models(false, cx);
+        }
+        changed
+    }
+
+    fn ensure_agents_chat_models(&mut self, force: bool, cx: &mut Context<Self>) {
+        // Avoid spawning host CLIs or external Tokio threads under GPUI's deterministic TestScheduler.
+        if cfg!(test) {
+            return;
+        }
+        let Some(profile) = crate::agents::chat_agent_profile(cx) else {
+            return;
+        };
+        if !force
+            && let Some(cached) = self.agents_chat.model_cache.get(&profile.id)
+            && cached.profile == profile
+            && !matches!(cached.state, AgentModelsState::Failed)
+        {
+            return;
+        }
+        let agent_id = profile.id.clone();
+        let expected_profile = profile.clone();
+        self.agents_chat.model_cache.insert(
+            agent_id.clone(),
+            CachedAgentModels {
+                profile: expected_profile.clone(),
+                state: AgentModelsState::Loading,
+            },
+        );
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome =
+                runtime::spawn(async move { agents::list_panel_models(&profile).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                let matches = this
+                    .agents_chat
+                    .model_cache
+                    .get(&agent_id)
+                    .is_some_and(|cached| cached.profile == expected_profile);
+                if !matches {
+                    return;
+                }
+                let state = match outcome {
+                    Ok(Ok(models)) => AgentModelsState::Loaded(models),
+                    _ => AgentModelsState::Failed,
+                };
+                this.agents_chat.model_cache.insert(
+                    agent_id,
+                    CachedAgentModels {
+                        profile: expected_profile,
+                        state,
+                    },
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn select_agents_chat_model(
+        &mut self,
+        agent_id: String,
+        model: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        crate::agents::set_chat_agent_model(agent_id, model, cx);
+        cx.notify();
     }
 
     fn interrupt_agents_chat(&mut self) {
@@ -357,8 +441,10 @@ impl ConversationView {
         self.shutdown_live_session();
         let input = self.agents_chat.input.take();
         let events = self.agents_chat._input_events.take();
+        let model_cache = std::mem::take(&mut self.agents_chat.model_cache);
         self.agents_chat = AgentsChatPane {
             input,
+            model_cache,
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
             _input_events: events,
@@ -497,6 +583,7 @@ impl ConversationView {
             });
         }
         self.restore_agents_chat_if_needed(cx);
+        self.ensure_agents_chat_models(false, cx);
         if let Some(input) = &self.agents_chat.input {
             let placeholder = input_placeholder(cx);
             input.update(cx, |input, cx| {
@@ -538,6 +625,7 @@ impl ConversationView {
             return;
         };
         let agent_id = profile.id.clone();
+        let model_override = crate::agents::chat_agent_model(&agent_id, cx);
         let failed = failed_answer(&profile.name);
         let (chat, thread_with_ids) = {
             let state = self.app.read(cx);
@@ -554,8 +642,9 @@ impl ConversationView {
         let endpoint = crate::agents::mcp_bridge::read_only_endpoint(cx);
 
         if profile.is_chat() {
+            let effective_profile = apply_api_model_override(profile, model_override.as_deref());
             self.ask_api_agent(
-                profile,
+                effective_profile,
                 chat_id,
                 agent_id,
                 failed,
@@ -573,6 +662,7 @@ impl ConversationView {
             live.chat_id != chat_id
                 || live.agent_id != agent_id
                 || live.profile != profile
+                || live.model_override != model_override
                 || live.mcp != endpoint
         });
         if needs_new_live {
@@ -582,6 +672,7 @@ impl ConversationView {
                 working_dir: agents::ANSWER_WORKING_DIR.to_owned(),
                 system_prompt: agents::CHAT_ASK_SYSTEM.to_owned(),
                 resume_session_id: self.agents_chat.session_id.clone(),
+                model_override: model_override.clone(),
                 mcp: endpoint.clone(),
                 mcp_config_directory: crate::agents::mcp_config_directory(),
             };
@@ -593,6 +684,7 @@ impl ConversationView {
                 chat_id: chat_id.clone(),
                 agent_id: agent_id.clone(),
                 profile: profile.clone(),
+                model_override,
                 mcp: endpoint,
                 session: Arc::new(tokio::sync::Mutex::new(session)),
                 interrupt,
@@ -1139,7 +1231,7 @@ impl ConversationView {
             None
         } else {
             let this = cx.entity();
-            let entries: Vec<MenuEntry> = agents
+            let agent_entries: Vec<MenuEntry> = agents
                 .iter()
                 .map(|agent| {
                     let this = this.clone();
@@ -1157,17 +1249,35 @@ impl ConversationView {
                     }
                 })
                 .collect();
-            let label = selected
+            let agent_label = selected
                 .as_ref()
                 .map(|profile| profile.name.clone())
                 .unwrap_or_else(|| tr("conversation.agents.choose_agent"));
+
+            let (model_label, model_entries, refresh_choice) =
+                self.build_model_selector(selected.as_ref(), cx);
+
             Some(
-                div()
+                h_flex()
                     .w_full()
                     .px(px(PANE_PADDING))
                     .pb(px(8.))
+                    .gap(px(8.))
                     .flex_none()
-                    .child(dropdown("agents-chat-agent", label, entries)),
+                    .child(div().flex_1().min_w_0().child(panel_dropdown(
+                        "agents-chat-agent",
+                        agent_label,
+                        agent_entries,
+                        None,
+                        Anchor::TopLeft,
+                    )))
+                    .child(div().flex_1().min_w_0().child(panel_dropdown(
+                        "agents-chat-model",
+                        model_label,
+                        model_entries,
+                        refresh_choice,
+                        Anchor::TopRight,
+                    ))),
             )
         };
         let open_session_button = (can_open_terminal && !busy).then(|| {
@@ -1262,6 +1372,179 @@ impl ConversationView {
                 .into_any_element(),
         )
     }
+
+    fn build_model_selector(
+        &self,
+        selected: Option<&agents::AgentProfile>,
+        cx: &mut Context<Self>,
+    ) -> (String, Vec<MenuEntry>, Option<(String, Choice)>) {
+        let Some(profile) = selected else {
+            return (tr("conversation.agents.model_default"), Vec::new(), None);
+        };
+        let this = cx.entity();
+        let agent_id = profile.id.clone();
+        let selected_override = crate::agents::chat_agent_model(&agent_id, cx);
+        let api_default_model = match &profile.backend {
+            agents::AgentBackend::OpenAi { model, .. }
+            | agents::AgentBackend::Anthropic { model, .. } => {
+                let trimmed = model.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            agents::AgentBackend::Command => None,
+        };
+        let cached = self
+            .agents_chat
+            .model_cache
+            .get(&agent_id)
+            .filter(|entry| &entry.profile == profile);
+        let loading = cached.is_some_and(|entry| matches!(entry.state, AgentModelsState::Loading));
+        let options: &[agents::PanelModelOption] = match cached.map(|entry| &entry.state) {
+            Some(AgentModelsState::Loaded(options)) => options.as_slice(),
+            _ => &[],
+        };
+
+        let mut entries = Vec::new();
+        if !profile.is_chat() {
+            let this_default = this.clone();
+            let agent_id_default = agent_id.clone();
+            entries.push(MenuEntry {
+                label: tr("conversation.agents.model_default"),
+                selected: selected_override.is_none(),
+                choose: Rc::new(move |_, cx| {
+                    let agent_id = agent_id_default.clone();
+                    this_default.update(cx, |this, cx| {
+                        this.select_agents_chat_model(agent_id, None, cx)
+                    });
+                }),
+            });
+        }
+
+        let active_id = selected_override
+            .as_deref()
+            .or(api_default_model.as_deref());
+        let mut active_in_list = false;
+        for option in options {
+            let is_selected = if profile.is_chat() {
+                active_id == Some(option.id.as_str())
+            } else {
+                selected_override.as_deref() == Some(option.id.as_str())
+            };
+            if is_selected {
+                active_in_list = true;
+            }
+            let this_item = this.clone();
+            let agent_id_item = agent_id.clone();
+            let model_id = option.id.clone();
+            entries.push(MenuEntry {
+                label: option.label.clone(),
+                selected: is_selected,
+                choose: Rc::new(move |_, cx| {
+                    let agent_id = agent_id_item.clone();
+                    let model_id = model_id.clone();
+                    this_item.update(cx, |this, cx| {
+                        this.select_agents_chat_model(agent_id, Some(model_id), cx)
+                    });
+                }),
+            });
+        }
+
+        if let Some(active) = active_id
+            && !active_in_list
+        {
+            let this_active = this.clone();
+            let agent_id_active = agent_id.clone();
+            let model_id = active.to_owned();
+            entries.push(MenuEntry {
+                label: active.to_owned(),
+                selected: true,
+                choose: Rc::new(move |_, cx| {
+                    let agent_id = agent_id_active.clone();
+                    let model_id = model_id.clone();
+                    this_active.update(cx, |this, cx| {
+                        this.select_agents_chat_model(agent_id, Some(model_id), cx)
+                    });
+                }),
+            });
+        }
+
+        let button_label = if let Some(override_id) = selected_override.as_deref() {
+            options
+                .iter()
+                .find(|option| option.id == override_id)
+                .map(|option| option.label.clone())
+                .unwrap_or_else(|| override_id.to_owned())
+        } else if let Some(api_model) = api_default_model {
+            api_model
+        } else if loading {
+            tr("conversation.agents.model_loading")
+        } else {
+            tr("conversation.agents.model_default")
+        };
+
+        let refresh_choice = {
+            let this_refresh = this.clone();
+            Some((
+                tr("conversation.agents.model_refresh"),
+                Rc::new(move |_: &mut Window, cx: &mut App| {
+                    this_refresh.update(cx, |this, cx| this.ensure_agents_chat_models(true, cx));
+                }) as Choice,
+            ))
+        };
+
+        (button_label, entries, refresh_choice)
+    }
+}
+
+fn panel_dropdown(
+    id: &'static str,
+    label: String,
+    entries: Vec<MenuEntry>,
+    footer: Option<(String, Choice)>,
+    anchor: Anchor,
+) -> impl IntoElement {
+    Button::new(id)
+        .outline()
+        .w_full()
+        .label(label)
+        .icon(IconName::ChevronDown)
+        .dropdown_menu_with_anchor(anchor, move |menu, _, _| {
+            let menu = menu.max_h(px(MODEL_MENU_MAX_HEIGHT)).scrollable(true);
+            let menu = entries.iter().fold(menu, |menu, entry| {
+                let choose = entry.choose.clone();
+                menu.item(
+                    PopupMenuItem::new(entry.label.clone())
+                        .checked(entry.selected)
+                        .on_click(move |_, window, cx| choose(window, cx)),
+                )
+            });
+            if let Some((footer_label, footer_choose)) = &footer {
+                let choose = footer_choose.clone();
+                menu.separator().item(
+                    PopupMenuItem::new(footer_label.clone())
+                        .on_click(move |_, window, cx| choose(window, cx)),
+                )
+            } else {
+                menu
+            }
+        })
+        .listbox()
+}
+
+fn apply_api_model_override(
+    mut profile: agents::AgentProfile,
+    model_override: Option<&str>,
+) -> agents::AgentProfile {
+    let Some(model) = model_override.map(str::trim).filter(|m| !m.is_empty()) else {
+        return profile;
+    };
+    match &mut profile.backend {
+        agents::AgentBackend::OpenAi { model: current, .. }
+        | agents::AgentBackend::Anthropic { model: current, .. } => {
+            *current = model.to_owned();
+        }
+        agents::AgentBackend::Command => {}
+    }
+    profile
 }
 
 fn chat_history(turns: &[AgentsChatTurn]) -> Vec<agents::ChatTurn> {

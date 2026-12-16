@@ -14,15 +14,17 @@ use crate::panel_session::policy::{
     AcpPermissionPolicy, friendly_tool_step, is_allowed_acp_tool_call_for,
 };
 use crate::panel_session::{
-    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
-    normalized_program, read_bounded_line, resolve_session_cwd, spawn_stderr_collector,
-    wrap_environment,
+    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand,
+    kill_child_process, normalized_model_override, normalized_program, read_bounded_line,
+    resolve_session_cwd, spawn_stderr_collector, wrap_environment,
 };
 use crate::parse::RunEvent;
+use crate::profile::AgentProfile;
 use crate::runner::{RunOutcome, RunStatus, RunUpdate, command_for};
 use crate::template::split_command;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 
 struct AcpProcess {
@@ -151,6 +153,150 @@ async fn maybe_select_read_only_mode(
         let _ = wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
             .await;
     }
+}
+
+async fn maybe_select_model(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    session_id: &str,
+    model_id: &str,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+    policy: AcpPermissionPolicy,
+) {
+    if let Ok(req_id) = writer
+        .send_request(
+            "session/set_model",
+            json!({
+                "sessionId": session_id,
+                "modelId": model_id,
+            }),
+        )
+        .await
+    {
+        let _ = wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
+            .await;
+    }
+}
+
+/// Queries an ACP agent's `session/new` response for its advertised `models.availableModels`.
+pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
+    let config = PanelSessionConfig {
+        profile: profile.clone(),
+        working_dir: "~".to_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    };
+    let cwd = resolve_session_cwd(&profile.environment, &config.working_dir).await;
+    let invocation = build_acp_invocation(&config)?;
+    let mut command = command_for(&invocation);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        kill_child_process(&mut child).await;
+        return Err("cannot attach to ACP agent pipes".to_owned());
+    };
+    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let mut writer = JsonRpcWriter::new(stdin);
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut line_buf = Vec::new();
+    let policy = AcpPermissionPolicy::PanelReadOnly;
+
+    let result = tokio::time::timeout(MODEL_LIST_TIMEOUT, async {
+        let init_id = writer
+            .send_request(
+                "initialize",
+                json!({
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": {
+                        "name": "rusty-teams",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                }),
+            )
+            .await?;
+        wait_for_handshake_response(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &init_id,
+            &stderr_tail,
+            policy,
+        )
+        .await?;
+        let (_, session_result) = create_new_session(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &cwd,
+            &json!([]),
+            &stderr_tail,
+            policy,
+        )
+        .await?;
+        Ok(parse_acp_models(&session_result))
+    })
+    .await
+    .map_err(|_| "ACP agent timed out listing models".to_owned())?;
+
+    drop(writer);
+    kill_child_process(&mut child).await;
+    stderr_task.abort();
+    result
+}
+
+fn parse_acp_models(session_result: &Value) -> Vec<PanelModelOption> {
+    let current = session_result
+        .pointer("/models/currentModelId")
+        .and_then(Value::as_str);
+    let Some(models) = session_result
+        .pointer("/models/availableModels")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut options = Vec::new();
+    for entry in models {
+        let Some(id) = entry
+            .get("modelId")
+            .or_else(|| entry.get("id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let label = entry
+            .get("name")
+            .or_else(|| entry.get("title"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .unwrap_or(id)
+            .to_owned();
+        if !options
+            .iter()
+            .any(|existing: &PanelModelOption| existing.id == id)
+        {
+            options.push(PanelModelOption {
+                id: id.to_owned(),
+                label,
+                is_default: current == Some(id),
+            });
+        }
+    }
+    options
 }
 
 async fn spawn_and_initialize(
@@ -285,6 +431,19 @@ async fn spawn_and_initialize(
         policy,
     )
     .await;
+
+    if let Some(model) = normalized_model_override(config.model_override.as_deref()) {
+        maybe_select_model(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &session_id,
+            model,
+            &stderr_tail,
+            policy,
+        )
+        .await;
+    }
 
     let _ = events.send(PanelSessionEvent::SessionReady(session_id.clone()));
 
@@ -1035,6 +1194,7 @@ mod tests {
             working_dir: "~/.rusty-teams/answer".to_owned(),
             system_prompt: String::new(),
             resume_session_id: None,
+            model_override: None,
             mcp: None,
             mcp_config_directory: None,
         };
@@ -1158,5 +1318,33 @@ mod tests {
             Some("plan".to_owned())
         );
         assert_eq!(find_read_only_mode(&json!({})), None);
+    }
+
+    #[test]
+    fn parses_acp_available_models_and_current_default() {
+        let models = parse_acp_models(&json!({
+            "models": {
+                "currentModelId": "gemini-pro",
+                "availableModels": [
+                    { "modelId": "gemini-flash", "name": "Gemini Flash" },
+                    { "modelId": "gemini-pro", "name": "Gemini Pro" }
+                ]
+            }
+        }));
+        assert_eq!(
+            models,
+            vec![
+                PanelModelOption {
+                    id: "gemini-flash".to_owned(),
+                    label: "Gemini Flash".to_owned(),
+                    is_default: false,
+                },
+                PanelModelOption {
+                    id: "gemini-pro".to_owned(),
+                    label: "Gemini Pro".to_owned(),
+                    is_default: true,
+                },
+            ]
+        );
     }
 }

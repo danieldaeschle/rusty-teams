@@ -391,6 +391,7 @@ async fn claude_stream_json_keeps_one_process_enforces_permissions_and_interrupt
         working_dir: dir.path().to_string_lossy().into_owned(),
         system_prompt: "Read-only.".to_owned(),
         resume_session_id: None,
+        model_override: None,
         mcp: None,
         mcp_config_directory: None,
     });
@@ -484,6 +485,7 @@ async fn claude_falls_back_with_fresh_prompt_when_resume_missing_but_keeps_sessi
         working_dir: dir.path().to_string_lossy().into_owned(),
         system_prompt: String::new(),
         resume_session_id: Some("missing-session".to_owned()),
+        model_override: None,
         mcp: None,
         mcp_config_directory: None,
     });
@@ -518,6 +520,7 @@ async fn claude_falls_back_with_fresh_prompt_when_resume_missing_but_keeps_sessi
         working_dir: dir.path().to_string_lossy().into_owned(),
         system_prompt: String::new(),
         resume_session_id: Some("existing-session".to_owned()),
+        model_override: None,
         mcp: None,
         mcp_config_directory: None,
     });
@@ -564,6 +567,7 @@ async fn shutdown_during_turn_stops_actor_permanently() {
         working_dir: dir.path().to_string_lossy().into_owned(),
         system_prompt: String::new(),
         resume_session_id: None,
+        model_override: None,
         mcp: None,
         mcp_config_directory: None,
     });
@@ -618,6 +622,7 @@ async fn codex_app_server_declines_approvals_streams_steps_interrupts_and_falls_
         working_dir: dir.path().to_string_lossy().into_owned(),
         system_prompt: "Read-only.".to_owned(),
         resume_session_id: Some("expired-thread".to_owned()),
+        model_override: None,
         mcp: Some(McpEndpoint {
             url: "http://127.0.0.1:41234/mcp-readonly".to_owned(),
             token: "secret-codex-token".to_owned(),
@@ -718,6 +723,7 @@ async fn acp_agent_enforces_permissions_selects_plan_mode_and_cancels_cleanly() 
         working_dir: dir.path().to_string_lossy().into_owned(),
         system_prompt: "Read-only.".to_owned(),
         resume_session_id: None,
+        model_override: None,
         mcp: Some(McpEndpoint {
             url: "http://127.0.0.1:41234/mcp-readonly".to_owned(),
             token: "acp-tok".to_owned(),

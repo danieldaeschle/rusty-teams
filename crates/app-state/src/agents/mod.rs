@@ -76,6 +76,37 @@ pub fn chat_agent_profile(cx: &App) -> Option<AgentProfile> {
         .cloned()
 }
 
+/// The model override selected in the chat Agents panel for `agent_id`, if any.
+pub fn chat_agent_model(agent_id: &str, cx: &App) -> Option<String> {
+    runs_handle(cx)?
+        .read(cx)
+        .settings()
+        .chat_agent_model(agent_id)
+        .map(str::to_owned)
+}
+
+/// Persists the selected panel model override for `agent_id` (`None` restores default).
+pub fn set_chat_agent_model(agent_id: String, model: Option<String>, cx: &mut App) {
+    let Some(runs) = runs_handle(cx) else {
+        return;
+    };
+    runs.update(cx, |runs, cx| {
+        runs.update_settings(
+            |settings| match model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+                Some(model) => {
+                    settings
+                        .chat_agent_models
+                        .insert(agent_id.clone(), model.to_owned());
+                }
+                None => {
+                    settings.chat_agent_models.remove(&agent_id);
+                }
+            },
+            cx,
+        );
+    });
+}
+
 pub fn agents_enabled(cx: &App) -> bool {
     runs_handle(cx).is_some_and(|runs| !runs.read(cx).settings().actions.is_empty())
 }
