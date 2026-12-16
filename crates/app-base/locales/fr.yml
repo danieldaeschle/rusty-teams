@@ -1047,6 +1047,9 @@ calendar:
     email_guests: Envoyer un e-mail aux invités
     canceled_prefix: "Annulé : "
     no_title: (Sans titre)
+    forward: Transférer
+    forward_occurrence: Transférer cette occurrence
+    forward_series: Transférer la série
   view:
     title: Calendrier
     today: "Aujourd'hui"
@@ -1109,6 +1112,12 @@ calendar:
     m12: Décembre
   dialog:
     request_cancelled: "La demande a été annulée."
+  forward:
+    title: Transférer la réunion
+    series_title: Transférer la série
+    note_placeholder: Ajouter une note (facultatif)
+    err_no_people: Ajoutez au moins une personne.
+    err_read_only: "Mode lecture seule : réunion non transférée"
 agents:
   start:
     new_session: Nouvelle session
