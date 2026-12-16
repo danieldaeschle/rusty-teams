@@ -93,6 +93,7 @@ impl ConversationView {
             detached: None,
             window_request: None,
             opening: true,
+            divider_read: false,
         });
         let state = self.app.read(cx);
         self.opened_offline = state.engine.is_none() && !state.mode.demo;
@@ -112,7 +113,14 @@ impl ConversationView {
         self.apply_rows(Vec::new(), true, cx);
         self.rebuild_in_background(cx);
         self.skeleton_if_slow(cx);
-        self.mark_read(ReadTrigger::Open, cx);
+        // The badge clears on the click. A fetch that follows counts as `Incoming`, as it does in
+        // `start_fetch`, so the divider goes once it has placed the scroll position.
+        let trigger = if self.fetch_follows(cx) {
+            ReadTrigger::Incoming
+        } else {
+            ReadTrigger::Open
+        };
+        self.mark_read(trigger, cx);
         self.refresh_pin_previews(cx);
         self.pinned_posts_expanded = false;
         self.details_people_expanded = false;
@@ -150,20 +158,13 @@ impl ConversationView {
     /// Shows the loading skeleton when the opened conversation's rows take longer than
     /// [`SKELETON_AFTER`], so fast opens do not flash it.
     fn skeleton_if_slow(&mut self, cx: &mut Context<Self>) {
-        let Some(conversation_id) = self
-            .current
-            .as_ref()
-            .map(|current| current.selection.conversation_id().to_owned())
-        else {
-            return;
-        };
+        // Each open has its own generation, so the timer of an earlier open of the same
+        // conversation does nothing.
+        let generation = self.sync_generation;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SKELETON_AFTER).await;
             this.update(cx, |view, cx| {
-                let still_opening = view.current.as_ref().is_some_and(|current| {
-                    current.opening && current.selection.conversation_id() == conversation_id
-                });
-                if still_opening {
+                if view.is_opening() && view.sync_generation == generation {
                     view.apply_rows(placeholder_rows(), true, cx);
                 }
             })
@@ -175,6 +176,25 @@ impl ConversationView {
     fn fetch_follows(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
         state.engine.is_some() || state.mode.demo_sync.is_some()
+    }
+    /// Removes the "New" divider from the rows on screen without building them again.
+    fn drop_divider(&mut self, cx: &mut Context<Self>) {
+        if let Some(current) = self.current.as_mut() {
+            current.first_unread = None;
+        }
+        let index = {
+            let mut rows = self.rows.borrow_mut();
+            let index = rows.iter_mut().position(|row| {
+                matches!(row, Row::Message(message) if std::mem::take(&mut message.new_marker))
+            });
+            assign_series(&mut rows);
+            index
+        };
+        if let Some(index) = index {
+            self.scroller.update(cx, |scroller, cx| {
+                scroller.remeasure_items(index.saturating_sub(1)..index + 1, cx)
+            });
+        }
     }
     pub(super) fn is_opening(&self) -> bool {
         self.current.as_ref().is_some_and(|current| current.opening)
@@ -831,13 +851,16 @@ impl ConversationView {
             ViewMode::Thread(root_id) => Some(root_id.clone()),
             ViewMode::Flat | ViewMode::ThreadList => None,
         };
+        // An opening conversation fetches as soon as these rows land (`finish_open`), so an
+        // empty cache builds the placeholders now instead of an empty timeline in between.
+        let syncing_messages = current.sync.messages || current.opening && self.fetch_follows(cx);
         Some(RebuildPlan {
             conversation_id: current.selection.conversation_id().to_owned(),
             is_chat: matches!(current.selection, Selection::Chat(_)),
             mode: current.mode.clone(),
             limit,
             loading_post: thread_root.is_some() && thread_root == self.loading_post
-                || self.pinned_thread.is_some() && current.sync.messages,
+                || self.pinned_thread.is_some() && syncing_messages,
             thread_root,
             window: current.detached.as_ref().map(|detached| {
                 (
@@ -847,9 +870,7 @@ impl ConversationView {
                     detached.newer_cursor.is_some(),
                 )
             }),
-            // An opening conversation fetches as soon as these rows land (`finish_open`), so an
-            // empty cache builds the placeholders now instead of an empty timeline in between.
-            syncing_messages: current.sync.messages || current.opening && self.fetch_follows(cx),
+            syncing_messages,
             can_load_older: self.app.read(cx).engine.is_some(),
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
@@ -891,6 +912,7 @@ impl ConversationView {
         let records = loaded.records;
         let current = self.current.as_mut().expect("checked by the plan");
         let opening = std::mem::take(&mut current.opening);
+        let divider_read = std::mem::take(&mut current.divider_read);
         let reset = reset || opening;
         let first_unread = current.first_unread.clone();
         let posts_new_after = current.posts_new_after;
@@ -962,6 +984,9 @@ impl ConversationView {
                 .update(cx, |scroller, _| scroller.stop_following());
         }
         if opening {
+            if divider_read {
+                self.drop_divider(cx);
+            }
             self.finish_open(cx);
         }
     }
@@ -1482,9 +1507,12 @@ impl ConversationView {
         });
         if plan.clear_divider
             && let Some(current) = self.current.as_mut()
-            && current.first_unread.take().is_some()
         {
-            self.rebuild(false, cx);
+            if current.opening {
+                current.divider_read = true;
+            } else if current.first_unread.take().is_some() {
+                self.rebuild(false, cx);
+            }
         }
     }
     pub(super) fn request_older(&mut self, cx: &mut Context<Self>) {

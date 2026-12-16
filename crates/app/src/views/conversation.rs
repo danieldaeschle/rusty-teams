@@ -237,6 +237,8 @@ struct Current {
     /// Rows for this conversation are still being built off the UI thread, and the timeline is
     /// empty until then. The first rebuild that lands resets the feed and finishes the open.
     opening: bool,
+    /// Read while opening: the "New" divider only places the scroll position, then goes.
+    divider_read: bool,
 }
 
 struct ReactionDetails {
@@ -2608,6 +2610,98 @@ mod tests {
         (view, chat_id, total)
     }
 
+    #[gpui_kit::test]
+    fn a_jump_to_an_older_message_waits_for_the_opened_rows(cx: &mut TestAppContext) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let app = cx.update(|cx| view.read(cx).app.clone());
+        let selection = Selection::Chat(chat_id);
+        app.update(cx, |state, cx| {
+            state.select(Selection::Channel("demo-channel-1-1".into()), cx)
+        });
+        cx.run_until_parked();
+        app.update(cx, |state, cx| {
+            state.jump_to_message(selection.clone(), "older-100".into(), cx)
+        });
+        cx.update(|cx| {
+            assert!(view.read(cx).is_opening());
+            assert!(app.read(cx).pending_jump.is_some());
+        });
+
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let this = view.read(cx);
+            assert!(app.read(cx).pending_jump.is_none());
+            assert_eq!(this.highlighted_message.as_deref(), Some("older-100"));
+            assert!(
+                this.rows
+                    .borrow()
+                    .iter()
+                    .any(|row| row.key() == "older-100")
+            );
+        });
+    }
+
+    /// Opens the unread demo chat in an active window and returns whether the divider shows.
+    fn divider_after_opening_unread(
+        demo_sync: Option<std::time::Duration>,
+        cx: &mut TestAppContext,
+    ) -> bool {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            demo_sync,
+            ..Default::default()
+        };
+        let chat_id = "demo-chat-atlas";
+        let (app, view) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, mode));
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (app, view)
+        });
+        let unread = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let chats = &app.read(cx).sidebar.chats;
+                chats.iter().find(|chat| chat.id == chat_id).unwrap().unread
+            })
+        };
+        assert!(unread(cx));
+        view.update(cx, |view, _| view.window_active = true);
+        app.update(cx, |state, cx| {
+            state.select(Selection::Chat(chat_id.into()), cx)
+        });
+        assert!(!unread(cx), "the badge clears before the rows land");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let this = view.read(cx);
+            let marked = this
+                .rows
+                .borrow()
+                .iter()
+                .any(|row| matches!(row, Row::Message(message) if message.new_marker));
+            let current = this.current.as_ref().unwrap();
+            assert!(!current.opening);
+            assert_eq!(current.first_unread.is_some(), marked);
+            marked
+        })
+    }
+
+    #[gpui_kit::test]
+    fn opening_an_unread_chat_drops_the_divider_when_a_fetch_follows(cx: &mut TestAppContext) {
+        let never = std::time::Duration::from_secs(3600);
+        assert!(!divider_after_opening_unread(Some(never), cx));
+    }
+
+    #[gpui_kit::test]
+    fn opening_an_unread_chat_without_a_fetch_keeps_the_divider(cx: &mut TestAppContext) {
+        assert!(divider_after_opening_unread(None, cx));
+    }
+
     fn loaded_and_loader(
         view: &gpui_kit::Entity<ConversationView>,
         cx: &mut TestAppContext,
@@ -2933,24 +3027,28 @@ mod tests {
             organizer_id: "organizer".into(),
             meeting_data: None,
         });
-        cx.update(|cx| {
+        let open = |app: &gpui_kit::Entity<AppState>, cx: &mut gpui_kit::App| {
+            let chat = CallChat::from_state(app.read(cx)).unwrap();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::for_call(app.clone(), &chat, window, cx))
+            })
+            .unwrap()
+            .1
+        };
+        let (app, view) = cx.update(|cx| {
             let app = cx.new(|_| {
                 let mut state = AppState::new(store, Mode::default());
                 state.call = Some(call);
                 state
             });
-            let open = |cx: &mut gpui_kit::App| {
-                let chat = CallChat::from_state(app.read(cx)).unwrap();
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| ConversationView::for_call(app.clone(), &chat, window, cx))
-                })
-                .unwrap()
-                .1
-            };
             app.update(cx, |state, cx| {
                 state.jump_to_message(Selection::Channel(channel.into()), "t1".into(), cx);
             });
-            let view = open(cx);
+            let view = open(&app, cx);
+            (app, view)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
             assert!(app.read(cx).pending_jump.is_some());
             assert_eq!(
                 view.read(cx).outbox_route(None),
@@ -2975,7 +3073,7 @@ mod tests {
                 state.call.as_mut().unwrap().model.meeting_chat =
                     Some("19:meeting_other@thread.v2".into());
             });
-            let separate = open(cx);
+            let separate = open(&app, cx);
             assert_eq!(
                 separate.read(cx).outbox_route(None),
                 (OutboxTarget::Flat, None)
