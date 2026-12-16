@@ -1256,6 +1256,7 @@ dependencies = [
  "image",
  "libc",
  "libwebrtc",
+ "log",
  "ndarray",
  "nokhwa",
  "objc2 0.6.5",
