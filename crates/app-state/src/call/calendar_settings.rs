@@ -39,7 +39,7 @@ impl AppState {
                         .into_iter()
                         .filter_map(|category| Some((category.name, category.preset?)))
                         .collect();
-                    cx.notify();
+                    state.changed(cx);
                 }
                 Err(error) => crate::diagnostics::record(format!(
                     "calendar: Outlook categories not read: {error}"
