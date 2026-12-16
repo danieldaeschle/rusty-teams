@@ -55,6 +55,7 @@ fn main() {
         "src/prohibit_libsrtp_initialization.rs",
         "src/apm.rs",
         "src/noise_hook.rs",
+        "src/vaapi_probe.rs",
         "src/audio_mixer.rs",
         "src/packet_trailer.rs",
     ];
@@ -97,6 +98,7 @@ fn main() {
         "src/prohibit_libsrtp_initialization.cpp",
         "src/apm.cpp",
         "src/noise_hook.cpp",
+        "src/vaapi_probe.cpp",
         "src/audio_mixer.cpp",
         "src/av1_bitstream.cpp",
         "src/packet_trailer.cpp",
