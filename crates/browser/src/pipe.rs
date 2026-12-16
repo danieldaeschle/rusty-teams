@@ -225,6 +225,11 @@ pub(crate) fn spawn_with_pipe(
             let answers = cvt(libc::fcntl(answers_end, libc::F_DUPFD_CLOEXEC, SCRATCH_FD))?;
             cvt(libc::dup2(commands, BROWSER_READS))?;
             cvt(libc::dup2(answers, BROWSER_WRITES))?;
+            #[cfg(target_os = "linux")]
+            {
+                // Only stdio and the two debugging pipe ends belong to the browser.
+                let _ = libc::close_range((BROWSER_WRITES + 1) as u32, u32::MAX, 0);
+            }
             Ok(())
         });
     }
