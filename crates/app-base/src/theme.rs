@@ -406,6 +406,15 @@ pub fn calendar_color(index: usize) -> Hsla {
     }
 }
 
+/// Outline of the Join pill of a running call: purple to blue like Teams, plain in high contrast.
+pub fn running_call_outline() -> Background {
+    let (from, to) = match shade() {
+        Shade::HighContrast => (text(), text()),
+        Shade::Dark | Shade::Light => (color(0x8B5CF6), color(0x2F80ED)),
+    };
+    linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))
+}
+
 pub fn avatar_palette_len() -> usize {
     palette().avatar_palette.len()
 }

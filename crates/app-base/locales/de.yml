@@ -540,6 +540,7 @@ calls:
     call_elsewhere: "Du bist schon in einem Anruf in einer anderen Organisation"
     read_only: Anrufe sind im Nur-Lesen-Modus deaktiviert
     not_callable: Dieser Chat kann nicht angerufen werden
+    live_state_unknown: "Laufender Anruf konnte nicht geprüft werden. Versuche es erneut."
     meeting_unavailable: Dieser Besprechung kann nicht beigetreten werden
     answer_failed: Anruf konnte nicht angenommen werden
     consult_ended: Die Rücksprache ist beendet

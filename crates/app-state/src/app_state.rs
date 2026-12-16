@@ -318,7 +318,17 @@ pub struct AppState {
     pub transcript_panel: Option<AnyView>,
     pub rings: Rings,
     pub live_meetings: HashMap<String, LiveMeeting>,
+    /// Chats shown in their own window.
+    pub popped_out_chats: HashSet<String>,
     pub live_refreshing: HashSet<String>,
+    /// Chats that changed while their request ran, so its answer may be old.
+    pub live_changed: HashSet<String>,
+    /// Group chats whose live state has no expiration and waits for a re-check.
+    pub live_rechecks: HashSet<String>,
+    /// Calls asked for in a group chat while its live state was loading (`true`: with video).
+    pub pending_chat_calls: HashMap<String, bool>,
+    /// Addresses of running calls that could not be joined.
+    pub refused_calls: HashSet<String>,
     pub translation: TranslationState,
     pub section_changes: crate::section_actions::SectionChanges,
 }
@@ -578,7 +588,12 @@ impl AppState {
             transcript_panel: None,
             rings: Rings::default(),
             live_meetings: HashMap::new(),
+            popped_out_chats: HashSet::new(),
             live_refreshing: HashSet::new(),
+            live_changed: HashSet::new(),
+            live_rechecks: HashSet::new(),
+            pending_chat_calls: HashMap::new(),
+            refused_calls: HashSet::new(),
             translation: TranslationState::default(),
             section_changes: crate::section_actions::SectionChanges::default(),
         };

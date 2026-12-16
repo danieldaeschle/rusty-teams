@@ -540,6 +540,7 @@ calls:
     call_elsewhere: "You're already in a call in another org"
     read_only: Calls are off in read-only mode
     not_callable: This chat cannot be called
+    live_state_unknown: "Couldn't check for a running call. Try again."
     meeting_unavailable: This meeting cannot be joined
     answer_failed: Could not answer the call
     consult_ended: The consultation ended
