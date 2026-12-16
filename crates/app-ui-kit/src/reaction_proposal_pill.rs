@@ -105,6 +105,6 @@ fn edit_note(pill: ReactionPill, text: String, key: &str) -> Div {
                 .justify_end()
                 .gap(px(PILL_GAP))
                 .text_size(px(PILL_TEXT_SIZE))
-                .children(pill_links(&pill, key).into_iter().rev()),
+                .children(pill_links(&pill, key)),
         )
 }
