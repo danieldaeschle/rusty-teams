@@ -18,6 +18,7 @@
 #include "livekit/jsep.h"
 
 #include <memory>
+#include <mutex>
 #include <optional>
 
 #include "api/video_codecs/sdp_video_format.h"
@@ -202,7 +203,60 @@ RtpParameters RtpSender::get_parameters() const {
 }
 
 void RtpSender::set_parameters(RtpParameters params) const {
-  auto error = sender_->SetParameters(to_native_rtp_parameters(params));
+  // SetParameters holds the signaling thread until the encoder has taken the
+  // parameters, which can last seconds while a hardware encoder starts. Every
+  // other call on that thread waits with it, so only wait for the worker thread
+  // here. It applies the parameters and reports every refusal; what the encoder
+  // says later is logged.
+  struct Outcome {
+    std::mutex mutex;
+    bool returned = false;
+    webrtc::RTCError error = webrtc::RTCError::OK();
+  };
+  // A sender without a media channel drops the update without calling back.
+  struct Reply {
+    std::shared_ptr<Outcome> outcome;
+    explicit Reply(std::shared_ptr<Outcome> to) : outcome(std::move(to)) {}
+    Reply(Reply&&) = default;
+    ~Reply() {
+      if (outcome) {
+        Finish(webrtc::RTCError(webrtc::RTCErrorType::INVALID_STATE,
+                                "the sender has no media channel"));
+      }
+    }
+    void Finish(webrtc::RTCError result) {
+      auto to = std::move(outcome);
+      std::lock_guard<std::mutex> lock(to->mutex);
+      if (!to->returned) {
+        to->error = std::move(result);
+      } else if (!result.ok()) {
+        RTC_LOG(LS_WARNING) << "Sender parameters failed in the encoder: "
+                            << result.message();
+      }
+    }
+  };
+  auto outcome = std::make_shared<Outcome>();
+  webrtc::RtpParameters native = to_native_rtp_parameters(params);
+  webrtc::Thread* signaling = rtc_runtime_->signaling_thread();
+  signaling->BlockingCall([&] {
+    // An earlier update that completes late ends the caller's transaction, so
+    // take a new one in the same task.
+    native.transaction_id = sender_->GetParameters().transaction_id;
+    sender_->SetParametersAsync(
+        native, [reply = Reply(outcome)](webrtc::RTCError result) mutable {
+          reply.Finish(std::move(result));
+        });
+  });
+  // Both threads run their tasks in order: after these two, a refusal from the
+  // worker thread has arrived.
+  rtc_runtime_->worker_thread()->BlockingCall([] {});
+  signaling->BlockingCall([] {});
+  webrtc::RTCError error = webrtc::RTCError::OK();
+  {
+    std::lock_guard<std::mutex> lock(outcome->mutex);
+    outcome->returned = true;
+    error = std::move(outcome->error);
+  }
   if (!error.ok())
     throw std::runtime_error(serialize_error(to_error(error)));
 }

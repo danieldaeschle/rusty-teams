@@ -132,6 +132,14 @@ impl Capture {
         })
     }
 
+    /// Ends the capture thread when set, without the owner of the capture.
+    pub(crate) fn stop_flag(&self) -> Option<Arc<AtomicBool>> {
+        match self {
+            Capture::Thread { stop, .. } => Some(stop.clone()),
+            Capture::Task(_) => None,
+        }
+    }
+
     /// `release` runs when the capture is stopped, even if its thread hangs.
     pub fn on_stop(mut self, run: impl FnOnce() + Send + Sync + 'static) -> Self {
         if let Capture::Thread { release, .. } = &mut self {

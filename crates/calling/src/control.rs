@@ -24,6 +24,7 @@ use crate::screen::{ShareKind, SharePicker, ShareSource};
 use crate::signaling::{Callee, MeetingTarget};
 use crate::state::CallState;
 use crate::transfer::Replacement;
+use crate::urgent::{Hold, Queued, Urgent};
 use crate::video_frame::{VideoHub, VideoKey, VideoPicture};
 use crate::video_layout::VideoWant;
 use crate::whiteboard::ContentShare;
@@ -229,14 +230,38 @@ pub struct CallHandle {
 }
 
 pub struct CallControl {
-    commands: UnboundedReceiver<CallCommand>,
+    commands: Commands,
     command_sender: UnboundedSender<CallCommand>,
     updates: UnboundedSender<CallUpdate>,
     /// Commands the call loop put off itself. They run first.
-    deferred: Vec<CallCommand>,
+    deferred: Vec<Queued>,
     /// Commands already taken out of the channel, in the order they came.
-    seen: Vec<CallCommand>,
+    seen: Vec<Queued>,
+    urgent: Arc<Urgent>,
+    /// What the command the call loop works on right now keeps silent or stopped.
+    holds: Vec<Hold>,
     pub video: Arc<VideoHub>,
+}
+
+enum Commands {
+    Direct(UnboundedReceiver<CallCommand>),
+    Watched(UnboundedReceiver<Queued>),
+}
+
+impl Commands {
+    async fn recv(&mut self) -> Option<Queued> {
+        match self {
+            Commands::Direct(commands) => commands.recv().await.map(Queued::from),
+            Commands::Watched(commands) => commands.recv().await,
+        }
+    }
+
+    fn try_recv(&mut self) -> Option<Queued> {
+        match self {
+            Commands::Direct(commands) => commands.try_recv().ok().map(Queued::from),
+            Commands::Watched(commands) => commands.try_recv().ok(),
+        }
+    }
 }
 
 pub fn call_channel() -> (CallHandle, CallControl) {
@@ -250,11 +275,13 @@ pub fn call_channel() -> (CallHandle, CallControl) {
             video: video.clone(),
         },
         CallControl {
-            commands: command_receiver,
+            commands: Commands::Direct(command_receiver),
             command_sender,
+            urgent: Urgent::new(update_sender.clone()),
             updates: update_sender,
             deferred: Vec::new(),
             seen: Vec::new(),
+            holds: Vec::new(),
             video,
         },
     )
@@ -262,7 +289,50 @@ pub fn call_channel() -> (CallHandle, CallControl) {
 
 impl CallControl {
     pub fn send(&self, update: CallUpdate) {
-        let _ = self.updates.send(update);
+        self.urgent.report(update);
+    }
+
+    /// From here on mute, camera off and hanging up act before the call loop reads them.
+    /// `muted` is how the call starts.
+    pub(crate) fn watch_urgent(&mut self, muted: bool) {
+        if matches!(self.commands, Commands::Direct(_)) {
+            self.take_waiting();
+        }
+        let Commands::Direct(commands) = &mut self.commands else {
+            return;
+        };
+        let commands = std::mem::replace(commands, unbounded_channel().1);
+        self.urgent.start(muted);
+        // Commands from before count too: a toggle after them means what the user saw.
+        for waiting in [&mut self.deferred, &mut self.seen] {
+            *waiting = std::mem::take(waiting)
+                .into_iter()
+                .map(|queued| self.urgent.take(queued.command))
+                .collect();
+        }
+        self.urgent.show_expected_mute();
+        match self.urgent.watch(commands) {
+            Ok(queued) => self.commands = Commands::Watched(queued),
+            Err(error) => eprintln!("calls: no command thread, the call ends: {error}"),
+        }
+    }
+
+    pub(crate) fn urgent(&self) -> Arc<Urgent> {
+        self.urgent.clone()
+    }
+
+    /// The command the call loop read last is carried out.
+    pub(crate) fn command_done(&mut self) {
+        self.holds.clear();
+    }
+
+    /// The call loop has ended: nothing still waiting may keep the microphone of another call
+    /// silent.
+    pub(crate) fn finish(&mut self) {
+        self.holds.clear();
+        self.deferred.clear();
+        self.seen.clear();
+        self.commands = Commands::Direct(unbounded_channel().1);
     }
 
     pub fn updates(&self) -> UnboundedSender<CallUpdate> {
@@ -274,21 +344,20 @@ impl CallControl {
     }
 
     pub fn defer(&mut self, command: CallCommand) {
-        self.deferred.push(command);
+        self.deferred.push(command.into());
     }
 
     /// Capture can start before the command loop. Apply only the latest background
     /// now, keeping the other setup commands in their original order.
     pub(crate) fn take_background(&mut self) -> Result<Option<BackgroundChoice>> {
-        while let Ok(command) = self.commands.try_recv() {
-            self.seen.push(command);
-        }
+        self.take_waiting();
         // `silence_waits` and `until_hangup` may already have taken a hangup out of the channel.
-        if self.seen.contains(&CallCommand::Hangup) {
+        let hung_up = |queued: &Queued| queued.command == CallCommand::Hangup;
+        if self.seen.iter().any(hung_up) {
             return Err(Error::Cancelled);
         }
         let mut choice = None;
-        let mut take = |command: &CallCommand| match command {
+        let mut take = |queued: &Queued| match &queued.command {
             CallCommand::SetBackground(background) => {
                 choice = Some(background.clone());
                 false
@@ -304,8 +373,8 @@ impl CallControl {
     /// Whether the commands that wait for the call loop unmute a call that starts muted.
     pub fn unmute_waits(&self) -> bool {
         let mut muted = true;
-        for command in self.deferred.iter().chain(&self.seen) {
-            match command {
+        for queued in self.deferred.iter().chain(&self.seen) {
+            match &queued.command {
                 CallCommand::Mute(mute) => muted = mute.target(muted),
                 CallCommand::DisableAudio => return false,
                 _ => {}
@@ -314,14 +383,18 @@ impl CallControl {
         !muted
     }
 
+    fn take_waiting(&mut self) {
+        while let Some(queued) = self.commands.try_recv() {
+            self.seen.push(queued);
+        }
+    }
+
     /// Whether a command that still waits for the call loop silences the microphone. `muted` is
     /// the state before those commands.
     pub fn silence_waits(&mut self, mut muted: bool) -> bool {
-        while let Ok(command) = self.commands.try_recv() {
-            self.seen.push(command);
-        }
-        for command in self.deferred.iter().chain(&self.seen) {
-            match command {
+        self.take_waiting();
+        for queued in self.deferred.iter().chain(&self.seen) {
+            match &queued.command {
                 CallCommand::Mute(mute) => muted = mute.target(muted),
                 CallCommand::DisableAudio
                 | CallCommand::Hold(true)
@@ -334,23 +407,32 @@ impl CallControl {
     }
 
     pub fn try_recv_command(&mut self) -> Option<CallCommand> {
-        if !self.deferred.is_empty() {
-            return Some(self.deferred.remove(0));
-        }
-        if !self.seen.is_empty() {
-            return Some(self.seen.remove(0));
-        }
-        self.commands.try_recv().ok()
+        let queued = match self.take_first() {
+            Some(queued) => Some(queued),
+            None => self.commands.try_recv(),
+        };
+        self.begin(queued)
     }
 
     pub async fn recv(&mut self) -> Option<CallCommand> {
-        if !self.deferred.is_empty() {
-            return Some(self.deferred.remove(0));
-        }
-        if !self.seen.is_empty() {
-            return Some(self.seen.remove(0));
-        }
-        self.commands.recv().await
+        let queued = match self.take_first() {
+            Some(queued) => Some(queued),
+            None => self.commands.recv().await,
+        };
+        self.begin(queued)
+    }
+
+    fn take_first(&mut self) -> Option<Queued> {
+        [&mut self.deferred, &mut self.seen]
+            .into_iter()
+            .find(|waiting| !waiting.is_empty())
+            .map(|waiting| waiting.remove(0))
+    }
+
+    fn begin(&mut self, queued: Option<Queued>) -> Option<CallCommand> {
+        let queued = queued?;
+        self.holds.extend(queued.hold);
+        Some(queued.command)
     }
 
     /// Runs a setup step; a hangup while it is pending cancels it, other commands wait for the call loop.
@@ -359,20 +441,25 @@ impl CallControl {
             commands,
             deferred,
             seen,
+            holds,
             ..
         } = self;
         // `silence_waits` may already have taken it out of the channel.
         if deferred
             .iter()
             .chain(seen.iter())
-            .any(|command| matches!(command, CallCommand::Hangup))
+            .any(|queued| queued.command == CallCommand::Hangup)
         {
             return Err(Error::Cancelled);
         }
         let hangup = async {
             loop {
                 match commands.recv().await {
-                    Some(CallCommand::Hangup) | None => return,
+                    None => return,
+                    Some(queued) if queued.command == CallCommand::Hangup => {
+                        holds.extend(queued.hold);
+                        return;
+                    }
                     Some(other) => seen.push(other),
                 }
             }
@@ -387,6 +474,24 @@ impl CallControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_mute_click_while_joining_with_the_microphone_on_mutes() {
+        let (handle, mut control) = call_channel();
+        let _ = handle.commands.send(CallCommand::Mute(MuteCommand::Unmute));
+        // The engine still starts, so the command waits here before the call watches.
+        assert!(!control.silence_waits(true));
+        control.watch_urgent(true);
+        let _ = handle.commands.send(CallCommand::Mute(MuteCommand::Toggle));
+        assert_eq!(
+            control.recv().await,
+            Some(CallCommand::Mute(MuteCommand::Unmute))
+        );
+        assert_eq!(
+            control.recv().await,
+            Some(CallCommand::Mute(MuteCommand::Mute))
+        );
+    }
 
     #[test]
     fn setup_takes_the_latest_background_without_reordering_other_commands() {

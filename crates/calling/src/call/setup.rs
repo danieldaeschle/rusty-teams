@@ -111,6 +111,9 @@ pub(super) struct DriveState {
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
     pub(super) share_carry: ShareCarry,
+    /// The camera went off while another change waited for its answer; the far side still has
+    /// to be told.
+    pub(super) camera_off_waits: bool,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
     pub(super) sent_replacement: Option<Replacement>,
@@ -280,6 +283,7 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    local_video.attach_urgent(control.urgent());
     if inner.config.wait_for_background
         && (options.start_camera || accept_mode == AcceptMode::Video)
     {
@@ -851,6 +855,7 @@ pub(super) async fn prepare(
         portal_pending,
         glare_resend,
         share_carry: ShareCarry::Idle,
+        camera_off_waits: false,
         deferred_changes,
         remote_direct_share,
         sent_replacement,

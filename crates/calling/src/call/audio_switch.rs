@@ -307,6 +307,7 @@ pub(super) fn sync_software_audio(
             if let Some(notice) = audio.microphone_notice {
                 control.send(CallUpdate::Notice(notice.into()));
             }
+            control.urgent().sound_started(audio.running_flag());
             *software_audio = Some(audio);
         }
         Err(error) => {

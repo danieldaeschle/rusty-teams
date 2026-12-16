@@ -418,12 +418,15 @@ impl CallEngine {
         mut control: CallControl,
     ) -> Result<CallReport> {
         let inner = self.inner.as_ref();
+        let starts_muted = matches!(&plan, Plan::Outgoing(spec) if spec.is_meeting());
+        control.watch_urgent(MuteEffect::initial(starts_muted).muted);
         let _one_call_at_a_time = if options.concurrent {
             None
         } else {
             match control.until_hangup(inner.gate.lock()).await {
                 Ok(guard) => Some(guard),
                 Err(_) => {
+                    control.finish();
                     if let Plan::Incoming(incoming) = &plan {
                         inner.unregister_route(incoming.links.call_id());
                         if let Some(call_leg) = incoming.attached.links.get("callLeg") {
@@ -488,6 +491,10 @@ impl CallEngine {
                     reason: crate::state::EndReason::Cancelled
                 }
             );
+        if let Some(audio) = &live.audio {
+            audio.set_device_tracks_enabled(false);
+        }
+        control.finish();
         tear_down(live, inner, &timeline, &mut report, cancelled).await;
         let recording = recording.lock().await;
         report.recorded_samples = recording.samples.len();
@@ -570,7 +577,10 @@ async fn drive(
     let mut resolved = options.clone();
     let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
     let options = &resolved;
+    let mut working: Option<(&'static str, std::time::Instant)> = None;
     loop {
+        control.command_done();
+        commands::offer_waiting_camera_off(&mut session, control);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
         match signaling_loop::promote_escalation(
             &mut session,
@@ -606,6 +616,7 @@ async fn drive(
             && session.next.is_none()
             && session.glare_resend.is_none()
             && reconnect_deadline.is_some_and(|end| end > Instant::now());
+        record_slow_step(timeline, working.take());
         let wake = tokio::select! {
             Some(callback) = session.callbacks.recv() => DriveWake::Callback(callback),
             Some(result) = session.echo_add_rx.recv(), if echo_add_pending => DriveWake::EchoAdd(result),
@@ -643,6 +654,7 @@ async fn drive(
                 DriveWake::ShareCarry
             }
         };
+        working = Some((wake.name(), std::time::Instant::now()));
         let step = match wake {
             DriveWake::Callback(callback) => {
                 signaling_loop::on_callback(
@@ -892,6 +904,7 @@ async fn drive(
             setup::DriveStep::Stay => {}
         }
     }
+    record_slow_step(timeline, working.take());
     if session.software_audio.is_some() {
         timeline.record("software audio", "stopping before tear down");
         drop(session.software_audio);
@@ -920,6 +933,47 @@ enum DriveWake {
     OutgoingTimeout,
     KeepAlive,
     ShareCarry,
+}
+
+impl DriveWake {
+    fn name(&self) -> &'static str {
+        match self {
+            DriveWake::Callback(_) => "Trouter callback",
+            DriveWake::EchoAdd(_) => "echo bot",
+            DriveWake::Peer(_) => "peer event",
+            DriveWake::NextPeer(_) => "next peer event",
+            DriveWake::Command(_) => "command",
+            DriveWake::MicrophoneOpened(_) => "microphone opened",
+            DriveWake::Stats => "stats",
+            DriveWake::Device(_) | DriveWake::DeviceSettle => "devices",
+            DriveWake::RestartIce => "ICE restart",
+            DriveWake::Reconnect => "reconnect",
+            DriveWake::Leave => "leave",
+            DriveWake::NextPeerTimeout => "next peer timeout",
+            DriveWake::Glare => "glare",
+            DriveWake::SamePeerTimeout | DriveWake::SamePeerGrace => "same peer timeout",
+            DriveWake::OutgoingTimeout => "outgoing timeout",
+            DriveWake::KeepAlive => "keep alive",
+            DriveWake::ShareCarry => "share on its own line",
+        }
+    }
+}
+
+const SLOW_STEP: Duration = Duration::from_millis(500);
+
+/// Names each step that kept the call loop from its next event, for the call report.
+fn record_slow_step(timeline: &Timeline, step: Option<(&'static str, std::time::Instant)>) {
+    if let Some((name, started)) = step
+        && started.elapsed() >= SLOW_STEP
+    {
+        timeline.record(
+            "call loop busy",
+            format!(
+                "{} ms in {name}, network waits included",
+                started.elapsed().as_millis()
+            ),
+        );
+    }
 }
 
 fn far_future() -> Instant {

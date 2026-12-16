@@ -87,6 +87,12 @@ pub mod native {
             Self { handle: vs_imp::NativeVideoSource::new(resolution, is_screencast) }
         }
 
+        /// Creates a source that sends nothing before the first capture; see
+        /// the native source for why a camera wants that.
+        pub fn new_without_keepalive(resolution: VideoResolution, is_screencast: bool) -> Self {
+            Self { handle: vs_imp::NativeVideoSource::new_without_keepalive(resolution, is_screencast) }
+        }
+
         /// Creates a source for pre-encoded access units: no raw black-frame
         /// keepalive is injected before the first capture.
         pub fn new_encoded(resolution: VideoResolution) -> Self {
