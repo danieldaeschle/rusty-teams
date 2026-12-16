@@ -1,0 +1,316 @@
+use gpui_kit::component::input::{Input, InputContentType, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use integrations::mqtt::{MqttSettings, MqttTopics};
+use integrations::status::PublisherStatus;
+
+use super::rows::{ROW_INSET, caption, control_row, stacked_field, toggle_row};
+use crate::app_state::AppState;
+use crate::i18n::{tr, tr_with};
+use crate::theme;
+
+const FIELD_WIDTH: f32 = 120.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MqttField {
+    Host,
+    Port,
+    Username,
+    Password,
+    TopicPrefix,
+}
+
+/// The MQTT server, Home Assistant discovery and the live connection state.
+pub struct MqttView {
+    app: Entity<AppState>,
+    host: Entity<InputState>,
+    port: Entity<InputState>,
+    username: Entity<InputState>,
+    password: Entity<InputState>,
+    topic_prefix: Entity<InputState>,
+    port_invalid: bool,
+    _subscriptions: [Subscription; 5],
+}
+
+impl MqttView {
+    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = app.read(cx).mqtt_settings();
+        let host = text_input(window, cx, &settings.host, "broker.example");
+        let port = text_input(window, cx, &settings.port.to_string(), "");
+        let username = text_input(window, cx, &settings.username, "");
+        let password = cx.new(|cx| InputState::new(window, cx));
+        password.update(cx, |input, cx| {
+            input.toggle_masked(window, cx);
+            input.set_value(settings.password.clone(), window, cx);
+        });
+        let topic_prefix = text_input(window, cx, &settings.topic_prefix, "rusty-teams");
+        let subscriptions = [
+            cx.subscribe_in(&host, window, |view, input, event, window, cx| {
+                view.commit(MqttField::Host, input, event, window, cx)
+            }),
+            cx.subscribe_in(&port, window, |view, input, event, window, cx| {
+                view.commit(MqttField::Port, input, event, window, cx)
+            }),
+            cx.subscribe_in(&username, window, |view, input, event, window, cx| {
+                view.commit(MqttField::Username, input, event, window, cx)
+            }),
+            cx.subscribe_in(&password, window, |view, input, event, window, cx| {
+                view.commit(MqttField::Password, input, event, window, cx)
+            }),
+            cx.subscribe_in(&topic_prefix, window, |view, input, event, window, cx| {
+                view.commit(MqttField::TopicPrefix, input, event, window, cx)
+            }),
+        ];
+        MqttView {
+            app,
+            host,
+            port,
+            username,
+            password,
+            topic_prefix,
+            port_invalid: false,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn commit(
+        &mut self,
+        field: MqttField,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+            return;
+        }
+        let typed = input.read(cx).value().to_string();
+        let mut settings = self.app.read(cx).mqtt_settings();
+        match field {
+            MqttField::Host => {
+                settings.host = typed.trim().to_owned();
+                self.remember(input, &settings.host, window, cx);
+            }
+            MqttField::Port => {
+                let Some(port) = typed.trim().parse::<u16>().ok().filter(|port| *port > 0) else {
+                    self.port_invalid = true;
+                    cx.notify();
+                    return;
+                };
+                self.port_invalid = false;
+                settings.port = port;
+                self.remember(input, &port.to_string(), window, cx);
+            }
+            MqttField::Username => {
+                settings.username = typed.trim().to_owned();
+                self.remember(input, &settings.username, window, cx);
+            }
+            MqttField::Password => settings.password = typed,
+            MqttField::TopicPrefix => {
+                settings.topic_prefix = typed.trim().trim_matches('/').to_owned();
+                self.remember(input, &settings.topic_prefix, window, cx);
+            }
+        }
+        self.app
+            .update(cx, |state, cx| state.save_mqtt_settings(settings, cx));
+        cx.notify();
+    }
+
+    fn remember(
+        &self,
+        input: &Entity<InputState>,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        input.update(cx, |input, cx| input.set_value(value, window, cx));
+    }
+
+    fn set(&mut self, settings: MqttSettings, cx: &mut Context<Self>) {
+        self.app
+            .update(cx, |state, cx| state.save_mqtt_settings(settings, cx));
+        cx.notify();
+    }
+
+    fn status_detail(settings: &MqttSettings, status: &PublisherStatus) -> String {
+        if !settings.enabled {
+            return tr("settings.mqtt.off");
+        }
+        if !settings.has_server() {
+            return tr("settings.mqtt.no_server");
+        }
+        if status.connected {
+            return tr_with(
+                "settings.mqtt.connected",
+                &[
+                    ("host", settings.host.trim()),
+                    ("port", &settings.port.to_string()),
+                ],
+            );
+        }
+        if let Some(error) = &status.last_error {
+            return tr_with("settings.mqtt.last_error", &[("error", error.as_str())]);
+        }
+        tr("settings.mqtt.connecting")
+    }
+}
+
+fn text_input(
+    window: &mut Window,
+    cx: &mut Context<MqttView>,
+    value: &str,
+    placeholder: &str,
+) -> Entity<InputState> {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    input.update(cx, |input, cx| input.set_value(value, window, cx));
+    input
+}
+
+fn topic_rows(topics: &MqttTopics, cx: &Context<MqttView>) -> impl IntoElement {
+    let mono_font = cx.theme().mono_font_family.clone();
+    let row = |topic: &str| {
+        div()
+            .max_w(px(360.))
+            .truncate()
+            .text_size(px(11.))
+            .font_family(mono_font.clone())
+            .text_color(theme::text_faint())
+            .child(topic.to_owned())
+    };
+    v_flex()
+        .gap(px(2.))
+        .child(row(&topics.state))
+        .child(row(&topics.camera_set))
+        .child(row(&topics.microphone_set))
+        .child(row(&topics.raise_hand_set))
+}
+
+impl Render for MqttView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.app.read(cx);
+        let settings = state.mqtt_settings();
+        let status = state.mqtt_status();
+        let account = state.account.name().map(str::to_owned);
+        let topics = settings.topics(account.as_deref());
+        let enabled = settings.enabled;
+        let home_assistant = settings.home_assistant;
+        let use_tls = settings.use_tls;
+        let detail = Self::status_detail(&settings, &status);
+        let status_color = if !settings.is_live() {
+            theme::text_muted()
+        } else if status.connected {
+            theme::green()
+        } else if status.last_error.is_some() {
+            theme::red_soft()
+        } else {
+            theme::amber()
+        };
+
+        v_flex()
+            .w_full()
+            .child(caption(tr("settings.caption.server")))
+            .child(
+                toggle_row(
+                    "mqtt-enabled",
+                    tr("settings.mqtt.enabled"),
+                    detail.clone(),
+                    status_color,
+                    enabled,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let mut settings = this.app.read(cx).mqtt_settings();
+                    settings.enabled = !enabled;
+                    this.set(settings, cx);
+                })),
+            )
+            .child(stacked_field(
+                tr("settings.mqtt.host"),
+                tr("settings.mqtt.host_detail"),
+                Input::new(&self.host),
+            ))
+            .child(stacked_field(
+                tr("settings.mqtt.port"),
+                tr("settings.mqtt.port_detail"),
+                div().w(px(FIELD_WIDTH)).child(Input::new(&self.port)),
+            ))
+            .when(self.port_invalid, |form| {
+                form.child(
+                    div()
+                        .px(px(ROW_INSET))
+                        .pb(px(4.))
+                        .text_size(px(12.))
+                        .text_color(theme::red_soft())
+                        .child(tr("settings.mqtt.port_invalid")),
+                )
+            })
+            .child(
+                toggle_row(
+                    "mqtt-tls",
+                    tr("settings.mqtt.tls"),
+                    tr("settings.mqtt.tls_detail"),
+                    theme::text_muted(),
+                    use_tls,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let mut settings = this.app.read(cx).mqtt_settings();
+                    settings.use_tls = !use_tls;
+                    this.set(settings, cx);
+                })),
+            )
+            .child(stacked_field(
+                tr("settings.mqtt.username"),
+                tr("settings.mqtt.username_detail"),
+                Input::new(&self.username),
+            ))
+            .child(stacked_field(
+                tr("settings.mqtt.password"),
+                tr("settings.mqtt.password_detail"),
+                Input::new(&self.password)
+                    .content_type(InputContentType::Password)
+                    .mask_toggle(),
+            ))
+            .child(stacked_field(
+                tr("settings.mqtt.topic_prefix"),
+                tr("settings.mqtt.topic_prefix_detail"),
+                Input::new(&self.topic_prefix),
+            ))
+            .child(caption(tr("settings.caption.home_assistant")))
+            .child(
+                toggle_row(
+                    "mqtt-home-assistant",
+                    tr("settings.mqtt.home_assistant"),
+                    tr("settings.mqtt.home_assistant_detail"),
+                    theme::text_muted(),
+                    home_assistant,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let mut settings = this.app.read(cx).mqtt_settings();
+                    settings.home_assistant = !home_assistant;
+                    this.set(settings, cx);
+                })),
+            )
+            .child(caption(tr("settings.caption.status")))
+            .child(control_row(
+                tr("settings.mqtt.connection"),
+                "",
+                h_flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .child(div().size(px(8.)).rounded_full().bg(status_color))
+                    .child(
+                        div()
+                            .max_w(px(360.))
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(theme::text_muted())
+                            .child(detail),
+                    ),
+            ))
+            .child(control_row(
+                tr("settings.mqtt.topics"),
+                "",
+                topic_rows(&topics, cx),
+            ))
+    }
+}

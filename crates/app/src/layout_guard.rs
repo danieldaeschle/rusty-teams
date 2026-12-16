@@ -401,7 +401,7 @@ mod frames {
         SettingsSection::Agents,
         "Agents pages carry their own PAGE_PADDING side inset, the body narrows its side padding to keep the text edge",
     )];
-    const SETTINGS_SECTIONS: [SettingsSection; 12] = [
+    const SETTINGS_SECTIONS: [SettingsSection; 13] = [
         SettingsSection::General,
         SettingsSection::Notifications,
         SettingsSection::Appearance,
@@ -412,6 +412,7 @@ mod frames {
         SettingsSection::Devices,
         SettingsSection::Agents,
         SettingsSection::Mcp,
+        SettingsSection::Mqtt,
         SettingsSection::Help,
         SettingsSection::About,
     ];

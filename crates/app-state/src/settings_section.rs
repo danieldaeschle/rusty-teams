@@ -14,6 +14,7 @@ pub enum SettingsSection {
     Devices,
     Agents,
     Mcp,
+    Mqtt,
     Help,
     About,
 }

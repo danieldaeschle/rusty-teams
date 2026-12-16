@@ -412,6 +412,7 @@ fn main() {
                 events.forward(state.clone(), cx);
             }
             loaded_orgs::install(state.clone(), guests, cx);
+            state.update(cx, |state, cx| state.start_status_publisher(cx));
 
             // The main window decides when to quit (see `main_window`): closing it into
             // the tray leaves the app running without windows.

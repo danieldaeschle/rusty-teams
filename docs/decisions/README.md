@@ -58,6 +58,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0041](0041-guest-orgs-switch-in-place.md) | Guest orgs switch in place and stay loaded |
 | [0042](0042-macos-parks-the-idle-teams-tab.md) | macOS parks the idle Teams tab too |
 | [0043](0043-opus-sends-in-band-fec.md) | Our Opus encoder sends in-band FEC |
+| [0043](0043-status-integrations.md) | Outgoing status integrations behind one interface |
 | [0044](0044-macos-reopens-playout-on-output-format-change.md) | macOS reopens the playout when the output format changes |
 | [0045](0045-chromium-sign-in-browser-uses-a-debugging-pipe.md) | A Chromium sign-in browser talks DevTools over a pipe |
 

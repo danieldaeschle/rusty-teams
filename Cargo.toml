@@ -35,6 +35,7 @@ app-ui-kit = { path = "crates/app-ui-kit" }
 agents = { path = "crates/agents" }
 session = { path = "crates/session" }
 graph = { path = "crates/graph" }
+integrations = { path = "crates/integrations" }
 store = { path = "crates/store" }
 mcp = { path = "crates/mcp" }
 teams-core = { path = "crates/core" }

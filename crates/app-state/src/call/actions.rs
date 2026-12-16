@@ -919,6 +919,37 @@ impl AppState {
         self.send_call_command(CallCommand::SetCamera(on));
     }
 
+    /// Turns the camera on or off as asked, for example by the MQTT switch. Only a live
+    /// call has a camera to change.
+    pub fn set_call_camera(&mut self, on: bool, _cx: &mut Context<Self>) {
+        let Some(call) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.is_live() && call.model.can_use_camera())
+        else {
+            return;
+        };
+        if call.model.camera_on != on {
+            self.send_call_command(CallCommand::SetCamera(on));
+        }
+    }
+
+    /// Mutes or unmutes as asked, for example by the MQTT switch. Unmuting obeys the
+    /// same limits as the button.
+    pub fn set_call_muted(&mut self, muted: bool, _cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_ref().filter(|call| call.model.is_live()) else {
+            return;
+        };
+        if call.model.muted == muted {
+            return;
+        }
+        if muted {
+            self.send_call_command(CallCommand::Mute(MuteCommand::Mute));
+        } else if call.model.can_unmute() {
+            self.send_call_command(CallCommand::Mute(MuteCommand::Unmute));
+        }
+    }
+
     pub fn set_call_mic(&mut self, settings: MicSettings, cx: &mut Context<Self>) {
         self.call_mic = settings;
         save_mic(&self.store, settings);
@@ -1137,6 +1168,20 @@ impl AppState {
     }
 
     pub fn toggle_call_hand(&mut self, cx: &mut Context<Self>) {
+        let Some(raised) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.is_active() && call.model.has_reaction_controls())
+            .map(|call| call.model.own_hand.is_none())
+        else {
+            return;
+        };
+        self.set_call_hand_raised(raised, cx);
+    }
+
+    /// Raises or lowers the local hand as asked, for example by the MQTT switch. Only a
+    /// running meeting or group call has a hand to change.
+    pub fn set_call_hand_raised(&mut self, raised: bool, cx: &mut Context<Self>) {
         let Some(call) = self
             .call
             .as_mut()
@@ -1144,7 +1189,9 @@ impl AppState {
         else {
             return;
         };
-        let raised = call.model.own_hand.is_none();
+        if call.model.own_hand.is_some() == raised {
+            return;
+        }
         call.model.own_hand = raised.then_some(u64::MAX);
         self.send_call_command(CallCommand::SetHand(raised));
         if raised {

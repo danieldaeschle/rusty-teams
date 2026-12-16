@@ -19,7 +19,11 @@ pub const TEAMS_GROUP: [SettingsSection; 8] = [
     SettingsSection::CalendarAccounts,
     SettingsSection::Devices,
 ];
-pub const RUSTY_GROUP: [SettingsSection; 2] = [SettingsSection::Agents, SettingsSection::Mcp];
+pub const RUSTY_GROUP: [SettingsSection; 3] = [
+    SettingsSection::Agents,
+    SettingsSection::Mcp,
+    SettingsSection::Mqtt,
+];
 const ITEM_MIN_HEIGHT: f32 = 32.;
 const ITEM_PADDING_Y: f32 = 6.;
 const ITEM_LINE_HEIGHT: f32 = 20.;
@@ -123,6 +127,12 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             "Model Context Protocol".to_owned(),
             tr("settings.mcp.conversation_access"),
         ],
+        SettingsSection::Mqtt => vec![
+            tr("settings.mqtt.enabled"),
+            tr("settings.mqtt.host"),
+            tr("settings.mqtt.home_assistant"),
+            tr("settings.mqtt.topic_prefix"),
+        ],
         SettingsSection::Help => vec![
             tr("settings.help.create_bundle"),
             tr("settings.help.open_issue"),
@@ -163,6 +173,7 @@ pub fn label(section: SettingsSection) -> String {
         SettingsSection::Devices => tr("settings.nav.devices"),
         SettingsSection::Agents => tr("settings.nav.agents"),
         SettingsSection::Mcp => tr("settings.nav.mcp"),
+        SettingsSection::Mqtt => tr("settings.nav.mqtt"),
         SettingsSection::Help => tr("settings.nav.help"),
         SettingsSection::About => tr("settings.nav.about"),
     }
@@ -180,6 +191,7 @@ fn icon_name(section: SettingsSection) -> IconName {
         SettingsSection::Devices => IconName::Headphones,
         SettingsSection::Agents => IconName::Bot,
         SettingsSection::Mcp => IconName::Plug,
+        SettingsSection::Mqtt => IconName::Router,
         SettingsSection::Help => IconName::BookOpen,
         SettingsSection::About => IconName::Info,
     }
@@ -205,6 +217,7 @@ fn element_id(section: SettingsSection) -> &'static str {
         SettingsSection::Devices => "settings-nav-devices",
         SettingsSection::Agents => "settings-nav-agents",
         SettingsSection::Mcp => "settings-nav-mcp",
+        SettingsSection::Mqtt => "settings-nav-mqtt",
         SettingsSection::Help => "settings-nav-help",
         SettingsSection::About => "settings-nav-about",
     }
@@ -463,6 +476,12 @@ mod tests {
             ],
             SettingsSection::Calendar => &super::CALENDAR_VIEW_TERMS,
             SettingsSection::CalendarAccounts => &super::CALENDAR_ACCOUNTS_TERMS,
+            SettingsSection::Mqtt => &[
+                "settings.mqtt.enabled",
+                "settings.mqtt.host",
+                "settings.mqtt.home_assistant",
+                "settings.mqtt.topic_prefix",
+            ],
             _ => &[],
         }
     }
@@ -488,6 +507,7 @@ mod tests {
             (SettingsSection::Devices, include_str!("devices.rs")),
             (SettingsSection::Calendar, include_str!("calendar.rs")),
             (SettingsSection::CalendarAccounts, calendar_accounts_source),
+            (SettingsSection::Mqtt, include_str!("mqtt.rs")),
         ];
         for (section, source) in pages {
             for key in search_term_keys(section) {

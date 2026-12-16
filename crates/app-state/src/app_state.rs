@@ -254,6 +254,8 @@ pub struct AppState {
     // the window that asked, so the viewer opens there and not behind a call window
     pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
+    /// MQTT and future outgoing status integrations (ADR 0043).
+    pub(crate) status_bridge: crate::status_publisher::StatusBridge,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub weekly_pause: crate::notify::pause::WeeklyPause,
     pub own_email: String,
@@ -434,6 +436,7 @@ impl AppState {
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
         let calendar_prefs = crate::call::calendar_prefs::load_calendar_prefs(&store);
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
+        let status_bridge = crate::status_publisher::StatusBridge::load(&store);
         let mut state = AppState {
             account: Account::default(),
             browser: None,
@@ -522,6 +525,7 @@ impl AppState {
             forward_selection: None,
             media_viewer_request: None,
             own_status: PresenceStatus::default(),
+            status_bridge,
             notifications_paused_until,
             weekly_pause,
             own_email: String::new(),

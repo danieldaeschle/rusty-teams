@@ -11,6 +11,7 @@ mod general;
 mod google_client_form;
 mod help;
 mod mcp;
+mod mqtt;
 mod nav;
 mod notifications;
 mod regional;

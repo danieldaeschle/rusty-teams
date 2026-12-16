@@ -33,6 +33,7 @@ gpui-kit.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
 graph.workspace = true
+integrations.workspace = true
 libloading = "0.8"
 log = "0.4"
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }

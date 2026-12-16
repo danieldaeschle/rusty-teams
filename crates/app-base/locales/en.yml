@@ -57,6 +57,7 @@ settings:
     devices: Devices
     agents: Agents
     mcp: MCP
+    mqtt: MQTT
     help: Help
     about: About
     agent_runs: "Agent runs"
@@ -129,11 +130,13 @@ settings:
     chat_list: "CHAT LIST"
     chats: "CHATS"
     diagnostics: "DIAGNOSTICS"
+    home_assistant: "HOME ASSISTANT"
     install: "INSTALL"
     meetings_and_calls: "MEETINGS AND CALLS"
     people: "PEOPLE"
     ringtones: "RINGTONES"
     server: "SERVER"
+    status: "STATUS"
     teams_and_channels: "TEAMS AND CHANNELS"
   calendar:
     section_google: GOOGLE
@@ -418,6 +421,30 @@ settings:
     write: "Write messages and reactions"
     write_detail: "Agents can answer in the chats and channels above"
     wsl_warning: "WSL agents cannot reach 127.0.0.1 on Windows. Add networkingMode=mirrored to .wslconfig and run wsl --shutdown."
+  mqtt:
+    connected: "Connected to %{host}:%{port}"
+    connecting: "Waiting for the broker"
+    connection: "Connection"
+    enabled: "Publish my status"
+    home_assistant: "Home Assistant discovery"
+    home_assistant_detail: "Creates the status sensors and the camera, microphone and raise-hand switches"
+    host: "Broker"
+    host_detail: "Host name or IP address"
+    last_error: "Could not connect: %{error}"
+    no_server: "Add a broker above to start publishing"
+    off: "Off - nothing is sent"
+    password: "Password"
+    password_detail: "Stored on this computer; never written to logs"
+    port: "Port"
+    port_detail: "Usually 1883, or 8883 with TLS"
+    port_invalid: "Enter a port from 1 to 65535. Nothing was saved."
+    tls: "TLS"
+    tls_detail: "Encrypted connection to the broker"
+    topic_prefix: "Topic prefix"
+    topic_prefix_detail: "Topics go under <prefix>/<device>; the switches write to /camera/set, /microphone/set and /raise_hand/set"
+    topics: "Topics"
+    username: "Username"
+    username_detail: "Leave empty for an anonymous broker"
   search_placeholder: "Find in Settings"
   sound_choice:
     default: "Default"
