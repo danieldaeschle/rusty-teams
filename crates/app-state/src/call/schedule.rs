@@ -555,7 +555,9 @@ impl AppState {
             return receiver;
         }
         if self.mode.read_only {
-            let _ = sender.send(Err(app_base::ui_locale::tr("calls.meeting.err_read_only")));
+            let _ = sender.send(Err(app_base::ui_locale::tr(
+                "calendar.forward.err_read_only",
+            )));
             return receiver;
         }
         let Some(launcher) = self.call_launcher.clone() else {
