@@ -501,6 +501,10 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("user apps"))
+    }
+
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
         Err(Error::Unsupported("card actions"))
     }
@@ -1522,6 +1526,10 @@ impl Remote for Graph {
 
     async fn chat_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
+    }
+
+    async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session()).user_apps().await?)
     }
 
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
