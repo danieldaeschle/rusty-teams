@@ -102,6 +102,7 @@ fn parse_event(
             .map(str::to_owned),
         ical_uid: text(entry, "iCalUID"),
         event_type: None,
+        is_series_master: false,
         last_modified: None,
         time_zone: entry
             .pointer("/start/timeZone")

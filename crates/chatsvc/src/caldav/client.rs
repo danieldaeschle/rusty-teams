@@ -386,6 +386,7 @@ fn to_calendar_event(
         organizer_address: parsed.organizer.as_ref().and_then(|(_, a)| a.clone()),
         ical_uid: Some(parsed.uid.clone()),
         event_type: None,
+        is_series_master: false,
         last_modified: None,
         time_zone: None,
         sensitivity: None,

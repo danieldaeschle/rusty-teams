@@ -77,6 +77,9 @@ pub fn merge_calendar_events(
             if existing.event_type.is_none() {
                 existing.event_type = event.event_type.clone();
             }
+            if event.is_series_master {
+                existing.is_series_master = true;
+            }
             if existing.last_modified.is_none() {
                 existing.last_modified = event.last_modified;
             }

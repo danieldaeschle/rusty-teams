@@ -8,8 +8,8 @@ use session::{GRAPH, Request, Scope};
 use super::schedule::CALENDARS_SCOPE;
 use super::{
     Calendar, CalendarEvent, CalendarSource, attendees_from_entry, body_html_text,
-    body_preview_text, event_type, last_modified, location_text, response_counts_from_attendees,
-    sensitivity, series_flag, series_master_id, text, time_zone,
+    body_preview_text, event_type, is_series_master, last_modified, location_text,
+    response_counts_from_attendees, sensitivity, series_flag, series_master_id, text, time_zone,
 };
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
@@ -227,6 +227,7 @@ fn parse_graph_event(entry: &Value, local: FixedOffset) -> Option<CalendarEvent>
             .map(str::to_owned),
         ical_uid: text(entry, "iCalUId"),
         event_type: event_type(entry),
+        is_series_master: is_series_master(entry),
         last_modified: last_modified(entry),
         time_zone: time_zone(entry),
         sensitivity: sensitivity(entry),
