@@ -1803,6 +1803,7 @@ impl AppState {
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
         self.new_chat = true;
+        self.pending_jump = None;
         cx.emit(AppEvent::Selection);
         cx.notify();
     }
@@ -1829,6 +1830,9 @@ impl AppState {
             }
             return;
         }
+        // A jump whose conversation was left before its rows landed must not run on a later visit.
+        self.pending_jump
+            .take_if(|jump| jump.selection != selection);
         let conversation_id = selection.conversation_id().to_owned();
         self.selection = Some(selection);
         self.keep_unread = None;

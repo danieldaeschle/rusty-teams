@@ -94,6 +94,7 @@ impl ConversationView {
             window_request: None,
             opening: true,
             divider_read: false,
+            changed_while_opening: false,
         });
         let state = self.app.read(cx);
         self.opened_offline = state.engine.is_none() && !state.mode.demo;
@@ -913,7 +914,9 @@ impl ConversationView {
         let current = self.current.as_mut().expect("checked by the plan");
         let opening = std::mem::take(&mut current.opening);
         let divider_read = std::mem::take(&mut current.divider_read);
+        let changed_while_opening = std::mem::take(&mut current.changed_while_opening);
         let reset = reset || opening;
+        let syncing_messages = plan.syncing_messages || current.sync.messages;
         let first_unread = current.first_unread.clone();
         let posts_new_after = current.posts_new_after;
         current.loaded_limit = plan.limit;
@@ -925,7 +928,7 @@ impl ConversationView {
         let in_feed = current.mode == ViewMode::ThreadList;
         let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);
         let appear_live =
-            !built.placeholders && !in_feed && plan.window.is_none() && !current.sync.messages;
+            !built.placeholders && !in_feed && plan.window.is_none() && !syncing_messages;
         let mut rows = built.rows;
         let local: Vec<MessageRow> = if plan.window.is_some() {
             Vec::new()
@@ -988,6 +991,15 @@ impl ConversationView {
                 self.drop_divider(cx);
             }
             self.finish_open(cx);
+            if changed_while_opening {
+                self.rebuild_in_background(cx);
+            }
+        }
+    }
+    /// Builds the rows of an opening conversation now, for an action that needs them.
+    pub(super) fn land_opening_rows(&mut self, cx: &mut Context<Self>) {
+        if self.is_opening() {
+            self.rebuild(true, cx);
         }
     }
     pub(super) fn apply_rows(
@@ -1593,7 +1605,13 @@ impl ConversationView {
                         "chat: older page, {} messages",
                         records.len()
                     ));
-                    current.loaded_limit = current.loaded_count + records.len();
+                    let grown = current.loaded_count + records.len();
+                    // While the chat opens again nothing is counted yet.
+                    current.loaded_limit = if current.opening {
+                        current.loaded_limit.max(grown)
+                    } else {
+                        grown
+                    };
                     self.anchor_older(cx);
                 }
             }

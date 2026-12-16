@@ -239,6 +239,9 @@ struct Current {
     opening: bool,
     /// Read while opening: the "New" divider only places the scroll position, then goes.
     divider_read: bool,
+    /// Messages arrived while opening. The running build lands first, so a steady stream of
+    /// them cannot hold the open back, and one more build follows.
+    changed_while_opening: bool,
 }
 
 struct ReactionDetails {
@@ -1099,7 +1102,10 @@ impl ConversationView {
                     if self.shared_active() || self.recap_active() || self.channel_details_open {
                         self.refresh_shared_items(cx);
                     }
-                    self.rebuild_in_background(cx);
+                    match self.current.as_mut() {
+                        Some(current) if current.opening => current.changed_while_opening = true,
+                        _ => self.rebuild_in_background(cx),
+                    }
                     self.mark_read(ReadTrigger::Incoming, cx);
                     self.on_pins_changed(conversation_id, cx);
                 }
@@ -1284,6 +1290,7 @@ impl ConversationView {
     }
 
     pub fn reply_to_latest_from_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.land_opening_rows(cx);
         let key = self
             .rows
             .borrow()
@@ -2638,6 +2645,60 @@ mod tests {
                     .iter()
                     .any(|row| row.key() == "older-100")
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_left_before_its_rows_land_does_not_run_later(cx: &mut TestAppContext) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let app = cx.update(|cx| view.read(cx).app.clone());
+        let selection = Selection::Chat(chat_id);
+        let channel = Selection::Channel("demo-channel-1-1".into());
+        app.update(cx, |state, cx| state.select(channel.clone(), cx));
+        cx.run_until_parked();
+        app.update(cx, |state, cx| {
+            state.jump_to_message(selection.clone(), "older-100".into(), cx)
+        });
+        app.update(cx, |state, cx| state.select(channel, cx));
+        cx.run_until_parked();
+        app.update(cx, |state, cx| state.select(selection, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(app.read(cx).pending_jump.is_none());
+            assert!(view.read(cx).highlighted_message.is_none());
+        });
+        assert_eq!(loaded_and_loader(&view, cx), (super::CHAT_OPEN_LIMIT, true));
+    }
+
+    #[gpui_kit::test]
+    fn messages_that_arrive_while_opening_land_after_the_first_rows(cx: &mut TestAppContext) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let app = cx.update(|cx| view.read(cx).app.clone());
+        app.update(cx, |state, cx| {
+            state.select(Selection::Channel("demo-channel-1-1".into()), cx)
+        });
+        cx.run_until_parked();
+        app.update(cx, |state, cx| {
+            state.select(Selection::Chat(chat_id.clone()), cx)
+        });
+        let generation = cx.update(|cx| view.read(cx).rebuild_generation);
+        app.update(cx, |state, cx| {
+            let mut arrived = state.store.messages(&chat_id, None, 1).unwrap().remove(0);
+            arrived.message_id = "arrived".into();
+            arrived.created_at += chrono::Duration::minutes(1);
+            state.store.upsert_messages(&[arrived]).unwrap();
+            cx.emit(crate::app_state::AppEvent::Messages(chat_id.clone()));
+        });
+        cx.update(|cx| {
+            let this = view.read(cx);
+            assert!(this.is_opening());
+            assert_eq!(this.rebuild_generation, generation, "the build goes on");
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let this = view.read(cx);
+            assert!(!this.is_opening());
+            assert!(this.rows.borrow().iter().any(|row| row.key() == "arrived"));
         });
     }
 
