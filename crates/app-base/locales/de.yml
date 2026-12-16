@@ -1602,6 +1602,9 @@ conversation:
   no_posts: "In diesem Kanal gibt es noch keine Beiträge"
 proposal:
   send_and_allow: Senden und erlauben für
+  duration_minutes: "%{minutes} Min."
+  duration_hours: "%{hours} Std."
+  duration_hours_minutes: "%{hours} Std. %{minutes} Min."
   free_writing: "%{agent} schreibt hier bis %{time} ohne Prüfung"
   just_now: gerade eben
   minutes_ago: "vor %{count} Min."
@@ -1614,6 +1617,10 @@ proposal:
   mentions: "Erwähnungen: %{names}"
   edit: Bearbeiten
   discard: Verwerfen
+  request_changes: Änderung wünschen
+  request_changes_placeholder: "Was soll %{agent} ändern?"
+  send_feedback: "An %{agent} senden"
+  revision_waiting: "Wartet auf neue Fassung von %{agent}: %{feedback}"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs und Sticker"
   placeholder: Nachricht eingeben
@@ -2269,6 +2276,10 @@ chat_menu:
   leave_n: "Die %{count} anderen Mitglieder sehen, dass Sie den Chat verlassen haben. Sie können nur zurückkehren, wenn Sie jemand hinzufügt."
   leave_one: "Das andere Mitglied sieht, dass Sie den Chat verlassen haben. Sie können nur zurückkehren, wenn Sie jemand hinzufügt."
   leave_title: "„%{title}“ verlassen?"
+  let_agents_write: Agent hier schreiben lassen
+  let_agents_write_hint: Ohne Review, für
+  until_end_of_day: Bis Tagesende
+  stop_agents_writing: "Beenden (bis %{time})"
   manage_notifications: "Benachrichtigungen verwalten"
   mark_read: "Als gelesen markieren"
   mark_unread: "Als ungelesen markieren"
@@ -2513,6 +2524,7 @@ agent_run:
   not_from_app: "Diese Sitzung wurde nicht aus dieser App gestartet, öffnen Sie sie in Ihrem Terminal"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Wacht um %{time} auf - %{reason}"
+  revision_requested: "Änderung gewünscht - %{feedback}"
   woke_up: "Aufgewacht - %{reason}"
   age_now: "jetzt"
   age_minutes: "%{n} Min."

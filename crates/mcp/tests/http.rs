@@ -607,7 +607,7 @@ async fn proposal_resolution_reaches_wait_for_event() {
     let (is_error, body) = call(
         &client,
         "write_message",
-        json!({"conversation_id": ALLOWED_CHAT, "text": "Sounds good", "agent": "test"}),
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Sounds good"}),
     )
     .await;
     assert!(!is_error, "{body}");
@@ -657,12 +657,14 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["state"], "pending");
     let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
-    assert_eq!(pending.free_writing_ask.unwrap().minutes, 480);
+    assert_eq!(pending.free_writing_ask.as_ref().unwrap().minutes, 480);
 
     harness.hub.grant_free_writing(
         ALLOWED_CHAT,
         chrono::Utc::now() + chrono::Duration::minutes(30),
+        pending.writer.clone(),
         None,
+        false,
     );
     let (_, body) = call(
         &client,
@@ -673,6 +675,44 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["state"], "sending");
     assert!(body["free_until"].is_string());
+
+    let other = harness.client().await;
+    let (_, body) = call(
+        &other,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Me too", "session_id": "made-up"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["state"], "pending");
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "app-run".to_owned(),
+            None,
+        )]));
+    harness.hub.grant_free_writing(
+        ALLOWED_CHAT,
+        chrono::Utc::now() + chrono::Duration::minutes(30),
+        Some("session:app-run".to_owned()),
+        None,
+        false,
+    );
+    let reconnected = harness.client().await;
+    let free_until = |body: String| {
+        let body: Value = serde_json::from_str(&body).unwrap();
+        body["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|chat| chat["id"] == ALLOWED_CHAT)
+            .unwrap()["free_until"]
+            .clone()
+    };
+    let (_, body) = call(&reconnected, "list_chats", json!({})).await;
+    assert!(free_until(body).is_null());
+    let (_, body) = call(&reconnected, "list_chats", json!({"session_id": "app-run"})).await;
+    assert!(free_until(body).is_string());
 }
 
 #[tokio::test]
@@ -1395,7 +1435,7 @@ async fn reaction_proposal_resolution_reaches_wait_for_event() {
     let (is_error, body) = call(
         &client,
         "add_reaction",
-        json!({"conversation_id": ALLOWED_CHAT, "message_id": "m2", "emoji": "\u{1F44D}", "agent": "claude"}),
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": "m2", "emoji": "\u{1F44D}"}),
     )
     .await;
     assert!(!is_error, "{body}");

@@ -24,7 +24,7 @@ use crate::runtime;
 
 mod wakeups;
 
-pub use wakeups::PendingWakeup;
+pub use wakeups::{HeldRevision, PendingWakeup};
 
 const STEP_LIMIT: usize = 50;
 const VISIBLE_STEPS: usize = 6;
@@ -314,6 +314,7 @@ pub struct AgentRuns {
     progress_saved_at: Option<Instant>,
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
+    held_revisions: HashMap<String, Vec<HeldRevision>>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -377,8 +378,9 @@ impl AgentRuns {
             progress_saved_at: None,
             progress_unsaved: false,
             wakeups,
+            held_revisions: HashMap::new(),
         };
-        mcp_bridge::set_app_sessions(agent_runs.app_session_ids(), cx);
+        mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
         agent_runs.ensure_ticking(cx);
         agent_runs.start_resumes(cx);
         agent_runs.arm_wakeups(cx);
@@ -586,7 +588,7 @@ impl AgentRuns {
 
     fn persist(&mut self, cx: &App) {
         run_store::save_runs(&self.app.read(cx).store, &self.runs);
-        mcp_bridge::set_app_sessions(self.app_session_ids(), cx);
+        mcp_bridge::set_app_sessions(self.app_sessions(), cx);
         self.progress_saved_at = Some(Instant::now());
         self.progress_unsaved = false;
     }
@@ -1153,6 +1155,11 @@ impl AgentRuns {
         }
         if was_active {
             self.release(&session_id, cx);
+        }
+        if let Some(held) = self.held_revisions.remove(&session_id)
+            && !stopped
+        {
+            self.resume_with_revisions(&session_id, held, cx);
         }
         cx.notify();
     }
@@ -2135,6 +2142,45 @@ pub(super) mod tests {
                 );
                 assert_eq!(woken.steps[0].1, "Woke up - PR 31");
                 assert!(reloaded.read(cx).wakeup_of(&session_id).is_none());
+            });
+        }
+
+        #[gpui_kit::test]
+        fn requested_changes_wait_for_the_running_turn(cx: &mut TestAppContext) {
+            let (_app, runs) = setup(cx, "sh -c 'true' --session-id {session_id}");
+            let first = cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    runs.start_with("ask", "19:chat", "m1", "", StartOptions::default(), cx)
+                })
+                .unwrap()
+            });
+            let held = |conversation_id: &str, proposal_id: &str| crate::agents::HeldRevision {
+                conversation_id: conversation_id.to_owned(),
+                proposal_id: proposal_id.to_owned(),
+                prompt: format!("change {proposal_id}"),
+                step: "Changes requested".to_owned(),
+            };
+            let session_id = cx.update(|cx| runs.read(cx).get(first).unwrap().session_id.clone());
+            cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    runs.run_mut(first).unwrap().launched = true;
+                    runs.resume_when_idle(&session_id, held("c1", "p1"), cx);
+                    runs.resume_when_idle(&session_id, held("c2", "p2"), cx);
+                    runs.resume_when_idle(&session_id, held("c1", "p3"), cx);
+                    runs.resume_when_idle("not-an-app-session", held("c3", "p4"), cx);
+                    let queued: Vec<&str> = runs.held_revisions[&session_id]
+                        .iter()
+                        .map(|revision| revision.proposal_id.as_str())
+                        .collect();
+                    assert_eq!(queued, ["p2", "p3"]);
+                    assert!(!runs.held_revisions.contains_key("not-an-app-session"));
+                })
+            });
+            wait_until_finished(cx, &runs, first);
+            cx.update(|cx| {
+                let runs = runs.read(cx);
+                assert!(runs.held_revisions.is_empty());
+                assert!(runs.get(first + 1).is_none());
             });
         }
 
