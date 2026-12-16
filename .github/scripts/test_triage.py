@@ -1,7 +1,20 @@
 import unittest
 
 import triage
-from triage import COMMENT_MARKER, LABEL_NEEDS_INFO, apply, decide
+from triage import COMMENT_MARKER, LABEL_NEEDS_INFO, apply, issue_kind
+
+KNOWN = {
+    "bug", "enhancement", "documentation", LABEL_NEEDS_INFO, "status: accepted", "status: backlog",
+    "area: chat", "area: calls", "area: calendar", "area: search", "area: sharing", "area: sign-in",
+    "platform: linux", "platform: windows", "platform: macos",
+    "distro: ubuntu", "distro: fedora", "distro: debian", "distro: arch", "distro: opensuse",
+    "desktop: gnome", "desktop: kde", "desktop: xfce", "desktop: cosmic", "wm: wayland", "wm: x11",
+    "version: 0.8.0", "version: 0.9.0", "version: 0.9.0-nightly",
+}  # fmt: skip
+
+
+def decide(*args, known=KNOWN, **kwargs):
+    return triage.decide(*args, known=known, **kwargs)
 
 
 LINUX_BUG = """## App version
@@ -114,7 +127,8 @@ class IssueTests(unittest.TestCase):
         self.assertEqual(decision.remove, ["version: 0.8.0"])
 
     def test_complete_report_clears_needs_info_and_keeps_accepted(self):
-        decision = decide("Bug: chat message fails to send", LINUX_BUG, ["status: needs info", "status: accepted"], False)
+        labels = ["status: needs info", "status: accepted"]
+        decision = decide("Bug: chat message fails to send", LINUX_BUG, labels, False, opened=False, current_type="Bug", asked=True)
         self.assertEqual(decision.remove, ["status: needs info"])
         self.assertNotIn("status: accepted", decision.remove)
         self.assertNotIn(LABEL_NEEDS_INFO, decision.add)
@@ -137,6 +151,93 @@ class IssueTests(unittest.TestCase):
         self.assertEqual(decision.missing, [])
         self.assertIn("distro: debian", decision.add)
         self.assertIn("desktop: xfce", decision.add)
+
+
+class IssueKindTests(unittest.TestCase):
+    def test_unclear_titles_have_no_type(self):
+        for title in (
+            "How do I use two accounts?",
+            "Docs: README wrong path",
+            "Calls drop when camera starts",
+            "Messages are not marked read",
+            "Why does the app crash on startup",
+            "Fixed layout for the sidebar",
+        ):
+            with self.subTest(title):
+                self.assertIsNone(issue_kind(title))
+
+    def test_clear_titles_have_a_type(self):
+        for title, kind in (
+            ("Bug: why does search fail?", "Bug"),
+            ("[Bug] calls drop", "Bug"),
+            ("Sending an image fails", "Bug"),
+            ("feat(sidebar): sort a section", "Feature"),
+            ("[Feature] pin a message", "Feature"),
+            ("Feature: never show popups", "Feature"),
+        ):
+            with self.subTest(title):
+                self.assertEqual(issue_kind(title), kind)
+
+    def test_unclear_title_keeps_kind_labels(self):
+        decision = decide("Calls drop when camera starts", LINUX_BUG, ["bug", "enhancement"], False)
+        self.assertIsNone(decision.issue_type)
+        self.assertEqual(decision.remove, [])
+
+    def test_bug_form_without_a_clear_title_still_asks(self):
+        decision = decide("Calls drop when camera starts", ONLY_LINUX, ["bug"], False)
+        self.assertIn(LABEL_NEEDS_INFO, decision.add)
+
+    def test_existing_type_is_kept(self):
+        decision = decide("Bug: pin a message", LINUX_BUG, ["bug"], False, current_type="Feature")
+        self.assertIsNone(decision.issue_type)
+        self.assertEqual(decision.remove, [])
+        self.assertEqual(decision.missing, [])
+
+
+class EditTests(unittest.TestCase):
+    def test_edit_does_not_restore_type_area_or_platform(self):
+        labels = ["bug", "enhancement", "status: backlog", "version: 0.9.0"]
+        decision = decide("Bug: chat message fails to send", LINUX_BUG, labels, False, opened=False)
+        self.assertEqual((decision.issue_type, decision.add, decision.remove), (None, [], []))
+
+    def test_edit_updates_the_version(self):
+        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8.0"], False, opened=False, current_type="Bug")
+        self.assertEqual(decision.add, ["version: 0.9.0"])
+        self.assertEqual(decision.remove, ["version: 0.8.0"])
+
+    def test_edit_keeps_a_needs_info_label_a_maintainer_set(self):
+        decision = decide("Bug: calls drop", LINUX_BUG, [LABEL_NEEDS_INFO], False, opened=False, current_type="Bug")
+        self.assertNotIn(LABEL_NEEDS_INFO, decision.remove)
+
+    def test_edit_does_not_start_a_request(self):
+        decision = decide("Bug: calls drop", ONLY_LINUX, ["status: accepted"], False, opened=False, current_type="Bug")
+        self.assertEqual((decision.add, decision.missing), ([], []))
+
+    def test_edit_does_not_restore_a_removed_needs_info(self):
+        decision = decide("Bug: calls drop", ONLY_LINUX, [], False, opened=False, current_type="Bug", asked=True)
+        self.assertEqual(decision.add, [])
+        self.assertEqual(decision.missing, ["app", "distro", "desktop", "wm"])
+
+    def test_request_ends_when_a_maintainer_says_feature(self):
+        decision = decide("Bug: calls drop", ONLY_LINUX, [LABEL_NEEDS_INFO], False, opened=False, current_type="Feature", asked=True)
+        self.assertEqual(decision.missing, [])
+        self.assertEqual(decision.remove, [LABEL_NEEDS_INFO])
+
+
+class KnownLabelTests(unittest.TestCase):
+    def test_unknown_version_adds_no_label_and_is_not_missing(self):
+        body = LINUX_BUG.replace("0.9.0", "0.10.2-nightly.20261215")
+        decision = decide("Bug: calls drop", body, ["version: 0.9.0"], False)
+        self.assertFalse([label for label in decision.add if label.startswith("version:")])
+        self.assertEqual(decision.remove, [])
+        self.assertEqual(decision.missing, [])
+
+    def test_unknown_session_adds_no_label_and_is_not_missing(self):
+        body = LINUX_BUG.replace("Wayland", "Hyprland")
+        decision = decide("Bug: calls drop", body, [], False)
+        self.assertNotIn("wm: hyprland", decision.add)
+        self.assertIn("wm: wayland", decision.add)
+        self.assertEqual(decision.missing, [])
 
 
 class PullRequestTests(unittest.TestCase):
@@ -181,45 +282,51 @@ class PullRequestTests(unittest.TestCase):
 
 class ApplyTests(unittest.TestCase):
     def test_complete_edit_deletes_only_the_bot_comment(self):
-        github = FakeGitHub(
-            [
-                {"id": 9, "body": f"{COMMENT_MARKER}\nold", "user": {"type": "Bot"}},
-                {"id": 10, "body": f"{COMMENT_MARKER}\nhuman", "user": {"type": "User"}},
-            ]
-        )
-        decision = decide("Bug: chat message fails to send", LINUX_BUG, [LABEL_NEEDS_INFO, "status: accepted"], False)
-        apply(github, 12, "node", "Bug", [LABEL_NEEDS_INFO, "status: accepted"], decision)
+        comments = [
+            {"id": 9, "body": f"{COMMENT_MARKER}\nold", "user": {"type": "Bot"}},
+            {"id": 10, "body": f"{COMMENT_MARKER}\nhuman", "user": {"type": "User"}},
+        ]
+        github = FakeGitHub()
+        labels = [LABEL_NEEDS_INFO, "status: accepted"]
+        decision = decide("Bug: chat message fails to send", LINUX_BUG, labels, False, opened=False, current_type="Bug", asked=True)
+        apply(github, 12, "node", comments, decision)
         deleted = [url for method, url, _payload in github.calls if method == "DELETE"]
-        self.assertIn("/issues/comments/9", deleted)
-        self.assertNotIn("/issues/comments/10", deleted)
-        self.assertNotIn("status: accepted", " ".join(deleted))
+        self.assertEqual(deleted, ["/issues/12/labels/status%3A%20needs%20info", "/issues/comments/9"])
+        self.assertNotIn("TYPE", [call[0] for call in github.calls])
 
     def test_still_missing_updates_the_bot_comment(self):
-        github = FakeGitHub([{"id": 4, "body": f"{COMMENT_MARKER}\nold", "user": {"type": "Bot"}}])
-        decision = decide("Bug: the window never opens", ONLY_LINUX, [], False)
-        apply(github, 3, "node", None, [], decision)
-        patches = [payload["body"] for method, _url, payload in github.calls if method == "PATCH"]
-        self.assertEqual(len(patches), 1)
-        self.assertIn("Distribution and its version", patches[0])
+        github = FakeGitHub()
+        comments = [{"id": 4, "body": f"{COMMENT_MARKER}\nold", "user": {"type": "Bot"}}]
+        decision = decide("Bug: the window never opens", ONLY_LINUX, [], False, opened=False, current_type="Bug", asked=True)
+        apply(github, 3, "node", comments, decision)
+        self.assertEqual([(method, url) for method, url, _payload in github.calls], [("PATCH", "/issues/comments/4")])
+        self.assertIn("Distribution and its version", github.calls[0][2]["body"])
+
+    def test_opened_sets_type_and_labels_in_one_go(self):
+        github = FakeGitHub()
+        decision = decide("Bug: the window never opens", ONLY_LINUX, ["bug"], False)
+        apply(github, 3, "node", [], decision)
+        self.assertEqual(
+            [(call[0], call[1]) for call in github.calls],
+            [
+                ("TYPE", "node"),
+                ("POST", "/issues/3/labels"),
+                ("DELETE", "/issues/3/labels/bug"),
+                ("POST", "/issues/3/comments"),
+            ],
+        )
 
 
 class FakeGitHub:
-    def __init__(self, comments):
-        self.comments = comments
+    def __init__(self):
         self.calls = []
 
     def set_issue_type(self, node_id, name):
         self.calls.append(("TYPE", node_id, name))
 
-    def ensure_label(self, name):
-        self.calls.append(("ENSURE", name, None))
-
     def request(self, method, url, payload=None):
         self.calls.append((method, url, payload))
         return None
-
-    def paged(self, url):
-        return self.comments
 
 
 if __name__ == "__main__":

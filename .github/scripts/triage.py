@@ -3,8 +3,14 @@
 Run by .github/workflows/triage.yml. It reads the item through the API and never
 checks out or runs code from a pull request.
 
+Type, area, platform and kind are set once, when the item is opened, so a later
+edit never undoes a maintainer's correction. An edit of an issue only updates its
+version label and the "needs info" request this script made itself. Only labels
+that already exist in the repository are added.
+
 Locally: `python3 .github/scripts/triage.py --dry-run <number>`.
-That prints the decision and changes nothing on GitHub.
+That prints the decision and changes nothing on GitHub. It decides as if the item
+was just opened. Set EVENT_ACTION=edited to see what an edit would do.
 """
 
 import json
@@ -103,13 +109,6 @@ WM_NAME = (
 )
 WAYLAND_COMPOSITORS = {"hyprland", "sway", "niri", "umbriel"}
 
-LABEL_COLOR = {
-    "distro": "1d76db",
-    "desktop": "d97706",
-    "wm": "8250df",
-    "version": "5319e7",
-}
-
 BULLETS = {
     "app": "App version from Settings → Help.",
     "os": "Operating system and its version: Windows 11, macOS 15, or a Linux distribution such as Ubuntu 26.04. On Linux, also the desktop (GNOME, KDE, XFCE, COSMIC) and the session (Wayland or X11).",
@@ -181,19 +180,22 @@ def app_version(text: str) -> str | None:
     return None
 
 
-def issue_kind(title: str) -> str:
+def issue_kind(title: str) -> str | None:
+    """Bug or Feature when the title says so, else None for a maintainer to decide."""
     head = title.strip().lower()
     if "bug/feature" in head or "[bug / feature" in head:
         if re.search(r"crash|fail|error|panic|loop", head):
             return "Bug"
         return "Feature"
-    if head.startswith(("feat", "feature", "[feature", "rfc")):
+    if re.match(r"\[?(feat|feature|rfc)\b", head):
         return "Feature"
-    if head.startswith(("bug", "[bug", "fix")):
+    if re.match(r"\[?(bug|fix)\b", head):
         return "Bug"
-    if re.search(r"(?i)\b(crash|panic|fails|does not|doesn't|never)\b", title):
+    if head.endswith("?") or re.match(r"(how|what|why|where|when|which|who|can|could|is|are|does|do|question)\b", head):
+        return None
+    if re.search(r"\b(crash|panic|fails|does not|doesn't|never)\b", head):
         return "Bug"
-    return "Feature"
+    return None
 
 
 def title_scope(title: str) -> str | None:
@@ -274,7 +276,20 @@ def pr_kind_label(title: str) -> str | None:
     return {"fix": "bug", "feat": "enhancement", "docs": "documentation"}.get(kind)
 
 
-def decide(title: str, body: str, labels: list[str], is_pull_request: bool, files: list[str] | None = None) -> Decision:
+def decide(
+    title: str,
+    body: str,
+    labels: list[str],
+    is_pull_request: bool,
+    files: list[str] | None = None,
+    *,
+    known: set[str],
+    opened: bool = True,
+    current_type: str | None = None,
+    asked: bool = False,
+) -> Decision:
+    """`known` is every label in the repository. `asked` is true when this script's
+    needs-info comment is already on the issue."""
     files = files or []
     environment = environment_text(title, body or "", title_only=is_pull_request)
     decision = Decision()
@@ -284,11 +299,10 @@ def decide(title: str, body: str, labels: list[str], is_pull_request: bool, file
         kind_label = pr_kind_label(title)
         if kind_label:
             add.append(kind_label)
-    else:
+    elif opened and not current_type:
         decision.issue_type = issue_kind(title)
-        for label in ("bug", "enhancement"):
-            if label in labels:
-                decision.remove.append(label)
+        if decision.issue_type:
+            decision.remove.extend(label for label in ("bug", "enhancement") if label in labels)
 
     scope = title_scope(title)
     if scope in ("linux", "windows", "macos"):
@@ -316,24 +330,22 @@ def decide(title: str, body: str, labels: list[str], is_pull_request: bool, file
             add.extend(f"desktop: {name}" for name in desktops)
             add.extend(f"wm: {name}" for name in sessions)
 
-    if not is_pull_request:
-        version = app_version(title + "\n" + (body or ""))
-        if version:
-            add.append(f"version: {version}")
-            decision.remove.extend(
-                label for label in labels if label.startswith("version:") and label != f"version: {version}"
-            )
+    version = None if is_pull_request else app_version(title + "\n" + (body or ""))
 
-    if not is_pull_request and decision.issue_type == "Bug":
+    # Without a type, the "bug" label from the bug report form says it is a bug.
+    issue_type = current_type or decision.issue_type
+    is_bug = not is_pull_request and (issue_type == "Bug" or (not issue_type and "bug" in labels))
+    # An edit never starts a new request: the issue may have been triaged without one.
+    if is_bug and (opened or asked):
         missing = []
-        if not app_version(title + "\n" + (body or "")):
+        if not version:
             missing.append("app")
         if linux:
             if not has_os_version("linux", environment):
                 missing.append("distro")
-            if not any(label.startswith("desktop:") for label in add):
+            if not desktops:
                 missing.append("desktop")
-            if not any(label.startswith("wm:") for label in add):
+            if not sessions:
                 missing.append("wm")
         elif "platform: windows" in add:
             if not has_os_version("windows", environment):
@@ -344,13 +356,21 @@ def decide(title: str, body: str, labels: list[str], is_pull_request: bool, file
         else:
             missing.append("os")
         decision.missing = missing
-        if missing:
-            add.append(LABEL_NEEDS_INFO)
-        elif LABEL_NEEDS_INFO in labels:
+
+    if not opened:
+        add = []
+        if asked and not decision.missing and LABEL_NEEDS_INFO in labels:
             decision.remove.append(LABEL_NEEDS_INFO)
+    elif decision.missing:
+        add.append(LABEL_NEEDS_INFO)
+
+    version_label = f"version: {version}"
+    if version and version_label in known:
+        add.append(version_label)
+        decision.remove.extend(label for label in labels if label.startswith("version:") and label != version_label)
 
     decision.remove = [label for label in decision.remove if label not in KEPT_STATUS]
-    decision.add = [label for label in dict.fromkeys(add) if label not in labels]
+    decision.add = [label for label in dict.fromkeys(add) if label in known and label not in labels]
     return decision
 
 
@@ -420,69 +440,55 @@ class GitHub:
         """
         self.request("POST", "https://api.github.com/graphql", {"query": query, "variables": {"id": node_id, "type": type_id}})
 
-    def ensure_label(self, name: str) -> None:
-        quoted = urllib.parse.quote(name)
-        try:
-            self.request("GET", f"/labels/{quoted}")
-            return
-        except urllib.error.HTTPError as error:
-            if error.code != 404:
-                raise
-        if name == "bug":
-            color, description = "d73a4a", "Something isn't working"
-        elif name == "enhancement":
-            color, description = "a2eeef", "New feature or request"
-        elif name.startswith("version:"):
-            color, description = "5319e7", "App version the author reported"
-        else:
-            family = name.split(":", 1)[0]
-            color, description = LABEL_COLOR.get(family, "ededed"), name
-        self.request("POST", "/labels", {"name": name, "color": color, "description": description})
+
+def is_request(comment: dict) -> bool:
+    return COMMENT_MARKER in (comment.get("body") or "") and comment["user"]["type"] == "Bot"
 
 
-def apply(github: GitHub, number: int, node_id: str | None, current_type: str | None, labels: list[str], decision: Decision) -> None:
-    if decision.issue_type and node_id and current_type != decision.issue_type:
+def apply(github: GitHub, number: int, node_id: str | None, comments: list[dict], decision: Decision) -> None:
+    if decision.issue_type and node_id:
         github.set_issue_type(node_id, decision.issue_type)
-    for label in decision.add:
-        github.ensure_label(label)
     if decision.add:
         github.request("POST", f"/issues/{number}/labels", {"labels": decision.add})
     for label in decision.remove:
-        if label not in labels:
-            continue
         try:
             github.request("DELETE", f"/issues/{number}/labels/{urllib.parse.quote(label)}")
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
-    comments = github.paged(f"/issues/{number}/comments")
+    requests = [comment for comment in comments if is_request(comment)]
     if decision.missing:
         text = decision.comment or ""
-        for comment in comments:
-            if COMMENT_MARKER in (comment.get("body") or "") and comment["user"]["type"] == "Bot":
-                if comment["body"] != text:
-                    github.request("PATCH", f"/issues/comments/{comment['id']}", {"body": text})
-                return
+        if requests:
+            if requests[0]["body"] != text:
+                github.request("PATCH", f"/issues/comments/{requests[0]['id']}", {"body": text})
+            return
         github.request("POST", f"/issues/{number}/comments", {"body": text})
         return
-    for comment in comments:
-        if COMMENT_MARKER in (comment.get("body") or "") and comment["user"]["type"] == "Bot":
-            github.request("DELETE", f"/issues/comments/{comment['id']}")
+    for comment in requests:
+        github.request("DELETE", f"/issues/comments/{comment['id']}")
 
 
-def load(github: GitHub, number: int, is_pull_request: bool) -> tuple[dict, Decision]:
+def load(github: GitHub, number: int, is_pull_request: bool, opened: bool) -> tuple[dict, list[dict], Decision]:
+    files, comments = [], []
     if is_pull_request:
         raw = github.request("GET", f"/pulls/{number}")
         files = [item["filename"] for item in github.paged(f"/pulls/{number}/files")]
     else:
         raw = github.request("GET", f"/issues/{number}")
-        files = []
-    labels = [label["name"] for label in raw.get("labels", [])]
-    current = (raw.get("type") or {}).get("name")
-    decision = decide(raw["title"], raw.get("body") or "", labels, is_pull_request, files)
-    raw["_current_type"] = current
-    raw["_files"] = files
-    return raw, decision
+        comments = github.paged(f"/issues/{number}/comments")
+    decision = decide(
+        raw["title"],
+        raw.get("body") or "",
+        [label["name"] for label in raw.get("labels", [])],
+        is_pull_request,
+        files,
+        known={label["name"] for label in github.paged("/labels")},
+        opened=opened,
+        current_type=(raw.get("type") or {}).get("name"),
+        asked=any(is_request(comment) for comment in comments),
+    )
+    return raw, comments, decision
 
 
 def print_decision(number: int, decision: Decision) -> None:
@@ -491,20 +497,21 @@ def print_decision(number: int, decision: Decision) -> None:
         print("  needs info: " + ", ".join(decision.missing))
 
 
-def dry_run(github: GitHub, number: int) -> int:
+def dry_run(github: GitHub, number: int, opened: bool) -> int:
     raw = github.request("GET", f"/issues/{number}")
     is_pull_request = "pull_request" in raw
-    raw, decision = load(github, number, is_pull_request)
+    _, _, decision = load(github, number, is_pull_request, opened)
     print_decision(number, decision)
     return 0
 
 
 def main() -> int:
     repository = os.environ.get("GITHUB_REPOSITORY") or DEFAULT_REPOSITORY
+    opened = os.environ.get("EVENT_ACTION", "opened") == "opened"
     github = GitHub(repository, os.environ.get("GITHUB_TOKEN", ""))
     if len(sys.argv) > 1:
         if len(sys.argv) == 3 and sys.argv[1] == "--dry-run" and (match := re.search(r"(\d+)$", sys.argv[2])):
-            return dry_run(github, int(match.group(1)))
+            return dry_run(github, int(match.group(1)), opened)
         print("usage: python3 .github/scripts/triage.py --dry-run <number or URL>", file=sys.stderr)
         return 2
     if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -516,15 +523,14 @@ def main() -> int:
     if not number:
         print("No issue or pull request number.", file=sys.stderr)
         return 2
-    raw, decision = load(github, int(number), is_pull_request)
+    raw, comments, decision = load(github, int(number), is_pull_request, opened)
     if raw.get("state") != "open":
         print(f"#{number}: closed")
         return 0
     if raw["user"]["type"] == "Bot":
         print(f"#{number}: bot")
         return 0
-    labels = [label["name"] for label in raw.get("labels", [])]
-    apply(github, int(number), raw.get("node_id"), raw.get("_current_type"), labels, decision)
+    apply(github, int(number), raw.get("node_id"), comments, decision)
     print_decision(int(number), decision)
     return 0
 
