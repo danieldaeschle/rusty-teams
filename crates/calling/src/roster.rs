@@ -22,6 +22,51 @@ const CAMERA_BLOCKED: &str = "attendeeVideoRestricted";
 const CAMERA_RELEASED: &str = "attendeeVideoUnrestricted";
 const BOT_PREFIX: &str = "28:";
 
+/// Active people an answer lists, and how many the meeting has by its own count.
+pub(crate) fn snapshot_counts(snapshot: &Value) -> (usize, Option<u64>) {
+    let listed = snapshot["participants"]
+        .as_object()
+        .map_or(0, |participants| {
+            participants
+                .values()
+                .filter(|participant| participant["state"].as_str() == Some(ACTIVE))
+                .count()
+        });
+    let total = snapshot["participantCounts"]["totalParticipants"].as_u64();
+    (listed, total)
+}
+
+/// The answer leaves people out: it counts more than it lists, or it was given to someone
+/// waiting in the lobby, who sees nobody in the call.
+pub(crate) fn snapshot_is_partial(snapshot: &Value) -> bool {
+    let (listed, total) = snapshot_counts(snapshot);
+    let counts_more = total.is_some_and(|total| (listed as u64) < total);
+    let active: Vec<&Value> = snapshot["participants"]
+        .as_object()
+        .map(|participants| {
+            participants
+                .values()
+                .filter(|participant| participant["state"].as_str() == Some(ACTIVE))
+                .collect()
+        })
+        .unwrap_or_default();
+    let has_endpoint = |participant: &Value, kind: &str| {
+        participant["endpoints"]
+            .as_object()
+            .is_some_and(|endpoints| {
+                endpoints
+                    .values()
+                    .any(|endpoint| endpoint.get(kind).is_some())
+            })
+    };
+    let from_lobby = active.iter().any(|participant| {
+        has_endpoint(participant, "lobby") && !has_endpoint(participant, "call")
+    }) && !active
+        .iter()
+        .any(|participant| has_endpoint(participant, "call"));
+    counts_more || from_lobby
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedState {
     pub state_id: String,
@@ -243,6 +288,8 @@ impl Roster {
     }
 
     /// A conversation answer lists everyone present; deltas only ever name who changed.
+    /// Some answers list only part of the meeting (seen in channel meetings): then it is no
+    /// proof that someone it leaves out is gone, and their updates still count.
     pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
         if self.stale_snapshot(snapshot) {
             return false;
@@ -250,6 +297,9 @@ impl Roster {
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
         self.apply_update(snapshot);
+        if snapshot_is_partial(snapshot) {
+            return self.members != before || self.lobby_count != old_lobby_count;
+        }
         if let (Some(sequence), Some(listed)) = (
             snapshot["sequenceNumber"].as_u64(),
             snapshot["participants"].as_object(),
@@ -772,6 +822,64 @@ mod tests {
             let update = delta(json!({"guest": participant("Guest", version, ACTIVE, false, 201)}));
             assert_eq!(roster.apply(&update), version > 9);
         }
+        assert_eq!(roster.members().len(), 1);
+    }
+
+    #[test]
+    fn a_partial_join_answer_lets_people_it_left_out_come_in() {
+        let mut roster = Roster::default();
+        let me = participant("Me", 3, ACTIVE, false, 101);
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 3},
+            "participants": {"me": me},
+        }));
+        assert_eq!(roster.members().len(), 1);
+        for (mri, version) in [("ana", 4), ("bob", 7)] {
+            let update = delta(json!({mri: participant(mri, version, ACTIVE, false, 201)}));
+            assert!(roster.apply(&update));
+        }
+        assert_eq!(roster.members().len(), 3);
+    }
+
+    #[test]
+    fn an_answer_given_in_the_lobby_lets_the_people_in_the_call_come_in() {
+        let mut roster = Roster::default();
+        let waiting = json!({"version": 3, "state": ACTIVE, "details": {"displayName": "Me"}, "endpoints": {"ep": {"lobby": {"mediaStreams": []}}}});
+        roster.apply_snapshot(&json!({"sequenceNumber": 9, "participants": {"me": waiting}}));
+        let update = delta(json!({"ana": participant("Ana", 4, ACTIVE, false, 201)}));
+        assert!(roster.apply(&update));
+        assert_eq!(roster.members().len(), 2);
+    }
+
+    #[test]
+    fn the_join_answer_fixture_is_complete_and_keeps_stale_deltas_out() {
+        let answer: Value = serde_json::from_str(JOIN_ANSWER).unwrap();
+        assert!(!snapshot_is_partial(&answer["roster"]));
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&answer["roster"]);
+        let stale = delta(json!({"8:orgid:gone": participant("Gone", 2, ACTIVE, false, 901)}));
+        assert!(!roster.apply(&stale));
+    }
+
+    #[test]
+    fn a_host_whose_call_leg_is_not_up_yet_is_no_lobby_answer() {
+        let host = json!({"version": 3, "state": ACTIVE, "details": {"displayName": "Host"}, "endpoints": {"ep": {"endpointState": {}}}});
+        assert!(!snapshot_is_partial(
+            &json!({"sequenceNumber": 9, "participants": {"host": host}})
+        ));
+    }
+
+    #[test]
+    fn a_complete_join_answer_still_keeps_stale_deltas_out() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({
+            "sequenceNumber": 9,
+            "participantCounts": {"totalParticipants": 1},
+            "participants": {"me": participant("Me", 3, ACTIVE, false, 101)},
+        }));
+        let stale = delta(json!({"gone": participant("Gone", 7, ACTIVE, false, 201)}));
+        assert!(!roster.apply(&stale));
         assert_eq!(roster.members().len(), 1);
     }
 
