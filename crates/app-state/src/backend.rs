@@ -404,7 +404,11 @@ async fn supervise(
         move |event| {
             let _ = ring_events.send(BackendEvent::Ring(event));
         },
-        async move { refuse_consumer_token(&refusal, &refusal_events).await },
+        async move {
+            let state = ConnectionState::UnsupportedAccount;
+            let _ = refusal_events.send(BackendEvent::Connection(state));
+            refuse_consumer_token(&refusal, &refusal_events).await;
+        },
     );
     let _ = events.send(BackendEvent::Calls(launcher.clone()));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
