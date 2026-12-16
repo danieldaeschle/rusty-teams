@@ -27,6 +27,7 @@ const FULL_SIZE_VIEW: &str = "/views/imgpsh_fullsize";
 const GROUP_PICTURE_VIEW: &str = "/views/avatar_fullsize";
 /// An image goes up in one request, so a slow uplink needs time beyond the evaluate timeout.
 const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 128 * 1024;
+const UNAUTHORIZED: u16 = 401;
 
 pub(crate) fn upload_allowance(bytes: &[u8]) -> Duration {
     Duration::from_secs(bytes.len() as u64 / SLOW_UPLINK_BYTES_PER_SECOND)
@@ -102,19 +103,23 @@ impl Ams {
             "base64": STANDARD.encode(bytes),
         });
         // A large upload can take minutes; on the shared queue it would hold up sync and token refreshes.
-        let answer = self
-            .session
-            .with_independent_page_queue()
-            .run_with_token_allowing(
+        let session = self.session.with_independent_page_queue();
+        let scope = Scope::new(CSA_RESOURCE, CSA_SCOPE);
+        let upload = || {
+            session.run_with_token_allowing(
                 App::Teams,
-                &Scope::new(CSA_RESOURCE, CSA_SCOPE),
+                &scope,
                 UPLOAD_BODY,
                 &arguments,
                 false,
                 upload_allowance(bytes),
             )
-            .await?;
-        let answer = skype_fetch_answer(answer);
+        };
+        let mut answer = skype_fetch_answer(upload().await?);
+        // The script dropped the refused skype token, so one more attempt runs with a fresh one.
+        if answer.status == UNAUTHORIZED {
+            answer = skype_fetch_answer(upload().await?);
+        }
         ensure_success(&answer)?;
         uploaded_image(&answer.body)
     }
