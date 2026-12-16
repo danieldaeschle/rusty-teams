@@ -388,6 +388,7 @@ pub struct SidebarView {
     collapsed_teams: HashSet<String>,
     revealed_channel_teams: HashSet<String>,
     hidden_teams_open: bool,
+    inline_teams_open: bool,
     chats_scroll: ScrollHandle,
     older_chats_trigger_top: Cell<Option<f32>>,
     older_chats_seen: Cell<(bool, bool)>,
@@ -516,6 +517,7 @@ impl SidebarView {
             collapsed_teams,
             revealed_channel_teams: HashSet::new(),
             hidden_teams_open: false,
+            inline_teams_open: true,
             chats_scroll: ScrollHandle::new(),
             older_chats_trigger_top: Cell::new(None),
             older_chats_seen: Cell::new((false, false)),
@@ -650,6 +652,16 @@ impl SidebarView {
 
     pub fn select_adjacent(&mut self, step: Step, cx: &mut Context<Self>) {
         let selection = match self.tab {
+            SidebarTab::Chats
+                if self.inline_teams_open
+                    && !self.chat_filter.is_active()
+                    && matches!(
+                        self.state.read(cx).selection.as_ref(),
+                        Some(Selection::Channel(_))
+                    ) =>
+            {
+                self.adjacent_channel_id(step, cx).map(Selection::Channel)
+            }
             SidebarTab::Chats => self
                 .state
                 .read(cx)
@@ -1453,7 +1465,25 @@ impl SidebarView {
         if older_chats_trigger_resets(previous, (has_older, loading_older)) {
             self.older_chats_trigger_top.set(None);
         }
-        if has_older
+        let state = self.state.read(cx);
+        let combined = state.mode.capabilities().teams_and_channels
+            && !state.sidebar.teams.is_empty()
+            && !self.chat_filter.is_active();
+        let manual_more = combined && has_older && !loading_older;
+        if manual_more {
+            list = with_spacer(list, &mut skipped_height);
+            let state = self.state.clone();
+            list = list.child(self.reveal_row(
+                "older-chats".into(),
+                format!("{} …", SidebarTab::Chats.title()),
+                false,
+                10.,
+                move |_, _, cx| state.read(cx).request_older_chats(),
+            ));
+            y += REVEAL_ROW_HEIGHT;
+        }
+        if !combined
+            && has_older
             && wants_older_chats(
                 others_end,
                 top + height,
@@ -1486,6 +1516,27 @@ impl SidebarView {
         }
         list = with_spacer(list, &mut skipped_height);
         self.request_lazy_data(faces, presence_users, cx);
+        if combined {
+            list = list.child(self.reveal_row(
+                "inline-teams".into(),
+                SidebarTab::Channels.title(),
+                self.inline_teams_open,
+                10.,
+                cx.listener(|this, _, _, cx| {
+                    this.inline_teams_open = !this.inline_teams_open;
+                    cx.notify();
+                }),
+            ));
+            if self.inline_teams_open {
+                // Both lists share the chat viewport. Translate it to team-local coordinates.
+                let offset =
+                    y + REVEAL_ROW_HEIGHT + if loading_older { SEE_MORE_HEIGHT } else { 0. };
+                list = list.child(
+                    self.channel_list(top - offset, height, true, cx)
+                        .flex_none(),
+                );
+            }
+        }
         let scroll_area = div()
             .id("chats-scroll")
             .flex_1()
@@ -1636,8 +1687,8 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) {
         let team_id = entry.team.id.clone();
-        let expanded =
-            self.channel_filter.is_active() || team_expanded(&team_id, &self.collapsed_teams);
+        let expanded = (self.tab == SidebarTab::Channels && self.channel_filter.is_active())
+            || team_expanded(&team_id, &self.collapsed_teams);
         let name_style = team_name_style(entry, expanded);
         let badge = team_badge(entry, expanded);
         let toggle_id = team_id.clone();
@@ -1913,6 +1964,24 @@ impl SidebarView {
     }
 
     fn channels_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
+        let top = -f32::from(scroll_offset(&self.channels_scroll).y);
+        let measured: f32 = f32::from(self.channels_scroll.bounds().size.height);
+        let height = if measured > 1. {
+            measured
+        } else {
+            window_height.max(FALLBACK_VIEWPORT)
+        };
+        let scroll_area = div()
+            .id("channels-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .track_scroll(&self.channels_scroll)
+            .child(self.channel_list(top, height, false, cx));
+        with_top_edge(scroll_area, &self.channels_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
+    }
+
+    fn channel_list(&self, top: f32, height: f32, inline: bool, cx: &mut Context<Self>) -> Div {
         let (sidebar, pinned_ids, selected, team_photos) = {
             let state = self.state.read(cx);
             let team_photos: HashMap<String, AvatarState> = state
@@ -1931,7 +2000,7 @@ impl SidebarView {
                 team_photos,
             )
         };
-        let filtering = self.channel_filter.is_active();
+        let filtering = !inline && self.channel_filter.is_active();
         let mut sidebar = sidebar;
         let pinned_ids = if filtering {
             sidebar.teams = self.channel_filter.apply(&sidebar.teams);
@@ -1944,13 +2013,6 @@ impl SidebarView {
             .iter()
             .map(|entry| team_avatar_key(&entry.team.id))
             .collect();
-        let top = -f32::from(scroll_offset(&self.channels_scroll).y);
-        let measured: f32 = f32::from(self.channels_scroll.bounds().size.height);
-        let height = if measured > 1. {
-            measured
-        } else {
-            window_height.max(FALLBACK_VIEWPORT)
-        };
         let mut band = ChannelWindow {
             from: top - VIEWPORT_MARGIN,
             to: top + height + VIEWPORT_MARGIN,
@@ -1989,10 +2051,12 @@ impl SidebarView {
                 );
             }
         }
-        band.place(
-            SECTION_GAP + SECTION_HEIGHT,
-            self.plain_header(tr("sidebar.teams")),
-        );
+        if !inline || !pinned_ids.is_empty() {
+            band.place(
+                SECTION_GAP + SECTION_HEIGHT,
+                self.plain_header(tr("sidebar.teams")),
+            );
+        }
         let hidden_teams: Vec<&SidebarTeam> =
             sidebar.teams.iter().filter(|entry| entry.hidden).collect();
         for entry in sidebar
@@ -2037,14 +2101,7 @@ impl SidebarView {
         }
         self.request_lazy_data(team_keys, Vec::new(), cx);
         band.list = with_spacer(band.list, &mut band.skipped);
-        let scroll_area = div()
-            .id("channels-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .track_scroll(&self.channels_scroll)
-            .child(band.list);
-        with_top_edge(scroll_area, &self.channels_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
+        band.list
     }
 }
 
