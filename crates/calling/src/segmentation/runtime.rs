@@ -10,7 +10,9 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor as OrtTensor;
 use tract_onnx::prelude::*;
 
-use super::model::{ModelSpec, Network};
+use super::model::ModelSpec;
+#[cfg(target_os = "linux")]
+use super::model::Network;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Device {
@@ -214,35 +216,37 @@ impl Runner for OrtRunner {
 
 fn base_builder(
     environment: &Environment,
+) -> std::result::Result<ort::session::builder::SessionBuilder, String> {
+    let failed = |error: ort::Error<_>| error.to_string();
+    Session::builder(environment)
+        .map_err(|error| error.to_string())?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(failed)
+}
+
+#[cfg(target_os = "linux")]
+fn with_static_dimensions(
+    builder: ort::session::builder::SessionBuilder,
     spec: &ModelSpec,
 ) -> std::result::Result<ort::session::builder::SessionBuilder, String> {
     let failed = |error: ort::Error<_>| error.to_string();
-    let mut builder = Session::builder(environment)
-        .map_err(|error| error.to_string())?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(failed)?;
     match spec.network {
-        Network::MediaPipe => {
-            builder = builder
-                .with_dimension_override("batch_size", 1)
-                .map_err(failed)?;
-        }
-        Network::Modnet => {
-            builder = builder
-                .with_dimension_override("height", spec.height as i64)
-                .map_err(failed)?
-                .with_dimension_override("width", spec.width as i64)
-                .map_err(failed)?;
-        }
+        Network::MediaPipe => builder
+            .with_dimension_override("batch_size", 1)
+            .map_err(failed),
+        Network::Modnet => builder
+            .with_dimension_override("height", spec.height as i64)
+            .map_err(failed)?
+            .with_dimension_override("width", spec.width as i64)
+            .map_err(failed),
     }
-    Ok(builder)
 }
 
 fn ort_runner(spec: &ModelSpec, device: Device) -> std::result::Result<OrtRunner, String> {
     let environment = environment().ok_or("onnx runtime unavailable")?;
     let failed = |error: ort::Error<_>| error.to_string();
     let session = match device {
-        Device::Cpu { threads } => base_builder(environment, spec)?
+        Device::Cpu { threads } => base_builder(environment)?
             .with_intra_threads(threads)
             .map_err(failed)?
             .with_execution_providers([ort::ep::CPU::default().build().error_on_failure()])
@@ -250,7 +254,7 @@ fn ort_runner(spec: &ModelSpec, device: Device) -> std::result::Result<OrtRunner
             .commit_from_memory(spec.bytes())
             .map_err(|error| error.to_string())?,
         #[cfg(windows)]
-        Device::Gpu => base_builder(environment, spec)?
+        Device::Gpu => base_builder(environment)?
             .with_parallel_execution(false)
             .map_err(failed)?
             .with_memory_pattern(false)
@@ -268,7 +272,8 @@ fn ort_runner(spec: &ModelSpec, device: Device) -> std::result::Result<OrtRunner
             let mut errors = Vec::new();
             let mut created = None;
             for (name, ep) in candidates {
-                let attempt = base_builder(environment, spec)
+                let attempt = base_builder(environment)
+                    .and_then(|builder| with_static_dimensions(builder, spec))
                     .and_then(|builder| builder.with_execution_providers([ep]).map_err(failed))
                     .and_then(|mut builder| {
                         builder

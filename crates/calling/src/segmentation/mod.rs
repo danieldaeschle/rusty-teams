@@ -445,14 +445,16 @@ mod tests {
             let input = spec.input(&mut src);
             // Headless CI runners (e.g. Windows VMs with embedded DirectML DLL
             // but no GPU adapter) can report `gpu_available() == true` while
-            // failing to initialize a hardware session; treat that as skip.
+            // failing to initialize or run a hardware session; treat that as skip.
             let Ok(mut gpu) = runtime::runner(&spec, Device::Gpu) else {
+                return;
+            };
+            let Ok(actual) = gpu.run(input.clone()) else {
                 return;
             };
             let mut cpu =
                 runtime::runner(&spec, Device::Cpu { threads: 2 }).expect("cpu model loads");
-            let expected = cpu.run(input.clone()).expect("cpu inference");
-            let actual = gpu.run(input).expect("gpu/npu inference");
+            let expected = cpu.run(input).expect("cpu inference");
             assert!(spec.mask(&actual).is_some(), "{}", spec.name);
             let mean_diff: f32 = actual
                 .iter()
