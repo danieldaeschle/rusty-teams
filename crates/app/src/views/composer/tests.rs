@@ -1844,6 +1844,79 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn the_mention_picker_filters_while_an_ime_composes(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        let mark = |typist: &mut Typist<'_>, text: &str| {
+            let input = typist.cx.update(|cx| composer.read(cx).input.clone());
+            typist.act(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.replace_and_mark_text_in_range(None, text, None, window, cx)
+                })
+            });
+        };
+        let names = |typist: &mut Typist<'_>| -> Vec<String> {
+            typist.cx.update(|cx| {
+                let popup = composer.read(cx).popup.as_ref().expect("an open picker");
+                popup
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.display_name().to_owned())
+                    .collect()
+            })
+        };
+
+        typist.type_text("@");
+        let everybody = names(&mut typist);
+        assert!(everybody.len() > 1);
+        mark(&mut typist, "m");
+        mark(&mut typist, "ma");
+        assert_eq!(names(&mut typist), ["Mara Lindqvist"]);
+        mark(&mut typist, "");
+        assert_eq!(names(&mut typist), everybody);
+
+        mark(&mut typist, "ma");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.accept_mention(window, cx))
+        });
+        assert_eq!(typist.value(), "@Mara Lindqvist ");
+        assert_eq!(typist.draft().text(), "@Mara Lindqvist ");
+        assert_eq!(typist.outgoing().mentions.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_mention_picker_stays_closed_while_an_ime_composes(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        typist.type_text("@");
+        let input = typist.cx.update(|cx| composer.read(cx).input.clone());
+        typist.act(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "ma", None, window, cx)
+            })
+        });
+        assert!(typist.cx.update(|cx| composer.read(cx).popup_is_open()));
+        typist.act(|_, cx| composer.update(cx, |composer, _| composer.close_popup()));
+        typist.act(|_, cx| input.update(cx, |_, cx| cx.notify()));
+        let open = typist.cx.update(|cx| composer.read(cx).popup.is_some());
+        assert!(!open, "a caret blink must not reopen the picker");
+    }
+
+    #[gpui_kit::test]
     fn a_table_takes_tab_grows_a_row_at_the_end_and_sends_as_teams_html(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("before");

@@ -210,6 +210,7 @@ pub struct Composer {
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
+    composed_text: Option<SharedString>,
     lookup: Option<Task<()>>,
     emoji_popup: Option<EmojiPopup>,
     emoji_dismissed_at: Option<usize>,
@@ -329,6 +330,7 @@ impl Composer {
         let observer = cx.observe_in(&input, window, |this, _, window, cx| {
             this.track_spelling_input(cx);
             this.redirect_caret_from_table(window, cx);
+            this.follow_composition(window, cx);
             cx.notify();
         });
         let image_observer = cx.observe(&app, |this, _, cx| {
@@ -367,6 +369,7 @@ impl Composer {
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
+            composed_text: None,
             lookup: None,
             emoji_popup: None,
             emoji_dismissed_at: None,
@@ -725,6 +728,7 @@ impl Composer {
             state.set_selected_range(end..end, cx);
         });
         self.previous_value = draft.text().to_owned();
+        self.composed_text = None;
         self.draft = draft;
         self.pending_shortcode = None;
         self.code_language_menu = None;
@@ -1492,6 +1496,27 @@ impl Composer {
         input.update(cx, |state, cx| {
             state.marked_text_range(window, cx).is_some()
         })
+    }
+
+    /// Marked IME text (Vietnamese Telex, Japanese, ...) changes the input without
+    /// `InputEvent::Change`, which only comes once the word is committed. The input also
+    /// notifies on every caret blink, so only new text counts.
+    fn follow_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let marked = self.input.update(cx, |state, cx| {
+            state
+                .marked_text_range(window, cx)
+                .is_some()
+                .then(|| state.value())
+        });
+        let changed = match (&self.composed_text, &marked) {
+            (None, None) => return,
+            (Some(before), None) => *before != self.input.read(cx).value(),
+            (before, Some(_)) => *before != marked,
+        };
+        self.composed_text = marked;
+        if changed {
+            self.update_mention(cx);
+        }
     }
 
     fn render_emoji_popup(

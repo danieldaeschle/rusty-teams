@@ -192,6 +192,8 @@ impl Composer {
             .insert(token_id.clone(), candidate.to_mention());
         self.input.update(cx, |state, cx| {
             let token = InlineToken::new(token_id, label);
+            // The input refuses a token while an IME still has the typed name marked.
+            state.unmark_text(window, cx);
             if state
                 .replace_range_with_token(popup.range, token, window, cx)
                 .is_ok()
