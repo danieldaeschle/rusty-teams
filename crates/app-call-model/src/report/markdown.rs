@@ -7,9 +7,14 @@ use super::document::{FeatureInfo, Range, Report, SdpInfo};
 /// Metrics the engine reports as the RMS level over one sample interval.
 const INTERVAL_LEVELS: [&str; 2] = ["audio_in_level", "audio_out_level"];
 
-const SUMMARY_METRICS: [(&str, &str); 14] = [
+const SUMMARY_METRICS: [(&str, &str); 19] = [
     ("audio_in_packets", "Audio in, packets"),
     ("audio_out_packets", "Audio out, packets"),
+    ("audio_in_kbps", "Audio in, kbit/s"),
+    ("audio_out_kbps", "Audio out, kbit/s"),
+    ("audio_in_lost", "Audio in, packets lost"),
+    ("audio_in_concealed_percent", "Audio in, concealed %"),
+    ("audio_in_fec_packets", "Audio in, FEC packets"),
     ("audio_in_level", "Audio in, level"),
     ("audio_out_level", "Audio out, level"),
     ("video_in_packets", "Video in, packets"),
@@ -70,6 +75,19 @@ pub fn render(report: &Report) -> String {
         text,
         "| Media path | {} ({} escalation(s), {} failed) |",
         report.media.path, report.media.escalations, report.media.escalation_failures
+    );
+    let codec = |value: &str| {
+        if value.is_empty() {
+            "n/a".to_owned()
+        } else {
+            value.to_owned()
+        }
+    };
+    let _ = writeln!(
+        text,
+        "| Audio codec | send {}, receive {} |",
+        codec(&report.media.audio_send_codec),
+        codec(&report.media.audio_receive_codec)
     );
     let _ = writeln!(
         text,
