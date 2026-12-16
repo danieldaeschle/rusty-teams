@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Nederlands
 common:
+  copied: Gekopieerd
   cancel: Annuleren
   save: Opslaan
   close: Sluiten
@@ -705,6 +706,7 @@ auth:
     sign_in_page: "Aanmeldpagina: %{host}"
 shell:
   settings_and_more: Instellingen en meer
+  show_apps: Apps weergeven
 status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Account bekijken
@@ -821,3 +823,5 @@ regional:
     pl: Polen
     se: Zweden
     us: Verenigde Staten
+shared_tab:
+  copy_links: "Koppelingen kopiëren (%{count})"

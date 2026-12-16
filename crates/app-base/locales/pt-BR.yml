@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Português (Brasil)
 common:
+  copied: Copiado
   cancel: Cancelar
   save: Salvar
   upload: Carregar
@@ -730,6 +731,7 @@ auth:
     checking: Verificando…
 shell:
   settings_and_more: Configurações e mais
+  show_apps: Mostrar aplicativos
 status_menu:
   guest_org: "%{name} (Convidado)"
   view_account: Ver conta
@@ -852,3 +854,5 @@ text_viewer:
   open_in_browser: Abrir no navegador
   cant_preview: Não é possível visualizar este arquivo.
   failed: "Não foi possível carregar o arquivo: %{detail}"
+shared_tab:
+  copy_links: "Copiar links (%{count})"

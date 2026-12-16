@@ -1009,9 +1009,6 @@ calls:
     only_while_sharing: "Uniquement pendant un partage"
 calendar:
   peek:
-    forward: "Transférer"
-    forward_occurrence: "Transférer cette occurrence"
-    forward_series: "Transférer la série"
     all_day: Toute la journée
     teams_meeting: Réunion Microsoft Teams
     google_meet: Google Meet
@@ -1050,6 +1047,9 @@ calendar:
     email_guests: Envoyer un e-mail aux invités
     canceled_prefix: "Annulé : "
     no_title: (Sans titre)
+    forward: Transférer
+    forward_occurrence: Transférer cette occurrence
+    forward_series: Transférer la série
   view:
     title: Calendrier
     today: "Aujourd'hui"
@@ -1113,10 +1113,10 @@ calendar:
   dialog:
     request_cancelled: "La demande a été annulée."
   forward:
-    title: "Transférer la réunion"
-    series_title: "Transférer la série"
-    note_placeholder: "Ajouter une note (facultatif)"
-    err_no_people: "Ajoutez au moins une personne."
+    title: Transférer la réunion
+    series_title: Transférer la série
+    note_placeholder: Ajouter une note (facultatif)
+    err_no_people: Ajoutez au moins une personne.
     err_read_only: "Mode lecture seule : réunion non transférée"
 agents:
   start:
@@ -1247,6 +1247,7 @@ auth:
     checking: Vérification…
 shell:
   settings_and_more: Paramètres et plus
+  show_apps: Afficher les applications
   search_hint: Rechercher des conversations, des personnes et des canaux
   restart_to_update: Redémarrer pour mettre à jour
   restarting: Redémarrage…
@@ -2513,6 +2514,7 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  copy_links: "Copier les liens (%{count})"
   create_hint: "Entrée pour créer, Échap pour annuler"
   empty_library: "Aucun fichier pour le moment. Importez ou déposez des fichiers ici."
   empty_messages: "Aucun fichier ni lien n'a encore été partagé dans ce canal."

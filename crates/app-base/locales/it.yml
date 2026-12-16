@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Italiano
 common:
+  copied: Copiato
   cancel: Annulla
   save: Salva
   upload: Carica
@@ -736,6 +737,7 @@ auth:
     checking: Verifica in corso…
 shell:
   settings_and_more: Impostazioni e altro
+  show_apps: Mostra app
   search_hint: Cerca chat, persone e canali
   restart_to_update: Riavvia per aggiornare
   restarting: Riavvio in corso...
@@ -938,3 +940,5 @@ typing:
   tooltip_one: "%{name} sta scrivendo"
   tooltip_two: "%{first} e %{second} stanno scrivendo"
   tooltip_many: Stanno scrivendo
+shared_tab:
+  copy_links: "Copia collegamenti (%{count})"

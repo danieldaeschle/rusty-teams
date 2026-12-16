@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Polski
 common:
+  copied: Skopiowano
   cancel: Anuluj
   save: Zapisz
   upload: Przekaż
@@ -743,6 +744,7 @@ auth:
     checking: Sprawdzanie…
 shell:
   settings_and_more: Ustawienia i nie tylko
+  show_apps: Pokaż aplikacje
   search_hint: Szukaj czatów, osób i kanałów
   restart_to_update: Uruchom ponownie, aby zaktualizować
   restarting: Ponowne uruchamianie...
@@ -954,3 +956,5 @@ typing:
   tooltip_two: "%{first} i %{second} piszą"
   tooltip_many: Piszą
   many: "Liczba piszących osób: %{count}..."
+shared_tab:
+  copy_links: "Kopiuj linki (%{count})"

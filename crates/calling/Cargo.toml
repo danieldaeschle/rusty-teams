@@ -32,6 +32,7 @@ uuid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+log = "0.4"
 # Ubuntu ships ONNX Runtime 1.23. Newer libraries also support this API.
 ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23"] }
 # GPU compositing of camera backgrounds (gpu_effects); the same wgpu the UI renders with.

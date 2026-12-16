@@ -1,0 +1,89 @@
+//! In a narrow window the rail folds away and a menu button at the left of the title bar opens it
+//! over the islands, as Teams does when its window gets small.
+
+use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Selectable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::*;
+
+use super::AppShell;
+use crate::i18n::tr;
+use crate::theme;
+use crate::views::title_bar::TITLE_BAR_HEIGHT;
+
+pub const SHOW_APPS_TAG: &str = "shell/title-bar/show-apps";
+pub const RAIL_FLYOUT_TAG: &str = "shell/rail-flyout";
+
+impl AppShell {
+    /// The title bar button that opens and closes the folded rail.
+    pub(super) fn show_apps_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .debug_selector(|| SHOW_APPS_TAG.into())
+            .flex_none()
+            .child(
+                Button::new("title-show-apps")
+                    .ghost()
+                    .icon(IconName::Menu)
+                    .selected(self.rail_flyout)
+                    .tooltip(tr("shell.show_apps"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.rail_flyout = !this.rail_flyout;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// The rail over the islands while the menu button has it open. A click on an app opens it
+    /// and closes the flyout; a click anywhere else only closes the flyout.
+    pub(super) fn rail_flyout_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.rail_flyout {
+            return None;
+        }
+        let panel = div()
+            .debug_selector(|| RAIL_FLYOUT_TAG.into())
+            .occlude()
+            .absolute()
+            .top_0()
+            .left(px(ISLAND_GAP))
+            .bottom(px(ISLAND_GAP))
+            .w(px(RAIL_WIDTH))
+            .pt(px(ISLAND_GAP))
+            .rounded(px(8.))
+            .bg(theme::surface())
+            .shadow(theme::toast_shadow())
+            // A press on the panel must not reach the backdrop, which closes on mouse down; the
+            // app under the pointer handles the click first and the release closes the flyout.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_rail_flyout(cx)),
+            )
+            .child(self.rail.clone());
+        Some(
+            div()
+                .id("rail-flyout-backdrop")
+                .occlude()
+                .absolute()
+                .top(px(TITLE_BAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.close_rail_flyout(cx)),
+                )
+                .child(panel)
+                .into_any_element(),
+        )
+    }
+
+    /// Also called on Escape and whenever the app changes, so a keyboard switch closes it too.
+    pub(super) fn close_rail_flyout(&mut self, cx: &mut Context<Self>) {
+        if self.rail_flyout {
+            self.rail_flyout = false;
+            cx.notify();
+        }
+    }
+}
