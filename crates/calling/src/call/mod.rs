@@ -839,8 +839,16 @@ async fn drive(
                     record_recovery("address changed before ICE restart");
                     session.links = links;
                 }
-                record_recovery("attempting ICE restart");
-                media_ticks::restart_ice(&mut session, live, state, control, timeline).await
+                media_ticks::restart_ice(
+                    &mut session,
+                    options,
+                    inner,
+                    live,
+                    state,
+                    control,
+                    timeline,
+                )
+                .await
             }
             DriveWake::RestartDue => {
                 session.restart_at = None;
@@ -1735,6 +1743,41 @@ mod tests {
                 panic!("{layout:?}: {error}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn replacement_conference_offer_uses_fresh_ice_and_keeps_the_muted_track() {
+        use libwebrtc::audio_source::native::NativeAudioSource;
+        use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+        let factory = devices::shared_factory();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("microphone", source);
+        mic.set_enabled(false);
+        let mut peers = Vec::new();
+        let mut credentials = Vec::new();
+        for _ in 0..2 {
+            let peer = factory
+                .create_peer_connection(RtcConfiguration::default())
+                .unwrap();
+            let channel = open_data_channel(&peer, mpsc::unbounded_channel().0).unwrap();
+            let offer = create_offer(&peer, &factory, &mic, Layout::Conference, None)
+                .await
+                .unwrap();
+            assert!(offer.browser_offer.contains("m=application"));
+            let ufrag = offer
+                .signaled
+                .sdp
+                .lines()
+                .find(|line| line.starts_with("a=ice-ufrag:"))
+                .unwrap();
+            credentials.push(ufrag.to_owned());
+            peers.push((peer, channel));
+        }
+        assert_ne!(credentials[0], credentials[1]);
+        peers[0].0.close();
+        assert!(!mic.enabled());
+        assert_eq!(peers[1].0.signaling_state(), SignalingState::HaveLocalOffer);
+        peers[1].0.close();
     }
 
     #[tokio::test]

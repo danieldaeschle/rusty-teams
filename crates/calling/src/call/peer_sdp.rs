@@ -12,7 +12,7 @@ pub(super) struct PeerSession {
     pub(super) peer: PeerConnection,
     pub(super) held_camera_mid: Option<String>,
     pub(super) events: mpsc::UnboundedReceiver<PeerEvent>,
-    pub(super) _data_channel: Option<DataChannel>,
+    pub(super) data_channel: Option<DataChannel>,
     pub(super) gathered: Gathered,
 }
 
@@ -217,7 +217,7 @@ pub(super) fn open_peer(
         peer,
         held_camera_mid: None,
         events,
-        _data_channel: data_channel,
+        data_channel,
         gathered,
     })
 }

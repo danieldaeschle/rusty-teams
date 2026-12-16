@@ -121,11 +121,12 @@ pub(super) async fn start_escalation(
     links: &CallbackLinks,
     media_leg_id: &str,
     acceptance_links: &BTreeMap<String, String>,
+    with_data_channel: bool,
 ) -> Result<NextPeer> {
     let url = acceptance_links
         .get("mediaRenegotiation")
         .ok_or_else(|| Error::Signaling("acceptance without a mediaRenegotiation link".into()))?;
-    let session = open_peer(factory, grant, &options.relay_host, false)?;
+    let session = open_peer(factory, grant, &options.relay_host, with_data_channel)?;
     let media = create_offer(&session.peer, factory, track, Layout::Conference, None).await?;
     let body = renegotiation_body(
         &remote.participant,
@@ -177,6 +178,7 @@ pub(super) async fn escalate(
         links,
         media_leg_id,
         acceptance_links,
+        false,
     )
     .await
     {
