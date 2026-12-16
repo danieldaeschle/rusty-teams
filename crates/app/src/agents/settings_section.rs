@@ -274,6 +274,7 @@ impl AgentsSettings {
                         return;
                     };
                     agent.name = name;
+                    let mut api_model_changed = false;
                     if agent.is_chat() {
                         match &mut agent.backend {
                             AgentBackend::OpenAi {
@@ -282,6 +283,9 @@ impl AgentsSettings {
                                 api_key,
                             } => {
                                 *url = base_url;
+                                if *current != model {
+                                    api_model_changed = true;
+                                }
                                 *current = model;
                                 if !typed_key.is_empty() {
                                     *api_key = typed_key;
@@ -291,6 +295,9 @@ impl AgentsSettings {
                                 model: current,
                                 api_key,
                             } => {
+                                if *current != model {
+                                    api_model_changed = true;
+                                }
                                 *current = model;
                                 if !typed_key.is_empty() {
                                     *api_key = typed_key;
@@ -308,6 +315,9 @@ impl AgentsSettings {
                         {
                             *current = distro;
                         }
+                    }
+                    if api_model_changed {
+                        settings.chat_agent_models.remove(&id);
                     }
                 },
                 cx,
@@ -537,7 +547,10 @@ impl AgentsSettings {
         self.go_back(cx);
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
-                |settings| settings.agents.retain(|agent| agent.id != id),
+                |settings| {
+                    settings.agents.retain(|agent| agent.id != id);
+                    settings.chat_agent_models.remove(&id);
+                },
                 cx,
             )
         });

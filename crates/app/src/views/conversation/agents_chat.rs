@@ -81,6 +81,16 @@ struct LivePanelSession {
     stateful: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModelLoadPolicy {
+    /// Observer path: never retry a failed probe when the profile hasn't changed.
+    CacheHitOnly,
+    /// Panel open / agent switch: retry a previously failed probe once, never duplicate a loading one.
+    RetryFailed,
+    /// Explicit Refresh click: always start a fresh probe.
+    Force,
+}
+
 enum AgentModelsState {
     Loading,
     Loaded(Vec<agents::PanelModelOption>),
@@ -88,6 +98,7 @@ enum AgentModelsState {
 }
 
 struct CachedAgentModels {
+    token: u64,
     profile: agents::AgentProfile,
     state: AgentModelsState,
 }
@@ -99,6 +110,7 @@ pub(super) struct AgentsChatPane {
     session_id: Option<String>,
     live_session: Option<LivePanelSession>,
     model_cache: HashMap<String, CachedAgentModels>,
+    next_model_probe_token: u64,
     sent_initial_context: bool,
     seen_message_ids: HashSet<String>,
     turns: Vec<AgentsChatTurn>,
@@ -301,7 +313,7 @@ impl ConversationView {
         self.agents_chat.open = !self.agents_chat.open;
         if self.agents_chat.open {
             self.restore_agents_chat_if_needed(cx);
-            self.ensure_agents_chat_models(false, cx);
+            self.ensure_agents_chat_models(ModelLoadPolicy::RetryFailed, cx);
             self.ensure_agents_input(window, cx);
             self.channel_details_open = false;
             self.find_panel = None;
@@ -327,12 +339,12 @@ impl ConversationView {
         }
         let changed = self.restore_agents_chat_if_needed(cx);
         if self.agents_chat.open {
-            self.ensure_agents_chat_models(false, cx);
+            self.ensure_agents_chat_models(ModelLoadPolicy::CacheHitOnly, cx);
         }
         changed
     }
 
-    fn ensure_agents_chat_models(&mut self, force: bool, cx: &mut Context<Self>) {
+    fn ensure_agents_chat_models(&mut self, policy: ModelLoadPolicy, cx: &mut Context<Self>) {
         // Avoid spawning host CLIs or external Tokio threads under GPUI's deterministic TestScheduler.
         if cfg!(test) {
             return;
@@ -340,18 +352,27 @@ impl ConversationView {
         let Some(profile) = crate::agents::chat_agent_profile(cx) else {
             return;
         };
-        if !force
-            && let Some(cached) = self.agents_chat.model_cache.get(&profile.id)
+        if let Some(cached) = self.agents_chat.model_cache.get(&profile.id)
             && cached.profile == profile
-            && !matches!(cached.state, AgentModelsState::Failed)
         {
-            return;
+            match policy {
+                ModelLoadPolicy::CacheHitOnly => return,
+                ModelLoadPolicy::RetryFailed
+                    if !matches!(cached.state, AgentModelsState::Failed) =>
+                {
+                    return;
+                }
+                ModelLoadPolicy::RetryFailed | ModelLoadPolicy::Force => {}
+            }
         }
         let agent_id = profile.id.clone();
         let expected_profile = profile.clone();
+        self.agents_chat.next_model_probe_token += 1;
+        let token = self.agents_chat.next_model_probe_token;
         self.agents_chat.model_cache.insert(
             agent_id.clone(),
             CachedAgentModels {
+                token,
                 profile: expected_profile.clone(),
                 state: AgentModelsState::Loading,
             },
@@ -365,7 +386,9 @@ impl ConversationView {
                     .agents_chat
                     .model_cache
                     .get(&agent_id)
-                    .is_some_and(|cached| cached.profile == expected_profile);
+                    .is_some_and(|cached| {
+                        cached.token == token && cached.profile == expected_profile
+                    });
                 if !matches {
                     return;
                 }
@@ -376,6 +399,7 @@ impl ConversationView {
                 this.agents_chat.model_cache.insert(
                     agent_id,
                     CachedAgentModels {
+                        token,
                         profile: expected_profile,
                         state,
                     },
@@ -392,7 +416,20 @@ impl ConversationView {
         model: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        crate::agents::set_chat_agent_model(agent_id, model, cx);
+        // For API agents, choosing the profile's own configured model clears the override so
+        // later model edits in Settings take effect instead of staying shadowed.
+        let normalized = match model {
+            Some(chosen) => {
+                let matches_profile_default = crate::agents::chat_agents(cx)
+                    .into_iter()
+                    .find(|agent| agent.id == agent_id)
+                    .and_then(|agent| api_configured_model(&agent))
+                    .is_some_and(|configured| configured == chosen);
+                (!matches_profile_default).then_some(chosen)
+            }
+            None => None,
+        };
+        crate::agents::set_chat_agent_model(agent_id, normalized, cx);
         cx.notify();
     }
 
@@ -445,6 +482,7 @@ impl ConversationView {
         self.agents_chat = AgentsChatPane {
             input,
             model_cache,
+            next_model_probe_token: self.agents_chat.next_model_probe_token,
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
             _input_events: events,
@@ -583,7 +621,7 @@ impl ConversationView {
             });
         }
         self.restore_agents_chat_if_needed(cx);
-        self.ensure_agents_chat_models(false, cx);
+        self.ensure_agents_chat_models(ModelLoadPolicy::RetryFailed, cx);
         if let Some(input) = &self.agents_chat.input {
             let placeholder = input_placeholder(cx);
             input.update(cx, |input, cx| {
@@ -1384,14 +1422,7 @@ impl ConversationView {
         let this = cx.entity();
         let agent_id = profile.id.clone();
         let selected_override = crate::agents::chat_agent_model(&agent_id, cx);
-        let api_default_model = match &profile.backend {
-            agents::AgentBackend::OpenAi { model, .. }
-            | agents::AgentBackend::Anthropic { model, .. } => {
-                let trimmed = model.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
-            }
-            agents::AgentBackend::Command => None,
-        };
+        let api_default_model = api_configured_model(profile);
         let cached = self
             .agents_chat
             .model_cache
@@ -1404,11 +1435,15 @@ impl ConversationView {
         };
 
         let mut entries = Vec::new();
-        if !profile.is_chat() {
+        let default_label = match &api_default_model {
+            Some(model) => format!("{} ({model})", tr("conversation.agents.model_default")),
+            None => tr("conversation.agents.model_default"),
+        };
+        {
             let this_default = this.clone();
             let agent_id_default = agent_id.clone();
             entries.push(MenuEntry {
-                label: tr("conversation.agents.model_default"),
+                label: default_label,
                 selected: selected_override.is_none(),
                 choose: Rc::new(move |_, cx| {
                     let agent_id = agent_id_default.clone();
@@ -1419,18 +1454,14 @@ impl ConversationView {
             });
         }
 
-        let active_id = selected_override
-            .as_deref()
-            .or(api_default_model.as_deref());
-        let mut active_in_list = false;
+        let mut override_in_list = false;
         for option in options {
-            let is_selected = if profile.is_chat() {
-                active_id == Some(option.id.as_str())
-            } else {
-                selected_override.as_deref() == Some(option.id.as_str())
-            };
+            if api_default_model.as_deref() == Some(option.id.as_str()) {
+                continue;
+            }
+            let is_selected = selected_override.as_deref() == Some(option.id.as_str());
             if is_selected {
-                active_in_list = true;
+                override_in_list = true;
             }
             let this_item = this.clone();
             let agent_id_item = agent_id.clone();
@@ -1448,8 +1479,8 @@ impl ConversationView {
             });
         }
 
-        if let Some(active) = active_id
-            && !active_in_list
+        if let Some(active) = selected_override.as_deref()
+            && !override_in_list
         {
             let this_active = this.clone();
             let agent_id_active = agent_id.clone();
@@ -1486,12 +1517,25 @@ impl ConversationView {
             Some((
                 tr("conversation.agents.model_refresh"),
                 Rc::new(move |_: &mut Window, cx: &mut App| {
-                    this_refresh.update(cx, |this, cx| this.ensure_agents_chat_models(true, cx));
+                    this_refresh.update(cx, |this, cx| {
+                        this.ensure_agents_chat_models(ModelLoadPolicy::Force, cx)
+                    });
                 }) as Choice,
             ))
         };
 
         (button_label, entries, refresh_choice)
+    }
+}
+
+fn api_configured_model(profile: &agents::AgentProfile) -> Option<String> {
+    match &profile.backend {
+        agents::AgentBackend::OpenAi { model, .. }
+        | agents::AgentBackend::Anthropic { model, .. } => {
+            let trimmed = model.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        agents::AgentBackend::Command => None,
     }
 }
 

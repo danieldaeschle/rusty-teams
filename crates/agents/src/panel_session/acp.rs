@@ -155,16 +155,45 @@ async fn maybe_select_read_only_mode(
     }
 }
 
+fn find_model_config_option_id(session_result: &Value) -> Option<String> {
+    session_result
+        .get("configOptions")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|entry| entry.get("category").and_then(Value::as_str) == Some("model"))
+        .and_then(|entry| entry.get("id").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
 async fn maybe_select_model(
     writer: &mut JsonRpcWriter,
     stdout: &mut BufReader<ChildStdout>,
     line_buf: &mut Vec<u8>,
     session_id: &str,
+    session_result: &Value,
     model_id: &str,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
-) {
-    if let Ok(req_id) = writer
+) -> Result<(), String> {
+    if let Some(config_id) = find_model_config_option_id(session_result) {
+        let req_id = writer
+            .send_request(
+                "session/set_config_option",
+                json!({
+                    "sessionId": session_id,
+                    "configId": config_id,
+                    "value": model_id,
+                }),
+            )
+            .await?;
+        wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
+            .await
+            .map_err(|error| format!("failed to select model {model_id}: {error}"))?;
+        return Ok(());
+    }
+    let req_id = writer
         .send_request(
             "session/set_model",
             json!({
@@ -172,11 +201,11 @@ async fn maybe_select_model(
                 "modelId": model_id,
             }),
         )
+        .await?;
+    wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
         .await
-    {
-        let _ = wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
-            .await;
-    }
+        .map_err(|error| format!("failed to select model {model_id}: {error}"))?;
+    Ok(())
 }
 
 /// Queries an ACP agent's `session/new` response for its advertised `models.availableModels`.
@@ -248,7 +277,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         Ok(parse_acp_models(&session_result))
     })
     .await
-    .map_err(|_| "ACP agent timed out listing models".to_owned())?;
+    .unwrap_or_else(|_| Err("ACP agent timed out listing models".to_owned()));
 
     drop(writer);
     kill_child_process(&mut child).await;
@@ -260,16 +289,63 @@ fn parse_acp_models(session_result: &Value) -> Vec<PanelModelOption> {
     let current = session_result
         .pointer("/models/currentModelId")
         .and_then(Value::as_str);
-    let Some(models) = session_result
+    let mut options = Vec::new();
+    if let Some(models) = session_result
         .pointer("/models/availableModels")
         .and_then(Value::as_array)
+    {
+        for entry in models {
+            let Some(id) = entry
+                .get("modelId")
+                .or_else(|| entry.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            else {
+                continue;
+            };
+            let label = entry
+                .get("name")
+                .or_else(|| entry.get("title"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|label| !label.is_empty())
+                .unwrap_or(id)
+                .to_owned();
+            if !options
+                .iter()
+                .any(|existing: &PanelModelOption| existing.id == id)
+            {
+                options.push(PanelModelOption {
+                    id: id.to_owned(),
+                    label,
+                    is_default: current == Some(id),
+                });
+            }
+        }
+    }
+    if !options.is_empty() {
+        return options;
+    }
+    // Fallback: newer ACP adapters advertise models via `configOptions` with `category: "model"`.
+    let Some(model_config) = session_result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|entry| entry.get("category").and_then(Value::as_str) == Some("model"))
+        })
     else {
-        return Vec::new();
+        return options;
     };
-    let mut options = Vec::new();
-    for entry in models {
+    let current_value = model_config.get("currentValue").and_then(Value::as_str);
+    let Some(config_options) = model_config.get("options").and_then(Value::as_array) else {
+        return options;
+    };
+    for entry in config_options {
         let Some(id) = entry
-            .get("modelId")
+            .get("value")
             .or_else(|| entry.get("id"))
             .and_then(Value::as_str)
             .map(str::trim)
@@ -279,7 +355,7 @@ fn parse_acp_models(session_result: &Value) -> Vec<PanelModelOption> {
         };
         let label = entry
             .get("name")
-            .or_else(|| entry.get("title"))
+            .or_else(|| entry.get("label"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|label| !label.is_empty())
@@ -292,7 +368,7 @@ fn parse_acp_models(session_result: &Value) -> Vec<PanelModelOption> {
             options.push(PanelModelOption {
                 id: id.to_owned(),
                 label,
-                is_default: current == Some(id),
+                is_default: current_value == Some(id),
             });
         }
     }
@@ -432,17 +508,23 @@ async fn spawn_and_initialize(
     )
     .await;
 
-    if let Some(model) = normalized_model_override(config.model_override.as_deref()) {
-        maybe_select_model(
+    if let Some(model) = normalized_model_override(config.model_override.as_deref())
+        && let Err(error) = maybe_select_model(
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
             &session_id,
+            &session_result,
             model,
             &stderr_tail,
             policy,
         )
-        .await;
+        .await
+    {
+        drop(writer);
+        kill_child_process(&mut child).await;
+        stderr_task.abort();
+        return Err(error);
     }
 
     let _ = events.send(PanelSessionEvent::SessionReady(session_id.clone()));
@@ -1346,5 +1428,37 @@ mod tests {
                 },
             ]
         );
+
+        let from_config = parse_acp_models(&json!({
+            "configOptions": [{
+                "id": "model",
+                "category": "model",
+                "currentValue": "claude-opus",
+                "options": [
+                    { "value": "claude-sonnet", "name": "Claude Sonnet" },
+                    { "value": "claude-opus", "name": "Claude Opus" }
+                ]
+            }]
+        }));
+        assert_eq!(
+            from_config,
+            vec![
+                PanelModelOption {
+                    id: "claude-sonnet".to_owned(),
+                    label: "Claude Sonnet".to_owned(),
+                    is_default: false,
+                },
+                PanelModelOption {
+                    id: "claude-opus".to_owned(),
+                    label: "Claude Opus".to_owned(),
+                    is_default: true,
+                },
+            ]
+        );
+        assert_eq!(
+            normalized_model_override(Some("--dangerously-skip-permissions")),
+            None
+        );
+        assert_eq!(normalized_model_override(Some("opus")), Some("opus"));
     }
 }

@@ -288,7 +288,11 @@ pub async fn list_panel_models(profile: &AgentProfile) -> Result<Vec<PanelModelO
 
 pub(crate) fn normalized_model_override(model: Option<&str>) -> Option<&str> {
     let trimmed = model?.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("default")
+        || trimmed.starts_with('-')
+        || trimmed.chars().any(char::is_control)
+    {
         None
     } else {
         Some(trimmed)

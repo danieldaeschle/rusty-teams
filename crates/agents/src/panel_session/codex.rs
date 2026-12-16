@@ -247,7 +247,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         Ok(options)
     })
     .await
-    .map_err(|_| "Codex app-server timed out listing models".to_owned())?;
+    .unwrap_or_else(|_| Err("Codex app-server timed out listing models".to_owned()));
 
     drop(writer);
     kill_child_process(&mut child).await;
