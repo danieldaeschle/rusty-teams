@@ -33,7 +33,8 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 
 ## Features
 
-**Chats and channels**
+<details>
+<summary><b>Chats and channels</b></summary>
 
 - Pin order, chat folders, hidden teams, Muted and Meeting chats sections
 - Channel posts as in Teams: one card per post, latest replies, inline reply, posts with a subject
@@ -42,7 +43,10 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 - Activity feed for messages, @mentions and reactions
 - Offline full-text search, `Ctrl+K` switcher
 
-**Messages and composer**
+</details>
+
+<details>
+<summary><b>Messages and composer</b></summary>
 
 - Send, edit, delete, react, quote-reply, forward, save, pin, @mentions
 - Images, files, link previews, GIFs, stickers, Adaptive Cards
@@ -50,7 +54,10 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 - Scheduled send (`Ctrl+Shift+Enter`), drafts survive a restart
 - Teams keyboard shortcuts, `Ctrl+.` lists them all
 
-**Calls and meetings**
+</details>
+
+<details>
+<summary><b>Calls and meetings</b></summary>
 
 - 1:1 and group calls, incoming call toast, missed calls in Activity
 - Join meetings from their chat: lobby, roster, speaking indicator
@@ -58,22 +65,33 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 - Organizer controls: admit, mute, pin, spotlight, remove
 - Mini window while you read other chats
 
-**Calendar**
+</details>
+
+<details>
+<summary><b>Calendar</b></summary>
 
 - Outlook calendar, optionally merged with Google Calendar accounts
 
-**Agents (MCP)**
+</details>
+
+<details>
+<summary><b>Agents (MCP)</b></summary>
 
 - Local MCP server, off by default (Settings > MCP)
 - Agents read the chats you allow and propose replies or reactions. You send them, agents never do.
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
 
-**App**
+</details>
+
+<details>
+<summary><b>App</b></summary>
 
 - Automatic updates on Windows, opt-in on Linux
 - Guest orgs: switch between your home and guest tenants, with unread counts
 - Single instance, tray icon
+
+</details>
 
 After each call, a pseudonymized call report is saved to the app data folder `call-reports` (newest 30). Settings > Devices turns it off.
 
