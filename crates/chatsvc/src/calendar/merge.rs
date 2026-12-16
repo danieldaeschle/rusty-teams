@@ -74,6 +74,18 @@ pub fn merge_calendar_events(
             if existing.series_master_id.is_none() && same_event(existing, &event) {
                 existing.series_master_id = event.series_master_id.clone();
             }
+            if existing.event_type.is_none() {
+                existing.event_type = event.event_type.clone();
+            }
+            if existing.last_modified.is_none() {
+                existing.last_modified = event.last_modified;
+            }
+            if existing.time_zone.is_none() {
+                existing.time_zone = event.time_zone.clone();
+            }
+            if existing.sensitivity.is_none() {
+                existing.sensitivity = event.sensitivity.clone();
+            }
             if prefers_incoming(existing, &event, home) {
                 take_identity(existing, &event);
             }

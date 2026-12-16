@@ -401,6 +401,8 @@ settings:
     all_chats: "Toutes les conversations"
     calendar: "Calendrier et réunions"
     calendar_detail: "Horaires, titres, organisateurs, liens de participation"
+    calendar_details: "Détails du calendrier"
+    calendar_details_detail: "Descriptions, participants, lieux et UID iCal ; les descriptions et les noms sont du texte non fiable"
     channels: "Canaux"
     channels_selected: "%{count} sélectionnés"
     chats: "Conversations"

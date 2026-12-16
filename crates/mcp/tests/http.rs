@@ -6,9 +6,9 @@ use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
     Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingDraft, MeetingOutcome, MentionInfo,
-    MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo,
-    ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingAttendee, MeetingDraft, MeetingOutcome,
+    MentionInfo, MessageAction, MessageExtras, Outcome, PersonAvailability, QuoteInfo,
+    ReactionInfo, ServerHandle, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
@@ -181,7 +181,12 @@ impl TeamsSource for FakeSource {
         matches!(emoji, "\u{1F44D}" | "\u{2764}")
     }
 
-    fn calendar(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> SourceFuture<'_, Vec<Meeting>> {
+    fn calendar(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        include_details: bool,
+    ) -> SourceFuture<'_, Vec<Meeting>> {
         let meeting = Meeting {
             title: "Sprint review".to_owned(),
             start: Utc.with_ymd_and_hms(2026, 10, 7, 9, 0, 0).unwrap(),
@@ -190,6 +195,30 @@ impl TeamsSource for FakeSource {
             organizer: Some("Ada Example".to_owned()),
             join_url: Some("https://teams.example/join".to_owned()),
             meeting_chat_id: Some(MEETING_CHAT.to_owned()),
+            id: include_details.then(|| "evt-sprint".to_owned()),
+            ical_uid: include_details.then(|| "uid-sprint".to_owned()),
+            event_type: include_details.then(|| "occurrence".to_owned()),
+            series: include_details.then_some(true),
+            series_master_id: include_details.then(|| "evt-sprint-master".to_owned()),
+            is_series_master: include_details.then_some(false),
+            cancelled: include_details.then_some(false),
+            last_modified: include_details
+                .then(|| Utc.with_ymd_and_hms(2026, 10, 1, 12, 0, 0).unwrap()),
+            time_zone: include_details.then(|| "Europe/Zurich".to_owned()),
+            show_as: include_details.then(|| "busy".to_owned()),
+            sensitivity: include_details.then(|| "private".to_owned()),
+            location: include_details.then(|| "Room A".to_owned()),
+            description: include_details.then(|| "Sprint agenda".to_owned()),
+            attendees: if include_details {
+                vec![MeetingAttendee {
+                    name: "Ada Example".to_owned(),
+                    address: Some("ada@example.com".to_owned()),
+                    response: "accepted".to_owned(),
+                    required: true,
+                }]
+            } else {
+                Vec::new()
+            },
         };
         Box::pin(async move {
             Ok(vec![meeting]
@@ -262,6 +291,15 @@ impl Harness {
     }
 
     async fn start_with(write: bool, calendar: bool, transcripts: bool) -> Harness {
+        Harness::start_with_details(write, calendar, false, transcripts).await
+    }
+
+    async fn start_with_details(
+        write: bool,
+        calendar: bool,
+        calendar_details: bool,
+        transcripts: bool,
+    ) -> Harness {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
         let policy = AgentPolicy {
@@ -274,6 +312,7 @@ impl Harness {
             channels: Access::Selected(BTreeSet::from([CHANNEL.to_owned()])),
             write,
             calendar,
+            calendar_details,
             transcripts,
             ..AgentPolicy::default()
         };
@@ -1306,6 +1345,43 @@ async fn list_meetings_returns_the_window() {
     .await;
     assert!(is_error);
     assert!(text.contains("end must be after start"), "{text}");
+}
+
+#[tokio::test]
+async fn list_meetings_shows_details_only_with_the_calendar_details_permission() {
+    let window = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"});
+    let basic = Harness::start_with_details(true, true, false, false).await;
+    let (is_error, body) = call(&basic.client().await, "list_meetings", window.clone()).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meeting = &body["meetings"][0];
+    assert_eq!(meeting["title"], "Sprint review");
+    assert!(meeting.get("ical_uid").is_none());
+    assert!(meeting.get("attendees").is_none());
+    assert!(meeting.get("description").is_none());
+
+    let detailed = Harness::start_with_details(true, true, true, false).await;
+    let (is_error, body) = call(&detailed.client().await, "list_meetings", window).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meeting = &body["meetings"][0];
+    assert_eq!(meeting["id"], "evt-sprint");
+    assert_eq!(meeting["ical_uid"], "uid-sprint");
+    assert_eq!(meeting["event_type"], "occurrence");
+    assert_eq!(meeting["series"], true);
+    assert_eq!(meeting["series_master_id"], "evt-sprint-master");
+    assert_eq!(meeting["is_series_master"], false);
+    assert_eq!(meeting["cancelled"], false);
+    assert_eq!(meeting["last_modified"], "2026-10-01T12:00:00Z");
+    assert_eq!(meeting["time_zone"], "Europe/Zurich");
+    assert_eq!(meeting["show_as"], "busy");
+    assert_eq!(meeting["sensitivity"], "private");
+    assert_eq!(meeting["location"], "Room A");
+    assert_eq!(meeting["description"], "Sprint agenda");
+    assert_eq!(meeting["attendees"][0]["name"], "Ada Example");
+    assert_eq!(meeting["attendees"][0]["address"], "ada@example.com");
+    assert_eq!(meeting["attendees"][0]["response"], "accepted");
+    assert_eq!(meeting["attendees"][0]["required"], true);
 }
 
 #[tokio::test]
