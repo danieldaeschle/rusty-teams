@@ -88,9 +88,7 @@ pub(super) fn tinted_chip(text: String, background: Hsla) -> Div {
 }
 
 fn cover(image: std::sync::Arc<RenderImage>) -> Img {
-    img(ImageSource::Render(image))
-        .size_full()
-        .object_fit(ObjectFit::Cover)
+    super::call_view::picture_filling(image).object_fit(ObjectFit::Cover)
 }
 
 fn speaker_video(
