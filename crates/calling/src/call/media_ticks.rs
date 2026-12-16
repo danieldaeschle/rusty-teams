@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use super::setup::{DriveState, DriveStep};
+use super::signaling_loop::retry_restart_at;
 use super::*;
 
 // Direct calls may spend five seconds gathering ICE candidates before the signaling POST.
@@ -628,6 +629,9 @@ pub(super) async fn on_same_peer_grace(
         timeline.record("same-peer offer", "no answer in time");
         s.negotiator.same_peer_offer_failed();
         rollback_offer(&s.current.peer).await;
+        if pending.change == Change::IceRestart {
+            s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
+        }
         undo_change(pending.change, &mut s.local_video, control);
     }
 
@@ -754,6 +758,7 @@ pub(super) async fn restart_ice(
                 "ICE restart offer timed out",
                 "waiting for transport recovery",
             );
+            s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
         }
         Ok(Ok(Ok((browser_offer, signaled, reply_tags)))) => {
             s.same_peer = Some(SamePeerOffer {
@@ -765,7 +770,10 @@ pub(super) async fn restart_ice(
             s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
             s.same_peer_grace_until = None;
         }
-        Ok(Ok(Err(error))) => timeline.record("ICE restart offer failed", error.to_string()),
+        Ok(Ok(Err(error))) => {
+            timeline.record("ICE restart offer failed", error.to_string());
+            s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
+        }
     }
     DriveStep::Stay
 }

@@ -62,6 +62,8 @@ pub(super) struct DriveState {
     pub(super) leave_at: Option<Instant>,
     pub(super) restart_requested: bool,
     pub(super) restart_attempted: bool,
+    /// When a peer that stays disconnected, or a restart that did not go through, asks for one.
+    pub(super) restart_at: Option<Instant>,
     pub(super) reconnect_deadline: Option<Instant>,
     pub(super) next: Option<NextPeer>,
     pub(super) roster: Roster,
@@ -802,6 +804,7 @@ pub(super) async fn prepare(
         leave_at,
         restart_requested: false,
         restart_attempted: false,
+        restart_at: None,
         reconnect_deadline,
         next,
         roster,

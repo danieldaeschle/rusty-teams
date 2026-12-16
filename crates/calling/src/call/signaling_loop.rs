@@ -5,6 +5,11 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+/// A peer whose route went away, as when a VPN drops, keeps sending on the dead route and stays
+/// disconnected without ever failing. After this long it gets the ICE restart a failure gets.
+const DISCONNECTED_RESTART_AFTER: Duration = Duration::from_secs(5);
+const RESTART_RETRY_AFTER: Duration = Duration::from_secs(5);
+
 pub(super) fn report_stopped_share(
     s: &mut DriveState,
     options: &CallOptions,
@@ -122,6 +127,7 @@ pub(super) async fn promote_escalation(
         old.peer.close();
         s.restart_requested = false;
         s.restart_attempted = false;
+        s.restart_at = None;
         s.reconnect_deadline = None;
         if s.callee_gate.media_connected() {
             advance(state, CallSignal::MediaConnected, control);
@@ -1585,6 +1591,7 @@ pub(super) async fn on_peer_event(
                     ) {
                         timeline.record("ICE restart", "peer reconnected");
                     }
+                    s.restart_at = None;
                     if s.callee_gate.media_connected() {
                         advance(state, CallSignal::MediaConnected, control);
                     }
@@ -1606,6 +1613,10 @@ pub(super) async fn on_peer_event(
                 PeerConnectionState::Disconnected => {
                     if advance(state, CallSignal::MediaDisconnected, control) {
                         s.reconnect_deadline = Some(Instant::now() + options.reconnect_window);
+                    }
+                    if s.reconnect_deadline.is_some() && !s.restart_attempted {
+                        s.restart_at
+                            .get_or_insert(Instant::now() + DISCONNECTED_RESTART_AFTER);
                     }
                 }
                 PeerConnectionState::Failed => {
@@ -1683,6 +1694,18 @@ pub(super) async fn on_peer_event(
     Ok(DriveStep::Stay)
 }
 
+/// A restart that could not be offered or got no answer, as while the network is still changing,
+/// is asked for again as long as the reconnect window leaves room for it.
+pub(super) fn retry_restart_at(
+    reconnect_deadline: Option<Instant>,
+    now: Instant,
+) -> Option<Instant> {
+    let retry_at = now + RESTART_RETRY_AFTER;
+    reconnect_deadline
+        .is_some_and(|deadline| retry_at < deadline)
+        .then_some(retry_at)
+}
+
 fn on_peer_failed(
     restart_requested: &mut bool,
     restart_attempted: bool,
@@ -1718,6 +1741,17 @@ fn clear_restart_after_connected(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_is_retried_only_while_the_reconnect_window_leaves_room() {
+        let now = Instant::now();
+        assert_eq!(retry_restart_at(None, now), None);
+        assert_eq!(
+            retry_restart_at(Some(now + Duration::from_secs(20)), now),
+            Some(now + RESTART_RETRY_AFTER)
+        );
+        assert_eq!(retry_restart_at(Some(now + RESTART_RETRY_AFTER), now), None);
+    }
 
     #[test]
     fn on_peer_event_failure_requests_once_and_keeps_the_first_deadline() {
