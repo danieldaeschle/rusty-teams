@@ -10,6 +10,7 @@ app-base.workspace = true
 serde_json.workspace = true
 session.workspace = true
 tokio.workspace = true
+url.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

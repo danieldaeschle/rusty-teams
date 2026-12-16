@@ -50,9 +50,11 @@ pub struct SessionEvents {
     receiver: mpsc::UnboundedReceiver<BackendEvent>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     browser: Option<crate::linux_browser::BrowserHost>,
+    #[cfg(windows)]
+    webview: Option<Arc<webview::WebViewTransport>>,
     /// A guest org's events: the sign-in browser follows the home org, and only opens the
     /// guest org's own sign-in when Microsoft refuses it.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     guest: bool,
 }
 
@@ -307,13 +309,15 @@ impl AccountSession {
         }
         #[cfg(windows)]
         {
-            state.task_dialog_host = self.task_dialog_host;
+            state.task_dialog_host = self.task_dialog_host.clone();
         }
         Some(SessionEvents {
             receiver: self.events?,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: self.browser,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(windows)]
+            webview: self.task_dialog_host,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             guest: false,
         })
     }
@@ -330,7 +334,9 @@ impl SessionEvents {
             receiver: receiver?,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(windows)]
+            webview: None,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             guest: true,
         })
     }
@@ -340,10 +346,14 @@ impl SessionEvents {
             mut receiver,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(windows)]
+            webview,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             guest,
         } = self;
         cx.spawn(async move |cx| {
+            #[cfg(windows)]
+            let mut consumer_refused = false;
             while let Some(event) = receiver.recv().await {
                 let kind = event.kind();
                 let started = std::time::Instant::now();
@@ -352,6 +362,29 @@ impl SessionEvents {
                     && !guest
                 {
                     browser.note_backend_event(&event);
+                }
+                #[cfg(windows)]
+                if let Some(webview) = &webview
+                    && !guest
+                {
+                    match &event {
+                        BackendEvent::Connection(crate::backend::ConnectionState::Online) => {
+                            consumer_refused = false;
+                            webview.hide_login_window();
+                        }
+                        BackendEvent::Connection(
+                            crate::backend::ConnectionState::UnsupportedAccount,
+                        ) => {
+                            consumer_refused = true;
+                            webview.hide_login_window();
+                        }
+                        BackendEvent::Connection(
+                            crate::backend::ConnectionState::LoginRequired,
+                        ) if !consumer_refused => {
+                            webview.open_login_window(false);
+                        }
+                        _ => {}
+                    }
                 }
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
