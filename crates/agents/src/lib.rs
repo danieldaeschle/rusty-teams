@@ -5,6 +5,7 @@ mod context;
 mod desktop_sessions;
 mod inbox;
 mod invocation;
+mod panel_session;
 mod parse;
 mod profile;
 mod runner;
@@ -16,8 +17,8 @@ pub use action::{ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR};
 pub use catalog::{CliHit, already_installed, resolve_program, scan_clis};
 pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, complete_text, list_models, next_turn};
 pub use context::{
-    CHAT_ASK_SYSTEM, ChatTurn, MessageContext, ThreadMessage, build_chat_prompt, build_prompt,
-    build_session_prompt,
+    CHAT_ASK_SYSTEM, ChatTurn, MessageContext, ThreadMessage, build_chat_prompt,
+    build_followup_chat_prompt, build_initial_chat_prompt, build_prompt, build_session_prompt,
 };
 pub use desktop_sessions::{DesktopSession, desktop_sessions};
 pub use inbox::{DeliveryError, deliver, inbox_frame};
@@ -25,6 +26,11 @@ pub use invocation::{
     Invocation, InvocationError, McpEndpoint, RunPlan, build_invocation, kill_process_invocation,
     linux_path, open_session_invocation, resume_invocation, supports_resume,
     version_check_invocation, wsl_path, wsl_stop_invocation, wsl_unc_distro,
+};
+pub use panel_session::policy::friendly_tool_step as panel_session_step;
+pub use panel_session::{
+    PanelInterruptHandle, PanelProtocol, PanelSession, PanelSessionConfig, PanelSessionEvent,
+    PanelTurnOutcome, detect_panel_protocol, is_stateful_panel_profile,
 };
 pub use parse::{OutputParser, RunEvent, parse_line};
 pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat};

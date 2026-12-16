@@ -136,7 +136,7 @@ impl AgentSettings {
         let had_switch = raw.get("show_agents_instead_of_copilot").is_some();
         let mut settings: Self = serde_json::from_value(raw)?;
         for agent in &mut settings.agents {
-            agent.migrate_open_session_command();
+            agent.migrate_legacy_presets();
             // Installs off Windows saved the WSL presets before they were OS-aware; unedited ones move.
             if !cfg!(windows)
                 && (*agent == AgentProfile::claude_wsl() || *agent == AgentProfile::copilot_wsl())

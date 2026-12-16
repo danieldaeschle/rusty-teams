@@ -9,6 +9,13 @@ pub fn endpoint(cx: &App) -> Option<agents::McpEndpoint> {
     })
 }
 
+pub fn read_only_endpoint(cx: &App) -> Option<agents::McpEndpoint> {
+    crate::agent_api::read_only_mcp_endpoint(cx).map(|endpoint| agents::McpEndpoint {
+        url: endpoint.url,
+        token: endpoint.token,
+    })
+}
+
 pub fn chat_allowed(conversation_id: &str, cx: &App) -> bool {
     crate::agent_api::chat_allowed(conversation_id, cx)
 }

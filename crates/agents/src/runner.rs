@@ -40,7 +40,7 @@ pub struct RunOutcome {
     pub exit_code: Option<i32>,
 }
 
-fn command_for(invocation: &Invocation) -> Command {
+pub(crate) fn command_for(invocation: &Invocation) -> Command {
     let program = crate::catalog::resolve_program(&invocation.program)
         .unwrap_or_else(|| PathBuf::from(&invocation.program));
     let mut command = Command::new(program);
@@ -137,7 +137,11 @@ pub async fn run(
     stop: oneshot::Receiver<()>,
 ) -> RunOutcome {
     let cleanup = plan.cleanup.clone();
-    let outcome = run_plan(plan, format, events, stop).await;
+    let outcome = if format == OutputFormat::Acp {
+        crate::panel_session::acp::run_oneshot_action(plan, events, stop).await
+    } else {
+        run_plan(plan, format, events, stop).await
+    };
     for path in cleanup {
         let _ = std::fs::remove_file(path);
     }

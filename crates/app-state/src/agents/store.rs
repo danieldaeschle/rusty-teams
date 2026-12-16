@@ -1,10 +1,89 @@
 use agents::{AgentSettings, SETTINGS_KEY};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use store::Store;
 
 use super::runs::AgentRun;
 
 const RUNS_KEY: &str = "agents.runs";
+const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
 pub const RUNS_HISTORY_LIMIT: usize = 50;
+pub const PANEL_SESSIONS_LIMIT: usize = 50;
+pub const PANEL_TURNS_LIMIT: usize = 50;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPanelTurn {
+    pub prompt: String,
+    pub answer: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPanelSession {
+    pub conversation_id: String,
+    pub agent_id: String,
+    pub session_id: Option<String>,
+    pub turns: Vec<SavedPanelTurn>,
+    pub updated_at: DateTime<Utc>,
+}
+
+pub fn load_panel_sessions(store: &Store) -> Vec<SavedPanelSession> {
+    store
+        .meta(PANEL_SESSIONS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_panel_sessions(store: &Store, sessions: &[SavedPanelSession]) {
+    let mut trimmed: Vec<SavedPanelSession> = sessions
+        .iter()
+        .cloned()
+        .map(|mut session| {
+            if session.turns.len() > PANEL_TURNS_LIMIT {
+                let drop_count = session.turns.len() - PANEL_TURNS_LIMIT;
+                session.turns.drain(..drop_count);
+            }
+            session
+        })
+        .collect();
+    trimmed.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    trimmed.truncate(PANEL_SESSIONS_LIMIT);
+    if let Ok(json) = serde_json::to_string(&trimmed) {
+        let _ = store.set_meta(PANEL_SESSIONS_KEY, &json);
+    }
+}
+
+pub fn find_panel_session(
+    store: &Store,
+    conversation_id: &str,
+    agent_id: &str,
+) -> Option<SavedPanelSession> {
+    load_panel_sessions(store)
+        .into_iter()
+        .find(|session| session.conversation_id == conversation_id && session.agent_id == agent_id)
+}
+
+pub fn upsert_panel_session(store: &Store, updated: SavedPanelSession) {
+    let mut sessions = load_panel_sessions(store);
+    sessions.retain(|session| {
+        !(session.conversation_id == updated.conversation_id
+            && session.agent_id == updated.agent_id)
+    });
+    sessions.push(updated);
+    save_panel_sessions(store, &sessions);
+}
+
+pub fn delete_panel_session(store: &Store, conversation_id: &str, agent_id: &str) {
+    let mut sessions = load_panel_sessions(store);
+    let before = sessions.len();
+    sessions.retain(|session| {
+        !(session.conversation_id == conversation_id && session.agent_id == agent_id)
+    });
+    if sessions.len() != before {
+        save_panel_sessions(store, &sessions);
+    }
+}
 
 pub fn load_settings(store: &Store) -> AgentSettings {
     store
@@ -93,5 +172,44 @@ mod tests {
         let stored = load_runs(&store);
         assert_eq!(stored.len(), 2);
         assert!(stored[0].is_running());
+    }
+
+    #[test]
+    fn panel_sessions_round_trip_upsert_cap_and_delete() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(find_panel_session(&store, "chat-1", "claude").is_none());
+
+        let first = SavedPanelSession {
+            conversation_id: "chat-1".to_owned(),
+            agent_id: "claude".to_owned(),
+            session_id: Some("sid-1".to_owned()),
+            turns: vec![SavedPanelTurn {
+                prompt: "Summarize".to_owned(),
+                answer: "Done".to_owned(),
+            }],
+            updated_at: Utc::now(),
+        };
+        upsert_panel_session(&store, first.clone());
+        assert_eq!(
+            find_panel_session(&store, "chat-1", "claude"),
+            Some(first.clone())
+        );
+
+        let mut updated = first;
+        updated.turns.push(SavedPanelTurn {
+            prompt: "Follow up".to_owned(),
+            answer: "More".to_owned(),
+        });
+        upsert_panel_session(&store, updated.clone());
+        assert_eq!(
+            find_panel_session(&store, "chat-1", "claude")
+                .unwrap()
+                .turns
+                .len(),
+            2
+        );
+
+        delete_panel_session(&store, "chat-1", "claude");
+        assert!(find_panel_session(&store, "chat-1", "claude").is_none());
     }
 }

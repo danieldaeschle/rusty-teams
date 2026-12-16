@@ -1,5 +1,7 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
+use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -7,7 +9,11 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use state::notice::errors::{describe_invocation, localize_agent_message};
+use state::agents::store::{
+    SavedPanelSession, SavedPanelTurn, delete_panel_session, find_panel_session,
+    upsert_panel_session,
+};
+use state::notice::errors::localize_agent_message;
 
 use super::ConversationView;
 use crate::agents::message_context;
@@ -41,19 +47,38 @@ const BUTTON_SIZE: f32 = 32.;
 const BUBBLE_RADIUS: f32 = 8.;
 const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
+struct ActiveTurnStop {
+    token: u64,
+    kind: AgentsStop,
+}
+
 enum AgentsStop {
-    Cli(tokio::sync::oneshot::Sender<()>),
+    Panel(agents::PanelInterruptHandle),
     Api(tokio::task::AbortHandle),
+}
+
+struct LivePanelSession {
+    chat_id: String,
+    agent_id: String,
+    session: Arc<tokio::sync::Mutex<agents::PanelSession>>,
+    interrupt: agents::PanelInterruptHandle,
+    stateful: bool,
 }
 
 #[derive(Default)]
 pub(super) struct AgentsChatPane {
     open: bool,
+    loaded_key: Option<(String, String)>,
+    session_id: Option<String>,
+    live_session: Option<LivePanelSession>,
+    sent_initial_context: bool,
+    last_thread_snapshot: Vec<agents::ThreadMessage>,
     turns: Vec<AgentsChatTurn>,
     input: Option<Entity<InputState>>,
     scroll: ScrollHandle,
     generation: u64,
-    stop: Option<AgentsStop>,
+    next_turn_token: u64,
+    stop: Option<ActiveTurnStop>,
     _input_events: Option<Subscription>,
 }
 
@@ -63,9 +88,16 @@ struct AgentsChatTurn {
 }
 
 enum AgentsAnswer {
-    Waiting,
+    Streaming { text: String, step: Option<String> },
     Ready(String),
+    Stopped { partial: String },
     Failed(String),
+}
+
+impl AgentsAnswer {
+    fn is_running(&self) -> bool {
+        matches!(self, Self::Streaming { .. })
+    }
 }
 
 fn input_placeholder(cx: &App) -> String {
@@ -75,60 +107,43 @@ fn input_placeholder(cx: &App) -> String {
     }
 }
 
-async fn run_cli_question(
-    profile: agents::AgentProfile,
-    action: agents::AgentAction,
-    prompt: String,
-    endpoint: Option<agents::McpEndpoint>,
-    config_directory: Option<std::path::PathBuf>,
-    mut stop: tokio::sync::oneshot::Receiver<()>,
-) -> Result<String, String> {
-    let session_id = agents::new_session_id();
-    let plan = agents::build_invocation(
-        &profile,
-        &action,
-        &prompt,
-        &session_id,
-        endpoint.as_ref(),
-        config_directory.as_deref(),
-    )
-    .map_err(|error| describe_invocation(&error))?;
-    let (updates_sender, updates) = tokio::sync::mpsc::unbounded_channel();
-    // The panel only needs the final text; drop the event queue so a long answer cannot pile up.
-    drop(updates);
-    let (stop_sender, run_stop) = tokio::sync::oneshot::channel();
-    let mut stop_sender = Some(stop_sender);
-    let run = agents::run(plan, profile.output, updates_sender, run_stop);
-    tokio::pin!(run);
-    let timeout = tokio::time::sleep(ANSWER_TIMEOUT);
-    tokio::pin!(timeout);
-    let mut stopping = false;
-    let mut timed_out = false;
-    let outcome = loop {
-        tokio::select! {
-            outcome = &mut run => break outcome,
-            _ = &mut stop, if !stopping => {
-                if let Some(sender) = stop_sender.take() {
-                    let _ = sender.send(());
-                }
-                stopping = true;
-            }
-            _ = &mut timeout, if !timed_out => {
-                if let Some(sender) = stop_sender.take() {
-                    let _ = sender.send(());
-                }
-                timed_out = true;
-            }
+/// Returns only messages in `current` that arrived after the tail of `previous`.
+fn newly_arrived_messages<'a>(
+    previous: &[agents::ThreadMessage],
+    current: &'a [agents::ThreadMessage],
+) -> &'a [agents::ThreadMessage] {
+    if previous.is_empty() || current.is_empty() {
+        return &[];
+    }
+    let max_overlap = previous.len().min(current.len());
+    for overlap in (1..=max_overlap).rev() {
+        if previous[previous.len() - overlap..] == current[..overlap] {
+            return &current[overlap..];
         }
+    }
+    current
+}
+
+fn build_stateful_prompt(
+    chat: &str,
+    conversation_id: &str,
+    thread: &[agents::ThreadMessage],
+    sent_initial_context: bool,
+    last_thread_snapshot: &[agents::ThreadMessage],
+    question: &str,
+) -> String {
+    if !sent_initial_context {
+        return agents::build_initial_chat_prompt(chat, conversation_id, thread, question);
+    }
+    // After reopening or restarting the app, `last_thread_snapshot` is empty while the vendor
+    // session already exists: send the latest chat slice (without replaying Q&A turns) so the
+    // agent sees messages that arrived while the app was closed.
+    let delta = if last_thread_snapshot.is_empty() {
+        thread
+    } else {
+        newly_arrived_messages(last_thread_snapshot, thread)
     };
-    if timed_out {
-        return Err(tr("conversation.agents.timed_out"));
-    }
-    match outcome.status {
-        agents::RunStatus::Completed { final_text } => Ok(final_text),
-        agents::RunStatus::Failed { message, .. } => Err(localize_agent_message(&message)),
-        agents::RunStatus::Stopped => Err(tr("conversation.agents.stopped")),
-    }
+    agents::build_followup_chat_prompt(delta, question)
 }
 
 impl ConversationView {
@@ -188,6 +203,7 @@ impl ConversationView {
     pub(super) fn toggle_agents_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.agents_chat.open = !self.agents_chat.open;
         if self.agents_chat.open {
+            self.restore_agents_chat_if_needed(cx);
             self.ensure_agents_input(window, cx);
             self.channel_details_open = false;
             self.find_panel = None;
@@ -196,36 +212,131 @@ impl ConversationView {
                 input.update(cx, |input, cx| input.focus(window, cx));
             }
         } else {
-            self.stop_agents_chat();
+            self.interrupt_agents_chat();
         }
         cx.notify();
     }
 
     pub(super) fn close_agents_chat(&mut self) {
         self.agents_chat.open = false;
-        self.stop_agents_chat();
+        self.interrupt_agents_chat();
     }
 
-    fn stop_agents_chat(&mut self) {
-        match self.agents_chat.stop.take() {
-            Some(AgentsStop::Cli(stop)) => {
-                let _ = stop.send(());
-            }
-            Some(AgentsStop::Api(handle)) => handle.abort(),
-            None => {}
+    fn interrupt_agents_chat(&mut self) {
+        let Some(active) = self.agents_chat.stop.take() else {
+            return;
+        };
+        match active.kind {
+            AgentsStop::Panel(handle) => handle.interrupt(),
+            AgentsStop::Api(handle) => handle.abort(),
+        }
+    }
+
+    fn shutdown_live_session(&mut self) {
+        if let Some(live) = self.agents_chat.live_session.take() {
+            live.interrupt.shutdown();
         }
     }
 
     pub(super) fn reset_agents_chat(&mut self) {
-        self.stop_agents_chat();
+        self.interrupt_agents_chat();
+        self.shutdown_live_session();
         let input = self.agents_chat.input.take();
         let events = self.agents_chat._input_events.take();
         self.agents_chat = AgentsChatPane {
             input,
             generation: self.agents_chat.generation + 1,
+            next_turn_token: self.agents_chat.next_turn_token + 1,
             _input_events: events,
             ..AgentsChatPane::default()
         };
+    }
+
+    fn new_agents_chat(&mut self, cx: &mut Context<Self>) {
+        self.interrupt_agents_chat();
+        self.shutdown_live_session();
+        if let (Some(chat_id), Some(profile)) = (
+            self.copilot_chat_id(),
+            crate::agents::chat_agent_profile(cx),
+        ) {
+            let store = self.app.read(cx).store.clone();
+            delete_panel_session(&store, &chat_id, &profile.id);
+        }
+        self.agents_chat.session_id = None;
+        self.agents_chat.sent_initial_context = false;
+        self.agents_chat.last_thread_snapshot.clear();
+        self.agents_chat.turns.clear();
+        self.agents_chat.generation += 1;
+        cx.notify();
+    }
+
+    fn restore_agents_chat_if_needed(&mut self, cx: &mut Context<Self>) {
+        let (Some(chat_id), Some(profile)) = (
+            self.copilot_chat_id(),
+            crate::agents::chat_agent_profile(cx),
+        ) else {
+            return;
+        };
+        let key = (chat_id.clone(), profile.id.clone());
+        if self.agents_chat.loaded_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.agents_chat.loaded_key = Some(key);
+        let store = self.app.read(cx).store.clone();
+        if let Some(saved) = find_panel_session(&store, &chat_id, &profile.id) {
+            self.agents_chat.session_id = saved.session_id;
+            self.agents_chat.sent_initial_context = self.agents_chat.session_id.is_some();
+            self.agents_chat.last_thread_snapshot.clear();
+            self.agents_chat.turns = saved
+                .turns
+                .into_iter()
+                .map(|turn| AgentsChatTurn {
+                    prompt: turn.prompt,
+                    answer: AgentsAnswer::Ready(turn.answer),
+                })
+                .collect();
+            self.agents_chat.scroll.scroll_to_bottom();
+        } else {
+            self.agents_chat.session_id = None;
+            self.agents_chat.sent_initial_context = false;
+            self.agents_chat.last_thread_snapshot.clear();
+            self.agents_chat.turns.clear();
+        }
+    }
+
+    fn persist_agents_chat(&self, chat_id: &str, agent_id: &str, cx: &App) {
+        let turns: Vec<SavedPanelTurn> = self
+            .agents_chat
+            .turns
+            .iter()
+            .filter_map(|turn| match &turn.answer {
+                AgentsAnswer::Ready(answer) => Some(SavedPanelTurn {
+                    prompt: turn.prompt.clone(),
+                    answer: answer.clone(),
+                }),
+                AgentsAnswer::Stopped { partial } if !partial.trim().is_empty() => {
+                    Some(SavedPanelTurn {
+                        prompt: turn.prompt.clone(),
+                        answer: partial.clone(),
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        if turns.is_empty() && self.agents_chat.session_id.is_none() {
+            return;
+        }
+        let store = self.app.read(cx).store.clone();
+        upsert_panel_session(
+            &store,
+            SavedPanelSession {
+                conversation_id: chat_id.to_owned(),
+                agent_id: agent_id.to_owned(),
+                session_id: self.agents_chat.session_id.clone(),
+                turns,
+                updated_at: Utc::now(),
+            },
+        );
     }
 
     fn select_agents_chat_agent(
@@ -245,9 +356,11 @@ impl ConversationView {
                 runs.update_settings(|settings| settings.chat_agent_id = agent_id.clone(), cx)
             });
         }
-        self.stop_agents_chat();
-        self.agents_chat.turns.clear();
+        self.interrupt_agents_chat();
+        self.shutdown_live_session();
+        self.agents_chat.loaded_key = None;
         self.agents_chat.generation += 1;
+        self.restore_agents_chat_if_needed(cx);
         if let Some(input) = &self.agents_chat.input {
             let placeholder = input_placeholder(cx);
             input.update(cx, |input, cx| {
@@ -261,25 +374,34 @@ impl ConversationView {
         let Some(chat_id) = self.copilot_chat_id() else {
             return;
         };
+        self.restore_agents_chat_if_needed(cx);
         let history = chat_history(&self.agents_chat.turns);
-        self.stop_agents_chat();
+        self.interrupt_agents_chat();
         let index = self.agents_chat.turns.len();
         let generation = self.agents_chat.generation;
+        self.agents_chat.next_turn_token += 1;
+        let turn_token = self.agents_chat.next_turn_token;
         self.agents_chat.turns.push(AgentsChatTurn {
             prompt: prompt.clone(),
-            answer: AgentsAnswer::Waiting,
+            answer: AgentsAnswer::Streaming {
+                text: String::new(),
+                step: None,
+            },
         });
         self.agents_chat.scroll.scroll_to_bottom();
         cx.notify();
+
         let Some(profile) = crate::agents::chat_agent_profile(cx) else {
-            self.settle_agents_chat(
+            self.settle_agents_chat_failed(
                 generation,
+                turn_token,
                 index,
-                Err(tr("conversation.agents.no_agents")),
+                tr("conversation.agents.no_agents"),
                 cx,
             );
             return;
         };
+        let agent_id = profile.id.clone();
         let failed = failed_answer(&profile.name);
         let (chat, thread) = {
             let state = self.app.read(cx);
@@ -288,92 +410,413 @@ impl ConversationView {
                 message_context::recent_thread(state, &chat_id),
             )
         };
-        let user_prompt = agents::build_chat_prompt(&chat, &thread, &history, &prompt);
-        let endpoint = crate::agents::mcp_bridge::endpoint(cx);
+        let endpoint = crate::agents::mcp_bridge::read_only_endpoint(cx);
+
         if profile.is_chat() {
-            let (receiver, abort) = runtime::spawn_abortable(async move {
-                match tokio::time::timeout(
-                    ANSWER_TIMEOUT,
-                    state::agents::ask_chat(profile, user_prompt, endpoint),
-                )
-                .await
-                {
-                    Ok(answer) => answer,
-                    Err(_) => Err(tr("conversation.agents.timed_out")),
-                }
-            });
-            self.agents_chat.stop = Some(AgentsStop::Api(abort));
-            cx.spawn(async move |this, cx| {
-                let answer = match receiver.await {
-                    Ok(Ok(text)) => Ok(text),
-                    Ok(Err(error)) => Err(localize_agent_message(&error)),
-                    Err(error) => Err(error.to_string()),
-                };
-                this.update(cx, |this, cx| {
-                    this.settle_agents_chat(
-                        generation,
-                        index,
-                        answer.map_err(|error| format!("{failed} {error}")),
-                        cx,
-                    )
-                })
-                .ok();
-            })
-            .detach();
+            self.ask_api_agent(
+                profile,
+                chat_id,
+                agent_id,
+                failed,
+                agents::build_chat_prompt(&chat, &thread, &history, &prompt),
+                endpoint,
+                generation,
+                turn_token,
+                index,
+                cx,
+            );
             return;
         }
-        let config_directory = crate::agents::mcp_config_directory();
-        let cli_prompt = format!("{}\n\n{user_prompt}", agents::CHAT_ASK_SYSTEM);
-        let action = agents::AgentAction::ask_chat(&profile.id);
-        let (stop_sender, stop_receiver) = tokio::sync::oneshot::channel();
-        self.agents_chat.stop = Some(AgentsStop::Cli(stop_sender));
-        let receiver = runtime::spawn(async move {
-            run_cli_question(
-                profile,
-                action,
-                cli_prompt,
-                endpoint,
-                config_directory,
-                stop_receiver,
-            )
-            .await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = match receiver.await {
-                Ok(Ok(text)) => Ok(text),
-                Ok(Err(error)) => Err(error),
-                Err(error) => Err(error.to_string()),
+
+        let needs_new_live = self
+            .agents_chat
+            .live_session
+            .as_ref()
+            .is_none_or(|live| live.chat_id != chat_id || live.agent_id != agent_id);
+        if needs_new_live {
+            self.shutdown_live_session();
+            let config = agents::PanelSessionConfig {
+                profile: profile.clone(),
+                working_dir: agents::ANSWER_WORKING_DIR.to_owned(),
+                system_prompt: agents::CHAT_ASK_SYSTEM.to_owned(),
+                resume_session_id: self.agents_chat.session_id.clone(),
+                mcp: endpoint,
+                mcp_config_directory: crate::agents::mcp_config_directory(),
             };
-            this.update(cx, |this, cx| {
-                this.settle_agents_chat(
-                    generation,
-                    index,
-                    answer.map_err(|error| format!("{failed} {error}")),
-                    cx,
-                )
-            })
-            .ok();
+            let _guard = app_base::runtime::handle().enter();
+            let session = agents::PanelSession::start(config);
+            let interrupt = session.interrupt_handle();
+            let stateful = session.is_stateful();
+            self.agents_chat.live_session = Some(LivePanelSession {
+                chat_id: chat_id.clone(),
+                agent_id: agent_id.clone(),
+                session: Arc::new(tokio::sync::Mutex::new(session)),
+                interrupt,
+                stateful,
+            });
+        }
+
+        let live = self
+            .agents_chat
+            .live_session
+            .as_ref()
+            .expect("live session created above");
+        let turn_prompt = if live.stateful {
+            build_stateful_prompt(
+                &chat,
+                &chat_id,
+                &thread,
+                self.agents_chat.sent_initial_context,
+                &self.agents_chat.last_thread_snapshot,
+                &prompt,
+            )
+        } else {
+            agents::build_chat_prompt(&chat, &thread, &history, &prompt)
+        };
+
+        let session_arc = Arc::clone(&live.session);
+        let interrupt_handle = live.interrupt.clone();
+        self.agents_chat.stop = Some(ActiveTurnStop {
+            token: turn_token,
+            kind: AgentsStop::Panel(interrupt_handle.clone()),
+        });
+
+        let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome_rx = runtime::spawn(async move {
+            let mut session = session_arc.lock().await;
+            let ask = session.ask(turn_prompt, event_tx);
+            tokio::pin!(ask);
+            let timeout = tokio::time::sleep(ANSWER_TIMEOUT);
+            tokio::pin!(timeout);
+            let mut timed_out = false;
+            let outcome = loop {
+                tokio::select! {
+                    outcome = &mut ask => break outcome,
+                    _ = &mut timeout, if !timed_out => {
+                        timed_out = true;
+                        interrupt_handle.interrupt();
+                    }
+                }
+            };
+            (outcome, timed_out)
+        });
+
+        cx.spawn(async move |this, cx| {
+            // Stream live steps and text chunks into the panel as they arrive.
+            let mut outcome_rx = outcome_rx;
+            let mut events_open = true;
+            let mut outcome_result: Option<(agents::PanelTurnOutcome, bool)> = None;
+
+            loop {
+                tokio::select! {
+                    maybe_event = event_rx.recv(), if events_open => {
+                        match maybe_event {
+                            Some(event) => {
+                                let keep_going = this.update(cx, |this, cx| {
+                                    this.apply_panel_event(generation, index, &chat_id, &agent_id, event, cx);
+                                });
+                                if keep_going.is_err() {
+                                    return;
+                                }
+                            }
+                            None => {
+                                events_open = false;
+                                if outcome_result.is_some() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    result = &mut outcome_rx, if outcome_result.is_none() => {
+                        match result {
+                            Ok(pair) => {
+                                outcome_result = Some(pair);
+                                if !events_open {
+                                    break;
+                                }
+                            }
+                            Err(error) => {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.settle_agents_chat_failed(
+                                        generation,
+                                        turn_token,
+                                        index,
+                                        format!("{failed} {error}"),
+                                        cx,
+                                    );
+                                });
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some((outcome, timed_out)) = outcome_result {
+                let _ = this.update(cx, |this, cx| {
+                    this.finish_panel_turn(
+                        generation,
+                        turn_token,
+                        index,
+                        &chat_id,
+                        &agent_id,
+                        &failed,
+                        thread,
+                        outcome,
+                        timed_out,
+                        cx,
+                    );
+                });
+            }
         })
         .detach();
     }
 
-    fn settle_agents_chat(
+    #[allow(clippy::too_many_arguments)]
+    fn ask_api_agent(
+        &mut self,
+        profile: agents::AgentProfile,
+        chat_id: String,
+        agent_id: String,
+        failed: String,
+        user_prompt: String,
+        endpoint: Option<agents::McpEndpoint>,
+        generation: u64,
+        turn_token: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let (step_tx, mut step_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (receiver, abort) = runtime::spawn_abortable(async move {
+            match tokio::time::timeout(
+                ANSWER_TIMEOUT,
+                state::agents::ask_chat(profile, user_prompt, endpoint, Some(step_tx)),
+            )
+            .await
+            {
+                Ok(answer) => answer,
+                Err(_) => Err(tr("conversation.agents.timed_out")),
+            }
+        });
+        self.agents_chat.stop = Some(ActiveTurnStop {
+            token: turn_token,
+            kind: AgentsStop::Api(abort),
+        });
+        cx.spawn(async move |this, cx| {
+            let mut receiver = receiver;
+            let mut steps_open = true;
+            let mut final_answer: Option<Result<String, String>> = None;
+
+            loop {
+                tokio::select! {
+                    step = step_rx.recv(), if steps_open => {
+                        match step {
+                            Some(name) => {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.apply_panel_event(
+                                        generation,
+                                        index,
+                                        &chat_id,
+                                        &agent_id,
+                                        agents::PanelSessionEvent::Step(
+                                            agents::panel_session_step(&name),
+                                        ),
+                                        cx,
+                                    );
+                                });
+                            }
+                            None => {
+                                steps_open = false;
+                                if final_answer.is_some() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    result = &mut receiver, if final_answer.is_none() => {
+                        final_answer = Some(match result {
+                            Ok(Ok(text)) => Ok(text),
+                            Ok(Err(error)) => Err(localize_agent_message(&error)),
+                            Err(_) => Err(tr("conversation.agents.stopped")),
+                        });
+                        if !steps_open {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if let Some(answer) = final_answer {
+                let _ = this.update(cx, |this, cx| {
+                    this.clear_stop_if_matching(turn_token);
+                    match answer {
+                        Ok(text) => {
+                            if generation == this.agents_chat.generation
+                                && let Some(turn) = this.agents_chat.turns.get_mut(index)
+                            {
+                                turn.answer = AgentsAnswer::Ready(text);
+                                this.persist_agents_chat(&chat_id, &agent_id, cx);
+                                this.agents_chat.scroll.scroll_to_bottom();
+                                cx.notify();
+                            }
+                        }
+                        Err(error) => {
+                            if error == tr("conversation.agents.stopped") {
+                                if generation == this.agents_chat.generation
+                                    && let Some(turn) = this.agents_chat.turns.get_mut(index)
+                                {
+                                    turn.answer = AgentsAnswer::Stopped {
+                                        partial: String::new(),
+                                    };
+                                    cx.notify();
+                                }
+                            } else {
+                                this.settle_agents_chat_failed(
+                                    generation,
+                                    turn_token,
+                                    index,
+                                    format!("{failed} {error}"),
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn apply_panel_event(
         &mut self,
         generation: u64,
         index: usize,
-        answer: Result<String, String>,
+        chat_id: &str,
+        agent_id: &str,
+        event: agents::PanelSessionEvent,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.agents_chat.generation {
+            return;
+        }
+        match event {
+            agents::PanelSessionEvent::SessionReady(session_id) => {
+                self.agents_chat.session_id = Some(session_id);
+                self.persist_agents_chat(chat_id, agent_id, cx);
+                cx.notify();
+            }
+            agents::PanelSessionEvent::Step(step) => {
+                if let Some(turn) = self.agents_chat.turns.get_mut(index)
+                    && let AgentsAnswer::Streaming {
+                        step: current_step, ..
+                    } = &mut turn.answer
+                {
+                    *current_step = Some(step);
+                    cx.notify();
+                }
+            }
+            agents::PanelSessionEvent::TextDelta(delta) => {
+                if let Some(turn) = self.agents_chat.turns.get_mut(index)
+                    && let AgentsAnswer::Streaming { text, step } = &mut turn.answer
+                {
+                    text.push_str(&delta);
+                    *step = None;
+                    self.agents_chat.scroll.scroll_to_bottom();
+                    cx.notify();
+                }
+            }
+            agents::PanelSessionEvent::TurnCompleted { .. }
+            | agents::PanelSessionEvent::TurnInterrupted
+            | agents::PanelSessionEvent::TurnFailed(_) => {}
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_panel_turn(
+        &mut self,
+        generation: u64,
+        turn_token: u64,
+        index: usize,
+        chat_id: &str,
+        agent_id: &str,
+        failed_prefix: &str,
+        thread: Vec<agents::ThreadMessage>,
+        outcome: agents::PanelTurnOutcome,
+        timed_out: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_stop_if_matching(turn_token);
+        if generation != self.agents_chat.generation {
+            return;
+        }
+        if let Some(session_id) = outcome.session_id() {
+            self.agents_chat.session_id = Some(session_id.to_owned());
+        }
+        let Some(turn) = self.agents_chat.turns.get_mut(index) else {
+            return;
+        };
+        if timed_out {
+            turn.answer = AgentsAnswer::Failed(format!(
+                "{failed_prefix} {}",
+                tr("conversation.agents.timed_out")
+            ));
+            self.agents_chat.scroll.scroll_to_bottom();
+            cx.notify();
+            return;
+        }
+        match outcome {
+            agents::PanelTurnOutcome::Completed { final_text, .. } => {
+                turn.answer = AgentsAnswer::Ready(final_text);
+                self.agents_chat.sent_initial_context = true;
+                self.agents_chat.last_thread_snapshot = thread;
+                self.persist_agents_chat(chat_id, agent_id, cx);
+            }
+            agents::PanelTurnOutcome::Interrupted { partial_text, .. } => {
+                turn.answer = AgentsAnswer::Stopped {
+                    partial: partial_text,
+                };
+                self.agents_chat.sent_initial_context = true;
+                self.agents_chat.last_thread_snapshot = thread;
+                self.persist_agents_chat(chat_id, agent_id, cx);
+            }
+            agents::PanelTurnOutcome::Failed { message, .. } => {
+                turn.answer = AgentsAnswer::Failed(format!(
+                    "{failed_prefix} {}",
+                    localize_agent_message(&message)
+                ));
+            }
+        }
+        self.agents_chat.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    fn clear_stop_if_matching(&mut self, turn_token: u64) {
+        if self
+            .agents_chat
+            .stop
+            .as_ref()
+            .is_some_and(|active| active.token == turn_token)
+        {
+            self.agents_chat.stop = None;
+        }
+    }
+
+    fn settle_agents_chat_failed(
+        &mut self,
+        generation: u64,
+        turn_token: u64,
+        index: usize,
+        error: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_stop_if_matching(turn_token);
         if generation != self.agents_chat.generation {
             return;
         }
         let Some(turn) = self.agents_chat.turns.get_mut(index) else {
             return;
         };
-        turn.answer = match answer {
-            Ok(text) => AgentsAnswer::Ready(text),
-            Err(error) => AgentsAnswer::Failed(error),
-        };
+        turn.answer = AgentsAnswer::Failed(error);
         self.agents_chat.scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -395,7 +838,14 @@ impl ConversationView {
             .agents_chat
             .turns
             .last()
-            .is_some_and(|turn| matches!(turn.answer, AgentsAnswer::Waiting));
+            .is_some_and(|turn| turn.answer.is_running());
+        let can_open_terminal = selected_id.as_deref().is_some_and(|agent_id| {
+            crate::agents::can_open_panel_session(
+                agent_id,
+                self.agents_chat.session_id.as_deref(),
+                cx,
+            )
+        });
         let input_box = || {
             self.agents_chat.input.as_ref().map(|input| {
                 div()
@@ -496,12 +946,33 @@ impl ConversationView {
                     AGENTS_SCROLL_DIVIDER,
                 ))
                 .child(
-                    div()
+                    v_flex()
                         .flex_none()
                         .px(px(PANE_PADDING))
                         .pb(px(PANE_PADDING))
-                        .when(busy, |footer| footer.opacity(0.6))
-                        .children(input_box()),
+                        .gap(px(8.))
+                        .when(busy, |footer| {
+                            footer.child(
+                                h_flex().w_full().justify_end().child(
+                                    Button::new("agents-chat-stop")
+                                        .icon(IconName::Square)
+                                        .label(tr("conversation.agents.stop"))
+                                        .ghost()
+                                        .compact()
+                                        .rounded(px(8.))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.interrupt_agents_chat();
+                                            cx.notify();
+                                        })),
+                                ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .when(busy, |box_div| box_div.opacity(0.6))
+                                .children(input_box()),
+                        ),
                 )
                 .into_any_element()
         };
@@ -540,6 +1011,28 @@ impl ConversationView {
                     .child(dropdown("agents-chat-agent", label, entries)),
             )
         };
+        let open_session_button = can_open_terminal.then(|| {
+            let agent_id = selected_id.clone().unwrap_or_default();
+            let session_id = self.agents_chat.session_id.clone().unwrap_or_default();
+            Button::new("agents-chat-open-session")
+                .icon(IconName::ExternalLink)
+                .ghost()
+                .size(px(BUTTON_SIZE))
+                .rounded(px(8.))
+                .tooltip(tr("conversation.agents.open_session"))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    crate::agents::open_panel_session(&agent_id, &session_id, cx);
+                }))
+        });
+        let new_chat_button = (!self.agents_chat.turns.is_empty()).then(|| {
+            Button::new("agents-chat-new")
+                .icon(IconName::RotateCcw)
+                .ghost()
+                .size(px(BUTTON_SIZE))
+                .rounded(px(8.))
+                .tooltip(tr("conversation.agents.new_chat"))
+                .on_click(cx.listener(|this, _, _, cx| this.new_agents_chat(cx)))
+        });
         Some(
             h_flex()
                 .h_full()
@@ -573,16 +1066,23 @@ impl ConversationView {
                                         ),
                                 )
                                 .child(
-                                    Button::new("agents-chat-close")
-                                        .icon(IconName::X)
-                                        .ghost()
-                                        .size(px(BUTTON_SIZE))
-                                        .rounded(px(8.))
-                                        .tooltip(tr("conversation.agents.close"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_agents_chat();
-                                            cx.notify();
-                                        })),
+                                    h_flex()
+                                        .gap(px(4.))
+                                        .items_center()
+                                        .children(open_session_button)
+                                        .children(new_chat_button)
+                                        .child(
+                                            Button::new("agents-chat-close")
+                                                .icon(IconName::X)
+                                                .ghost()
+                                                .size(px(BUTTON_SIZE))
+                                                .rounded(px(8.))
+                                                .tooltip(tr("conversation.agents.close"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.close_agents_chat();
+                                                    cx.notify();
+                                                })),
+                                        ),
                                 ),
                         )
                         .children(agent_selector)
@@ -601,7 +1101,13 @@ fn chat_history(turns: &[AgentsChatTurn]) -> Vec<agents::ChatTurn> {
                 question: turn.prompt.clone(),
                 answer: answer.clone(),
             }),
-            AgentsAnswer::Waiting | AgentsAnswer::Failed(_) => None,
+            AgentsAnswer::Stopped { partial } if !partial.trim().is_empty() => {
+                Some(agents::ChatTurn {
+                    question: turn.prompt.clone(),
+                    answer: partial.clone(),
+                })
+            }
+            _ => None,
         })
         .collect()
 }
@@ -624,31 +1130,55 @@ fn prompt_bubble(prompt: &str) -> Div {
     )
 }
 
+fn render_markdown_answer(index: usize, text: &str, cx: &App) -> Div {
+    let spans = teams_core::html_to_spans(&teams_core::markdown_to_html(text));
+    div().w_full().text_size(px(13.)).child(render_blocks(
+        &layout_card_blocks(&spans),
+        &format!("agents-chat-answer-{index}"),
+        false,
+        cx,
+    ))
+}
+
 fn answer_view(index: usize, answer: &AgentsAnswer, working: &str, cx: &App) -> AnyElement {
     match answer {
-        AgentsAnswer::Waiting => div()
-            .text_size(px(13.))
-            .text_color(theme::text_muted())
-            .child(working.to_owned())
+        AgentsAnswer::Streaming { text, step } => {
+            let status = step.as_deref().unwrap_or(working);
+            v_flex()
+                .w_full()
+                .gap(px(6.))
+                .when(!text.is_empty(), |column| {
+                    column.child(render_markdown_answer(index, text, cx))
+                })
+                .when(text.is_empty() || step.is_some(), |column| {
+                    column.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme::text_muted())
+                            .child(status.to_owned()),
+                    )
+                })
+                .into_any_element()
+        }
+        AgentsAnswer::Stopped { partial } => v_flex()
+            .w_full()
+            .gap(px(4.))
+            .when(!partial.is_empty(), |column| {
+                column.child(render_markdown_answer(index, partial, cx))
+            })
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme::text_muted())
+                    .child(tr("conversation.agents.stopped")),
+            )
             .into_any_element(),
         AgentsAnswer::Failed(error) => div()
             .text_size(px(13.))
             .text_color(theme::red())
             .child(error.clone())
             .into_any_element(),
-        AgentsAnswer::Ready(text) => {
-            let spans = teams_core::html_to_spans(&teams_core::markdown_to_html(text));
-            div()
-                .w_full()
-                .text_size(px(13.))
-                .child(render_blocks(
-                    &layout_card_blocks(&spans),
-                    &format!("agents-chat-answer-{index}"),
-                    false,
-                    cx,
-                ))
-                .into_any_element()
-        }
+        AgentsAnswer::Ready(text) => render_markdown_answer(index, text, cx).into_any_element(),
     }
 }
 
@@ -659,7 +1189,10 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
     use store::Store;
 
-    use super::{AgentsAnswer, AgentsChatTurn, chat_history, input_placeholder, run_cli_question};
+    use super::{
+        AgentsAnswer, AgentsChatTurn, build_stateful_prompt, chat_history, input_placeholder,
+        newly_arrived_messages,
+    };
     use crate::app_state::{AppState, Mode};
     use crate::views::conversation::ConversationView;
 
@@ -670,44 +1203,105 @@ mod tests {
         }
     }
 
+    fn msg(sender: &str, time: &str, text: &str) -> agents::ThreadMessage {
+        agents::ThreadMessage {
+            sender: sender.to_owned(),
+            time: time.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+
     #[test]
-    fn history_keeps_only_completed_turns_in_order() {
+    fn history_keeps_completed_and_partial_stopped_turns_in_order() {
         let turns = vec![
             turn("first", AgentsAnswer::Ready("one".to_owned())),
             turn("failed", AgentsAnswer::Failed("boom".to_owned())),
-            turn("waiting", AgentsAnswer::Waiting),
+            turn(
+                "streaming",
+                AgentsAnswer::Streaming {
+                    text: "half".to_owned(),
+                    step: Some("Reading Teams".to_owned()),
+                },
+            ),
+            turn(
+                "stopped-with-text",
+                AgentsAnswer::Stopped {
+                    partial: "partial".to_owned(),
+                },
+            ),
+            turn(
+                "stopped-empty",
+                AgentsAnswer::Stopped {
+                    partial: String::new(),
+                },
+            ),
             turn("second", AgentsAnswer::Ready("two".to_owned())),
         ];
         let history = chat_history(&turns);
-        assert_eq!(history.len(), 2);
+        assert_eq!(history.len(), 3);
         assert_eq!(history[0].question, "first");
-        assert_eq!(history[0].answer, "one");
-        assert_eq!(history[1].question, "second");
-        assert_eq!(history[1].answer, "two");
+        assert_eq!(history[1].question, "stopped-with-text");
+        assert_eq!(history[1].answer, "partial");
+        assert_eq!(history[2].question, "second");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_cli_question_runs_the_existing_invocation_and_returns_its_text() {
-        let profile = agents::AgentProfile {
-            id: "echo".to_owned(),
-            name: "Echo".to_owned(),
-            command: "sh -c 'cat'".to_owned(),
-            output: agents::OutputFormat::Text,
-            ..agents::AgentProfile::default()
-        };
-        let (_stop_sender, stop_receiver) = tokio::sync::oneshot::channel();
-        let answer = app_base::runtime::handle()
-            .block_on(run_cli_question(
-                profile,
-                agents::AgentAction::ask_chat("echo"),
-                "hello from the panel".to_owned(),
-                None,
-                None,
-                stop_receiver,
-            ))
-            .unwrap();
-        assert_eq!(answer, "hello from the panel");
+    fn newly_arrived_messages_returns_only_unseen_tail() {
+        let old = vec![msg("Ada", "10:00", "a"), msg("Ben", "10:01", "b")];
+        let same = old.clone();
+        assert!(newly_arrived_messages(&old, &same).is_empty());
+
+        let with_new = vec![
+            msg("Ben", "10:01", "b"),
+            msg("Ada", "10:02", "c"),
+            msg("Ben", "10:03", "d"),
+        ];
+        assert_eq!(
+            newly_arrived_messages(&old, &with_new),
+            &[msg("Ada", "10:02", "c"), msg("Ben", "10:03", "d")]
+        );
+    }
+
+    #[test]
+    fn stateful_prompt_sends_context_once_and_only_delta_on_followups() {
+        let initial_thread = vec![msg("Ada", "10:00", "Deploy today?")];
+        let first = build_stateful_prompt(
+            "Ops",
+            "19:ops@thread.v2",
+            &initial_thread,
+            false,
+            &[],
+            "Summarize",
+        );
+        assert!(first.contains("Conversation ID: 19:ops@thread.v2"));
+        assert!(first.contains("Deploy today?"));
+        assert!(first.ends_with("Question: Summarize"));
+
+        let same_followup = build_stateful_prompt(
+            "Ops",
+            "19:ops@thread.v2",
+            &initial_thread,
+            true,
+            &initial_thread,
+            "Who asked?",
+        );
+        assert_eq!(same_followup, "Who asked?");
+
+        let updated_thread = vec![
+            msg("Ada", "10:00", "Deploy today?"),
+            msg("Ben", "10:05", "Yes at 3pm"),
+        ];
+        let delta_followup = build_stateful_prompt(
+            "Ops",
+            "19:ops@thread.v2",
+            &updated_thread,
+            true,
+            &initial_thread,
+            "When?",
+        );
+        assert!(!delta_followup.contains("Deploy today?"));
+        assert!(delta_followup.contains("Yes at 3pm"));
+        assert!(delta_followup.ends_with("Question: When?"));
     }
 
     fn agent_mode_view(
@@ -764,7 +1358,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_header_swaps_to_agents_and_the_panel_toggles(cx: &mut TestAppContext) {
+    fn the_header_swaps_to_agents_and_persists_sessions_per_agent(cx: &mut TestAppContext) {
         let _guard = crate::i18n::locale_test_lock();
         app_base::ui_locale::apply_locale("en");
         let (handle, view, runs) = agent_mode_view(cx);
@@ -789,12 +1383,16 @@ mod tests {
             assert_eq!(view.copilot_label(cx), "Close Agents");
         });
 
-        // Picking another agent resets the chat and persists the choice.
+        // Persist a turn for "mine", switch to "other" (clean slate), then switch back to "mine"
+        // and verify the saved turn and session_id are restored.
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
         cx.update(|cx| {
-            view.update(cx, |this, _| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.session_id = Some("sid-mine".to_owned());
                 this.agents_chat
                     .turns
-                    .push(turn("earlier", AgentsAnswer::Ready("answer".to_owned())))
+                    .push(turn("earlier", AgentsAnswer::Ready("answer".to_owned())));
+                this.persist_agents_chat(&chat_id, "mine", cx);
             })
         });
         let generation_before = cx.update(|cx| view.read(cx).agents_chat.generation);
@@ -809,6 +1407,29 @@ mod tests {
             assert_eq!(view.read(cx).agents_chat.generation, generation_before + 1);
             assert_eq!(runs.read(cx).settings().chat_agent_id, "other");
             assert_eq!(input_placeholder(cx), "Ask Other about this chat");
+        });
+
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.select_agents_chat_agent("mine".to_owned(), window, cx)
+            });
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let pane = &view.read(cx).agents_chat;
+            assert_eq!(pane.session_id.as_deref(), Some("sid-mine"));
+            assert_eq!(pane.turns.len(), 1);
+            assert_eq!(pane.turns[0].prompt, "earlier");
+        });
+
+        // Clicking New chat clears both memory and saved store entry.
+        cx.update(|cx| {
+            view.update(cx, |this, cx| this.new_agents_chat(cx));
+        });
+        cx.update(|cx| {
+            let pane = &view.read(cx).agents_chat;
+            assert!(pane.turns.is_empty());
+            assert!(pane.session_id.is_none());
         });
 
         // Switching the setting off returns the header to Copilot and closes the panel.

@@ -26,6 +26,7 @@ pub enum OutputFormat {
     #[default]
     ClaudeStreamJson,
     CopilotJsonl,
+    Acp,
     Text,
 }
 
@@ -108,6 +109,15 @@ impl AgentProfile {
         self.open_session_command = replacement.to_string();
     }
 
+    pub(crate) fn migrate_legacy_presets(&mut self) {
+        self.migrate_open_session_command();
+        // Upgrade untouched legacy `agy -p {prompt}` preset to official `agy acp`.
+        if self.command.trim() == "agy -p {prompt}" && self.output == OutputFormat::Text {
+            self.command = "agy acp".to_string();
+            self.output = OutputFormat::Acp;
+        }
+    }
+
     pub fn claude_wsl() -> Self {
         Self {
             id: "claude".to_string(),
@@ -174,8 +184,8 @@ impl AgentProfile {
             id: "agy".to_string(),
             name: "Antigravity CLI".to_string(),
             environment: Environment::Host,
-            command: "agy -p {prompt}".to_string(),
-            output: OutputFormat::Text,
+            command: "agy acp".to_string(),
+            output: OutputFormat::Acp,
             ..Self::default()
         }
     }

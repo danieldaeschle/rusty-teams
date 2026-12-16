@@ -89,6 +89,10 @@ pub fn endpoint_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/mcp")
 }
 
+pub fn read_only_endpoint_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/mcp-readonly")
+}
+
 fn demo_port(configured: Option<String>) -> u16 {
     configured
         .and_then(|value| value.parse().ok())
@@ -224,6 +228,17 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     match api.status {
         ServerStatus::Running(port) => Some(McpEndpoint {
             url: endpoint_url(port),
+            token: api.token.clone(),
+        }),
+        _ => None,
+    }
+}
+
+pub fn read_only_mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
+    let api = handle(cx)?.read(cx);
+    match api.status {
+        ServerStatus::Running(port) => Some(McpEndpoint {
+            url: read_only_endpoint_url(port),
             token: api.token.clone(),
         }),
         _ => None,

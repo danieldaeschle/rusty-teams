@@ -4,11 +4,11 @@ use crate::action::AgentAction;
 use crate::profile::{AgentProfile, Environment};
 use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 
-const WSL_PROGRAM: &str = "wsl.exe";
+pub(crate) const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
-const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
+pub(crate) const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -45,7 +45,7 @@ pub enum InvocationError {
     InvalidSessionId,
 }
 
-fn expand_home(path: &str) -> String {
+pub(crate) fn expand_home(path: &str) -> String {
     let remainder = match path.strip_prefix('~') {
         Some(remainder) if remainder.is_empty() || remainder.starts_with(['/', '\\']) => remainder,
         _ => return path.to_string(),
@@ -100,7 +100,7 @@ pub fn wsl_path(path: &str) -> String {
     }
 }
 
-fn write_mcp_config(
+pub(crate) fn write_mcp_config(
     directory: &Path,
     session_id: &str,
     endpoint: &McpEndpoint,
@@ -117,7 +117,7 @@ fn write_mcp_config(
     Ok(path)
 }
 
-fn mcp_config_argument(flag: &str, path: &Path, environment: &Environment) -> String {
+pub(crate) fn mcp_config_argument(flag: &str, path: &Path, environment: &Environment) -> String {
     let text = path.to_string_lossy();
     let text = match environment {
         Environment::Wsl { .. } if cfg!(windows) => wsl_path(&text),
@@ -130,7 +130,7 @@ fn mcp_config_argument(flag: &str, path: &Path, environment: &Environment) -> St
     }
 }
 
-fn wsl_prefix(environment: &Environment) -> Vec<String> {
+pub(crate) fn wsl_prefix(environment: &Environment) -> Vec<String> {
     match environment {
         Environment::Wsl {
             distro: Some(distro),

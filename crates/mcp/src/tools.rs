@@ -66,6 +66,19 @@ const CALENDAR_DISABLED: &str =
 const TRANSCRIPTS_DISABLED: &str =
     "meeting transcripts are turned off (enable them in rusty-teams Settings > MCP)";
 
+/// Tools exposed on the read-only MCP endpoint used by the chat Agents panel.
+pub const PANEL_READ_ONLY_TOOLS: [&str; 9] = [
+    "list_chats",
+    "list_channels",
+    "read_messages",
+    "recent_messages",
+    "get_image",
+    "search_messages",
+    "find_availability",
+    "list_meetings",
+    "get_transcript",
+];
+
 #[derive(Clone)]
 pub struct TeamsTools {
     hub: Arc<AgentHub>,
@@ -74,6 +87,23 @@ pub struct TeamsTools {
     connection_id: String,
     writers: Arc<Mutex<Vec<String>>>,
     tool_router: ToolRouter<Self>,
+}
+
+impl TeamsTools {
+    pub fn read_only(hub: Arc<AgentHub>, source: Arc<dyn TeamsSource>) -> Self {
+        let mut tool_router = Self::tool_router();
+        tool_router
+            .map
+            .retain(|name, _| PANEL_READ_ONLY_TOOLS.contains(&name.as_ref()));
+        TeamsTools {
+            hub,
+            source,
+            refreshed: Arc::default(),
+            connection_id: uuid::Uuid::new_v4().to_string(),
+            writers: Arc::default(),
+            tool_router,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

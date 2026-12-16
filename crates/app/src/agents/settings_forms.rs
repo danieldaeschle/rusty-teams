@@ -136,7 +136,7 @@ fn same_environment_kind(left: &Environment, right: &Environment) -> bool {
     environment_kind(left) == environment_kind(right)
 }
 
-fn output_choices() -> [(String, OutputFormat); 3] {
+fn output_choices() -> [(String, OutputFormat); 4] {
     [
         (
             tr("agents.settings.output_claude"),
@@ -146,6 +146,7 @@ fn output_choices() -> [(String, OutputFormat); 3] {
             tr("agents.settings.output_copilot"),
             OutputFormat::CopilotJsonl,
         ),
+        (tr("agents.settings.output_acp"), OutputFormat::Acp),
         (tr("agents.settings.output_text"), OutputFormat::Text),
     ]
 }

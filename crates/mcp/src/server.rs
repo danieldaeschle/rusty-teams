@@ -36,6 +36,15 @@ impl ServerHandle {
     }
 }
 
+fn server_config(auth: &AuthState, shutdown: &CancellationToken) -> StreamableHttpServerConfig {
+    let mut config = StreamableHttpServerConfig::default()
+        .with_allowed_hosts(auth.allowed_hosts())
+        .with_allowed_origins(auth.allowed_origins());
+    config.cancellation_token = shutdown.child_token();
+    config.max_request_body_bytes = MAX_BODY_BYTES;
+    config
+}
+
 pub async fn start(
     hub: Arc<AgentHub>,
     source: Arc<dyn TeamsSource>,
@@ -56,19 +65,25 @@ pub async fn start(
         token,
     };
     let shutdown = CancellationToken::new();
-    let mut config = StreamableHttpServerConfig::default()
-        .with_allowed_hosts(auth.allowed_hosts())
-        .with_allowed_origins(auth.allowed_origins());
-    config.cancellation_token = shutdown.child_token();
-    config.max_request_body_bytes = MAX_BODY_BYTES;
     let service: StreamableHttpService<TeamsTools, LocalSessionManager> =
         StreamableHttpService::new(
-            move || Ok(TeamsTools::new(hub.clone(), source.clone())),
+            {
+                let hub = hub.clone();
+                let source = source.clone();
+                move || Ok(TeamsTools::new(hub.clone(), source.clone()))
+            },
             Default::default(),
-            config,
+            server_config(&auth, &shutdown),
+        );
+    let read_only_service: StreamableHttpService<TeamsTools, LocalSessionManager> =
+        StreamableHttpService::new(
+            move || Ok(TeamsTools::read_only(hub.clone(), source.clone())),
+            Default::default(),
+            server_config(&auth, &shutdown),
         );
     let router = Router::new()
         .nest_service("/mcp", service)
+        .nest_service("/mcp-readonly", read_only_service)
         .layer(from_fn_with_state(auth, require_auth))
         .route("/healthz", get(healthz));
     let graceful = shutdown.clone();
@@ -82,4 +97,125 @@ pub async fn start(
         shutdown,
         task,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::ops::Range;
+    use std::sync::Arc;
+
+    use store::{MessageRecord, Store};
+
+    use crate::hub::AgentHub;
+    use crate::policy::AgentPolicy;
+    use crate::remote::ToolSession;
+    use crate::source::{EncodedImage, MessageExtras, SourceError, SourceFuture, TeamsSource};
+    use crate::tools::PANEL_READ_ONLY_TOOLS;
+    use crate::{McpEndpoint, start};
+
+    struct EmptySource(Arc<Store>);
+
+    impl TeamsSource for EmptySource {
+        fn store(&self) -> Result<Arc<Store>, SourceError> {
+            Ok(self.0.clone())
+        }
+
+        fn me_id(&self) -> Option<String> {
+            None
+        }
+
+        fn message_extras(
+            &self,
+            _message: &MessageRecord,
+            _my_user_id: Option<&str>,
+        ) -> MessageExtras {
+            MessageExtras::default()
+        }
+
+        fn image<'a>(
+            &'a self,
+            _message: &'a MessageRecord,
+            _image_id: &'a str,
+            _max_edge: u32,
+        ) -> SourceFuture<'a, EncodedImage> {
+            Box::pin(async { Err(SourceError::Unsupported("image")) })
+        }
+
+        fn reaction_supported(&self, _emoji: &str) -> bool {
+            false
+        }
+
+        fn image_dimensions(&self, _bytes: &[u8]) -> Option<(u32, u32)> {
+            None
+        }
+
+        fn rendered_text(&self, markdown: &str) -> String {
+            markdown.to_owned()
+        }
+
+        fn plain_mention_spans(
+            &self,
+            _markdown: &str,
+            names: &[String],
+            _ignore_case: bool,
+        ) -> Vec<Vec<Range<usize>>> {
+            vec![Vec::new(); names.len()]
+        }
+
+        fn refresh_recent(&self, _conversation_ids: Vec<String>) -> SourceFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn readonly_endpoint_exposes_only_panel_read_tools() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (ui_tx, _ui_rx) = tokio::sync::mpsc::unbounded_channel();
+        let hub = AgentHub::new(store.clone(), AgentPolicy::default(), ui_tx);
+        let handle = start(hub, Arc::new(EmptySource(store)), 0, "secret".to_owned())
+            .await
+            .unwrap();
+        let port = handle.addr.port();
+
+        let readonly = ToolSession::connect(&McpEndpoint {
+            url: format!("http://127.0.0.1:{port}/mcp-readonly"),
+            token: "secret".to_owned(),
+        })
+        .await
+        .unwrap();
+        let readonly_names: HashSet<String> = readonly
+            .tools()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        let expected: HashSet<String> = PANEL_READ_ONLY_TOOLS
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        assert_eq!(readonly_names, expected);
+
+        let write_attempt = readonly.call("write_message", "{}").await;
+        assert!(write_attempt.is_err());
+
+        let full = ToolSession::connect(&McpEndpoint {
+            url: format!("http://127.0.0.1:{port}/mcp"),
+            token: "secret".to_owned(),
+        })
+        .await
+        .unwrap();
+        let full_names: HashSet<String> = full
+            .tools()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        assert!(full_names.contains("write_message"));
+        assert!(full_names.contains("add_reaction"));
+
+        handle.shutdown().await;
+    }
 }

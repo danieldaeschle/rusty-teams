@@ -1,0 +1,597 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use agents::{
+    AgentProfile, McpEndpoint, OutputFormat, PanelProtocol, PanelSession, PanelSessionConfig,
+    PanelSessionEvent, PanelTurnOutcome, resolve_program,
+};
+use tokio::sync::mpsc;
+
+fn python_binary() -> Option<PathBuf> {
+    for candidate in ["python3", "python"] {
+        if let Some(path) = resolve_program(candidate)
+            && std::process::Command::new(&path)
+                .arg("--version")
+                .output()
+                .is_ok_and(|out| out.status.success())
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn write_shim(dir: &Path, name: &str, python: &Path, script: &str) -> PathBuf {
+    let script_path = dir.join(format!("{name}.py"));
+    std::fs::write(&script_path, script).unwrap();
+    #[cfg(windows)]
+    {
+        let shim_path = dir.join(format!("{name}.cmd"));
+        let content = format!(
+            "@echo off\r\n\"{}\" -u \"{}\" %*\r\n",
+            python.display(),
+            script_path.display()
+        );
+        std::fs::write(&shim_path, content).unwrap();
+        shim_path
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shim_path = dir.join(name);
+        let content = format!(
+            "#!/bin/sh\nexec \"{}\" -u \"{}\" \"$@\"\n",
+            python.display(),
+            script_path.display()
+        );
+        std::fs::write(&shim_path, content).unwrap();
+        let mut perms = std::fs::metadata(&shim_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&shim_path, perms).unwrap();
+        shim_path
+    }
+}
+
+const FAKE_CLAUDE_SCRIPT: &str = r#"
+import json, os, sys, threading, time
+
+pid = os.getpid()
+session_id = "claude-sid-1"
+for i, arg in enumerate(sys.argv):
+    if arg in ("--session-id", "--resume") and i + 1 < len(sys.argv):
+        session_id = sys.argv[i + 1]
+
+if "--resume" in sys.argv and session_id == "missing-session":
+    sys.stderr.write("No conversation found with session ID: missing-session\n")
+    sys.stderr.flush()
+    sys.exit(1)
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+emit({"type": "system", "subtype": "init", "session_id": session_id})
+
+memory = []
+pending_control = {}
+interrupted = False
+
+def read_control_response(req_id):
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return None
+        msg = json.loads(line)
+        if msg.get("type") == "control_response" and msg.get("response", {}).get("request_id") == req_id:
+            return msg["response"]
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    msg = json.loads(line)
+    if msg.get("type") != "user":
+        continue
+    text = msg["message"]["content"]
+
+    if "WAIT_FOR_INTERRUPT" in text:
+        emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "partial-"}}})
+        # Wait for interrupt control_request
+        while True:
+            ctrl_line = sys.stdin.readline()
+            if not ctrl_line:
+                sys.exit(0)
+            ctrl = json.loads(ctrl_line)
+            if ctrl.get("type") == "control_request" and ctrl.get("request", {}).get("subtype") == "interrupt":
+                emit({"type": "control_response", "response": {"subtype": "success", "request_id": ctrl["request_id"], "response": {}}})
+                emit({"type": "result", "subtype": "interrupted", "is_error": False, "session_id": session_id})
+                break
+        continue
+
+    if "TEST_PERMISSIONS" in text:
+        emit({"type": "control_request", "request_id": "perm-write", "request": {"subtype": "can_use_tool", "tool_name": "Write", "input": {"file_path": "/tmp/x"}}})
+        write_resp = read_control_response("perm-write")
+        write_behavior = write_resp["response"]["behavior"]
+
+        emit({"type": "control_request", "request_id": "perm-read", "request": {"subtype": "can_use_tool", "tool_name": "mcp__teams__read_messages", "input": {"conversation_id": "19:c"}}})
+        read_resp = read_control_response("perm-read")
+        read_behavior = read_resp["response"]["behavior"]
+
+        emit({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__teams__read_messages"}}})
+        reply = f"write={write_behavior},read={read_behavior},pid={pid}"
+        emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": reply}}})
+        emit({"type": "result", "subtype": "success", "is_error": False, "result": reply, "session_id": session_id})
+        memory.append(text)
+        continue
+
+    memory.append(text)
+    reply = f"turn={len(memory)},pid={pid},first={memory[0]}"
+    emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": reply}}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": reply, "session_id": session_id})
+"#;
+
+const FAKE_CODEX_SCRIPT: &str = r#"
+import json, os, sys
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+thread_id = "codex-thread-42"
+turn_counter = 0
+memory = []
+token_seen = os.environ.get("RUSTY_TEAMS_MCP_TOKEN", "")
+argv_has_token = any("secret-codex-token" in a for a in sys.argv)
+
+def await_response(expected_id):
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return None
+        msg = json.loads(line)
+        if msg.get("id") == expected_id and "method" not in msg:
+            return msg.get("result")
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"userAgent": "codex/0.155.0"}})
+    elif method == "initialized":
+        continue
+    elif method == "thread/resume":
+        if params.get("threadId") == "expired-thread":
+            emit({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "thread not found"}})
+        else:
+            thread_id = params["threadId"]
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"thread": {"id": thread_id}}})
+    elif method == "thread/start":
+        assert params.get("sandbox") == "read-only"
+        assert params.get("approvalPolicy") == "on-request"
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"thread": {"id": thread_id}}})
+    elif method == "turn/start":
+        turn_counter += 1
+        turn_id = f"turn-{turn_counter}"
+        text = params["input"][0]["text"]
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
+
+        if "WAIT_FOR_INTERRUPT" in text:
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "i1", "delta": "codex-partial"}})
+            while True:
+                next_line = sys.stdin.readline()
+                if not next_line:
+                    sys.exit(0)
+                next_msg = json.loads(next_line)
+                if next_msg.get("method") == "turn/interrupt":
+                    emit({"jsonrpc": "2.0", "id": next_msg["id"], "result": {}})
+                    emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "interrupted"}}})
+                    break
+            continue
+
+        # Request command execution & file change approvals and verify both are declined.
+        emit({"jsonrpc": "2.0", "id": 9001, "method": "item/commandExecution/requestApproval", "params": {"command": "rm -rf /"}})
+        cmd_dec = await_response(9001)["decision"]
+        emit({"jsonrpc": "2.0", "id": 9002, "method": "item/fileChange/requestApproval", "params": {"path": "x"}})
+        file_dec = await_response(9002)["decision"]
+
+        emit({"jsonrpc": "2.0", "method": "item/started", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "mcpToolCall", "server": "teams", "tool": "read_messages"}}})
+        memory.append(text)
+        reply = f"cmd={cmd_dec},file={file_dec},tok={token_seen},argv_leak={argv_has_token},turns={len(memory)}"
+        emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "m1", "delta": reply}})
+        emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
+"#;
+
+const FAKE_ACP_SCRIPT: &str = r#"
+import json, sys
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+session_id = "acp-session-99"
+mcp_urls = []
+memory = []
+
+def await_response(expected_id):
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return None
+        msg = json.loads(line)
+        if msg.get("id") == expected_id and "method" not in msg:
+            return msg
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    msg = json.loads(line)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        assert params.get("clientCapabilities") == {}
+        emit({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "loadSession": True,
+                    "mcpCapabilities": {"http": True},
+                },
+            },
+        })
+    elif method == "session/new":
+        mcp_urls = [s.get("url") for s in params.get("mcpServers", [])]
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": session_id}})
+    elif method == "session/prompt":
+        text = params["prompt"][0]["text"]
+        if "WAIT_FOR_INTERRUPT" in text:
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "acp-partial"}}}})
+            while True:
+                next_line = sys.stdin.readline()
+                if not next_line:
+                    sys.exit(0)
+                next_msg = json.loads(next_line)
+                if next_msg.get("method") == "session/cancel":
+                    emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+                    break
+            continue
+
+        # Ask for read-only Teams MCP tool (should allow) + shell execute (should reject) + fs read (should return -32601)
+        emit({
+            "jsonrpc": "2.0",
+            "id": "p1",
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": session_id,
+                "toolCall": {"toolCallId": "t1", "kind": "read", "_meta": {"mcp": {"serverName": "teams", "toolName": "read_messages"}}},
+                "options": [
+                    {"optionId": "allow-1", "kind": "allow_once", "name": "Allow"},
+                    {"optionId": "deny-1", "kind": "reject_once", "name": "Deny"},
+                ],
+            },
+        })
+        allow_opt = await_response("p1")["result"]["outcome"]["optionId"]
+
+        emit({
+            "jsonrpc": "2.0",
+            "id": "p2",
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": session_id,
+                "toolCall": {"toolCallId": "t2", "kind": "execute", "title": "bash"},
+                "options": [
+                    {"optionId": "allow-2", "kind": "allow_once", "name": "Allow"},
+                    {"optionId": "deny-2", "kind": "reject_once", "name": "Deny"},
+                ],
+            },
+        })
+        deny_opt = await_response("p2")["result"]["outcome"]["optionId"]
+
+        emit({"jsonrpc": "2.0", "id": "p3", "method": "fs/read_text_file", "params": {"path": "/etc/passwd"}})
+        fs_code = await_response("p3")["error"]["code"]
+
+        emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "tool_call", "title": "mcp__teams__read_messages"}}})
+        memory.append(text)
+        reply = f"allow={allow_opt},deny={deny_opt},fs={fs_code},mcp={mcp_urls},turns={len(memory)}"
+        emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}}})
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+"#;
+
+#[tokio::test]
+async fn claude_stream_json_keeps_one_process_enforces_permissions_and_interrupts_cleanly() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "claude", &python, FAKE_CLAUDE_SCRIPT);
+
+    let profile = AgentProfile {
+        id: "claude-test".to_owned(),
+        name: "Claude Test".to_owned(),
+        command: format!(
+            "\"{}\" -p --output-format stream-json --verbose --session-id {{session_id}}",
+            shim.display()
+        ),
+        output: OutputFormat::ClaudeStreamJson,
+        ..AgentProfile::default()
+    };
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: "Read-only.".to_owned(),
+        resume_session_id: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    assert_eq!(session.protocol(), PanelProtocol::ClaudeStreamJson);
+    assert!(session.is_stateful());
+
+    // Turn 1: permission handshake + live step + streaming text
+    let (tx1, mut rx1) = mpsc::unbounded_channel();
+    let outcome1 = session.ask("TEST_PERMISSIONS".to_owned(), tx1).await;
+    let reply1 = match outcome1 {
+        PanelTurnOutcome::Completed { final_text, .. } => final_text,
+        other => panic!("expected completed turn 1, got {other:?}"),
+    };
+    assert!(reply1.contains("write=deny"), "{reply1}");
+    assert!(reply1.contains("read=allow"), "{reply1}");
+    let events1: Vec<PanelSessionEvent> = std::iter::from_fn(|| rx1.try_recv().ok()).collect();
+    assert!(events1.contains(&PanelSessionEvent::Step(
+        "Reading Teams messages".to_owned()
+    )));
+
+    // Turn 2: interrupt mid-turn without killing the process
+    let interrupt = session.interrupt_handle();
+    let (tx2, mut rx2) = mpsc::unbounded_channel();
+    let stopper = tokio::spawn(async move {
+        while let Some(event) = rx2.recv().await {
+            if matches!(event, PanelSessionEvent::TextDelta(_)) {
+                interrupt.interrupt();
+                break;
+            }
+        }
+    });
+    let outcome2 = session.ask("WAIT_FOR_INTERRUPT".to_owned(), tx2).await;
+    let _ = stopper.await;
+    match outcome2 {
+        PanelTurnOutcome::Interrupted { partial_text, .. } => {
+            assert_eq!(partial_text, "partial-");
+        }
+        other => panic!("expected interrupted turn 2, got {other:?}"),
+    }
+
+    // Turn 3: same process is STILL alive and remembers Turn 1
+    let (tx3, _rx3) = mpsc::unbounded_channel();
+    let outcome3 = session.ask("follow up".to_owned(), tx3).await;
+    let reply3 = match outcome3 {
+        PanelTurnOutcome::Completed { final_text, .. } => final_text,
+        other => panic!("expected completed turn 3, got {other:?}"),
+    };
+    let pid1 = reply1.split("pid=").nth(1).unwrap();
+    assert!(
+        reply3.contains(&format!("pid={pid1}")),
+        "same process expected: {reply1} vs {reply3}"
+    );
+    assert!(reply3.contains("turn=2"), "{reply3}");
+    assert!(reply3.contains("first=TEST_PERMISSIONS"), "{reply3}");
+
+    session.shutdown();
+}
+
+#[tokio::test]
+async fn claude_falls_back_to_fresh_session_when_resume_id_is_missing() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "claude", &python, FAKE_CLAUDE_SCRIPT);
+    let profile = AgentProfile {
+        id: "claude-resume".to_owned(),
+        name: "Claude Resume".to_owned(),
+        command: format!("\"{}\"", shim.display()),
+        output: OutputFormat::ClaudeStreamJson,
+        ..AgentProfile::default()
+    };
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: String::new(),
+        resume_session_id: Some("missing-session".to_owned()),
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let outcome = session.ask("hello".to_owned(), tx).await;
+    match outcome {
+        PanelTurnOutcome::Completed {
+            final_text,
+            session_id,
+        } => {
+            assert!(final_text.contains("turn=1"), "{final_text}");
+            assert_ne!(session_id.as_deref(), Some("missing-session"));
+        }
+        other => panic!("expected fresh fallback completion, got {other:?}"),
+    }
+    session.shutdown();
+}
+
+#[tokio::test]
+async fn codex_app_server_declines_approvals_streams_steps_interrupts_and_falls_back_on_resume() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "codex", &python, FAKE_CODEX_SCRIPT);
+    let profile = AgentProfile {
+        id: "codex-test".to_owned(),
+        name: "Codex Test".to_owned(),
+        command: format!(
+            "\"{}\" exec --skip-git-repo-check {{prompt}}",
+            shim.display()
+        ),
+        output: OutputFormat::Text,
+        ..AgentProfile::default()
+    };
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: "Read-only.".to_owned(),
+        resume_session_id: Some("expired-thread".to_owned()),
+        mcp: Some(McpEndpoint {
+            url: "http://127.0.0.1:41234/mcp-readonly".to_owned(),
+            token: "secret-codex-token".to_owned(),
+        }),
+        mcp_config_directory: None,
+    });
+    assert_eq!(session.protocol(), PanelProtocol::CodexAppServer);
+
+    let (tx1, mut rx1) = mpsc::unbounded_channel();
+    let outcome1 = session.ask("first codex question".to_owned(), tx1).await;
+    let reply1 = match outcome1 {
+        PanelTurnOutcome::Completed {
+            final_text,
+            session_id,
+        } => {
+            assert_eq!(session_id.as_deref(), Some("codex-thread-42"));
+            final_text
+        }
+        other => panic!("expected codex completion, got {other:?}"),
+    };
+    assert!(reply1.contains("cmd=decline"), "{reply1}");
+    assert!(reply1.contains("file=decline"), "{reply1}");
+    assert!(reply1.contains("tok=secret-codex-token"), "{reply1}");
+    assert!(reply1.contains("argv_leak=False"), "{reply1}");
+    let events1: Vec<PanelSessionEvent> = std::iter::from_fn(|| rx1.try_recv().ok()).collect();
+    assert!(events1.contains(&PanelSessionEvent::Step(
+        "Reading Teams messages".to_owned()
+    )));
+
+    // Interrupt turn 2 without killing the thread
+    let interrupt = session.interrupt_handle();
+    let (tx2, mut rx2) = mpsc::unbounded_channel();
+    let stopper = tokio::spawn(async move {
+        while let Some(event) = rx2.recv().await {
+            if matches!(event, PanelSessionEvent::TextDelta(_)) {
+                interrupt.interrupt();
+                break;
+            }
+        }
+    });
+    let outcome2 = session.ask("WAIT_FOR_INTERRUPT".to_owned(), tx2).await;
+    let _ = stopper.await;
+    match outcome2 {
+        PanelTurnOutcome::Interrupted { partial_text, .. } => {
+            assert_eq!(partial_text, "codex-partial");
+        }
+        other => panic!("expected codex interrupt, got {other:?}"),
+    }
+
+    // Turn 3 continues on the same thread
+    let (tx3, _rx3) = mpsc::unbounded_channel();
+    let outcome3 = session.ask("second codex question".to_owned(), tx3).await;
+    match outcome3 {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(final_text.contains("turns=2"), "{final_text}");
+        }
+        other => panic!("expected codex turn 3 completion, got {other:?}"),
+    }
+    session.shutdown();
+}
+
+#[tokio::test]
+async fn acp_agent_enforces_permissions_passes_http_mcp_and_cancels_cleanly() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let profile = AgentProfile {
+        id: "agy-test".to_owned(),
+        name: "Antigravity Test".to_owned(),
+        command: format!("\"{}\" acp", shim.display()),
+        output: OutputFormat::Acp,
+        ..AgentProfile::default()
+    };
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: "Read-only.".to_owned(),
+        resume_session_id: None,
+        mcp: Some(McpEndpoint {
+            url: "http://127.0.0.1:41234/mcp-readonly".to_owned(),
+            token: "acp-tok".to_owned(),
+        }),
+        mcp_config_directory: None,
+    });
+    assert_eq!(session.protocol(), PanelProtocol::Acp);
+
+    let (tx1, mut rx1) = mpsc::unbounded_channel();
+    let outcome1 = session.ask("first acp question".to_owned(), tx1).await;
+    let reply1 = match outcome1 {
+        PanelTurnOutcome::Completed {
+            final_text,
+            session_id,
+        } => {
+            assert_eq!(session_id.as_deref(), Some("acp-session-99"));
+            final_text
+        }
+        other => panic!("expected acp completion, got {other:?}"),
+    };
+    assert!(reply1.contains("allow=allow-1"), "{reply1}");
+    assert!(reply1.contains("deny=deny-2"), "{reply1}");
+    assert!(reply1.contains("fs=-32601"), "{reply1}");
+    assert!(
+        reply1.contains("http://127.0.0.1:41234/mcp-readonly"),
+        "{reply1}"
+    );
+    let events1: Vec<PanelSessionEvent> = std::iter::from_fn(|| rx1.try_recv().ok()).collect();
+    assert!(events1.contains(&PanelSessionEvent::Step(
+        "Reading Teams messages".to_owned()
+    )));
+
+    // Cancel turn 2 via session/cancel without killing the session
+    let interrupt = session.interrupt_handle();
+    let (tx2, mut rx2) = mpsc::unbounded_channel();
+    let stopper = tokio::spawn(async move {
+        while let Some(event) = rx2.recv().await {
+            if matches!(event, PanelSessionEvent::TextDelta(_)) {
+                interrupt.interrupt();
+                break;
+            }
+        }
+    });
+    let outcome2 = tokio::time::timeout(
+        Duration::from_secs(10),
+        session.ask("WAIT_FOR_INTERRUPT".to_owned(), tx2),
+    )
+    .await
+    .unwrap();
+    let _ = stopper.await;
+    match outcome2 {
+        PanelTurnOutcome::Interrupted { partial_text, .. } => {
+            assert_eq!(partial_text, "acp-partial");
+        }
+        other => panic!("expected acp cancel, got {other:?}"),
+    }
+
+    // Turn 3 continues on the same ACP session
+    let (tx3, _rx3) = mpsc::unbounded_channel();
+    let outcome3 = session.ask("second acp question".to_owned(), tx3).await;
+    match outcome3 {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(final_text.contains("turns=2"), "{final_text}");
+        }
+        other => panic!("expected acp turn 3 completion, got {other:?}"),
+    }
+    session.shutdown();
+}

@@ -26,12 +26,14 @@ fn is_read_only_tool(name: &str) -> bool {
     READ_ONLY_TOOLS.contains(&name)
 }
 
-/// Answers a question about a chat for an API agent. When MCP is running the agent may call
-/// read-only MCP tools within the user's existing permissions; it can never send or propose.
+/// Answers a question about a chat for an API agent, reporting tool steps live as they run.
+/// When MCP is running the agent may call read-only MCP tools within the user's existing
+/// permissions; it can never send or propose.
 pub async fn ask_chat(
     profile: agents::AgentProfile,
     prompt: String,
     endpoint: Option<McpEndpoint>,
+    steps: Option<mpsc::UnboundedSender<String>>,
 ) -> Result<String, String> {
     let mut warning: Option<String> = None;
     let session = match endpoint {
@@ -70,6 +72,9 @@ pub async fn ask_chat(
             ChatReply::Tools { text, calls } => {
                 messages.push(ChatMessage::assistant(text, calls.clone()));
                 for call in calls {
+                    if let Some(steps) = &steps {
+                        let _ = steps.send(call.name.clone());
+                    }
                     let result = match &session {
                         Some(session) if is_read_only_tool(&call.name) => session
                             .call(&call.name, &call.arguments)
