@@ -158,7 +158,7 @@ pub struct NotificationCenter {
     hover_hold: bool,
     unread_mentions: HashSet<String>,
     tray: Option<Tray>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     launcher_badge: Option<platform::LauncherBadge>,
     #[cfg(target_os = "linux")]
     desktop: Option<DesktopNotifications>,
@@ -267,7 +267,7 @@ impl NotificationCenter {
             hover_hold: false,
             unread_mentions: HashSet::new(),
             tray,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             launcher_badge: (!app.read(cx).mode.demo).then(|| {
                 platform::LauncherBadge::start(Self::badge_count(
                     app.read(cx),
@@ -2078,7 +2078,7 @@ impl NotificationCenter {
         let state = self.app.read(cx);
         let count = Self::badge_count(state, self.activity.read(cx), cx);
         // The dock needs the full count even when the rendered badge stays at "9+".
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(launcher) = &self.launcher_badge {
             launcher.set_count(count);
         }
