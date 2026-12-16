@@ -23,9 +23,7 @@ TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(
 UI_DIRECTORIES = ("views", "settings", "components", "widgets")
 UI_PATH_PATTERN = re.compile(rf"^crates/app/src/({'|'.join(UI_DIRECTORIES)})/|^crates/app/src/[^/]+_view\.rs$|/locales/")
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
-ISSUE_REFERENCE_PATTERN = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:https://github\.com/danieldaeschle/rusty-teams/issues/|#)(\d+)", re.IGNORECASE
-)
+ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
@@ -148,7 +146,7 @@ def check(pull_request: PullRequest) -> list[str]:
     """Returns one line per missing item, empty when the PR is ready for review."""
     missing: list[str] = []
     sections = parse_sections(pull_request.body)
-    issue_numbers = linked_issue_numbers(pull_request.body)
+    issue_numbers = [number for number in linked_issue_numbers(pull_request.body) if number in pull_request.linked_issue_labels]
     paths = [changed.path for changed in pull_request.files]
 
     if not TITLE_PATTERN.match(pull_request.title):
@@ -164,7 +162,7 @@ def check(pull_request: PullRequest) -> list[str]:
             missing.append(
                 "**Problem**: fill in the Problem section: what is wrong or missing, when a user hits it "
                 "(steps or when/then) and what should happen instead. A fix needs no issue; "
-                "a linked issue (`Closes #123`) replaces this section."
+                "a link to an issue (`#123` or its URL) replaces this section."
             )
 
     if title_type(pull_request.title) == "feat":
@@ -262,9 +260,10 @@ def load_pull_request(github: GitHub, number: int) -> tuple[dict, PullRequest]:
     for issue_number in linked_issue_numbers(body):
         try:
             issue = github.request("GET", f"/issues/{issue_number}")
-            issue_labels[issue_number] = [label["name"] for label in issue.get("labels", [])]
         except urllib.error.HTTPError:
-            issue_labels[issue_number] = []
+            continue
+        if "pull_request" not in issue:
+            issue_labels[issue_number] = [label["name"] for label in issue.get("labels", [])]
     labels = [label["name"] for label in raw.get("labels", [])]
     return raw, PullRequest(raw["title"], body, labels, files, issue_labels, raw.get("created_at"))
 
