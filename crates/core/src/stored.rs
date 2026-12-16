@@ -461,7 +461,7 @@ fn restore_cached_sender_name(attachment: &mut AttachmentInfo) {
     *content = reference.to_string();
 }
 
-/// Inline replies, pictures and attachments outside the editable text.
+/// Inline replies, pictures, video clips and attachments outside the editable text.
 pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
     let fragment = Html::parse_fragment(&record.body_html);
     let mut preserved = EditPreserved::default();
@@ -475,7 +475,10 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
         if element
             .ancestors()
             .filter_map(ElementRef::wrap)
-            .any(|ancestor| is_reply_blockquote(&ancestor))
+            .any(|ancestor| {
+                is_reply_blockquote(&ancestor)
+                    || (ancestor.value().name() == "video" && preserved_media(ancestor).is_some())
+            })
         {
             continue;
         }
@@ -490,10 +493,10 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
                     inline_quotes.push((quote, time));
                 }
             }
-            "img" if !is_emoji && value.attr("src").is_some_and(|src| !src.is_empty()) => {
-                preserved
-                    .images_html
-                    .push_str(&format!("<p>{}</p>", element.html()));
+            "img" | "video" if !is_emoji => {
+                if let Some(html) = preserved_media(element) {
+                    preserved.images_html.push_str(&html);
+                }
             }
             "attachment" => tag_ids.extend(value.attr("id")),
             _ => {}
@@ -594,6 +597,44 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
         }
     }
     preserved
+}
+
+/// One media element for the edit body. Video is written as an empty element so that a
+/// following sibling, which HTML parsing may put inside it, is not dragged along.
+fn preserved_media(element: ElementRef<'_>) -> Option<String> {
+    let value = element.value();
+    let src = value.attr("src")?.trim();
+    if src.is_empty() {
+        return None;
+    }
+    match value.name() {
+        "img" => Some(format!("<p>{}</p>", element.html())),
+        "video" => {
+            let parsed = url::Url::parse(src).ok()?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return None;
+            }
+            let mut html = String::from("<p><video");
+            for (name, value) in value.attrs() {
+                if name.to_ascii_lowercase().starts_with("on") {
+                    continue;
+                }
+                let value = if name.eq_ignore_ascii_case("src") {
+                    src
+                } else {
+                    value
+                };
+                html.push_str(&format!(
+                    " {}=\"{}\"",
+                    name,
+                    crate::markdown::escape_html(value)
+                ));
+            }
+            html.push_str("></video></p>");
+            Some(html)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1482,6 +1523,71 @@ mod tests {
             "[]",
         ));
         assert!(lookalike.quote_html.is_empty());
+    }
+
+    #[test]
+    fn edits_keep_video_clips_in_the_message_body() {
+        let clip = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-clip/views/video";
+        let html = format!(
+            r#"<p>caption</p><p><video src="{clip}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" data-duration="PT14S" style="width:540px; height:960px"></video></p>"#
+        );
+        let preserved = edit_preserved(&record(&html, "[]"));
+        assert!(preserved.images_html.contains("<video"));
+        assert!(preserved.images_html.contains(clip));
+        assert!(preserved.images_html.contains("AMSVideo"));
+        assert!(preserved.images_html.contains(r#"data-duration="PT14S""#));
+        assert!(!preserved.images_html.contains("caption"));
+        let mut message = record(&html, "[]");
+        for text in ["<p>after</p>", "<p>again</p>"] {
+            message.body_html = edit_preserved(&message).wrap_body_html(text);
+            assert!(message.body_html.starts_with(text));
+            assert_eq!(message.body_html.matches("<video").count(), 1);
+            assert_eq!(message.body_html.matches(clip).count(), 1);
+        }
+        let empty = edit_preserved(&record("<p><video></video></p>", "[]"));
+        assert!(empty.images_html.is_empty());
+
+        let self_closed = format!(r#"<p>before</p><p><video src="{clip}"/></p><p>after</p>"#);
+        let preserved = edit_preserved(&record(&self_closed, "[]"));
+        assert_eq!(preserved.images_html.matches("<video").count(), 1);
+        assert!(preserved.images_html.contains(clip));
+        assert!(!preserved.images_html.contains("after"));
+
+        let nested = format!(
+            r#"<video src="{clip}"><img src="https://eu-api.asm.skype.com/v1/objects/0-p/views/imgo"></video>"#
+        );
+        let preserved = edit_preserved(&record(&nested, "[]"));
+        assert_eq!(preserved.images_html.matches("<video").count(), 1);
+        assert!(!preserved.images_html.contains("<img"));
+
+        let handler = format!(r#"<video src="{clip}" onerror="alert(1)"></video>"#);
+        let preserved = edit_preserved(&record(&handler, "[]"));
+        assert!(preserved.images_html.contains("<video"));
+        assert!(!preserved.images_html.contains("onerror"));
+        assert!(!preserved.images_html.contains("alert(1)"));
+
+        let bad_scheme = edit_preserved(&record(
+            r#"<video src="javascript:alert(1)"></video>"#,
+            "[]",
+        ));
+        assert!(bad_scheme.images_html.is_empty());
+
+        let padded = format!(r#"<video src="  {clip}  "></video>"#);
+        let preserved = edit_preserved(&record(&padded, "[]"));
+        assert!(preserved.images_html.contains(&format!(r#"src="{clip}""#)));
+
+        let fallback =
+            r#"<video><img src="https://eu-api.asm.skype.com/v1/objects/0-p/views/imgo"></video>"#;
+        let preserved = edit_preserved(&record(fallback, "[]"));
+        assert!(preserved.images_html.contains("<img"));
+        assert!(!preserved.images_html.contains("<video"));
+
+        let two = format!(r#"<video src="{clip}"></video><video src="{clip}?b"></video>"#);
+        let preserved = edit_preserved(&record(&two, "[]"));
+        assert_eq!(preserved.images_html.matches("<video").count(), 2);
+        assert!(
+            preserved.images_html.find(clip).unwrap() < preserved.images_html.find("?b").unwrap()
+        );
     }
 
     const QUOTED_HTML: &str =
