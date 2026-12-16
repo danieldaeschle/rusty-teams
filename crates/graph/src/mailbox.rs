@@ -209,6 +209,7 @@ mod tests {
             {"id": "2", "displayName": "Travel", "color": "preset24"},
             {"id": "3", "displayName": "Plain", "color": "none"},
             {"id": "4", "color": "preset2"},
+            {"id": "5", "displayName": "Odd", "color": "presetX"},
         ]});
         assert_eq!(
             parse_master_categories(&body),
@@ -223,6 +224,10 @@ mod tests {
                 },
                 OutlookCategory {
                     name: "Plain".into(),
+                    preset: None
+                },
+                OutlookCategory {
+                    name: "Odd".into(),
                     preset: None
                 },
             ]
