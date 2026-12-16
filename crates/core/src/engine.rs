@@ -252,7 +252,7 @@ impl<R: Remote> SyncEngine<R> {
         let mut delta = fetched?;
         let cache_changed = self.attach_delta_links(conversation_id, &mut delta).await
             | self.backfill_links(conversation_id).await;
-        self.announce(conversation_id, !delta.is_empty() || cache_changed);
+        self.announce(conversation_id, cache_changed);
         Ok(delta)
     }
 
@@ -592,12 +592,16 @@ impl<R: Remote> SyncEngine<R> {
             },
         };
         let mut collected = collected;
-        self.apply_chat_emotions(conversation_id, &mut collected)
-            .await;
         let covered = covered_fetched.filter(|_| has_next);
-        collected.extend(self.meeting_activities(conversation_id, covered).await);
+        let ((), activities) = tokio::join!(
+            self.apply_chat_emotions(conversation_id, &mut collected),
+            self.meeting_activities(conversation_id, covered),
+        );
+        collected.extend(activities);
         let delta = self.ingest_with(conversation_id, collected, false, true)?;
         self.store.set_sync_state(conversation_id, &state)?;
+        // The timeline can read the cached messages while link previews are still loading.
+        self.announce(conversation_id, !delta.is_empty());
         Ok(delta)
     }
 

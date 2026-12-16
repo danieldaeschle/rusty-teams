@@ -107,6 +107,7 @@ pub(crate) struct Fake {
     /// Reading the replies of this root fails with this status.
     pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
+    pub(crate) channel_delta_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// While set, a delta read from a link links on to this page and never completes.
     pub(crate) delta_next: Mutex<Option<String>>,
     /// When a chat message or channel post was sent, instead of the fixed time.
@@ -138,6 +139,8 @@ pub(crate) struct Fake {
     pub(crate) muted_fails: Mutex<bool>,
     pub(crate) link_pages: Mutex<Vec<chatsvc::MessageLinks>>,
     pub(crate) link_page_calls: Mutex<Vec<String>>,
+    pub(crate) link_page_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    pub(crate) emotion_page_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     pub(crate) links_put: Mutex<Vec<(String, String)>>,
     pub(crate) link_info_calls: Mutex<usize>,
     pub(crate) translate_calls: Mutex<Vec<String>>,
@@ -512,6 +515,10 @@ impl Remote for Handle {
         modified_after: Option<DateTime<Utc>>,
     ) -> Result<DeltaPage> {
         self.record(format!("channel_delta since={}", modified_after.is_some()));
+        let gate = self.channel_delta_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         if *self.delta_fails.lock().unwrap() {
             return unsupported();
         }
@@ -1175,7 +1182,25 @@ impl Remote for Handle {
             .lock()
             .unwrap()
             .push(conversation.conversation_id());
+        let gate = self.link_page_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         Ok(self.link_pages.lock().unwrap().clone())
+    }
+
+    async fn message_emotions(
+        &self,
+        _conversation: &chatsvc::ConversationRef,
+        _newest_message_id: &str,
+        _page_size: usize,
+    ) -> Result<Vec<chatsvc::MessageEmotions>> {
+        let gate = self.emotion_page_gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            self.record("message_emotions".to_owned());
+            gate.acquire().await.unwrap().forget();
+        }
+        unsupported()
     }
 
     async fn set_message_links(&self, target: &MessageTarget, links_json: &str) -> Result<()> {

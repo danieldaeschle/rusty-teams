@@ -14,6 +14,52 @@ use super::common::*;
 use super::receipts::read_event;
 
 #[tokio::test]
+async fn messages_are_published_while_link_previews_are_pending() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.link_page_gate.lock().unwrap() = Some(gate.clone());
+    let preview =
+        r#"[{"url":"https://example.com/","preview":{"title":"Example"},"previewenabled":true}]"#;
+    *fake.link_pages.lock().unwrap() = vec![chatsvc::MessageLinks {
+        message_id: "m0001".into(),
+        links_json: preview.into(),
+    }];
+    fake.set_chat_messages(vec![message(
+        1,
+        1,
+        r#"<p><a href="https://example.com/">a link</a></p>"#,
+    )]);
+    let mut events = engine.subscribe();
+    let fetch = engine.fetch_newer(CHAT);
+    tokio::pin!(fetch);
+
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(fake.link_page_calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::MessagesChanged {
+            conversation_id: CHAT.to_owned(),
+        }
+    );
+    assert_eq!(
+        engine.open_conversation(CHAT).unwrap()[0].message_id,
+        "m0001"
+    );
+
+    gate.notify_one();
+    let delta = fetch.await.unwrap();
+    assert_eq!(delta.added[0].links_json, preview);
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            CoreEvent::MessagesChanged { conversation_id } if conversation_id == CHAT
+        ))
+    );
+}
+
+#[tokio::test]
 async fn system_messages_are_not_cached() {
     let fake = Arc::new(Fake::default());
     let system: Message = serde_json::from_value(json!({
