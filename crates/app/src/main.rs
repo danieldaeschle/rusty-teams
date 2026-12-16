@@ -189,10 +189,17 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
 
 fn main() {
     video_player::prepare_locale();
-    // Hidden mode of the Markdown preview: render one diagram and exit, before any app setup.
+    // Hidden helper modes that run and exit before any app setup or threads start.
     let mut raw = std::env::args().skip(1);
-    if raw.next().as_deref() == Some(mermaid::RENDER_FLAG) {
-        mermaid::run_child(raw.next().as_deref() == Some(mermaid::DARK_ARGUMENT));
+    match raw.next().as_deref() {
+        Some(mermaid::RENDER_FLAG) => {
+            mermaid::run_child(raw.next().as_deref() == Some(mermaid::DARK_ARGUMENT));
+        }
+        #[cfg(target_os = "linux")]
+        Some(calling::vaapi_probe::PROBE_FLAG) => {
+            calling::vaapi_probe::run_child(raw.next().as_deref());
+        }
+        _ => {}
     }
     let arguments = match parse_arguments(std::env::args().skip(1)) {
         Ok(arguments) => arguments,
@@ -213,6 +220,8 @@ fn main() {
         && !single_instance::is_running(&store::account::process().scoped(SINGLE_INSTANCE_NAME)))
     .then(|| store::account::process().move_legacy_folders());
     session::ensure_crypto_provider();
+    #[cfg(target_os = "linux")]
+    calling::vaapi_probe::install_subprocess_probe();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty()) {
         if let Err(error) = app_base::release_signature::set_public_keys(key) {
