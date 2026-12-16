@@ -765,7 +765,7 @@ impl TeamsTools {
             params.images.unwrap_or_default(),
         );
         let (reply_to_message_id, session_id) = (params.reply_to_message_id, params.session_id);
-        let agent = client_agent(&client);
+        let agent = self.agent(session_id.as_deref(), &client);
         let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
         let free_writing_ask =
@@ -907,7 +907,7 @@ impl TeamsTools {
                 conversation_id: params.conversation_id,
                 message_id: params.message_id,
                 emoji: emoji.to_owned(),
-                agent: client_agent(&client),
+                agent: self.agent(params.session_id.as_deref(), &client),
                 writer,
                 session_id: params.session_id,
                 direct,
@@ -1016,9 +1016,11 @@ impl TeamsTools {
         )])?;
         let draft = meeting_draft(&params, Utc::now())?;
         if self.hub.policy().review {
-            let proposal =
-                self.hub
-                    .propose_meeting(draft, client_agent(&client), params.session_id)?;
+            let proposal = self.hub.propose_meeting(
+                draft,
+                self.agent(params.session_id.as_deref(), &client),
+                params.session_id,
+            )?;
             return Ok(render(
                 json!({ "state": "pending", "proposal_id": proposal.id }),
             ));
@@ -1145,6 +1147,13 @@ impl TeamsTools {
         let deadline = tokio::time::Instant::now() + REFRESH_TIMEOUT;
         for handle in handles {
             let _ = tokio::time::timeout_at(deadline, handle).await;
+        }
+    }
+
+    fn agent(&self, session_id: Option<&str>, client: &Peer<RoleServer>) -> Option<String> {
+        match session_id.and_then(|session_id| self.hub.app_session_agent(session_id)) {
+            Some(agent) => Some(agent),
+            None => client_agent(client),
         }
     }
 
@@ -1664,19 +1673,22 @@ fn allowed_chats(store: &Store, policy: &AgentPolicy) -> Result<Vec<store::ChatR
 /// The agent name shown on cards, from the client's MCP handshake rather than a tool argument.
 fn client_agent(client: &Peer<RoleServer>) -> Option<String> {
     let info = client.peer_info()?;
-    agent_from_client_name(&info.client_info.name).map(str::to_owned)
+    let agent = agent_from_client_name(&info.client_info.name);
+    if agent.is_none() {
+        eprintln!(
+            "mcp: client {:?} has no known agent name",
+            info.client_info.name
+        );
+    }
+    agent.map(str::to_owned)
 }
 
+/// Exact clientInfo names, read from the clients' code; anything else shows as "Agent".
 fn agent_from_client_name(name: &str) -> Option<&'static str> {
-    let name = name.to_ascii_lowercase();
-    if name.contains("claude") {
-        Some("claude")
-    } else if name.contains("codex") {
-        Some("codex")
-    } else if name.contains("copilot") {
-        Some("copilot")
-    } else {
-        None
+    match name {
+        "claude-code" => Some("claude"),
+        "codex-mcp-client" => Some("codex"),
+        _ => None,
     }
 }
 
@@ -1697,8 +1709,8 @@ mod tests {
     fn the_card_name_comes_from_the_client_handshake() {
         assert_eq!(agent_from_client_name("claude-code"), Some("claude"));
         assert_eq!(agent_from_client_name("codex-mcp-client"), Some("codex"));
+        assert_eq!(agent_from_client_name("claude-clone"), None);
         assert_eq!(agent_from_client_name("Visual Studio Code"), None);
-        assert_eq!(agent_from_client_name("my-bot 42"), None);
     }
 
     #[test]

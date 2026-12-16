@@ -380,7 +380,7 @@ impl AgentRuns {
             wakeups,
             held_revisions: HashMap::new(),
         };
-        mcp_bridge::set_app_sessions(agent_runs.app_session_ids(), cx);
+        mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
         agent_runs.ensure_ticking(cx);
         agent_runs.start_resumes(cx);
         agent_runs.arm_wakeups(cx);
@@ -588,7 +588,7 @@ impl AgentRuns {
 
     fn persist(&mut self, cx: &App) {
         run_store::save_runs(&self.app.read(cx).store, &self.runs);
-        mcp_bridge::set_app_sessions(self.app_session_ids(), cx);
+        mcp_bridge::set_app_sessions(self.app_sessions(), cx);
         self.progress_saved_at = Some(Instant::now());
         self.progress_unsaved = false;
     }

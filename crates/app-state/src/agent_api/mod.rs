@@ -238,9 +238,9 @@ pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     })
 }
 
-pub fn set_app_sessions(session_ids: HashSet<String>, cx: &App) {
+pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.set_app_sessions(session_ids);
+        api.read(cx).hub.set_app_sessions(sessions);
     }
 }
 

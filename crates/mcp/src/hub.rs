@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -319,7 +319,7 @@ struct HubState {
     captions: HashMap<String, VecDeque<CaptionLine>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
-    app_sessions: HashSet<String>,
+    app_sessions: HashMap<String, Option<String>>,
     revisions: HashMap<String, Revision>,
 }
 
@@ -351,14 +351,19 @@ impl AgentHub {
 
     /// The identity a granted window is bound to: a session rusty-teams started, else this connection.
     pub fn writer_identity(&self, session_id: Option<&str>, connection_id: &str) -> String {
-        match session_id.filter(|session_id| self.lock().app_sessions.contains(*session_id)) {
+        match session_id.filter(|session_id| self.lock().app_sessions.contains_key(*session_id)) {
             Some(session_id) => format!("session:{session_id}"),
             None => format!("connection:{connection_id}"),
         }
     }
 
-    pub fn set_app_sessions(&self, session_ids: HashSet<String>) {
-        self.lock().app_sessions = session_ids;
+    /// Session id to the agent rusty-teams launched in it (claude, codex, copilot), if known.
+    pub fn set_app_sessions(&self, sessions: HashMap<String, Option<String>>) {
+        self.lock().app_sessions = sessions;
+    }
+
+    pub fn app_session_agent(&self, session_id: &str) -> Option<String> {
+        self.lock().app_sessions.get(session_id).cloned().flatten()
     }
 
     pub fn schedule_wakeup(
@@ -368,7 +373,7 @@ impl AgentHub {
         prompt: &str,
         reason: &str,
     ) -> Result<Wakeup, String> {
-        if !self.lock().app_sessions.contains(session_id) {
+        if !self.lock().app_sessions.contains_key(session_id) {
             return Err(NOT_AN_APP_SESSION.to_owned());
         }
         let delay = delay.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
@@ -1246,7 +1251,10 @@ mod tests {
     #[test]
     fn only_a_session_rusty_teams_started_outlives_its_connection() {
         let (hub, _receiver, _store) = hub_with(open_policy());
-        hub.set_app_sessions(HashSet::from(["app-run".to_owned()]));
+        hub.set_app_sessions(HashMap::from([(
+            "app-run".to_owned(),
+            Some("claude".to_owned()),
+        )]));
         assert_eq!(
             hub.writer_identity(Some("app-run"), "c-1"),
             "session:app-run"
@@ -1260,6 +1268,8 @@ mod tests {
             "connection:c-1"
         );
         assert_eq!(hub.writer_identity(None, "c-2"), "connection:c-2");
+        assert_eq!(hub.app_session_agent("app-run").as_deref(), Some("claude"));
+        assert_eq!(hub.app_session_agent("made-up"), None);
     }
 
     #[test]
@@ -1731,7 +1741,10 @@ mod tests {
             hub.schedule_wakeup("desktop", Duration::from_secs(600), "check", "PR")
                 .is_err()
         );
-        hub.set_app_sessions(HashSet::from(["app-run".to_owned()]));
+        hub.set_app_sessions(HashMap::from([(
+            "app-run".to_owned(),
+            Some("claude".to_owned()),
+        )]));
         let before = Utc::now();
         let wakeup = hub
             .schedule_wakeup("app-run", Duration::from_secs(5), "check CI", "PR 7")

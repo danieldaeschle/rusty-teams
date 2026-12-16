@@ -87,10 +87,14 @@ impl AgentRuns {
     }
 
     pub(super) fn app_session_ids(&self) -> HashSet<String> {
+        self.app_sessions().into_keys().collect()
+    }
+
+    pub(super) fn app_sessions(&self) -> HashMap<String, Option<String>> {
         self.runs
             .iter()
             .filter(|run| run.launched)
-            .map(|run| run.session_id.clone())
+            .map(|run| (run.session_id.clone(), launched_agent(run)))
             .collect()
     }
 
@@ -257,5 +261,29 @@ impl AgentRuns {
 
     pub(super) fn save_wakeups(&self, cx: &App) {
         save(&self.app.read(cx).store, &self.wakeups);
+    }
+}
+
+/// The agent family of a run, from the user's own profile, for the name on its draft cards.
+fn launched_agent(run: &AgentRun) -> Option<String> {
+    let profile = format!("{} {}", run.agent_id, run.agent_name).to_ascii_lowercase();
+    ["claude", "codex", "copilot"]
+        .into_iter()
+        .find(|family| profile.contains(family))
+        .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::launched_agent;
+    use crate::agents::fixtures::finished_run;
+
+    #[test]
+    fn a_launched_run_names_its_agent_family() {
+        let mut run = finished_run(1);
+        (run.agent_id, run.agent_name) = ("copilot-host".into(), "Copilot CLI".into());
+        assert_eq!(launched_agent(&run).as_deref(), Some("copilot"));
+        (run.agent_id, run.agent_name) = ("local-llm".into(), "My model".into());
+        assert_eq!(launched_agent(&run), None);
     }
 }
