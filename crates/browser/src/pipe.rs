@@ -227,8 +227,21 @@ pub(crate) fn spawn_with_pipe(
             cvt(libc::dup2(answers, BROWSER_WRITES))?;
             #[cfg(target_os = "linux")]
             {
-                // Only stdio and the two debugging pipe ends belong to the browser.
-                let _ = libc::close_range((BROWSER_WRITES + 1) as u32, u32::MAX, 0);
+                // Keep stdio, the debugging pipe ends and Rust's exec-error pipe; make every
+                // other inherited descriptor close-on-exec without closing it before exec.
+                let marked = libc::close_range(
+                    (BROWSER_WRITES + 1) as u32,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC as libc::c_int,
+                );
+                if marked != 0 {
+                    for fd in (BROWSER_WRITES + 1)..1024 {
+                        let flags = libc::fcntl(fd, libc::F_GETFD);
+                        if flags >= 0 {
+                            let _ = libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+                        }
+                    }
+                }
             }
             Ok(())
         });
