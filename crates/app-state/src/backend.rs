@@ -686,6 +686,7 @@ async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
     for _ in 0..ORG_LIST_ATTEMPTS {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
+                let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
                 let mut orgs = Vec::with_capacity(tenants.len());
                 for tenant in tenants {
                     let org = app_base::orgs::Org {
@@ -700,6 +701,7 @@ async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
                                 home.in_tenant(&org.id),
                                 org.clone(),
                                 tenant.user_id,
+                                own_ids.clone(),
                                 events.clone(),
                             ),
                         );
