@@ -80,6 +80,10 @@ pub(crate) struct Fake {
     pub(crate) chats: Mutex<Vec<Chat>>,
     pub(crate) fetchable_chats: Mutex<Vec<Chat>>,
     pub(crate) single_chat_calls: Mutex<usize>,
+    /// Lookup status to answer for a chat id before the fetchable list, such as a generic 403.
+    pub(crate) chat_failures: Mutex<HashMap<String, u16>>,
+    /// When set, an older chat-list page waits until this is notified.
+    pub(crate) pause_older_pages: Mutex<Option<Arc<tokio::sync::Notify>>>,
     pub(crate) chat_messages: Mutex<Vec<Message>>,
     pub(crate) lagging_message: Mutex<Option<(usize, Message)>>,
     pub(crate) channel_pages: Mutex<Vec<Vec<Message>>>,
@@ -236,6 +240,10 @@ impl Remote for Handle {
     }
 
     async fn chats_at(&self, next_link: &str) -> Result<ChatsPage> {
+        let gate = self.pause_older_pages.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         if *self.chats_fail.lock().unwrap() {
             return Err(Error::Unsupported("forced failure"));
         }
@@ -247,6 +255,13 @@ impl Remote for Handle {
 
     async fn chat(&self, chat_id: &str) -> Result<Chat> {
         *self.single_chat_calls.lock().unwrap() += 1;
+        if let Some(status) = self.chat_failures.lock().unwrap().get(chat_id).copied() {
+            return Err(Error::Graph(graph::Error::Session(session::Error::api(
+                status,
+                chat_id,
+                json!({}),
+            ))));
+        }
         if self
             .team_threads
             .lock()

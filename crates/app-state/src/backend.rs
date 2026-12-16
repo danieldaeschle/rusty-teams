@@ -851,10 +851,19 @@ async fn refresh_loop(
                     continue;
                 }
                 let folders = engine.refresh_folders().await;
-                if let Err(error) = engine.fill_folder_chats().await {
+                let folder_chats = engine.fill_folder_chats().await;
+                if let Err(error) = &folder_chats {
                     crate::diagnostics::record(format!("sync: folder chats unavailable: {error}"));
                 }
-                clock.record(resync, started, true, folders.is_ok());
+                // A transient folder-chat failure must shorten the next full read the same
+                // way a failed folder list does. Recording success here would wait out the
+                // live interval (ten minutes) before trying the missing chats again.
+                clock.record(
+                    resync,
+                    started,
+                    true,
+                    folders.is_ok() && folder_chats.is_ok(),
+                );
                 if let Err(error) = folders {
                     crate::diagnostics::record(format!(
                         "sync: chat folders and channel layout not refreshed: {error}"
@@ -1514,6 +1523,21 @@ mod tests {
         clock.record(Resync::Chats, after(start, 180), false, false);
         assert_eq!(clock.due(true, after(start, 240)), None);
         assert_eq!(clock.due(true, after(start, 299)), Some(Resync::Chats));
+    }
+
+    #[test]
+    fn a_failed_folder_chat_fill_retries_the_full_read_after_two_minutes_while_live() {
+        let start = Instant::now();
+        let mut clock = SyncClock::default();
+        clock.record(Resync::Full, start, true, true);
+        // The chat list and folders succeeded; filling a folder chat did not.
+        clock.record(Resync::Full, after(start, 600), true, false);
+        assert_eq!(clock.due(true, after(start, 660)), None);
+        assert_eq!(
+            clock.due(true, after(start, 719)),
+            Some(Resync::Full),
+            "ten minutes would leave the missing chat out until the live interval"
+        );
     }
 
     #[test]

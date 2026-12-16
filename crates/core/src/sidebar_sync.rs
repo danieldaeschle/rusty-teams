@@ -285,7 +285,7 @@ impl<R: Remote> SyncEngine<R> {
                 continue;
             }
             for id in folder.conversation_ids {
-                if id.ends_with("@unq.gbl.spaces") {
+                if is_folder_chat(&id) {
                     candidates.insert(id);
                 }
             }
@@ -322,13 +322,14 @@ impl<R: Remote> SyncEngine<R> {
                     status: 404,
                     ..
                 }))) => unresolved.push(id),
+                // A confirmed roster denial stays missed. A plain 403 can clear once
+                // authorization recovers, so it is retried with the other transient errors.
                 Err(
                     Error::Graph(graph::Error::NotAMember)
                     | Error::UnknownConversation(_)
                     | Error::Unsupported(_)
                     | Error::Graph(graph::Error::Session(session::Error::Api {
-                        status: 400 | 403,
-                        ..
+                        status: 400, ..
                     })),
                 ) => permanent_misses.push(id),
                 Err(error) => {
@@ -354,19 +355,23 @@ impl<R: Remote> SyncEngine<R> {
                 let _ = self.events.send(CoreEvent::SidebarChanged);
             }
         }
-        // Try one history page only for genuine lookup misses. A chat removed
-        // by visibility rules must never cause a history scan.
+        // A 404 may sit on a later history page. Read one page per pass, and remember
+        // the id only once that walk is finished. A page already in flight has not
+        // been checked, so those ids stay eligible.
         if !unresolved.is_empty() {
             let now_existing = self.store.existing_chat_ids(&unresolved)?;
-            let still_missing = unresolved.iter().any(|id| !now_existing.contains(id));
-            if still_missing && self.has_older_chats() {
+            let mut still_missing: Vec<String> = unresolved
+                .into_iter()
+                .filter(|id| !now_existing.contains(id))
+                .collect();
+            if !still_missing.is_empty() && !self.is_loading_older_chats() && self.has_older_chats()
+            {
                 self.load_older_chats().await?;
+                let after_page = self.store.existing_chat_ids(&still_missing)?;
+                still_missing.retain(|id| !after_page.contains(id));
             }
-            let after_page = self.store.existing_chat_ids(&unresolved)?;
-            for id in unresolved {
-                if !after_page.contains(&id) {
-                    permanent_misses.push(id);
-                }
+            if self.history_search_finished() {
+                permanent_misses.extend(still_missing);
             }
         }
         if !permanent_misses.is_empty() {
@@ -387,6 +392,12 @@ impl<R: Remote> SyncEngine<R> {
 
     pub fn is_loading_older_chats(&self) -> bool {
         self.chat_paging.lock().unwrap().is_loading()
+    }
+
+    /// The recent-chat cursor has walked every page, and none of them is in flight.
+    fn history_search_finished(&self) -> bool {
+        let paging = self.chat_paging.lock().unwrap();
+        paging.is_exhausted() && !paging.is_loading()
     }
 
     pub async fn load_older_chats(&self) -> Result<usize> {
@@ -587,6 +598,12 @@ impl<R: Remote> SyncEngine<R> {
         }
         Ok(())
     }
+}
+
+/// Chats a folder can hold. Channels (`@thread.tacv2`) and message links stay on the team list.
+/// Work 1:1 chats use `@unq.gbl.spaces`; group and meeting chats use `@thread.v2`.
+fn is_folder_chat(id: &str) -> bool {
+    id.ends_with("@unq.gbl.spaces") || id.ends_with("@thread.v2")
 }
 
 fn is_due(last: Option<DateTime<Utc>>, interval: Duration) -> bool {
