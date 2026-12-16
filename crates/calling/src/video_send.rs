@@ -6,7 +6,7 @@ use libwebrtc::media_stream_track::MediaStreamTrack;
 use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::rtp_parameters::DegradationPreference;
-use libwebrtc::rtp_sender::RtpSender;
+use libwebrtc::rtp_sender::{RtpSender, VideoEncoderBackend};
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection};
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _, VideoFrame, VideoRotation};
 use libwebrtc::video_source::VideoResolution;
@@ -199,6 +199,16 @@ impl Outgoing {
             requested: None,
         }
     }
+}
+
+/// Screen share asks for the software encoder on every platform. The share parameters assume
+/// OpenH264 in screen-content mode; the automatic choice takes a hardware encoder first (VA-API
+/// or NVENC on Linux, Media Foundation on Windows, VideoToolbox on macOS), which has no
+/// screen-content mode and turns text into blocks at screen-share bitrates. libwebrtc still
+/// creates the first encoder automatically and switches to the software one at the first
+/// bitrate or resolution update, so the first frames of a share may come from the hardware.
+pub(crate) fn prefer_share_encoder(sender: &RtpSender) {
+    sender.set_video_encoder_backend(VideoEncoderBackend::Software);
 }
 
 /// Camera and screen share of the local user; frames come from devices or a generated pattern.
@@ -817,6 +827,7 @@ impl LocalVideo {
         framerate_limit: f64,
     ) -> Result<bool> {
         let sender = transceiver.sender();
+        prefer_share_encoder(&sender);
         // Configure share parameters before attaching the track so the first
         // frame never encodes under another degradation preference.
         let configured = match Self::set_share_parameters(&sender, framerate_limit, Some(true)) {
