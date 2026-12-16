@@ -207,6 +207,12 @@ fn main() {
                         .file("src/vaapi/h264_encoder_impl.cpp")
                         .flag("-DUSE_VAAPI_VIDEO_CODEC=1");
 
+                    if target_arch == "x86_64" {
+                        builder
+                            .file("src/vaapi/vaapi_decoder_factory.cpp")
+                            .file("src/vaapi/vaapi_video_decoder_impl.cpp");
+                    }
+
                     add_lazy_load_so(
                         &mut builder,
                         "vaapi",
