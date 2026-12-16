@@ -4,7 +4,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local, Offset, Utc};
+#[cfg(target_os = "linux")]
+use chrono::Offset;
+use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
 use store::Sidebar;
 use teams_core::{ForcedAvailability, ForcedKind};
@@ -1013,6 +1015,7 @@ impl NotificationCenter {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn call_cards_while_desktop_connected(toasts: &[(CallToast, f32)]) -> Vec<(CallToast, f32)> {
     toasts
         .iter()
@@ -1035,6 +1038,7 @@ impl NotificationCenter {
                 .is_some_and(|window| window.anchored.is_some())
     }
 
+    #[cfg(target_os = "linux")]
     fn sync_ring_cards(&mut self, cx: &mut Context<Self>) {
         let rings = call_cards_while_desktop_connected(&self.call_toasts(cx));
         let stale: Vec<CallToast> = self
@@ -1067,6 +1071,8 @@ impl NotificationCenter {
                 self.queue_desktop_close(DesktopKey::Ring(ring_id));
             }
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = ring_id;
         self.sync_windows(cx);
     }
 
@@ -2284,7 +2290,6 @@ impl NotificationCenter {
         self.raise_main_window(cx);
         let state = self.app.read(cx);
         let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
-        drop(state);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
                 if !message_id.is_empty() {

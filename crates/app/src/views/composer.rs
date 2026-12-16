@@ -31,10 +31,11 @@ mod format_menus;
 pub(crate) mod plus_menu;
 mod post;
 mod rewrite;
+pub use post::SUBJECT_PLACEHOLDER;
+#[cfg(test)]
 pub use post::{
     POST_ANNOUNCEMENT_TAG, POST_ANNOUNCEMENT_TOGGLE_TAG, POST_AUDIENCE_TAG, POST_CARD_DIVIDER_TAG,
     POST_CARD_FOOTER_TAG, POST_CARD_HEADER_TAG, POST_CARD_SEND_TAG, POST_CARD_SUBJECT_TAG,
-    SUBJECT_PLACEHOLDER,
 };
 mod rule;
 mod schedule;
@@ -50,6 +51,7 @@ mod tests;
 mod toolbar;
 mod upload;
 use history::step_kind;
+#[cfg(test)]
 pub use mentions::active_mention;
 use upload::{image_id, image_token};
 
@@ -63,6 +65,7 @@ use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::i18n::tr;
 pub use crate::outgoing::{EditPreview, Outgoing, ReplyPreview};
+#[cfg(test)]
 use crate::remote_image::RemoteImage;
 use crate::theme;
 use crate::typing::OutgoingTyping;

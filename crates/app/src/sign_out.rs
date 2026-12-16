@@ -404,9 +404,12 @@ fn remove(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::time::Instant;
 
-    use super::{account_paths, attempts, custom_session, is_account_entry, remove, remove_all};
+    #[cfg(unix)]
+    use super::remove_all;
+    use super::{account_paths, attempts, custom_session, is_account_entry, remove};
 
     #[test]
     fn counts_the_starts_that_tried() {
