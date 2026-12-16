@@ -369,10 +369,8 @@ impl ConversationView {
                 cx,
             ) {
                 ReactionAttempt::Started | ReactionAttempt::Blocked => return,
-                ReactionAttempt::Acted => ReactionOutcome::Accepted,
-                ReactionAttempt::AlreadyThere | ReactionAttempt::MissingMessage => {
-                    ReactionOutcome::Stale
-                }
+                ReactionAttempt::Acted | ReactionAttempt::AlreadyThere => ReactionOutcome::Accepted,
+                ReactionAttempt::MissingMessage => ReactionOutcome::Stale,
             },
             MessageAction::Edit { text, mentions } => {
                 let Some(outgoing) = self.agent_edit(message_id, text, mentions, cx) else {

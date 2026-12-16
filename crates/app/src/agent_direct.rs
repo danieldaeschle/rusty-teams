@@ -29,7 +29,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
         }
         for reaction in agent_api::direct_reactions(cx) {
             if reacting.borrow_mut().insert(reaction.id.clone()) {
-                add_reaction(&state, reaction, reacting.clone(), cx);
+                apply_change(&state, reaction, reacting.clone(), cx);
             }
         }
     })
@@ -168,7 +168,7 @@ fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
     .detach();
 }
 
-fn add_reaction(
+fn apply_change(
     state: &Entity<AppState>,
     reaction: ReactionProposal,
     reacting: Rc<RefCell<HashSet<String>>>,
