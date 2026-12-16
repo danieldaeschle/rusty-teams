@@ -175,26 +175,29 @@ pub(super) async fn on_stats(
         let quality = s
             .quality_tracker
             .observe(std::time::Instant::now(), &sample);
-        if s.local_video.camera_on()
-            && snapshot.camera_target_bitrate > 0
-            && s.bitrate_governor.observe(
+        if !s.local_video.camera_on() {
+            s.bitrate_governor.reset();
+            let _ = s.local_video.cap_camera_bitrate(None);
+        } else if snapshot.camera_target_bitrate > 0 {
+            let changed = s.bitrate_governor.observe(
                 std::time::Instant::now(),
                 snapshot.video.remote_round_trip_ms,
                 sample.loss_percent,
                 snapshot.camera_target_bitrate,
-            )
-        {
+            );
             let cap = s.bitrate_governor.cap_bps();
-            if let Err(error) = s.local_video.cap_camera_bitrate(cap) {
-                timeline.record("bitrate cap failed", error.to_string());
-            } else {
-                timeline.record(
-                    "bitrate cap",
-                    match cap {
-                        Some(bps) => format!("{} kbit/s", bps / 1000),
-                        None => "cleared".into(),
-                    },
-                );
+            if changed || s.local_video.camera_bitrate_cap() != cap {
+                if let Err(error) = s.local_video.cap_camera_bitrate(cap) {
+                    timeline.record("bitrate cap failed", error.to_string());
+                } else {
+                    timeline.record(
+                        "bitrate cap",
+                        match cap {
+                            Some(bps) => format!("{} kbit/s", bps / 1000),
+                            None => "cleared".into(),
+                        },
+                    );
+                }
             }
         }
         control.send(CallUpdate::Health(CallHealth {
