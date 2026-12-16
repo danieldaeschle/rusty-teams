@@ -125,6 +125,14 @@ mod tests {
             command(&topics, &topics.raise_hand_set, b"OFF"),
             Some(StatusCommand::SetHand { raised: false })
         );
+        assert_eq!(
+            command(&topics, &topics.camera_set, b"1"),
+            Some(StatusCommand::SetCamera { on: true })
+        );
+        assert_eq!(
+            command(&topics, &topics.camera_set, b"0"),
+            Some(StatusCommand::SetCamera { on: false })
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use crate::mqtt::discovery::{MqttDevice, discovery_messages, removal_messages};
-use crate::mqtt::settings::{MqttSettings, MqttTopics};
+use crate::mqtt::settings::{MqttSettings, MqttTopics, normalize_host};
 use crate::mqtt::state::{command as command_from, state_document};
 use crate::status::{PublisherStatus, StatusCommand, StatusPublisher, StatusSnapshot};
 
@@ -24,6 +24,8 @@ const RETRY_STATE: Duration = Duration::from_millis(500);
 const CLEANUP_FLUSH: Duration = Duration::from_secs(2);
 const CLEANUP_IDLE: Duration = Duration::from_millis(200);
 const MAX_ERROR_CHARS: usize = 160;
+/// More than the three switches need; an unknown client cannot grow the queue without bound.
+const MAX_PENDING_COMMANDS: usize = 16;
 
 /// One live connection per broker and topic set. A settings change starts a new session
 /// before the old one has left its state behind, so the old one must not overwrite the
@@ -75,7 +77,7 @@ fn lock_commands(queue: &Mutex<Vec<StatusCommand>>) -> MutexGuard<'_, Vec<Status
 fn session_key(settings: &MqttSettings, node_id: &str, topics: &MqttTopics) -> String {
     format!(
         "{}\u{0}{}\u{0}{}\u{0}{}",
-        settings.host.trim(),
+        normalize_host(&settings.host),
         settings.port,
         node_id,
         topics.state
@@ -108,7 +110,7 @@ impl MqttPublisher {
         if !settings.is_live() {
             return None;
         }
-        let node_id = MqttSettings::node_id(account);
+        let node_id = settings.node_id(account);
         let topics = settings.topics(account);
         let session = Session::register(session_key(&settings, &node_id, &topics));
         let (updates, receiver) = watch::channel(StatusSnapshot::default());
@@ -149,7 +151,7 @@ impl StatusPublisher for MqttPublisher {
     }
 
     fn take_commands(&self) -> Vec<StatusCommand> {
-        std::mem::take(&mut *lock_commands(&self.commands))
+        latest_commands(std::mem::take(&mut *lock_commands(&self.commands)))
     }
 
     fn status(&self) -> PublisherStatus {
@@ -158,6 +160,17 @@ impl StatusPublisher for MqttPublisher {
             .map(|status| status.clone())
             .unwrap_or_default()
     }
+}
+
+/// Only the last request per switch matters, so a burst collapses to at most three
+/// commands and cannot flood the call loop.
+fn latest_commands(queued: Vec<StatusCommand>) -> Vec<StatusCommand> {
+    let mut latest: Vec<StatusCommand> = Vec::with_capacity(queued.len());
+    for command in queued {
+        latest.retain(|known| std::mem::discriminant(known) != std::mem::discriminant(&command));
+        latest.push(command);
+    }
+    latest
 }
 
 enum SessionEnd {
@@ -228,7 +241,19 @@ async fn connect(
     status: &Arc<Mutex<PublisherStatus>>,
     session: &Session,
 ) -> SessionEnd {
-    let options = options_for(settings, node_id, topics);
+    let options = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        options_for(settings, node_id, topics)
+    })) {
+        Ok(options) => options,
+        Err(_) => {
+            // rumqttc's native TLS setup panics instead of returning when the system
+            // store cannot be read; report it on the settings page and keep retrying.
+            return SessionEnd::Lost {
+                error: "could not read the system certificates for TLS".to_owned(),
+                connected: false,
+            };
+        }
+    };
     let (client, mut eventloop) = AsyncClient::new(options, CLIENT_CAPACITY);
     let mut connected = false;
     let mut pending = false;
@@ -241,19 +266,29 @@ async fn connect(
                     let _ = client.try_subscribe(topics.camera_set.clone(), QoS::AtLeastOnce);
                     let _ = client.try_subscribe(topics.microphone_set.clone(), QoS::AtLeastOnce);
                     let _ = client.try_subscribe(topics.raise_hand_set.clone(), QoS::AtLeastOnce);
-                    let Some(pending_state) = session.while_current(|| {
+                    let Some(()) = session.while_current(|| {
                         announce(&client, settings, node_id, topics, device);
-                        !publish_state(&client, topics, &updates.borrow())
+                        let _ = publish_state(&client, topics, &updates.borrow());
                     }) else {
                         return SessionEnd::Closed;
                     };
                     connected = true;
                     set_status(status, true, None);
-                    pending = pending_state;
+                    // A will from a superseded session may still be in flight and land
+                    // after this publish; one more send repairs that instead of leaving
+                    // every sensor on the off document. It is also the retry when the
+                    // request queue was full.
+                    pending = true;
                 }
                 Ok(Event::Incoming(Packet::Publish(publish))) => {
                     if let Some(command) = command_from(topics, &publish.topic, &publish.payload) {
-                        session.while_current(|| lock_commands(commands).push(command));
+                        session.while_current(|| {
+                            let mut queue = lock_commands(commands);
+                            if queue.len() >= MAX_PENDING_COMMANDS {
+                                queue.remove(0);
+                            }
+                            queue.push(command);
+                        });
                     }
                 }
                 Ok(_) => {}
@@ -290,7 +325,7 @@ async fn connect(
 }
 
 fn options_for(settings: &MqttSettings, node_id: &str, topics: &MqttTopics) -> MqttOptions {
-    let mut options = MqttOptions::new(node_id, settings.host.trim(), settings.port);
+    let mut options = MqttOptions::new(node_id, normalize_host(&settings.host), settings.port);
     options.set_keep_alive(KEEP_ALIVE);
     // The will carries the whole off document, so a crash leaves no sensor stale.
     options.set_last_will(LastWill::new(
@@ -336,7 +371,9 @@ async fn cleanup(
     session: &Session,
 ) {
     let published = session.while_current(|| publish_state(client, topics, &StatusSnapshot::OFF));
-    if published.is_none() {
+    // Without the off document a clean disconnect would suppress the will and leave the
+    // live retained state on the broker, so let the socket drop in that case.
+    if published != Some(true) {
         return;
     }
     let _ = tokio::time::timeout(CLEANUP_FLUSH, async {
@@ -444,5 +481,32 @@ mod tests {
         assert!(second.while_current(|| ()).is_some());
         second.release();
         assert!(second.while_current(|| ()).is_none());
+    }
+
+    #[test]
+    fn a_burst_of_switch_commands_keeps_the_last_request_per_switch() {
+        let commands = latest_commands(vec![
+            StatusCommand::SetCamera { on: true },
+            StatusCommand::SetMicrophone { on: false },
+            StatusCommand::SetCamera { on: false },
+        ]);
+        assert_eq!(
+            commands,
+            vec![
+                StatusCommand::SetMicrophone { on: false },
+                StatusCommand::SetCamera { on: false },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_client_id_carries_the_install_id() {
+        let settings = MqttSettings {
+            install_id: "a1b2c3".to_owned(),
+            ..settings()
+        };
+        let topics = settings.topics(None);
+        let options = options_for(&settings, &settings.node_id(None), &topics);
+        assert_eq!(options.client_id(), "rusty_teams_a1b2c3");
     }
 }

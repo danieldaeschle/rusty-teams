@@ -16,16 +16,17 @@ use integrations::status::{
 use store::Store;
 
 use crate::app_state::AppState;
+use crate::backend::ConnectionState;
 use crate::call::{CallKind, CallModel};
 use crate::data::PresenceKind;
 
 /// How often the published state is compared with the last one.
-pub const TICK: Duration = Duration::from_secs(1);
+const TICK: Duration = Duration::from_secs(1);
 
 /// The user's presence reduced to the states the presence sensor offers. An offline user
 /// is still running the app, so the sensor says "invisible"; "offline" is what a closed
 /// app leaves behind.
-pub fn user_presence(kind: PresenceKind) -> UserPresence {
+fn user_presence(kind: PresenceKind) -> UserPresence {
     match kind {
         PresenceKind::Available => UserPresence::Connected,
         PresenceKind::Busy | PresenceKind::DoNotDisturb => UserPresence::Busy,
@@ -36,7 +37,7 @@ pub fn user_presence(kind: PresenceKind) -> UserPresence {
 }
 
 /// The camera the running call uses, or none outside a call.
-pub fn camera_status(model: Option<&CallModel>) -> CameraStatus {
+fn camera_status(model: Option<&CallModel>) -> CameraStatus {
     let Some(model) = model.filter(|model| model.is_live()) else {
         return CameraStatus::Off;
     };
@@ -50,7 +51,7 @@ pub fn camera_status(model: Option<&CallModel>) -> CameraStatus {
 }
 
 /// The microphone the running call records from, or none outside a call.
-pub fn microphone_status(model: Option<&CallModel>) -> MicrophoneStatus {
+fn microphone_status(model: Option<&CallModel>) -> MicrophoneStatus {
     let Some(model) = model.filter(|model| model.is_live()) else {
         return MicrophoneStatus::Off;
     };
@@ -64,29 +65,30 @@ pub fn microphone_status(model: Option<&CallModel>) -> MicrophoneStatus {
 }
 
 /// Any live call, a meeting or a one-to-one call alike.
-pub fn in_call(model: Option<&CallModel>) -> bool {
+fn in_call(model: Option<&CallModel>) -> bool {
     model.is_some_and(CallModel::is_live)
 }
 
 /// A meeting that has started, as opposed to a one-to-one or group call.
-pub fn meeting(model: Option<&CallModel>) -> bool {
+fn meeting(model: Option<&CallModel>) -> bool {
     model.is_some_and(|model| model.kind == CallKind::Meeting && model.is_live())
 }
 
-/// The local user's hand, raised in a running meeting or group call.
-pub fn hand_raised(model: Option<&CallModel>) -> bool {
+/// The local user's hand, raised in a running meeting or group call. The in-call fields
+/// use the live state, so the document never says the hand is up when no call is running.
+fn hand_raised(model: Option<&CallModel>) -> bool {
     model.is_some_and(|model| {
-        model.is_active() && model.has_reaction_controls() && model.own_hand.is_some()
+        model.is_live() && model.has_reaction_controls() && model.own_hand.is_some()
     })
 }
 
 /// The local user is sharing their screen in the running call.
-pub fn sharing_screen(model: Option<&CallModel>) -> bool {
+fn sharing_screen(model: Option<&CallModel>) -> bool {
     model.is_some_and(|model| model.is_live() && model.local_share_source.is_some())
 }
 
 /// The snapshot the application publishes for a presence, a call and the ringing phone.
-pub fn snapshot_for(
+fn snapshot_for(
     presence: PresenceKind,
     model: Option<&CallModel>,
     incoming_call: bool,
@@ -110,6 +112,7 @@ pub struct StatusBridge {
     last: Option<StatusSnapshot>,
     status: PublisherStatus,
     started: bool,
+    ticking: bool,
 }
 
 impl StatusBridge {
@@ -120,11 +123,17 @@ impl StatusBridge {
             last: None,
             status: PublisherStatus::default(),
             started: false,
+            ticking: false,
         }
     }
 
     pub fn settings(&self) -> &MqttSettings {
         &self.settings
+    }
+
+    /// Whether the one second tick has anything to do.
+    pub fn is_live(&self) -> bool {
+        self.publisher.is_some()
     }
 
     /// The connection state the settings page shows.
@@ -166,10 +175,11 @@ impl StatusBridge {
     }
 
     /// Sends the snapshot when it changed, then reads the connection state back.
-    /// Returns whether the settings page should redraw.
-    pub fn tick(&mut self, snapshot: StatusSnapshot) -> bool {
+    /// Returns whether the settings page should redraw. A `None` snapshot means the
+    /// presence is not known yet, so nothing is published and no sensor goes stale.
+    pub fn tick(&mut self, snapshot: Option<StatusSnapshot>) -> bool {
         let mut changed = false;
-        if self.last != Some(snapshot) {
+        if let Some(snapshot) = snapshot.filter(|snapshot| self.last != Some(*snapshot)) {
             self.last = Some(snapshot);
             if let Some(publisher) = &self.publisher {
                 publisher.publish(&snapshot);
@@ -201,17 +211,10 @@ impl StatusBridge {
         self.publisher = MqttPublisher::start(
             self.settings.clone(),
             account,
-            MqttDevice::new(device_name(account), env!("CARGO_PKG_VERSION")),
+            MqttDevice::new(app_base::app_name().into_owned(), env!("CARGO_PKG_VERSION")),
             runtime,
         )
         .map(|publisher| Box::new(publisher) as Box<dyn StatusPublisher>);
-    }
-}
-
-fn device_name(account: Option<&str>) -> String {
-    match account {
-        Some(name) => format!("{} ({name})", app_base::APP_NAME),
-        None => app_base::APP_NAME.to_owned(),
     }
 }
 
@@ -224,13 +227,25 @@ impl AppState {
         self.status_bridge.status()
     }
 
-    /// The state the sensors show right now.
-    pub fn status_snapshot(&self) -> StatusSnapshot {
-        snapshot_for(
-            self.own_presence_kind(),
+    /// The state the sensors show right now. `None` while the app is still signing in or
+    /// the directory has not loaded the own presence: publishing "offline" then would
+    /// claim that the app is closed.
+    pub fn status_snapshot(&self) -> Option<StatusSnapshot> {
+        let presence = match self.connection {
+            ConnectionState::Online => self.own_presence_kind(),
+            ConnectionState::Connecting => return None,
+            // The session is gone and the directory cache still reports the last kind,
+            // which is not a session any more: the app is open, but nobody is online.
+            _ => PresenceKind::Offline,
+        };
+        if presence == PresenceKind::Unknown {
+            return None;
+        }
+        Some(snapshot_for(
+            presence,
             self.call.as_ref().map(|call| &call.model),
             self.rings.is_ringing(),
-        )
+        ))
     }
 
     /// Persists the settings page and reconnects when the server changed.
@@ -244,6 +259,7 @@ impl AppState {
         );
         let snapshot = self.status_snapshot();
         self.status_bridge.tick(snapshot);
+        self.ensure_status_tick(cx);
         cx.notify();
     }
 
@@ -271,21 +287,292 @@ impl AppState {
             .start(account.as_deref(), app_base::runtime::handle());
         let snapshot = self.status_snapshot();
         self.status_bridge.tick(snapshot);
+        self.ensure_status_tick(cx);
+    }
+
+    /// Starts the one second tick while a publisher exists. It stops by itself when the
+    /// server is turned off, so a user without MQTT pays for nothing.
+    fn ensure_status_tick(&mut self, cx: &mut Context<Self>) {
+        if self.status_bridge.ticking || !self.status_bridge.is_live() {
+            return;
+        }
+        self.status_bridge.ticking = true;
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
-                let updated = this.update(cx, |state, cx| {
+                let keep = this.update(cx, |state, cx| {
+                    if !state.status_bridge.is_live() {
+                        return false;
+                    }
                     state.apply_status_commands(cx);
                     let snapshot = state.status_snapshot();
                     if state.status_bridge.tick(snapshot) {
                         cx.notify();
                     }
+                    true
                 });
-                if updated.is_err() {
+                if !matches!(keep, Ok(true)) {
                     break;
                 }
             }
+            let _ = this.update(cx, |state, _| state.status_bridge.ticking = false);
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    use calling::{AudioDevice, CallState, CameraDevice, ShareKind, ShareSource};
+
+    // Not `use super::*`: the module that owns this file glob-imports `gpui_kit`, and
+    // that glob would bring gpui's `test` module along, which shadows `#[test]`.
+    use super::{
+        CallKind, CallModel, CameraStatus, MicrophoneStatus, MqttSettings, PresenceKind,
+        PublisherStatus, StatusBridge, StatusCommand, StatusPublisher, StatusSnapshot,
+        UserPresence, camera_status, hand_raised, in_call, meeting, microphone_status,
+        sharing_screen, snapshot_for, user_presence,
+    };
+
+    fn call(kind: CallKind) -> CallModel {
+        let mut model = CallModel::test();
+        model.kind = kind;
+        model.state = CallState::Connected {
+            since: Instant::now(),
+        };
+        model.devices.inputs = vec![AudioDevice {
+            index: 0,
+            guid: "mic".to_owned(),
+            name: "Microphone".to_owned(),
+        }];
+        model.cameras = vec![CameraDevice {
+            key: "cam".to_owned(),
+            name: "Camera".to_owned(),
+        }];
+        model
+    }
+
+    #[derive(Clone, Default)]
+    struct FakePublisher {
+        published: Arc<Mutex<Vec<StatusSnapshot>>>,
+        commands: Arc<Mutex<Vec<StatusCommand>>>,
+        status: Arc<Mutex<PublisherStatus>>,
+    }
+
+    impl StatusPublisher for FakePublisher {
+        fn publish(&self, status: &StatusSnapshot) {
+            self.published.lock().unwrap().push(*status);
+        }
+
+        fn take_commands(&self) -> Vec<StatusCommand> {
+            std::mem::take(&mut *self.commands.lock().unwrap())
+        }
+
+        fn status(&self) -> PublisherStatus {
+            self.status.lock().unwrap().clone()
+        }
+    }
+
+    fn bridge(publisher: FakePublisher) -> StatusBridge {
+        StatusBridge {
+            settings: MqttSettings::default(),
+            publisher: Some(Box::new(publisher)),
+            last: None,
+            status: PublisherStatus::default(),
+            started: true,
+            ticking: false,
+        }
+    }
+
+    #[test]
+    fn presence_maps_to_the_five_sensor_states() {
+        assert_eq!(
+            user_presence(PresenceKind::Available),
+            UserPresence::Connected
+        );
+        assert_eq!(user_presence(PresenceKind::Busy), UserPresence::Busy);
+        assert_eq!(
+            user_presence(PresenceKind::DoNotDisturb),
+            UserPresence::Busy
+        );
+        assert_eq!(user_presence(PresenceKind::Away), UserPresence::Away);
+        assert_eq!(user_presence(PresenceKind::OutOfOffice), UserPresence::Away);
+        assert_eq!(
+            user_presence(PresenceKind::Offline),
+            UserPresence::Invisible
+        );
+        assert_eq!(user_presence(PresenceKind::Unknown), UserPresence::Offline);
+    }
+
+    #[test]
+    fn outside_a_call_camera_and_microphone_are_off() {
+        assert_eq!(camera_status(None), CameraStatus::Off);
+        assert_eq!(microphone_status(None), MicrophoneStatus::Off);
+        assert!(!in_call(None));
+    }
+
+    #[test]
+    fn a_connected_call_reports_its_devices() {
+        let call = call(CallKind::Direct);
+        assert_eq!(camera_status(Some(&call)), CameraStatus::Off);
+        assert_eq!(microphone_status(Some(&call)), MicrophoneStatus::On);
+
+        let mut muted = self::call(CallKind::Direct);
+        muted.muted = true;
+        assert_eq!(microphone_status(Some(&muted)), MicrophoneStatus::Muted);
+
+        let mut audio_off = self::call(CallKind::Direct);
+        audio_off.audio_off = true;
+        assert_eq!(microphone_status(Some(&audio_off)), MicrophoneStatus::Muted);
+
+        let mut listen_only = self::call(CallKind::Direct);
+        listen_only.listen_only = true;
+        assert_eq!(
+            microphone_status(Some(&listen_only)),
+            MicrophoneStatus::Muted
+        );
+
+        let mut camera = self::call(CallKind::Direct);
+        camera.camera_on = true;
+        assert_eq!(camera_status(Some(&camera)), CameraStatus::InUse);
+
+        let mut no_camera = self::call(CallKind::Direct);
+        no_camera.cameras.clear();
+        assert_eq!(camera_status(Some(&no_camera)), CameraStatus::NoCamera);
+    }
+
+    #[test]
+    fn a_call_without_inputs_has_no_microphone() {
+        let mut call = call(CallKind::Direct);
+        call.devices.inputs.clear();
+        assert_eq!(
+            microphone_status(Some(&call)),
+            MicrophoneStatus::NoMicrophone
+        );
+    }
+
+    #[test]
+    fn any_live_call_sets_the_call_sensor() {
+        assert!(in_call(Some(&call(CallKind::Meeting))));
+        assert!(in_call(Some(&call(CallKind::Direct))));
+        assert!(in_call(Some(&call(CallKind::Group))));
+        let mut connecting = call(CallKind::Meeting);
+        connecting.state = CallState::Connecting;
+        assert!(!in_call(Some(&connecting)));
+        assert!(!in_call(None));
+    }
+
+    #[test]
+    fn only_a_live_meeting_sets_the_meeting_sensor() {
+        assert!(meeting(Some(&call(CallKind::Meeting))));
+        assert!(!meeting(Some(&call(CallKind::Direct))));
+        assert!(!meeting(Some(&call(CallKind::Group))));
+        let mut connecting = call(CallKind::Meeting);
+        connecting.state = CallState::Connecting;
+        assert!(!meeting(Some(&connecting)));
+        assert!(!meeting(None));
+    }
+
+    #[test]
+    fn hand_and_sharing_follow_the_running_call() {
+        let mut raised = call(CallKind::Meeting);
+        raised.own_hand = Some(1);
+        assert!(hand_raised(Some(&raised)));
+        assert!(!hand_raised(Some(&call(CallKind::Meeting))));
+        assert!(!hand_raised(None));
+
+        let mut connecting = call(CallKind::Meeting);
+        connecting.state = CallState::Connecting;
+        connecting.own_hand = Some(1);
+        assert!(!hand_raised(Some(&connecting)));
+
+        let mut direct = call(CallKind::Direct);
+        direct.own_hand = Some(1);
+        assert!(!hand_raised(Some(&direct)));
+
+        let mut sharing = call(CallKind::Direct);
+        sharing.local_share_source = Some(ShareSource {
+            id: 7,
+            kind: ShareKind::Screen,
+            title: String::new(),
+        });
+        assert!(sharing_screen(Some(&sharing)));
+        assert!(!sharing_screen(Some(&call(CallKind::Direct))));
+        assert!(!sharing_screen(None));
+    }
+
+    #[test]
+    fn a_snapshot_combines_presence_with_the_call_and_the_ringing_phone() {
+        let mut call = call(CallKind::Meeting);
+        call.own_hand = Some(1);
+        let snapshot = snapshot_for(PresenceKind::Busy, Some(&call), true);
+        assert_eq!(snapshot.presence, UserPresence::Busy);
+        assert_eq!(snapshot.microphone, MicrophoneStatus::On);
+        assert!(snapshot.in_call);
+        assert!(snapshot.meeting);
+        assert!(snapshot.hand_raised);
+        assert!(snapshot.incoming_call);
+        assert!(!snapshot.sharing);
+
+        let ringing = snapshot_for(PresenceKind::Available, None, true);
+        assert!(ringing.incoming_call);
+        assert!(!ringing.in_call);
+        assert!(!ringing.meeting);
+    }
+
+    #[test]
+    fn a_reconnecting_call_is_still_a_live_call() {
+        let mut call = call(CallKind::Direct);
+        call.state = CallState::Reconnecting {
+            since: Instant::now(),
+        };
+        assert!(in_call(Some(&call)));
+        assert_eq!(microphone_status(Some(&call)), MicrophoneStatus::On);
+    }
+
+    #[test]
+    fn equal_snapshots_are_sent_once_and_an_unknown_presence_sends_nothing() {
+        let fake = FakePublisher::default();
+        let published = fake.published.clone();
+        let mut bridge = bridge(fake);
+        let snapshot = snapshot_for(PresenceKind::Available, None, false);
+
+        assert!(bridge.tick(Some(snapshot)));
+        assert!(!bridge.tick(Some(snapshot)));
+        assert!(!bridge.tick(None));
+        assert_eq!(*published.lock().unwrap(), vec![snapshot]);
+    }
+
+    #[test]
+    fn the_bridge_hands_over_the_switch_commands_it_received() {
+        let fake = FakePublisher::default();
+        fake.commands
+            .lock()
+            .unwrap()
+            .push(StatusCommand::SetCamera { on: true });
+        let bridge = bridge(fake);
+
+        assert_eq!(
+            bridge.take_commands(),
+            vec![StatusCommand::SetCamera { on: true }]
+        );
+        assert!(bridge.take_commands().is_empty());
+    }
+
+    #[test]
+    fn a_connection_change_asks_the_page_to_redraw() {
+        let fake = FakePublisher::default();
+        let status = fake.status.clone();
+        let mut bridge = bridge(fake);
+        let snapshot = snapshot_for(PresenceKind::Available, None, false);
+
+        assert!(bridge.tick(Some(snapshot)));
+        status.lock().unwrap().connected = true;
+        assert!(bridge.tick(Some(snapshot)));
+        assert!(bridge.status().connected);
+        assert!(!bridge.tick(Some(snapshot)));
     }
 }

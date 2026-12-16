@@ -922,32 +922,45 @@ impl AppState {
     /// Turns the camera on or off as asked, for example by the MQTT switch. Only a live
     /// call has a camera to change.
     pub fn set_call_camera(&mut self, on: bool, _cx: &mut Context<Self>) {
-        let Some(call) = self
-            .call
-            .as_ref()
-            .filter(|call| call.model.is_live() && call.model.can_use_camera())
-        else {
-            return;
-        };
-        if call.model.camera_on != on {
-            self.send_call_command(CallCommand::SetCamera(on));
+        {
+            let Some(call) = self
+                .call
+                .as_mut()
+                .filter(|call| call.model.is_live() && call.model.can_use_camera())
+            else {
+                return;
+            };
+            if call.model.camera_on == on {
+                return;
+            }
+            // Remember the request at once: two switches in one tick must not collapse
+            // to the first one while the call loop still reports the old state.
+            call.model.camera_on = on;
         }
+        self.send_call_command(CallCommand::SetCamera(on));
     }
 
     /// Mutes or unmutes as asked, for example by the MQTT switch. Unmuting obeys the
     /// same limits as the button.
     pub fn set_call_muted(&mut self, muted: bool, _cx: &mut Context<Self>) {
-        let Some(call) = self.call.as_ref().filter(|call| call.model.is_live()) else {
-            return;
+        {
+            let Some(call) = self.call.as_mut().filter(|call| call.model.is_live()) else {
+                return;
+            };
+            if call.model.muted == muted {
+                return;
+            }
+            if !muted && !call.model.can_unmute() {
+                return;
+            }
+            call.model.muted = muted;
+        }
+        let command = if muted {
+            MuteCommand::Mute
+        } else {
+            MuteCommand::Unmute
         };
-        if call.model.muted == muted {
-            return;
-        }
-        if muted {
-            self.send_call_command(CallCommand::Mute(MuteCommand::Mute));
-        } else if call.model.can_unmute() {
-            self.send_call_command(CallCommand::Mute(MuteCommand::Unmute));
-        }
+        self.send_call_command(CallCommand::Mute(command));
     }
 
     pub fn set_call_mic(&mut self, settings: MicSettings, cx: &mut Context<Self>) {
@@ -3785,5 +3798,67 @@ mod tests {
                 assert!(state.running_meeting("19:meeting@thread.v2").is_none());
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_status_switches_remember_their_request_and_obey_the_buttons(cx: &mut TestAppContext) {
+        let mut model = live_meeting(true);
+        model.cameras = vec![calling::CameraDevice {
+            key: "cam".into(),
+            name: "Camera".into(),
+        }];
+        let (app, mut control) = app_with_commands(cx, model, None);
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_camera(true, cx);
+                assert!(state.call.as_ref().unwrap().model.camera_on);
+                // The call loop has not confirmed the first request yet; the second
+                // switch for the same value must not send another command.
+                state.set_call_camera(true, cx);
+            });
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
+        assert_eq!(control.try_recv_command(), None);
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_muted(true, cx);
+                assert!(state.call.as_ref().unwrap().model.muted);
+                state.set_call_muted(true, cx);
+            });
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Mute(calling::MuteCommand::Mute))
+        );
+        assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_status_switches_do_nothing_outside_a_live_call(cx: &mut TestAppContext) {
+        let mut model = CallModel::test();
+        model.state = CallState::Connecting;
+        let (app, mut control) = app_with_commands(cx, model, None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_camera(true, cx);
+                state.set_call_muted(false, cx);
+            });
+        });
+        assert_eq!(control.try_recv_command(), None);
+
+        let mut listen_only = live_meeting(true);
+        listen_only.listen_only = true;
+        listen_only.muted = true;
+        let (app, mut control) = app_with_commands(cx, listen_only, None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| state.set_call_muted(false, cx));
+        });
+        assert_eq!(control.try_recv_command(), None);
+        assert!(cx.update(|cx| app.read(cx).call.as_ref().unwrap().model.muted));
     }
 }

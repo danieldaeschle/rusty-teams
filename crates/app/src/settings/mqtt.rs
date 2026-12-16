@@ -11,6 +11,13 @@ use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 const FIELD_WIDTH: f32 = 120.;
+const PLAIN_PORT: u16 = 1883;
+const TLS_PORT: u16 = 8883;
+
+/// The port field only accepts what a socket can bind: 1 to 65535.
+fn parse_port(text: &str) -> Option<u16> {
+    text.trim().parse::<u16>().ok().filter(|port| *port > 0)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MqttField {
@@ -30,7 +37,8 @@ pub struct MqttView {
     password: Entity<InputState>,
     topic_prefix: Entity<InputState>,
     port_invalid: bool,
-    _subscriptions: [Subscription; 5],
+    prefix_invalid: bool,
+    _subscriptions: [Subscription; 6],
 }
 
 impl MqttView {
@@ -46,6 +54,9 @@ impl MqttView {
         });
         let topic_prefix = text_input(window, cx, &settings.topic_prefix, "rusty-teams");
         let subscriptions = [
+            // The connection line and the status dot come from the app state, so the
+            // page has to repaint when the bridge connects, drops or reports an error.
+            cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe_in(&host, window, |view, input, event, window, cx| {
                 view.commit(MqttField::Host, input, event, window, cx)
             }),
@@ -70,6 +81,7 @@ impl MqttView {
             password,
             topic_prefix,
             port_invalid: false,
+            prefix_invalid: false,
             _subscriptions: subscriptions,
         }
     }
@@ -86,14 +98,15 @@ impl MqttView {
             return;
         }
         let typed = input.read(cx).value().to_string();
-        let mut settings = self.app.read(cx).mqtt_settings();
+        let current = self.app.read(cx).mqtt_settings();
+        let mut settings = current.clone();
         match field {
             MqttField::Host => {
-                settings.host = typed.trim().to_owned();
+                settings.host = integrations::mqtt::normalize_host(&typed);
                 self.remember(input, &settings.host, window, cx);
             }
             MqttField::Port => {
-                let Some(port) = typed.trim().parse::<u16>().ok().filter(|port| *port > 0) else {
+                let Some(port) = parse_port(&typed) else {
                     self.port_invalid = true;
                     cx.notify();
                     return;
@@ -109,8 +122,19 @@ impl MqttView {
             MqttField::Password => settings.password = typed,
             MqttField::TopicPrefix => {
                 settings.topic_prefix = typed.trim().trim_matches('/').to_owned();
+                if !settings.has_valid_topic_prefix() {
+                    self.prefix_invalid = true;
+                    cx.notify();
+                    return;
+                }
+                self.prefix_invalid = false;
                 self.remember(input, &settings.topic_prefix, window, cx);
             }
+        }
+        // Clicking through the page must not write the store and restart the connection
+        // for a value that did not change.
+        if settings == current {
+            return;
         }
         self.app
             .update(cx, |state, cx| state.save_mqtt_settings(settings, cx));
@@ -172,7 +196,6 @@ fn topic_rows(topics: &MqttTopics, cx: &Context<MqttView>) -> impl IntoElement {
     let row = |topic: &str| {
         div()
             .max_w(px(360.))
-            .truncate()
             .text_size(px(11.))
             .font_family(mono_font.clone())
             .text_color(theme::text_faint())
@@ -197,6 +220,11 @@ impl Render for MqttView {
         let home_assistant = settings.home_assistant;
         let use_tls = settings.use_tls;
         let detail = Self::status_detail(&settings, &status);
+        let toggle_detail = if enabled {
+            tr("settings.mqtt.enabled_detail")
+        } else {
+            tr("settings.mqtt.off")
+        };
         let status_color = if !settings.is_live() {
             theme::text_muted()
         } else if status.connected {
@@ -214,7 +242,7 @@ impl Render for MqttView {
                 toggle_row(
                     "mqtt-enabled",
                     tr("settings.mqtt.enabled"),
-                    detail.clone(),
+                    toggle_detail,
                     status_color,
                     enabled,
                 )
@@ -252,9 +280,18 @@ impl Render for MqttView {
                     theme::text_muted(),
                     use_tls,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     let mut settings = this.app.read(cx).mqtt_settings();
                     settings.use_tls = !use_tls;
+                    // The usual plain port and the usual TLS port are a pair; leaving
+                    // 1883 selected under TLS only produces a failed handshake.
+                    if settings.use_tls && settings.port == PLAIN_PORT {
+                        settings.port = TLS_PORT;
+                    } else if !settings.use_tls && settings.port == TLS_PORT {
+                        settings.port = PLAIN_PORT;
+                    }
+                    let port = this.port.clone();
+                    this.remember(&port, &settings.port.to_string(), window, cx);
                     this.set(settings, cx);
                 })),
             )
@@ -275,6 +312,16 @@ impl Render for MqttView {
                 tr("settings.mqtt.topic_prefix_detail"),
                 Input::new(&self.topic_prefix),
             ))
+            .when(self.prefix_invalid, |form| {
+                form.child(
+                    div()
+                        .px(px(ROW_INSET))
+                        .pb(px(4.))
+                        .text_size(px(12.))
+                        .text_color(theme::red_soft())
+                        .child(tr("settings.mqtt.topic_prefix_invalid")),
+                )
+            })
             .child(caption(tr("settings.caption.home_assistant")))
             .child(
                 toggle_row(
@@ -312,5 +359,33 @@ impl Render for MqttView {
                 "",
                 topic_rows(&topics, cx),
             ))
+            .child(
+                div()
+                    .px(px(ROW_INSET))
+                    .py(px(8.))
+                    .max_w(px(560.))
+                    .text_size(px(11.))
+                    .text_color(theme::text_faint())
+                    .child(tr("settings.mqtt.control_warning")),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `use super::*`: the file glob-imports `gpui_kit`, whose `test` module would
+    // shadow the `#[test]` attribute.
+    use super::parse_port;
+
+    #[test]
+    fn the_port_field_refuses_what_a_socket_cannot_use() {
+        assert_eq!(parse_port("1883"), Some(1883));
+        assert_eq!(parse_port(" 8883 "), Some(8883));
+        assert_eq!(parse_port("65535"), Some(65535));
+        assert_eq!(parse_port("0"), None);
+        assert_eq!(parse_port("65536"), None);
+        assert_eq!(parse_port("-1"), None);
+        assert_eq!(parse_port("mqtt"), None);
+        assert_eq!(parse_port(""), None);
     }
 }

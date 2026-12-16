@@ -57,6 +57,7 @@ settings:
     devices: Geräte
     agents: Agents
     mcp: MCP
+    mqtt: MQTT
     help: Hilfe
     about: Info
     agent_runs: "Agent-Ausführungen"
@@ -129,11 +130,13 @@ settings:
     chat_list: "CHATLISTE"
     chats: "CHATS"
     diagnostics: "DIAGNOSE"
+    home_assistant: "HOME ASSISTANT"
     install: "INSTALLATION"
     meetings_and_calls: "BESPRECHUNGEN UND ANRUFE"
     people: "PERSONEN"
     ringtones: "KLINGELTÖNE"
     server: "SERVER"
+    status: "STATUS"
     teams_and_channels: "TEAMS UND KANÄLE"
   calendar:
     section_google: GOOGLE
@@ -418,6 +421,33 @@ settings:
     write: "Nachrichten und Reaktionen schreiben"
     write_detail: "Agenten können in den oben genannten Chats und Kanälen antworten"
     wsl_warning: "WSL-Agenten können 127.0.0.1 unter Windows nicht erreichen. Fügen Sie networkingMode=mirrored zu .wslconfig hinzu und führen Sie wsl --shutdown aus."
+  mqtt:
+    connected: "Verbunden mit %{host}:%{port}"
+    connecting: "Warte auf den Broker"
+    connection: "Verbindung"
+    control_warning: "Wer an den Broker schreiben darf, kann Ihre Kamera, Ihr Mikrofon und Ihre Hand schalten."
+    enabled: "Meinen Status veröffentlichen"
+    enabled_detail: "Präsenz und Anrufstatus gehen an den Broker"
+    home_assistant: "Home-Assistant-Erkennung"
+    home_assistant_detail: "Legt die Statussensoren und die Schalter für Kamera, Mikrofon und Handheben an"
+    host: "Broker"
+    host_detail: "Hostname oder IP-Adresse"
+    last_error: "Verbindung fehlgeschlagen: %{error}"
+    no_server: "Tragen Sie oben einen Broker ein, um mit dem Veröffentlichen zu beginnen"
+    off: "Aus - es wird nichts gesendet"
+    password: "Passwort"
+    password_detail: "Auf diesem Computer gespeichert; nie in Protokollen"
+    port: "Port"
+    port_detail: "Meist 1883, oder 8883 mit TLS"
+    port_invalid: "Geben Sie einen Port von 1 bis 65535 ein. Es wurde nichts gespeichert."
+    tls: "TLS"
+    tls_detail: "Verschlüsselte Verbindung zum Broker"
+    topic_prefix: "Topic-Präfix"
+    topic_prefix_detail: "Topics liegen unter <Präfix>/<Knoten>; die Schalter schreiben nach /camera/set, /microphone/set und /raise_hand/set"
+    topic_prefix_invalid: "Ein Topic-Präfix darf kein +, # oder Nullzeichen enthalten. Es wurde nichts gespeichert."
+    topics: "Topics"
+    username: "Benutzername"
+    username_detail: "Leer lassen für einen anonymen Broker"
   search_placeholder: "In den Einstellungen suchen"
   sound_choice:
     default: "Standard"

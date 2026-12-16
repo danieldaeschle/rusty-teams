@@ -1,5 +1,8 @@
 //! MQTT settings, kept in the local database like the other own settings (ADR 0043).
 
+use std::fmt;
+use std::hash::{BuildHasher, Hasher};
+
 use serde::{Deserialize, Serialize};
 use store::Store;
 
@@ -8,7 +11,7 @@ pub const DEFAULT_PORT: u16 = 1883;
 pub const DEFAULT_TOPIC_PREFIX: &str = "rusty-teams";
 
 /// Where the state is published and which sensors Home Assistant should create.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MqttSettings {
     pub enabled: bool,
@@ -19,6 +22,9 @@ pub struct MqttSettings {
     pub password: String,
     pub topic_prefix: String,
     pub home_assistant: bool,
+    /// Random once per installation. Two people on one broker keep their device and
+    /// their retained topics apart, and the broker never sees the same client id twice.
+    pub install_id: String,
 }
 
 impl Default for MqttSettings {
@@ -32,18 +38,44 @@ impl Default for MqttSettings {
             password: String::new(),
             topic_prefix: DEFAULT_TOPIC_PREFIX.to_owned(),
             home_assistant: true,
+            install_id: String::new(),
         }
+    }
+}
+
+impl fmt::Debug for MqttSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The password must not reach a log even through `{:?}` on the whole document.
+        f.debug_struct("MqttSettings")
+            .field("enabled", &self.enabled)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("use_tls", &self.use_tls)
+            .field("username", &self.username)
+            .field(
+                "password",
+                &if self.password.is_empty() { "" } else { "***" },
+            )
+            .field("topic_prefix", &self.topic_prefix)
+            .field("home_assistant", &self.home_assistant)
+            .field("install_id", &self.install_id)
+            .finish()
     }
 }
 
 impl MqttSettings {
     pub fn load(store: &Store) -> MqttSettings {
-        store
+        let mut settings: MqttSettings = store
             .meta(SETTINGS_KEY)
             .ok()
             .flatten()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if settings.install_id.is_empty() {
+            settings.install_id = new_install_id();
+            settings.save(store);
+        }
+        settings
     }
 
     pub fn save(&self, store: &Store) {
@@ -63,17 +95,65 @@ impl MqttSettings {
         self.enabled && self.has_server()
     }
 
-    /// The topic segment that keeps two accounts and two devices apart.
-    pub fn node_id(account: Option<&str>) -> String {
-        match account.map(sanitize_node_part) {
-            Some(name) if !name.is_empty() => format!("rusty_teams_{name}"),
-            _ => "rusty_teams".to_owned(),
+    /// The topic segment that keeps accounts, devices and installations apart. The
+    /// install id is what a broker sees as the client id too, so two home-automation
+    /// users on a public broker never collide.
+    pub fn node_id(&self, account: Option<&str>) -> String {
+        let mut node = String::from("rusty_teams");
+        if !self.install_id.is_empty() {
+            node.push('_');
+            node.push_str(&self.install_id);
         }
+        if let Some(name) = account
+            .map(sanitize_node_part)
+            .filter(|name| !name.is_empty())
+        {
+            node.push('_');
+            node.push_str(&name);
+        }
+        node
     }
 
     pub fn topics(&self, account: Option<&str>) -> MqttTopics {
-        MqttTopics::new(self, &Self::node_id(account))
+        MqttTopics::new(self, &self.node_id(account))
     }
+
+    /// A topic prefix with a wildcard would make every publish a protocol violation.
+    pub fn has_valid_topic_prefix(&self) -> bool {
+        topic_prefix_is_valid(&self.topic_prefix)
+    }
+}
+
+pub fn topic_prefix_is_valid(prefix: &str) -> bool {
+    let prefix = prefix.trim();
+    prefix.is_empty()
+        || !prefix
+            .chars()
+            .any(|character| matches!(character, '+' | '#' | '\0'))
+}
+
+/// A pasted `mqtt://broker.local:1883/` would be looked up with the scheme and the path
+/// still attached, so the host field only keeps the name. The port has its own field.
+pub fn normalize_host(host: &str) -> String {
+    let host = host.trim();
+    let host = ["mqtt://", "mqtts://", "ssl://", "tcp://"]
+        .iter()
+        .find_map(|scheme| host.strip_prefix(scheme))
+        .unwrap_or(host);
+    host.split('/').next().unwrap_or_default().trim().to_owned()
+}
+
+fn new_install_id() -> String {
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u32(std::process::id());
+    // The hasher is seeded per process, so the id differs between two installations
+    // without pulling in a random-number dependency.
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    hasher.write_u128(seed);
+    format!("{:06x}", hasher.finish() & 0x00ff_ffff)
 }
 
 fn sanitize_node_part(value: &str) -> String {
@@ -101,7 +181,9 @@ pub struct MqttTopics {
 impl MqttTopics {
     fn new(settings: &MqttSettings, node_id: &str) -> Self {
         let prefix = settings.topic_prefix.trim().trim_matches('/');
-        let prefix = if prefix.is_empty() {
+        // A stored wildcard or NUL would make every publish a protocol violation, so a
+        // bad prefix falls back to the default instead of disconnecting in a loop.
+        let prefix = if prefix.is_empty() || !topic_prefix_is_valid(prefix) {
             DEFAULT_TOPIC_PREFIX
         } else {
             prefix
@@ -132,7 +214,9 @@ mod tests {
     #[test]
     fn settings_round_trip_through_the_store() {
         let store = Store::open_in_memory().unwrap();
-        assert_eq!(MqttSettings::load(&store), MqttSettings::default());
+        let loaded = MqttSettings::load(&store);
+        assert_eq!(loaded.install_id.len(), 6);
+        assert_eq!(MqttSettings::load(&store), loaded);
         let settings = MqttSettings {
             enabled: true,
             host: "broker.example".to_owned(),
@@ -142,16 +226,36 @@ mod tests {
             password: "s3cret".to_owned(),
             topic_prefix: "home/teams".to_owned(),
             home_assistant: false,
+            install_id: loaded.install_id,
         };
         settings.save(&store);
         assert_eq!(MqttSettings::load(&store), settings);
     }
 
     #[test]
+    fn the_password_never_reaches_a_debug_log() {
+        let settings = MqttSettings {
+            password: "s3cret".to_owned(),
+            ..MqttSettings::default()
+        };
+        let text = format!("{settings:?}");
+        assert!(!text.contains("s3cret"));
+        assert!(text.contains("***"));
+    }
+
+    #[test]
     fn garbage_falls_back_to_the_default_document() {
         let store = Store::open_in_memory().unwrap();
         store.set_meta(SETTINGS_KEY, "{not json").unwrap();
-        assert_eq!(MqttSettings::load(&store), MqttSettings::default());
+        let loaded = MqttSettings::load(&store);
+        assert_eq!(loaded.install_id.len(), 6);
+        assert_eq!(
+            MqttSettings {
+                install_id: String::new(),
+                ..loaded
+            },
+            MqttSettings::default()
+        );
     }
 
     #[test]
@@ -179,24 +283,62 @@ mod tests {
     }
 
     #[test]
-    fn accounts_get_their_own_node_and_topics() {
-        assert_eq!(MqttSettings::node_id(None), "rusty_teams");
-        assert_eq!(MqttSettings::node_id(Some("Work-1")), "rusty_teams_work_1");
+    fn accounts_and_installations_get_their_own_node_and_topics() {
+        let plain = MqttSettings::default();
+        assert_eq!(plain.node_id(None), "rusty_teams");
+        assert_eq!(plain.node_id(Some("Work-1")), "rusty_teams_work_1");
+
         let settings = MqttSettings {
             topic_prefix: "/home/teams/".to_owned(),
+            install_id: "a1b2c3".to_owned(),
             ..MqttSettings::default()
         };
+        assert_eq!(settings.node_id(None), "rusty_teams_a1b2c3");
         let topics = settings.topics(Some("work"));
-        assert_eq!(topics.state, "home/teams/rusty_teams_work/state");
-        assert_eq!(topics.camera_set, "home/teams/rusty_teams_work/camera/set");
+        assert_eq!(topics.state, "home/teams/rusty_teams_a1b2c3_work/state");
+        assert_eq!(
+            topics.camera_set,
+            "home/teams/rusty_teams_a1b2c3_work/camera/set"
+        );
         assert_eq!(
             topics.microphone_set,
-            "home/teams/rusty_teams_work/microphone/set"
+            "home/teams/rusty_teams_a1b2c3_work/microphone/set"
         );
         assert_eq!(
             topics.raise_hand_set,
-            "home/teams/rusty_teams_work/raise_hand/set"
+            "home/teams/rusty_teams_a1b2c3_work/raise_hand/set"
         );
+    }
+
+    #[test]
+    fn a_pasted_url_becomes_a_host_name() {
+        assert_eq!(normalize_host("  broker.local  "), "broker.local");
+        assert_eq!(normalize_host("mqtt://broker.local"), "broker.local");
+        assert_eq!(normalize_host("mqtts://broker.local/"), "broker.local");
+        assert_eq!(normalize_host("tcp://broker.local/path"), "broker.local");
+        assert_eq!(normalize_host("broker.local"), "broker.local");
+        assert_eq!(normalize_host("mqtt://"), "");
+    }
+
+    #[test]
+    fn a_wildcard_prefix_is_rejected_and_never_reaches_a_topic() {
+        for prefix in ["home/+", "home/#", "home\0"] {
+            let settings = MqttSettings {
+                topic_prefix: prefix.to_owned(),
+                ..MqttSettings::default()
+            };
+            assert!(!settings.has_valid_topic_prefix(), "{prefix:?}");
+            assert_eq!(
+                settings.topics(None).state,
+                "rusty-teams/rusty_teams/state",
+                "{prefix:?}"
+            );
+        }
+        let settings = MqttSettings {
+            topic_prefix: "home/teams".to_owned(),
+            ..MqttSettings::default()
+        };
+        assert!(settings.has_valid_topic_prefix());
     }
 
     #[test]

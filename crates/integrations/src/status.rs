@@ -169,10 +169,12 @@ mod tests {
     fn the_shutdown_snapshot_is_all_off() {
         assert_eq!(StatusSnapshot::OFF, StatusSnapshot::default());
         assert_eq!(StatusSnapshot::OFF.presence, UserPresence::Offline);
-        assert!(!StatusSnapshot::OFF.in_call);
-        assert!(!StatusSnapshot::OFF.meeting);
-        assert!(!StatusSnapshot::OFF.hand_raised);
-        assert!(!StatusSnapshot::OFF.sharing);
-        assert!(!StatusSnapshot::OFF.incoming_call);
+        const {
+            assert!(!StatusSnapshot::OFF.in_call);
+            assert!(!StatusSnapshot::OFF.meeting);
+            assert!(!StatusSnapshot::OFF.hand_raised);
+            assert!(!StatusSnapshot::OFF.sharing);
+            assert!(!StatusSnapshot::OFF.incoming_call);
+        }
     }
 }

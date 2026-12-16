@@ -154,7 +154,7 @@ pub fn discovery_messages(
                     "sw_version": device.sw_version,
                 },
                 "origin": {
-                    "name": "Rusty Teams",
+                    "name": device.manufacturer,
                 },
             });
             if let Some(device_class) = entity.device_class {
@@ -308,6 +308,28 @@ mod tests {
         assert_eq!(payload("in_call")["payload_off"], "OFF");
         assert_eq!(payload("sharing")["payload_on"], "ON");
         assert_eq!(payload("sharing")["payload_off"], "OFF");
+    }
+
+    #[test]
+    fn every_template_reads_a_field_the_state_document_has() {
+        let state: Value =
+            serde_json::from_str(&crate::mqtt::state::state_document(&Default::default())).unwrap();
+        for (topic, payload) in discovery_messages("rusty_teams_work", &topics(), &device()) {
+            let payload: Value = serde_json::from_str(&payload).unwrap();
+            let mut template = payload["value_template"].as_str().unwrap();
+            while let Some(start) = template.find("value_json.") {
+                let after = &template[start + "value_json.".len()..];
+                let end = after
+                    .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+                    .unwrap_or(after.len());
+                let field = &after[..end];
+                assert!(
+                    state.get(field).is_some(),
+                    "{topic} reads value_json.{field}, which the state document does not carry"
+                );
+                template = &after[end..];
+            }
+        }
     }
 
     #[test]

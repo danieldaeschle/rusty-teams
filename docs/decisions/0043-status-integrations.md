@@ -4,7 +4,7 @@ date: 2026-12-15
 superseded-by:
 ---
 
-# ADR 0043: Status integrations behind one interface
+# ADR 0043: Outgoing status integrations behind one interface
 
 ## Context
 
@@ -13,7 +13,7 @@ in Home Assistant and other home-automation tools, and they want to switch the c
 microphone and their hand from there. MQTT is the first transport, but REST, Kafka or a
 plain socket are plausible later. Publishing must not block the interface when the broker
 is slow or unreachable, and the app must keep behaving like Teams: the integration only
-reads local state and never sends anything to Teams on its own.
+reads local state and sends to Teams only when a switch asked for it.
 
 ## Decision
 
@@ -25,22 +25,36 @@ for any live call, `meeting` only for a live meeting, and `incoming_call` for a 
 has not been answered. A transport also hands back the switches it received: the
 application polls `take_commands()` and applies `StatusCommand::SetCamera`,
 `SetMicrophone` and `SetHand` through the same call actions as the buttons, so a
-transport never calls into the interface thread.
+transport never calls into the interface thread. The camera, microphone and hand actions
+remember the request before the call loop confirms it, so two switches in one tick are
+applied in order instead of collapsing to the first.
 
 The presence sensor has five values. `invisible` is the user who chose "Offline" in Teams
 while the app runs; `offline` is no session at all, which is also what a closed app leaves
-behind. MQTT implements the trait in `integrations::mqtt`; a future transport implements
-it beside MQTT and the application does not change.
+behind. While the app is still signing in, or the directory has not loaded the own
+presence yet, nothing is published: the first second of a launch must not claim that the
+app is closed. When sign-in ends without a session, the cached kind is not a session any
+more, so the sensor says `offline` instead of the last `connected`.
 
-`app-state` owns the saved settings and a one second tick that drains the commands, turns
-the current presence and call into a snapshot and hands it to the publisher. The MQTT
-connection lives on the network runtime and receives snapshots through a `watch` channel,
-so equal snapshots send nothing.
+`app-state` owns the live bridge and the one second tick that drains the commands, turns
+the current presence and call into a snapshot and hands it to the publisher;
+`integrations` owns the settings type and the transport. The MQTT connection lives on the
+network runtime and receives snapshots through a `watch` channel, so equal snapshots send
+nothing. The tick runs only while a publisher exists.
 
 The connection settings (host, port, TLS, credentials, topic prefix, Home Assistant
 discovery) are stored as JSON in the local database under `mqtt.settings`, like the MCP
-settings. The password is stored there in plain text and masked in the page; it is never
-logged. One retained document holds every value:
+settings. A random install id is created once and kept with them: it separates two
+installations on one broker and is the MQTT client id, so two people never take each
+other's session or merge their Home Assistant devices. The password stays in that
+document, which deviates from the keyring rule for CalDAV credentials (ADR 0019): a
+keyring that is locked or missing at launch would leave the broker password empty without
+telling the user, and the connection has to start on its own. The page masks it, it is
+never written to a log, and `MqttSettings` masks it in `Debug`, so `{:?}` on the whole
+document cannot leak it. A per-user password entry in the keyring with a fallback is the
+next step if that is not enough.
+
+One retained document holds every value:
 
 - `{prefix}/{node}/state` — JSON
   `{presence, camera, microphone, in_call, meeting, hand_raised, sharing, incoming_call}`.
@@ -48,24 +62,33 @@ logged. One retained document holds every value:
 - `{prefix}/{node}/microphone/set` — `ON` or `OFF` from the microphone switch.
 - `{prefix}/{node}/raise_hand/set` — `ON` or `OFF` from the raise-hand switch.
 
-The node derives from the account, so two accounts on one broker do not overwrite each
-other. Discovery documents go under
+The node is `rusty_teams` plus the install id, plus the account when the app knows one,
+so two accounts on one broker do not overwrite each other. A prefix with `+`, `#` or a
+NUL would break the protocol, so it is rejected in the page and the default is used for
+topics if one was stored before; a pasted `mqtt://broker/path` loses its scheme and path
+in the host field. Discovery documents go under
 `homeassistant/{sensor|switch|binary_sensor}/{node}/{object}/config`, retained, and every
 entity reads the one state document through a `value_template`. Discovery is on by
-default; turning it off removes the entities.
+default; turning it off removes the entities. Home Assistant entity names and the
+manufacturer stay English like the rest of the discovery document; they are not part of
+the app catalogs.
 
 The last will carries the whole off document (`presence: offline`, everything else off),
 retained, so a crash changes every sensor at once instead of leaving some stale. A closed
 app keeps its device in Home Assistant with every value off: dropping the publisher
 publishes the same document before the clean disconnect, and the will covers the cases
-where the process dies without publishing.
+where the process dies without publishing. The off document is published once more after
+the connection is up, because a will from a superseded session can land just after it. A
+clean disconnect is only sent when that off document was accepted, so a full request
+queue lets the will fire instead of leaving a live retained state.
 
 ## Consequences
 
 Home Assistant users get the entities without configuration beyond enabling discovery: a
 presence sensor, in-call, meeting, incoming-call and screen-sharing binary sensors, and
 camera, microphone and raise-hand switches. Other transports can reuse the same snapshot
-and settings page later. Two devices signed into the same account share a node id on one
-broker, so only one of them should publish at a time; a device part in the topic would be
-the fix if that becomes common. Turning the server off sends the off document; turning
-discovery off removes the entities instead of leaving them behind.
+and settings page later. Anyone who can publish to the broker can switch the camera,
+microphone and hand, which the page says next to the topics; a broker that needs
+credentials is the way to keep that closed. The TLS setup trusts the system store only,
+so a self-signed home broker is not supported yet. Turning the server off sends the off
+document; turning discovery off removes the entities instead of leaving them behind.
