@@ -131,6 +131,20 @@ class GateTests(unittest.TestCase):
         self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux", "nightly on macOS"))), [])
         self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", "Not run: Windows."))))
 
+    def gate_on(self, where):
+        return check(make(body=GOOD_BODY.replace("0.6.1 on Linux", f"0.6.1 on {where}")))
+
+    def test_tested_line_accepts_a_distribution_name(self):
+        for system in ("Ubuntu 24.04", "Fedora 41", "Arch Linux", "Manjaro", "openSUSE Tumbleweed", "mac  OS 15"):
+            self.assertEqual(self.gate_on(system), [], system)
+        self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on("my laptop")))
+
+    def test_tested_line_does_not_read_an_architecture_as_a_system(self):
+        # Without a distribution name, "arch" on its own is the CPU architecture.
+        for excuse in ("arch arm64 only; I have no Linux machine", "arch-specific paths by reading"):
+            complaints = [item for item in self.gate_on(excuse) if item.startswith("**Tests**")]
+            self.assertEqual(len(complaints), 1, f"{excuse}: {self.gate_on(excuse)}")
+
     def test_docs_and_ci_skip_the_tested_line(self):
         body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
         for path in ("docs/macos-smoke.md", ".github/scripts/pr_gate.py", "CONTRIBUTING.md"):
