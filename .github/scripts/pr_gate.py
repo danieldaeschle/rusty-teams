@@ -271,12 +271,13 @@ def load_pull_request(github: GitHub, number: int) -> tuple[dict, PullRequest]:
 
 
 def is_exempt(raw: dict, labels: list[str]) -> bool:
-    return LABEL_SKIP in labels or raw["user"]["type"] == "Bot" or raw.get("author_association") in EXEMPT_ASSOCIATIONS
+    # Read through a default, as in upsert_comment: an author is not always sent.
+    return LABEL_SKIP in labels or (raw.get("user") or {}).get("type") == "Bot" or raw.get("author_association") in EXEMPT_ASSOCIATIONS
 
 
 def upsert_comment(github: GitHub, number: int, text: str) -> None:
     for comment in github.paged(f"/issues/{number}/comments"):
-        if COMMENT_MARKER in (comment.get("body") or "") and comment["user"]["type"] == "Bot":
+        if COMMENT_MARKER in (comment.get("body") or "") and (comment.get("user") or {}).get("type") == "Bot":
             if comment["body"] != text:
                 github.request("PATCH", f"/issues/comments/{comment['id']}", {"body": text})
             return
