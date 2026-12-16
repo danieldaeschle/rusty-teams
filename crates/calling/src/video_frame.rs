@@ -162,34 +162,79 @@ pub fn fit_width(width: u32, height: u32, max_width: u32) -> (u32, u32) {
     (max_width & !1, scaled_height.max(2) & !1)
 }
 
-pub fn picture_from_frame(frame: BoxVideoFrame, max_width: u32) -> Option<VideoPicture> {
-    let buffer: BoxVideoBuffer = frame.buffer;
-    picture_from_i420(buffer.to_i420(), max_width)
-}
-
-pub fn picture_from_i420(mut i420: I420Buffer, max_width: u32) -> Option<VideoPicture> {
-    let (width, height) = (i420.width(), i420.height());
+fn target_dimensions(width: u32, height: u32, max_width: u32) -> Option<(u32, u32)> {
     if width < 2 || height < 2 {
         return None;
     }
     let (target_width, target_height) = fit_width(width, height, max_width);
-    if (target_width, target_height) != (width, height) {
-        i420 = i420.scale(target_width as i32, target_height as i32);
+    if target_width < 2 || target_height < 2 {
+        return None;
     }
-    Some(bgra_from_i420(i420))
+    let stride = target_width.checked_mul(BYTES_PER_PIXEL as u32)?;
+    i32::try_from(stride).ok()?;
+    i32::try_from(target_height).ok()?;
+    (stride as usize).checked_mul(target_height as usize)?;
+    Some((target_width, target_height))
+}
+
+pub fn picture_from_frame(frame: BoxVideoFrame, max_width: u32) -> Option<VideoPicture> {
+    let buffer: BoxVideoBuffer = frame.buffer;
+    let (width, height) = (buffer.width(), buffer.height());
+    let (target_width, target_height) = target_dimensions(width, height, max_width)?;
+    if let Some(nv12) = buffer.as_nv12() {
+        return Some(if (target_width, target_height) != (width, height) {
+            let scaled = nv12.scale(target_width as i32, target_height as i32);
+            bgra_from_buffer(&scaled)
+        } else {
+            bgra_from_buffer(nv12)
+        });
+    }
+    if let Some(i420) = buffer.as_i420() {
+        return Some(if (target_width, target_height) != (width, height) {
+            let scaled = i420.scale(target_width as i32, target_height as i32);
+            bgra_from_buffer(&scaled)
+        } else {
+            bgra_from_buffer(i420)
+        });
+    }
+    picture_from_i420(buffer.to_i420(), max_width)
+}
+
+pub fn picture_from_i420(i420: I420Buffer, max_width: u32) -> Option<VideoPicture> {
+    let (width, height) = (i420.width(), i420.height());
+    let (target_width, target_height) = target_dimensions(width, height, max_width)?;
+    if (target_width, target_height) != (width, height) {
+        let scaled = i420.scale(target_width as i32, target_height as i32);
+        return Some(bgra_from_buffer(&scaled));
+    }
+    Some(bgra_from_buffer(&i420))
 }
 
 pub fn bgra_from_i420(i420: I420Buffer) -> VideoPicture {
-    let (width, height) = (i420.width(), i420.height());
-    let stride = width as usize * BYTES_PER_PIXEL;
-    let mut bgra = vec![0u8; stride * height as usize];
-    let buffer: BoxVideoBuffer = Box::new(i420);
+    bgra_from_buffer(&i420)
+}
+
+fn bgra_from_buffer(buffer: &impl VideoBuffer) -> VideoPicture {
+    let (width, height) = (buffer.width(), buffer.height());
+    let stride = width
+        .checked_mul(BYTES_PER_PIXEL as u32)
+        .expect("video stride overflow");
+    let width_i32 = i32::try_from(width).expect("video width exceeds i32::MAX");
+    let height_i32 = i32::try_from(height).expect("video height exceeds i32::MAX");
+    assert!(
+        i32::try_from(stride).is_ok(),
+        "video stride exceeds i32::MAX"
+    );
+    let len = (stride as usize)
+        .checked_mul(height as usize)
+        .expect("video buffer size overflow");
+    let mut bgra = vec![0u8; len];
     buffer.to_argb(
         VideoFormatType::ARGB,
         &mut bgra,
-        stride as u32,
-        width as i32,
-        height as i32,
+        stride,
+        width_i32,
+        height_i32,
     );
     VideoPicture {
         width,
@@ -201,6 +246,7 @@ pub fn bgra_from_i420(i420: I420Buffer) -> VideoPicture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use libwebrtc::video_frame::NV12Buffer;
 
     #[test]
     fn flipping_mirrors_every_row() {
@@ -283,5 +329,185 @@ mod tests {
             red > 200 && green < 60 && blue < 60 && alpha == 255,
             "{blue} {green} {red} {alpha}"
         );
+    }
+
+    fn red_nv12(width: u32, height: u32, stride_y: u32, stride_uv: u32) -> NV12Buffer {
+        let mut buffer = NV12Buffer::with_strides(width, height, stride_y, stride_uv);
+        let (y_plane, uv_plane) = buffer.data_mut();
+        // Fill padding with distinct sentinel values to catch stride bugs.
+        y_plane.fill(235);
+        uv_plane.fill(16);
+        for row in 0..height as usize {
+            let start = row * stride_y as usize;
+            y_plane[start..start + width as usize].fill(82);
+        }
+        let chroma_width = width.div_ceil(2) as usize;
+        let chroma_height = height.div_ceil(2) as usize;
+        for row in 0..chroma_height {
+            let start = row * stride_uv as usize;
+            for col in 0..chroma_width {
+                uv_plane[start + col * 2] = 90;
+                uv_plane[start + col * 2 + 1] = 240;
+            }
+        }
+        buffer
+    }
+
+    #[test]
+    fn a_red_nv12_frame_matches_i420_bgra_output() {
+        use libwebrtc::video_frame::native::VideoFrameBufferExt;
+        use libwebrtc::video_frame::{VideoFrame, VideoRotation};
+
+        let nv12 = red_nv12(8, 6, 8, 8);
+        let reference = picture_from_i420(nv12.to_i420(), 640).expect("reference picture");
+        let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(nv12));
+        let direct = picture_from_frame(frame, 640).expect("direct nv12 picture");
+        assert_eq!(direct.width, reference.width);
+        assert_eq!(direct.height, reference.height);
+        assert_eq!(direct.bgra, reference.bgra);
+    }
+
+    fn assert_solid_red(picture: &VideoPicture) {
+        let (pixels, remainder) = picture.bgra.as_chunks::<4>();
+        assert!(remainder.is_empty());
+        assert_eq!(pixels.len(), (picture.width * picture.height) as usize);
+        for &[blue, green, red, alpha] in pixels {
+            assert!(
+                red > 200 && green < 60 && blue < 60 && alpha == 255,
+                "{blue} {green} {red} {alpha}"
+            );
+        }
+    }
+
+    fn red_i420(
+        width: u32,
+        height: u32,
+        stride_y: u32,
+        stride_u: u32,
+        stride_v: u32,
+    ) -> I420Buffer {
+        let mut buffer = I420Buffer::with_strides(width, height, stride_y, stride_u, stride_v);
+        let (y_plane, u_plane, v_plane) = buffer.data_mut();
+        y_plane.fill(235);
+        u_plane.fill(16);
+        v_plane.fill(16);
+        for row in 0..height as usize {
+            let start = row * stride_y as usize;
+            y_plane[start..start + width as usize].fill(82);
+        }
+        let chroma_width = width.div_ceil(2) as usize;
+        let chroma_height = height.div_ceil(2) as usize;
+        for row in 0..chroma_height {
+            let start_u = row * stride_u as usize;
+            let start_v = row * stride_v as usize;
+            u_plane[start_u..start_u + chroma_width].fill(90);
+            v_plane[start_v..start_v + chroma_width].fill(240);
+        }
+        buffer
+    }
+
+    #[test]
+    fn padded_nv12_and_i420_frames_convert_unscaled_and_scaled_without_reading_padding() {
+        use libwebrtc::video_frame::{VideoFrame, VideoRotation};
+
+        // Unscaled padded NV12
+        let nv12_unscaled = red_nv12(16, 12, 32, 32);
+        let frame: BoxVideoFrame =
+            VideoFrame::new(VideoRotation::VideoRotation0, Box::new(nv12_unscaled));
+        let picture = picture_from_frame(frame, 640).expect("unscaled padded nv12");
+        assert_eq!((picture.width, picture.height), (16, 12));
+        assert_solid_red(&picture);
+
+        // Downscaled padded NV12
+        let nv12_scaled = red_nv12(16, 12, 32, 32);
+        let frame: BoxVideoFrame =
+            VideoFrame::new(VideoRotation::VideoRotation0, Box::new(nv12_scaled));
+        let picture = picture_from_frame(frame, 8).expect("scaled padded nv12");
+        assert_eq!((picture.width, picture.height), (8, 6));
+        assert_solid_red(&picture);
+
+        // Unscaled padded I420
+        let i420_unscaled = red_i420(16, 12, 32, 16, 16);
+        let frame: BoxVideoFrame =
+            VideoFrame::new(VideoRotation::VideoRotation0, Box::new(i420_unscaled));
+        let picture = picture_from_frame(frame, 640).expect("unscaled padded i420");
+        assert_eq!((picture.width, picture.height), (16, 12));
+        assert_solid_red(&picture);
+
+        // Downscaled padded I420
+        let i420_scaled = red_i420(16, 12, 32, 16, 16);
+        let frame: BoxVideoFrame =
+            VideoFrame::new(VideoRotation::VideoRotation0, Box::new(i420_scaled));
+        let picture = picture_from_frame(frame, 8).expect("scaled padded i420");
+        assert_eq!((picture.width, picture.height), (8, 6));
+        assert_solid_red(&picture);
+    }
+
+    #[test]
+    fn nv12_to_argb_matches_i420_for_all_pixel_formats() {
+        use libwebrtc::video_frame::native::VideoFrameBufferExt;
+
+        let nv12 = red_nv12(8, 6, 16, 16);
+        let i420 = nv12.to_i420();
+        let stride = 8 * BYTES_PER_PIXEL as u32;
+        for format in [
+            VideoFormatType::ARGB,
+            VideoFormatType::ABGR,
+            VideoFormatType::BGRA,
+            VideoFormatType::RGBA,
+        ] {
+            let mut from_nv12 = vec![0u8; stride as usize * 6];
+            let mut from_i420 = vec![0u8; stride as usize * 6];
+            nv12.to_argb(format, &mut from_nv12, stride, 8, 6);
+            i420.to_argb(format, &mut from_i420, stride, 8, 6);
+            assert_eq!(from_nv12, from_i420, "mismatch for {format:?}");
+        }
+    }
+
+    #[test]
+    fn odd_sized_nv12_and_i420_frames_shrink_to_even_dimensions() {
+        use libwebrtc::video_frame::{VideoFrame, VideoRotation};
+
+        let nv12 = red_nv12(33, 25, 48, 48);
+        let nv12_frame: BoxVideoFrame =
+            VideoFrame::new(VideoRotation::VideoRotation0, Box::new(nv12));
+        let nv12_pic = picture_from_frame(nv12_frame, 640).expect("odd nv12 picture");
+        assert_eq!((nv12_pic.width, nv12_pic.height), (32, 24));
+        assert_solid_red(&nv12_pic);
+
+        let i420 = red_i420(33, 25, 48, 24, 24);
+        let i420_frame: BoxVideoFrame =
+            VideoFrame::new(VideoRotation::VideoRotation0, Box::new(i420));
+        let i420_pic = picture_from_frame(i420_frame, 640).expect("odd i420 picture");
+        assert_eq!((i420_pic.width, i420_pic.height), (32, 24));
+        assert_solid_red(&i420_pic);
+    }
+
+    #[test]
+    fn non_i420_non_nv12_frames_convert_through_fallback_path() {
+        use libwebrtc::video_frame::{I444Buffer, VideoFrame, VideoRotation};
+
+        let mut i444 = I444Buffer::new(8, 6);
+        let (y, u, v) = i444.data_mut();
+        y.fill(82);
+        u.fill(90);
+        v.fill(240);
+        let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(i444));
+        let picture = picture_from_frame(frame, 640).expect("fallback i444 picture");
+        assert_eq!((picture.width, picture.height), (8, 6));
+        assert_solid_red(&picture);
+    }
+
+    #[test]
+    fn picture_from_frame_returns_none_for_zero_or_one_max_width() {
+        use libwebrtc::video_frame::{VideoFrame, VideoRotation};
+
+        let nv12 = red_nv12(8, 6, 8, 8);
+        let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(nv12));
+        assert!(picture_from_frame(frame, 1).is_none());
+
+        let i420 = I420Buffer::new(8, 6);
+        let frame: BoxVideoFrame = VideoFrame::new(VideoRotation::VideoRotation0, Box::new(i420));
+        assert!(picture_from_frame(frame, 0).is_none());
     }
 }

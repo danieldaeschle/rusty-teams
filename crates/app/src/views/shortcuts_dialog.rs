@@ -6,7 +6,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-use super::shortcuts::{Group, label_text, shortcuts_in};
+use super::shortcuts::{Group, english_display_keys, label_text, shortcuts_in};
 use super::widgets::symbol;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
@@ -115,7 +115,7 @@ fn key_chip(keys: String) -> Div {
 
 fn normalize_keys(keys: &str) -> String {
     keys.replace('⌘', "Cmd+")
-        .replace('⇧', "Shift+")
+        .replace('⇧', &format!("{}+", tr("shortcuts.key.shift")))
         .replace('⌥', "Alt+")
         .split_whitespace()
         .collect::<String>()
@@ -127,7 +127,11 @@ fn group_block(group: Group, query: &str, keys: &str) -> Option<Div> {
         .filter_map(|shortcut| {
             let label = label_text(shortcut.label);
             let display = shortcut.display_keys();
-            if !label.to_lowercase().contains(query) && !normalize_keys(&display).contains(keys) {
+            if !label.to_lowercase().contains(query)
+                && !normalize_keys(&display).contains(keys)
+                && !normalize_keys(&english_display_keys(shortcut.keys_for_platform()))
+                    .contains(keys)
+            {
                 return None;
             }
             Some(
@@ -240,6 +244,18 @@ mod tests {
         assert_eq!(normalize_keys("Ctrl + Shift + K"), "ctrl+shift+k");
         assert_eq!(normalize_keys("⌘⇧K"), normalize_keys("Cmd+Shift+K"));
         assert_ne!(normalize_keys("Ctrl+."), normalize_keys("Ctrl+,"));
+    }
+
+    #[gpui_kit::test]
+    fn search_matches_localized_and_english_key_names(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        cx.update(gpui_kit::init);
+        cx.update(|_| {
+            for query in ["page préc.", "page up"] {
+                assert!(group_block(Group::Navigation, query, &normalize_keys(query)).is_some());
+            }
+        });
     }
 
     #[gpui_kit::test]

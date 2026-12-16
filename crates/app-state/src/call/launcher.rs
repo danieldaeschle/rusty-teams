@@ -12,7 +12,7 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
-use super::schedule::{MeetingDraft, attendee_for};
+use super::schedule::{Invitee, MeetingDraft, attendee_for};
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -134,7 +134,7 @@ impl CallLauncher {
         cache: &BackgroundCache,
         thumbnails: usize,
     ) -> Option<Vec<DefaultBackground>> {
-        let session = self.engine()?.session();
+        let session = self.ready_engine().await?.session();
         let catalog = cache.refresh_catalog(&session).await.ok()?;
         for image in catalog.iter().take(thumbnails) {
             let _ = cache.ensure_thumbnail(&session, image).await;
@@ -147,7 +147,7 @@ impl CallLauncher {
         cache: &BackgroundCache,
         image: &DefaultBackground,
     ) -> Option<std::path::PathBuf> {
-        let session = self.engine()?.session();
+        let session = self.ready_engine().await?.session();
         cache.ensure_image(&session, image).await.ok()
     }
 
@@ -263,6 +263,33 @@ impl CallLauncher {
             .session();
         chatsvc::Calendar::new(&session)
             .respond(event_id, ical_uid, reply, send_response, comment)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn forward_event(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        people: &[Invitee],
+        comment: &str,
+    ) -> Result<(), String> {
+        let session = self
+            .ready_engine()
+            .await
+            .ok_or_else(|| not_ready())?
+            .session();
+        let graph = graph::Graph::new(session.clone());
+        let mut recipients = Vec::with_capacity(people.len());
+        for invitee in people {
+            let looked_up = match invitee.mail {
+                Some(_) => None,
+                None => graph.user_mail(&invitee.user_id).await.ok().flatten(),
+            };
+            recipients.push(attendee_for(invitee, looked_up)?);
+        }
+        chatsvc::Calendar::new(&session)
+            .forward(event_id, ical_uid, &recipients, comment)
             .await
             .map_err(|error| error.to_string())
     }
@@ -413,6 +440,7 @@ async fn start_engine(
     let dump_dir = crate::support::call_dumps_dir();
     let config = EngineConfig {
         ringable,
+        wait_for_background: true,
         dump_dir,
         ..EngineConfig::default()
     };

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use session::{Method, Request, Scope, Session};
 use uuid::Uuid;
 
+use crate::CLIENT_VERSION;
 use crate::cards::{CardTransport, SessionCardTransport};
 use crate::error::{Error, Result};
 
@@ -13,7 +14,6 @@ pub use base::{PresenceEndpoint, endpoint_from_answer};
 pub use lookup::{MAX_PRESENCE_IDS, PresenceLookup, UserPresence};
 
 const PRESENCE_SCOPE: &str = "user_impersonation";
-const CLIENT_VERSION: &str = "1415/26091712213";
 const ORGID_PREFIX: &str = "8:orgid:";
 const PINNED_NOTE_SUFFIX: &str = "<pinnednote></pinnednote>";
 const NEVER_EXPIRES: &str = "9999-12-31T23:59:59.999Z";

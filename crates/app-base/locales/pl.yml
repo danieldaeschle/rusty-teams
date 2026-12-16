@@ -103,6 +103,7 @@ settings:
     theme: MOTYW
     appearance_and_sound: WYGLĄD I DŹWIĘK
     sound: DŹWIĘK
+    spellcheck: SPRAWDZANIE PISOWNI
   calendar:
     section_google: GOOGLE
     section_caldav: CALDAV
@@ -192,6 +193,12 @@ settings:
     connected: "Połączono Kalendarz Google (%{email})."
     picker_connect_hint: Połącz z Google w Ustawienia › Kalendarz
   general:
+    spellcheck: Sprawdzanie pisowni
+    spellcheck_detail: Podkreślaj błędnie napisane słowa w polu tworzenia wiadomości
+    spellcheck_languages: Języki
+    spellcheck_languages_detail: Słowniki, których brakuje w systemie, są pobierane z GitHuba (wooorm/dictionaries)
+    spellcheck_download_failed: "Nie udało się pobrać: %{languages}"
+    spellcheck_downloading: "%{language} (pobieranie...)"
     auto_start: Automatycznie uruchamiaj Teams
     open_in_background: Otwieraj aplikację w tle
     reopen_last_view: "Wracaj do ostatniego miejsca"
@@ -282,8 +289,10 @@ settings:
 rail:
   activity: Aktywność
   chat: Czat
+  chat_short: Czat
   teams: Zespoły
   calendar: Kalendarz
+  calendar_short: Kalendarz
   calls: Połączenia
   agents: Agenci
   shortcut_activity: Otwórz Aktywność
@@ -452,8 +461,10 @@ calls:
     hold_change_failed: Zawieszenie się nie powiodło
     recording_stop_failed: Nie udało się zatrzymać nagrywania
     background_image_failed: Nie można użyć tego obrazu tła
+    camera_effects_failed: Nie udało się uruchomić efektów kamery. Obraz z kamery pozostanie ukryty, dopóki jest wybrane tło.
     camera_stopped: "Kamera zatrzymana: %{detail}"
     screen_share_stopped: "Udostępnianie ekranu zatrzymane: %{detail}"
+    share_stopped_group_call: "Udostępnianie ekranu zatrzymało się, gdy rozmowa stała się grupowa"
     admit_failed: Nie udało się wpuścić tej osoby
     admit_all_failed: Nie udało się wpuścić wszystkich
     deny_failed: Nie udało się odmówić tej osobie
@@ -927,6 +938,15 @@ composer:
   placeholder: Wpisz wiadomość
   message_to: "Wiadomość do: %{name}"
   reply_in_thread: Odpowiedz w wątku
+  spelling:
+    finding_suggestions: Szukanie sugestii...
+    no_suggestions: Brak sugestii
+    add_to_dictionary: Dodaj do słownika
+  menu:
+    cut: Wytnij
+    copy: Kopiuj
+    paste: Wklej
+    select_all: Zaznacz wszystko
 typing:
   one_on_one: pisze...
   named: "%{name} pisze..."

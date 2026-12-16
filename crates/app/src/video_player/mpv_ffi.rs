@@ -1,7 +1,7 @@
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_ulong, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr::{NonNull, null_mut};
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 use libloading::Library;
 
@@ -615,7 +615,7 @@ unsafe extern "C" fn wake(data: *mut c_void) {
 /// before worker threads spawn; `Once` also serializes tests.
 #[cfg(unix)]
 pub(super) fn use_c_numeric_locale() {
-    static LOCALE: Once = Once::new();
+    static LOCALE: std::sync::Once = std::sync::Once::new();
     LOCALE.call_once(|| {
         // SAFETY: a null locale only queries the current one; the result is
         // copied before any other setlocale call.

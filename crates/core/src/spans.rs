@@ -753,14 +753,57 @@ fn push_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     push_text(spans, &without_repeated_skin_tone(&glyph));
 }
 
+// Graph can still supply the base64 AMS object id when the hosted link
+// is opaque. Do not turn an arbitrary Graph id into a Teams reaction key.
+fn graph_emoji_image(id: &str, name: &str) -> Option<String> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+
+    let bytes = STANDARD
+        .decode(id)
+        .or_else(|_| URL_SAFE_NO_PAD.decode(id))
+        .ok()?;
+    let object = std::str::from_utf8(&bytes).ok()?;
+    let (region, rest) = object.strip_prefix("0-")?.split_once("-d")?;
+    let (kind, identifier) = rest.split_once('-')?;
+    if region.is_empty() || kind.parse::<u32>().is_err() || identifier.is_empty() {
+        return None;
+    }
+    Some(chatsvc::custom_emoji(&format!("{name};{object}"))?.image_url())
+}
+
 fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let value = element.value();
+    // A Teams itemid already has the sendable name and object id, even if
+    // the image was proxied or the alt text changed.
+    if let Some(emoji) = value
+        .attr("itemid")
+        .or_else(|| value.attr("id"))
+        .and_then(chatsvc::custom_emoji)
+    {
+        spans.push(Span::CustomEmoji {
+            name: emoji.name.to_owned(),
+            url: emoji.image_url(),
+        });
+        return;
+    }
     let name = value.attr("alt").unwrap_or_default().to_owned();
-    match value.attr("source").filter(|source| !source.is_empty()) {
-        Some(source) => spans.push(Span::CustomEmoji {
-            name,
-            url: source.to_owned(),
-        }),
+    let source = value
+        .attr("source")
+        .or_else(|| value.attr("src"))
+        .filter(|source| !source.is_empty());
+    let fallback = value
+        .attr("id")
+        .filter(|_| value.name() == "customemoji")
+        .filter(|_| {
+            source.is_none_or(|url| {
+                url.starts_with("https://graph.microsoft.com/")
+                    && chatsvc::hosted_content_image_url(url).is_none()
+            })
+        })
+        .and_then(|id| graph_emoji_image(id, &name));
+    match fallback.or_else(|| source.map(str::to_owned)) {
+        Some(url) => spans.push(Span::CustomEmoji { name, url }),
         None if !name.is_empty() => push_text(spans, &format!(":{name}:")),
         None => {}
     }
@@ -768,6 +811,9 @@ fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
 
 fn push_image(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let value = element.value();
+    if value.attr("itemtype") == Some(crate::emoticon_tags::CUSTOM_ITEMTYPE) {
+        return push_custom_emoji(element, spans);
+    }
     let is_emoji = value
         .attr("itemtype")
         .is_some_and(|itemtype| itemtype.contains(EMOJI_ITEMTYPE));

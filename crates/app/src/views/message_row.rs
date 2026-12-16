@@ -480,7 +480,7 @@ fn bubble(
     };
     let meta_inline = has_text(row) && padded_blocks.is_some();
     if let Some(jumbo) = jumbo {
-        content = content.child(jumbo_row(&row.key, jumbo, own, cx));
+        content = content.child(jumbo_row(&row.key, jumbo, own, directory, cx));
     } else if has_text(row) {
         content = content.children(message_body(
             padded_blocks.as_deref().unwrap_or(&row.blocks),
@@ -912,15 +912,10 @@ fn others_row(
     if let Some(note) = delivery_note(row, delivery, index) {
         column = column.child(note);
     }
-    let lead = if let Some(bot) = bot.filter(|_| first) {
+    let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
         bot_avatar(bot, AVATAR_SIZE)
     } else if first {
-        let avatar = person_avatar(
-            directory,
-            row.sender_id.as_deref(),
-            &row.author,
-            AVATAR_SIZE,
-        );
+        let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {
             Some(sender_id) => with_presence(
                 avatar,

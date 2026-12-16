@@ -19,6 +19,7 @@ tokio = { workspace = true, features = ["test-util"] }
 [dependencies]
 agents.workspace = true
 app-base.workspace = true
+futures-util.workspace = true
 app-call-model.workspace = true
 app-ui-kit.workspace = true
 calling.workspace = true
@@ -45,6 +46,9 @@ keyring = { version = "3", features = [
     "crypto-rust",
 ] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+spellbook = "0.4"
+encoding_rs = "0.8"
+sha2 = "0.10"
 url = "2"
 
 [target.'cfg(windows)'.dependencies]

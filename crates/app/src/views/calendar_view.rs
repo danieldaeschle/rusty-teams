@@ -1360,7 +1360,11 @@ impl Render for CalendarView {
         let accounts = state.calendar_accounts();
         let colors: Vec<Hsla> = events
             .iter()
-            .map(|event| theme::calendar_color(calendar_index(event, &accounts)))
+            .map(|event| {
+                crate::call::calendar_settings::category_preset(event, &state.category_presets)
+                    .and_then(theme::category_color)
+                    .unwrap_or_else(|| theme::calendar_color(calendar_index(event, &accounts)))
+            })
             .collect();
         let work_minutes = state.calendar_prefs.work_hours.minute_range();
         let show_picker = !compact && !state.calendar_prefs.pane_hidden;

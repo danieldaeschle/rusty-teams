@@ -23,9 +23,7 @@ TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(
 UI_DIRECTORIES = ("views", "settings", "components", "widgets")
 UI_PATH_PATTERN = re.compile(rf"^crates/app/src/({'|'.join(UI_DIRECTORIES)})/|^crates/app/src/[^/]+_view\.rs$|/locales/")
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
-ISSUE_REFERENCE_PATTERN = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:https://github\.com/danieldaeschle/rusty-teams/issues/|#)(\d+)", re.IGNORECASE
-)
+ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
@@ -43,6 +41,15 @@ MIN_PROBLEM_CHARACTERS = 80
 MIN_REVIEW_LINES = 2
 REQUIRED_SECTIONS = ("Summary", "AI model", "Tests", "Review")
 SECTION_ALIASES = {"tests": ("test plan", "testing", "test")}
+KNOWN_SECTIONS = ("Summary", "Problem", "AI model", "Tests", "Review", "Screenshot", *SECTION_ALIASES["tests"])
+KNOWN_SECTION_NAMES = "|".join(re.escape(name) for name in KNOWN_SECTIONS)
+SECTION_HEADING_PATTERN = re.compile(
+    rf"^##\s+(.+?)\s*$"
+    rf"|^###\s+((?:{KNOWN_SECTION_NAMES})\b.*?)\s*$"
+    rf"|^\s*(?:<details[^>]*>)?\s*<summary>\s*(?:<h[23]>)?\s*((?:{KNOWN_SECTION_NAMES})\b.*?)\s*(?:</h[23]>)?\s*</summary>\s*$",
+    re.IGNORECASE,
+)
+SECTION_END_PATTERN = re.compile(r"^\s*(</details>|---+|[-*]\s*\[ \]\s*no visible change.*)\s*$", re.IGNORECASE)
 
 LABEL_NEEDS_INFO = "status: needs info"
 LABEL_NEEDS_REVIEW = "status: needs review"
@@ -84,13 +91,13 @@ def parse_sections(body: str) -> dict[str, str]:
     current_heading = None
     current_lines: list[str] = []
     for line in strip_comments(body).splitlines():
-        heading = re.match(r"^##\s+(.+?)\s*$", line)
+        heading = SECTION_HEADING_PATTERN.match(line)
         if heading:
             if current_heading is not None:
                 sections[current_heading] = "\n".join(current_lines).strip()
-            current_heading = heading.group(1).strip().lower()
+            current_heading = next(group for group in heading.groups() if group).strip().lower()
             current_lines = []
-        elif current_heading is not None:
+        elif current_heading is not None and not SECTION_END_PATTERN.match(line):
             current_lines.append(line)
     if current_heading is not None:
         sections[current_heading] = "\n".join(current_lines).strip()
@@ -139,7 +146,7 @@ def check(pull_request: PullRequest) -> list[str]:
     """Returns one line per missing item, empty when the PR is ready for review."""
     missing: list[str] = []
     sections = parse_sections(pull_request.body)
-    issue_numbers = linked_issue_numbers(pull_request.body)
+    issue_numbers = [number for number in linked_issue_numbers(pull_request.body) if number in pull_request.linked_issue_labels]
     paths = [changed.path for changed in pull_request.files]
 
     if not TITLE_PATTERN.match(pull_request.title):
@@ -147,15 +154,15 @@ def check(pull_request: PullRequest) -> list[str]:
 
     for name in REQUIRED_SECTIONS:
         if not find_section(sections, name):
-            missing.append(f"**{name}**: the `## {name}` section is missing or empty.")
+            missing.append(f"**{name}**: the {name} section is missing or empty.")
 
     if not issue_numbers:
         problem = find_section(sections, "Problem") or ""
         if len(problem) < MIN_PROBLEM_CHARACTERS:
             missing.append(
-                "**Problem**: add a `## Problem` section: what is wrong or missing, when a user hits it "
+                "**Problem**: fill in the Problem section: what is wrong or missing, when a user hits it "
                 "(steps or when/then) and what should happen instead. A fix needs no issue; "
-                "a linked issue (`Closes #123`) replaces this section."
+                "a link to an issue (`#123` or its URL) replaces this section."
             )
 
     if title_type(pull_request.title) == "feat":
@@ -166,9 +173,8 @@ def check(pull_request: PullRequest) -> list[str]:
             )
 
     if any(UI_PATH_PATTERN.search(path) for path in paths) and LABEL_NO_VISUAL not in pull_request.labels:
-        screenshot = find_section(sections, "Screenshot") or ""
-        has_image = bool(IMAGE_PATTERN.search(strip_comments(pull_request.body)))
-        if not has_image and not NO_VISUAL_CHECKBOX_PATTERN.search(screenshot):
+        visible_body = strip_comments(pull_request.body)
+        if not IMAGE_PATTERN.search(visible_body) and not NO_VISUAL_CHECKBOX_PATTERN.search(visible_body):
             missing.append(
                 "**Screenshot**: the change touches UI code. Add a shot of the changed area taken with `--demo` data, "
                 "or tick `No visible change` and say why."
@@ -254,9 +260,12 @@ def load_pull_request(github: GitHub, number: int) -> tuple[dict, PullRequest]:
     for issue_number in linked_issue_numbers(body):
         try:
             issue = github.request("GET", f"/issues/{issue_number}")
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                continue
+            raise
+        if "pull_request" not in issue:
             issue_labels[issue_number] = [label["name"] for label in issue.get("labels", [])]
-        except urllib.error.HTTPError:
-            issue_labels[issue_number] = []
     labels = [label["name"] for label in raw.get("labels", [])]
     return raw, PullRequest(raw["title"], body, labels, files, issue_labels, raw.get("created_at"))
 

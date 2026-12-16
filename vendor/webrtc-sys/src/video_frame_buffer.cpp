@@ -26,7 +26,24 @@ VideoFrameBuffer::VideoFrameBuffer(
     : buffer_(std::move(buffer)) {}
 
 VideoFrameBufferType VideoFrameBuffer::buffer_type() const {
-  return static_cast<VideoFrameBufferType>(buffer_->type());
+  switch (buffer_->type()) {
+    case webrtc::VideoFrameBuffer::Type::kNative:
+      return VideoFrameBufferType::Native;
+    case webrtc::VideoFrameBuffer::Type::kI420:
+      return VideoFrameBufferType::I420;
+    case webrtc::VideoFrameBuffer::Type::kI420A:
+      return VideoFrameBufferType::I420A;
+    case webrtc::VideoFrameBuffer::Type::kI422:
+      return VideoFrameBufferType::I422;
+    case webrtc::VideoFrameBuffer::Type::kI444:
+      return VideoFrameBufferType::I444;
+    case webrtc::VideoFrameBuffer::Type::kI010:
+      return VideoFrameBufferType::I010;
+    case webrtc::VideoFrameBuffer::Type::kNV12:
+      return VideoFrameBufferType::NV12;
+    default:
+      return VideoFrameBufferType::Native;
+  }
 }
 
 unsigned int VideoFrameBuffer::width() const {

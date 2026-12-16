@@ -7,6 +7,7 @@ pub use chat::{
     NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
     graph_member,
 };
+pub(crate) use markup::inline_quotes;
 pub use message::graph_message;
 pub use source::{
     NativeChats, external_people, is_email_address, known_profile, load_caches,

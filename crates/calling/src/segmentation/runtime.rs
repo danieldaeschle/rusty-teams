@@ -32,11 +32,17 @@ pub fn environment() -> Option<&'static Environment> {
 }
 
 #[cfg(not(windows))]
-const SYSTEM_ONNXRUNTIME: &str = "libonnxruntime.so";
-
-#[cfg(not(windows))]
 fn builder() -> Option<ort::environment::EnvironmentBuilder> {
-    let path = std::env::var_os("ORT_DYLIB_PATH").unwrap_or_else(|| SYSTEM_ONNXRUNTIME.into());
+    if let Some(path) = std::env::var_os("ORT_DYLIB_PATH") {
+        return ort::init_from(path).ok();
+    }
+    let path = "libonnxruntime.so";
+    // Linux runtime packages can omit the development symlink. Probe first:
+    // ort rc.14's process-wide loader cannot retry a failed init_from.
+    #[cfg(target_os = "linux")]
+    let path = [path, "libonnxruntime.so.1", "libonnxruntime.so.1.23"]
+        .into_iter()
+        .find(|name| ort::util::probe(name).is_some_and(|v| v >= ort::MINOR_VERSION))?;
     ort::init_from(path).ok()
 }
 

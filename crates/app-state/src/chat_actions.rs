@@ -502,7 +502,7 @@ impl AppState {
 
     pub(crate) fn leave_removed_selection(&mut self, next: Option<String>, cx: &mut Context<Self>) {
         match next {
-            Some(next_id) => self.select(Selection::Chat(next_id), cx),
+            Some(next_id) => self.select(self.list_selection(next_id), cx),
             None => {
                 self.selection = None;
                 self.keep_unread = None;
@@ -522,25 +522,36 @@ impl AppState {
         next_chat_id(&self.chat_sections(), chat_id)
     }
 
-    pub fn adjacent_chat_id(&self, step: Step) -> Option<String> {
-        let current = match &self.selection {
-            Some(Selection::Chat(chat_id)) => Some(chat_id.as_str()),
-            _ => None,
-        };
-        step_id(&visible_chat_ids(&self.chat_sections()), current, step)
+    /// A row of the chat list is a chat or a channel kept in a chat folder.
+    fn list_selection(&self, id: String) -> Selection {
+        crate::app_state::selection_for(&self.sidebar, &id).unwrap_or(Selection::Chat(id))
     }
 
-    pub fn adjacent_unread_chat_id(&self, step: Step) -> Option<String> {
-        let current = match &self.selection {
-            Some(Selection::Chat(chat_id)) => Some(chat_id.as_str()),
+    fn list_position(&self) -> Option<&str> {
+        match &self.selection {
+            Some(Selection::Chat(id) | Selection::Channel(id)) => Some(id.as_str()),
             _ => None,
-        };
-        step_unread_id(&self.chat_sections(), current, step)
+        }
+    }
+
+    pub fn adjacent_chat_selection(&self, step: Step) -> Option<Selection> {
+        step_id(
+            &visible_chat_ids(&self.chat_sections()),
+            self.list_position(),
+            step,
+        )
+        .map(|id| self.list_selection(id))
+    }
+
+    pub fn adjacent_unread_chat_selection(&self, step: Step) -> Option<Selection> {
+        step_unread_id(&self.chat_sections(), self.list_position(), step)
+            .map(|id| self.list_selection(id))
     }
 
     fn chat_sections(&self) -> Vec<Section> {
         let input = SectionInput {
             chats: &self.sidebar.chats,
+            teams: &self.sidebar.teams,
             directory: &self.directory,
             collapsed: &self.collapsed,
             expanded_lists: &self.expanded_lists,

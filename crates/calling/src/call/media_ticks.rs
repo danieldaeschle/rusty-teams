@@ -157,6 +157,10 @@ pub(super) async fn on_stats(
             },
             share_in_packets: snapshot.share_inbound_packets,
             share_out_packets: snapshot.share_outbound_packets,
+            audio: crate::diagnostics::AudioCounters {
+                collected_ms: snapshot.collected.then(|| timeline.elapsed_ms()),
+                ..snapshot.audio.clone()
+            },
         }));
     }
     if s.ticks.is_multiple_of(HEALTH_EVERY_TICKS)
@@ -483,7 +487,9 @@ pub(super) async fn on_next_peer_timeout(
             "escalation failed",
             "no answer for the new peer connection in time",
         );
-        control.send(CallUpdate::Notice(VIDEO_FAILED_NOTICE.into()));
+        if !share_carry_failed(s, options, live, control, timeline) {
+            control.send(CallUpdate::Notice(VIDEO_FAILED_NOTICE.into()));
+        }
     }
 
     Ok(DriveStep::Stay)

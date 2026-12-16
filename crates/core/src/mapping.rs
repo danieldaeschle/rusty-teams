@@ -296,6 +296,7 @@ fn quote_info(content: &str) -> Option<QuoteInfo> {
             .to_owned(),
         sender_name: value
             .pointer("/messageSender/user/displayName")
+            .or_else(|| value.pointer("/messageSender/application/displayName"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned),
     })

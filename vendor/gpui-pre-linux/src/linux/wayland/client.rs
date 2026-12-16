@@ -196,6 +196,23 @@ fn set_ime_cursor_rectangle_after_done(
 /// failed-present frames, so matching the output's actual refresh rate wouldn't be observable.
 const FRAME_RETRY_INTERVAL: Duration = Duration::from_micros(16_667);
 
+/// An xdg-activation token that another process received from the compositor and handed to
+/// us, waiting for the next toplevel to open or activate. See [`crate::hand_activation_token`].
+static HANDED_ACTIVATION_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn hand_activation_token(token: Option<String>) {
+    *HANDED_ACTIVATION_TOKEN
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = token;
+}
+
+pub(crate) fn take_handed_activation_token() -> Option<String> {
+    HANDED_ACTIVATION_TOKEN
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take()
+}
+
 pub(crate) fn take_startup_activation_token_from_environment() -> Option<String> {
     let token = std::env::var(XDG_ACTIVATION_TOKEN_ENV_VAR)
         .ok()
@@ -549,7 +566,11 @@ pub(crate) enum PendingActivation {
 
 impl WaylandClientState {
     fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface) {
-        let Some(startup_activation_token) = self.startup_activation_token.take() else {
+        let Some(startup_activation_token) = self
+            .startup_activation_token
+            .take()
+            .or_else(take_handed_activation_token)
+        else {
             return;
         };
         let Some(activation) = self.globals.activation.as_ref() else {

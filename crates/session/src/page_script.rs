@@ -114,14 +114,26 @@ impl Session {
     /// For the personal path, where chatsvc/CSA calls carry only page cookies (ADR 0031): no
     /// Graph scope, no consumer bearer, nothing held in Rust.
     pub async fn run_page_script(&self, app: App, body: &str, args: &Value) -> Result<Value> {
+        self.run_page_script_allowing(app, body, args, Duration::ZERO)
+            .await
+    }
+
+    /// Like `run_page_script`, waiting `extra` beyond the evaluate timeout, e.g. for a large upload.
+    pub async fn run_page_script_allowing(
+        &self,
+        app: App,
+        body: &str,
+        args: &Value,
+        extra: Duration,
+    ) -> Result<Value> {
         let script = format!("(async () => {{\nconst args = {args};\n{body}\n}})");
         let expression = format!("({script})()");
         // Same cold-start race as `run_with_token`: the app tab can still hold a document
         // without storage access for about a second after launch.
-        let outcome = match self.evaluate_in(app, &expression).await {
+        let outcome = match self.evaluate_in_allowing(app, &expression, extra).await {
             Err(Error::Cdp(text)) if text.contains(LOADING_DOCUMENT_DENIAL) => {
                 tokio::time::sleep(LOADING_DOCUMENT_WAIT).await;
-                self.evaluate_in(app, &expression).await
+                self.evaluate_in_allowing(app, &expression, extra).await
             }
             outcome => outcome,
         }?;
@@ -155,6 +167,22 @@ mod tests {
         )
         .await;
         assert!(allowing.is_err(), "still waiting for the page");
+    }
+
+    #[tokio::test]
+    async fn an_independent_queue_reaches_the_personal_page() {
+        let session = Session::with_transport(
+            ScriptedTab::answering(Vec::new()),
+            SessionConfig::for_personal(),
+        )
+        .await
+        .unwrap();
+        // The scripted browser has no personal tab: the lookup must report that, not panic.
+        let outcome = session
+            .with_independent_page_queue()
+            .run_page_script(App::Personal, "", &json!({}))
+            .await;
+        assert!(matches!(outcome, Err(Error::NoAppTab)), "{outcome:?}");
     }
 
     #[test]

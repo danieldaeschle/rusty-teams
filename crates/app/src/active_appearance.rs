@@ -1,7 +1,7 @@
 use gpui_kit::*;
 use store::Store;
 
-use crate::appearance::{self, AppIcon, AppearanceSettings, SystemTheme, ThemeChoice};
+use crate::appearance::{self, AppearanceSettings, SystemTheme, ThemeChoice};
 use crate::theme::{self, ColorScheme};
 use crate::zoom;
 
@@ -94,7 +94,7 @@ pub fn system_appearance_changed(appearance: WindowAppearance, cx: &mut App) {
 #[cfg(target_os = "linux")]
 pub fn show_app_icon_on_desktop(cx: &App) {
     let icon = current(cx).app_icon;
-    app_base::linux_desktop::show_app_icon(icon.png(), icon == AppIcon::default());
+    app_base::linux_desktop::show_app_icon(icon.png(), icon == appearance::AppIcon::default());
 }
 
 pub fn set_zoom(zoom: f32, store: &Store, cx: &mut App) -> bool {

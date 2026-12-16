@@ -20,6 +20,7 @@ use store::{ChannelTabRecord, MessageRecord, OutboxTarget, is_bot_id};
 use teams_core::{ExecuteAction, FileCard, FileKind, ImageRef, WindowDirection, without_islands};
 
 mod channel_details;
+#[cfg(test)]
 pub use channel_details::{
     CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
     CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,
@@ -66,6 +67,7 @@ use super::message_row::{
 use super::new_chat::NewChatDraft;
 use super::pin_banner::{pin_banner_inset, pin_banner_overlay};
 use super::post_card::render_post;
+use super::proposal_card;
 use super::reaction_picker::{PickHandler, ReactionPicker};
 use super::scroll_edge::edge_divider;
 use super::shortcuts::{
@@ -112,7 +114,6 @@ pub const TIMELINE_TAG: &str = "shell/islands/main/timeline";
 pub const FEED_EDGE_TAG: &str = "shell/islands/main/timeline/divider-feed";
 const SENT_PREVIEWS_KEPT: usize = 16;
 const HOVER_LEAVE_GRACE: Duration = Duration::from_millis(250);
-const POSTED_WITHOUT_BANNER: &str = "Posted, but Teams did not take the banner.";
 const QUIET_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -295,6 +296,7 @@ pub struct ConversationView {
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
     draft_active: bool,
+    feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
     draft_error: Option<String>,
     rows: Rc<RefCell<Vec<Row>>>,
@@ -487,28 +489,26 @@ enum DropTarget {
 
 fn drop_overlay_text(title: &str, target: DropTarget, count: usize) -> (String, String) {
     let files = if count == 1 {
-        "1 file".to_owned()
+        tr("conversation.drop.one_file")
     } else {
-        format!("{count} files")
+        tr_with("conversation.drop.files", &[("count", &count.to_string())])
     };
     match target {
         DropTarget::Chat => (
-            format!("Drop to attach to {title}"),
-            format!("{files}. Images go into the message, other files to your OneDrive."),
+            tr_with("conversation.drop.attach_to", &[("title", title)]),
+            tr_with("conversation.drop.chat_detail", &[("files", &files)]),
         ),
         DropTarget::Channel => (
-            format!("Drop to attach to {title}"),
-            format!("{files}. Images go into the message, other files to the channel's Files."),
+            tr_with("conversation.drop.attach_to", &[("title", title)]),
+            tr_with("conversation.drop.channel_detail", &[("files", &files)]),
         ),
         DropTarget::Library => (
-            format!("Drop to upload to {title}"),
-            format!("{files}. Files go into the folder you have open."),
+            tr_with("conversation.drop.upload_to", &[("title", title)]),
+            tr_with("conversation.drop.library_detail", &[("files", &files)]),
         ),
         DropTarget::NewChat => (
-            "Drop to attach to the new chat".to_owned(),
-            format!(
-                "{files}. Images go into the message. Files can be added once the chat exists."
-            ),
+            tr("conversation.drop.new_chat"),
+            tr_with("conversation.drop.new_chat_detail", &[("files", &files)]),
         ),
     }
 }
@@ -815,7 +815,8 @@ impl ConversationView {
             return;
         }
         let Some(engine) = engine else {
-            self.downloads.finish(&key, Err("not connected".to_owned()));
+            self.downloads
+                .finish(&key, Err(tr("conversation.notice.not_connected")));
             return;
         };
         drop(runtime::spawn(async move {
@@ -940,6 +941,7 @@ impl ConversationView {
             older_anchor: None,
             draft,
             draft_active: false,
+            feedback: None,
             draft_created: None,
             draft_error: None,
             rows: Rc::new(RefCell::new(Vec::new())),
@@ -1123,6 +1125,7 @@ impl ConversationView {
             | AppEvent::Settings(_)
             | AppEvent::Profile
             | AppEvent::CallHistory
+            | AppEvent::CustomEmoji
             | AppEvent::Ring
             | AppEvent::Activity
             | AppEvent::MissedCall(_)
@@ -1132,6 +1135,7 @@ impl ConversationView {
             | AppEvent::SoundSettings
             | AppEvent::FollowedStatus { .. }
             | AppEvent::OrgMessage(_)
+            | AppEvent::Spellcheck
             | AppEvent::Org(_)
             | AppEvent::Call => {}
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
@@ -1858,6 +1862,18 @@ impl Render for ConversationView {
             self.feed_at_top = rows_seen == 0;
         }
         let forward_selection = self.active_forward_selection(cx);
+        let floating_free_writing = (!in_feed
+            && !self.recap_active()
+            && !self.shared_active()
+            && forward_selection.is_none())
+        .then(|| self.render_floating_free_writing_bar(cx))
+        .flatten();
+        let floating_bar_space = if floating_free_writing.is_some() {
+            proposal_card::SLIM_BAR_HEIGHT + proposal_card::CARD_MARGIN_BOTTOM
+        } else {
+            0.
+        };
+        let free_writing_floats = floating_free_writing.is_some();
         let rows = self.rows.clone();
         let rows_seen = self.feed_rows_seen.clone();
         let env = RenderEnv {
@@ -2016,13 +2032,14 @@ impl Render for ConversationView {
                 view.update(cx, |this, cx| this.leave_detached(cx)).ok();
             })
         })
-        .with_list_style(StyleRefinement::default().pb(px(if typing_line.is_some() {
-            TYPING_TOP_GAP + TYPING_BUBBLE_HEIGHT + TYPING_BOTTOM_GAP
-        } else if in_feed {
-            0.
-        } else {
-            COMPOSER_TOP_GAP
-        })))
+        .with_list_style(StyleRefinement::default().pb(px(floating_bar_space
+            + if typing_line.is_some() {
+                TYPING_TOP_GAP + TYPING_BUBBLE_HEIGHT + TYPING_BOTTOM_GAP
+            } else if in_feed {
+                0.
+            } else {
+                COMPOSER_TOP_GAP
+            })))
         .with_top_inset(timeline_top_inset);
 
         root = match self.current.as_ref().filter(|_| !drafting) {
@@ -2077,7 +2094,7 @@ impl Render for ConversationView {
         }
         let recap_active = self.recap_active();
         let empty_channel = in_feed && self.rows.borrow().is_empty();
-        let new_post = self.render_new_post(cx);
+        let new_post = self.render_new_post(window, cx);
         let (top_new_post, bottom_new_post) = if newest_on_top {
             (new_post, None)
         } else {
@@ -2132,6 +2149,14 @@ impl Render for ConversationView {
                         this.resume_older(cx);
                     }))
                     .child(body)
+                    .children(floating_free_writing.map(|bar| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .child(runway(bar, comfy))
+                    }))
                     .children(typing_line.map(|line| {
                         div()
                             .absolute()
@@ -2162,18 +2187,14 @@ impl Render for ConversationView {
                     Some(snapshot) => {
                         column.child(runway(self.render_forward_footer(snapshot, cx), comfy))
                     }
-                    None => {
-                        column.child(runway(
-                            v_flex()
-                                .w_full()
-                                .children(self.render_absence_notice(cx))
-                                .children(self.render_proposal_card(cx).map(|card| {
-                                    div().w_full().pb(px(COMPOSER_TOP_GAP)).child(card)
-                                }))
-                                .child(self.composer.clone()),
-                            comfy,
-                        ))
-                    }
+                    None => column.child(runway(
+                        v_flex()
+                            .w_full()
+                            .children(self.render_absence_notice(cx))
+                            .children(self.render_proposal_card(free_writing_floats, window, cx))
+                            .child(self.composer.clone()),
+                        comfy,
+                    )),
                 },
             )
             .child(self.render_drop_overlay(cx));
@@ -2525,6 +2546,33 @@ mod tests {
             detail,
             "2 files. Images go into the message. Files can be added once the chat exists."
         );
+    }
+
+    #[test]
+    fn drop_overlay_is_localized_in_french() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        let (heading, detail) = drop_overlay_text("Demo", DropTarget::Chat, 1);
+        assert_eq!(heading, "Déposez les fichiers pour les joindre à Demo");
+        assert_eq!(
+            detail,
+            "1 fichier. Les images sont insérées dans le message et les autres fichiers sont chargés dans votre OneDrive."
+        );
+        let (_, detail) = drop_overlay_text("Demo", DropTarget::Channel, 2);
+        assert!(detail.starts_with("2 fichiers."));
+        assert!(detail.ends_with("fichiers du canal."));
+        let (heading, detail) = drop_overlay_text("Demo", DropTarget::Library, 3);
+        assert_eq!(heading, "Déposez les fichiers pour les charger dans Demo");
+        assert_eq!(
+            detail,
+            "3 fichiers. Les fichiers sont chargés dans le dossier ouvert."
+        );
+        let (heading, detail) = drop_overlay_text("", DropTarget::NewChat, 2);
+        assert_eq!(
+            heading,
+            "Déposez les fichiers pour les joindre à la nouvelle conversation"
+        );
+        assert!(detail.ends_with("une fois la conversation créée."));
     }
 
     #[test]
@@ -2954,6 +3002,57 @@ mod tests {
 
     #[gpui_kit::test]
     fn channel_meeting_reply_keeps_user_mentions_on_edit_submit(cx: &mut TestAppContext) {
+        assert_channel_reply_edit_mentions(cx, true);
+    }
+
+    #[gpui_kit::test]
+    fn main_window_channel_reply_keeps_user_mentions_on_edit_submit(cx: &mut TestAppContext) {
+        assert_channel_reply_edit_mentions(cx, false);
+    }
+
+    fn assert_channel_reply_edit_mentions(cx: &mut TestAppContext, in_meeting: bool) {
+        let outgoing = edit_channel_reply(cx, in_meeting, |window, cx| {
+            window.press("home", cx);
+            window.input("@Ada ", cx);
+        });
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"@Ada @Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+        for (id, user) in ["U1", "U2"].into_iter().enumerate() {
+            assert_eq!(placed[id].id, id as u32);
+            assert_eq!(
+                placed[id].target,
+                graph::MentionTarget::User {
+                    user_id: user.into()
+                }
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn deleting_a_channel_reply_mention_leaves_the_literal_name_alone(cx: &mut TestAppContext) {
+        let outgoing = edit_channel_reply(cx, false, |window, cx| {
+            window.press("end", cx);
+            window.press("backspace", cx);
+        });
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"@Ada asked <at id="0">Ada</at> and @Bo asked"#);
+        assert_eq!(outgoing.mentions.len(), 1);
+        assert_eq!(placed.len(), 1);
+        assert_eq!(
+            placed[0].target,
+            teams_core::MentionInput::user("U1", "Ada").target
+        );
+    }
+
+    fn edit_channel_reply(
+        cx: &mut TestAppContext,
+        in_meeting: bool,
+        edit: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) -> Box<super::Outgoing> {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
@@ -2965,28 +3064,41 @@ mod tests {
             .unwrap();
         reply.message_id = "my-meeting-reply".into();
         reply.sender_id = Some(crate::demo::DEMO_USER_ID.into());
-        reply.body_html = r#"<p>Thanks <at id="0">Ada</at></p>"#.into();
-        reply.mentions_json = r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1"}]"#.into();
+        reply.body_html =
+            r#"<p>@Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at></p>"#.into();
+        reply.mentions_json = r#"[
+            {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+            {"user_id":"U2","name":"Bo","id":1,"target_id":"U2"}
+        ]"#
+        .into();
         store.upsert_messages(&[reply]).unwrap();
 
-        let submitted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
         let _subscription = cx.update(|cx| {
+            let chat = CallChat {
+                selection: Selection::Channel(channel.into()),
+                thread_root: Some("meet-1".into()),
+            };
             let app = cx.new(|_| {
-                AppState::new(
+                let mut state = AppState::new(
                     store,
                     Mode {
                         demo: true,
                         ..Default::default()
                     },
-                )
+                );
+                state.selection = Some(chat.selection.clone());
+                state
             });
-            let chat = CallChat {
-                selection: Selection::Channel(channel.into()),
-                thread_root: Some("meet-1".into()),
-            };
             let (handle, view) =
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+                    cx.new(|cx| {
+                        if in_meeting {
+                            ConversationView::for_call(app, &chat, window, cx)
+                        } else {
+                            ConversationView::new(app, window, cx)
+                        }
+                    })
                 })
                 .unwrap();
             let composer = view.read(cx).composer.clone();
@@ -2997,26 +3109,24 @@ mod tests {
                         outgoing.edit.as_ref().unwrap().message_id,
                         "my-meeting-reply"
                     );
-                    assert_eq!(
-                        outgoing.mentions,
-                        [teams_core::MentionInput::user("U1", "Ada")]
-                    );
-                    let (_, placed) =
-                        teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-                    assert_eq!(placed.len(), 1);
-                    saved.set(true);
+                    saved.set(Some(outgoing.clone()));
                 }
             });
             cx.update_window(handle, |_, window, cx| {
                 view.update(cx, |view, cx| {
+                    if !in_meeting {
+                        view.open_thread("meet-1".into(), window, cx);
+                    }
                     view.begin_edit("my-meeting-reply", window, cx)
                 });
+                window.render_frame(cx);
+                edit(window, cx);
                 composer.update(cx, |composer, cx| composer.submit_current(window, cx));
             })
             .unwrap();
             subscription
         });
-        assert!(submitted.get());
+        submitted.take().expect("channel reply edit submitted")
     }
 
     #[gpui_kit::test]

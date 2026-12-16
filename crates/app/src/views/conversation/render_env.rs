@@ -52,7 +52,7 @@ fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
 impl RenderEnv {
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
         let senders: Vec<String> = (!message.own && !message.series.has_prev)
-            .then(|| message.sender_id.clone())
+            .then(|| message.avatar_id())
             .flatten()
             .into_iter()
             .chain(
@@ -90,6 +90,11 @@ impl RenderEnv {
                     .iter()
                     .filter_map(ReactionChip::custom_emoji_image),
             )
+            .chain(message.jumbo.iter().flatten().filter_map(|emoji| {
+                let key = emoji.id.as_deref()?;
+                chatsvc::custom_emoji(key)?;
+                crate::rows::custom_emoji_image(key)
+            }))
             .chain(
                 // A jumbo row draws its emoji big and animated, not its text blocks.
                 (message.jumbo.is_none())

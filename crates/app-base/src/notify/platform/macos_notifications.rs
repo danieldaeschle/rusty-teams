@@ -53,7 +53,7 @@ define_class!(
             _notification: &UNNotification,
             completion_handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
         ) {
-            // The app plays its own sounds via rodio (ADR 0015 / ADR 0043), so ask
+            // The app plays its own sounds via rodio (ADR 0015 / ADR 0045), so ask
             // Notification Center for banner + history only, never a second system sound.
             completion_handler
                 .call((UNNotificationPresentationOptions::Banner

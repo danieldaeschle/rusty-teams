@@ -14,7 +14,7 @@
 
 [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
 
-https://github.com/user-attachments/assets/64a73c8e-b39c-4b4b-9c9c-74acef432cda
+<a href="https://youtu.be/TbThfI_MqEI"><img src="site/assets/img/promo-youtube.jpg" alt="Rusty Teams product tour on YouTube" width="800"></a>
 
 </div>
 
@@ -33,7 +33,8 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 
 ## Features
 
-**Chats and channels**
+<details>
+<summary><b>Chats and channels</b></summary>
 
 - Pin order, chat folders, hidden teams, Muted and Meeting chats sections
 - Channel posts as in Teams: one card per post, latest replies, inline reply, posts with a subject
@@ -42,7 +43,10 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 - Activity feed for messages, @mentions and reactions
 - Offline full-text search, `Ctrl+K` switcher
 
-**Messages and composer**
+</details>
+
+<details>
+<summary><b>Messages and composer</b></summary>
 
 - Send, edit, delete, react, quote-reply, forward, save, pin, @mentions
 - Images, files, link previews, GIFs, stickers, Adaptive Cards
@@ -50,7 +54,12 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 - Scheduled send (`Ctrl+Shift+Enter`), drafts survive a restart
 - Teams keyboard shortcuts, `Ctrl+.` lists them all
 
-**Calls and meetings**
+</details>
+
+<details>
+<summary><b>Calls and meetings</b> <i>(still unstable)</i></summary>
+
+Expect dropped audio or video, failed joins and crashes. For an important call, keep Teams web or the official app at hand.
 
 - 1:1 and group calls, incoming call toast, missed calls in Activity
 - Join meetings from their chat: lobby, roster, speaking indicator
@@ -58,22 +67,33 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 - Organizer controls: admit, mute, pin, spotlight, remove
 - Mini window while you read other chats
 
-**Calendar**
+</details>
+
+<details>
+<summary><b>Calendar</b></summary>
 
 - Outlook calendar, optionally merged with Google Calendar accounts
 
-**Agents (MCP)**
+</details>
+
+<details>
+<summary><b>Agents (MCP)</b></summary>
 
 - Local MCP server, off by default (Settings > MCP)
 - Agents read the chats you allow and propose replies or reactions. You send them, agents never do.
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
 
-**App**
+</details>
+
+<details>
+<summary><b>App</b></summary>
 
 - Automatic updates on Windows, opt-in on Linux
 - Guest orgs: switch between your home and guest tenants, with unread counts
 - Single instance, tray icon
+
+</details>
 
 After each call, a pseudonymized call report is saved to the app data folder `call-reports` (newest 30). Settings > Devices turns it off.
 
@@ -93,6 +113,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 - Settings > General > Teams session browser picks another one.
 - The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
+- On macOS, if clicking Chrome in the Dock opens no window after Rusty Teams starts, quit both apps and run `open --env TEAMS_CHROME_FIRST=1 -a "Rusty Teams"`. For that run, Rusty Teams starts Google Chrome hidden before its own headless Chrome if Chrome is closed. This can restore personal tabs. The two profiles stay separate.
 
 </details>
 
@@ -122,25 +143,35 @@ Release builds include an OAuth client. To use your own, paste its client ID and
 
 Rusty Teams signs you in through a hidden Teams web page and borrows that page's tokens for its API calls.
 
-```
-+--------------------------- Rusty Teams (Rust) ---------------------------+
-|  app        window: sidebar, conversation, composer, calls               |
-|  app-state  session that window reads and writes                         |
-|  core       sync engine and the draft model                              |
-|  store      SQLite cache and search                                      |
-|  calling    signaling and libwebrtc                                      |
-|  graph      Microsoft Graph                                              |
-|  chatsvc    realtime, pins, folders, receipts                            |
-|  session    requests inside the Teams page                               |
-|  mcp        local MCP server                                             |
-+------------------------------------|-------------------------------------+
-                                     | DevTools protocol (CDP)
-+------------------------------------v-------------------------------------+
-|  Hidden browser page on teams.cloud.microsoft, own profile               |
-|  webview: WebView2 (Windows)   or   browser: Chrome with a debug port    |
-+------------------------------------|-------------------------------------+
-                                     | HTTPS with the page's own MSAL tokens
-               Graph  |  chat service (ic3)  |  presence  |  Trouter socket
+```text
+┌─ Rusty Teams (Rust) ─────────────────────────────────────────────┐
+│                                                                  │
+│  app        window: sidebar, conversation, composer, calls       │
+│  app-state  session that the window reads and writes             │
+│  core       sync engine and the draft model                      │
+│  store      SQLite cache and search                              │
+│  calling    signaling and libwebrtc                              │
+│  graph      Microsoft Graph                                      │
+│  chatsvc    realtime, pins, folders, receipts                    │
+│  session    requests inside the Teams page                       │
+│  mcp        local MCP server                                     │
+│                                                                  │
+└─────────────────────────────────┬────────────────────────────────┘
+                                  │
+                                  │  DevTools protocol (CDP)
+                                  ▼
+┌─ Hidden browser page on teams.cloud.microsoft, own profile ──────┐
+│                                                                  │
+│  Windows        embedded WebView2 (crate webview)                │
+│  Linux, macOS   your browser, headless (crate browser)           │
+│                                                                  │
+└─────────────────────────────────┬────────────────────────────────┘
+                                  │
+                                  │  HTTPS, sent from Rust with the page's MSAL tokens
+                                  ▼
+┌───────┐  ┌────────────────────┐  ┌──────────┐  ┌────────────────┐
+│ Graph │  │ Chat service (ic3) │  │ Presence │  │ Trouter socket │
+└───────┘  └────────────────────┘  └──────────┘  └────────────────┘
 ```
 
 <details>
@@ -224,7 +255,22 @@ sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfo
 
 </details>
 
-Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) maps each area to its files.
+## Contributors
+
+Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) maps each area to its files.
+
+### Maintainers
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/assets/img/maintainers-dark.svg">
+  <img src="site/assets/img/maintainers-light.svg" width="400" alt="Maintainers: Daniel Däschle (creator, maintainer) and Joe Mild (maintainer)">
+</picture>
+
+### Everyone who contributed
+
+<a href="https://github.com/danieldaeschle/rusty-teams/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=danieldaeschle/rusty-teams" alt="Contributors to Rusty Teams">
+</a>
 
 ## License
 

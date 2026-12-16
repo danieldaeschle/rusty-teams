@@ -10,6 +10,8 @@ use crate::table::{TABLE_MARK, Table};
 pub const MAX_DEPTH: u8 = 2;
 pub const MAX_HEADING: u8 = 3;
 pub const OBJECT_MARK: char = '\u{FFFC}';
+/// One editing unit. Its mark carries the Teams key, separate from uploaded images.
+pub const CUSTOM_EMOJI_MARK: char = '\u{FFF7}';
 pub const RULE_MARK: char = '\u{FFFA}';
 /// The marker of a code block's first line: the composer shows the block's header there.
 pub const CODE_HEADER_MARK: char = '\u{FFF9}';
@@ -60,6 +62,7 @@ pub enum MarkKind {
     Color(u32),
     Highlight(u32),
     Code,
+    CustomEmoji(String),
 }
 
 impl MarkKind {
@@ -114,6 +117,7 @@ impl MarkKind {
                 format!("<span style=\"background-color:{};\">", hex_color(*color))
             }
             MarkKind::Code => "<code>".to_owned(),
+            MarkKind::CustomEmoji(_) => String::new(),
         }
     }
 
@@ -128,6 +132,7 @@ impl MarkKind {
             MarkKind::Subscript => "</sub>",
             MarkKind::Size(_) | MarkKind::Color(_) | MarkKind::Highlight(_) => "</span>",
             MarkKind::Code => "</code>",
+            MarkKind::CustomEmoji(_) => "",
         }
     }
 }

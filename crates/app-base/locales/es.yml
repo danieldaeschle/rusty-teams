@@ -269,8 +269,10 @@ settings:
 rail:
   activity: Actividad
   chat: Chat
+  chat_short: Chat
   teams: Teams
   calendar: Calendario
+  calendar_short: Calendario
   calls: Llamadas
   agents: Agentes
   shortcut_activity: Abrir Actividad
@@ -429,8 +431,10 @@ calls:
     hold_change_failed: La espera no se ha aplicado
     recording_stop_failed: No se ha podido detener la grabación
     background_image_failed: No se ha podido usar esa imagen de fondo
+    camera_effects_failed: No se han podido iniciar los efectos de cámara. El vídeo permanecerá oculto mientras haya un fondo seleccionado.
     camera_stopped: "Cámara detenida: %{detail}"
     screen_share_stopped: "Uso compartido de pantalla detenido: %{detail}"
+    share_stopped_group_call: "Se ha detenido el uso compartido de pantalla porque la llamada ha pasado a ser de grupo"
     admit_failed: No se ha podido admitir a esa persona
     admit_all_failed: No se ha podido admitir a todo el mundo
     deny_failed: No se ha podido denegar a esa persona

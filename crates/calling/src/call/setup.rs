@@ -110,6 +110,7 @@ pub(super) struct DriveState {
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
+    pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
     pub(super) sent_replacement: Option<Replacement>,
@@ -279,6 +280,14 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    if inner.config.wait_for_background
+        && (options.start_camera || accept_mode == AcceptMode::Video)
+    {
+        let background = control
+            .take_background()?
+            .unwrap_or(BackgroundChoice::Pending);
+        apply_background(background, &local_video, control, timeline);
+    }
     let mut camera_choice = options.camera.clone();
     if options.start_camera {
         match local_video.preview_camera(&camera_choice) {
@@ -541,6 +550,11 @@ pub(super) async fn prepare(
             match lines {
                 Some(Ok(lines)) => match local_video.set_lines(lines) {
                     Ok(()) if matches!(video_answer, AnswerVideo::Send(_)) => {
+                        // Acceptance can take seconds. Keep the preview choice unless
+                        // another one arrived while we were answering the offer.
+                        if let Some(background) = control.take_background()? {
+                            apply_background(background, &local_video, control, timeline);
+                        }
                         match local_video.start_camera(&camera_choice) {
                             Ok(()) => sending_camera = true,
                             Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
@@ -836,6 +850,7 @@ pub(super) async fn prepare(
         share_pending,
         portal_pending,
         glare_resend,
+        share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,
         sent_replacement,

@@ -254,6 +254,15 @@ fn is_full_state(body: &Value) -> bool {
     body.get("isPartialResponse").and_then(Value::as_bool) != Some(true)
 }
 
+/// A write answer may omit folders without the partial flag (seen as a sidebar left with only the
+/// target section after a chat move); it counts as the state only when it keeps every known folder.
+fn keeps_folders(before: &Folders, after: &Folders) -> bool {
+    before
+        .folders
+        .iter()
+        .all(|folder| after.folders.iter().any(|kept| kept.id == folder.id))
+}
+
 impl<T: CsaTransport> Pins<T> {
     pub async fn folders(&self) -> Result<Folders> {
         let url = format!("{}/conversationFolders?{FOLDER_QUERY}", self.base_url);
@@ -409,7 +418,11 @@ impl<T: CsaTransport> Pins<T> {
             match answer.status {
                 200..=299 => {
                     return match parse_folders(&answer.body) {
-                        Ok(current) if write.answer_is_state && is_full_state(&answer.body) => {
+                        Ok(current)
+                            if write.answer_is_state
+                                && is_full_state(&answer.body)
+                                && keeps_folders(&state, &current) =>
+                        {
                             Ok(current)
                         }
                         _ => self.folders().await,
@@ -417,8 +430,8 @@ impl<T: CsaTransport> Pins<T> {
                 }
                 412 if attempt == 0 => {
                     state = match parse_folders(&answer.body) {
-                        Ok(current) => current,
-                        Err(_) => self.folders().await?,
+                        Ok(current) if is_full_state(&answer.body) => current,
+                        _ => self.folders().await?,
                     };
                 }
                 412 => return Err(Error::VersionConflict),

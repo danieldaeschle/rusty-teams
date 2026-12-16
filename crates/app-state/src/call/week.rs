@@ -819,6 +819,7 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
                 show_as: demo_show_as(subject, *response),
                 dial_in: None,
                 response: *response,
+                categories: demo_categories(subject),
                 ..Default::default()
             }
         })
@@ -828,18 +829,44 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
             }
             event
         })
-        .chain(demo_all_day(monday, offset))
+        .chain(demo_all_day(monday))
         .collect()
+}
+
+fn demo_categories(subject: &str) -> Vec<String> {
+    let name = match subject {
+        "Release review" => "Blue category",
+        "Customer sync" => "Green category",
+        "Sprint retro" => "Purple category",
+        _ => return Vec::new(),
+    };
+    vec![name.to_owned()]
+}
+
+/// The demo's categories with their Outlook color presets.
+pub fn demo_category_presets() -> std::collections::HashMap<String, u8> {
+    [
+        ("Blue category", 7),
+        ("Green category", 4),
+        ("Purple category", 8),
+    ]
+    .into_iter()
+    .map(|(name, preset)| (name.to_owned(), preset))
+    .collect()
 }
 
 /// All-day events for the demo: one runs Thursday to the next Monday, so it crosses into the
 /// next week row of the month view; one is a single day.
-fn demo_all_day(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
+fn demo_all_day(monday: NaiveDate) -> Vec<CalendarEvent> {
     let all_day = |id: &str, subject: &str, first: i64, days: i64, show_as: ShowAs| CalendarEvent {
         object_id: format!("demo-week-{id}"),
         subject: subject.to_owned(),
-        start: local_midnight(monday + Duration::days(first), offset),
-        end: local_midnight(monday + Duration::days(first + days), offset),
+        start: (monday + Duration::days(first))
+            .and_time(chrono::NaiveTime::MIN)
+            .and_utc(),
+        end: (monday + Duration::days(first + days))
+            .and_time(chrono::NaiveTime::MIN)
+            .and_utc(),
         all_day: true,
         show_as,
         // Own entries: no Accept or Decline offered on them.

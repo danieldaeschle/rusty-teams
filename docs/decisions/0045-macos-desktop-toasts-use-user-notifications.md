@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-14
 ---
 
-# ADR 0043: macOS desktop toasts use UserNotifications
+# ADR 0045: macOS desktop toasts use UserNotifications
 
 ## Context
 

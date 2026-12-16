@@ -38,8 +38,8 @@ A bot check (`PR gate`) runs on every PR that is not a draft. Until it passes, t
 |---|---|
 | Title | `type(scope): message`, from the user's view |
 | Template | Summary, AI model, Tests and Review filled in, not just the hints |
-| Problem | No `Closes #123`: a Problem section says what is wrong or missing, when a user hits it (steps or when/then) and what should happen instead |
-| Issue first | A `feat` PR links an issue labelled `status: accepted` |
+| Problem | No link to an issue (`#123`, `Closes #123`, `Part of #123` or the issue URL): a Problem section says what is wrong or missing, when a user hits it (steps or when/then) and what should happen instead |
+| Issue first | A `feat` PR links an issue labelled `status: accepted`. Any link counts, `Closes` is not needed |
 | Screenshot | A change to UI code (`crates/app/src/views/`, `settings/`, `components/`, `widgets/`, `*_view.rs`, `locales/`) shows the changed area with demo data, or ticks "No visible change" with a reason |
 | Tests | What ran and what did not. A change under `crates/` or `vendor/` names the app version and the OS (`Tested: 0.6.1 on Linux`). A change to Windows-only code says whether it was built on Windows |
 | Review | At least two independent reviews, each finding fixed or answered |
@@ -50,7 +50,7 @@ A PR that passes gets `status: needs review` and goes into the review queue. `ga
 
 ## Build and test
 
-Build setup is in the [README](README.md#quick-start), the Windows cross build in [docs/build-windows.md](docs/build-windows.md). The everyday commands (demo run, format, tests, UI check) are in [AGENTS.md](AGENTS.md#commands).
+Build setup is in the [README](README.md#build-from-source), the Windows cross build in [docs/build-windows.md](docs/build-windows.md). The everyday commands (demo run, format, tests, UI check) are in [AGENTS.md](AGENTS.md#commands).
 
 ## Translations
 

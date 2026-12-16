@@ -622,7 +622,6 @@ mod tests {
 
     use super::{pinned_post_item, shared_file_rows, shown_pin_count};
     use crate::channel_files::{SharedContent, SharedItem};
-    use crate::i18n::tr;
 
     fn record(subject: Option<&str>) -> MessageRecord {
         MessageRecord {

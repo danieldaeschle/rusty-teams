@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use app_base::ui_locale::localize_notice;
+use app_base::ui_locale::{localize_notice, tr, tr_with};
 use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
@@ -487,9 +487,7 @@ impl AppState {
         if self.call_output != DeviceChoice::SystemDefault {
             self.send_call_command(CallCommand::SelectOutput(self.call_output.clone()));
         }
-        if self.call_background != BackgroundPick::None {
-            self.send_background_command(cx);
-        }
+        self.send_background_command(cx);
         self.send_call_command(CallCommand::SetCameraEffects(self.call_effects));
         self.refresh_call_backgrounds(cx);
         self.new_chat = false;
@@ -837,9 +835,10 @@ impl AppState {
         ));
         let consult = call.consult.take();
         let notice = match &consult {
-            Some(consult) if consult.transfer == ConsultTransfer::Done => {
-                format!("Call transferred to {}", consult.target.1)
-            }
+            Some(consult) if consult.transfer == ConsultTransfer::Done => tr_with(
+                "calls.notice.call_transferred_to",
+                &[("name", &consult.target.1)],
+            ),
             Some(_) if self.held_call.is_some() => {
                 app_base::ui_locale::tr("calls.notice.consult_ended")
             }
@@ -1148,7 +1147,7 @@ impl AppState {
         call.model.own_hand = raised.then_some(u64::MAX);
         self.send_call_command(CallCommand::SetHand(raised));
         if raised {
-            self.raise_notice("Your hand is raised".to_owned(), None, cx);
+            self.raise_notice(tr("calls.notice.hand_raised"), None, cx);
         }
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -1311,6 +1310,8 @@ impl AppState {
 
     pub fn set_call_background(&mut self, pick: BackgroundPick, cx: &mut Context<Self>) {
         let _ = self.store.set_meta(BACKGROUND_META_KEY, &pick.to_meta());
+        // Reselecting the same picture retries a failed preview decode.
+        self.call_backgrounds.selection_revision += 1;
         self.call_background = pick.clone();
         if let Some(call) = self.call.as_mut() {
             call.model.background = pick;
@@ -1332,20 +1333,37 @@ impl AppState {
     }
 
     pub(super) fn send_background_command(&mut self, cx: &mut Context<Self>) {
-        let pick = self.call_background.clone();
-        if let Some(choice) = self.call_backgrounds.choice_for(&pick) {
+        if let Some(choice) = self.call_backgrounds.choice_for(&self.call_background) {
             self.send_call_command(CallCommand::SetBackground(choice));
             return;
         }
-        let BackgroundPick::Default(id) = pick else {
+        self.send_call_command(CallCommand::SetBackground(
+            calling::BackgroundChoice::Pending,
+        ));
+        self.download_selected_background(cx);
+    }
+
+    pub fn prepare_preview_backgrounds(&mut self, cx: &mut Context<Self>) {
+        if self.mode.demo {
             return;
-        };
-        let Some(image) = self.call_backgrounds.find(&id).cloned() else {
+        }
+        // Devices and prejoin can open before the backend delivers the launcher.
+        self.preview_backgrounds_pending = self.call_launcher.is_none();
+        if self.preview_backgrounds_pending {
             return;
-        };
+        }
+        self.download_selected_background(cx);
+        self.refresh_call_backgrounds(cx);
+    }
+
+    fn download_selected_background(&mut self, cx: &mut Context<Self>) {
         let Some(launcher) = self.call_launcher.clone() else {
             return;
         };
+        let Some(image) = self.call_backgrounds.begin_download(&self.call_background) else {
+            return;
+        };
+        let id = image.id.clone();
         let cache = self.call_backgrounds.cache.clone();
         let receiver =
             crate::runtime::spawn(
@@ -1353,27 +1371,31 @@ impl AppState {
             );
         cx.spawn(async move |this, cx| {
             let path = receiver.await.ok().flatten();
-            this.update(cx, |state, cx| match path {
-                Some(path) if state.call_background == BackgroundPick::Default(id) => {
+            this.update(cx, |state, cx| {
+                state.call_backgrounds.finish_download(&id);
+                if state.call_background != BackgroundPick::Default(id) {
+                    return;
+                }
+                if let Some(path) = path {
                     state.send_call_command(CallCommand::SetBackground(
                         calling::BackgroundChoice::Image(path),
                     ));
                     // The camera previews in settings and before joining wait for the picture too.
                     cx.notify();
+                } else {
+                    state.raise_notice(
+                        app_base::ui_locale::tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE),
+                        None,
+                        cx,
+                    );
                 }
-                Some(_) => {}
-                None => state.raise_notice(
-                    "That background could not be downloaded".to_owned(),
-                    None,
-                    cx,
-                ),
             })
             .ok();
         })
         .detach();
     }
 
-    pub fn refresh_call_backgrounds(&mut self, cx: &mut Context<Self>) {
+    fn refresh_call_backgrounds(&mut self, cx: &mut Context<Self>) {
         if self.mode.demo || !self.call_backgrounds.needs_refresh() {
             return;
         }
@@ -1392,7 +1414,13 @@ impl AppState {
             this.update(cx, |state, cx| {
                 state.call_backgrounds.refreshing = false;
                 if let Some(catalog) = catalog {
+                    let newly_available = matches!(&state.call_background, BackgroundPick::Default(id)
+                        if state.call_backgrounds.find(id).is_none()
+                            && catalog.iter().any(|image| &image.id == id));
                     state.call_backgrounds.images = catalog;
+                    if newly_available {
+                        state.send_background_command(cx);
+                    }
                 }
                 cx.notify();
             })
@@ -1420,7 +1448,7 @@ impl AppState {
             };
             this.update(cx, |state, cx| {
                 if !is_image_file(&path) {
-                    state.raise_notice("Pick a JPG or PNG picture".to_owned(), None, cx);
+                    state.raise_notice(tr("calls.notice.pick_background_picture"), None, cx);
                     return;
                 }
                 state.call_backgrounds.add_custom(path.clone());
@@ -2318,6 +2346,7 @@ mod tests {
             )))
         );
         assert!(commands.contains(&CallCommand::SetVideoQuality(VideoQuality::Auto)));
+        assert!(commands.contains(&CallCommand::SetBackground(BackgroundChoice::None)));
         assert_eq!(
             load_input(&store),
             DeviceChoice::Device("unplugged-mic".into())
@@ -2739,14 +2768,19 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_default_image_that_is_not_downloaded_yet_sends_nothing(cx: &mut TestAppContext) {
+    fn a_default_image_that_is_not_downloaded_yet_keeps_the_camera_covered(
+        cx: &mut TestAppContext,
+    ) {
         let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.set_call_background(BackgroundPick::Default("office_01".into()), cx)
             })
         });
-        assert_eq!(control.try_recv_command(), None);
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetBackground(BackgroundChoice::Pending))
+        );
     }
 
     #[gpui_kit::test]
