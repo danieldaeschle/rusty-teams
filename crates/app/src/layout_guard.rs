@@ -240,8 +240,9 @@ pub(crate) mod frames {
     use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
     use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
-        ClearChatFilters, FilterMutedChats, FindInChat, OpenActivity, OpenAgents, OpenCalendar,
-        OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenSaved,
+        ClearChatFilters, FilterMutedChats, FindInChat, GoBack, GoForward, OpenActivity,
+        OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab,
+        OpenSaved,
     };
     use crate::views::sidebar::SIDEBAR_SCROLL_DIVIDER;
     use crate::views::sidebar::chat_filter_bar::{
@@ -981,6 +982,125 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn back_and_forward_walk_the_visited_places(cx: &mut TestAppContext) {
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let open = |visual: &mut VisualTestContext, selection: Selection| {
+            state.update(visual, |state, cx| state.select(selection, cx));
+            visual.run_until_parked();
+        };
+        let shown = |visual: &mut VisualTestContext| {
+            visual.executor().advance_clock(Duration::from_secs(1));
+            visual.run_until_parked();
+            let store = state.read_with(visual, |state, _| state.store.clone());
+            let view = reopen_view::load(&store).expect("saved view");
+            (view.tab, view.conversation_id)
+        };
+        let chat = "demo-chat-priya";
+        let channel = "demo-channel-1-1";
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        let at_chat = shown(&mut visual);
+        open(&mut visual, Selection::Channel(channel.to_owned()));
+        let at_channel = shown(&mut visual);
+        assert_eq!(at_channel.1.as_deref(), Some(channel));
+        visual.simulate_keystrokes("ctrl-shift-4");
+        assert_eq!(shown(&mut visual).0, "calendar");
+
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_channel);
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual), at_chat);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual), at_channel);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).0, "calendar");
+        // A new place after going back drops the places ahead.
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        open(&mut visual, Selection::Chat(chat.to_owned()));
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+        // Saved is not a place: Back closes it and stays on the chat.
+        visual.simulate_keystrokes("ctrl-4");
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_some()));
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_none()));
+        assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
+    }
+
+    /// Back that only closes a view on top: the arrow is on with nothing behind, and the channel
+    /// thread below stays open with Forward kept.
+    #[gpui_kit::test]
+    fn back_closes_a_view_on_top_and_keeps_the_thread_below(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let root = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            let posts = store.messages(channel, None, 50).expect("demo posts");
+            let root = posts.iter().find(|post| post.reply_to_id.is_none());
+            root.expect("a demo post").message_id.clone()
+        };
+        let saved = last_view("channels", channel, Some(&root));
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                state.selection = None;
+                reopen_view::save(&state.store, &saved);
+            })
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let shown = |visual: &mut VisualTestContext| {
+            visual.executor().advance_clock(Duration::from_secs(1));
+            visual.run_until_parked();
+            let store = state.read_with(visual, |state, _| state.store.clone());
+            reopen_view::load(&store).expect("saved view")
+        };
+        // The start reopened the thread; the saved view is written on the next change.
+        assert_eq!(
+            state.read_with(&visual, |state, _| state.selection.clone()),
+            Some(Selection::Channel(channel.to_owned()))
+        );
+
+        // Nothing behind the thread: the Back arrow still closes Saved.
+        visual.simulate_keystrokes("ctrl-4");
+        visual.run_until_parked();
+        let back = visual
+            .debug_bounds("shell/title-bar/back")
+            .expect("back arrow rendered");
+        visual.simulate_click(back.center(), Default::default());
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.quick_view.is_none()));
+
+        let chat = "demo-chat-priya";
+        state.update(&mut visual, |state, cx| {
+            state.select(Selection::Chat(chat.to_owned()), cx)
+        });
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        visual.dispatch_action(GoBack);
+        visual.run_until_parked();
+        assert_eq!(shown(&mut visual), saved);
+        // Back closes a new chat and keeps the thread, with Forward still to the chat.
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoBack);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual), saved);
+        visual.dispatch_action(GoForward);
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        // A new chat opened over Calendar: Back closes it and Calendar stays.
+        visual.dispatch_action(OpenCalendar);
+        assert_eq!(shown(&mut visual).tab, "calendar");
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoBack);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual).tab, "calendar");
+    }
+
+    #[gpui_kit::test]
     fn a_chat_that_is_gone_leaves_the_default_start(cx: &mut TestAppContext) {
         let (selection, kept) = reopen(cx, &last_view("chats", "19:gone", None));
         assert_eq!(selection, None);
@@ -1664,6 +1784,7 @@ pub(crate) mod frames {
     const TITLE_SEARCH: &str = "shell/title-bar/search";
     const TITLE_NEIGHBOURS: &[&str] = &[
         "shell/title-bar/leading",
+        "shell/title-bar/navigation",
         "shell/title-bar/mode-pill",
         "shell/title-bar/trailing",
         "shell/title-bar/update",
@@ -1718,6 +1839,26 @@ pub(crate) mod frames {
                 found.push(format!(
                     "@{width}x{height}: search {} leaves the window",
                     describe(search)
+                ));
+            }
+            let arrows = visual
+                .debug_bounds("shell/title-bar/navigation")
+                .expect("back and forward rendered");
+            let leading = visual
+                .debug_bounds("shell/title-bar/leading")
+                .expect("leading rendered");
+            if overlaps(arrows, leading) {
+                found.push(format!(
+                    "@{width}x{height}: arrows {} overlap the leading items {}",
+                    describe(arrows),
+                    describe(leading)
+                ));
+            }
+            // Teams puts Back and Forward right before the search field.
+            let arrows_to_search = f32::from(search.left() - arrows.right());
+            if !(0. ..=12.).contains(&arrows_to_search) {
+                found.push(format!(
+                    "@{width}x{height}: arrows end {arrows_to_search:.1} px before the search"
                 ));
             }
             for neighbour in TITLE_NEIGHBOURS {

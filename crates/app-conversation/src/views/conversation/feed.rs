@@ -488,6 +488,26 @@ impl ConversationView {
         self.open_thread(root_id.to_owned(), window, cx);
     }
 
+    /// Shows the posts of the open channel, or one of its threads, for Back and Forward.
+    pub(in crate::views) fn show_thread(
+        &mut self,
+        channel_id: &str,
+        root_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.open_thread_root();
+        if self.conversation_id().as_deref() != Some(channel_id) || open.as_deref() == root_id {
+            return;
+        }
+        if open.is_some() {
+            self.back_to_threads(cx);
+        }
+        if let Some(root_id) = root_id {
+            self.restore_thread(channel_id, root_id, window, cx);
+        }
+    }
+
     pub(super) fn back_to_threads(&mut self, cx: &mut Context<Self>) {
         self.stop_typing(cx);
         let restored = self.enter_feed_mode();
