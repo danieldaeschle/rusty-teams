@@ -96,8 +96,14 @@ pub fn show_for_launch(activation_token: Option<String>, cx: &mut App) {
         let Some(open) = cx.try_global::<MainWindow>().map(|main| main.open.clone()) else {
             return;
         };
+        let launched = activation_token.is_some();
         hand_activation_token(activation_token);
         let handle = open(cx);
+        if launched && handle.is_none() {
+            // No window took the token: drop it, so an unrelated window opened later
+            // (a ringing call, a toast) is not activated with it.
+            drop_activation_token();
+        }
         if let Some(main) = main_mut(cx) {
             main.handle = handle;
             main.hiding = false;
@@ -134,9 +140,14 @@ pub fn is_hidden(cx: &App) -> bool {
 /// asked for it. Wayland only: the app has no such token elsewhere.
 pub fn hand_activation_token(activation_token: Option<String>) {
     #[cfg(target_os = "linux")]
-    if let Some(token) = activation_token {
-        gpui_linux::hand_activation_token(token);
+    if activation_token.is_some() {
+        gpui_linux::hand_activation_token(activation_token);
     }
     #[cfg(not(target_os = "linux"))]
     drop(activation_token);
+}
+
+fn drop_activation_token() {
+    #[cfg(target_os = "linux")]
+    gpui_linux::hand_activation_token(None);
 }

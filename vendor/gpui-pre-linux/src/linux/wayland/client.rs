@@ -200,10 +200,10 @@ const FRAME_RETRY_INTERVAL: Duration = Duration::from_micros(16_667);
 /// us, waiting for the next toplevel to open or activate. See [`crate::hand_activation_token`].
 static HANDED_ACTIVATION_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-pub(crate) fn hand_activation_token(token: String) {
+pub(crate) fn hand_activation_token(token: Option<String>) {
     *HANDED_ACTIVATION_TOKEN
         .lock()
-        .unwrap_or_else(|poison| poison.into_inner()) = Some(token);
+        .unwrap_or_else(|poison| poison.into_inner()) = token;
 }
 
 pub(crate) fn take_handed_activation_token() -> Option<String> {

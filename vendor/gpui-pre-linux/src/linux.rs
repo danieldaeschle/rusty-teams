@@ -34,8 +34,8 @@ use gpui::WindowingModes;
 /// as a second instance of the app that the desktop launched and that then forwarded its launch
 /// to this one. The next toplevel window this process opens or activates on Wayland uses it, so
 /// the compositor activates that window and ends the launch it started for the token (on GNOME,
-/// the busy cursor). X11 ignores it.
-pub fn hand_activation_token(token: String) {
+/// the busy cursor). `None` drops a token handed before that no window used. X11 ignores it.
+pub fn hand_activation_token(token: Option<String>) {
     #[cfg(feature = "wayland")]
     wayland::hand_activation_token(token);
     #[cfg(not(feature = "wayland"))]

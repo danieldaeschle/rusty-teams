@@ -72,8 +72,12 @@ fn decode(message: &str) -> (Option<&str>, &str) {
 
 /// The token the desktop gave this process for its launch. A process that forwards its launch
 /// hands it on, so the running instance can end the launch when it shows its window.
-fn launch_activation_token() -> Option<String> {
-    if !cfg!(target_os = "linux") {
+///
+/// Only a launch without a command, such as a dock click, has one to hand on. A command run
+/// from a terminal may carry that terminal's own old token, and a running instance from
+/// before this message format would drop a command that comes with a token.
+fn launch_activation_token(command: &str) -> Option<String> {
+    if !cfg!(target_os = "linux") || !command.is_empty() {
         return None;
     }
     std::env::var("XDG_ACTIVATION_TOKEN")
@@ -109,7 +113,7 @@ pub fn claim(name: &str, wait_for_previous: bool, command: &str) -> Claim {
             return Claim::Primary;
         }
         if !wait_for_previous {
-            let token = launch_activation_token();
+            let token = launch_activation_token(command);
             platform::notify_primary(name, &encode(command, token.as_deref()));
             return Claim::Forwarded;
         }
