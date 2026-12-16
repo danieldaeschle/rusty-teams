@@ -186,18 +186,27 @@ impl<R: Remote> SyncEngine<R> {
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
             .remove(message_id)
             .and_then(|record| record.sender_application_id);
-        let apps = self.chat_apps(conversation_id).await?;
-        let matched = sender_application_id.as_deref().and_then(|sender| {
+        let sender_of = |apps: &[ChatApp]| {
+            let sender = sender_application_id.as_deref()?;
             apps.iter()
                 .find(|app| app.has_bot(sender) || app.app_id == sender)
-        });
+                .cloned()
+        };
+        let mut matched = sender_of(&self.chat_apps(conversation_id).await?);
+        if matched.is_none() && sender_application_id.is_some() {
+            let user_apps = self
+                .user_apps
+                .get_or_try_init(|| self.remote.user_apps())
+                .await?;
+            matched = sender_of(user_apps);
+        }
         // A card posted by a person must never reach a bot: that would invoke it as the viewer.
         let app = matched.ok_or(Error::Unsupported("a card from an unknown app"))?;
         let bot_id = sender_application_id
             .filter(|sender| app.has_bot(sender))
             .or_else(|| app.bot_ids.first().cloned())
             .ok_or(Error::Unsupported("a card from an app without a bot"))?;
-        Ok((app.clone(), bot_id))
+        Ok((app, bot_id))
     }
 }
 
