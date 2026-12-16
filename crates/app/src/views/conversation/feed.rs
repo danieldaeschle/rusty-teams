@@ -322,7 +322,7 @@ impl ConversationView {
             return None;
         }
         let proposal_card = self
-            .render_proposal_card(window, cx)
+            .render_proposal_card(false, window, cx)
             .map(|card| div().w_full().pt(px(FEED_CARD_TOP)).child(card));
         if !self.new_post_open {
             let view = cx.entity().downgrade();

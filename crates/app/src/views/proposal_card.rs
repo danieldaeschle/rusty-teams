@@ -22,11 +22,13 @@ use crate::views::composer::{Outgoing, ReplyPreview};
 use crate::views::widgets::icon;
 
 const CARD_MARGIN_X: f32 = 20.;
-const CARD_MARGIN_BOTTOM: f32 = 8.;
+pub const CARD_MARGIN_BOTTOM: f32 = 8.;
 const CARD_PADDING: f32 = 12.;
 const CARD_RADIUS: f32 = 10.;
 const CARD_GAP: f32 = 8.;
 const BUTTON_HEIGHT: f32 = 28.;
+const SLIM_BAR_INSET: f32 = 6.;
+pub const SLIM_BAR_HEIGHT: f32 = BUTTON_HEIGHT + 2. * SLIM_BAR_INSET;
 const BUTTON_RADIUS: f32 = 7.;
 const BODY_LINE_HEIGHT: f32 = 20.;
 const BODY_MAX_LINES: f32 = 12.;
@@ -154,8 +156,9 @@ fn slim_bar(selector: &'static str, text: String) -> Div {
         .flex_none()
         .mx(px(CARD_MARGIN_X))
         .mb(px(CARD_MARGIN_BOTTOM))
-        .px(px(CARD_PADDING))
-        .h(px(BUTTON_HEIGHT + CARD_GAP))
+        .pl(px(CARD_PADDING))
+        .pr(px(SLIM_BAR_INSET))
+        .h(px(SLIM_BAR_HEIGHT))
         .gap(px(CARD_GAP))
         .items_center()
         .rounded(px(CARD_RADIUS))

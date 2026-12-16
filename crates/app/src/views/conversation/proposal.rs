@@ -24,8 +24,24 @@ pub(super) struct Feedback {
 }
 
 impl ConversationView {
+    /// Above the chat composer the free-writing bar floats over the timeline, so the chat is not cut off above it.
+    pub(super) fn render_floating_free_writing_bar(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.draft_active {
+            return None;
+        }
+        let conversation_id = self.conversation_id()?;
+        if agent_api::proposal(&conversation_id, cx).is_some() {
+            return None;
+        }
+        self.render_free_writing_bar(&conversation_id, cx)
+    }
+
     pub(super) fn render_proposal_card(
         &self,
+        floating_free_writing: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -36,7 +52,9 @@ impl ConversationView {
         let Some(entry) = agent_api::proposal(&conversation_id, cx) else {
             let bars: Vec<AnyElement> = [
                 self.render_revision_bar(&conversation_id, cx),
-                self.render_free_writing_bar(&conversation_id, cx),
+                (!floating_free_writing)
+                    .then(|| self.render_free_writing_bar(&conversation_id, cx))
+                    .flatten(),
             ]
             .into_iter()
             .flatten()
