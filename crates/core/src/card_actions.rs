@@ -56,6 +56,14 @@ impl<R: Remote> SyncEngine<R> {
         Ok(apps)
     }
 
+    pub async fn user_apps(&self) -> Result<&[ChatApp]> {
+        let apps = self
+            .user_apps
+            .get_or_try_init(|| self.remote.user_apps())
+            .await?;
+        Ok(apps)
+    }
+
     pub async fn dialog_identity(&self) -> Result<DialogIdentity> {
         let user_id = self.my_user_id().await?;
         self.ensure_display_name().await?;
@@ -194,11 +202,7 @@ impl<R: Remote> SyncEngine<R> {
         };
         let mut matched = sender_of(&self.chat_apps(conversation_id).await?);
         if matched.is_none() && sender_application_id.is_some() {
-            let user_apps = self
-                .user_apps
-                .get_or_try_init(|| self.remote.user_apps())
-                .await?;
-            matched = sender_of(user_apps);
+            matched = sender_of(self.user_apps().await?);
         }
         // A card posted by a person must never reach a bot: that would invoke it as the viewer.
         let app = matched.ok_or(Error::Unsupported("a card from an unknown app"))?;
