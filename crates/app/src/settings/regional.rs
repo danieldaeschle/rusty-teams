@@ -35,6 +35,8 @@ pub fn rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
         .unwrap_or_default();
     let region_label = |region: Option<Region>| match region {
         Some(region) => region.label(),
+        // `LANG=C` or no locale at all: nothing to name in brackets.
+        None if system_region.is_empty() => tr("settings.appearance.language.follow_system"),
         None => tr_with(
             "settings.appearance.region.follow_system",
             &[("region", &system_region)],
