@@ -46,7 +46,7 @@ A bot check (`PR gate`) runs on every PR that is not a draft. Until it passes, t
 | Scope | No planning folders (`openspec/`, `.specify/`, `.kiro/`). A change to `vendor/` says why in the description |
 | Open PRs | At most 5 open PRs, drafts included |
 
-A PR that passes gets `status: needs review` and goes into the review queue. `gate: no visual` and `gate: skip` are for maintainers only.
+A PR that passes gets `status: needs review` and goes into the review queue. Maintainers review and mark it ready to merge. The [lead and the deputy](README.md#team) merge. `gate: no visual` and `gate: skip` are for the lead and the deputy.
 
 ## Build and test
 

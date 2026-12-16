@@ -41,7 +41,7 @@ Open these files first.
 
 ## Before the PR leaves draft
 
-Do this without being asked, before you mark the PR ready for review. Leave it a draft until every item below is in the description. The PR template's HTML comments do not count: a section that is only a comment is empty. The PR gate check enforces the same list (CONTRIBUTING.md, "When a PR is ready for review"). `gate: no visual` and `gate: skip` are for maintainers only.
+Do this without being asked, before you mark the PR ready for review. Leave it a draft until every item below is in the description. The PR template's HTML comments do not count: a section that is only a comment is empty. The PR gate check enforces the same list (CONTRIBUTING.md, "When a PR is ready for review"). `gate: no visual` and `gate: skip` are for the lead and the deputy ([README](README.md#team)).
 
 The body follows the PR template: `## Summary` shown first (a few sentences, a Before/After table, the screenshot), then `## Review`, `## Tests`, `## Problem` (when item 2 applies) and `## AI model`, collapsed as `<details><summary>Tests</summary>` blocks. A plain `##` heading counts the same.
 

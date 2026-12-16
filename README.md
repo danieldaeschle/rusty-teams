@@ -227,6 +227,14 @@ sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfo
 
 Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) maps each area to its files.
 
+## Team
+
+**[Daniel Däschle](https://github.com/danieldaeschle)** leads the project.
+
+**[Joachim Mild](https://github.com/d0dg3r)** is deputy.
+
+They review and merge. Maintainers review and mark a pull request ready to merge. They are added here.
+
 ## License
 
 [MIT](LICENSE)
