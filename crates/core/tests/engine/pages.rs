@@ -1154,3 +1154,77 @@ async fn a_catch_up_without_any_boundary_keeps_the_stored_messages_in_view() {
     assert_eq!(state.oldest_loaded, Some(base() + Duration::minutes(10)));
     assert_eq!(shown(&engine), ["m0010"]);
 }
+
+#[tokio::test]
+async fn folder_chats_load_once_without_advancing_recent_pages() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = numbered_chats(10);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+    let id = "19:older@unq.gbl.spaces";
+    fake.fetchable_chats
+        .lock()
+        .unwrap()
+        .push(chat(id, Some("Older"), 1, 0, ME, false));
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                conversation_ids: vec![id.into(), id.into(), "19:channel@thread.tacv2".into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    assert!(engine.store().chat(id).unwrap().is_some());
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 1);
+    assert_eq!(engine.load_older_chats().await.unwrap(), 5);
+}
+
+#[tokio::test]
+async fn folder_chat_missing_from_lookup_uses_history() {
+    let fake = Arc::new(Fake::default());
+    let id = "19:older@unq.gbl.spaces";
+    let mut chats = numbered_chats(15);
+    chats[8].id = id.into();
+    *fake.chats.lock().unwrap() = chats;
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                conversation_ids: vec![id.into(), id.into(), "19:channel@thread.tacv2".into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    engine.fill_folder_chats().await.unwrap();
+    assert!(engine.store().chat(id).unwrap().is_some());
+    assert_eq!(*fake.single_chat_calls.lock().unwrap(), 1);
+    assert_eq!(engine.load_older_chats().await.unwrap(), 5);
+}

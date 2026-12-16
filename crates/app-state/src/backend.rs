@@ -851,6 +851,9 @@ async fn refresh_loop(
                     continue;
                 }
                 let folders = engine.refresh_folders().await;
+                if let Err(error) = engine.fill_folder_chats().await {
+                    crate::diagnostics::record(format!("sync: folder chats unavailable: {error}"));
+                }
                 clock.record(resync, started, true, folders.is_ok());
                 if let Err(error) = folders {
                     crate::diagnostics::record(format!(

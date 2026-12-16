@@ -162,6 +162,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     older_links_dropped: Mutex<HashMap<String, String>>,
     /// One chat list line fill at a time ([`Self::fill_unknown_lines`]).
     pub(crate) line_fill_running: AtomicBool,
+    /// Folder conversation ids that could not be fetched individually or from a fallback page.
+    pub(crate) folder_chat_misses: Mutex<HashSet<String>>,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -208,6 +210,7 @@ impl<R: Remote> SyncEngine<R> {
             older_links_read: Mutex::default(),
             older_links_dropped: Mutex::default(),
             line_fill_running: AtomicBool::new(false),
+            folder_chat_misses: Mutex::default(),
         }
     }
 

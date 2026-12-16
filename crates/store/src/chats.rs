@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Row, params};
@@ -120,6 +120,17 @@ impl Store {
         let rows = statement.query_map([json_ids(chat_ids)], |row| {
             Ok((row.get::<_, String>(0)?, optional_from_millis(row.get(1)?)))
         })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn existing_chat_ids(&self, chat_ids: &[String]) -> Result<HashSet<String>> {
+        if chat_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let connection = self.read()?;
+        let mut statement = connection
+            .prepare_cached("SELECT id FROM chats WHERE id IN (SELECT value FROM json_each(?1))")?;
+        let rows = statement.query_map([json_ids(chat_ids)], |row| row.get::<_, String>(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

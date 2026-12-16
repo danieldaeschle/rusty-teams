@@ -276,6 +276,111 @@ impl<R: Remote> SyncEngine<R> {
         store_chat_paging(&self.store, &paging)
     }
 
+    /// Folder membership is independent of the recent-chat paging cursor.
+    pub async fn fill_folder_chats(&self) -> Result<()> {
+        use futures_util::{StreamExt, stream};
+        let mut candidates = std::collections::BTreeSet::new();
+        for folder in self.store.folders()? {
+            if !matches!(folder.kind.as_str(), "Favorites" | "UserCreated") {
+                continue;
+            }
+            for id in folder.conversation_ids {
+                if id.ends_with("@unq.gbl.spaces") {
+                    candidates.insert(id);
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let candidate_list: Vec<String> = candidates.iter().cloned().collect();
+        let existing = self.store.existing_chat_ids(&candidate_list)?;
+        let misses = self.folder_chat_misses.lock().unwrap().clone();
+        let missing: Vec<String> = candidates
+            .into_iter()
+            .filter(|id| !existing.contains(id) && !misses.contains(id))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let me = self.my_user_id().await?;
+        let mut requests = stream::iter(missing)
+            .map(|id: String| async move {
+                let result = self.remote.chat(&id).await;
+                (id, result)
+            })
+            .buffer_unordered(3);
+        let mut items = Vec::new();
+        let mut unresolved = Vec::new();
+        let mut permanent_misses = Vec::new();
+        let mut first_error = None;
+        while let Some((id, result)) = requests.next().await {
+            match result {
+                Ok(chat) if chat.id == id => items.push(chat),
+                Ok(_) => permanent_misses.push(id),
+                Err(Error::Graph(graph::Error::Session(session::Error::Api {
+                    status: 404,
+                    ..
+                }))) => unresolved.push(id),
+                Err(
+                    Error::Graph(graph::Error::NotAMember)
+                    | Error::UnknownConversation(_)
+                    | Error::Unsupported(_)
+                    | Error::Graph(graph::Error::Session(session::Error::Api {
+                        status: 400 | 403,
+                        ..
+                    })),
+                ) => permanent_misses.push(id),
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        // Live messages or normal pagination may have filled a row during the fetch.
+        if !items.is_empty() {
+            let fetched_ids: Vec<String> = items.iter().map(|chat| chat.id.clone()).collect();
+            let now_existing = self.store.existing_chat_ids(&fetched_ids)?;
+            let page = ChatsPage {
+                items: items
+                    .into_iter()
+                    .filter(|chat| !now_existing.contains(&chat.id))
+                    .collect(),
+                next_link: None,
+            };
+            if !page.items.is_empty() {
+                self.store_older_page(&me, &page)?;
+                let _ = self.events.send(CoreEvent::SidebarChanged);
+            }
+        }
+        // Try one history page only for genuine lookup misses. A chat removed
+        // by visibility rules must never cause a history scan.
+        if !unresolved.is_empty() {
+            let now_existing = self.store.existing_chat_ids(&unresolved)?;
+            let still_missing = unresolved.iter().any(|id| !now_existing.contains(id));
+            if still_missing && self.has_older_chats() {
+                self.load_older_chats().await?;
+            }
+            let after_page = self.store.existing_chat_ids(&unresolved)?;
+            for id in unresolved {
+                if !after_page.contains(&id) {
+                    permanent_misses.push(id);
+                }
+            }
+        }
+        if !permanent_misses.is_empty() {
+            self.folder_chat_misses
+                .lock()
+                .unwrap()
+                .extend(permanent_misses);
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn has_older_chats(&self) -> bool {
         self.chat_paging.lock().unwrap().has_more()
     }
