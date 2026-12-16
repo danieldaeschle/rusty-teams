@@ -609,6 +609,14 @@ impl ConversationView {
         }
         state.engine.as_ref()?.first_unread_message_id(chat_id)
     }
+    pub(super) fn my_user_id(&self, cx: &App) -> Option<String> {
+        let app = self.app.read(cx);
+        app.directory
+            .me
+            .as_ref()
+            .map(|me| me.user_id.clone())
+            .or_else(|| app.store.meta(META_USER_ID).ok().flatten())
+    }
     pub(super) fn row_context(&self, cx: &App) -> RowContext {
         let now = Local::now();
         let app = self.app.read(cx);
@@ -629,7 +637,12 @@ impl ConversationView {
         RowContext {
             offset: app_base::format::Zone::Local,
             today: now.date_naive(),
-            my_user_id: app.store.meta(META_USER_ID).ok().flatten(),
+            my_user_id: app
+                .directory
+                .me
+                .as_ref()
+                .map(|me| me.user_id.clone())
+                .or_else(|| app.store.meta(META_USER_ID).ok().flatten()),
             names,
             pending_reactions: self.pending_reactions.clone(),
             card_overrides,
@@ -812,8 +825,10 @@ impl ConversationView {
             .chain(forward_sender_ids(records))
             .filter(|user_id| !context.names.contains_key(user_id))
             .collect();
-        for (user_id, name) in resolve_names(self.app.read(cx), &unnamed_ids) {
-            context.names.entry(user_id).or_insert(name);
+        if !unnamed_ids.is_empty() {
+            for (user_id, name) in resolve_names(self.app.read(cx), &unnamed_ids) {
+                context.names.entry(user_id).or_insert(name);
+            }
         }
         for record in records {
             if let (Some(user_id), Some(name)) = (&record.sender_id, &record.sender_name) {
@@ -1184,7 +1199,7 @@ impl ConversationView {
         let Some(newest_cached) = newest_cached else {
             return;
         };
-        let Some(my_user_id) = self.row_context(cx).my_user_id else {
+        let Some(my_user_id) = self.my_user_id(cx) else {
             return;
         };
         let store = self.app.read(cx).store.clone();
@@ -1305,9 +1320,18 @@ impl ConversationView {
         let Some(engine) = state.engine.as_ref() else {
             return (HashMap::new(), HashMap::new());
         };
+        let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.as_str());
         let mut receipts = HashMap::new();
         let mut labels = HashMap::new();
         for record in records {
+            if let Some(me) = my_user_id
+                && !record
+                    .sender_id
+                    .as_deref()
+                    .is_some_and(|sender| sender.eq_ignore_ascii_case(me))
+            {
+                continue;
+            }
             let receipt_state = engine.receipt_state_for(record);
             if let Some(label) = crate::rows::receipt_label(&receipt_state) {
                 labels.insert(record.message_id.clone(), label);
