@@ -226,8 +226,7 @@ fn bundle_id(executable: &Path) -> Option<String> {
 /// `microsoft-edge-stable`. Brave's desktop file is `brave-browser.desktop` while the
 /// executable on some distributions is `brave`. Vivaldi's desktop file is `vivaldi-stable.desktop`
 /// while `vivaldi` and `vivaldi-stable` are the same program, listed as `vivaldi`. Fedora's
-/// `firefox` package ships `org.mozilla.firefox.desktop`, the Flathub app id, so that entry
-/// falls back to `firefox` on PATH when the Flatpak is not installed.
+/// `firefox` RPM ships the Flathub id, `org.mozilla.firefox.desktop`.
 fn desktop_entry_match<'a>(
     entry: &str,
     installed: &'a [InstalledBrowser],
