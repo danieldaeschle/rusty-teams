@@ -9,8 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use app_base::release_feed::{self, AvailableUpdate};
+use app_ui_kit::render::{layout_blocks, render_blocks, strip_image_placeholders};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::*;
 
@@ -519,13 +521,17 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
     };
     // Only the buttons close it, so the stage and the open flag stay in step.
     let notes_el = notes.map(|text| {
+        let html = teams_core::markdown_to_html(&text);
+        let blocks = strip_image_placeholders(layout_blocks(&teams_core::html_to_spans(&html)));
         div()
             .mt(px(4.))
+            .max_h(px(220.))
             .p(px(10.))
             .rounded(px(6.))
             .bg(theme::surface())
             .text_sm()
-            .child(text)
+            .overflow_y_scrollbar()
+            .child(render_blocks(&blocks, "update-notes", false, cx))
     });
     let content = v_flex()
         .gap(px(8.))
