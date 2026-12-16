@@ -231,24 +231,10 @@ Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.
 
 ### Maintainers
 
-<table>
-  <tr>
-    <td align="center" width="140">
-      <a href="https://github.com/danieldaeschle">
-        <img src="https://github.com/danieldaeschle.png?size=200" width="100" alt="Daniel Däschle"><br>
-        <b>Daniel Däschle</b>
-      </a><br>
-      <sub>Creator, maintainer</sub>
-    </td>
-    <td align="center" width="140">
-      <a href="https://github.com/d0dg3r">
-        <img src="https://github.com/d0dg3r.png?size=200" width="100" alt="Joe Mild"><br>
-        <b>Joe Mild</b>
-      </a><br>
-      <sub>Maintainer</sub>
-    </td>
-  </tr>
-</table>
+<a href="https://github.com/danieldaeschle"><img src="https://images.weserv.nl/?url=github.com/danieldaeschle.png&mask=circle&w=200" width="100" alt="Daniel Däschle"></a>
+<a href="https://github.com/d0dg3r"><img src="https://images.weserv.nl/?url=github.com/d0dg3r.png&mask=circle&w=200" width="100" alt="Joe Mild"></a>
+
+**[Daniel Däschle](https://github.com/danieldaeschle)** (creator) · **[Joe Mild](https://github.com/d0dg3r)**
 
 ### Everyone who contributed
 
