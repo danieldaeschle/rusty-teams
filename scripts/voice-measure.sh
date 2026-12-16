@@ -9,7 +9,7 @@ work=$(realpath -m "$2")
 repo=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$work"
 cargo build -q -p calling --release --example echo_call --example mic_chain_wav --example voice_bands --manifest-path "$repo/Cargo.toml"
-examples="${CARGO_TARGET_DIR:-$repo/target}/release/examples"
+examples="$(cd "$repo" && realpath -m "${CARGO_TARGET_DIR:-target}")/release/examples"
 
 node "$repo/scripts/voice-echo-web.mjs" "$speech" "$work/web-received.wav" 50 >/dev/null
 CALLING_AUDIO=file CALLING_AUDIO_FILE="$speech" "$examples/echo_call" --wav "$work/ours-received.wav" --seconds 45 >"$work/echo_call.log"

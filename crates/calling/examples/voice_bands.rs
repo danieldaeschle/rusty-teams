@@ -110,6 +110,10 @@ fn split_at_longest_pause(samples: &[i16], after: bool) -> &[i16] {
             _ => {}
         }
     }
+    if best_length == 0 {
+        eprintln!("no pause to split at: --part needs an Echo test call recording");
+        std::process::exit(1);
+    }
     if after {
         &samples[((best_start + best_length) * PAUSE_WINDOW).min(samples.len())..]
     } else {

@@ -332,14 +332,47 @@ pub(super) async fn record_track(
     tone_hz: f32,
 ) {
     let mut stream = NativeAudioStream::new(track, SAMPLE_RATE as i32, 1);
+    let mut expected_next: Option<std::time::Instant> = None;
     while let Some(frame) = stream.next().await {
+        let arrived = std::time::Instant::now();
         let mut recording = recording.lock().await;
+        let missing = expected_next.map_or(0, |expected| {
+            missing_samples(arrived.saturating_duration_since(expected))
+        });
+        let new_length = recording.samples.len() + missing;
+        recording.samples.resize(new_length, 0);
         recording.samples.extend_from_slice(&frame.data);
+        expected_next = Some(
+            arrived + Duration::from_secs_f64(frame.data.len() as f64 / f64::from(SAMPLE_RATE)),
+        );
         recording.current_second.extend_from_slice(&frame.data);
         if recording.current_second.len() >= SAMPLE_RATE as usize {
             let second: Vec<i16> = std::mem::take(&mut recording.current_second);
             let summary = (rms(&second), tone_ratio(&second, tone_hz));
             recording.per_second.push(summary);
         }
+    }
+}
+
+const RECORDING_GAP_TOLERANCE: Duration = Duration::from_millis(50);
+
+/// The remote track delivers nothing while no packets arrive (DTX), so the WAV gets the gap as
+/// silence and keeps the call's timeline.
+fn missing_samples(late_by: Duration) -> usize {
+    if late_by <= RECORDING_GAP_TOLERANCE {
+        return 0;
+    }
+    (late_by.as_secs_f64() * f64::from(SAMPLE_RATE)) as usize
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+
+    #[test]
+    fn jitter_adds_nothing_and_a_gap_becomes_silence() {
+        assert_eq!(missing_samples(Duration::from_millis(5)), 0);
+        assert_eq!(missing_samples(Duration::from_millis(50)), 0);
+        assert_eq!(missing_samples(Duration::from_secs(2)), 96_000);
     }
 }

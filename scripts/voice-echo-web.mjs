@@ -17,21 +17,24 @@ const MENU_STEPS = ['settings and more', 'settings', 'devices', 'make a test cal
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const log = (message) => console.error(`[${new Date().toISOString().slice(11, 19)}] ${message}`);
 
-// Keeps every received audio frame (channel 0) until the page is asked for it.
+// Keeps every received audio frame (channel 0) per track until the page is asked for it.
 const RECORDER = `(() => {
-  window.__received = { chunks: [], sampleRates: new Set() };
+  window.__received = [];
   const tapped = new WeakSet();
   const tap = async (track) => {
     tapped.add(track);
+    const recording = { chunks: [], length: 0, sampleRates: new Set() };
+    window.__received.push(recording);
     const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
     for (;;) {
       const { value, done } = await reader.read();
       if (done) return;
       const samples = new Float32Array(value.numberOfFrames);
       value.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
-      window.__received.sampleRates.add(value.sampleRate);
+      recording.sampleRates.add(value.sampleRate);
       value.close();
-      window.__received.chunks.push(samples);
+      recording.chunks.push(samples);
+      recording.length += samples.length;
     }
   };
   setInterval(() => {
@@ -43,16 +46,18 @@ const RECORDER = `(() => {
   }, 200);
 })();`;
 
+// The track that carried the call is the longest one; a renegotiation leaves short ones behind.
 const RECEIVED_PCM = `(() => {
-  const chunks = window.__received.chunks;
-  const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const recording = window.__received.reduce((longest, candidate) => (!longest || candidate.length > longest.length ? candidate : longest), null);
+  if (!recording || recording.length === 0) return { base64: '', sampleRates: [] };
+  const { chunks, length } = recording;
   const pcm = new Int16Array(length);
   let offset = 0;
   for (const chunk of chunks) for (const sample of chunk) pcm[offset++] = Math.max(-32768, Math.min(32767, Math.round(sample * 32768)));
   let binary = '';
   const bytes = new Uint8Array(pcm.buffer);
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  return { base64: btoa(binary), sampleRates: [...window.__received.sampleRates] };
+  return { base64: btoa(binary), sampleRates: [...recording.sampleRates] };
 })()`;
 
 const INBOUND_AUDIO = `(async () => {
@@ -156,10 +161,16 @@ try {
   if (!(await tab.waitFor(CONNECTED, CONNECT_LIMIT_MS))) throw new Error('test call did not connect');
   log('test call connected');
   const started = Date.now();
-  while (Date.now() - started < listenMs && !(await tab.evaluate(ALL_CLOSED))) await delay(1_000);
+  let inbound = [];
+  while (Date.now() - started < listenMs && !(await tab.evaluate(ALL_CLOSED))) {
+    const current = await tab.evaluate(INBOUND_AUDIO);
+    if (current.length) inbound = current;
+    await delay(1_000);
+  }
   log(`listened ${Math.round((Date.now() - started) / 1000)} s`);
-  console.log(JSON.stringify(await tab.evaluate(INBOUND_AUDIO)));
+  console.log(JSON.stringify(inbound));
   const { base64, sampleRates } = await tab.evaluate(RECEIVED_PCM);
+  if (!base64) throw new Error('no audio received');
   if (sampleRates.some((rate) => rate !== SAMPLE_RATE)) throw new Error(`received audio at ${sampleRates} Hz, expected ${SAMPLE_RATE}`);
   writeFileSync(outputPath, wav(Buffer.from(base64, 'base64')));
   log(`wrote ${outputPath}`);
