@@ -164,6 +164,71 @@ impl AppState {
         }
     }
 
+    /// "Meet now" in a channel header. The meeting has no post yet: the call joins the channel
+    /// without one and the calling service posts the "Meeting started" root of the thread, as
+    /// for the Teams web client.
+    pub fn start_channel_meeting(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        if self.call.is_some() {
+            self.show_call(true, cx);
+            return;
+        }
+        // A second click while the tenant lookup runs must not stage the prejoin twice.
+        if self.meet_now_pending {
+            return;
+        }
+        if self.mode.demo {
+            let target = MeetingTarget {
+                thread_id: channel_id.to_owned(),
+                message_id: None,
+                tenant_id: "demo-tenant".to_owned(),
+                organizer_id: "demo-organizer".to_owned(),
+                meeting_data: None,
+            };
+            self.join_resolved_meeting(target, JoinMode::Prejoin, cx);
+            return;
+        }
+        let (Some(engine), Some(organizer_id)) = (
+            self.engine.clone(),
+            self.directory.me.as_ref().map(|me| me.user_id.clone()),
+        ) else {
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_connected"),
+                None,
+                cx,
+            );
+            return;
+        };
+        let thread_id = channel_id.to_owned();
+        self.meet_now_pending = true;
+        let receiver = runtime::spawn(async move { engine.my_tenant_id().await });
+        cx.spawn(async move |this, cx| {
+            let tenant_id = receiver.await.ok().and_then(Result::ok);
+            this.update(cx, |state, cx| {
+                state.meet_now_pending = false;
+                match tenant_id {
+                    Some(tenant_id) => state.join_resolved_meeting(
+                        MeetingTarget {
+                            thread_id,
+                            message_id: None,
+                            tenant_id,
+                            organizer_id,
+                            meeting_data: None,
+                        },
+                        JoinMode::Prejoin,
+                        cx,
+                    ),
+                    None => state.raise_notice(
+                        app_base::ui_locale::tr("calls.notice.meet_now_failed"),
+                        None,
+                        cx,
+                    ),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn start_meet_now(&mut self, cx: &mut Context<Self>) {
         if self.call.is_some() {
             self.show_call(true, cx);
@@ -241,6 +306,26 @@ mod tests {
     use store::Store;
 
     use crate::app_state::{AppState, Mode};
+
+    #[gpui_kit::test]
+    fn meet_now_in_a_channel_joins_the_channel_without_a_post(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        let channel = "19:channel@thread.tacv2";
+        app.update(cx, |state, cx| state.start_channel_meeting(channel, cx));
+        app.read_with(cx, |state, _| {
+            let join = &state.prejoin.as_ref().expect("prejoin").join;
+            assert_eq!(join.target.thread_id, channel);
+            assert_eq!(join.target.message_id, None);
+            assert_eq!(join.conversation_id.as_deref(), Some(channel));
+            assert!(state.call.is_none());
+        });
+    }
 
     #[gpui_kit::test]
     fn meet_now_opens_the_prejoin_like_teams(cx: &mut TestAppContext) {

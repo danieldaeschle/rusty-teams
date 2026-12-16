@@ -1882,6 +1882,7 @@ impl AppState {
         meeting: Option<LiveMeeting>,
         cx: &mut Context<Self>,
     ) {
+        self.anchor_started_channel_meeting(&conversation_id, meeting.as_ref(), cx);
         let changed = match meeting {
             Some(mut meeting) => {
                 // A refresh must not restart the clock when the server omits startTime.
@@ -1907,6 +1908,35 @@ impl AppState {
             cx.emit(AppEvent::LiveMeeting);
             cx.notify();
         }
+    }
+
+    /// A channel meeting started here has no post yet: the calling service posts "Meeting
+    /// started" once the call runs. Its id anchors the meeting chat and a later rejoin, which
+    /// without it would start another meeting.
+    fn anchor_started_channel_meeting(
+        &mut self,
+        conversation_id: &str,
+        meeting: Option<&LiveMeeting>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(message_id) = meeting
+            .and_then(|meeting| meeting.message_id.as_deref())
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id != "0")
+        else {
+            return;
+        };
+        let Some(target) = self
+            .call
+            .as_mut()
+            .and_then(|call| call.meeting_target.as_mut())
+            .filter(|target| target.thread_id == conversation_id && target.message_id.is_none())
+        else {
+            return;
+        };
+        target.message_id = Some(message_id.to_owned());
+        cx.emit(AppEvent::Call);
+        cx.notify();
     }
 
     pub fn on_thread_changed(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
@@ -3460,6 +3490,44 @@ mod tests {
                 state.toggle_call_chat(cx);
                 assert_eq!(state.call_chat_thread().as_deref(), Some(chat));
                 assert_eq!(state.call_chat_target().unwrap().thread_root, None);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_meeting_started_here_anchors_to_its_post_once_it_appears(cx: &mut TestAppContext) {
+        let channel = "19:channel@thread.tacv2";
+        let (app, _control) = app_with_commands(cx, live_meeting(false), Some(channel));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: channel.into(),
+                    message_id: None,
+                    ..main_target()
+                });
+                assert!(state.call_chat_target().is_none());
+                let started = |message_id: &str| calling::meeting::LiveMeeting {
+                    thread_id: channel.into(),
+                    message_id: Some(message_id.into()),
+                    conversation_url: None,
+                    expiration: None,
+                    organizer_id: None,
+                    tenant_id: None,
+                    meeting_code: None,
+                    passcode: None,
+                };
+                state.apply_live_meeting("19:other@thread.tacv2".into(), Some(started("1")), cx);
+                assert!(state.call_chat_target().is_none());
+                state.apply_live_meeting(channel.into(), Some(started("1790000000000")), cx);
+                let target = state.call.as_ref().unwrap().meeting_target.clone().unwrap();
+                assert_eq!(target.message_id.as_deref(), Some("1790000000000"));
+                assert_eq!(
+                    state.call_chat_target().unwrap().thread_root,
+                    Some("1790000000000")
+                );
+                state.apply_live_meeting(channel.into(), Some(started("2")), cx);
+                let target = state.call.as_ref().unwrap().meeting_target.clone().unwrap();
+                assert_eq!(target.message_id.as_deref(), Some("1790000000000"));
             })
         });
     }
