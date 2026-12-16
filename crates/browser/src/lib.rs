@@ -6,10 +6,13 @@ mod broker;
 mod broker_sso;
 mod browser;
 mod config;
+mod devtools;
 mod error;
 mod host;
 mod http;
 mod launch;
+mod pipe;
+mod pipe_transport;
 mod process;
 mod sign_in_choice;
 mod sign_in_ready;
@@ -22,14 +25,16 @@ pub use bidi_transport::{BidiTransport, session_transport};
 pub use broker_sso::broker_sso;
 pub use browser::{Browser, RendererState, Status, Timeouts, tenant_start_url};
 pub use config::{
-    Config, ConfigInputs, DEFAULT_PORT, Engine, FIREFOX_PROFILE_NAME, PROFILE_NAME, Platform,
-    flatpak_profile_folders, windows_path_to_wsl,
+    Config, ConfigInputs, DEBUG_PORT_ENV, DEFAULT_PORT, Engine, FIREFOX_PROFILE_NAME, PROFILE_NAME,
+    Platform, flatpak_profile_folders, requested_debug_port, windows_path_to_wsl,
 };
 pub use error::BrowserError;
 pub use launch::{
     ArgumentSpec, LaunchRequest, Launcher, Owner, SystemLauncher, chrome_arguments,
     firefox_arguments, own_port, own_port_with_fallbacks, user_agent,
 };
+pub use pipe::PipeConnection;
+pub use pipe_transport::PipeTransport;
 pub use sign_in_choice::{InstalledBrowser, SignInBrowser, automatic_browser, installed_browsers};
 pub use targets::{APPS, App, LoginState, Mode, PERSONAL_APPS, Tab};
 pub use watchdog::{BrowserEvent, Watchdog, WatchdogConfig};

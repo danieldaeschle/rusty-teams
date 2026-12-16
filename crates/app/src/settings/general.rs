@@ -481,6 +481,9 @@ fn sign_in_browser_row() -> AnyElement {
     static AUTOMATIC: LazyLock<Option<String>> = LazyLock::new(|| {
         browser::automatic_browser(&INSTALLED).map(|browser| browser.name.clone())
     });
+    // Read once: choosing another browser restarts the app.
+    static LISTENS_ON_PORT: LazyLock<bool> =
+        LazyLock::new(|| browser::Config::detect().is_ok_and(|config| config.listens_on_port()));
 
     let saved = SignInBrowser::load();
     let automatic_label = match AUTOMATIC.as_deref() {
@@ -520,9 +523,16 @@ fn sign_in_browser_row() -> AnyElement {
         .collect();
     let current_label =
         current_label.unwrap_or_else(|| tr("settings.general.sign_in_browser_automatic"));
+    let mut detail = tr("settings.general.sign_in_browser_detail");
+    if *LISTENS_ON_PORT {
+        detail = format!(
+            "{detail} {}",
+            tr("settings.general.sign_in_browser_port_note")
+        );
+    }
     control_row(
         tr("settings.general.sign_in_browser"),
-        tr("settings.general.sign_in_browser_detail"),
+        detail,
         select("settings-sign-in-browser", current_label, false, choices),
     )
     .into_any_element()

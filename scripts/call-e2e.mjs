@@ -4,6 +4,8 @@
 // and process loopback records what the app plays. Both directions must show speech with pauses.
 // After audio it runs the video, screen share, mute and rejoin scenarios and judges each from both sides' stats.
 // Usage: node scripts/call-e2e.mjs <work dir> [meeting link]
+// On Linux and macOS the app's sign-in Chrome talks over a private pipe and has no port: start the
+// app with TEAMS_DEBUG_PORT=1 for OWN_CDP (anything on the computer can then drive that session).
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { Browser, FAKE_MEDIA, NO_L16, PEER_HOOK, PEER_STATS } from './teams-web-cdp.mjs';
