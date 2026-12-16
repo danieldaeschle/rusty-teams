@@ -6099,6 +6099,79 @@ mod frames {
         assert_eq!(open_view, Some(QuickView::Saved));
         assert!(still_collapsed, "the shortcut must not expand Quick views");
     }
+
+    #[gpui_kit::test]
+    fn compact_density_aligns_own_and_other_messages_left(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let window_size = size(px(1280.), px(800.));
+        visual.simulate_resize(window_size);
+        let window = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: window_size,
+        };
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-priya".to_owned()), cx);
+            });
+        });
+        let bubbles = |visual: &mut VisualTestContext| -> Vec<Bounds<Pixels>> {
+            let mut found: Vec<Bounds<Pixels>> = BUBBLE_TAGS
+                .iter()
+                .filter_map(|tag| visual.debug_bounds(tag))
+                .collect();
+            found.sort_by(|left, right| f32::from(left.top()).total_cmp(&f32::from(right.top())));
+            found
+        };
+
+        collect(&mut visual, Some(TIMELINE_TAG));
+        let comfy = bubbles(&mut visual);
+        assert!(comfy.len() >= 2, "expected own and other bubbles in comfy");
+        assert!(
+            comfy[0].left() > comfy[1].left(),
+            "comfy keeps own message right-aligned: own {:?} other {:?}",
+            comfy[0],
+            comfy[1]
+        );
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.save_chat_setting(
+                    teams_core::ChatSettingChange::MessageDensity(
+                        teams_core::MessageDensity::Compact,
+                    ),
+                    cx,
+                );
+            });
+        });
+        let tags = collect(&mut visual, Some(TIMELINE_TAG));
+        let compact = bubbles(&mut visual);
+        assert!(
+            compact.len() >= 2,
+            "expected own and other bubbles in compact"
+        );
+        let left_delta = (f32::from(compact[0].left()) - f32::from(compact[1].left())).abs();
+        assert!(
+            left_delta <= TOLERANCE,
+            "compact aligns own and other messages on the same left edge: own {:?} other {:?}",
+            compact[0],
+            compact[1]
+        );
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            compact[0].right() < comfy[0].right()
+                && compact[0].right() < timeline.right() - px(100.),
+            "compact moves own bubble from the right edge to the left: comfy {:?} compact {:?} timeline {:?}",
+            comfy[0],
+            compact[0],
+            timeline
+        );
+        let found: Vec<String> = violations(&tags, window, &GUARDED)
+            .into_iter()
+            .map(|(key, message)| format!("compact:{key}: {message}"))
+            .collect();
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
 }
 
 #[test]

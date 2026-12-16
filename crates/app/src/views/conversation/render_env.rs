@@ -553,7 +553,7 @@ impl RenderEnv {
     }
 
     pub(super) fn request_author_presence(&self, message: &MessageRow, cx: &mut App) {
-        let Some(sender_id) = message.sender_id.clone().filter(|_| !message.own) else {
+        let Some(sender_id) = message.sender_id.clone() else {
             return;
         };
         let app = self.app.clone();
