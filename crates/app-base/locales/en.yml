@@ -1664,6 +1664,9 @@ conversation:
   no_posts: "No posts in this channel yet"
 proposal:
   send_and_allow: Send and allow for
+  pill_unreact: "remove %{emoji}"
+  pill_delete: "delete this message"
+  pill_edit: "change the text to"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} h"
   duration_hours_minutes: "%{hours} h %{minutes} min"
@@ -2632,6 +2635,9 @@ agent_api:
   could_not_create: "Could not create %{subject}: %{reason}"
   proposes_reply: "%{agent} proposes a reply"
   proposes_reaction: "%{agent} proposes a reaction"
+  proposes_edit: "%{agent} proposes an edit"
+  proposes_delete: "%{agent} proposes to delete a message"
+  proposes_unreact: "%{agent} proposes to remove a reaction"
   headline_in: "%{title} in %{chat}"
   reaction_to: "%{glyph} to: %{excerpt}"
   not_in_contacts: "%{name} (not in your contacts)"

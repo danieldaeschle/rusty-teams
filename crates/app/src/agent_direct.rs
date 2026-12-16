@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use chrono::Utc;
 use gpui_kit::*;
-use mcp::{Outcome, ReactionOutcome, ReactionProposal};
+use mcp::{MessageAction, Outcome, ProposalMention, ReactionOutcome, ReactionProposal};
 use store::{MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
@@ -15,7 +15,7 @@ use crate::outbox::{deliver, new_outbox_id, outbox_record};
 use crate::rows::{api_reaction, reaction_glyph, reply_excerpt};
 use crate::runtime;
 use crate::views::attachment_tray::Destination;
-use crate::views::composer::ReplyPreview;
+use crate::views::composer::{Outgoing, ReplyPreview};
 use crate::views::proposal_card::{needs_upload, outgoing_for};
 
 pub fn install(state: Entity<AppState>, cx: &mut App) {
@@ -29,7 +29,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
         }
         for reaction in agent_api::direct_reactions(cx) {
             if reacting.borrow_mut().insert(reaction.id.clone()) {
-                add_reaction(&state, reaction, reacting.clone(), cx);
+                apply_change(&state, reaction, reacting.clone(), cx);
             }
         }
     })
@@ -168,7 +168,7 @@ fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
     .detach();
 }
 
-fn add_reaction(
+fn apply_change(
     state: &Entity<AppState>,
     reaction: ReactionProposal,
     reacting: Rc<RefCell<HashSet<String>>>,
@@ -183,7 +183,7 @@ fn add_reaction(
         reacting.borrow_mut().remove(&reaction.id);
         return;
     };
-    if message(state, &conversation_id, &message_id, cx).is_none() {
+    let Some(record) = message(state, &conversation_id, &message_id, cx) else {
         agent_api::resolve_reaction_proposal(
             &conversation_id,
             &message_id,
@@ -193,20 +193,63 @@ fn add_reaction(
         );
         reacting.borrow_mut().remove(&reaction.id);
         return;
+    };
+    let store = state.read(cx).store.clone();
+    let edited = match &reaction.action {
+        MessageAction::Edit { text, mentions } => Some(direct_edit(&record, text, mentions)),
+        _ => None,
+    };
+    if let Some(edit) = &edited {
+        let _ = store.upsert_messages(std::slice::from_ref(&edit.local));
     }
-    let reaction_type = api_reaction(&reaction_glyph(&reaction.emoji));
     let receiver = runtime::spawn({
         let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
+        let action = reaction.action.clone();
+        let edit = edited.clone();
         async move {
-            engine
-                .set_reaction(&conversation_id, &message_id, &reaction_type)
-                .await
+            match action {
+                MessageAction::React { emoji } => {
+                    engine
+                        .set_reaction(
+                            &conversation_id,
+                            &message_id,
+                            &api_reaction(&reaction_glyph(&emoji)),
+                        )
+                        .await
+                }
+                MessageAction::Unreact { emoji } => {
+                    engine
+                        .unset_reaction(
+                            &conversation_id,
+                            &message_id,
+                            &api_reaction(&reaction_glyph(&emoji)),
+                        )
+                        .await
+                }
+                MessageAction::Delete => {
+                    engine
+                        .soft_delete_message(&conversation_id, &message_id)
+                        .await
+                }
+                MessageAction::Edit { .. } => {
+                    let edit = edit.expect("edit prepared");
+                    engine
+                        .edit_post_html(
+                            &conversation_id,
+                            &message_id,
+                            &edit.html,
+                            &edit.mentions,
+                            edit.local.subject.as_deref(),
+                        )
+                        .await
+                }
+            }
         }
     });
     cx.spawn(async move |cx| {
-        let added = matches!(receiver.await, Ok(Ok(())));
+        let done = matches!(receiver.await, Ok(Ok(())));
         cx.update(|cx| {
-            if added {
+            if done {
                 agent_api::resolve_reaction_proposal(
                     &conversation_id,
                     &message_id,
@@ -215,12 +258,51 @@ fn add_reaction(
                     cx,
                 );
             } else {
+                if edited.is_some() {
+                    let _ = store.upsert_messages(std::slice::from_ref(&record));
+                }
                 agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
             }
             reacting.borrow_mut().remove(&reaction.id);
         });
     })
     .detach();
+}
+
+#[derive(Clone)]
+struct DirectEdit {
+    html: String,
+    mentions: Vec<teams_core::MentionInput>,
+    /// The message as it shows until the server confirms the edit.
+    local: MessageRecord,
+}
+
+fn direct_edit(record: &MessageRecord, text: &str, mentions: &[ProposalMention]) -> DirectEdit {
+    let mentions: Vec<teams_core::MentionInput> = mentions
+        .iter()
+        .map(|mention| teams_core::MentionInput::user(&mention.user_id, &mention.name))
+        .collect();
+    let html = Outgoing {
+        banner: None,
+        draft: teams_core::Draft::from_markdown(text),
+        subject: None,
+        mentions: mentions.clone(),
+        reply: None,
+        edit: None,
+        images: Vec::new(),
+        files: Vec::new(),
+        link_preview: None,
+        importance: Default::default(),
+    }
+    .html();
+    let mut local = record.clone();
+    local.body_html = teams_core::edit_preserved(record).wrap_body_html(&html);
+    local.edited_at = Some(Utc::now());
+    DirectEdit {
+        html,
+        mentions,
+        local,
+    }
 }
 
 #[cfg(test)]
