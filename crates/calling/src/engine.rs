@@ -160,7 +160,7 @@ pub(crate) struct Inner {
     pub(crate) replier: CallbackReplier,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
-    endpoint: Mutex<TrouterEndpoint>,
+    pub(crate) endpoint: tokio::sync::watch::Sender<TrouterEndpoint>,
     liveness: Liveness,
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
@@ -176,7 +176,7 @@ pub(crate) struct Inner {
 
 impl Inner {
     pub(crate) fn endpoint(&self) -> TrouterEndpoint {
-        self.endpoint.lock().expect("endpoint lock").clone()
+        self.endpoint.borrow().clone()
     }
 
     /// Makes sure the callback socket still delivers before a call hands out its address: a
@@ -233,6 +233,14 @@ impl Inner {
 
     pub(crate) fn unregister_route(&self, call_id: &str) {
         self.routes.lock().expect("routes lock").remove(call_id);
+    }
+
+    pub(crate) fn refresh_route(&self, call_id: &str) -> CallbackLinks {
+        let links = CallbackLinks::new(&callback_base(&self.endpoint().trouter_uri), call_id);
+        if let Some(route) = self.routes.lock().expect("routes lock").get_mut(call_id) {
+            route.acceptance_reply = acceptance_acknowledgement(&links).to_string();
+        }
+        links
     }
 
     pub(crate) fn participant(&self, participant_id: &str) -> Participant {
@@ -378,7 +386,7 @@ impl CallEngine {
             identity,
             replier,
             gate: Arc::new(tokio::sync::Mutex::new(())),
-            endpoint: Mutex::new(endpoint),
+            endpoint: tokio::sync::watch::channel(endpoint).0,
             liveness: realtime.liveness(),
             routes: Mutex::default(),
             rings: Mutex::default(),
@@ -524,8 +532,14 @@ async fn pump_realtime(mut realtime: Realtime, inner: Arc<Inner>, mut stop: ones
     loop {
         tokio::select! {
             event = realtime.recv() => match event {
-                Some(RealtimeEvent::Endpoint(endpoint)) => *inner.endpoint.lock().expect("endpoint lock") = endpoint,
+                Some(RealtimeEvent::Endpoint(endpoint)) => {
+                    // Each connected socket announces its endpoint, even if the URL was reused.
+                    inner.endpoint.send_replace(endpoint);
+                }
                 Some(RealtimeEvent::Status(status)) => {
+                    if status.kind == chatsvc::StatusKind::MessageLoss {
+                        inner.endpoint.send_modify(|_| {});
+                    }
                     if last_status.as_ref() != Some(&status) {
                         inner.emit(EngineEvent::CallbackSocket(status.clone()));
                         last_status = Some(status);

@@ -682,16 +682,18 @@ pub(super) async fn on_keep_alive(
 ) -> Result<DriveStep> {
     s.keep_alive_at = Some(Instant::now() + keep_alive_period(s.keep_alive_seconds));
     let remote = s.remote.clone();
-    let links = s.links.clone();
     let call_leg = s.keep_alive_link.clone();
     tokio::spawn(async move {
         if let Some(url) = call_leg {
             let _ = remote.signaling.keep_call_alive(&url).await;
         }
-        let _ = remote
-            .signaling
-            .keep_conversation_alive(&remote.conversation, &remote.participant, &links)
-            .await;
+        // A periodic keep-alive must not overwrite a concurrent callback refresh.
+        if let Ok(url) = remote.conversation.link("notificationLinks") {
+            let _ = remote
+                .signaling
+                .post_empty("POST notificationLinks", url)
+                .await;
+        }
     });
 
     Ok(DriveStep::Stay)

@@ -290,9 +290,13 @@ pub(super) async fn on_callback(
     control: &mut CallControl,
     state: &mut CallState,
     report: &mut CallReport,
-    callback: TrouterCallback,
+    incoming: Incoming,
 ) -> Result<DriveStep> {
-    match handle_callback(&callback, timeline) {
+    let (event, path, snapshot) = match incoming {
+        Incoming::Push(callback) => (handle_callback(&callback, timeline), callback.path, false),
+        Incoming::Snapshot(body) => (Ok(CallEvent::RosterUpdate(body)), String::new(), true),
+    };
+    match event {
         Ok(CallEvent::Acceptance(acceptance)) => {
             if !acceptance.from_mixer
                 && let Some(accepted_by) = &acceptance.accepted_by
@@ -465,7 +469,7 @@ pub(super) async fn on_callback(
         }
         Ok(CallEvent::MediaAnswer(answer))
             if s.glare_resend.as_ref().is_some_and(|resend| {
-                !resend.reply_tags.is_empty() && answers_offer(&callback.path, &resend.reply_tags)
+                !resend.reply_tags.is_empty() && answers_offer(&path, &resend.reply_tags)
             }) =>
         {
             if let Some(url) = answer.links.get("mediaAcknowledgement") {
@@ -486,10 +490,10 @@ pub(super) async fn on_callback(
             let belongs = s
                 .same_peer
                 .as_ref()
-                .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags))
+                .is_some_and(|pending| answers_offer(&path, &pending.reply_tags))
                 || s.next
                     .as_ref()
-                    .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags));
+                    .is_some_and(|pending| answers_offer(&path, &pending.reply_tags));
             if (s.same_peer.is_some() || s.next.is_some()) && !belongs {
                 timeline.record(
                     "media answer ignored",
@@ -1048,7 +1052,12 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
-            if s.roster.apply(&body) {
+            let changed = if snapshot {
+                s.roster.apply_snapshot(&body)
+            } else {
+                s.roster.apply(&body)
+            };
+            if changed {
                 let entries = s.roster.entries();
                 if let Some(line) = s.roster_report.line(&s.roster, &s.own_mri) {
                     timeline.record("roster", line);
@@ -1275,7 +1284,7 @@ pub(super) async fn on_callback(
         }
         Ok(CallEvent::Rejection(_))
             if s.glare_resend.as_ref().is_some_and(|resend| {
-                !resend.reply_tags.is_empty() && answers_offer(&callback.path, &resend.reply_tags)
+                !resend.reply_tags.is_empty() && answers_offer(&path, &resend.reply_tags)
             }) =>
         {
             if let Some(resend) = s.glare_resend.as_mut() {
@@ -1286,11 +1295,11 @@ pub(super) async fn on_callback(
             if !s
                 .same_peer
                 .as_ref()
-                .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags))
+                .is_some_and(|pending| answers_offer(&path, &pending.reply_tags))
                 && !s
                     .next
                     .as_ref()
-                    .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags)) =>
+                    .is_some_and(|pending| answers_offer(&path, &pending.reply_tags)) =>
         {
             timeline.record(
                 "rejection ignored",
