@@ -7,9 +7,10 @@ use crate::notify::wake::Waker;
 static ACTIVATION: AtomicBool = AtomicBool::new(false);
 static ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// The socket and its command queue belong to the process, so the waker of the center
-/// that reads the queue is kept beside them.
-static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+/// The socket and its command queue belong to the process, so the wakers of the centers
+/// that read the queue are kept beside them. Keeping more than one avoids dropping an
+/// older center's waker (and waking its loop) when another window or test starts.
+static WAKERS: Mutex<Vec<Waker>> = Mutex::new(Vec::new());
 
 /// Starts the first line of a forwarded message that carries the launch's activation token.
 /// The command, if any, follows on the next line. A message without it is only the command.
@@ -51,7 +52,9 @@ pub fn take_commands() -> Vec<String> {
 /// `take_activation` and `take_commands`. A command that came before stays queued for
 /// that loop's first tick.
 pub fn wake_on_command(waker: Waker) {
-    *WAKER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(waker);
+    let mut wakers = WAKERS.lock().unwrap_or_else(|poison| poison.into_inner());
+    wakers.retain(|existing| !existing.is_closed());
+    wakers.push(waker);
 }
 
 fn encode(command: &str, activation_token: Option<&str>) -> String {
@@ -95,11 +98,8 @@ fn received(message: &[u8]) {
     }
     queue_command(command.trim());
     ACTIVATION.store(true, Ordering::Release);
-    if let Some(waker) = WAKER
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .as_ref()
-    {
+    let wakers = WAKERS.lock().unwrap_or_else(|poison| poison.into_inner());
+    for waker in wakers.iter() {
         waker.wake();
     }
 }
@@ -301,10 +301,60 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
+    use std::sync::Mutex as TestMutex;
+
+    use futures_util::FutureExt as _;
+
     use super::*;
+    use crate::notify::wake;
+
+    static TEST_LOCK: TestMutex<()> = TestMutex::new(());
+
+    #[test]
+    fn another_center_does_not_drop_and_wake_the_previous_waker() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let (first, mut first_wakes) = wake::channel();
+        wake_on_command(first.clone());
+        drop(first);
+        let (second, mut second_wakes) = wake::channel();
+        wake_on_command(second.clone());
+        drop(second);
+        // Replacing the command waker must not close the previous channel.
+        assert!(
+            first_wakes
+                .sleep_or_wake(pending::<()>())
+                .now_or_never()
+                .is_none()
+        );
+        received(b"ping");
+        assert!(
+            first_wakes
+                .sleep_or_wake(pending::<()>())
+                .now_or_never()
+                .is_some()
+        );
+        assert!(
+            second_wakes
+                .sleep_or_wake(pending::<()>())
+                .now_or_never()
+                .is_some()
+        );
+        let _ = take_activation();
+        let _ = take_commands();
+        WAKERS
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clear();
+    }
 
     #[test]
     fn second_claim_forwards_and_stale_socket_is_reclaimed() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         let name = format!("rusty-teams-test-{}", std::process::id());
         assert_eq!(
             claim(&name, false, "join https://example/meet"),
