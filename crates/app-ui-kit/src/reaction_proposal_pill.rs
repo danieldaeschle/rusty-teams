@@ -89,22 +89,22 @@ fn edit_note(pill: ReactionPill, text: String, key: &str) -> Div {
         .bg(theme::row_hover())
         .debug_selector(|| REACTION_PILL.into())
         .child(
-            h_flex()
-                .gap(px(PILL_GAP))
-                .items_center()
+            div()
                 .text_size(px(PILL_TEXT_SIZE))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(theme::text_muted())
-                        .child(format!("{}: {}", pill.agent, pill.label)),
-                )
-                .children(pill_links(&pill, key)),
+                .text_color(theme::text_muted())
+                .child(format!("{}: {}", pill.agent, pill.label)),
         )
         .child(
             div()
                 .text_size(px(EDIT_TEXT_SIZE))
                 .text_color(theme::text())
                 .child(text),
+        )
+        .child(
+            h_flex()
+                .justify_end()
+                .gap(px(PILL_GAP))
+                .text_size(px(PILL_TEXT_SIZE))
+                .children(pill_links(&pill, key)),
         )
 }
