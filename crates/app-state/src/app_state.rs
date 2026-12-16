@@ -269,6 +269,7 @@ pub struct AppState {
     // the window that asked, so the viewer opens there and not behind a call window
     pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
+    pub out_of_office: Option<crate::out_of_office::OutOfOfficeSettings>,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub weekly_pause: crate::notify::pause::WeeklyPause,
     pub own_email: String,
@@ -551,6 +552,7 @@ impl AppState {
             forward_selection: None,
             media_viewer_request: None,
             own_status: PresenceStatus::default(),
+            out_of_office: None,
             notifications_paused_until,
             weekly_pause,
             own_email: String::new(),

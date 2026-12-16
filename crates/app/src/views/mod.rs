@@ -81,6 +81,7 @@ pub mod message_row;
 pub mod new_chat;
 pub mod new_meeting_dialog;
 pub mod notice_toast;
+pub mod out_of_office_dialog;
 pub mod pin_banner;
 #[cfg(test)]
 mod popup_tooltip_tests;

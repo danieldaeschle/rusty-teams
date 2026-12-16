@@ -86,7 +86,7 @@ impl AppState {
         }
     }
 
-    /// Read the mailbox work hours once the session is there and cache them.
+    /// Read the mailbox settings once the session is there and cache work hours and out-of-office.
     pub(crate) fn load_work_hours(&mut self, cx: &mut Context<Self>) {
         if self.mode.demo {
             return;
@@ -94,29 +94,35 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let receiver = crate::runtime::spawn(async move { engine.remote().working_hours().await });
+        let receiver =
+            crate::runtime::spawn(async move { engine.remote().mailbox_settings().await });
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else {
                 return;
             };
             this.update(cx, |state, cx| match result {
                 Ok(mailbox) => {
-                    state.mailbox_time_zone = mailbox.time_zone.clone();
-                    let hours = work_hours_from(&mailbox);
-                    let locale = mailbox.locale.clone();
-                    let prefs = &state.calendar_prefs;
-                    if hours != prefs.work_hours || locale != prefs.mailbox_locale {
-                        state.update_calendar_prefs(
-                            |prefs| {
-                                prefs.work_hours = hours;
-                                prefs.mailbox_locale = locale;
-                            },
-                            cx,
-                        );
+                    if let Some(hours) = &mailbox.working_hours {
+                        state.mailbox_time_zone = hours.time_zone.clone();
+                        let work_hours = work_hours_from(hours);
+                        let locale = hours.locale.clone();
+                        let prefs = &state.calendar_prefs;
+                        if work_hours != prefs.work_hours || locale != prefs.mailbox_locale {
+                            state.update_calendar_prefs(
+                                |prefs| {
+                                    prefs.work_hours = work_hours;
+                                    prefs.mailbox_locale = locale;
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                    if let Some(replies) = &mailbox.automatic_replies {
+                        state.apply_automatic_replies(replies, cx);
                     }
                 }
                 Err(error) => crate::diagnostics::record(format!(
-                    "calendar: mailbox work hours not read: {error}"
+                    "calendar: mailbox settings not read: {error}"
                 )),
             })
             .ok();

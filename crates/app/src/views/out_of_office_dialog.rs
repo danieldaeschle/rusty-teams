@@ -1,0 +1,567 @@
+use chrono::{DateTime, Local, Utc};
+use gpui_kit::base::Disableable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::date_picker::{DatePicker, DatePickerEvent, DatePickerState};
+use gpui_kit::component::dialog::{Dialog, DialogFooter};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::time_field::{HourCycle, TimeField, TimeFieldEvent, TimeFieldState};
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use graph::ExternalAudience;
+
+use crate::app_state::AppState;
+use crate::i18n::tr;
+use crate::out_of_office::{OutOfOfficeSettings, build_schedule_window, validate_out_of_office};
+use crate::theme;
+
+const DIALOG_WIDTH: f32 = 520.;
+const SECTION_GAP: f32 = 12.;
+const FIELD_MIN_ROWS: usize = 3;
+const FIELD_MAX_ROWS: usize = 5;
+const DATE_FORMAT: &str = "%a, %b %-d, %Y";
+const DATE_FIELD_WIDTH: f32 = 176.;
+const TIME_FIELD_WIDTH: f32 = 96.;
+const LABEL_SIZE: f32 = 12.;
+const TEXT_RADIUS: f32 = 6.;
+
+struct OutOfOfficeForm {
+    app: Entity<AppState>,
+    enabled: bool,
+    internal_input: Entity<TextareaState>,
+    send_outside_org: bool,
+    external_audience: ExternalAudience,
+    external_input: Entity<TextareaState>,
+    scheduled: bool,
+    start_date: Entity<DatePickerState>,
+    start_time: Entity<TimeFieldState>,
+    end_date: Entity<DatePickerState>,
+    end_time: Entity<TimeFieldState>,
+    loading: bool,
+    dirty: bool,
+    saving: bool,
+    error: Option<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl OutOfOfficeForm {
+    fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let initial = app
+            .read(cx)
+            .out_of_office
+            .clone()
+            .unwrap_or_else(|| OutOfOfficeSettings::default_at(Utc::now()));
+        let internal_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
+                .placeholder(tr("out_of_office.message_placeholder"))
+                .default_value(initial.internal_message.clone())
+        });
+        let external_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
+                .placeholder(tr("out_of_office.external_placeholder"))
+                .default_value(initial.external_message.clone())
+        });
+        let start_local = initial.start.with_timezone(&Local);
+        let end_local = initial.end.with_timezone(&Local);
+        let start_date = cx.new(|cx| {
+            let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
+            picker.set_date(start_local.date_naive(), window, cx);
+            picker
+        });
+        let hour_cycle = if app_base::format::clock_format().contains("%p")
+            || app_base::format::clock_format().contains("%P")
+        {
+            HourCycle::H12
+        } else {
+            HourCycle::H23
+        };
+        let start_time = cx.new(|cx| {
+            let mut field = TimeFieldState::new(window, cx);
+            field.set_hour_cycle(hour_cycle, window, cx);
+            field.set_time(start_local.time(), window, cx);
+            field
+        });
+        let end_date = cx.new(|cx| {
+            let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
+            picker.set_date(end_local.date_naive(), window, cx);
+            picker
+        });
+        let end_time = cx.new(|cx| {
+            let mut field = TimeFieldState::new(window, cx);
+            field.set_hour_cycle(hour_cycle, window, cx);
+            field.set_time(end_local.time(), window, cx);
+            field
+        });
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &internal_input,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.dirty = true;
+                        this.error = None;
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &external_input,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.dirty = true;
+                        this.error = None;
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &start_date,
+                window,
+                |this, _, _: &DatePickerEvent, _, cx| {
+                    this.dirty = true;
+                    this.error = None;
+                    cx.notify();
+                },
+            ),
+            cx.subscribe_in(&end_date, window, |this, _, _: &DatePickerEvent, _, cx| {
+                this.dirty = true;
+                this.error = None;
+                cx.notify();
+            }),
+            cx.subscribe_in(&start_time, window, |this, _, _: &TimeFieldEvent, _, cx| {
+                this.dirty = true;
+                this.error = None;
+                cx.notify();
+            }),
+            cx.subscribe_in(&end_time, window, |this, _, _: &TimeFieldEvent, _, cx| {
+                this.dirty = true;
+                this.error = None;
+                cx.notify();
+            }),
+        ];
+        let mut form = Self {
+            app,
+            enabled: initial.enabled,
+            internal_input,
+            send_outside_org: initial.send_outside_org,
+            external_audience: initial.external_audience,
+            external_input,
+            scheduled: initial.scheduled,
+            start_date,
+            start_time,
+            end_date,
+            end_time,
+            loading: false,
+            dirty: false,
+            saving: false,
+            error: None,
+            _subscriptions: subscriptions,
+        };
+        form.refresh_from_account(window, cx);
+        form
+    }
+
+    fn refresh_from_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app.read(cx).mode.demo {
+            return;
+        }
+        self.loading = true;
+        let refresh = self
+            .app
+            .update(cx, |state, cx| state.refresh_out_of_office(cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = refresh.await;
+            this.update_in(cx, |form, window, cx| {
+                form.loading = false;
+                match result {
+                    Ok(Ok(settings)) => {
+                        if !form.dirty {
+                            form.apply_loaded(&settings, window, cx);
+                            if form.enabled {
+                                form.internal_input
+                                    .update(cx, |input, cx| input.focus(window, cx));
+                            }
+                        }
+                    }
+                    Ok(Err(message)) => {
+                        form.error = Some(message);
+                    }
+                    Err(_) => {
+                        form.error = Some(tr("out_of_office.load_failed"));
+                    }
+                }
+                window.refresh();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_loaded(
+        &mut self,
+        settings: &OutOfOfficeSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enabled = settings.enabled;
+        self.send_outside_org = settings.send_outside_org;
+        self.external_audience = settings.external_audience;
+        self.scheduled = settings.scheduled;
+        self.internal_input.update(cx, |input, cx| {
+            input.set_value(settings.internal_message.clone(), window, cx)
+        });
+        self.external_input.update(cx, |input, cx| {
+            input.set_value(settings.external_message.clone(), window, cx)
+        });
+        self.set_window_fields(settings.start, settings.end, window, cx);
+    }
+
+    fn set_window_fields(
+        &mut self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let start_local = start.with_timezone(&Local);
+        let end_local = end.with_timezone(&Local);
+        self.start_date.update(cx, |picker, cx| {
+            picker.set_date(start_local.date_naive(), window, cx)
+        });
+        self.start_time.update(cx, |field, cx| {
+            field.set_time(start_local.time(), window, cx)
+        });
+        self.end_date.update(cx, |picker, cx| {
+            picker.set_date(end_local.date_naive(), window, cx)
+        });
+        self.end_time
+            .update(cx, |field, cx| field.set_time(end_local.time(), window, cx));
+    }
+
+    fn toggle_outside_org(&mut self, checked: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.dirty = true;
+        self.error = None;
+        self.send_outside_org = checked;
+        if checked && self.external_input.read(cx).value().trim().is_empty() {
+            let internal = self.internal_input.read(cx).value().to_string();
+            if !internal.trim().is_empty() {
+                self.external_input
+                    .update(cx, |input, cx| input.set_value(internal, window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn collect_settings(&self, cx: &App) -> Result<OutOfOfficeSettings, String> {
+        let (start, end) = if self.enabled && self.scheduled {
+            build_schedule_window(
+                self.start_date.read(cx).date().start(),
+                self.start_time.read(cx).time(),
+                self.end_date.read(cx).date().start(),
+                self.end_time.read(cx).time(),
+                &Local,
+            )?
+        } else {
+            let fallback = self
+                .app
+                .read(cx)
+                .out_of_office
+                .clone()
+                .unwrap_or_else(|| OutOfOfficeSettings::default_at(Utc::now()));
+            (fallback.start, fallback.end)
+        };
+        let settings = OutOfOfficeSettings {
+            enabled: self.enabled,
+            internal_message: self.internal_input.read(cx).value().to_string(),
+            send_outside_org: self.send_outside_org,
+            external_audience: self.external_audience,
+            external_message: self.external_input.read(cx).value().to_string(),
+            scheduled: self.scheduled,
+            start,
+            end,
+        };
+        validate_out_of_office(&settings)?;
+        Ok(settings)
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading || self.saving {
+            return;
+        }
+        let settings = match self.collect_settings(cx) {
+            Ok(settings) => settings,
+            Err(message) => {
+                self.error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        self.error = None;
+        self.saving = true;
+        window.refresh();
+        let saved = self
+            .app
+            .update(cx, |state, cx| state.save_out_of_office(settings, cx));
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = saved
+                .await
+                .unwrap_or_else(|_| Err(tr("out_of_office.save_failed")));
+            this.update_in(cx, |form, window, cx| match outcome {
+                Ok(()) => window.close_dialog(cx),
+                Err(message) => {
+                    form.saving = false;
+                    form.error = Some(message);
+                    window.refresh();
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn message_box(input: &Entity<TextareaState>) -> Div {
+        div()
+            .w_full()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(TEXT_RADIUS))
+            .bg(theme::popup_hover())
+            .child(Textarea::new(input).appearance(false).bordered(false))
+    }
+
+    fn schedule_row(
+        label: String,
+        date: &Entity<DatePickerState>,
+        time: &Entity<TimeFieldState>,
+    ) -> Div {
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .w(px(56.))
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(theme::text_muted())
+                    .child(label),
+            )
+            .child(
+                div()
+                    .w(px(DATE_FIELD_WIDTH))
+                    .child(DatePicker::new(date).cleanable(false)),
+            )
+            .child(div().w(px(TIME_FIELD_WIDTH)).child(TimeField::new(time)))
+    }
+}
+
+impl Render for OutOfOfficeForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.loading || self.saving;
+        let selected_audience = match self.external_audience {
+            ExternalAudience::All => 1,
+            ExternalAudience::ContactsOnly | ExternalAudience::None => 0,
+        };
+        v_flex()
+            .debug_selector(|| "out-of-office-form".into())
+            .w_full()
+            .gap(px(SECTION_GAP))
+            .when(self.loading, |form| {
+                form.child(
+                    div()
+                        .text_size(px(LABEL_SIZE))
+                        .text_color(theme::text_muted())
+                        .child(tr("out_of_office.loading")),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(SECTION_GAP))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(tr("out_of_office.turn_on")),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "out-of-office-toggle".into())
+                            .child(
+                                Switch::new("out-of-office-toggle")
+                                    .accessibility_label(tr("out_of_office.turn_on"))
+                                    .disabled(busy)
+                                    .checked(self.enabled)
+                                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                                        this.dirty = true;
+                                        this.error = None;
+                                        this.enabled = *checked;
+                                        if *checked {
+                                            this.internal_input
+                                                .update(cx, |input, cx| input.focus(window, cx));
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .when(self.enabled, |form| {
+                form.child(Self::message_box(&self.internal_input))
+                    .child(
+                        div()
+                            .debug_selector(|| "out-of-office-scheduled".into())
+                            .child(
+                                Checkbox::new("out-of-office-scheduled")
+                                    .label(tr("out_of_office.time_period"))
+                                    .disabled(busy)
+                                    .checked(self.scheduled)
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.dirty = true;
+                                        this.error = None;
+                                        this.scheduled = *checked;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .when(self.scheduled, |form| {
+                        form.child(
+                            v_flex()
+                                .pl(px(24.))
+                                .gap(px(8.))
+                                .child(Self::schedule_row(
+                                    tr("out_of_office.start"),
+                                    &self.start_date,
+                                    &self.start_time,
+                                ))
+                                .child(Self::schedule_row(
+                                    tr("out_of_office.end"),
+                                    &self.end_date,
+                                    &self.end_time,
+                                )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .debug_selector(|| "out-of-office-outside-org".into())
+                            .child(
+                                Checkbox::new("out-of-office-outside-org")
+                                    .label(tr("out_of_office.outside_org"))
+                                    .disabled(busy)
+                                    .checked(self.send_outside_org)
+                                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                                        this.toggle_outside_org(*checked, window, cx);
+                                    })),
+                            ),
+                    )
+                    .when(self.send_outside_org, |form| {
+                        form.child(
+                            v_flex()
+                                .pl(px(24.))
+                                .gap(px(8.))
+                                .child(
+                                    RadioGroup::vertical("out-of-office-external-audience")
+                                        .disabled(busy)
+                                        .selected_index(Some(selected_audience))
+                                        .child(
+                                            Radio::new("out-of-office-contacts-only")
+                                                .label(tr("out_of_office.contacts_only")),
+                                        )
+                                        .child(
+                                            Radio::new("out-of-office-all-outside")
+                                                .debug_selector(|| {
+                                                    "out-of-office-all-outside".into()
+                                                })
+                                                .label(tr("out_of_office.all_outside")),
+                                        )
+                                        .on_change(cx.listener(|this, index: &usize, _, cx| {
+                                            this.dirty = true;
+                                            this.error = None;
+                                            this.external_audience = if *index == 1 {
+                                                ExternalAudience::All
+                                            } else {
+                                                ExternalAudience::ContactsOnly
+                                            };
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(Self::message_box(&self.external_input)),
+                        )
+                    })
+            })
+            .when_some(self.error.clone(), |form, error| {
+                form.child(
+                    div()
+                        .text_size(px(LABEL_SIZE))
+                        .text_color(theme::red_soft())
+                        .child(error),
+                )
+            })
+    }
+}
+
+pub fn open_out_of_office_dialog(app: Entity<AppState>, window: &mut Window, cx: &mut App) {
+    let form = cx.new(|cx| OutOfOfficeForm::new(app, window, cx));
+    let (should_focus_internal, focus_input) = {
+        let state = form.read(cx);
+        (
+            state.enabled && !state.loading,
+            state.internal_input.clone(),
+        )
+    };
+    window.open_dialog(cx, move |dialog: Dialog, _, cx| {
+        let submit_form = form.clone();
+        let confirm_form = form.clone();
+        let state = form.read(cx);
+        let (loading, saving) = (state.loading, state.saving);
+        let footer = DialogFooter::new()
+            .child(
+                div()
+                    .debug_selector(|| "out-of-office-cancel".into())
+                    .child(
+                        Button::new("out-of-office-cancel")
+                            .label(tr("common.cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+            )
+            .child(
+                div().debug_selector(|| "out-of-office-save".into()).child(
+                    Button::new("out-of-office-save")
+                        .primary()
+                        .disabled(loading || saving)
+                        .label(if saving {
+                            tr("out_of_office.saving")
+                        } else {
+                            tr("common.save")
+                        })
+                        .on_click(move |_, window, cx| {
+                            submit_form.update(cx, |form, cx| form.submit(window, cx));
+                        }),
+                ),
+            );
+        dialog
+            .title(tr("out_of_office.title"))
+            .w(px(DIALOG_WIDTH))
+            .on_ok(move |_, window, cx| {
+                confirm_form.update(cx, |form, cx| form.submit(window, cx));
+                false
+            })
+            .child(form.clone())
+            .footer(footer)
+    });
+    if should_focus_internal {
+        window.defer(cx, move |window, cx| {
+            focus_input.update(cx, |input, cx| input.focus(window, cx));
+        });
+    }
+}

@@ -1221,6 +1221,9 @@ pub const CUSTOM_REACTIONS: [&str; 3] = [
 
 pub fn seed_directory(state: &mut AppState) {
     state.own_status = crate::own_status::demo_status();
+    state.out_of_office = Some(crate::out_of_office::OutOfOfficeSettings::default_at(
+        Utc::now(),
+    ));
     state.own_email = DEMO_USER_EMAIL.to_owned();
     state.own_time_zone = Some(DEMO_TIME_ZONE.to_owned());
     state.translation.settings = Some(language_settings());
