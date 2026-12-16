@@ -26,7 +26,7 @@ Every release asset is built by `.github/workflows/build.yml` from the tagged co
 Check that a file came from this repository's workflow, unchanged:
 
 ```bash
-gh attestation verify rusty-teams-0.10.1-windows-amd64.exe --repo danieldaeschle/rusty-teams
+gh attestation verify rusty-teams-<version>-windows-amd64.exe --repo danieldaeschle/rusty-teams
 ```
 
 The output names the workflow, the tag and the commit. The same works on an installed `teams.exe`, which is the release file as downloaded or as the self-update installed it. Files unpacked from a package (deb, rpm, Flatpak, AUR, Nix) are not release assets; verify the package file instead.

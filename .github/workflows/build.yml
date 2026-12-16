@@ -21,7 +21,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Same version in build.yml and test.yml, so a release is built with the toolchain its tests ran on.
+  # Same version in test.yml, so a release is built with the toolchain its tests ran on.
   RUST_TOOLCHAIN: 1.100.1
   # Public half of the update signing key (repository variable). Builds with it refuse unsigned updates.
   TEAMS_RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
@@ -236,7 +236,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      # Build provenance: GitHub signs it through Sigstore and keeps it with the repository's attestations.
       id-token: write
       attestations: write
     steps:
@@ -357,7 +356,6 @@ jobs:
             openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$binary" -sigfile "$signature"
           done
 
-      # After the .sig files, so the list covers every asset. Check a download with `sha256sum -c SHA256SUMS --ignore-missing`.
       - name: Checksums
         if: steps.package.outputs.publish == 'true'
         run: |
@@ -367,9 +365,11 @@ jobs:
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
           cat SHA256SUMS
 
-      # Proves each asset was built by this workflow from this tag's commit: `gh attestation verify <file> --repo <owner>/<repo>`.
+      # A Sigstore outage must not hold back the assets; the last step turns the job red instead.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        id: attest
         if: steps.package.outputs.publish == 'true'
+        continue-on-error: true
         with:
           subject-path: release/*
 
@@ -384,4 +384,10 @@ jobs:
         if: always() && !cancelled() && steps.package.outputs.complete != 'true'
         run: |
           echo "Published the assets that were built. Still missing: ${{ steps.package.outputs.missing }}"
+          exit 1
+
+      - name: Fail when the attestation is missing
+        if: always() && !cancelled() && steps.attest.outcome == 'failure'
+        run: |
+          echo "Published without build provenance. Re-run the Release job to attest the assets."
           exit 1

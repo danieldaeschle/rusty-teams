@@ -19,7 +19,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Same version in build.yml and test.yml, so a release is built with the toolchain its tests ran on.
   RUST_TOOLCHAIN: 1.100.1
 
 jobs:
