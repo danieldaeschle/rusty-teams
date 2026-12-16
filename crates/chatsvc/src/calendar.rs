@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -235,13 +237,37 @@ pub struct Calendar<T: CardTransport = SessionCardTransport> {
     transport: T,
     url: String,
     create_url: String,
-    prefer_classic: AtomicBool,
+    prefer_classic: Arc<AtomicBool>,
     mt_region: String,
+}
+
+/// In the 401 for a mailbox on an on-premises Exchange server, sent even when the token is valid.
+const BACKEND_REFUSAL: &str = "Office365 backend request";
+
+static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<AtomicBool>>>> =
+    LazyLock::new(Mutex::default);
+
+/// Callers build a new `Calendar` per request, so the route that worked is kept per tenant.
+fn shared_route_choice(tenant: Option<&str>) -> Arc<AtomicBool> {
+    ROUTE_CHOICES
+        .lock()
+        .unwrap()
+        .entry(tenant.map(str::to_owned))
+        .or_default()
+        .clone()
+}
+
+fn backend_refused(response: &ApiResponse) -> bool {
+    response.status == 401
+        && text(&response.body, "message").is_some_and(|message| message.contains(BACKEND_REFUSAL))
 }
 
 impl Calendar<SessionCardTransport> {
     pub fn new(session: &Session) -> Self {
-        Calendar::with_transport(SessionCardTransport::new(session), DEFAULT_MT_REGION)
+        let mut calendar =
+            Calendar::with_transport(SessionCardTransport::new(session), DEFAULT_MT_REGION);
+        calendar.prefer_classic = shared_route_choice(session.tenant());
+        calendar
     }
 }
 
@@ -249,7 +275,7 @@ impl<T: CardTransport> Calendar<T> {
     pub fn with_transport(transport: T, mt_region: &str) -> Self {
         Calendar {
             transport,
-            prefer_classic: AtomicBool::new(false),
+            prefer_classic: Arc::new(AtomicBool::new(false)),
             url: format!(
                 "https://teams.cloud.microsoft/api/mt/{mt_region}/v2.1/me/calendars/calendarView"
             ),
@@ -319,7 +345,7 @@ impl<T: CardTransport> Calendar<T> {
             .transport
             .send(Request::get(first.clone()), spaces_scope())
             .await?;
-        if !matches!(response.status, 403 | 404) {
+        if !matches!(response.status, 403 | 404) && !backend_refused(&response) {
             return Ok((response, first));
         }
         match self
@@ -1175,6 +1201,67 @@ mod tests {
                 assert_eq!(sent[1].1, spaces_scope());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_backend_refusal_goes_to_the_classic_route_and_stays_there() {
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+        let calendar = Calendar::with_transport(
+            Canned {
+                statuses: vec![401, 200, 200],
+                body: serde_json::json!({
+                    "message": "Failed to execute Office365 backend request GetCalendarViewRequest_User. Request Method: GET, Response Status Code: Unauthorized"
+                }),
+                sent: Mutex::new(Vec::new()),
+            },
+            "emea",
+        );
+        for _ in 0..2 {
+            let reply = calendar
+                .view_response(start, start + Duration::days(7))
+                .await
+                .unwrap();
+            assert_eq!(reply.status, 200);
+        }
+        let classic: Vec<bool> = calendar
+            .transport
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(req, _)| req.url.contains("/beta/me/calendarEvents?"))
+            .collect();
+        assert_eq!(classic, [false, true, true]);
+    }
+
+    #[tokio::test]
+    async fn any_other_401_is_returned_and_the_route_stays() {
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+        let calendar = Calendar::with_transport(
+            Canned {
+                statuses: vec![401, 200],
+                body: serde_json::json!({"message": "Unauthorized"}),
+                sent: Mutex::new(Vec::new()),
+            },
+            "emea",
+        );
+        for expected in [401, 200] {
+            let reply = calendar
+                .view_response(start, start + Duration::days(7))
+                .await
+                .unwrap();
+            assert_eq!(reply.status, expected);
+        }
+        let sent = calendar.transport.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|(req, _)| req.url.contains("/v2.1/")));
+    }
+
+    #[test]
+    fn the_route_choice_is_shared_per_tenant() {
+        shared_route_choice(Some("route-choice-test-a")).store(true, Ordering::Relaxed);
+        assert!(shared_route_choice(Some("route-choice-test-a")).load(Ordering::Relaxed));
+        assert!(!shared_route_choice(Some("route-choice-test-b")).load(Ordering::Relaxed));
     }
 
     #[tokio::test]
