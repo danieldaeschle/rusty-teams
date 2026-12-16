@@ -261,6 +261,15 @@ settings:
     spellcheck_download_failed: "Impossible de télécharger : %{languages}"
     spellcheck_downloading: "%{language} (téléchargement…)"
   notifications:
+    weekly_pause: "Pause hebdomadaire"
+    pause_detail: "Suspendre les notifications sur cet appareil aux heures locales choisies."
+    pause_days: "Jours de début de la pause"
+    pause_start: "Heure de début"
+    pause_end: "Heure de fin"
+    next_day: "Se termine le lendemain"
+    scheduled_now: "Pause programmée en cours"
+    end_manual: "Terminer la pause manuelle"
+    schedule_error: "Impossible d’enregistrer la pause hebdomadaire."
     flash_taskbar: Faire clignoter la barre des tâches à la réception de notifications
     flash_taskbar_detail: "Pour les nouveaux messages, jusqu'à ce que vous ouvriez la fenêtre"
     play_sounds: Lire des sons avec les notifications

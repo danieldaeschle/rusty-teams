@@ -22,6 +22,11 @@
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
 
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+#include <cstdlib>
+#include <cstring>
+#endif
+
 #if defined(__ANDROID__)
 #include <jni.h>
 #include "sdk/android/native_api/audio_device_module/audio_device_android.h"
@@ -64,6 +69,11 @@ AdmProxy::~AdmProxy() {
   // so the sub ADMs are terminated and destroyed on their owning thread.
   RunOnWorker([this] {
     RTC_DCHECK_RUN_ON(worker_thread_);
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+    // Waits for a running watcher callback, then drops restarts it already posted.
+    output_format_watcher_ = nullptr;
+    restart_safety_->SetNotAlive();
+#endif
     if (synthetic_adm_) {
       synthetic_adm_->Terminate();
       synthetic_adm_ = nullptr;
@@ -152,7 +162,13 @@ bool AdmProxy::InitPlatformAdm() {
   // Re-apply any device selection made before the ADM existed
   if (selected_playout_device_.has_value()) {
     if (auto* index = std::get_if<uint16_t>(&*selected_playout_device_)) {
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+      if (platform_adm_->SetPlayoutDevice(*index) == 0) {
+        playout_device_index_ = *index;
+      }
+#else
       platform_adm_->SetPlayoutDevice(*index);
+#endif
     } else {
       platform_adm_->SetPlayoutDevice(
           std::get<WindowsDeviceType>(*selected_playout_device_));
@@ -298,10 +314,16 @@ void AdmProxy::SwitchPlayoutMode() {
       synthetic_adm_->StopPlayout();
     }
     if (platform_adm_) {
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+      ArmOutputFormatWatch();
+#endif
       platform_adm_->InitPlayout();
       platform_adm_->StartPlayout();
     }
   } else {
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+    DisarmOutputFormatWatch();
+#endif
     // Switch to synthetic mode - stop platform ADM, start synthetic ADM
     if (platform_adm_) {
       platform_adm_->StopPlayout();
@@ -311,6 +333,96 @@ void AdmProxy::SwitchPlayoutMode() {
     }
   }
 }
+
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+void AdmProxy::ArmOutputFormatWatch() {
+  if (!IsPlatformPlayoutActive()) {
+    DisarmOutputFormatWatch();
+    return;
+  }
+  if (!output_format_watcher_) {
+    // Runs on the watcher's queue. The destructor destroys the watcher, which waits for this
+    // callback, before the proxy goes away, so `this` is valid here; a posted task is dropped
+    // once restart_safety_ is cleared.
+    output_format_watcher_ = std::make_unique<MacOutputFormatWatcher>([this] {
+      // A profile switch changes the rate and the channel count in separate steps: restart
+      // once, after the last change has been quiet for kRestartDelay.
+      const uint64_t generation = ++restart_generation_;
+      worker_thread_->PostDelayedTask(
+          webrtc::SafeTask(restart_safety_,
+                           [this, generation] {
+                             RTC_DCHECK_RUN_ON(worker_thread_);
+                             if (generation == restart_generation_.load()) {
+                               RestartPlatformPlayout(0);
+                             }
+                           }),
+          kRestartDelay);
+    });
+  }
+  // Called before the platform InitPlayout reads the format, so a change after that read is
+  // not missed. Watching the same device again keeps the reference format.
+  output_format_watcher_->Watch(PlayoutDeviceId());
+}
+
+void AdmProxy::DisarmOutputFormatWatch() {
+  if (output_format_watcher_) {
+    output_format_watcher_->Stop();
+  }
+}
+
+std::optional<AudioObjectID> AdmProxy::PlayoutDeviceId() {
+  // Index 0 is the system default. AudioDeviceMac rejects a WindowsDeviceType and a new index
+  // while playout is initialized, so only an index it accepted is used here.
+  if (!playout_device_index_.has_value() || *playout_device_index_ == 0) {
+    return std::nullopt;
+  }
+  // AudioDeviceMac::GetDeviceName puts the CoreAudio device ID in the guid.
+  char name[webrtc::kAdmMaxDeviceNameSize] = {};
+  char guid[webrtc::kAdmMaxGuidSize] = {};
+  if (platform_adm_->PlayoutDeviceName(*playout_device_index_, name, guid) != 0 ||
+      std::strcmp(guid, "default") == 0) {
+    return std::nullopt;
+  }
+  char* end = nullptr;
+  const unsigned long id = std::strtoul(guid, &end, 10);
+  if (end == guid || *end != '\0') {
+    RTC_LOG(LS_WARNING) << "AdmProxy: playout device guid is not a device ID: " << guid;
+    return std::nullopt;
+  }
+  return static_cast<AudioObjectID>(id);
+}
+
+void AdmProxy::RestartPlatformPlayout(int attempt) {
+  if (!playing_ || !IsPlatformPlayoutActive()) {
+    return;
+  }
+  if (attempt > 0 && platform_adm_->Playing()) {
+    return;  // A later restart already succeeded.
+  }
+  RTC_LOG(LS_INFO) << "AdmProxy: output device format changed, restarting playout (attempt "
+                   << attempt + 1 << ")";
+  platform_adm_->StopPlayout();
+  // InitPlayout drops to mono on a one-channel device and never goes back by itself.
+  if (selected_stereo_playout_.has_value()) {
+    platform_adm_->SetStereoPlayout(*selected_stereo_playout_);
+  }
+  if (platform_adm_->InitPlayout() == 0 && platform_adm_->StartPlayout() == 0) {
+    return;
+  }
+  // The device can still be switching. Silence is worse than the wrong rate: try again.
+  if (attempt + 1 >= kRestartAttempts) {
+    RTC_LOG(LS_ERROR) << "AdmProxy: playout restart after a format change failed";
+    return;
+  }
+  RTC_LOG(LS_WARNING) << "AdmProxy: playout restart failed, retrying";
+  worker_thread_->PostDelayedTask(webrtc::SafeTask(restart_safety_,
+                                                   [this, attempt] {
+                                                     RTC_DCHECK_RUN_ON(worker_thread_);
+                                                     RestartPlatformPlayout(attempt + 1);
+                                                   }),
+                                  kRestartDelay * (1 << attempt));
+}
+#endif
 
 void AdmProxy::SwitchRecordingAdm() {
   if (!recording_) return;
@@ -387,6 +499,9 @@ int32_t AdmProxy::Terminate() {
     }
     playing_ = false;
     recording_ = false;
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+    DisarmOutputFormatWatch();
+#endif
     return result;
   });
 }
@@ -442,10 +557,13 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
   return RunOnWorker([this, index] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     selected_playout_device_ = DeviceSelection(index);
-    if (platform_adm_) {
-      return platform_adm_->SetPlayoutDevice(index);
+    const int32_t result = platform_adm_ ? platform_adm_->SetPlayoutDevice(index) : 0;
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+    if (result == 0) {
+      playout_device_index_ = index;
     }
-    return 0;
+#endif
+    return result;
   });
 }
 
@@ -499,6 +617,9 @@ int32_t AdmProxy::InitPlayout() {
   return RunOnWorker([this] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     if (IsPlatformPlayoutActive()) {
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+      ArmOutputFormatWatch();
+#endif
       return platform_adm_->InitPlayout();
     }
     // Synthetic mode
@@ -561,6 +682,9 @@ int32_t AdmProxy::StartPlayout() {
     playing_ = true;
 
     if (IsPlatformPlayoutActive()) {
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+      ArmOutputFormatWatch();
+#endif
       return platform_adm_->StartPlayout();
     }
     // Synthetic mode
@@ -583,6 +707,9 @@ int32_t AdmProxy::StopPlayout() {
     if (platform_adm_) {
       platform_adm_->StopPlayout();
     }
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+    DisarmOutputFormatWatch();
+#endif
     return 0;
   });
 }

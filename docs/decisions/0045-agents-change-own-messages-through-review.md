@@ -4,7 +4,7 @@ date: 2026-12-16
 superseded-by:
 ---
 
-# ADR 0044: Agents change the user's own messages through the same review as reactions
+# ADR 0045: Agents change the user's own messages through the same review as reactions
 
 ## Context
 

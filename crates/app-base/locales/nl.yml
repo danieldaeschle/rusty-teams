@@ -210,6 +210,15 @@ settings:
     behavior_never: Nooit vertalen
     never_translate: Berichten in deze talen nooit vertalen
   notifications:
+    weekly_pause: "Wekelijkse pauze"
+    pause_detail: "Pauzeer meldingen op dit apparaat op de gekozen lokale tijden."
+    pause_days: "Dagen waarop de pauze begint"
+    pause_start: "Begintijd"
+    pause_end: "Eindtijd"
+    next_day: "Eindigt de volgende dag"
+    scheduled_now: "Geplande pauze actief"
+    end_manual: "Handmatige pauze beëindigen"
+    schedule_error: "Kan de wekelijkse pauze niet opslaan."
     flash_taskbar: Taakbalk laten knipperen bij meldingen
     flash_taskbar_detail: Bij nieuwe berichten, tot je het venster opent
     play_sounds: Geluiden afspelen bij meldingen

@@ -1,3 +1,6 @@
+use crate::notify::pause::WeeklyPause;
+use app_base::format::{WeekdayWidth, clock_format, weekday_name};
+use chrono::NaiveTime;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
@@ -7,7 +10,7 @@ use super::account::{
     ACTIVITY_OR_OFF, CHAT_MESSAGES, MEETING_CHATS, MENTIONS, PRESETS, account_select,
     meeting_chats_detail, preset_detail,
 };
-use super::rows::{Choice, caption, control_row, select, text_button, toggle_row};
+use super::rows::{Choice, caption, control_row, select, stacked_field, text_button, toggle_row};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::notify::NotificationCenter;
@@ -239,6 +242,130 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             div(),
         ))
         .children(followed_rows(app, cx))
+        .child(weekly_pause(app, cx))
+}
+
+fn weekly_pause(app: &Entity<AppState>, cx: &App) -> Div {
+    let pause = app.read(cx).weekly_pause;
+    let toggle = app.clone();
+    let rows = v_flex().w_full().child(
+        toggle_row(
+            "settings-weekly-pause",
+            tr("settings.notifications.weekly_pause"),
+            tr("settings.notifications.pause_detail"),
+            theme::text_muted(),
+            pause.enabled,
+        )
+        .on_click(move |_, _, cx| {
+            toggle.update(cx, |state, cx| {
+                state.set_weekly_pause(
+                    WeeklyPause {
+                        enabled: !pause.enabled,
+                        ..pause
+                    },
+                    cx,
+                )
+            });
+        }),
+    );
+    if !pause.enabled {
+        return rows;
+    }
+
+    let days = app.read(cx).calendar_layout().weekdays();
+    let chips = h_flex().gap(px(4.)).flex_wrap().children(days.map(|day| {
+        let on = pause.includes(day);
+        let app = app.clone();
+        let next = pause.days ^ (1 << day.num_days_from_monday());
+        let chip = div()
+            .id(SharedString::from(format!("settings-pause-day-{day}")))
+            .min_w(px(32.))
+            .px(px(4.))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(weekday_name(day, WeekdayWidth::Short));
+        let chip = if on {
+            chip.bg(theme::accent()).text_color(theme::on_accent())
+        } else {
+            chip.bg(theme::surface_raised())
+                .text_color(theme::text_soft())
+                .hover(|chip| chip.bg(theme::popup_hover()))
+        };
+        if next == 0 {
+            return chip;
+        }
+        chip.cursor_pointer().on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| {
+                state.set_weekly_pause(
+                    WeeklyPause {
+                        days: next,
+                        ..pause
+                    },
+                    cx,
+                )
+            });
+        })
+    }));
+    rows.child(stacked_field(
+        tr("settings.notifications.pause_days"),
+        "",
+        chips,
+    ))
+    .child(control_row(
+        tr("settings.notifications.pause_start"),
+        "",
+        pause_time(app, pause, true),
+    ))
+    .child(control_row(
+        tr("settings.notifications.pause_end"),
+        if pause.end < pause.start {
+            tr("settings.notifications.next_day")
+        } else {
+            String::new()
+        },
+        pause_time(app, pause, false),
+    ))
+}
+
+fn pause_time(app: &Entity<AppState>, pause: WeeklyPause, start: bool) -> impl IntoElement {
+    let (id, current, other) = if start {
+        ("settings-pause-start", pause.start, pause.end)
+    } else {
+        ("settings-pause-end", pause.end, pause.start)
+    };
+    let choices = (0..48)
+        .filter_map(|step| NaiveTime::from_hms_opt(step / 2, step % 2 * 30, 0))
+        .filter(|&time| time != other)
+        .map(|time| {
+            let app = app.clone();
+            Choice::new(
+                time.format(clock_format()).to_string(),
+                time == current,
+                move |cx| {
+                    app.update(cx, |state, cx| {
+                        let mut wanted = state.weekly_pause;
+                        if start {
+                            wanted.start = time;
+                        } else {
+                            wanted.end = time;
+                        }
+                        state.set_weekly_pause(wanted, cx);
+                    });
+                },
+            )
+        })
+        .collect();
+    select(
+        id,
+        current.format(clock_format()).to_string(),
+        false,
+        choices,
+    )
 }
 
 fn followed_rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
