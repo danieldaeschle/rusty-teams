@@ -43,6 +43,15 @@ MIN_PROBLEM_CHARACTERS = 80
 MIN_REVIEW_LINES = 2
 REQUIRED_SECTIONS = ("Summary", "AI model", "Tests", "Review")
 SECTION_ALIASES = {"tests": ("test plan", "testing", "test")}
+KNOWN_SECTIONS = ("Summary", "Problem", "AI model", "Tests", "Review", "Screenshot", *SECTION_ALIASES["tests"])
+KNOWN_SECTION_NAMES = "|".join(re.escape(name) for name in KNOWN_SECTIONS)
+SECTION_HEADING_PATTERN = re.compile(
+    rf"^##\s+(.+?)\s*$"
+    rf"|^###\s+((?:{KNOWN_SECTION_NAMES})\b.*?)\s*$"
+    rf"|^\s*(?:<details[^>]*>)?\s*<summary>\s*(?:<h[23]>)?\s*((?:{KNOWN_SECTION_NAMES})\b.*?)\s*(?:</h[23]>)?\s*</summary>\s*$",
+    re.IGNORECASE,
+)
+SECTION_END_PATTERN = re.compile(r"^\s*(</details>|---+|[-*]\s*\[ \]\s*no visible change.*)\s*$", re.IGNORECASE)
 
 LABEL_NEEDS_INFO = "status: needs info"
 LABEL_NEEDS_REVIEW = "status: needs review"
@@ -84,13 +93,13 @@ def parse_sections(body: str) -> dict[str, str]:
     current_heading = None
     current_lines: list[str] = []
     for line in strip_comments(body).splitlines():
-        heading = re.match(r"^##\s+(.+?)\s*$", line)
+        heading = SECTION_HEADING_PATTERN.match(line)
         if heading:
             if current_heading is not None:
                 sections[current_heading] = "\n".join(current_lines).strip()
-            current_heading = heading.group(1).strip().lower()
+            current_heading = next(group for group in heading.groups() if group).strip().lower()
             current_lines = []
-        elif current_heading is not None:
+        elif current_heading is not None and not SECTION_END_PATTERN.match(line):
             current_lines.append(line)
     if current_heading is not None:
         sections[current_heading] = "\n".join(current_lines).strip()
@@ -147,13 +156,13 @@ def check(pull_request: PullRequest) -> list[str]:
 
     for name in REQUIRED_SECTIONS:
         if not find_section(sections, name):
-            missing.append(f"**{name}**: the `## {name}` section is missing or empty.")
+            missing.append(f"**{name}**: the {name} section is missing or empty.")
 
     if not issue_numbers:
         problem = find_section(sections, "Problem") or ""
         if len(problem) < MIN_PROBLEM_CHARACTERS:
             missing.append(
-                "**Problem**: add a `## Problem` section: what is wrong or missing, when a user hits it "
+                "**Problem**: fill in the Problem section: what is wrong or missing, when a user hits it "
                 "(steps or when/then) and what should happen instead. A fix needs no issue; "
                 "a linked issue (`Closes #123`) replaces this section."
             )
@@ -166,9 +175,8 @@ def check(pull_request: PullRequest) -> list[str]:
             )
 
     if any(UI_PATH_PATTERN.search(path) for path in paths) and LABEL_NO_VISUAL not in pull_request.labels:
-        screenshot = find_section(sections, "Screenshot") or ""
-        has_image = bool(IMAGE_PATTERN.search(strip_comments(pull_request.body)))
-        if not has_image and not NO_VISUAL_CHECKBOX_PATTERN.search(screenshot):
+        visible_body = strip_comments(pull_request.body)
+        if not IMAGE_PATTERN.search(visible_body) and not NO_VISUAL_CHECKBOX_PATTERN.search(visible_body):
             missing.append(
                 "**Screenshot**: the change touches UI code. Add a shot of the changed area taken with `--demo` data, "
                 "or tick `No visible change` and say why."

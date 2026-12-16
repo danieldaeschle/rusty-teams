@@ -98,7 +98,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
-fn image_file_name(image: &HostedImage) -> String {
+pub fn image_file_name(image: &HostedImage) -> String {
     let extension = image
         .content_type
         .rsplit('/')
@@ -109,7 +109,7 @@ fn image_file_name(image: &HostedImage) -> String {
 }
 
 /// Swaps each Graph `../hostedContents/{n}/$value` image for its AMS upload; images not placed in the text go last.
-fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
+pub fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
     let mut body = html.to_owned();
     for (index, image) in uploaded.iter().enumerate() {
         let tag = format!(

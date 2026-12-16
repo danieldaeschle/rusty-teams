@@ -21,6 +21,8 @@ const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a fresh browser may take to show its first tab.
 const START_TAB_WAIT: Duration = Duration::from_secs(3);
+/// How often a stopped browser's process is looked at.
+const EXIT_POLL: Duration = Duration::from_millis(20);
 /// How long Firefox gets to answer `browser.close`.
 const QUIT_ANSWER: Duration = Duration::from_secs(2);
 /// How long Firefox gets to quit by itself after `browser.close` before SIGTERM. Firefox 162 on
@@ -1123,6 +1125,7 @@ impl Browser {
         if !self.is_running().await || self.port_taken().await {
             return Ok(());
         }
+        let pid = self.known_process();
         self.forget_owner();
         self.close_gracefully().await;
         let timeouts = &self.inner.timeouts;
@@ -1144,9 +1147,30 @@ impl Browser {
                 seconds: timeouts.stop.as_secs(),
             });
         }
-        // the profile lock is released a moment after the debugging port closes
-        tokio::time::sleep(timeouts.profile_release).await;
+        self.wait_until_profile_released(pid).await;
         Ok(())
+    }
+
+    /// The browser still writes its profile after the debugging port closed, and Chromium drops its
+    /// profile lock even before that, so only the end of process `pid` tells that the profile is
+    /// free. Without a known process the whole time is waited.
+    async fn wait_until_profile_released(&self, pid: Option<u32>) {
+        let limit = self.inner.timeouts.profile_release;
+        let Some(pid) = pid else {
+            return tokio::time::sleep(limit).await;
+        };
+        let deadline = tokio::time::Instant::now() + limit;
+        while self.inner.launcher.alive(pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(EXIT_POLL).await;
+        }
+    }
+
+    /// The process of this profile's browser, when its end can be told.
+    fn known_process(&self) -> Option<u32> {
+        match self.inner.owner.lock().ok().and_then(|owner| *owner) {
+            Some(Owner::This { pid }) if self.inner.launcher.alive(pid) => Some(pid),
+            _ => None,
+        }
     }
 }
 

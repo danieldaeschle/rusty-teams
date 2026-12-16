@@ -28,6 +28,10 @@ const GROUP_PICTURE_VIEW: &str = "/views/avatar_fullsize";
 /// An image goes up in one request, so a slow uplink needs time beyond the evaluate timeout.
 const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 128 * 1024;
 
+pub(crate) fn upload_allowance(bytes: &[u8]) -> Duration {
+    Duration::from_secs(bytes.len() as u64 / SLOW_UPLINK_BYTES_PER_SECOND)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmsImage {
     pub object_id: String,
@@ -43,7 +47,7 @@ pub fn group_picture_url(object_id: &str) -> String {
     format!("{AMS_BASE}v1/objects/{object_id}{GROUP_PICTURE_VIEW}")
 }
 
-fn uploaded_object_id(body: &Value) -> Result<String> {
+pub(crate) fn uploaded_object_id(body: &Value) -> Result<String> {
     let object_id = body
         .get("id")
         .and_then(Value::as_str)
@@ -107,7 +111,7 @@ impl Ams {
                 UPLOAD_BODY,
                 &arguments,
                 false,
-                Duration::from_secs(bytes.len() as u64 / SLOW_UPLINK_BYTES_PER_SECOND),
+                upload_allowance(bytes),
             )
             .await?;
         let answer = skype_fetch_answer(answer);

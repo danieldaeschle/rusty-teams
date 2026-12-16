@@ -334,7 +334,7 @@ impl I420Buffer {
         }
     }
 
-    pub fn scale(&mut self, scaled_width: i32, scaled_height: i32) -> I420Buffer {
+    pub fn scale(&self, scaled_width: i32, scaled_height: i32) -> I420Buffer {
         self.handle.scale(scaled_width, scaled_height)
     }
 }
@@ -558,7 +558,7 @@ impl NV12Buffer {
         }
     }
 
-    pub fn scale(&mut self, scaled_width: i32, scaled_height: i32) -> NV12Buffer {
+    pub fn scale(&self, scaled_width: i32, scaled_height: i32) -> NV12Buffer {
         self.handle.scale(scaled_width, scaled_height)
     }
 }
