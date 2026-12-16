@@ -6,7 +6,7 @@
 // Usage: node scripts/call-e2e.mjs <work dir> [meeting link]
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { Browser, FAKE_MEDIA, PEER_HOOK, PEER_STATS } from './teams-web-cdp.mjs';
+import { Browser, FAKE_MEDIA, NO_L16, PEER_HOOK, PEER_STATS } from './teams-web-cdp.mjs';
 
 const [workDir, givenLink] = process.argv.slice(2);
 const OWN_ENDPOINT = process.env.OWN_CDP ?? 'http://127.0.0.1:9222';
@@ -138,24 +138,6 @@ const LOCATE = (step) => `(() => {
   target.click();
   return label(target).slice(0, 80);
 })()`;
-
-// Teams web offers audio/L16 109 first; headless Chrome decodes none of it, so the guest is held to Opus.
-const NO_L16 = `(() => {
-  const strip = (sdp) => {
-    if (!sdp) return sdp;
-    const payload = (sdp.match(/a=rtpmap:(\\d+) L16\\//) || [])[1];
-    if (!payload) return sdp;
-    return sdp.split('\\r\\n').filter((line) => !line.startsWith('a=rtpmap:' + payload + ' ') && !line.startsWith('a=fmtp:' + payload + ' ') && !line.startsWith('a=rtcp-fb:' + payload + ' '))
-      .map((line) => line.startsWith('m=audio') ? line.split(' ').filter((part, index) => index < 3 || part !== payload).join(' ') : line).join('\\r\\n');
-  };
-  const prototype = RTCPeerConnection.prototype;
-  for (const name of ['createOffer', 'createAnswer']) {
-    const original = prototype[name];
-    prototype[name] = async function (...args) { const description = await original.apply(this, args); return { type: description.type, sdp: strip(description.sdp) }; };
-  }
-  const setLocal = prototype.setLocalDescription;
-  prototype.setLocalDescription = function (description) { return description && description.sdp ? setLocal.call(this, { type: description.type, sdp: strip(description.sdp) }) : setLocal.apply(this, arguments); };
-})();`;
 
 const AUDIO_DECODER = `(async () => {
     const out = [];

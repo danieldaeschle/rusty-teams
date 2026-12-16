@@ -83,6 +83,7 @@ pub mod video_pattern;
 pub mod video_quality;
 pub mod video_receive;
 pub mod video_send;
+pub mod voice_bands;
 pub mod voice_high_pass;
 pub mod wav_dump;
 pub mod whiteboard;
