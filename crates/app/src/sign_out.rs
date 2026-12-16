@@ -428,15 +428,6 @@ impl Pending {
         }
     }
 
-    /// The same sign-out without the email it signs in with.
-    fn work_only(self) -> Pending {
-        Pending {
-            work_only: true,
-            next_email: None,
-            ..self
-        }
-    }
-
     /// Only an empty marker or a bare attempt number signs out both contexts. Text that is
     /// neither, as from a write cut short, removes the work context alone: the narrower
     /// removal loses nothing that was not confirmed.
@@ -459,7 +450,11 @@ impl Pending {
                 work_only: false,
                 next_email: None,
             },
-            _ => Pending::first(None).work_only(),
+            _ => Pending {
+                attempts: 0,
+                work_only: true,
+                next_email: None,
+            },
         }
     }
 
@@ -494,37 +489,33 @@ fn remove_account(account: &Account, data_dir: &Path, work_only: bool) -> Vec<St
                 .collect();
         }
     }
-    let listed = |data_dir: &Path| {
-        removed_paths(data_dir, work_only)
-            .map_err(|error| vec![format!("{}: cannot list: {error}", data_dir.display())])
-    };
-    match listed(data_dir) {
-        Ok(paths) => remove_calendar_credentials(&paths),
-        Err(failed) => return failed,
-    }
-    // Listed after the caches were read: opening one may have left its journal files.
-    let mut targets = match listed(data_dir) {
+    let paths = match removed_paths(data_dir, work_only) {
         Ok(paths) => paths,
-        Err(failed) => return failed,
+        Err(error) => return vec![format!("{}: cannot list: {error}", data_dir.display())],
+    };
+    remove_calendar_credentials(&paths);
+    // Listed again after the caches were read: opening one may have left its journal files.
+    let mut targets = match removed_paths(data_dir, work_only) {
+        Ok(paths) => paths,
+        Err(error) => return vec![format!("{}: cannot list: {error}", data_dir.display())],
     };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     targets.extend(browser_profiles(account, contexts));
     #[cfg(windows)]
     targets.extend(webview_paths(data_dir, work_only));
-    #[allow(unused_mut)]
-    let mut failed: Vec<String> = remove_all(&targets, Instant::now() + REMOVE_WAIT)
+    let failed = remove_all(&targets, Instant::now() + REMOVE_WAIT)
         .into_iter()
-        .map(|(path, error)| format!("{}: {error}", path.display()))
-        .collect();
+        .map(|(path, error)| format!("{}: {error}", path.display()));
     // Part of the removal: unwritten, OS single sign-on would sign the Windows account in after
     // the start that asks for the email relaunches. The next start tries again.
     #[cfg(windows)]
-    if work_only
-        && let Err(error) = app_base::account_context::first_sign_in_without_os_sso(account)
-    {
-        failed.push(format!("OS single sign-on not turned off: {error}"));
-    }
-    failed
+    let os_sso_error = work_only
+        .then(|| app_base::account_context::first_sign_in_without_os_sso(account).err())
+        .flatten()
+        .map(|error| format!("OS single sign-on not turned off: {error}"));
+    #[cfg(not(windows))]
+    let os_sso_error = None::<String>;
+    failed.chain(os_sso_error).collect()
 }
 
 /// The WebView2 profiles a sign-out removes: both, or with `work_only` the work one.
