@@ -197,7 +197,7 @@ fn decode_entity(rest: &str) -> Option<(char, usize)> {
 }
 
 /// The characters of the text nodes with their HTML offsets; `plain` is false inside a, code and pre.
-fn text_characters(html: &str, skip_tables: bool) -> Vec<TextChar> {
+fn text_characters(html: &str, positioned: bool) -> Vec<TextChar> {
     let mut characters = Vec::new();
     let mut depth = 0usize;
     let mut offset = 0;
@@ -214,7 +214,7 @@ fn text_characters(html: &str, skip_tables: bool) -> Vec<TextChar> {
                 .take_while(|character| character.is_ascii_alphanumeric())
                 .collect::<String>()
                 .to_ascii_lowercase();
-            if (matches!(name.as_str(), "a" | "code" | "pre") || (skip_tables && name == "table"))
+            if (matches!(name.as_str(), "a" | "code" | "pre") || (positioned && name == "table"))
                 && !tag.ends_with('/')
             {
                 depth = if closing {
@@ -223,8 +223,18 @@ fn text_characters(html: &str, skip_tables: bool) -> Vec<TextChar> {
                     depth + 1
                 };
             }
+            let tag_start = offset;
             offset += close + 1;
-            if matches!(
+            // Emoji become images on send. Like the draft glyph, an image ends
+            // a word but does not allow an immediately following @ to open one.
+            if positioned && name == "img" && !closing {
+                characters.push(TextChar {
+                    character: crate::draft::OBJECT_MARK,
+                    start: tag_start,
+                    end: offset,
+                    plain: false,
+                });
+            } else if matches!(
                 name.as_str(),
                 "br" | "p"
                     | "div"
@@ -475,6 +485,46 @@ mod tests {
         );
         assert_eq!(html, "<at id=\"0\">Ada</at> then <at id=\"1\">Ada</at>");
         assert_eq!(mentions.len(), 2);
+    }
+
+    #[test]
+    fn emoji_images_preserve_edit_token_boundaries_on_both_sides() {
+        use crate::emoticon_tags::{EmoticonTag, emoticon_tags};
+
+        for (text, offset) in [
+            ("@Ada then 👍@Ada", 0),
+            ("👍@Ada then @Ada", "👍@Ada then ".len()),
+            ("@Ada👍word then @Ada", 0),
+        ] {
+            let draft = Draft::plain(text);
+            let token = MentionInput::user("u1", "Ada")
+                .at_offset(&draft, offset)
+                .unwrap();
+            let rendered = emoticon_tags(draft.text(), |glyph| {
+                (glyph == "👍").then(|| EmoticonTag {
+                    id: "like".into(),
+                    title: "Like".into(),
+                    image_url: "https://example.test/like.png".into(),
+                })
+            });
+            assert!(rendered.contains("<img "));
+            let mut expected = rendered.clone();
+            let start = if offset == 0 {
+                0
+            } else {
+                expected.rfind("@Ada").unwrap()
+            };
+            expected.replace_range(start..start + 4, r#"<at id="0">Ada</at>"#);
+            let (html, placed) = apply_mentions(&rendered, &[token]);
+            assert_eq!(html, expected, "{text}");
+            assert_eq!(placed.len(), 1);
+            assert_eq!(
+                placed[0].target,
+                MentionTarget::User {
+                    user_id: "u1".into()
+                }
+            );
+        }
     }
 
     #[test]
