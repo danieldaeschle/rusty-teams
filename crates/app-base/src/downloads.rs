@@ -331,6 +331,8 @@ fn reveal_command(path: &Path) -> std::process::Command {
 fn reveal_command(path: &Path) -> std::process::Command {
     let mut command = std::process::Command::new("xdg-open");
     command.arg(path.parent().unwrap_or(path));
+    #[cfg(target_os = "linux")]
+    crate::linux_gpu::keep_from(&mut command);
     command
 }
 

@@ -4,7 +4,7 @@
 
 # Rusty Teams
 
-**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS without admin approval.**
+**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS. Just sign in.**
 
 [![Rust](https://img.shields.io/badge/Rust-2024-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
@@ -14,7 +14,7 @@
 
 [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
 
-<img src=".github/app-demo.png" alt="Rusty Teams" width="900">
+<a href="https://youtu.be/TbThfI_MqEI"><img src="site/assets/img/promo-youtube.jpg" alt="Rusty Teams product tour on YouTube" width="800"></a>
 
 </div>
 
@@ -25,7 +25,7 @@
 
 Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
 
-- Works in company tenants: no app registration, no admin consent. It uses the Teams web app your account may already use.
+- Works in company tenants: just sign in with your work account. Nothing to register, it uses the Teams web app your account may already use.
 - Starts from a local cache, then syncs live over the Teams realtime socket.
 - Never sees your password. The Microsoft session stays in the sign-in browser profile; Google Calendar refresh tokens go to the OS keyring.
 
@@ -93,6 +93,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 - Settings > General > Teams session browser picks another one.
 - The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
+- On macOS, if clicking Chrome in the Dock opens no window after Rusty Teams starts, quit both apps and run `open --env TEAMS_CHROME_FIRST=1 -a "Rusty Teams"`. For that run, Rusty Teams starts Google Chrome hidden before its own headless Chrome if Chrome is closed. This can restore personal tabs. The two profiles stay separate.
 
 </details>
 

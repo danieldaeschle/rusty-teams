@@ -244,6 +244,32 @@ pub fn google_calendar_index(
         .map(|position| position + 1)
 }
 
+/// Colour position of another Outlook calendar: after every Google, CalDAV and ICS calendar,
+/// so adding these does not change the colours a user already knows.
+pub fn outlook_calendar_index(
+    accounts: &store::CalendarAccounts,
+    calendar_id: &str,
+    group: bool,
+) -> Option<usize> {
+    let offset = 1
+        + accounts
+            .google_accounts
+            .iter()
+            .map(|account| account.calendars.len())
+            .sum::<usize>()
+        + accounts
+            .caldav_accounts
+            .iter()
+            .map(|account| account.calendars.len())
+            .sum::<usize>()
+        + accounts.ics_subscriptions.len();
+    accounts
+        .outlook_calendars
+        .iter()
+        .position(|calendar| calendar.id == calendar_id && calendar.group == group)
+        .map(|position| position + offset)
+}
+
 /// Calendar list position that colours an event (merged events keep Outlook's colour).
 pub fn calendar_index(event: &CalendarEvent, accounts: &store::CalendarAccounts) -> usize {
     match event.source {
@@ -281,6 +307,14 @@ pub fn calendar_index(event: &CalendarEvent, accounts: &store::CalendarAccounts)
                 })
                 .unwrap_or(1 + google_len)
         }
+        chatsvc::CalendarSource::OutlookOther => event
+            .calendar_id
+            .as_deref()
+            .and_then(|calendar| {
+                let group = event.account_id.as_deref() == Some("group");
+                outlook_calendar_index(accounts, calendar, group)
+            })
+            .unwrap_or(0),
         chatsvc::CalendarSource::Ics => {
             let offset = 1
                 + accounts
@@ -331,6 +365,25 @@ pub fn is_effective_all_day(event: &CalendarEvent, offset: FixedOffset) -> bool 
         && end.time() >= NaiveTime::from_hms_opt(23, 59, 0).unwrap()
 }
 
+pub fn all_day_dates(event: &CalendarEvent, offset: FixedOffset) -> (NaiveDate, NaiveDate) {
+    let (start, end) = if event.all_day {
+        let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
+        (nearest_midnight(event.start), nearest_midnight(event.end))
+    } else {
+        let end = event.end.with_timezone(&offset);
+        let end_day = end.date_naive();
+        (
+            event.start.with_timezone(&offset).date_naive(),
+            if end.time() == NaiveTime::MIN {
+                end_day
+            } else {
+                end_day + Duration::days(1)
+            },
+        )
+    };
+    (start, end.max(start + Duration::days(1)))
+}
+
 pub fn week_days(
     events: &[CalendarEvent],
     dates: &[NaiveDate],
@@ -343,7 +396,17 @@ pub fn week_days(
             let mut all_day = Vec::new();
             let mut spans = Vec::new();
             for (index, event) in events.iter().enumerate() {
-                if !shown_in_calendar(event) || event.end <= day_start || event.start >= day_end {
+                if !shown_in_calendar(event) {
+                    continue;
+                }
+                if event.all_day {
+                    let (first, end) = all_day_dates(event, offset);
+                    if first <= date && date < end {
+                        all_day.push(index);
+                    }
+                    continue;
+                }
+                if event.end <= day_start || event.start >= day_end {
                     continue;
                 }
                 if is_effective_all_day(event, offset) {
@@ -786,6 +849,45 @@ mod tests {
     }
 
     #[test]
+    fn a_one_day_all_day_event_covers_one_day_in_any_time_zone() {
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.all_day = true;
+        let sunday = NaiveDate::from_ymd_opt(2026, 11, 8).unwrap();
+        for hours in [-5, 0, 1, 14] {
+            let offset = FixedOffset::east_opt(hours * 3600).unwrap();
+            let days = week_days(std::slice::from_ref(&holiday), &run(sunday, 3), offset);
+            let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+            assert_eq!(covered, [0, 1, 0], "UTC{hours:+}");
+        }
+    }
+
+    #[test]
+    fn an_all_day_event_sent_at_local_midnight_keeps_its_day() {
+        let warsaw = FixedOffset::east_opt(2 * 3600).unwrap();
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.start -= Duration::hours(2);
+        holiday.end -= Duration::hours(2);
+        holiday.all_day = true;
+        assert_eq!(all_day_dates(&holiday, warsaw), (nov(9), nov(10)));
+    }
+
+    #[test]
+    fn a_multi_day_all_day_event_covers_each_of_its_days_once() {
+        let mut trip = event(0, 0, 3 * 24 * 60);
+        trip.all_day = true;
+        let warsaw = FixedOffset::east_opt(3600).unwrap();
+        let days = week_days(&[trip], &run(nov(8), 5), warsaw);
+        let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+        assert_eq!(covered, [0, 1, 1, 1, 0]);
+    }
+
+    #[test]
+    fn a_block_ending_at_23_59_covers_its_last_day() {
+        let conference = event(0, 0, 3 * 24 * 60 - 1);
+        assert_eq!(all_day_dates(&conference, utc()), (nov(9), nov(12)));
+    }
+
+    #[test]
     fn spans_start_and_step_like_teams() {
         let layout = layout();
         let (wednesday, monday) = (nov(11), nov(9));
@@ -846,6 +948,22 @@ mod tests {
         google.calendar_id = Some("family".into());
         assert_eq!(calendar_index(&google, &accounts), 2);
         assert_eq!(calendar_index(&event(9, 0, 30), &accounts), 0);
+
+        // Other Outlook calendars come after Google, CalDAV and ICS: those keep their colours.
+        let mut accounts = accounts;
+        accounts.outlook_calendars = vec![
+            store::OutlookCalendarInfo::new("holidays", "Holidays", false),
+            store::OutlookCalendarInfo::new("team", "Team", true),
+        ];
+        let mut group = event(9, 0, 30);
+        group.source = chatsvc::CalendarSource::OutlookOther;
+        group.account_id = Some("group".into());
+        group.calendar_id = Some("team".into());
+        assert_eq!(calendar_index(&group, &accounts), 5);
+        group.account_id = Some("mailbox".into());
+        group.calendar_id = Some("holidays".into());
+        assert_eq!(calendar_index(&group, &accounts), 4);
+        assert_eq!(calendar_index(&google, &accounts), 2);
     }
 
     #[test]

@@ -374,6 +374,7 @@ install:
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
+    call_elsewhere: "Je bent al in een gesprek in een andere organisatie"
     read_only: Gesprekken staan uit in de alleen-lezenmodus
     not_callable: Dit chatgesprek kan niet worden gebeld
     meeting_unavailable: Aan deze vergadering kan niet worden deelgenomen
@@ -428,8 +429,10 @@ calls:
     hold_change_failed: De wachtstand is niet doorgekomen
     recording_stop_failed: De opname kon niet worden gestopt
     background_image_failed: Die achtergrondafbeelding kon niet worden gebruikt
+    camera_effects_failed: De camera-effecten konden niet worden gestart. Je video blijft verborgen zolang er een achtergrond is geselecteerd.
     camera_stopped: "Camera gestopt: %{detail}"
     screen_share_stopped: "Scherm delen gestopt: %{detail}"
+    share_stopped_group_call: "Scherm delen is gestopt toen het gesprek een groepsgesprek werd"
     admit_failed: Die persoon kon niet worden toegelaten
     admit_all_failed: Niet iedereen kon worden toegelaten
     deny_failed: Die persoon kon niet worden geweigerd
@@ -597,6 +600,8 @@ calendar:
     next_month_short: Volgende maand
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
+    outlook_groups: Groepen
+    outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen
     series: Reeks
@@ -775,6 +780,8 @@ sidebar:
     drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
     saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
 shortcuts:
+  search: "Zoeken op actie of toetsen"
+  empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
   group:
     general: Algemeen

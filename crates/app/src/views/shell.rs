@@ -215,12 +215,43 @@ const DEMO_UPDATE_VARIABLE: &str = "TEAMS_DEMO_UPDATE";
 /// Entities created with the first main window that a reopened one takes over.
 #[derive(Clone)]
 struct KeptParts {
-    activity: Entity<ActivityCenter>,
+    /// One activity feed per loaded org.
+    activities: Vec<(Entity<AppState>, Entity<ActivityCenter>)>,
     notifications: Entity<NotificationCenter>,
     call_windows: Entity<CallWindows>,
 }
 
 impl Global for KeptParts {}
+
+/// Drops what the views of a stopped guest org left behind.
+pub fn forget_org_parts(state: &Entity<AppState>, cx: &mut App) {
+    if cx.has_global::<KeptParts>() {
+        cx.global_mut::<KeptParts>()
+            .activities
+            .retain(|(owner, _)| owner != state);
+    }
+}
+
+/// The activity feed of `state`, once its views exist.
+pub fn activity_for(state: &Entity<AppState>, cx: &App) -> Option<Entity<ActivityCenter>> {
+    cx.try_global::<KeptParts>()?
+        .activities
+        .iter()
+        .find(|(owner, _)| owner == state)
+        .map(|(_, activity)| activity.clone())
+}
+
+/// The call windows, once the first main window made them.
+pub fn call_windows(cx: &App) -> Option<Entity<CallWindows>> {
+    cx.try_global::<KeptParts>()
+        .map(|kept| kept.call_windows.clone())
+}
+
+/// The notification center, once the first main window made it.
+pub fn notification_center(cx: &App) -> Option<Entity<NotificationCenter>> {
+    cx.try_global::<KeptParts>()
+        .map(|kept| kept.notifications.clone())
+}
 
 /// Set while a start hidden in the tray has not reopened the last view yet. The user may first
 /// see another window than the one the app started with.
@@ -362,16 +393,36 @@ impl AppShell {
     ) -> Self {
         let kept = cx.try_global::<KeptParts>().cloned();
         let reopened = kept.is_some();
-        let activity = match &kept {
-            Some(kept) => {
-                kept.activity
-                    .update(cx, |activity, _| activity.attach_main_window(window));
-                kept.activity.clone()
+        let kept_activity = kept.as_ref().and_then(|kept| {
+            kept.activities
+                .iter()
+                .find(|(owner, _)| *owner == state)
+                .map(|(_, activity)| activity.clone())
+        });
+        // A guest org shown for the first time in this run.
+        let new_org = reopened && kept_activity.is_none();
+        let activity = match kept_activity {
+            Some(activity) => {
+                activity.update(cx, |activity, _| activity.attach_main_window(window));
+                activity
             }
             None => {
-                let call_media = cx.new(|_| CallMedia);
-                state.update(cx, |state, _| state.call_media = Some(call_media.clone()));
-                cx.new(|cx| ActivityCenter::new(state.clone(), window, cx))
+                if state.read(cx).call_media.is_none() {
+                    let call_media = cx.new(|_| CallMedia);
+                    state.update(cx, |state, _| state.call_media = Some(call_media));
+                }
+                let activity = cx.new(|cx| ActivityCenter::new(state.clone(), window, cx));
+                if let Some(kept) = &kept {
+                    cx.global_mut::<KeptParts>()
+                        .activities
+                        .push((state.clone(), activity.clone()));
+                    if state.read(cx).shown {
+                        kept.notifications.update(cx, |notifications, cx| {
+                            notifications.use_activity(activity.clone(), cx)
+                        });
+                    }
+                }
+                activity
             }
         };
         let activity_panel = cx.new(|cx| ActivityPanel::new(state.clone(), activity.clone(), cx));
@@ -431,6 +482,7 @@ impl AppShell {
                 &runs,
                 window,
                 |this, _, event: &AgentRunsEvent, window, cx| match event {
+                    _ if !this.state.read(cx).shown => {}
                     AgentRunsEvent::StartRequested(request) => {
                         this.open_agent_dialog(request.clone(), window, cx)
                     }
@@ -524,7 +576,7 @@ impl AppShell {
                     .new(|cx| NotificationCenter::new(state.clone(), activity.clone(), window, cx));
                 let call_windows = cx.new(|cx| CallWindows::new(state.clone(), window, cx));
                 cx.set_global(KeptParts {
-                    activity: activity.clone(),
+                    activities: vec![(state.clone(), activity.clone())],
                     notifications: notifications.clone(),
                     call_windows: call_windows.clone(),
                 });
@@ -621,6 +673,9 @@ impl AppShell {
             cx.set_global(LastViewWaits);
         }
         shell.restore_waiting_view(window, cx);
+        if new_org && shell.open_target.is_none() && shell.state.read(cx).selection.is_none() {
+            shell.restore_last_view(window, cx);
+        }
         shell.apply_open_target(cx);
         // A shutdown or log-off may end the app without a quit, so a change is saved soon after it.
         // The conversation tells when a thread opens, the sidebar when the tab changes.
@@ -688,6 +743,7 @@ impl AppShell {
         #[cfg(windows)]
         if let Some(running_tag) = app_base::version::release_tag()
             && !updater::updates_disabled()
+            && !new_org
         {
             watch_releases(running_tag, cx);
         }
@@ -696,6 +752,9 @@ impl AppShell {
 
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     fn poll_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).shown {
+            return;
+        }
         if matches!(
             self.update,
             UpdateStatus::Failed(_) | UpdateStatus::Installing
@@ -724,7 +783,7 @@ impl AppShell {
             window_active: window.is_window_active(),
             composer_empty: conversation.composer_is_empty(cx),
             send_in_flight: conversation.send_in_flight(),
-            in_call: self.state.read(cx).call.is_some(),
+            in_call: crate::loaded_orgs::call_holder(cx).is_some(),
         });
         // On Linux only the user restarts: the update dialog or the title bar button.
         if idle && cfg!(not(target_os = "linux")) {
@@ -899,6 +958,16 @@ impl AppShell {
         }
     }
 
+    /// Opens `target` once this org's chat list knows it.
+    pub(crate) fn open_later(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
+        self.open_target = Some(target);
+        self.apply_open_target(cx);
+    }
+
+    pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
     fn apply_open_target(&mut self, cx: &mut Context<Self>) {
         let Some(target) = &self.open_target else {
             return;
@@ -949,14 +1018,9 @@ impl AppShell {
                         this.state
                             .update(cx, |state, cx| state.select(selection, cx));
                     }
-                    SwitcherEvent::PickMessage {
-                        selection,
-                        message_id,
-                    } => {
-                        let (selection, message_id) = (selection.clone(), message_id.clone());
-                        this.state.update(cx, |state, cx| {
-                            state.jump_to_message(selection, message_id, cx)
-                        });
+                    SwitcherEvent::PickMessage(jump) => {
+                        this.state
+                            .update(cx, |state, cx| state.jump_to(jump.clone(), cx));
                     }
                     SwitcherEvent::PickPerson { user_id } => {
                         let user_id = user_id.clone();
@@ -1116,10 +1180,21 @@ impl AppShell {
         cx.notify();
     }
 
-    fn toggle_shortcuts_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shortcuts_dialog.take().is_some() {
+    fn close_shortcuts_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.shortcuts_dialog.take() else {
+            return;
+        };
+        if let Some(previous) = dialog.read(cx).previous_focus() {
+            window.focus(&previous, cx);
+        } else {
             self.restore_focus(window, cx);
-            cx.notify();
+        }
+        cx.notify();
+    }
+
+    fn toggle_shortcuts_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts_dialog.is_some() {
+            self.close_shortcuts_dialog(window, cx);
             return;
         }
         self.close_lightbox(window, cx);
@@ -1129,9 +1204,7 @@ impl AppShell {
             &dialog,
             window,
             |this, _, _: &ShortcutsDialogEvent, window, cx| {
-                this.shortcuts_dialog = None;
-                this.restore_focus(window, cx);
-                cx.notify();
+                this.close_shortcuts_dialog(window, cx);
             },
         )
         .detach();
@@ -1217,7 +1290,7 @@ impl AppShell {
         });
     }
 
-    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let hidden = self
             .notifications
             .update(cx, |notifications, cx| notifications.intercept_close(cx));

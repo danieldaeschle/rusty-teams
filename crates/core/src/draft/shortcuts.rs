@@ -57,7 +57,7 @@ pub(super) fn word_before(text: &str) -> bool {
 /// `https://` added when there is no scheme. `None` for any scheme but http, https and mailto.
 pub fn link_url(text: &str) -> Option<String> {
     let text = text.trim();
-    if text.is_empty() || text.contains(char::is_whitespace) {
+    if text.is_empty() || text.contains(char::is_whitespace) || text.contains(CUSTOM_EMOJI_MARK) {
         return None;
     }
     let lower = text.to_ascii_lowercase();

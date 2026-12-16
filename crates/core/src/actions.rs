@@ -142,6 +142,19 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         extras: &MessageExtras,
     ) -> Result<MessageRecord> {
+        self.reply_in_thread_with_extras(conversation_id, message_id, None, html, mentions, extras)
+            .await
+    }
+
+    pub async fn reply_in_thread_with_extras(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        expected_root: Option<&str>,
+        html: &str,
+        mentions: &[MentionInput],
+        extras: &MessageExtras,
+    ) -> Result<MessageRecord> {
         let conversation = self.resolve(conversation_id).await?;
         let (html, mentions) = outgoing(&conversation, html, mentions)?;
         let quoted = self
@@ -161,6 +174,10 @@ impl<R: Remote> SyncEngine<R> {
                 )
             }
         };
+        // A restored quote must not redirect a send or an outbox retry to another post.
+        if expected_root.is_some() && expected_root != root_id.as_deref() {
+            return Err(Error::Unsupported("a quote outside the selected thread"));
+        }
         if let Some(quoted) = &quoted
             && let Some((sent, html)) = self
                 .quote_reply_via_chatsvc(
@@ -843,6 +860,9 @@ impl<R: Remote> SyncEngine<R> {
             .remove(message_id)
         {
             let preserved = crate::stored::edit_preserved(&record);
+            if !preserved.quote_html.is_empty() {
+                html = format!("{}{html}", preserved.quote_html);
+            }
             html.push_str(&preserved.images_html);
             extras.files = preserved.files;
             extras.kept = preserved.kept;

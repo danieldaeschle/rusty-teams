@@ -51,6 +51,30 @@ class SectionTests(unittest.TestCase):
     def test_test_plan_counts_as_tests(self):
         self.assertEqual(check(make(body=GOOD_BODY.replace("## Tests", "## Test plan"))), [])
 
+    def test_collapsed_sections_count(self):
+        body = (
+            "### Summary\n\nA sent image no longer blinks.\n\n---\n\n"
+            "<details><summary><h3>Review</h3></summary>\n\n- first review\n- second review\n\n</details>\n\n"
+            "<details><summary>AI model</summary>\n\nNone\n\n</details>\n"
+        )
+        sections = parse_sections(body)
+        self.assertEqual(sections["summary"], "A sent image no longer blinks.")
+        self.assertEqual(sections["review"], "- first review\n- second review")
+        self.assertEqual(sections["ai model"], "None")
+
+    def test_nested_details_and_subheadings_stay_in_their_section(self):
+        body = (
+            "<details><summary><h3>Tests</h3></summary>\n\n### Linux\n- [ ] Windows not run\n"
+            "<details><summary>Output</summary>\n\nok\n\n</details>\n\n</details>\n"
+        )
+        self.assertEqual(parse_sections(body)["tests"], "### Linux\n- [ ] Windows not run\n<details><summary>Output</summary>\n\nok")
+
+    def test_untouched_template_is_empty(self):
+        template = (Path(__file__).resolve().parents[1] / "pull_request_template.md").read_text()
+        sections = parse_sections(template)
+        for name in ("summary", "review", "tests", "problem", "ai model"):
+            self.assertEqual(sections[name], "", name)
+
     def test_issue_reference_only_with_closing_keyword(self):
         self.assertEqual(linked_issue_numbers("Closes #12, fixes #3, see #99"), [3, 12])
         self.assertEqual(linked_issue_numbers("<!-- Closes #123 -->"), [])

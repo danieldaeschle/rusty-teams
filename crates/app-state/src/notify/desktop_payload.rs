@@ -117,13 +117,13 @@ pub fn message_payload(
         Urgency::Normal
     };
     let mut actions = Vec::new();
-    if model.org.is_none() {
+    if !model.watched() {
         actions.push(DesktopAction {
             id: action::MARK_READ,
             label: labels.mark_read.clone(),
         });
     }
-    if model.agent.is_none() && !model.status_change && model.org.is_none() {
+    if model.agent.is_none() && !model.status_change && !model.watched() {
         actions.push(DesktopAction {
             id: action::REPLY,
             label: labels.reply.clone(),
@@ -293,6 +293,7 @@ mod tests {
             status_change: false,
             urgent,
             org: None,
+            source: None,
         }
     }
 

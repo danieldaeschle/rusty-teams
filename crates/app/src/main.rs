@@ -22,6 +22,7 @@ mod linux_install;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
 mod linux_update;
+mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
 mod main_window;
@@ -51,7 +52,7 @@ use crate::call::remote_command::{
 };
 use account_session::AccountSession;
 pub use app_base::updater;
-use views::shell::{AppShell, OpenTarget, Startup, bind_keys};
+use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";
 const VERSION_MARKER: &str = concat!("teams-build:", env!("TEAMS_BUILD_VERSION"));
@@ -82,7 +83,6 @@ struct Arguments {
     autostart: bool,
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
-    refused_org: Option<String>,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -141,7 +141,9 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             app_base::orgs::OPEN_CONVERSATION_FLAG => {
                 arguments.open_target = input.next().map(OpenTarget::Conversation)
             }
-            app_base::orgs::REFUSED_ORG_FLAG => arguments.refused_org = input.next(),
+            app_base::orgs::REFUSED_ORG_FLAG => {
+                input.next();
+            }
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -240,6 +242,8 @@ fn main() {
     store::report_slow_locks_to(|message| diagnostics::record(message));
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
+    #[cfg(target_os = "linux")]
+    app_base::linux_gpu::leave_sleeping_chips_alone();
     let account = store::account::process().clone();
     let mut sign_out_notice = None;
     if !arguments.demo && arguments.database.is_none() {
@@ -334,8 +338,10 @@ fn main() {
             cx.on_app_quit(move |cx| {
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
-                if let Some(state) = cx.try_global::<crate::app_state::AppHandle>() {
-                    let state = state.0.clone();
+                let states = loaded_orgs::handle(cx)
+                    .map(|orgs| orgs.read(cx).states())
+                    .unwrap_or_default();
+                for state in states {
                     state.update(cx, |state, _| state.write_call_reports_on_quit());
                 }
                 // On macOS `run` never returns (NSApp terminates the process), so the
@@ -368,10 +374,10 @@ fn main() {
             app_menu::bind_keys(cx);
             bind_keys(cx);
             let mut events = None;
+            let guests = session.guests();
             let state = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
                 state.start_on_channels = arguments.channels_tab;
-                state.refused_org = arguments.refused_org.clone();
                 events = session.connect(&mut state);
                 state
             });
@@ -396,6 +402,7 @@ fn main() {
             if let Some(events) = events {
                 events.forward(state.clone(), cx);
             }
+            loaded_orgs::install(state.clone(), guests, cx);
 
             // The main window decides when to quit (see `main_window`): closing it into
             // the tray leaves the app running without windows.
@@ -419,7 +426,7 @@ fn main() {
                     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                         cx.new(|cx| {
                             window_placement::track_main_window(store, window, cx);
-                            AppShell::new(state, open_target, startup, window, cx)
+                            loaded_orgs::MainRoot::new(open_target, startup, window, cx)
                         })
                     });
                     match opened {

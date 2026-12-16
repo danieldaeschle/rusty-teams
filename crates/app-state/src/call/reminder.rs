@@ -341,6 +341,10 @@ fn reminder_source_events<'a>(
         .map(|event| event.object_id.as_str())
         .collect();
     for event in &calendar_week.events {
+        // Group and shared calendars hold other people's meetings: no toast for those.
+        if event.source == chatsvc::CalendarSource::OutlookOther {
+            continue;
+        }
         if known.insert(event.object_id.as_str()) {
             events.push(event);
         }

@@ -122,6 +122,7 @@ pub use card_widgets::{
     LabelPosition, RingSize,
 };
 pub use card_width::{TargetWidth, WidthClass};
+pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
 pub use chatsvc::substrate_search;
@@ -150,9 +151,9 @@ pub use default_reactions::{
 };
 pub use download::LibraryFile;
 pub use draft::{
-    CODE_HEADER_MARK, Draft, DraftLine, Edit, FormatState, INDENT_PIXELS, LineKind, MAX_DEPTH,
-    MAX_INDENT, Mark, MarkKind, OBJECT_MARK, PastedHtml, RULE_MARK, SizeStep, TypingStyle,
-    changed_span, has_markdown, link_url, map_offset, reverse_edits,
+    CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, FormatState, INDENT_PIXELS,
+    LineKind, MAX_DEPTH, MAX_INDENT, Mark, MarkKind, OBJECT_MARK, PastedHtml, RULE_MARK, SizeStep,
+    TypingStyle, changed_span, has_markdown, link_url, map_offset, reverse_edits,
 };
 pub use emoticon_tags::{EmoticonTag, emoticon_tags};
 pub use engine::{Delta, Me, SidebarSummary, SyncConfig, SyncEngine};
@@ -204,15 +205,16 @@ pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{Align, CODE_BLOCK_ITEMTYPE, FontSize, Span, html_to_spans};
 pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};
 pub use stored::{
-    AttachmentInfo, FileCard, FileKind, GroupMentionKind, ImageKind, ImageRef, MentionInfo,
-    PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards, attachments,
-    can_delete, can_edit, card_texts, copy_text, files, images, linked_message_spans,
-    linked_message_spans_with, mentions, mentions_whole_chat, message_quote, message_spans,
-    preview_language, quote_html, quotes, reaction_summaries, reactions, readable_text,
-    translated_spans, user_mention_inputs,
+    AttachmentInfo, EditPreserved, FileCard, FileKind, GroupMentionKind, ImageKind, ImageRef,
+    MentionInfo, PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards,
+    attachments, can_delete, can_edit, card_texts, copy_text, edit_preserved, files, images,
+    linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_quote,
+    message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
+    readable_text, translated_spans, user_mention_inputs,
 };
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};
+pub use teams_quote::chatsvc_kept_html;
 pub use time_zone::local_time;
 pub use translation::{
     FALLBACK_TARGET, LanguageStamp, confident_language, default_target, language_name, min_chars,

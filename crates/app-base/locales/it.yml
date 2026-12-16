@@ -397,6 +397,7 @@ install:
 calls:
   notice:
     not_connected: Non ancora connesso a Teams
+    call_elsewhere: "Sei già in una chiamata in un'altra organizzazione"
     read_only: Le chiamate sono disattivate in modalità di sola lettura
     not_callable: Non è possibile chiamare questa chat
     meeting_unavailable: Non è possibile partecipare a questa riunione
@@ -451,8 +452,10 @@ calls:
     hold_change_failed: La messa in attesa non è riuscita
     recording_stop_failed: Impossibile interrompere la registrazione
     background_image_failed: Impossibile usare questa immagine di sfondo
+    camera_effects_failed: Impossibile avviare gli effetti della videocamera. Il video rimane nascosto finché è selezionato uno sfondo.
     camera_stopped: "Fotocamera interrotta: %{detail}"
     screen_share_stopped: "Condivisione dello schermo interrotta: %{detail}"
+    share_stopped_group_call: "La condivisione dello schermo si è interrotta quando la chiamata è diventata di gruppo"
     admit_failed: Impossibile ammettere questa persona
     admit_all_failed: Impossibile ammettere tutti
     deny_failed: Impossibile rifiutare questa persona
@@ -626,6 +629,8 @@ calendar:
     next_month_short: Mese successivo
     add_calendar: Aggiungi calendario
     my_calendars: I miei calendari
+    outlook_groups: Gruppi
+    outlook_no_access: Nessun accesso
     show_all: Mostra tutto
     show_fewer: Mostra meno
     series: Serie
@@ -814,6 +819,8 @@ sidebar:
   message_deleted: Messaggio eliminato
   chat_message_deleted: Questo messaggio è stato eliminato
 shortcuts:
+  search: "Cerca per azione o tasti"
+  empty: "Nessuna scorciatoia trovata"
   title: Tasti di scelta rapida
   group:
     general: Generale

@@ -404,6 +404,7 @@ install:
 calls:
   notice:
     not_connected: Jeszcze nie połączono z Teams
+    call_elsewhere: "Jesteś już w rozmowie w innej organizacji"
     read_only: Połączenia są wyłączone w trybie tylko do odczytu
     not_callable: Z tym czatem nie można się połączyć
     meeting_unavailable: Nie można dołączyć do tego spotkania
@@ -458,8 +459,10 @@ calls:
     hold_change_failed: Zawieszenie się nie powiodło
     recording_stop_failed: Nie udało się zatrzymać nagrywania
     background_image_failed: Nie można użyć tego obrazu tła
+    camera_effects_failed: Nie udało się uruchomić efektów kamery. Obraz z kamery pozostanie ukryty, dopóki jest wybrane tło.
     camera_stopped: "Kamera zatrzymana: %{detail}"
     screen_share_stopped: "Udostępnianie ekranu zatrzymane: %{detail}"
+    share_stopped_group_call: "Udostępnianie ekranu zatrzymało się, gdy rozmowa stała się grupowa"
     admit_failed: Nie udało się wpuścić tej osoby
     admit_all_failed: Nie udało się wpuścić wszystkich
     deny_failed: Nie udało się odmówić tej osobie
@@ -633,6 +636,8 @@ calendar:
     next_month_short: Następny miesiąc
     add_calendar: Dodaj kalendarz
     my_calendars: Moje kalendarze
+    outlook_groups: Grupy
+    outlook_no_access: Brak dostępu
     show_all: Pokaż wszystkie
     show_fewer: Pokaż mniej
     series: Seria
@@ -821,6 +826,8 @@ sidebar:
   message_deleted: Wiadomość usunięta
   chat_message_deleted: Ta wiadomość została usunięta
 shortcuts:
+  search: "Szukaj według akcji lub klawiszy"
+  empty: "Brak pasujących skrótów"
   title: Skróty klawiaturowe
   group:
     general: Ogólne

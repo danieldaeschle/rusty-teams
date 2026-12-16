@@ -13,19 +13,25 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-/// Page script. Returns `{opened, freshResources}`. `opened` counts sealed entries decrypted with
-/// the `msal.cache.encryption` cookie. `freshResources` lists the origins (never the tokens) of
-/// bearer access tokens whose `expiresOn` is still in the future, in the clear or opened.
+/// Page script. Returns `{opened, freshResources, asksForSignIn}`. `opened` counts sealed entries
+/// decrypted with the `msal.cache.encryption` cookie. `freshResources` lists the origins (never the
+/// tokens) of bearer access tokens whose `expiresOn` is still in the future, in the clear or opened.
+/// `asksForSignIn` is Teams web's own state after a failed renewal: an access token issued before
+/// it can still be valid for hours while the page already shows "We need you to sign in again".
 pub(crate) static PAGE_EXPRESSION: LazyLock<String> =
     LazyLock::new(|| PAGE_TEMPLATE.replace("__UNSEAL__", session::UNSEAL_SCRIPT));
 
 const PAGE_TEMPLATE: &str = r#"(async () => {
   const sealed = [];
   const plain = [];
+  let asksForSignIn = false;
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
+    const text = localStorage.getItem(key) || '';
+    if (/^tmp\.auth\.v1\..+\.UserAuthState\.UserAuthState$/.test(key)
+      && /"(LoginError|InteractionRequired)"/.test(text)) asksForSignIn = true;
     let entry;
-    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
+    try { entry = JSON.parse(text); } catch (error) { continue; }
     if (!entry || typeof entry !== 'object') continue;
     if (entry.id && entry.nonce && entry.data) sealed.push([key, entry]);
     else plain.push(entry);
@@ -37,7 +43,7 @@ const PAGE_TEMPLATE: &str = r#"(async () => {
   const origin = (scope) => { try { return new URL(scope).origin; } catch (error) { return null; } };
   const freshResources = [...new Set(plain.concat(openedEntries).filter(fresh)
     .flatMap((entry) => String(entry.target || '').split(' ').map(origin).filter(Boolean)))];
-  return {opened: openedEntries.length, freshResources};
+  return {opened: openedEntries.length, freshResources, asksForSignIn};
 })()"#;
 
 /// Without an IC3 token after this long, other fresh tokens are enough. Normaly Teams has it
@@ -53,8 +59,12 @@ pub(crate) enum PageTokens {
     None,
 }
 
-/// What the page report holds. Key names, expired entries and a malformed report count as none.
+/// What the page report holds. Key names, expired entries and a malformed report count as none,
+/// and so does every token while Teams web itself asks to sign in again.
 pub(crate) fn page_tokens(value: &Value) -> PageTokens {
+    if value.get("asksForSignIn").and_then(Value::as_bool) == Some(true) {
+        return PageTokens::None;
+    }
     let resources = value
         .get("freshResources")
         .and_then(Value::as_array)
@@ -209,6 +219,14 @@ mod tests {
             page_tokens(&json!({"opened": 3, "freshResources": []})),
             PageTokens::None
         );
+    }
+
+    #[test]
+    fn a_fresh_ic3_token_does_not_count_while_teams_asks_to_sign_in_again() {
+        let report = json!({"opened": 20, "freshResources": [IC3], "asksForSignIn": true});
+        assert_eq!(page_tokens(&report), PageTokens::None);
+        let report = json!({"opened": 20, "freshResources": [IC3], "asksForSignIn": false});
+        assert_eq!(page_tokens(&report), PageTokens::Ic3);
     }
 
     #[test]

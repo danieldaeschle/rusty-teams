@@ -5,7 +5,7 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
-fn report_stopped_share(
+pub(super) fn report_stopped_share(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
@@ -131,7 +131,11 @@ pub(super) async fn promote_escalation(
         {
             timeline.record("computer sound not carried over", error.to_string());
         }
-        if s.remote_audio.is_some() {
+        // A microphone that is not live yet starts in `settle_microphone`, with this new peer.
+        if s.remote_audio.is_some()
+            && !s.audio_disabled
+            && (s.software_audio.is_some() || !s.mic.pending())
+        {
             sync_software_audio(
                 &s.factory,
                 options,
@@ -152,6 +156,10 @@ pub(super) async fn promote_escalation(
                 control,
                 timeline,
             );
+        } else if s.software_audio.is_none()
+            && let Err(error) = swap_audio_track(&s.current.peer, &s.track)
+        {
+            timeline.record("microphone track not carried over", error.to_string());
         }
         s.offered = pending.offered;
         let answered = pending.answered;
@@ -163,6 +171,9 @@ pub(super) async fn promote_escalation(
             s.layout_plan = media.plan.clone();
             if let Err(error) = s.local_video.set_lines(media.video.clone()) {
                 timeline.record("video lines not attached", error.to_string());
+            }
+            if s.share_carry != ShareCarry::Idle {
+                stop_carried_share(s, options, live, control, timeline);
             }
             tell_bound_camera(
                 &s.remote,
@@ -184,7 +195,15 @@ pub(super) async fn promote_escalation(
             s.layout = Layout::Conference;
             s.layout_plan = answered.remote.plan();
             match video_lines_from_answer(&s.current.peer, &answered) {
-                Some(lines) => {
+                Some(mut lines) => {
+                    s.share_carry = if s.local_video.share_live()
+                        && !lines.share.as_ref().is_some_and(line_sends)
+                    {
+                        lines.share = None;
+                        s.share_carry.lost_line(Instant::now())
+                    } else {
+                        ShareCarry::Idle
+                    };
                     if let Err(error) = s.local_video.set_lines(lines) {
                         timeline.record("video lines not attached", error.to_string());
                     }
@@ -195,6 +214,9 @@ pub(super) async fn promote_escalation(
                         "video lines not attached",
                         "no transceiver for the answered camera line",
                     );
+                    if s.local_video.share_live() {
+                        s.share_carry = s.share_carry.lost_line(Instant::now());
+                    }
                 }
             }
             negotiate_video_lines(
@@ -654,6 +676,7 @@ pub(super) async fn on_callback(
                         if let Some(pending) = s.next.take() {
                             pending.session.peer.close();
                         }
+                        share_carry_failed(s, options, live, control, timeline);
                         if s.layout == Layout::OneToOne {
                             s.start_camera_pending = false;
                             drop_local_media(&mut s.local_video, control);
@@ -667,6 +690,18 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::MediaRenegotiation(renegotiation)) => {
+            if matches!(s.share_carry, ShareCarry::Offered { .. })
+                && (renegotiation.new_offer || renegotiation.escalation)
+                && let Some(ours) = s.next.take_if(|pending| pending.offered.is_some())
+            {
+                ours.session.peer.close();
+                s.negotiator.escalation_failed();
+                share_carry_failed(s, options, live, control, timeline);
+                timeline.record(
+                    "share carry",
+                    "Teams offers a new peer, ours gives way and goes out after",
+                );
+            }
             if !renegotiation.escalation
                 && !renegotiation.new_offer
                 && let Some(pending) = s.same_peer.take()
@@ -1140,50 +1175,7 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ConversationUpdate(body)) => {
-            if let Some(thread) = chat_thread_id(&body)
-                && s.meeting_chat.as_ref() != Some(&thread)
-            {
-                control.send(CallUpdate::MeetingChat(thread.clone()));
-                s.meeting_chat = Some(thread);
-            }
-            if s.capability.apply(&body) {
-                control.send(CallUpdate::Capability(s.capability));
-            }
-            let change = s.recording_status.apply(&body);
-            if let Some(on) = change.recording {
-                control.send(CallUpdate::Recording(on));
-                if on {
-                    s.recording_deadline = None;
-                    control.send(CallUpdate::RecordingPending(false));
-                }
-            }
-            if let Some(on) = change.transcription {
-                control.send(CallUpdate::Transcribing(on));
-                if on {
-                    s.recording_deadline = None;
-                    control.send(CallUpdate::RecordingPending(false));
-                }
-            }
-            if let Some(required) = change.consent_required {
-                s.consent_pending = required;
-                control.send(CallUpdate::ConsentRequired(required));
-                if required {
-                    withhold_media(
-                        &mut s.muted,
-                        live.audio.as_ref().expect("audio set above"),
-                        s.software_audio.as_ref(),
-                        &s.remote,
-                        &mut s.local_video,
-                        control,
-                    );
-                }
-            }
-            if !s.main_meeting_sent
-                && let Some(main) = breakout::main_meeting_target(&body)
-            {
-                s.main_meeting_sent = true;
-                control.send(CallUpdate::BreakoutRoom { main });
-            }
+            apply_conversation_update(s, live, control, &body);
         }
         Ok(CallEvent::LocalParticipantUpdate(body)) => {
             let moved = s
@@ -1326,6 +1318,7 @@ pub(super) async fn on_callback(
                 if let Some(pending) = s.next.take() {
                     pending.session.peer.close();
                 }
+                share_carry_failed(s, options, live, control, timeline);
                 if s.layout == Layout::OneToOne {
                     s.start_camera_pending = false;
                     drop_local_media(&mut s.local_video, control);
@@ -1411,6 +1404,8 @@ pub(super) async fn on_callback(
         {
             if let Some(pending) = s.next.as_mut() {
                 pending.retargeted = true;
+            } else if s.share_carry.may_offer_early() {
+                carry_share_to_own_line(s, options, live, control, timeline).await;
             }
         }
         Ok(CallEvent::RetargetCompletion(body)) => {
@@ -1449,6 +1444,7 @@ pub(super) async fn on_callback(
                     &mut s.local_video,
                     control,
                 );
+                share_carry_failed(s, options, live, control, timeline);
                 timeline.record(
                     "escalation failed",
                     "retarget rejected, staying on the old peer connection",
@@ -1475,6 +1471,62 @@ pub(super) async fn on_callback(
     }
 
     Ok(DriveStep::Stay)
+}
+
+/// Meeting state from a conversationUpdate, or from the conversation answer at join: Teams runs
+/// both through one handler, so a consent that is already required stops media from the start.
+pub(super) fn apply_conversation_update(
+    s: &mut DriveState,
+    live: &Live,
+    control: &CallControl,
+    body: &serde_json::Value,
+) {
+    if let Some(thread) = chat_thread_id(body)
+        && s.meeting_chat.as_ref() != Some(&thread)
+    {
+        control.send(CallUpdate::MeetingChat(thread.clone()));
+        s.meeting_chat = Some(thread);
+    }
+    if s.capability.apply(body) {
+        control.send(CallUpdate::Capability(s.capability));
+    }
+    let change = s.recording_status.apply(body);
+    if let Some(on) = change.recording {
+        control.send(CallUpdate::Recording(on));
+        if on {
+            s.recording_deadline = None;
+            control.send(CallUpdate::RecordingPending(false));
+        }
+    }
+    if let Some(on) = change.transcription {
+        control.send(CallUpdate::Transcribing(on));
+        if on {
+            s.recording_deadline = None;
+            control.send(CallUpdate::RecordingPending(false));
+        }
+    }
+    if let Some(required) = change.consent_required {
+        s.consent_pending = required;
+        control.send(CallUpdate::ConsentRequired(required));
+        if required {
+            // A camera queued to start once media connects would only be refused later.
+            s.start_camera_pending = false;
+            withhold_media(
+                &mut s.muted,
+                live.audio.as_ref().expect("audio set in prepare"),
+                s.software_audio.as_ref(),
+                &s.remote,
+                &mut s.local_video,
+                control,
+            );
+        }
+    }
+    if !s.main_meeting_sent
+        && let Some(main) = breakout::main_meeting_target(body)
+    {
+        s.main_meeting_sent = true;
+        control.send(CallUpdate::BreakoutRoom { main });
+    }
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
@@ -1837,6 +1889,7 @@ pub(super) async fn on_next_peer(
                     &mut s.local_video,
                     control,
                 );
+                share_carry_failed(s, options, live, control, timeline);
             }
             timeline.record(
                 "escalation failed",

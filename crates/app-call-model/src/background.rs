@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use calling::{BackgroundCache, BackgroundChoice, DefaultBackground};
@@ -94,6 +95,8 @@ pub struct BackgroundLibrary {
     pub images: Vec<DefaultBackground>,
     pub customs: Vec<PathBuf>,
     pub refreshing: bool,
+    pub selection_revision: u64,
+    downloading: HashSet<String>,
 }
 
 impl BackgroundLibrary {
@@ -105,6 +108,8 @@ impl BackgroundLibrary {
             images,
             customs: Vec::new(),
             refreshing: false,
+            selection_revision: 0,
+            downloading: HashSet::new(),
         }
     }
 
@@ -123,6 +128,22 @@ impl BackgroundLibrary {
 
     pub fn find(&self, id: &str) -> Option<&DefaultBackground> {
         self.images.iter().find(|image| image.id == id)
+    }
+
+    /// Both previews and a call joining mid-download share the same cache file.
+    pub fn begin_download(&mut self, pick: &BackgroundPick) -> Option<DefaultBackground> {
+        let BackgroundPick::Default(id) = pick else {
+            return None;
+        };
+        let image = self.find(id)?.clone();
+        if self.cache.image_path(&image).exists() || !self.downloading.insert(id.clone()) {
+            return None;
+        }
+        Some(image)
+    }
+
+    pub fn finish_download(&mut self, id: &str) {
+        self.downloading.remove(id);
     }
 
     pub fn add_custom(&mut self, path: PathBuf) {

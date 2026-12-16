@@ -148,10 +148,7 @@ mod tests {
     #[test]
     fn every_value_has_a_teams_label() {
         let _guard = crate::i18n::locale_test_lock();
-        assert_eq!(
-            label_of(&DENSITY, MessageDensity::Compact),
-            "Compact"
-        );
+        assert_eq!(label_of(&DENSITY, MessageDensity::Compact), "Compact");
         assert_eq!(
             label_of(&UP_ARROW, UpArrowBehavior::default()),
             "Edit last message"

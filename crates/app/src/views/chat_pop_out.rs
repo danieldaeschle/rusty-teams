@@ -7,7 +7,6 @@ use gpui_kit::*;
 
 use super::conversation::{ConversationView, hosted_conversation};
 use super::image_viewer_host::ImageViewerHost;
-use super::shell::AppShell;
 use crate::app_state::{AppState, Selection, selection_title};
 use crate::theme;
 use crate::window_corners::WindowCorners as _;
@@ -143,7 +142,7 @@ pub fn return_to_main_window(
     let main_window = cx
         .windows()
         .into_iter()
-        .find(|handle| handle.downcast::<AppShell>().is_some());
+        .find(|handle| handle.downcast::<crate::loaded_orgs::MainRoot>().is_some());
     if let Some(main_window) = main_window {
         main_window
             .update(cx, |_, window, _| window.activate_window())

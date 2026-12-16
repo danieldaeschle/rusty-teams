@@ -387,6 +387,7 @@ install:
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
+    call_elsewhere: "Você já está em uma chamada em outra organização"
     read_only: Chamadas desativadas no modo somente leitura
     not_callable: Não é possível ligar para este chat
     meeting_unavailable: Não é possível entrar nesta reunião
@@ -441,8 +442,10 @@ calls:
     hold_change_failed: A espera não foi concluída
     recording_stop_failed: Não foi possível parar a gravação
     background_image_failed: Não foi possível usar essa imagem de fundo
+    camera_effects_failed: Não foi possível iniciar os efeitos da câmera. Seu vídeo ficará oculto enquanto um plano de fundo estiver selecionado.
     camera_stopped: "Câmera parou: %{detail}"
     screen_share_stopped: "Compartilhamento de tela parou: %{detail}"
+    share_stopped_group_call: "O compartilhamento de tela parou quando a chamada passou a ser em grupo"
     admit_failed: Não foi possível admitir essa pessoa
     admit_all_failed: Não foi possível admitir todos
     deny_failed: Não foi possível recusar essa pessoa
@@ -616,6 +619,8 @@ calendar:
     next_month_short: Próximo mês
     add_calendar: Adicionar calendário
     my_calendars: Meus calendários
+    outlook_groups: Grupos
+    outlook_no_access: Sem acesso
     show_all: Mostrar todos
     show_fewer: Mostrar menos
     series: Série
@@ -800,6 +805,8 @@ sidebar:
     drafts_empty: Nenhum rascunho. Mensagens que você começar e não enviar aparecerão aqui.
     saved_empty: Nenhuma mensagem salva. Use Salvar mensagem no menu ... de uma mensagem.
 shortcuts:
+  search: "Pesquisar por ação ou teclas"
+  empty: "Nenhum atalho encontrado"
   title: Atalhos de teclado
   group:
     general: Geral

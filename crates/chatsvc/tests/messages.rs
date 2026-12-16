@@ -66,6 +66,7 @@ async fn edit_chat_puts_the_message_object() {
     assert_eq!(body["content"], "<p>hi</p>");
     assert_eq!(body["messagetype"], "RichText/Html");
     assert_eq!(body["contenttype"], "text");
+    assert!(body["properties"].get("qtdMsgs").is_none());
     assert!(
         body["properties"]["edittime"]
             .as_str()
@@ -73,6 +74,56 @@ async fn edit_chat_puts_the_message_object() {
             .parse::<i64>()
             .is_ok()
     );
+}
+
+#[tokio::test]
+async fn messages_edit_put_includes_the_quoted_messages_alongside_mentions_and_subject() {
+    let mock = Mock::new(&[200]);
+    let quoted = r#"[{"messageId":"42","sender":"8:orgid:ada","time":42}]"#;
+    messages(&mock)
+        .edit_message_with_mentions(
+            &ConversationRef::chat("19:a"),
+            "m1",
+            "answer",
+            Some("[]"),
+            Some("Plan"),
+            Some(quoted),
+        )
+        .await
+        .unwrap();
+    let requests = mock.requests();
+    let properties = &requests[0].body.as_ref().unwrap()["properties"];
+    assert_eq!(requests[0].method, Method::Put);
+    assert_eq!(properties["qtdMsgs"], quoted);
+    assert_eq!(properties["mentions"], "[]");
+    assert_eq!(properties["subject"], "Plan");
+}
+
+#[tokio::test]
+async fn personal_messages_edit_put_keeps_the_quote_property() {
+    let mock = Mock::new(&[200]);
+    let quoted = r#"[{"messageId":"42","sender":"8:live:ada","time":42}]"#;
+    let html =
+        r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"></blockquote>answer"#;
+    chatsvc::personal::edit_html_with_quotes(
+        &Messages::for_personal(&mock),
+        "19:a",
+        "m1",
+        html,
+        Some(quoted),
+    )
+    .await
+    .unwrap();
+    let requests = mock.requests();
+    assert_eq!(requests[0].method, Method::Put);
+    assert!(
+        requests[0]
+            .url
+            .starts_with("https://teams.live.com/api/chatsvc/consumer/")
+    );
+    let body = requests[0].body.as_ref().unwrap();
+    assert_eq!(body["content"], html);
+    assert_eq!(body["properties"]["qtdMsgs"], quoted);
 }
 
 #[tokio::test]

@@ -539,9 +539,16 @@ impl LocalVideo {
         unpack_size(self.camera.frame_size.load(Ordering::Relaxed)).filter(|_| self.camera_on())
     }
 
+    pub fn wait_for_background(&self) {
+        self.blur.wait_for_background();
+    }
+
+    pub(crate) fn begin_picture_load(&self) -> crate::blur::PictureLoad {
+        self.blur.begin_picture_load()
+    }
+
     pub fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
-        self.blur.set_picture(picture);
-        self.blur.set_enabled(enabled);
+        self.blur.set_background(enabled, picture);
     }
 
     pub fn set_effects(&self, effects: CameraEffects) {
@@ -679,13 +686,7 @@ impl LocalVideo {
         self.lines
             .as_ref()
             .and_then(|lines| lines.share.as_ref())
-            .and_then(|share| share.current_direction())
-            .is_some_and(|direction| {
-                matches!(
-                    direction,
-                    RtpTransceiverDirection::SendOnly | RtpTransceiverDirection::SendRecv
-                )
-            })
+            .is_some_and(line_sends)
     }
 
     pub fn is_available(&self) -> bool {
@@ -976,7 +977,11 @@ impl LocalVideo {
     }
 
     pub fn camera_capture_summary(&self) -> Option<String> {
-        self.camera_stats.summary()
+        let mut line = self.camera_stats.summary()?;
+        if let Some(steps) = self.blur.take_steps_summary() {
+            line.push_str(&steps);
+        }
+        Some(line)
     }
 
     /// The camera the running capture resolved to, once it listed the
@@ -1312,6 +1317,13 @@ fn record_camera_failure(timeline: Option<&Timeline>, reason: &str) {
         Some(timeline) => timeline.record(CAMERA_FAILED_EVENT, reason),
         None => eprintln!("calls: {CAMERA_FAILED_EVENT}: {reason}"),
     }
+}
+
+pub fn line_sends(line: &RtpTransceiver) -> bool {
+    matches!(
+        line.current_direction(),
+        Some(RtpTransceiverDirection::SendOnly | RtpTransceiverDirection::SendRecv)
+    )
 }
 
 #[cfg(test)]

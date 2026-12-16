@@ -544,6 +544,7 @@ install:
 calls:
   notice:
     not_connected: Noch nicht mit Teams verbunden
+    call_elsewhere: "Du bist schon in einem Anruf in einer anderen Organisation"
     read_only: Anrufe sind im Nur-Lesen-Modus deaktiviert
     not_callable: Dieser Chat kann nicht angerufen werden
     meeting_unavailable: Dieser Besprechung kann nicht beigetreten werden
@@ -598,8 +599,10 @@ calls:
     hold_change_failed: Halten ist fehlgeschlagen
     recording_stop_failed: Die Aufzeichnung konnte nicht gestoppt werden
     background_image_failed: Dieses Hintergrundbild konnte nicht verwendet werden
+    camera_effects_failed: Die Kameraeffekte konnten nicht gestartet werden. Ihr Video bleibt ausgeblendet, solange ein Hintergrund ausgewählt ist.
     camera_stopped: "Kamera gestoppt: %{detail}"
     screen_share_stopped: "Bildschirmfreigabe gestoppt: %{detail}"
+    share_stopped_group_call: "Bildschirmfreigabe gestoppt, weil aus dem Anruf ein Gruppenanruf wurde"
     admit_failed: Diese Person konnte nicht zugelassen werden
     admit_all_failed: Nicht alle konnten zugelassen werden
     deny_failed: Diese Person konnte nicht abgewiesen werden
@@ -625,6 +628,8 @@ calls:
     mic_unavailable_sharing: "Das Mikrofon konnte beim Teilen des Tons nicht erfasst werden, die anderen können Sie nicht hören"
     computer_sound_failed: "Der Computerton konnte nicht gestartet werden, die Freigabe läuft ohne ihn"
     mic_processing_failed: "Die Mikrofonverarbeitung konnte nicht gestartet werden, das Standardmikrofon wird verwendet"
+    mic_starting: "Ihr Mikrofon startet noch, die anderen können Sie noch nicht hören"
+    mic_start_failed: "Ihr Mikrofon konnte nicht gestartet werden, die anderen können Sie nicht hören. Schalten Sie sich stumm und heben Sie die Stummschaltung wieder auf, oder wählen Sie ein anderes Mikrofon."
     device_disconnected: "%{detail} wurde getrennt."
     device_disconnected_using: "%{detail} wurde getrennt. %{detail2} wird verwendet."
     stop_reason_macos: "macOS hat die Aufnahme beendet"
@@ -746,6 +751,8 @@ calls:
     err_no_email: "Für %{name} wurde keine E-Mail-Adresse gefunden."
     err_ics_delete: "Schreibgeschützte ICS-Abonnements erlauben kein Löschen von Terminen"
     err_ics_rsvp: "Schreibgeschützte ICS-Abonnements erlauben keine Antworten auf Einladungen"
+    err_other_outlook_delete: "Schreibgeschützte Outlook-Kalender können keine Termine löschen"
+    err_other_outlook_rsvp: "Schreibgeschützte Outlook-Kalender können keine Antwort senden"
     err_cancelled: "Die Anfrage wurde abgebrochen."
     partial_create: "Besprechungslink bereit, aber das Schreiben in den Kalender ist fehlgeschlagen für %{calendars}: %{url}"
     repeat_never: "Wird nicht wiederholt"
@@ -1059,6 +1066,8 @@ calendar:
     next_month_short: Nächster Monat
     add_calendar: Kalender hinzufügen
     my_calendars: Meine Kalender
+    outlook_groups: Gruppen
+    outlook_no_access: Kein Zugriff
     show_all: Alle anzeigen
     show_fewer: Weniger anzeigen
     series: Serie
@@ -1349,6 +1358,8 @@ sidebar:
     user_added: "Benutzer hinzugefügt"
     user_joined: "Benutzer beigetreten"
 shortcuts:
+  search: "Aktion oder Tastenkombination suchen"
+  empty: "Keine passenden Tastenkombinationen"
   title: Tastenkürzel
   group:
     general: Allgemein
@@ -1819,6 +1830,7 @@ composer:
 fun_picker:
   popular: Beliebt
   recent: Zuletzt verwendet
+  custom: Benutzerdefiniert
   all_emojis: Alle Emojis
   search_emoji: Emoji suchen
   search_gifs: GIFs suchen

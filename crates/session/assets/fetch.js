@@ -6,12 +6,13 @@
   const sealed = [];
   let activeHome = null;
   let opened = 0;
-  // Teams web's own sign-in state, one record per signed-in user.
+  // Teams web's own sign-in state, one record per signed-in user. A failed renewal records
+  // LoginError or InteractionRequired, and the page shows "We need you to sign in again".
   const teamsAsksForSignIn = () => {
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index) || '';
       if (/^tmp\.auth\.v1\..+\.UserAuthState\.UserAuthState$/.test(key)
-        && (localStorage.getItem(key) || '').includes('"LoginError"')) return true;
+        && /"(LoginError|InteractionRequired)"/.test(localStorage.getItem(key) || '')) return true;
     }
     return false;
   };
@@ -70,7 +71,7 @@
       .sort((first, second) => Number(second.lastUpdatedAt || 0) - Number(first.lastUpdatedAt || 0));
     let refreshError = null;
     // A browser app's refresh token lasts a day; Teams renews it in a hidden frame. When that
-    // renewal fails, Teams web records LoginError in its own auth state and asks the user to sign
+    // renewal fails, Teams web records it in its own auth state and asks the user to sign
     // in. With every refresh token expired as well, only a sign-in brings the session back: say so
     // as Microsoft would, so the app opens the sign-in instead of waiting for a token. A guest org
     // shares the home account's tokens, so its sessions leave this to the home one.

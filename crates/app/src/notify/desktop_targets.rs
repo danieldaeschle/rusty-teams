@@ -1,6 +1,9 @@
 use std::collections::VecDeque;
 
 use app_base::orgs::Org;
+use gpui_kit::Entity;
+
+use crate::app_state::AppState;
 
 const CAPACITY: usize = 200;
 
@@ -9,6 +12,7 @@ pub struct DesktopTarget {
     pub conversation_id: String,
     pub message_id: String,
     pub org: Option<Org>,
+    pub source: Option<Entity<AppState>>,
     pub is_channel: bool,
     pub proposal_id: Option<String>,
 }
@@ -47,6 +51,7 @@ mod tests {
             conversation_id: conversation_id.to_owned(),
             message_id: "m".to_owned(),
             org: None,
+            source: None,
             is_channel: false,
             proposal_id: None,
         }

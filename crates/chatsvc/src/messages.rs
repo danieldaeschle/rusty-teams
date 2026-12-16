@@ -151,12 +151,12 @@ impl<T: MessageTransport> Messages<T> {
         message_id: &str,
         html: &str,
     ) -> Result<()> {
-        self.edit_message_with_mentions(conversation, message_id, html, None, None)
+        self.edit_message_with_mentions(conversation, message_id, html, None, None, None)
             .await
     }
 
     /// `mentions` is the JSON text of the chatsvc mention entries for the spans in `html`.
-    /// The PUT replaces all properties, so a post keeps its subject only when `subject` carries it.
+    /// The PUT replaces all properties, so subjects and the `qtdMsgs` JSON must be sent again.
     pub async fn edit_message_with_mentions(
         &self,
         conversation: &ConversationRef,
@@ -164,6 +164,7 @@ impl<T: MessageTransport> Messages<T> {
         html: &str,
         mentions: Option<&str>,
         subject: Option<&str>,
+        qtd_msgs: Option<&str>,
     ) -> Result<()> {
         let url = self.message_url(conversation, message_id);
         let mut body = edit_body(message_id, html);
@@ -172,6 +173,9 @@ impl<T: MessageTransport> Messages<T> {
         }
         if let Some(subject) = subject {
             body["properties"]["subject"] = json!(subject);
+        }
+        if let Some(qtd_msgs) = qtd_msgs {
+            body["properties"]["qtdMsgs"] = json!(qtd_msgs);
         }
         let mut answer = self.put(&url, &body).await?;
         if answer.status == 404 {

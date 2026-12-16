@@ -71,6 +71,8 @@ pub(crate) fn callback_base(trouter_uri: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub ringable: bool,
+    /// The app sends an explicit background choice, even when effects are off.
+    pub wait_for_background: bool,
     pub routing: TenantRouting,
     pub relay_host: String,
     pub trace: bool,
@@ -106,6 +108,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
             ringable: true,
+            wait_for_background: false,
             routing: TenantRouting::default(),
             relay_host: DEFAULT_RELAY_HOST.to_owned(),
             trace: std::env::var_os(TRACE_ENV).is_some(),

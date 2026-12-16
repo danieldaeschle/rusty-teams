@@ -249,4 +249,23 @@ mod tests {
             assert!(state.call.is_none());
         });
     }
+
+    #[gpui_kit::test]
+    fn a_call_in_another_org_keeps_a_second_one_from_starting(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        app.update(cx, |state, cx| {
+            state.call_elsewhere = true;
+            state.start_meet_now(cx);
+        });
+        app.read_with(cx, |state, _| {
+            assert!(state.prejoin.is_none());
+            assert!(state.call.is_none());
+        });
+    }
 }

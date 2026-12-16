@@ -1002,18 +1002,6 @@ impl Remote for Graph {
         subject: Option<&str>,
     ) -> Result<()> {
         match chatsvc_conversation(target) {
-            Some(conversation) if mentions.is_empty() => {
-                let html = format!("{}{html}{}", extras.kept_html(), extras.files_html());
-                Ok(Messages::new(self.session())
-                    .edit_message_with_mentions(
-                        &conversation,
-                        target.message_id(),
-                        &html,
-                        None,
-                        subject,
-                    )
-                    .await?)
-            }
             Some(conversation) => {
                 let Some(entries) = crate::teams_quote::mention_entries(mentions) else {
                     if matches!(conversation, ConversationRef::Chat { .. }) {
@@ -1023,19 +1011,29 @@ impl Remote for Graph {
                         Graph::edit_message(self, target, html, mentions, extras, subject).await?,
                     );
                 };
-                let html = format!(
-                    "{}{}{}",
-                    extras.kept_html(),
-                    crate::teams_quote::chatsvc_mention_html(html, mentions),
-                    extras.files_html()
+                let converted;
+                let html = if entries.is_empty() {
+                    html
+                } else {
+                    converted = crate::teams_quote::chatsvc_mention_html(html, mentions);
+                    &converted
+                };
+                let mentions_json =
+                    (!entries.is_empty()).then(|| serde_json::Value::Array(entries).to_string());
+                let (mut content, qtd_msgs) = crate::teams_quote::chatsvc_kept_html(
+                    &extras.kept,
+                    html,
+                    crate::teams_quote::ORGID_PREFIX,
                 );
+                content.push_str(&extras.files_html());
                 Ok(Messages::new(self.session())
                     .edit_message_with_mentions(
                         &conversation,
                         target.message_id(),
-                        &html,
-                        Some(&serde_json::Value::Array(entries).to_string()),
+                        &content,
+                        mentions_json.as_deref(),
                         subject,
+                        qtd_msgs.as_deref(),
                     )
                     .await?)
             }

@@ -374,6 +374,7 @@ install:
 calls:
   notice:
     not_connected: Aún no hay conexión con Teams
+    call_elsewhere: "Ya estás en una llamada en otra organización"
     read_only: Las llamadas están desactivadas en el modo de solo lectura
     not_callable: No se puede llamar a este chat
     meeting_unavailable: No se puede unir a esta reunión
@@ -428,8 +429,10 @@ calls:
     hold_change_failed: La espera no se ha aplicado
     recording_stop_failed: No se ha podido detener la grabación
     background_image_failed: No se ha podido usar esa imagen de fondo
+    camera_effects_failed: No se han podido iniciar los efectos de cámara. El vídeo permanecerá oculto mientras haya un fondo seleccionado.
     camera_stopped: "Cámara detenida: %{detail}"
     screen_share_stopped: "Uso compartido de pantalla detenido: %{detail}"
+    share_stopped_group_call: "Se ha detenido el uso compartido de pantalla porque la llamada ha pasado a ser de grupo"
     admit_failed: No se ha podido admitir a esa persona
     admit_all_failed: No se ha podido admitir a todo el mundo
     deny_failed: No se ha podido denegar a esa persona
@@ -597,6 +600,8 @@ calendar:
     next_month_short: Mes siguiente
     add_calendar: Añadir calendario
     my_calendars: Mis calendarios
+    outlook_groups: Grupos
+    outlook_no_access: Sin acceso
     show_all: Mostrar todo
     show_fewer: Mostrar menos
     series: Serie
@@ -775,6 +780,8 @@ sidebar:
     drafts_empty: No hay borradores. Los mensajes que empiezas y no envías aparecen aquí.
     saved_empty: No hay mensajes guardados. Usa Guardar mensaje en el menú ... de un mensaje.
 shortcuts:
+  search: "Buscar por acción o teclas"
+  empty: "No hay atajos que coincidan"
   title: Métodos abreviados de teclado
   group:
     general: General

@@ -284,8 +284,8 @@ impl Composer {
         let Some(text) = item.text() else {
             return false;
         };
-        if text.contains([OBJECT_MARK, TABLE_MARK]) {
-            let cleaned = text.replace([OBJECT_MARK, TABLE_MARK], "");
+        if text.contains([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK]) {
+            let cleaned = text.replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
             self.input
                 .update(cx, |state, cx| state.replace(cleaned, window, cx));
             return true;
