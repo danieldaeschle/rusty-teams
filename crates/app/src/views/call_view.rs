@@ -232,12 +232,15 @@ fn speaking_ring(avatar: AnyElement, speaking: bool) -> Div {
         .child(avatar)
 }
 
+pub(super) const MUTE_BADGE_INSET: f32 = 8.;
+pub(super) const MUTE_BADGE_SIZE: f32 = 24.;
+
 fn mute_badge() -> Div {
     div()
         .absolute()
-        .top(px(8.))
-        .right(px(8.))
-        .size(px(24.))
+        .top(px(MUTE_BADGE_INSET))
+        .right(px(MUTE_BADGE_INSET))
+        .size(px(MUTE_BADGE_SIZE))
         .flex()
         .items_center()
         .justify_center()
@@ -1240,7 +1243,15 @@ pub(super) fn person_tile(
     now: Instant,
 ) -> AnyElement {
     let element = plain_person_tile(state, model, remote, size, now);
-    with_tile_menu(app, model, &remote.mri, &remote.name, false, element)
+    with_tile_menu(
+        app,
+        model,
+        &remote.mri,
+        &remote.name,
+        false,
+        remote.muted,
+        element,
+    )
 }
 
 pub(super) fn plain_person_tile(
@@ -1332,7 +1343,15 @@ pub(super) fn own_tile(
     if own_mri.is_empty() {
         return element;
     }
-    with_tile_menu(app, model, &own_mri, &tr("common.you"), true, element)
+    with_tile_menu(
+        app,
+        model,
+        &own_mri,
+        &tr("common.you"),
+        true,
+        model.muted,
+        element,
+    )
 }
 
 pub(super) fn plain_own_tile(
