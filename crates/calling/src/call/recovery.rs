@@ -2,6 +2,77 @@ use super::*;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+/// Probe once per interruption. Keep polling the same future across media ticks,
+/// even if media recovers independently while the socket is still half-open.
+#[derive(Default)]
+pub(super) struct MediaProbe<'a> {
+    deadline: Option<Instant>,
+    restart: Option<Instant>,
+    pending: Option<BoxFuture<'a, chatsvc::Confirmed>>,
+}
+
+impl<'a> MediaProbe<'a> {
+    pub(super) fn interrupted(&self) -> bool {
+        self.deadline.is_some()
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        deadline: Option<Instant>,
+        window: Duration,
+        failed: bool,
+        check: impl Future<Output = chatsvc::Confirmed> + Send + 'a,
+    ) {
+        if self.deadline == deadline {
+            return;
+        }
+        self.deadline = deadline;
+        // The default is 10 seconds to recover naturally, then 20 for ICE.
+        // Shorter custom windows retain the same split and the original hard deadline.
+        let grace = (window / 3).min(PASSIVE_RECONNECT);
+        self.restart = deadline.map(|end| end - window + grace);
+        let Some(restart) = self.restart else { return };
+        self.pending = Some(Box::pin(async move {
+            tokio::time::timeout_at(restart, async {
+                if !failed {
+                    // Allow transient drops to settle and pre-drop frames to age out
+                    // of the native Trouter socket's three-second freshness check.
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+                check.await
+            })
+            .await
+            .unwrap_or(chatsvc::Confirmed::Unconfirmed)
+        }));
+    }
+
+    pub(super) fn restart_at(
+        &self,
+        requested: bool,
+        attempted: bool,
+        now: Instant,
+    ) -> Option<Instant> {
+        let restart = self.restart?;
+        if self.pending.is_some() || now >= self.deadline? {
+            return None;
+        }
+        // Explicit failures and glare retries need not wait out the grace period.
+        if requested {
+            return Some(now);
+        }
+        (!attempted).then_some(restart)
+    }
+
+    pub(super) async fn complete(&mut self) -> chatsvc::Confirmed {
+        let Some(probe) = &mut self.pending else {
+            return std::future::pending().await;
+        };
+        let outcome = probe.await;
+        self.pending = None;
+        outcome
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Recovery {
     due: Option<Instant>,
@@ -97,7 +168,43 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chatsvc::Confirmed;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_stalled_socket_cannot_consume_the_ice_recovery_window() {
+        let mut probe = MediaProbe::default();
+        let now = Instant::now();
+        let end = now + Duration::from_secs(20);
+        probe.observe(Some(end), RECONNECT_WINDOW, false, std::future::pending());
+        assert_eq!(probe.complete().await, Confirmed::Unconfirmed);
+        assert_eq!(probe.restart_at(false, false, now), Some(now));
+        assert_eq!(probe.restart_at(false, true, now), None);
+        assert_eq!(probe.restart_at(true, true, end), None);
+    }
+
+    #[tokio::test]
+    async fn natural_recovery_cancels_ice_and_the_next_route_change_gets_a_fresh_window() {
+        let mut probe = MediaProbe::default();
+        let now = Instant::now();
+        let end = now + Duration::from_secs(30);
+        let check = || std::future::ready(Confirmed::Alive);
+        probe.observe(Some(end), RECONNECT_WINDOW, false, check());
+        probe.observe(None, RECONNECT_WINDOW, false, check());
+        assert_eq!(probe.restart_at(false, false, now), None);
+
+        let later = now + Duration::from_secs(5);
+        let next_end = later + RECONNECT_WINDOW;
+        probe.observe(Some(next_end), RECONNECT_WINDOW, true, check());
+        assert_eq!(probe.complete().await, Confirmed::Alive);
+        assert_eq!(probe.restart_at(true, false, later), Some(later));
+        assert_eq!(
+            probe.restart_at(false, false, later),
+            Some(later + Duration::from_secs(10))
+        );
+        assert_eq!(probe.restart_at(false, true, later), None);
+        assert_eq!(probe.restart_at(true, true, later), Some(later));
+    }
 
     #[tokio::test]
     async fn a_second_disconnect_supersedes_the_pending_roster() {

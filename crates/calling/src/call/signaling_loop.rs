@@ -5,10 +5,6 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
-/// A peer whose route went away, as when a VPN drops, keeps sending on the dead route and stays
-/// disconnected without ever failing. After this long it gets the ICE restart a failure gets.
-const DISCONNECTED_RESTART_AFTER: Duration = Duration::from_secs(5);
-
 pub(super) fn report_stopped_share(
     s: &mut DriveState,
     options: &CallOptions,
@@ -1621,17 +1617,9 @@ pub(super) async fn on_peer_event(
                 PeerConnectionState::Disconnected => {
                     if advance(state, CallSignal::MediaDisconnected, control) {
                         s.reconnect_deadline = Some(Instant::now() + options.reconnect_window);
-                        inner.probe_callback_socket();
-                    }
-                    if s.reconnect_deadline.is_some() && !s.restart_attempted {
-                        s.restart_at
-                            .get_or_insert(Instant::now() + DISCONNECTED_RESTART_AFTER);
                     }
                 }
                 PeerConnectionState::Failed => {
-                    if state.started_at().is_some() {
-                        inner.probe_callback_socket();
-                    }
                     return Ok(on_peer_failed(
                         &mut s.restart_requested,
                         s.restart_attempted,

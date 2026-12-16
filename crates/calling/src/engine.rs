@@ -49,7 +49,6 @@ pub fn calling_instance_names() -> InstanceNames {
 const CALLBACK_SOCKET_WAIT: Duration = Duration::from_secs(12);
 /// The new address reaches the engine through the event pump, just after the proof.
 const ENDPOINT_SWITCH_WAIT: Duration = Duration::from_secs(2);
-const ENDPOINT_SWITCH_POLL: Duration = Duration::from_millis(25);
 
 pub fn calling_realtime_config(ringable: bool, instance: InstanceNames) -> RealtimeConfig {
     RealtimeConfig {
@@ -181,22 +180,25 @@ impl Inner {
         self.endpoint.borrow().clone()
     }
 
-    /// Makes sure the callback socket still delivers before a call hands out its address: a
-    /// socket that died without a close would swallow the media answer and leave the call on
-    /// "Joining" (#363). A dead one reconnects, and this waits for the new address.
+    /// A half-open socket would swallow the media answer, both on join and on ICE restart.
+    pub(crate) async fn probe_callback_socket(&self) -> Confirmed {
+        let mut endpoints = self.endpoint.subscribe();
+        let outcome = self.liveness.confirm(CALLBACK_SOCKET_WAIT).await;
+        if outcome == Confirmed::Reconnected {
+            // The socket proves itself just before the event pump installs its new URL.
+            let _ = timeout(ENDPOINT_SWITCH_WAIT, endpoints.changed()).await;
+        }
+        outcome
+    }
+
     pub(crate) async fn confirm_callback_socket(&self) -> String {
         let before = self.endpoint().trouter_uri;
         let started = Instant::now();
-        let outcome = self.liveness.confirm(CALLBACK_SOCKET_WAIT).await;
-        let label = match outcome {
+        let label = match self.probe_callback_socket().await {
             Confirmed::Alive => "answered",
             Confirmed::Unsupported => "in-page socket, not checked",
             Confirmed::Unconfirmed => "no answer and no new socket, joining anyway",
             Confirmed::Reconnected => {
-                let deadline = Instant::now() + ENDPOINT_SWITCH_WAIT;
-                while self.endpoint().trouter_uri == before && Instant::now() < deadline {
-                    tokio::time::sleep(ENDPOINT_SWITCH_POLL).await;
-                }
                 if self.endpoint().trouter_uri == before {
                     "silent, reconnected, address unchanged"
                 } else {
@@ -205,16 +207,6 @@ impl Inner {
             }
         };
         format!("{label} in {} ms", started.elapsed().as_millis())
-    }
-
-    /// Asks the callback socket for proof without waiting for it. A socket that died with the
-    /// route of a running call then reconnects in seconds, in time for the ICE restart answer,
-    /// instead of at its next silence check.
-    pub(crate) fn probe_callback_socket(&self) {
-        let liveness = self.liveness.clone();
-        tokio::spawn(async move {
-            liveness.confirm(CALLBACK_SOCKET_WAIT).await;
-        });
     }
 
     pub(crate) fn register_route(

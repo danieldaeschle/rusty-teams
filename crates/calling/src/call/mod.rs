@@ -129,7 +129,9 @@ use crate::whiteboard;
 const END_CALLBACK_WAIT: Duration = Duration::from_secs(4);
 const STATS_PERIOD: Duration = Duration::from_millis(200);
 const TICKS_PER_SECOND: u32 = 5;
-const RECONNECT_WINDOW: Duration = Duration::from_secs(30);
+const PASSIVE_RECONNECT: Duration = Duration::from_secs(10);
+const ICE_RECOVERY: Duration = Duration::from_secs(20);
+const RECONNECT_WINDOW: Duration = PASSIVE_RECONNECT.saturating_add(ICE_RECOVERY);
 const OUTGOING_TIMEOUT: Duration = Duration::from_secs(90);
 const BROKER_IDLE_WAIT: Duration = Duration::from_millis(500);
 const BROKER_RETRY_WAIT: Duration = Duration::from_secs(3);
@@ -572,6 +574,7 @@ async fn drive(
     let mut endpoints = inner.endpoint.subscribe();
     let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
     let mut recovery = recovery::Recovery::default();
+    let mut media_probe = recovery::MediaProbe::default();
     let record_recovery = |detail: &'static str| {
         timeline.record("callback recovery", detail);
         inner.emit(crate::engine::EngineEvent::CallbackRecovery(detail));
@@ -602,19 +605,43 @@ async fn drive(
         let echo_add_pending = session.echo_add_pending;
         let device_deadline = session.device_debounce.deadline();
         let reconnect_deadline = session.reconnect_deadline;
-        let restart_at = session.restart_at;
+        match (media_probe.interrupted(), reconnect_deadline.is_some()) {
+            (false, true) => record_recovery("media disconnected, checking signalling"),
+            (true, false) => record_recovery("media reconnected"),
+            _ => {}
+        }
+        media_probe.observe(
+            reconnect_deadline,
+            options.reconnect_window,
+            session.restart_requested,
+            inner.probe_callback_socket(),
+        );
+        let retry_at = session.restart_at;
         let leave_at = session.leave_at;
         let same_peer_deadline = session.same_peer_deadline;
         let same_peer_grace_until = session.same_peer_grace_until;
         let outgoing_deadline = session.outgoing_deadline;
         let keep_alive_at = session.keep_alive_at;
         let share_carry_at = session.share_carry.deadline();
-        let restart_ready = session.restart_requested
+        let restart_at = media_probe.restart_at(
+            session.restart_requested,
+            session.restart_attempted,
+            Instant::now(),
+        );
+        let restart_ready = restart_at.is_some()
             && session.same_peer.is_none()
             && session.next.is_none()
-            && session.glare_resend.is_none()
-            && reconnect_deadline.is_some_and(|end| end > Instant::now());
+            && session.glare_resend.is_none();
         let wake = tokio::select! {
+            outcome = media_probe.complete() => {
+                record_recovery(match outcome {
+                    chatsvc::Confirmed::Alive => "media interruption: socket answered",
+                    chatsvc::Confirmed::Reconnected => "media interruption: socket reconnected",
+                    chatsvc::Confirmed::Unconfirmed => "media interruption: socket unconfirmed",
+                    chatsvc::Confirmed::Unsupported => "media interruption: socket check unavailable",
+                });
+                continue;
+            }
             Some(callback) = session.callbacks.recv() => DriveWake::Callback(Incoming::Push(callback)),
             Ok(()) = endpoints.changed() => {
                 recovery.schedule();
@@ -649,8 +676,12 @@ async fn drive(
             _ = sleep_until(device_deadline.unwrap_or_else(far_future)), if device_deadline.is_some() => {
                 DriveWake::DeviceSettle
             }
-            _ = std::future::ready(()), if restart_ready => DriveWake::RestartIce,
-            _ = sleep_until(restart_at.unwrap_or_else(far_future)), if restart_at.is_some() => {
+            _ = async {
+                if let Some(at) = restart_at && at > Instant::now() {
+                    sleep_until(at).await;
+                }
+            }, if restart_ready => DriveWake::RestartIce,
+            _ = sleep_until(retry_at.unwrap_or_else(far_future)), if retry_at.is_some() => {
                 DriveWake::RestartDue
             }
             _ = sleep_until(reconnect_deadline.unwrap_or_else(far_future)), if reconnect_deadline.is_some() => {
@@ -801,6 +832,14 @@ async fn drive(
                 .await?
             }
             DriveWake::RestartIce => {
+                // A reconnected endpoint may still be in the callback refresh debounce.
+                // The ICE answer must go to the new socket, not the previous one.
+                let links = inner.refresh_route(session.links.call_id());
+                if links != session.links {
+                    record_recovery("address changed before ICE restart");
+                    session.links = links;
+                }
+                record_recovery("attempting ICE restart");
                 media_ticks::restart_ice(&mut session, live, state, control, timeline).await
             }
             DriveWake::RestartDue => {
@@ -812,6 +851,7 @@ async fn drive(
                 setup::DriveStep::Stay
             }
             DriveWake::Reconnect => {
+                record_recovery("media recovery timed out");
                 media_ticks::on_reconnect_timeout(
                     &mut session,
                     inner,
