@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use graph::{Tag, User};
+use graph::{Tag, UNKNOWN_USER_NAME, User};
 
-use crate::engine::{Conversation, MEETING_CHAT_KIND, META_USER_ID, SyncEngine};
+use crate::engine::{Conversation, META_USER_ID, SyncEngine};
 use crate::error::Result;
 use crate::remote::Remote;
 
@@ -209,31 +209,42 @@ impl<R: Remote> SyncEngine<R> {
             job_title: None,
             source: PersonSource::Member,
         };
-        let chat = self.store.chat(conversation_id)?;
-        let mut people: Vec<PersonCandidate> = chat
-            .iter()
-            .flat_map(|chat| &chat.members)
-            .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
-            .collect();
-        // People who join a meeting from outside write in its chat without being on the member
-        // list, so a meeting chat also offers who wrote in it. Channels have no member list here.
-        let lists_everyone = chat
-            .as_ref()
-            .is_some_and(|chat| chat.kind != MEETING_CHAT_KIND);
-        if lists_everyone {
-            return Ok(people);
+        if let Some(chat) = self.store.chat(conversation_id)? {
+            // The directory has no name for some people of another organization; their messages do.
+            let unnamed: Vec<String> = chat
+                .members
+                .iter()
+                .filter(|record| record.display_name == UNKNOWN_USER_NAME)
+                .filter_map(|record| record.user_id.clone())
+                .collect();
+            let names_from_messages = self.store.display_names(&unnamed)?;
+            return Ok(chat
+                .members
+                .iter()
+                .filter_map(|record| {
+                    let user_id = record.user_id.as_deref()?;
+                    let display_name = if record.display_name == UNKNOWN_USER_NAME {
+                        names_from_messages.get(user_id)?
+                    } else {
+                        &record.display_name
+                    };
+                    Some(member(user_id, display_name))
+                })
+                .collect());
         }
         let mut recent = self
             .store
             .messages(conversation_id, None, RECENT_SENDERS_SCANNED)?;
         recent.reverse();
-        people.extend(recent.iter().filter_map(|record| {
-            Some(member(
-                record.sender_id.as_deref()?,
-                record.sender_name.as_deref()?,
-            ))
-        }));
-        Ok(people)
+        Ok(recent
+            .iter()
+            .filter_map(|record| {
+                Some(member(
+                    record.sender_id.as_deref()?,
+                    record.sender_name.as_deref()?,
+                ))
+            })
+            .collect())
     }
 
     fn everyone_entry(&self, conversation_id: &str) -> Result<Option<MentionCandidate>> {

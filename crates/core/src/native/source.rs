@@ -88,7 +88,10 @@ impl<'a> NativeChats<'a> {
         let items = conversations
             .into_iter()
             .zip(rosters)
-            .filter_map(|(conversation, roster)| graph_chat(conversation, self.named(roster, true)))
+            .filter_map(|(conversation, roster)| {
+                let drop_unknown = chat_type(conversation) == Some("oneOnOne");
+                graph_chat(conversation, self.named(roster, drop_unknown))
+            })
             .collect();
         Ok(ChatsPage {
             items,
@@ -301,7 +304,8 @@ impl<'a> NativeChats<'a> {
         CACHES_DIRTY.store(true, Ordering::Relaxed);
     }
 
-    /// `drop_unknown` leaves out ids the directory does not know, which in a 1:1 is a bot.
+    /// `drop_unknown` leaves out ids the directory does not know, which in a 1:1 is a bot. In a
+    /// group or meeting chat it is a person of another organization, who stays a member.
     fn named(&self, members: Vec<NativeMember>, drop_unknown: bool) -> Vec<Value> {
         let known = PROFILES.lock().unwrap();
         members

@@ -767,45 +767,45 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
             .any(|candidate| candidate.display_name() == "Adam Directory (Admin)")
     );
 }
-fn chat_of_kind(kind: &str) -> graph::Chat {
-    serde_json::from_value(json!({
-        "id": CHAT,
-        "topic": "Review",
-        "chatType": kind,
-        "lastUpdatedDateTime": base().to_rfc3339(),
-        "members": [
-            {"userId": ME, "displayName": "Me Myself"},
-            {"userId": "user-bob", "displayName": "Bob Example"}
-        ],
-    }))
-    .unwrap()
-}
 #[tokio::test]
-async fn meeting_chat_candidates_also_offer_who_wrote_without_being_a_member() {
-    for (kind, offered) in [
-        ("meeting", vec!["Bob Example", "Ada Example"]),
-        ("group", vec!["Everyone", "Bob Example"]),
-    ] {
-        let fake = Arc::new(Fake::default());
-        *fake.chats.lock().unwrap() = vec![chat_of_kind(kind)];
-        fake.set_chat_messages(vec![message(1, 1, "<p>a</p>"), message(2, 2, "<p>b</p>")]);
-        let engine = engine_with(&fake, small_pages());
-        engine.refresh_sidebar().await.unwrap();
-        engine.fetch_newer(CHAT).await.unwrap();
-        let all = engine.mention_candidates(CHAT, "", 10).await.unwrap();
-        let names: Vec<&str> = all
+async fn a_member_the_directory_cannot_name_is_offered_under_the_name_on_their_messages() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![
+        serde_json::from_value(json!({
+            "id": CHAT,
+            "topic": "Review",
+            "chatType": "meeting",
+            "lastUpdatedDateTime": base().to_rfc3339(),
+            "members": [
+                {"userId": ME, "displayName": "Me Myself"},
+                {"userId": "user-bob", "displayName": "Bob Example"},
+                {"userId": "user-ada", "displayName": null},
+                {"userId": "user-silent", "displayName": null}
+            ],
+        }))
+        .unwrap(),
+    ];
+    fake.set_chat_messages(vec![message(1, 1, "<p>a</p>")]);
+    let engine = engine_with(&fake, small_pages());
+    engine.refresh_sidebar().await.unwrap();
+
+    let before_any_message = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    let names = |candidates: &[MentionCandidate]| -> Vec<String> {
+        candidates
             .iter()
-            .map(|candidate| candidate.display_name())
-            .collect();
-        assert_eq!(names, offered, "{kind}");
-        if kind == "meeting" {
-            let found = engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
-            assert_eq!(
-                found[0].to_mention(),
-                MentionInput::user("user-ada", "Ada Example")
-            );
-        }
-    }
+            .map(|candidate| candidate.display_name().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&before_any_message), ["Bob Example"]);
+
+    engine.fetch_newer(CHAT).await.unwrap();
+    let all = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(names(&all), ["Bob Example", "Ada Example"]);
+    let found = engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
+    assert_eq!(
+        found[0].to_mention(),
+        MentionInput::user("user-ada", "Ada Example")
+    );
 }
 #[tokio::test]
 async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
