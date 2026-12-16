@@ -2,6 +2,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use gpui_kit::*;
 use image::codecs::gif::GifDecoder;
@@ -26,16 +27,40 @@ use crate::views::text_viewer::{download_capped, is_too_large, too_large_text};
 const PICTURE_MAX_BYTES: u64 = 50 * 1024 * 1024;
 /// For all frames of an animation together: GPUI holds every one, and a tiny file can have thousands.
 const ANIMATION_MAX_BYTES: u64 = 512 * 1024 * 1024;
-/// The longest side of a texture in Metal and Direct3D 11. GPUI draws nothing for a longer one.
-const DRAWN_MAX_SIDE: u32 = 16384;
+/// GPUI draws nothing for a side over the texture limit: 16384 in Metal and Direct3D 11, less on
+/// some Linux GPUs.
+const DRAWN_MAX_SIDE: u32 = if cfg!(target_os = "linux") {
+    8192
+} else {
+    16384
+};
+/// GPUI draws four bytes per pixel, whatever the file has. A tiny gray PNG can have 16384 x 16384.
+const DRAWN_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// In the account's data folder, so a sign-out removes it.
 pub const PICTURE_FOLDER: &str = "opened-pictures";
+const ABANDONED_AFTER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// Removes the pictures that were handed to another app, or left by a crash. Only at the start: no
-/// viewer of this account may be open.
+/// Removes the pictures that were handed to another app, or left by a crash, a week after their last
+/// change: the other app may still have one open, or have saved into it.
 pub fn remove_opened_pictures(account: &Account) {
     if let Some(folder) = account.data_local_dir() {
-        let _ = std::fs::remove_dir_all(folder.join(PICTURE_FOLDER));
+        remove_abandoned(&folder.join(PICTURE_FOLDER), SystemTime::now());
+    }
+}
+
+fn remove_abandoned(parent: &Path, now: SystemTime) {
+    for folder in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+        let folder = folder.path();
+        let files = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        let last_change = files
+            .map(|file| file.path())
+            .chain([folder.clone()])
+            .filter_map(|path| path.metadata().ok()?.modified().ok())
+            .max();
+        let age = last_change.and_then(|changed| now.duration_since(changed).ok());
+        if age.is_some_and(|age| age > ABANDONED_AFTER) {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 }
 
@@ -196,8 +221,8 @@ fn failed_text(detail: &str) -> String {
     tr_with("text_viewer.failed", &[("detail", detail)])
 }
 
-/// The picture turned as its EXIF data says, and whether that changed it. GPUI ignores EXIF, so a
-/// phone photo would lie on its side. `None` for a format we can't decode.
+/// The picture turned as its EXIF data says, and whether that changed it. GPUI does the same when it
+/// draws, but our rotation, copy and thumbnails ignore EXIF. `None` for a format we can't decode.
 fn upright(bytes: &[u8]) -> Option<(DynamicImage, bool)> {
     let mut decoder = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -214,7 +239,7 @@ fn upright(bytes: &[u8]) -> Option<(DynamicImage, bool)> {
 }
 
 /// Whether all frames of an animation together stay within `max_bytes`. It decodes one at a time and
-/// stops at the limit.
+/// stops at the limit, or at a broken frame: the decoder may repeat that error forever.
 fn animation_fits(bytes: &[u8], max_bytes: u64) -> bool {
     let (size, frames) = match image::guess_format(bytes) {
         Ok(ImageFormat::Gif) => match GifDecoder::new(Cursor::new(bytes)) {
@@ -230,7 +255,18 @@ fn animation_fits(bytes: &[u8], max_bytes: u64) -> bool {
     };
     let frame_bytes = u64::from(size.0) * u64::from(size.1) * 4;
     let allowed = (max_bytes / frame_bytes.max(1)) as usize;
-    frames.take(allowed + 1).count() <= allowed
+    frames
+        .enumerate()
+        .all(|(index, frame)| index < allowed && frame.is_ok())
+}
+
+/// The size of the copy to draw instead of a picture that is too large for GPUI.
+fn drawn_size((width, height): (u32, u32)) -> Option<(u32, u32)> {
+    let bytes = f64::from(width) * f64::from(height) * 4.;
+    let scale = (f64::from(DRAWN_MAX_SIDE) / f64::from(width.max(height)))
+        .min((DRAWN_MAX_BYTES as f64 / bytes).sqrt());
+    let scaled = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+    (scale < 1.).then(|| (scaled(width), scaled(height)))
 }
 
 /// Writes the file under its own name, which the save dialog and other apps show. `parent`: where
@@ -241,7 +277,7 @@ fn save(bytes: &[u8], name: &str, parent: Option<&Path>) -> Option<SavedPicture>
         return None;
     }
     let size = (picture.width(), picture.height());
-    let too_long = size.0.max(size.1) > DRAWN_MAX_SIDE;
+    let smaller = drawn_size(size);
     let folder = match parent {
         Some(parent) => {
             std::fs::create_dir_all(parent).ok()?;
@@ -251,14 +287,13 @@ fn save(bytes: &[u8], name: &str, parent: Option<&Path>) -> Option<SavedPicture>
     };
     let original = folder.path().join(free_name(folder.path(), name));
     std::fs::write(&original, bytes).ok()?;
-    let path = if turned || too_long {
+    let path = if turned || smaller.is_some() {
         let drawn = folder.path().join("drawn");
         std::fs::create_dir(&drawn).ok()?;
         let path = drawn.join(original.file_name()?);
-        let picture = if too_long {
-            picture.thumbnail(DRAWN_MAX_SIDE, DRAWN_MAX_SIDE)
-        } else {
-            picture
+        let picture = match smaller {
+            Some((width, height)) => picture.thumbnail_exact(width, height),
+            None => picture,
         };
         picture.save_with_format(&path, ImageFormat::Png).ok()?;
         path
@@ -279,10 +314,13 @@ fn save(bytes: &[u8], name: &str, parent: Option<&Path>) -> Option<SavedPicture>
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
+    use std::time::{Duration, SystemTime};
 
     use image::ImageFormat;
 
-    use super::{DRAWN_MAX_SIDE, animation_fits, save};
+    use super::{
+        ABANDONED_AFTER, DRAWN_MAX_SIDE, animation_fits, drawn_size, remove_abandoned, save,
+    };
 
     /// A 4x2 JPEG whose EXIF data asks for `orientation`.
     fn jpeg_with_orientation(orientation: u8) -> Vec<u8> {
@@ -353,6 +391,27 @@ mod tests {
         assert_eq!(std::fs::read(&saved.original).unwrap(), bytes);
     }
 
+    #[test]
+    fn a_picture_with_too_many_pixels_is_drawn_smaller() {
+        assert_eq!(drawn_size((8000, 6000)), None);
+        let side = DRAWN_MAX_SIDE;
+        assert_eq!(drawn_size((side * 2, 100)), Some((side, 50)));
+        assert_eq!(drawn_size((16384, 16384)), Some((8192, 8192)));
+    }
+
+    #[test]
+    fn pictures_of_other_apps_stay_for_a_week() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("opened");
+        let saved = save(&jpeg_with_orientation(1), "a.jpg", Some(&folder)).unwrap();
+        assert!(saved.original.starts_with(&folder));
+        let now = SystemTime::now();
+        remove_abandoned(&folder, now);
+        assert!(saved.original.exists());
+        remove_abandoned(&folder, now + ABANDONED_AFTER + Duration::from_secs(60));
+        assert!(!saved.original.exists());
+    }
+
     /// A GIF of `frames` frames of one pixel on a canvas of `side` x `side`.
     fn gif(side: u16, frames: usize) -> Vec<u8> {
         let [low, high] = side.to_le_bytes();
@@ -372,5 +431,12 @@ mod tests {
         assert!(!animation_fits(&gif(16, 21), 20 * frame));
         assert!(animation_fits(&jpeg_with_orientation(1), 0), "a still");
         assert!(save(&gif(16, 20), "wave.gif", None).is_some());
+    }
+
+    #[test]
+    fn an_animation_with_a_broken_frame_is_refused() {
+        let mut bytes = gif(16, 2);
+        bytes.truncate(bytes.len() - 8);
+        assert!(save(&bytes, "wave.gif", None).is_none());
     }
 }

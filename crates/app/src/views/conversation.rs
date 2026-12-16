@@ -629,17 +629,23 @@ impl ConversationView {
                 source,
                 download,
             };
-            self.open_picture_file(file, message_key, cx);
+            self.open_picture_file(file, message_key, cx)
         } else {
             open_text_viewer(self.app.clone(), card, source, download, window, cx);
+            true
         }
-        true
     }
 
-    /// Like Teams, the viewer shows this one file, not the pictures around it.
-    fn open_picture_file(&mut self, file: PictureFile, message_key: &str, cx: &mut Context<Self>) {
+    /// Like Teams, the viewer shows this one file, not the pictures around it. False when no
+    /// conversation is open.
+    fn open_picture_file(
+        &mut self,
+        file: PictureFile,
+        message_key: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(current) = self.current.as_ref() else {
-            return;
+            return false;
         };
         let conversation_id = current.selection.conversation_id().to_owned();
         let app = self.app.read(cx);
@@ -690,6 +696,7 @@ impl ConversationView {
         self.app.update(cx, |state, cx| {
             state.request_image_viewer(window, request, cx)
         });
+        true
     }
 
     fn open_image_viewer(&mut self, message_key: &str, url: &str, cx: &mut Context<Self>) {
