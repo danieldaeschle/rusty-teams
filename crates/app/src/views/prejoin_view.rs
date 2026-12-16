@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use calling::camera::list_cameras;
 use calling::devices::{AudioDevice, DeviceLists, list_devices, shared_factory};
-use calling::{DeviceChoice, DeviceEntry, camera_entries};
+use calling::{DeviceChoice, DeviceEntry, VideoKey, VideoQuality, camera_entries};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -32,6 +32,13 @@ const FPS_TICK: Duration = Duration::from_millis(500);
 const DEMO_MICROPHONES: [&str; 2] = ["Headset microphone", "Laptop microphone"];
 const DEMO_SPEAKERS: [&str; 2] = ["Headset earphones", "Laptop speakers"];
 
+#[derive(PartialEq)]
+enum PreviewSource {
+    Off,
+    LiveCall,
+    Capture(DeviceChoice, VideoQuality),
+}
+
 pub struct PrejoinView {
     app: Entity<AppState>,
     pending_id: u64,
@@ -43,9 +50,10 @@ pub struct PrejoinView {
     camera: DeviceChoice,
     input: DeviceChoice,
     output: DeviceChoice,
-    applied_quality: calling::VideoQuality,
+    source: PreviewSource,
     tick: u32,
     _subscription: Subscription,
+    _media_subscription: Option<Subscription>,
     _release: Subscription,
 }
 
@@ -96,8 +104,20 @@ impl PrejoinView {
     ) -> Self {
         let subscription = cx.observe(&app, |view, _, cx| {
             view.sync_background(cx);
-            view.sync_quality(cx);
+            view.sync_preview(cx);
         });
+        let media_subscription = app
+            .read(cx)
+            .call_media
+            .clone()
+            .filter(|_| pending.separate_window)
+            .map(|media| {
+                cx.observe(&media, |view, _, cx| {
+                    if view.source == PreviewSource::LiveCall {
+                        cx.notify();
+                    }
+                })
+            });
         let release = cx.on_release(|view, cx| view.preview.stop(cx));
         let (preview, mut updates) = CameraPreview::new();
         let state = app.read(cx);
@@ -107,7 +127,6 @@ impl PrejoinView {
         options.camera_on = options.camera_on && !state.mode.read_only;
         let camera = state.call_camera.clone();
         let (input, output) = (state.call_input.clone(), state.call_output.clone());
-        let applied_quality = state.call_video_quality;
         let mut view = PrejoinView {
             pending_id: pending.id,
             demo,
@@ -122,9 +141,10 @@ impl PrejoinView {
             camera,
             input,
             output,
-            applied_quality,
+            source: PreviewSource::Off,
             tick: 0,
             _subscription: subscription,
+            _media_subscription: media_subscription,
             _release: release,
             app,
         };
@@ -167,7 +187,7 @@ impl PrejoinView {
         view.sync_background(cx);
         let app = view.app.clone();
         cx.defer(move |cx| app.update(cx, |state, cx| state.prepare_preview_backgrounds(cx)));
-        view.restart_preview(cx);
+        view.sync_preview(cx);
         view
     }
 
@@ -181,7 +201,7 @@ impl PrejoinView {
     }
 
     fn demo_frame(&mut self, cx: &mut Context<Self>) {
-        if self.options.camera_on {
+        if matches!(self.source, PreviewSource::Capture(..)) {
             self.tick = self.tick.wrapping_add(1);
             self.preview.publish_demo_frame(self.tick);
             self.take_frames(cx);
@@ -200,6 +220,7 @@ impl PrejoinView {
                     .update(cx, |state, _| state.adopt_camera_list(&cameras))
                 {
                     view.camera = camera;
+                    view.sync_preview(cx);
                 }
                 view.cameras = camera_entries(&cameras);
                 view.devices = devices;
@@ -208,13 +229,6 @@ impl PrejoinView {
             .ok();
         })
         .detach();
-    }
-
-    fn restart_preview(&mut self, cx: &Context<Self>) {
-        if self.options.camera_on && !self.demo {
-            let quality = self.app.read(cx).call_video_quality;
-            self.preview.start(&self.camera, quality);
-        }
     }
 
     fn sync_background(&mut self, cx: &mut Context<Self>) {
@@ -227,24 +241,41 @@ impl PrejoinView {
         }
     }
 
-    fn sync_quality(&mut self, cx: &mut Context<Self>) {
-        let quality = self.app.read(cx).call_video_quality;
-        if quality == self.applied_quality {
+    fn sync_preview(&mut self, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        let pending = state
+            .prejoin
+            .as_ref()
+            .is_some_and(|join| join.id == self.pending_id);
+        let source = if !pending || !self.options.camera_on {
+            PreviewSource::Off
+        } else if state
+            .call
+            .as_ref()
+            .is_some_and(|call| call.model.camera_on && call.model.camera == self.camera)
+        {
+            // Some cameras reject a second format request while streaming.
+            // Read the existing self-view without draining its video hub.
+            PreviewSource::LiveCall
+        } else {
+            PreviewSource::Capture(self.camera.clone(), state.call_video_quality)
+        };
+        if self.source == source {
             return;
         }
-        self.applied_quality = quality;
-        self.restart_preview(cx);
+        match &source {
+            PreviewSource::Capture(camera, quality) if !self.demo => {
+                self.preview.start(camera, *quality)
+            }
+            _ => self.preview.stop(cx),
+        }
+        self.source = source;
         cx.notify();
     }
 
     fn toggle_camera(&mut self, cx: &mut Context<Self>) {
         self.options.camera_on = !self.options.camera_on;
-        if self.options.camera_on {
-            self.restart_preview(cx);
-        } else {
-            self.preview.stop(cx);
-        }
-        cx.notify();
+        self.sync_preview(cx);
     }
 
     fn toggle_mic(&mut self, cx: &mut Context<Self>) {
@@ -261,7 +292,7 @@ impl PrejoinView {
         self.camera = choice.clone();
         self.app
             .update(cx, |state, _| state.save_call_camera(choice));
-        self.restart_preview(cx);
+        self.sync_preview(cx);
         cx.notify();
     }
 
@@ -303,11 +334,14 @@ impl PrejoinView {
 
     fn preview_box(&self, cx: &mut Context<Self>) -> Div {
         let state = self.app.read(cx);
-        let image = self
-            .options
-            .camera_on
-            .then(|| self.preview.image(Instant::now()))
-            .flatten();
+        let image = match self.source {
+            PreviewSource::Off => None,
+            PreviewSource::LiveCall => state
+                .call
+                .as_ref()
+                .and_then(|call| call.pictures.live(&VideoKey::LocalCamera, Instant::now())),
+            PreviewSource::Capture(..) => self.preview.image(Instant::now()),
+        };
         let me = state.directory.me.clone();
         let face = match (&image, self.options.camera_on) {
             (_, true) if self.preview.background_failed() => {
@@ -317,6 +351,9 @@ impl PrejoinView {
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
+            (None, true) if self.source == PreviewSource::LiveCall => {
+                centered_note(&tr("calls.prejoin.starting_camera"))
+            }
             (None, true) => centered_note(&self.preview_status()),
             (None, false) => v_flex()
                 .items_center()
