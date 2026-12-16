@@ -153,7 +153,7 @@ impl<T: CardTransport> CardActions<T> {
             transport,
             chatsvc_base: chatsvc_base(region),
             fallback_chatsvc_base: chatsvc_base(FALLBACK_INVOKE_REGION),
-            mt_base: format!("https://teams.cloud.microsoft/api/mt/{mt_region}/beta/chats"),
+            mt_base: format!("https://teams.cloud.microsoft/api/mt/{mt_region}/beta"),
         }
     }
 
@@ -162,7 +162,15 @@ impl<T: CardTransport> CardActions<T> {
     }
 
     pub fn entitlements_url(&self, chat_id: &str) -> String {
-        format!("{}/{}/apps/chatentitlements", self.mt_base, encode(chat_id))
+        format!(
+            "{}/chats/{}/apps/chatentitlements",
+            self.mt_base,
+            encode(chat_id)
+        )
+    }
+
+    pub fn user_apps_url(&self) -> String {
+        format!("{}/users/apps/aggregatedEntitlements", self.mt_base)
     }
 
     pub async fn invoke(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
@@ -183,18 +191,32 @@ impl<T: CardTransport> CardActions<T> {
     }
 
     pub async fn chat_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
-        let answer = self
-            .transport
-            .send(Request::get(self.entitlements_url(chat_id)), spaces_scope())
+        let body = self
+            .read_apps(
+                Request::get(self.entitlements_url(chat_id)),
+                "chatentitlements",
+            )
             .await?;
+        parse_chat_apps(&body)
+    }
+
+    /// Apps installed for the user, such as a bot an admin installed in personal scope: the chat's own list leaves those out.
+    pub async fn user_apps(&self) -> Result<Vec<ChatApp>> {
+        let request = Request::with_body(Method::Post, self.user_apps_url(), json!([]));
+        let body = self.read_apps(request, "aggregatedEntitlements").await?;
+        parse_user_apps(&body)
+    }
+
+    async fn read_apps(&self, request: Request, endpoint: &str) -> Result<Value> {
+        let answer = self.transport.send(request, spaces_scope()).await?;
         if !answer.is_success() {
             return Err(Error::Session(session::Error::api(
                 answer.status,
-                "chatentitlements",
+                endpoint,
                 answer.body,
             )));
         }
-        parse_chat_apps(&answer.body)
+        Ok(answer.body)
     }
 
     async fn post(&self, url: &str, body: &Value) -> Result<ApiResponse> {
@@ -360,42 +382,50 @@ pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
         .pointer("/value/definitions")
         .and_then(Value::as_array)
         .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
-    Ok(definitions
-        .iter()
-        .filter_map(|definition| {
-            let text = |key: &str| {
-                definition
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_owned)
-            };
-            Some(ChatApp {
-                app_id: text("id")?,
-                name: text("name")?,
-                bot_ids: definition
-                    .get("bots")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|bot| bot.get("id")?.as_str().map(str::to_owned))
-                    .collect(),
-                small_image_url: text("smallImageUrl"),
-                accent_color: text("accentColor"),
-                web_application_resource: definition
-                    .pointer("/webApplicationInfo/resource")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                valid_domains: definition
-                    .get("validDomains")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|domain| domain.as_str().map(str::to_owned))
-                    .collect(),
-            })
-        })
-        .collect())
+    Ok(definitions.iter().filter_map(parse_app).collect())
+}
+
+/// The user's apps arrive keyed by app id instead of as a list.
+pub fn parse_user_apps(body: &Value) -> Result<Vec<ChatApp>> {
+    let definitions = body
+        .pointer("/value/definitions")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
+    Ok(definitions.values().filter_map(parse_app).collect())
+}
+
+fn parse_app(definition: &Value) -> Option<ChatApp> {
+    let text = |key: &str| {
+        definition
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    Some(ChatApp {
+        app_id: text("id")?,
+        name: text("name")?,
+        bot_ids: definition
+            .get("bots")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|bot| bot.get("id")?.as_str().map(str::to_owned))
+            .collect(),
+        small_image_url: text("smallImageUrl"),
+        accent_color: text("accentColor"),
+        web_application_resource: definition
+            .pointer("/webApplicationInfo/resource")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        valid_domains: definition
+            .get("validDomains")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|domain| domain.as_str().map(str::to_owned))
+            .collect(),
+    })
 }
 
 #[cfg(test)]
@@ -695,6 +725,37 @@ mod tests {
             "https://teams.cloud.microsoft/api/mt/emea/beta/chats/19%3Achat%40unq.gbl.spaces/apps/chatentitlements"
         );
         assert_eq!(sent[0].1, spaces_scope());
+    }
+
+    #[tokio::test]
+    async fn user_apps_post_an_empty_list_and_read_the_keyed_definitions() {
+        let actions = canned(vec![(
+            200,
+            json!({"value": {
+                "definitions": {
+                    "app-1": {
+                        "id": "app-1",
+                        "name": "Notices",
+                        "bots": [{"id": "0000aaaa-0000-0000-0000-000000000001", "scopes": ["Personal"]}]
+                    },
+                    "app-2": {"name": "No Id"}
+                },
+                "userEntitlements": {"user-1": [{"id": "app-1", "state": "AdminPreInstalled"}]}
+            }}),
+        )]);
+        let apps = actions.user_apps().await.unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].app_id, "app-1");
+        assert!(apps[0].has_bot("28:0000aaaa-0000-0000-0000-000000000001"));
+        let sent = actions.transport.sent.lock().unwrap();
+        let (request, scope) = &sent[0];
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(
+            request.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/users/apps/aggregatedEntitlements"
+        );
+        assert_eq!(request.body, Some(json!([])));
+        assert_eq!(*scope, spaces_scope());
     }
 
     #[test]
