@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::profile::{AgentProfile, OutputFormat};
 
 pub const UNTRUSTED_OPEN: &str = "<teams_content>";
+#[cfg_attr(not(test), allow(dead_code))]
 pub const UNTRUSTED_CLOSE: &str = "</teams_content>";
 const ANSWER_TEMPLATE: &str = concat!(
     "I was asked something in a Teams chat. ",
@@ -29,25 +30,42 @@ const BUILD_ARGS: &str = "--permission-mode acceptEdits";
 /// the `teams` MCP server's tools, or file edits without asking (#518).
 const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
 const COPILOT_BUILD_ARGS: &str = "--allow-tool=write";
+/// Qoder CLI takes the same right under a kebab-case flag. Its permission modes accept
+/// the camelCase spelling, so `BUILD_ARGS` needs no Qoder variant.
+const QODER_ANSWER_ARGS: &str = "--allowed-tools mcp__teams";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
 const LEGACY_BUILD_ARGS: &str = "--permission-mode auto";
 const LEGACY_WORKING_DIR: &str = "~";
 const LEGACY_ANSWER_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat}\":\n\n{message}\n\nEarlier messages in this chat:\n{thread}\n\nResearch what is needed. The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message. Then write my reply with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". Never send anything any other way. {extra}";
 const LEGACY_BUILD_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat}\" to build something:\n\n{message}\n\nEarlier messages in this chat:\n{thread}\n\nBuild what is asked in this repository. The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message. When done, write a short reply to {sender} with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart. {extra}";
 
-/// True when the command runs the Codex, Cursor or Antigravity CLI, which fail on Claude Code flags.
-fn rejects_claude_flags(command: &str) -> bool {
+/// The command's program: no directory, no Windows suffix, lowercase.
+fn program_name(command: &str) -> String {
     let program = crate::template::split_command(command)
         .into_iter()
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
     let name = program.rsplit(['/', '\\']).next().unwrap_or(&program);
-    let name = [".exe", ".cmd", ".bat"]
+    [".exe", ".cmd", ".bat"]
         .iter()
         .find_map(|suffix| name.strip_suffix(suffix))
-        .unwrap_or(name);
-    matches!(name, "codex" | "cursor-agent" | "agent" | "agy")
+        .unwrap_or(name)
+        .to_string()
+}
+
+/// True when the command runs the Codex, Cursor or Antigravity CLI, which fail on Claude Code flags.
+fn rejects_claude_flags(command: &str) -> bool {
+    matches!(
+        program_name(command).as_str(),
+        "codex" | "cursor-agent" | "agent" | "agy"
+    )
+}
+
+/// True for the Qoder CLI, which reads the Claude Code rules under kebab-case flags.
+/// `qodercli` is the binary and `qoder` the dispatcher that runs it.
+fn uses_qoder_rules(command: &str) -> bool {
+    matches!(program_name(command).as_str(), "qoder" | "qodercli")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,14 +106,16 @@ impl AgentAction {
     }
 
     /// The extra args to run with `profile`. The defaults are Claude Code flags; for
-    /// Copilot CLI an untouched default becomes its Copilot equivalent, and Codex,
-    /// Cursor and Antigravity get none, as they reject them. Args the user changed,
-    /// and the defaults for any other program, are passed as they are.
+    /// Copilot CLI an untouched default becomes its Copilot equivalent, for the Qoder CLI
+    /// its kebab-case one, and Codex, Cursor and Antigravity get none, as they reject them.
+    /// Args the user changed, and the defaults for any other program, are passed as they are.
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
         let (answer, build) = if profile.output == OutputFormat::CopilotJsonl {
             (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS)
         } else if rejects_claude_flags(&profile.command) {
             ("", "")
+        } else if uses_qoder_rules(&profile.command) {
+            (QODER_ANSWER_ARGS, BUILD_ARGS)
         } else {
             return &self.extra_args;
         };
@@ -248,6 +268,35 @@ mod tests {
             "",
         ] {
             assert!(!rejects_claude_flags(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn qoder_gets_the_same_rules_under_its_own_flag_names() {
+        let qoder = AgentProfile::qoder_host();
+        assert_eq!(
+            AgentAction::answer_this("qoder").extra_args_for(&qoder),
+            "--allowed-tools mcp__teams"
+        );
+        assert_eq!(
+            AgentAction::build_this("qoder").extra_args_for(&qoder),
+            "--permission-mode acceptEdits"
+        );
+        let edited = AgentAction {
+            extra_args: "--model lite".to_string(),
+            ..AgentAction::answer_this("qoder")
+        };
+        assert_eq!(edited.extra_args_for(&qoder), "--model lite");
+        for command in [
+            "qoder -p",
+            "qodercli -p",
+            "/usr/local/bin/qoder -p {prompt}",
+            r#""C:\Program Files\Qoder\qoder.exe" -p"#,
+        ] {
+            assert!(uses_qoder_rules(command), "{command}");
+        }
+        for command in ["claude -p", "agy -p", ""] {
+            assert!(!uses_qoder_rules(command), "{command}");
         }
     }
 
