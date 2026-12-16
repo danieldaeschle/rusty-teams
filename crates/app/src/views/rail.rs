@@ -403,13 +403,30 @@ mod tests {
         assert_eq!(count_badge_for(usize::MAX), RailBadge::Count(u32::MAX));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[test]
     fn every_item_shows_its_shortcut_in_the_tooltip() {
         let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
-        let items = rail_items(0, 0, false, true, true, true, None);
-        assert_eq!(tooltip_text(&items[0]), "Activity (Ctrl+1)");
-        assert!(items.iter().all(|item| tooltip_text(item).ends_with(')')));
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let items = rail_items(0, 0, false, true, true, true, Some(0));
+        let tooltips: Vec<_> = items
+            .iter()
+            .map(|item| tooltip_text(item).to_string())
+            .collect();
+        assert_eq!(
+            tooltips,
+            [
+                format!("Activity ({modifier}+1)"),
+                format!("Chat ({modifier}+2)"),
+                format!("Teams ({modifier}+3)"),
+                format!("Calendar ({modifier}+Shift+4)"),
+                format!("Calls ({modifier}+5)"),
+                format!("Agents ({modifier}+6)"),
+            ]
+        );
     }
 }
