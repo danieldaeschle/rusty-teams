@@ -1224,6 +1224,7 @@ auth:
     checking: 確認しています…
 shell:
   settings_and_more: 設定など
+  show_apps: アプリを表示
   search_hint: チャット、ユーザー、チャネルを検索
   restart_to_update: 再起動して更新
   restarting: 再起動しています...

@@ -2005,8 +2005,8 @@ mod frames {
     }
 
     /// Below the fold width the rail leaves the islands; the title bar's menu button opens it over
-    /// them. Picking an app, a click outside, Escape or an app shortcut closes it again. A wide
-    /// window brings the rail back in place.
+    /// them. Picking an app, a click outside (in the title bar too), the menu button, Escape or an
+    /// app shortcut closes it again. A wide window brings the rail back in place.
     #[gpui_kit::test]
     fn a_narrow_window_folds_the_rail_into_the_menu_button(cx: &mut TestAppContext) {
         use crate::views::shell::rail_flyout::{RAIL_FLYOUT_TAG, SHOW_APPS_TAG};
@@ -2061,6 +2061,32 @@ mod frames {
         open(&mut visual);
         visual.simulate_keystrokes("ctrl-2");
         assert!(closed(&mut visual), "an app shortcut closes");
+
+        open(&mut visual);
+        visual.simulate_click(button.center(), Default::default());
+        assert!(closed(&mut visual), "the menu button closes it again");
+
+        // The backdrop leaves the title bar free, so a press there must close the flyout too.
+        open(&mut visual);
+        let search = visual
+            .debug_bounds(TITLE_SEARCH)
+            .expect("title search rendered");
+        visual.simulate_click(search.center(), Default::default());
+        assert!(
+            closed(&mut visual),
+            "a click in the title bar search closes"
+        );
+        let shell = visual.update(|window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<AppShell>().ok())
+                .expect("app shell is the root view")
+        });
+        assert!(
+            visual.update(|_, cx| shell.read(cx).switcher_open()),
+            "the click still opens the search"
+        );
 
         visual.simulate_resize(size(px(1280.), px(800.)));
         collect(&mut visual, Some(RAIL_TAG));
