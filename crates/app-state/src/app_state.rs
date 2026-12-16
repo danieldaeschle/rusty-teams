@@ -254,7 +254,7 @@ pub struct AppState {
     // the window that asked, so the viewer opens there and not behind a call window
     pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
-    /// MQTT and future outgoing status integrations (ADR 0043).
+    /// MQTT and future outgoing status integrations (ADR 0046).
     pub(crate) status_bridge: crate::status_publisher::StatusBridge,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub weekly_pause: crate::notify::pause::WeeklyPause,

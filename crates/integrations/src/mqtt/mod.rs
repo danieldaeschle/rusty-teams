@@ -1,4 +1,4 @@
-//! MQTT transport, settings and Home Assistant discovery (ADR 0043).
+//! MQTT transport, settings and Home Assistant discovery (ADR 0046).
 
 mod client;
 mod discovery;

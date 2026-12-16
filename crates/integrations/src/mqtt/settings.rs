@@ -1,4 +1,4 @@
-//! MQTT settings, kept in the local database like the other own settings (ADR 0043).
+//! MQTT settings, kept in the local database like the other own settings (ADR 0046).
 
 use std::fmt;
 use std::hash::{BuildHasher, Hasher};

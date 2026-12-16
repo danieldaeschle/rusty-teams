@@ -4,7 +4,7 @@ date: 2026-12-15
 superseded-by:
 ---
 
-# ADR 0043: Outgoing status integrations behind one interface
+# ADR 0046: Outgoing status integrations behind one interface
 
 ## Context
 

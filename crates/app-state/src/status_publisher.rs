@@ -1,4 +1,4 @@
-//! The bridge between Teams state and the outgoing status integrations (ADR 0043).
+//! The bridge between Teams state and the outgoing status integrations (ADR 0046).
 //!
 //! [`StatusBridge`] owns the saved MQTT settings and the live publisher. A one second
 //! tick turns the current presence, call and ringing phone into a [`StatusSnapshot`] and
