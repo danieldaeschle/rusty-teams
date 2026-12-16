@@ -177,6 +177,7 @@ pub(super) async fn on_stats(
             .observe(std::time::Instant::now(), &sample);
         if !s.local_video.camera_on() {
             s.bitrate_governor.reset();
+            s.last_bitrate_cap_error = None;
             let _ = s.local_video.cap_camera_bitrate(None);
         } else if snapshot.camera_target_bitrate > 0 {
             let changed = s.bitrate_governor.observe(
@@ -187,17 +188,12 @@ pub(super) async fn on_stats(
             );
             let cap = s.bitrate_governor.cap_bps();
             if changed || s.local_video.camera_bitrate_cap() != cap {
-                if let Err(error) = s.local_video.cap_camera_bitrate(cap) {
-                    timeline.record("bitrate cap failed", error.to_string());
-                } else {
-                    timeline.record(
-                        "bitrate cap",
-                        match cap {
-                            Some(bps) => format!("{} kbit/s", bps / 1000),
-                            None => "cleared".into(),
-                        },
-                    );
-                }
+                record_bitrate_cap_result(
+                    s.local_video.cap_camera_bitrate(cap),
+                    cap,
+                    &mut s.last_bitrate_cap_error,
+                    timeline,
+                );
             }
         }
         control.send(CallUpdate::Health(CallHealth {
@@ -802,6 +798,33 @@ fn retry_restart_at(reconnect_deadline: Option<Instant>, now: Instant) -> Option
         .then_some(retry_at)
 }
 
+fn record_bitrate_cap_result(
+    result: Result<()>,
+    cap: Option<u64>,
+    last_error: &mut Option<String>,
+    timeline: &Timeline,
+) {
+    match result {
+        Err(error) => {
+            let detail = error.to_string();
+            if last_error.as_deref() != Some(detail.as_str()) {
+                *last_error = Some(detail.clone());
+                timeline.record("bitrate cap failed", detail);
+            }
+        }
+        Ok(()) => {
+            *last_error = None;
+            timeline.record(
+                "bitrate cap",
+                match cap {
+                    Some(bps) => format!("{} kbit/s", bps / 1000),
+                    None => "cleared".into(),
+                },
+            );
+        }
+    }
+}
+
 async fn discard_restart_offer(peer: &PeerConnection, negotiator: &mut MediaNegotiator) {
     negotiator.same_peer_offer_failed();
     if peer.signaling_state() == SignalingState::HaveLocalOffer {
@@ -845,5 +868,54 @@ mod restart_timeout_tests {
         assert_eq!(negotiator.on_media_answer(), MediaAction::Ignore);
         assert!(negotiator.begin_same_peer_offer());
         peer.close();
+    }
+
+    #[test]
+    fn repeated_bitrate_cap_failures_only_record_when_error_changes_or_after_recovery() {
+        let timeline = Timeline::new(false);
+        let mut last_error = None;
+
+        record_bitrate_cap_result(
+            Err(Error::Webrtc("set_parameters rejected".into())),
+            Some(500_000),
+            &mut last_error,
+            &timeline,
+        );
+        record_bitrate_cap_result(
+            Err(Error::Webrtc("set_parameters rejected".into())),
+            Some(500_000),
+            &mut last_error,
+            &timeline,
+        );
+        record_bitrate_cap_result(
+            Err(Error::Webrtc("sender closed".into())),
+            Some(500_000),
+            &mut last_error,
+            &timeline,
+        );
+        record_bitrate_cap_result(Ok(()), Some(500_000), &mut last_error, &timeline);
+        record_bitrate_cap_result(
+            Err(Error::Webrtc("sender closed".into())),
+            None,
+            &mut last_error,
+            &timeline,
+        );
+
+        let entries = timeline.entries();
+        let recorded: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|e| (e.label.as_str(), e.detail.as_str()))
+            .collect();
+        let rejected = Error::Webrtc("set_parameters rejected".into()).to_string();
+        let closed = Error::Webrtc("sender closed".into()).to_string();
+        assert_eq!(
+            recorded,
+            vec![
+                ("bitrate cap failed", rejected.as_str()),
+                ("bitrate cap failed", closed.as_str()),
+                ("bitrate cap", "500 kbit/s"),
+                ("bitrate cap failed", closed.as_str()),
+            ]
+        );
     }
 }
