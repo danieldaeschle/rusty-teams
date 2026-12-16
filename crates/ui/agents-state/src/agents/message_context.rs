@@ -135,7 +135,7 @@ pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessa
             .unwrap_or_else(|| UNKNOWN_SENDER.to_owned())
     };
     // Deleted rows still count toward the SQL limit, so widen the query until enough live
-    // messages are found (or the conversation is exhausted).
+    // messages are found, the conversation is exhausted, or the safety cap is reached.
     let mut fetch = THREAD_LIMIT;
     let mut records = loop {
         let mut page = state

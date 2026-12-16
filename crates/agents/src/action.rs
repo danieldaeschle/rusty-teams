@@ -27,7 +27,7 @@ pub const BUILD_WORKING_DIR: &str = "~/.rusty-teams/build";
 const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
 /// The chat Agents panel is read-only: never offer the write, reaction, meeting or wakeup tools.
-const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams --disallowedTools mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
+const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
 /// Copilot CLI rejects the Claude Code flags above. These give the same rights:
 /// the `teams` MCP server's tools, or file edits without asking (#518).
 const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
@@ -256,6 +256,19 @@ mod tests {
         let claude_action = AgentAction::ask_chat("claude");
         let claude = claude_action.extra_args_for(&AgentProfile::claude_host());
         assert!(claude.contains("--disallowedTools"));
+        for tool in [
+            "list_chats",
+            "list_channels",
+            "read_messages",
+            "recent_messages",
+            "get_image",
+            "search_messages",
+            "find_availability",
+            "list_meetings",
+            "get_transcript",
+        ] {
+            assert!(claude.contains(&format!("mcp__teams__{tool}")), "{tool}");
+        }
         for tool in [
             "write_message",
             "add_reaction",
