@@ -7,7 +7,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::new_chat::NewChatDraft;
-use super::new_meeting_dialog::labeled;
 use crate::app_state::AppState;
 use crate::call::Invitee;
 use crate::i18n::tr;
@@ -111,15 +110,14 @@ impl Render for ForwardForm {
                     .text_color(theme::text_soft())
                     .child(self.event.subject.clone()),
             )
-            .child(labeled(
-                &tr("calendar.forward.to"),
+            .child(
                 div()
                     .debug_selector(|| "forward-meeting/people".into())
                     .rounded(px(6.))
                     .border_1()
                     .border_color(theme::border())
                     .child(self.people.clone()),
-            ))
+            )
             .child(Textarea::new(&self.note))
             .when_some(self.error.clone(), |form, error| {
                 form.child(
