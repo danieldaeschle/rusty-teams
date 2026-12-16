@@ -146,6 +146,8 @@ pub struct CalendarEvent {
     pub web_link: Option<String>,
     /// Display name of the calendar that owns the event (Google).
     pub calendar_name: Option<String>,
+    /// Outlook category names, first one colors the event.
+    pub categories: Vec<String>,
 }
 
 impl CalendarEvent {
@@ -198,6 +200,7 @@ impl Default for CalendarEvent {
             source_link: None,
             web_link: None,
             calendar_name: None,
+            categories: Vec::new(),
         }
     }
 }
@@ -463,6 +466,18 @@ fn response_type(entry: &Value) -> ResponseType {
         Some("Declined") => ResponseType::Declined,
         _ => ResponseType::NotResponded,
     }
+}
+
+fn categories(entry: &Value) -> Vec<String> {
+    entry
+        .get("categories")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn show_as(entry: &Value) -> ShowAs {
@@ -765,6 +780,7 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         source_link: None,
         web_link: None,
         calendar_name: None,
+        categories: categories(entry),
     })
 }
 
@@ -1096,6 +1112,22 @@ mod tests {
         let events = parse_calendar_events(&body);
         assert_eq!(events[0].response, ResponseType::Organizer);
         assert_eq!(events[0].ical_uid.as_deref(), Some("uid-a"));
+    }
+
+    #[test]
+    fn categories_are_read_in_order() {
+        let body = serde_json::json!({"value": [
+            {
+                "objectId": "a",
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "categories": ["Orange category", "", "Travel"]
+            },
+            {"objectId": "b", "startTime": "2026-10-12T08:30:00Z", "endTime": "2026-10-12T09:00:00Z"}
+        ]});
+        let events = parse_calendar_events(&body);
+        assert_eq!(events[0].categories, ["Orange category", "Travel"]);
+        assert!(events[1].categories.is_empty());
     }
 
     #[test]
