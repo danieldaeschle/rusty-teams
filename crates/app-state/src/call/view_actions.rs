@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use calling::CallCommand;
+use calling::{CallCommand, VideoKey};
 use gpui_kit::*;
 
 use super::actions::CallChatTarget;
@@ -9,7 +9,7 @@ use super::caption_style::{CaptionPosition, CaptionSize};
 use super::fullscreen::{FullscreenState, HINT_SHOWN};
 use super::side_panel::SIDE_PANEL_WIDTH;
 use super::view_settings::{CallLayout, ViewSettings};
-use super::{gallery_page, measured_stage, video_wants};
+use super::{drawn_scale, gallery_page, measured_stage, video_wants};
 use crate::app_state::{AppEvent, AppState};
 
 const CHROME_TOUCH_THROTTLE: Duration = Duration::from_millis(250);
@@ -37,6 +37,7 @@ impl AppState {
             call.model.view.hide_me = hide_me;
             call.model.refresh_layout(Instant::now());
         }
+        self.sync_video_wants();
         cx.notify();
     }
 
@@ -107,6 +108,7 @@ impl AppState {
         if let Some(call) = self.call.as_mut() {
             call.model.view.hide_me = hidden;
             call.model.refresh_layout(Instant::now());
+            self.sync_video_wants();
             cx.notify();
         }
     }
@@ -122,11 +124,17 @@ impl AppState {
         }
     }
 
-    fn sync_video_wants(&mut self) {
+    pub(super) fn sync_video_wants(&mut self) {
         let Some(call) = self.call.as_mut() else {
             return;
         };
-        let wants = video_wants(&call.model, measured_stage(call));
+        let wants = video_wants(
+            &call.model,
+            measured_stage(call),
+            drawn_scale(call, Instant::now()),
+            &call.sent_wants,
+            |mri| call.pictures.size(&VideoKey::Person(mri.to_owned())),
+        );
         if wants != call.sent_wants {
             let _ = call
                 .commands
