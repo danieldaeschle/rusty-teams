@@ -1101,7 +1101,6 @@ calendar:
   forward:
     title: Forward meeting
     series_title: Forward series
-    to: To
     note_placeholder: Add a note (optional)
     err_no_people: Add at least one person.
     err_read_only: "Read-only mode: meeting not forwarded"
