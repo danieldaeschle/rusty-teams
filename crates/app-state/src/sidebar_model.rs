@@ -110,6 +110,7 @@ pub struct Section {
 pub struct SectionInput<'a> {
     pub chats: &'a [ChatRecord],
     pub directory: &'a Directory,
+    pub teams: &'a [SidebarTeam],
     pub collapsed: &'a HashSet<String>,
     pub expanded_lists: &'a HashSet<String>,
     pub typing: &'a TypingState,
@@ -448,7 +449,18 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         .iter()
         .map(|chat| (chat.id.as_str(), chat))
         .collect();
+    // Only IDs that belong to a loaded channel are valid channel_conversation_ids.
+    // Any other non-chat ID (paged-out or hidden chat) must be excluded so it
+    // does not suppress show_empty_hint or render a phantom row.
+    let known_channel_ids: HashSet<&str> = input
+        .teams
+        .iter()
+        .flat_map(|t| t.channels.iter().map(|c| c.id.as_str()))
+        .collect();
     let mut placed: HashSet<&str> = HashSet::new();
+    // Track placed channel IDs across sections so a channel pinned both in
+    // Favorites (via pinned_channels) and in a folder does not appear twice.
+    let mut placed_channels: HashSet<String> = HashSet::new();
     let mut built: Vec<Option<Section>> = input
         .directory
         .folders
@@ -473,22 +485,22 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
                 .filter(|chat| placed.insert(chat.id.as_str()))
                 .map(|chat| chat_item(chat, input, Some(&folder.id)))
                 .collect();
-            // IDs in this folder that are not chats are likely channel IDs.
+            // IDs in this folder that are known channels (not unloaded/hidden chats).
             let mut channel_ids: Vec<String> = folder
                 .conversation_ids
                 .iter()
-                .filter(|id| !by_id.contains_key(id.as_str()))
+                .filter(|id| !by_id.contains_key(id.as_str()) && known_channel_ids.contains(id.as_str()))
+                .filter(|id| placed_channels.insert(id.to_string()))
                 .cloned()
                 .collect();
             // Pinned channels belong in Favorites alongside favourited chats.
             if folder.kind == FolderKind::Favorites {
-                let already: std::collections::HashSet<&str> =
-                    channel_ids.iter().map(String::as_str).collect();
                 let extras: Vec<String> = input
                     .directory
                     .pinned_channels
                     .iter()
-                    .filter(|ch| !already.contains(ch.as_str()))
+                    .filter(|ch| known_channel_ids.contains(ch.as_str()))
+                    .filter(|ch| placed_channels.insert(ch.to_string()))
                     .cloned()
                     .collect();
                 channel_ids.extend(extras);
@@ -889,6 +901,7 @@ mod tests {
         SectionInput {
             chats,
             directory,
+            teams: &[],
             collapsed,
             expanded_lists: &NO_EXPANDED,
             typing,
@@ -1804,5 +1817,63 @@ mod tests {
         assert_eq!(sections[0].id, OTHERS_ID);
         assert_eq!(sections[0].items[0].unread, Unread::Count(3));
         assert_eq!(sections[0].unread_chats, 1);
+    }
+
+    fn input_with_teams<'a>(
+        chats: &'a [ChatRecord],
+        directory: &'a Directory,
+        teams: &'a [SidebarTeam],
+    ) -> SectionInput<'a> {
+        SectionInput {
+            teams,
+            ..input(chats, directory, &HashSet::new())
+        }
+    }
+
+    #[test]
+    fn channel_ids_in_folder_appear_in_channel_conversation_ids() {
+        let chats = vec![chat("chat-1", "group", false)];
+        let teams = vec![team("t1", false, &["ch-a", "ch-b"], &[])];
+        let directory = sectioned_directory(
+            false,
+            vec![folder("fav", FolderKind::Favorites, &["chat-1", "ch-a"])],
+        );
+        let sections = build_sections(&input_with_teams(&chats, &directory, &teams));
+        let fav = sections.iter().find(|s| s.id == "fav").unwrap();
+        assert_eq!(fav.items.len(), 1, "chat-1 is a chat item");
+        assert_eq!(fav.channel_conversation_ids, vec!["ch-a"]);
+        assert!(!fav.show_empty_hint, "section has channels so hint is off");
+    }
+
+    #[test]
+    fn unloaded_chat_ids_are_not_treated_as_channel_ids() {
+        // "paged-out" is not in the chats slice (paged out) and not a known channel.
+        let chats: Vec<ChatRecord> = vec![];
+        let teams = vec![team("t1", false, &["ch-a"], &[])];
+        let directory = sectioned_directory(
+            false,
+            vec![folder("fav", FolderKind::Favorites, &["paged-out", "ch-a"])],
+        );
+        let sections = build_sections(&input_with_teams(&chats, &directory, &teams));
+        let fav = sections.iter().find(|s| s.id == "fav").unwrap();
+        assert_eq!(fav.channel_conversation_ids, vec!["ch-a"]);
+        assert!(!fav.channel_conversation_ids.contains(&"paged-out".to_owned()));
+    }
+
+    #[test]
+    fn channel_pinned_in_both_favorites_and_folder_appears_only_once() {
+        let chats: Vec<ChatRecord> = vec![];
+        let teams = vec![team("t1", false, &["ch-a"], &[])];
+        let mut directory = sectioned_directory(
+            false,
+            vec![
+                folder("fav", FolderKind::Favorites, &["ch-a"]),
+                folder("work", FolderKind::UserCreated, &["ch-a"]),
+            ],
+        );
+        directory.pinned_channels = vec!["ch-a".to_owned()];
+        let sections = build_sections(&input_with_teams(&chats, &directory, &teams));
+        let total: usize = sections.iter().map(|s| s.channel_conversation_ids.len()).sum();
+        assert_eq!(total, 1, "ch-a must appear in exactly one section");
     }
 }

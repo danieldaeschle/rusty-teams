@@ -542,6 +542,7 @@ impl AppState {
         let input = SectionInput {
             chats: &self.sidebar.chats,
             directory: &self.directory,
+            teams: &self.sidebar.teams,
             collapsed: &self.collapsed,
             expanded_lists: &self.expanded_lists,
             typing: &self.typing,

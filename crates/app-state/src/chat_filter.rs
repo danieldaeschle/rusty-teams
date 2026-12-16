@@ -369,6 +369,7 @@ mod tests {
         let input = SectionInput {
             chats: &chats,
             directory: &directory,
+            teams: &[],
             collapsed: &collapsed,
             expanded_lists: &expanded,
             typing: &NO_TYPING,

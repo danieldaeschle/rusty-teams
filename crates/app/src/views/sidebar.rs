@@ -1316,13 +1316,14 @@ impl SidebarView {
 
     fn chats_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let proposal_agents = crate::agent_api::pending_agents(cx);
-        let (sections, section_menus, menu, local_previews, channel_lookup) = {
+        let (sections, section_menus, menu, local_previews, channel_index) = {
             let state = self.state.read(cx);
             let now = Utc::now();
             let offset = app_base::format::Zone::Local;
             let input = SectionInput {
                 chats: &state.sidebar.chats,
                 directory: &state.directory,
+                teams: &state.sidebar.teams,
                 collapsed: &state.collapsed,
                 expanded_lists: &state.expanded_lists,
                 typing: &state.typing,
@@ -1346,24 +1347,20 @@ impl SidebarView {
                 section_menu_targets(&sections, &state.directory, state.mode.read_only);
             *self.section_ids.borrow_mut() =
                 sections.iter().map(|section| section.id.clone()).collect();
-            // Build a lookup of channel_id -> (team_entry, channel, photo) so sections can
-            // render channels that are pinned to a folder alongside its chat items.
-            let channel_lookup: HashMap<String, (SidebarTeam, ChannelRecord, Option<AvatarState>)> =
-                state
-                    .sidebar
-                    .teams
-                    .iter()
-                    .flat_map(|entry| {
-                        entry.channels.iter().map(|channel| {
-                            let photo = state
-                                .directory
-                                .avatar(&team_avatar_key(&entry.team.id))
-                                .cloned();
-                            (channel.id.clone(), (entry.clone(), channel.clone(), photo))
-                        })
+            // Build channel_id → (team_index, channel_index) only when at least one
+            // section actually has pinned channel IDs, to avoid work on common renders.
+            let has_channel_sections = sections.iter().any(|s| !s.channel_conversation_ids.is_empty());
+            let channel_index: HashMap<String, (usize, usize)> = if has_channel_sections {
+                state.sidebar.teams.iter().enumerate()
+                    .flat_map(|(ti, entry)| {
+                        entry.channels.iter().enumerate()
+                            .map(move |(ci, channel)| (channel.id.clone(), (ti, ci)))
                     })
-                    .collect();
-            (sections, section_menus, menu, state.local_previews.clone(), channel_lookup)
+                    .collect()
+            } else {
+                HashMap::new()
+            };
+            (sections, section_menus, menu, state.local_previews.clone(), channel_index)
         };
 
         let top = -f32::from(scroll_offset(&self.chats_scroll).y);
@@ -1446,18 +1443,32 @@ impl SidebarView {
                 .then_some(section.channel_conversation_ids.as_slice())
                 .unwrap_or(&[])
             {
-                if let Some((entry, channel, photo)) = channel_lookup.get(id) {
-                    list = with_spacer(list, &mut skipped_height);
-                    let is_selected =
-                        selected == Some(Selection::Channel(channel.id.clone()));
-                    list = list.child(self.channel_row(
-                        &channel.id,
-                        entry,
-                        channel,
-                        is_selected,
-                        photo.as_ref(),
-                    ));
-                    y += ROW_HEIGHT;
+                if let Some(&(ti, ci)) = channel_index.get(id) {
+                    let on_screen = y + PINNED_CHANNEL_HEIGHT >= visible_from && y <= visible_to;
+                    if on_screen {
+                        let state = self.state.read(cx);
+                        let entry = &state.sidebar.teams[ti];
+                        let channel = &entry.channels[ci];
+                        let photo = state
+                            .directory
+                            .avatar(&team_avatar_key(&entry.team.id))
+                            .cloned();
+                        let is_selected =
+                            selected == Some(Selection::Channel(channel.id.clone()));
+                        let element = self.channel_row(
+                            &channel.id,
+                            entry,
+                            channel,
+                            is_selected,
+                            photo.as_ref(),
+                        );
+                        drop(state);
+                        list = with_spacer(list, &mut skipped_height);
+                        list = list.child(element);
+                    } else {
+                        skipped_height += PINNED_CHANNEL_HEIGHT;
+                    }
+                    y += PINNED_CHANNEL_HEIGHT;
                 }
             }
             if section.kind == SectionKind::Others {
