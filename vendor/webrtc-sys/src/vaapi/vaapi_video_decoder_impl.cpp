@@ -44,8 +44,8 @@ constexpr int kAvErrorEof =
 // requests a keyframe without permanently abandoning hardware acceleration.
 constexpr int kMaxConsecutiveErrors = 10;
 
-// ABI-stable leading headers of FFmpeg structs across libavcodec 59..62 and
-// libavutil 57..60 (FFmpeg 5 through 8 on 64-bit Linux). Verified at runtime
+// ABI-stable leading headers of FFmpeg structs across libavcodec 59..63 and
+// libavutil 57..61 (FFmpeg 5 through 9 on 64-bit Linux). Verified at runtime
 // during loader initialization before any decoder is advertised.
 struct AvOptionHeader {
   const char* name;
@@ -92,6 +92,7 @@ struct SonamePair {
 };
 
 constexpr SonamePair kSonamePairs[] = {
+    {"libavcodec.so.63", "libavutil.so.61", 63, 61},  // FFmpeg 9
     {"libavcodec.so.62", "libavutil.so.60", 62, 60},  // FFmpeg 8
     {"libavcodec.so.61", "libavutil.so.59", 61, 59},  // FFmpeg 7
     {"libavcodec.so.60", "libavutil.so.58", 60, 58},  // FFmpeg 6
@@ -209,7 +210,7 @@ bool VerifyAbiAndOffsets(VaapiFfmpegApi* api) {
   }
 
   // 2. Resolve and cross-check AVCodecContext::hw_device_ctx offset.
-  // Across FFmpeg 5, 6, 7 and 8, AVBufferRef* hw_device_ctx immediately
+  // Across FFmpeg 5 through 9, AVBufferRef* hw_device_ctx immediately
   // precedes int hwaccel_flags, which is a public AVOption.
   void* probe_ctx = api->avcodec_alloc_context3(nullptr);
   if (!probe_ctx) {
@@ -245,7 +246,7 @@ bool VerifyAbiAndOffsets(VaapiFfmpegApi* api) {
               candidate &&
           extra_delta == static_cast<int>(2 * sizeof(int));
     } else {
-      // FFmpeg 7/8: AVBufferRef* hw_device_ctx; int hwaccel_flags;
+      // FFmpeg 7/8/9: AVBufferRef* hw_device_ctx; int hwaccel_flags;
       // int extra_hw_frames;
       version_layout_ok = (extra_delta == static_cast<int>(sizeof(int)));
     }
