@@ -571,9 +571,18 @@ async fn drive(
     report: &mut CallReport,
 ) -> Result<()> {
     let mut resolved = options.clone();
-    let mut endpoints = inner.endpoint.subscribe();
+    let mut endpoints = inner.callback_changes();
+    let attached_links = match &plan {
+        Plan::Incoming(incoming) => Some(incoming.links.clone()),
+        Plan::Outgoing(_) => None,
+    };
     let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
     let mut recovery = recovery::Recovery::default();
+    // A reconnect while ringing predates our subscription. Acceptance uses the
+    // current address, but attach registered the conversation at the old one.
+    if attached_links.is_some_and(|links| links != session.links) {
+        recovery.schedule();
+    }
     let mut media_probe = recovery::MediaProbe::default();
     let record_recovery = |detail: &'static str| {
         timeline.record("callback recovery", detail);
@@ -613,6 +622,7 @@ async fn drive(
         media_probe.observe(
             reconnect_deadline,
             options.reconnect_window,
+            session.is_meeting,
             session.restart_requested,
             inner.probe_callback_socket(),
         );

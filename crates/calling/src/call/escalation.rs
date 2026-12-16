@@ -8,6 +8,7 @@ pub(super) struct NextPeer {
     pub(super) remote_audio: Option<RtcAudioTrack>,
     pub(super) reply_tags: Vec<String>,
     pub(super) deadline: Option<Instant>,
+    pub(super) recovery: bool,
     pub(super) connected: bool,
     pub(super) retargeted: bool,
 }
@@ -150,6 +151,7 @@ pub(super) async fn start_escalation(
         remote_audio: None,
         reply_tags,
         deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
+        recovery: false,
         connected: false,
         retargeted: false,
     })

@@ -20,6 +20,7 @@ impl<'a> MediaProbe<'a> {
         &mut self,
         deadline: Option<Instant>,
         window: Duration,
+        meeting: bool,
         failed: bool,
         check: impl Future<Output = chatsvc::Confirmed> + Send + 'a,
     ) {
@@ -27,14 +28,18 @@ impl<'a> MediaProbe<'a> {
             return;
         }
         self.deadline = deadline;
-        // The default is 10 seconds to recover naturally, then 20 for ICE.
+        // Give meetings ten seconds for natural recovery; direct calls keep #902’s five.
         // Shorter custom windows retain the same split and the original hard deadline.
-        let grace = (window / 3).min(PASSIVE_RECONNECT);
+        let grace = (window / 3).min(if meeting {
+            PASSIVE_RECONNECT
+        } else {
+            Duration::from_secs(5)
+        });
         self.restart = deadline.map(|end| end - window + grace);
         let Some(restart) = self.restart else { return };
         self.pending = Some(Box::pin(async move {
             tokio::time::timeout_at(restart, async {
-                if !failed {
+                if meeting && !failed {
                     // Allow transient drops to settle and pre-drop frames to age out
                     // of the native Trouter socket's three-second freshness check.
                     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -53,14 +58,14 @@ impl<'a> MediaProbe<'a> {
         now: Instant,
     ) -> Option<Instant> {
         let restart = self.restart?;
-        if self.pending.is_some() || now >= self.deadline? {
+        if now >= self.deadline? {
             return None;
         }
         // Explicit failures and glare retries need not wait out the grace period.
         if requested {
             return Some(now);
         }
-        (!attempted).then_some(restart)
+        (!attempted && self.pending.is_none()).then_some(restart)
     }
 
     pub(super) async fn complete(&mut self) -> chatsvc::Confirmed {
@@ -172,11 +177,36 @@ mod tests {
     use serde_json::json;
 
     #[tokio::test]
+    async fn direct_restart_keeps_five_seconds_and_failure_bypasses_the_probe() {
+        let mut probe = MediaProbe::default();
+        let now = Instant::now();
+        probe.observe(
+            Some(now + RECONNECT_WINDOW),
+            RECONNECT_WINDOW,
+            false,
+            false,
+            std::future::ready(Confirmed::Alive),
+        );
+        assert_eq!(probe.restart_at(true, false, now), Some(now));
+        assert_eq!(probe.complete().await, Confirmed::Alive);
+        assert_eq!(
+            probe.restart_at(false, false, now),
+            Some(now + Duration::from_secs(5))
+        );
+    }
+
+    #[tokio::test]
     async fn a_stalled_socket_cannot_consume_the_ice_recovery_window() {
         let mut probe = MediaProbe::default();
         let now = Instant::now();
         let end = now + Duration::from_secs(20);
-        probe.observe(Some(end), RECONNECT_WINDOW, false, std::future::pending());
+        probe.observe(
+            Some(end),
+            RECONNECT_WINDOW,
+            true,
+            false,
+            std::future::pending(),
+        );
         assert_eq!(probe.complete().await, Confirmed::Unconfirmed);
         assert_eq!(probe.restart_at(false, false, now), Some(now));
         assert_eq!(probe.restart_at(false, true, now), None);
@@ -189,13 +219,13 @@ mod tests {
         let now = Instant::now();
         let end = now + Duration::from_secs(30);
         let check = || std::future::ready(Confirmed::Alive);
-        probe.observe(Some(end), RECONNECT_WINDOW, false, check());
-        probe.observe(None, RECONNECT_WINDOW, false, check());
+        probe.observe(Some(end), RECONNECT_WINDOW, true, false, check());
+        probe.observe(None, RECONNECT_WINDOW, true, false, check());
         assert_eq!(probe.restart_at(false, false, now), None);
 
         let later = now + Duration::from_secs(5);
         let next_end = later + RECONNECT_WINDOW;
-        probe.observe(Some(next_end), RECONNECT_WINDOW, true, check());
+        probe.observe(Some(next_end), RECONNECT_WINDOW, true, true, check());
         assert_eq!(probe.complete().await, Confirmed::Alive);
         assert_eq!(probe.restart_at(true, false, later), Some(later));
         assert_eq!(

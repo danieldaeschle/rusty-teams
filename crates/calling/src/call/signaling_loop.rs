@@ -679,7 +679,7 @@ pub(super) async fn on_callback(
                     Err(error) => {
                         s.negotiator.escalation_failed();
                         if let Some(pending) = s.next.take() {
-                            pending.session.peer.close();
+                            media_ticks::close_failed_peer(s, &pending);
                         }
                         share_carry_failed(s, options, live, control, timeline);
                         if s.layout == Layout::OneToOne {
@@ -794,6 +794,7 @@ pub(super) async fn on_callback(
                                 remote_audio: None,
                                 reply_tags: Vec::new(),
                                 deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
+                                recovery: false,
                                 connected: false,
                                 retargeted: false,
                             });
@@ -1326,7 +1327,7 @@ pub(super) async fn on_callback(
             }
             RejectedOffer::NewPeer => {
                 if let Some(pending) = s.next.take() {
-                    pending.session.peer.close();
+                    media_ticks::close_failed_peer(s, &pending);
                 }
                 share_carry_failed(s, options, live, control, timeline);
                 if s.layout == Layout::OneToOne {
@@ -1422,7 +1423,7 @@ pub(super) async fn on_callback(
             if body["retargetCompleted"]["code"].as_i64().is_some()
                 && let Some(pending) = s.next.take()
             {
-                pending.session.peer.close();
+                media_ticks::close_failed_peer(s, &pending);
                 s.negotiator.escalation_failed();
                 if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
                     sync_software_audio(
@@ -1588,6 +1589,16 @@ pub(super) async fn on_peer_event(
             timeline.record("PeerConnection state", format!("{connection:?}"));
             match connection {
                 PeerConnectionState::Connected => {
+                    // A natural reconnect wins over our speculative replacement. A
+                    // planned mixer switch is independent of the route change.
+                    if let Some(pending) = s.next.take_if(|pending| pending.recovery) {
+                        pending.session.peer.close();
+                        s.negotiator.escalation_failed();
+                        timeline.record(
+                            "ICE restart",
+                            "original peer recovered, replacement cancelled",
+                        );
+                    }
                     if clear_restart_after_connected(
                         &mut s.restart_requested,
                         &mut s.restart_attempted,
@@ -1869,7 +1880,7 @@ pub(super) async fn on_next_peer(
         PeerEvent::Connection(PeerConnectionState::Failed) => {
             s.negotiator.escalation_failed();
             if let Some(pending) = s.next.take() {
-                pending.session.peer.close();
+                media_ticks::close_failed_peer(s, &pending);
                 if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
                     sync_software_audio(
                         &s.factory,

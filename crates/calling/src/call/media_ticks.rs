@@ -447,7 +447,7 @@ pub(super) async fn on_next_peer_timeout(
         pending.retargeted = true;
         timeline.record("escalation", "no retargetCompletion, switching anyway");
     } else if let Some(pending) = s.next.take() {
-        pending.session.peer.close();
+        close_failed_peer(s, &pending);
         s.negotiator.escalation_failed();
         s.start_camera_pending = false;
         if s.local_video.camera_previewing() {
@@ -709,7 +709,7 @@ async fn send_restart_offer(
     if replace {
         // Teams web resetReconnectSession creates a second media session and
         // sends newOffer on the existing meeting leg. Promote only on Connected.
-        let pending = start_escalation(
+        let mut pending = start_escalation(
             &s.factory,
             &s.grant,
             options,
@@ -721,6 +721,8 @@ async fn send_restart_offer(
             s.current.data_channel.is_some(),
         )
         .await?;
+        pending.recovery = true;
+        pending.deadline = Some(Instant::now() + ICE_RESTART_ANSWER_LIMIT);
         if let Some(media) = &pending.offered {
             timeline.record_sdp("recovery offer", &media.signaled.sdp);
         }
@@ -846,6 +848,15 @@ pub(super) async fn restart_ice(
         }
     }
     DriveStep::Stay
+}
+
+/// Only a replacement initiated by this recovery can trigger a retry. A planned
+/// mixer switch keeps its own failure handling and timeout.
+pub(super) fn close_failed_peer(s: &mut DriveState, pending: &NextPeer) {
+    pending.session.peer.close();
+    if pending.recovery {
+        s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
+    }
 }
 
 /// A restart that could not be offered or got no answer, as while the network is still changing,

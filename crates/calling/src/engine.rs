@@ -8,7 +8,7 @@ use chatsvc::{
     StatusEvent, TrouterCallback, TrouterEndpoint,
 };
 use session::Session;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -153,6 +153,35 @@ struct Route {
     acceptance_reply: String,
 }
 
+struct CallbackEndpoint {
+    announced: watch::Sender<TrouterEndpoint>,
+    recovery: watch::Sender<()>,
+}
+
+impl CallbackEndpoint {
+    fn new(endpoint: TrouterEndpoint) -> Self {
+        Self {
+            announced: watch::channel(endpoint).0,
+            recovery: watch::channel(()).0,
+        }
+    }
+
+    fn announce(&self, endpoint: TrouterEndpoint) {
+        self.announced.send_replace(endpoint);
+        self.recovery.send_replace(());
+    }
+
+    fn message_loss(&self) {
+        // Repair subscriptions, but don't release a probe waiting for a new socket.
+        self.recovery.send_replace(());
+    }
+
+    fn links(&self, call_id: &str) -> CallbackLinks {
+        let base = callback_base(&self.announced.borrow().trouter_uri);
+        CallbackLinks::new(&base, call_id)
+    }
+}
+
 pub(crate) struct Inner {
     pub(crate) session: Session,
     pub(crate) poll_session: Session,
@@ -161,7 +190,7 @@ pub(crate) struct Inner {
     pub(crate) replier: CallbackReplier,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
-    pub(crate) endpoint: tokio::sync::watch::Sender<TrouterEndpoint>,
+    endpoint: CallbackEndpoint,
     liveness: Liveness,
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
@@ -177,12 +206,16 @@ pub(crate) struct Inner {
 
 impl Inner {
     pub(crate) fn endpoint(&self) -> TrouterEndpoint {
-        self.endpoint.borrow().clone()
+        self.endpoint.announced.borrow().clone()
+    }
+
+    pub(crate) fn callback_changes(&self) -> watch::Receiver<()> {
+        self.endpoint.recovery.subscribe()
     }
 
     /// A half-open socket would swallow the media answer, both on join and on ICE restart.
     pub(crate) async fn probe_callback_socket(&self) -> Confirmed {
-        let mut endpoints = self.endpoint.subscribe();
+        let mut endpoints = self.endpoint.announced.subscribe();
         let outcome = self.liveness.confirm(CALLBACK_SOCKET_WAIT).await;
         if outcome == Confirmed::Reconnected {
             // The socket proves itself just before the event pump installs its new URL.
@@ -230,7 +263,7 @@ impl Inner {
     }
 
     pub(crate) fn refresh_route(&self, call_id: &str) -> CallbackLinks {
-        let links = CallbackLinks::new(&callback_base(&self.endpoint().trouter_uri), call_id);
+        let links = self.endpoint.links(call_id);
         if let Some(route) = self.routes.lock().expect("routes lock").get_mut(call_id) {
             route.acceptance_reply = acceptance_acknowledgement(&links).to_string();
         }
@@ -248,10 +281,7 @@ impl Inner {
     }
 
     pub(crate) fn callback_links(&self) -> CallbackLinks {
-        CallbackLinks::new(
-            &callback_base(&self.endpoint().trouter_uri),
-            &uuid::Uuid::new_v4().to_string(),
-        )
+        self.endpoint.links(&uuid::Uuid::new_v4().to_string())
     }
 
     pub(crate) fn signaling(&self, timeline: Timeline) -> Signaling {
@@ -380,7 +410,7 @@ impl CallEngine {
             identity,
             replier,
             gate: Arc::new(tokio::sync::Mutex::new(())),
-            endpoint: tokio::sync::watch::channel(endpoint).0,
+            endpoint: CallbackEndpoint::new(endpoint),
             liveness: realtime.liveness(),
             routes: Mutex::default(),
             rings: Mutex::default(),
@@ -528,11 +558,11 @@ async fn pump_realtime(mut realtime: Realtime, inner: Arc<Inner>, mut stop: ones
             event = realtime.recv() => match event {
                 Some(RealtimeEvent::Endpoint(endpoint)) => {
                     // Each connected socket announces its endpoint, even if the URL was reused.
-                    inner.endpoint.send_replace(endpoint);
+                    inner.endpoint.announce(endpoint);
                 }
                 Some(RealtimeEvent::Status(status)) => {
                     if status.kind == chatsvc::StatusKind::MessageLoss {
-                        inner.endpoint.send_modify(|_| {});
+                        inner.endpoint.message_loss();
                     }
                     if last_status.as_ref() != Some(&status) {
                         inner.emit(EngineEvent::CallbackSocket(status.clone()));
@@ -712,6 +742,46 @@ async fn ring_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn endpoint_at(address: &str) -> TrouterEndpoint {
+        TrouterEndpoint {
+            endpoint_id: "device".into(),
+            trouter_uri: format!("https://example.test/{address}/unifiedPresenceService"),
+        }
+    }
+
+    #[test]
+    fn message_loss_triggers_recovery_without_proving_an_endpoint_switch() {
+        let socket = CallbackEndpoint::new(endpoint_at("a"));
+        let announcements = socket.announced.subscribe();
+        let mut changes = socket.recovery.subscribe();
+        socket.message_loss();
+        assert!(changes.has_changed().unwrap());
+        assert!(!announcements.has_changed().unwrap());
+        changes.borrow_and_update();
+
+        // A fresh socket can reuse the URL and still needs to release the probe.
+        socket.announce(endpoint_at("a"));
+        assert!(announcements.has_changed().unwrap());
+        assert!(changes.has_changed().unwrap());
+    }
+
+    #[test]
+    fn incoming_acceptance_after_reconnect_keeps_the_route_at_the_new_address() {
+        let socket = CallbackEndpoint::new(endpoint_at("ring"));
+        let attached = socket.links("incoming");
+        socket.announce(endpoint_at("answer"));
+        let accepted = socket.links(attached.call_id());
+        assert_ne!(attached, accepted);
+        let reply = acceptance_acknowledgement(&accepted);
+        let links = &reply["callAcceptanceAcknowledgement"]["links"];
+        assert!(
+            links["mediaRenegotiation"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://example.test/answer/callAgent/incoming/")
+        );
+    }
 
     #[test]
     fn a_new_call_dump_keeps_only_the_newest_earlier_ones() {
