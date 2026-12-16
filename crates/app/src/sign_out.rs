@@ -213,16 +213,10 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
             };
             let pending = Pending::after(unfinished.as_deref(), next_email);
             write_marker(&marker, &pending)?;
-            // A context saved before this yes, as at a prompt held by a retry, is an older
-            // choice: the typed email must not give way to it once the removal is done.
-            if pending.next_email.is_some() {
-                app_base::account_context::clear_and_skip_profile_detection(
-                    &state.read(cx).account,
-                );
-            }
-            // For the typed work email the restart takes the account alone, as the prompt's own
-            // relaunch does: `--personal` would put the personal context in its place.
-            let arguments = match pending.next_email {
+            // For a work email confirmed at the prompt the restart takes the account alone, as
+            // the prompt's own relaunch does: `--personal` would put the personal context in
+            // its place.
+            let arguments = match next_email {
                 Some(_) => store::account::process()
                     .arguments()
                     .into_iter()
@@ -267,22 +261,13 @@ fn marker_path(account: &Account) -> Option<PathBuf> {
 }
 
 /// What the start's [`finish_pending`] did.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Finished {
     /// The text key of the notice the window shows.
     pub notice: Option<&'static str>,
     /// A later start retries the sign-out. This one asks for an email instead of signing in:
     /// that retry would remove a sign-in made now.
     pub left_to_retry: bool,
-}
-
-/// Whether the marker asks a later start to retry, after the start's `notice`. A sign-out
-/// given up is not retried, whatever stays on disk, and a marker that cannot be read does not
-/// hold the prompt either, or one that stays unreadable would hold it at every start.
-fn left_to_retry(marker: &Path, notice: Option<&str>) -> bool {
-    notice != Some("sign_out.given_up")
-        && std::fs::read_to_string(marker)
-            .is_ok_and(|text| Pending::read(&text).attempts < MAX_ATTEMPTS)
 }
 
 /// Runs at start, before the store, the orgs and the sign-in browser open: after a sign-out,
@@ -299,60 +284,56 @@ pub fn finish_pending(account: &Account) -> Finished {
     let Some(data_dir) = marker.parent() else {
         return Finished::default();
     };
-    let notice = finish_pending_with(
+    finish_pending_with(
         &marker,
         |work_only| remove_account(account, data_dir, work_only),
-        |email| app_base::account_context::after_work_account_removed(account, email),
-    );
-    Finished {
-        notice,
-        left_to_retry: left_to_retry(&marker, notice),
-    }
+        |email| {
+            app_base::account_context::adopt_work(account, email);
+        },
+    )
 }
 
 /// The marker's part of [`finish_pending`]. `remove` removes the account, or its work context
-/// alone, and returns what it could not remove. `work_removed` runs once the work context alone
-/// is gone, with the work email the start signs in with when the marker still knew it.
+/// alone, and returns what it could not remove. `adopt_email` saves the typed work email once
+/// the work context and the marker are gone.
 fn finish_pending_with(
     marker: &Path,
     remove: impl FnOnce(bool) -> Vec<String>,
-    work_removed: impl FnOnce(Option<&str>),
-) -> Option<&'static str> {
+    adopt_email: impl FnOnce(&str),
+) -> Finished {
     let text = match read_marker(marker) {
         Ok(text) => text,
         Err(error) => {
-            // Unread, the marker could ask for less than both contexts: remove nothing.
+            // Unread, the marker could ask for less than both contexts: remove nothing. Do not
+            // hold the prompt either, or a permanently unreadable marker would lock every start.
             app_base::diagnostics::record(format!(
                 "sign-out: marker unreadable, nothing removed: {error}"
             ));
-            return Some("sign_out.incomplete");
+            return Finished {
+                notice: Some("sign_out.incomplete"),
+                left_to_retry: false,
+            };
         }
     };
     let pending = Pending::read(&text);
-    if pending.attempts >= MAX_ATTEMPTS {
-        // Only a marker that outlived a finished or a given-up removal counts this far:
-        // removing again would take the sign-in made since.
-        let _ = retire(marker);
-        app_base::diagnostics::record("sign-out: given up, the marker outlived its removal");
-        return Some("sign_out.given_up");
-    }
     let attempt = pending.attempts.saturating_add(1);
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
     let failed = remove(pending.work_only);
     if failed.is_empty() {
         app_base::diagnostics::record("sign-out: account removed from this device");
-        // A marker that stays removes the next sign-in at the start after it. It counts this
-        // start then, so [`MAX_ATTEMPTS`] ends that, and loses the email: kept, the next start
-        // would sign in with it.
-        let retired = retire_or_count(marker, pending.work_only, attempt);
-        if !pending.work_only {
-            return retired.err().map(|_| "sign_out.incomplete");
+        if let Err(error) = retire(marker) {
+            app_base::diagnostics::record(format!("sign-out: marker not removed: {error}"));
+            return Finished {
+                notice: Some("sign_out.incomplete"),
+                left_to_retry: true,
+            };
         }
         // The email is saved only here and only once the marker is gone. Earlier it could meet
         // the old account's session or cache.
-        let email = pending.next_email.as_deref().filter(|_| retired.is_ok());
-        work_removed(email);
-        return retired.err().map(|_| "sign_out.incomplete");
+        if let Some(email) = pending.next_email.as_deref() {
+            adopt_email(email);
+        }
+        return Finished::default();
     }
     let failed = failed.join("; ");
     let retry = Pending {
@@ -362,38 +343,17 @@ fn finish_pending_with(
     };
     if attempt < MAX_ATTEMPTS && write_marker(marker, &retry).is_ok() {
         app_base::diagnostics::record(format!("sign-out: tries again on the next start: {failed}"));
-        return Some("sign_out.incomplete");
-    }
-    let _ = retire_or_count(marker, pending.work_only, MAX_ATTEMPTS);
-    app_base::diagnostics::record(format!("sign-out: given up: {failed}"));
-    Some("sign_out.given_up")
-}
-
-/// Removes the marker. One that stays is written again with `attempts` starts counted and
-/// without the email, so [`MAX_ATTEMPTS`] still ends it.
-fn retire_or_count(marker: &Path, work_only: bool, attempts: u32) -> std::io::Result<()> {
-    retire_or_count_with(marker, work_only, attempts, retire)
-}
-
-fn retire_or_count_with(
-    marker: &Path,
-    work_only: bool,
-    attempts: u32,
-    retire: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let retired = retire(marker);
-    if let Err(error) = &retired {
-        app_base::diagnostics::record(format!("sign-out: marker not removed: {error}"));
-        let counted = Pending {
-            attempts,
-            work_only,
-            next_email: None,
+        return Finished {
+            notice: Some("sign_out.incomplete"),
+            left_to_retry: true,
         };
-        if let Err(error) = write_marker(marker, &counted) {
-            app_base::diagnostics::record(format!("sign-out: marker not counted: {error}"));
-        }
     }
-    retired
+    let _ = retire(marker);
+    app_base::diagnostics::record(format!("sign-out: given up: {failed}"));
+    Finished {
+        notice: Some("sign_out.given_up"),
+        left_to_retry: false,
+    }
 }
 
 fn attempts(marker_text: &str) -> u32 {
@@ -437,8 +397,7 @@ fn write_marker(marker: &Path, pending: &Pending) -> std::io::Result<()> {
 
 /// What the marker asks of the next start. An ordinary sign-out leaves it empty, and a start
 /// that could not finish writes the number of its attempt. The sign-out for another work email
-/// writes `work-email <email>`, and `work <attempt>` once a start could not finish. Asked again
-/// after such a start it writes `work-email <email> <attempt>`.
+/// writes `work-email <email>`, and `work <attempt>` once a start could not finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pending {
     /// The starts that already tried.
@@ -462,19 +421,9 @@ impl Pending {
     /// What a confirmed sign-out leaves for the next start, `unfinished` being the text of a
     /// marker that is still there. A sign-out of both contexts that has not finished stays
     /// one: the question for another work email must not narrow it to the work account.
-    /// The starts that tried count on, or a sign-out that keeps failing would never be given
-    /// up while each start asks again.
     fn after(unfinished: Option<&str>, next_email: Option<&str>) -> Pending {
         match unfinished.map(Pending::read) {
-            // One past the limit is given up and asks for nothing any more.
-            Some(pending) if !pending.work_only && pending.attempts < MAX_ATTEMPTS => Pending {
-                attempts: pending.attempts,
-                ..Pending::first(None)
-            },
-            Some(pending) if pending.attempts < MAX_ATTEMPTS && next_email.is_some() => Pending {
-                attempts: pending.attempts,
-                ..Pending::first(next_email)
-            },
+            Some(pending) if !pending.work_only => Pending::first(None),
             _ => Pending::first(next_email),
         }
     }
@@ -495,14 +444,11 @@ impl Pending {
         let text = marker_text.trim();
         let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
         match word {
-            NEXT_EMAIL => {
-                let (email, tried) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
-                Pending {
-                    attempts: attempts(tried),
-                    work_only: true,
-                    next_email: Some(email.to_owned()).filter(|email| !email.is_empty()),
-                }
-            }
+            NEXT_EMAIL => Pending {
+                attempts: 0,
+                work_only: true,
+                next_email: Some(rest.trim().to_owned()).filter(|email| !email.is_empty()),
+            },
             WORK_ONLY => Pending {
                 attempts: attempts(rest),
                 work_only: true,
@@ -519,8 +465,7 @@ impl Pending {
 
     fn text(&self) -> String {
         match (&self.next_email, self.work_only) {
-            (Some(email), _) if self.attempts == 0 => format!("{NEXT_EMAIL} {email}"),
-            (Some(email), _) => format!("{NEXT_EMAIL} {email} {}", self.attempts),
+            (Some(email), _) => format!("{NEXT_EMAIL} {email}"),
             (None, true) => format!("{WORK_ONLY} {}", self.attempts),
             (None, false) if self.attempts == 0 => String::new(),
             (None, false) => self.attempts.to_string(),
@@ -1090,35 +1035,21 @@ mod tests {
     fn an_unfinished_sign_out_of_both_contexts_is_not_narrowed_to_the_work_account() {
         use super::Pending;
         let email = Some("bob@contoso.example");
-        // No marker, or one of an earlier question: the work account alone.
-        // A full sign-out past the limit, its marker kept by a lock, was given up: it does not
-        // widen the question to the personal context.
-        // The starts that already tried count on.
-        for (unfinished, asked) in [
-            (None, "work-email bob@contoso.example"),
-            (Some("work 1"), "work-email bob@contoso.example 1"),
-            (Some("work 2"), "work-email bob@contoso.example 2"),
-            (
-                Some("work-email ada@contoso.example 1"),
-                "work-email bob@contoso.example 1",
-            ),
-            (Some("3"), "work-email bob@contoso.example"),
-            (Some("work 3"), "work-email bob@contoso.example"),
-        ] {
+        // No marker, or one of an earlier work-only sign-out: the work account alone.
+        for unfinished in [None, Some("work 1"), Some("work 2")] {
             assert_eq!(
                 Pending::after(unfinished, email).text(),
-                asked,
+                "work-email bob@contoso.example",
                 "{unfinished:?}"
             );
         }
         // The ordinary sign-out that could not finish still removes both contexts.
-        for (unfinished, asked) in [("", ""), ("1", "1"), ("2", "2")] {
+        for unfinished in ["", "1", "2"] {
             let pending = Pending::after(Some(unfinished), email);
             assert!(
                 !pending.work_only && pending.next_email.is_none(),
                 "{unfinished}"
             );
-            assert_eq!(pending.text(), asked);
         }
         assert_eq!(Pending::after(None, None).text(), "");
         assert_eq!(Pending::after(Some("work 1"), None).text(), "");
@@ -1128,82 +1059,66 @@ mod tests {
         marker_text: &str,
         left: &[&str],
     ) -> (
-        Option<&'static str>,
+        super::Finished,
         Option<String>,
         Option<bool>,
-        Option<Option<String>>,
+        Option<String>,
     ) {
         let root = tempfile::tempdir().unwrap();
         let marker = root.path().join("sign-out-pending");
         std::fs::write(&marker, marker_text).unwrap();
         let removed = std::cell::Cell::new(None);
-        // Outer `Some`: the work context alone went. Inner: the email the start signs in with.
-        let work_removed = std::cell::RefCell::new(None);
-        let notice = super::finish_pending_with(
+        let adopted = std::cell::RefCell::new(None);
+        let result = super::finish_pending_with(
             &marker,
             |work_only| {
                 removed.set(Some(work_only));
                 left.iter().map(|path| (*path).to_owned()).collect()
             },
-            |email| *work_removed.borrow_mut() = Some(email.map(str::to_owned)),
+            |email| *adopted.borrow_mut() = Some(email.to_owned()),
         );
         (
-            notice,
+            result,
             std::fs::read_to_string(&marker).ok(),
             removed.get(),
-            work_removed.into_inner(),
+            adopted.into_inner(),
         )
     }
 
     #[test]
     fn only_a_finished_removal_signs_in_with_the_typed_email() {
-        let email = Some(Some("bob@contoso.example".to_owned()));
+        use super::Finished;
+        let held = Finished {
+            notice: Some("sign_out.incomplete"),
+            left_to_retry: true,
+        };
+        let given_up = Finished {
+            notice: Some("sign_out.given_up"),
+            left_to_retry: false,
+        };
         assert_eq!(
             finished("work-email bob@contoso.example", &[]),
-            (None, None, Some(true), email)
+            (
+                Finished::default(),
+                None,
+                Some(true),
+                Some("bob@contoso.example".to_owned()),
+            )
         );
-        // Something of the old account is left: the email must not meet it.
+        // Something of the old account is left: the email must not meet it, and this start
+        // holds the prompt so a retry cannot wipe a sign-in made in between.
         assert_eq!(
             finished("work-email bob@contoso.example", &["cache.sqlite3"]),
-            (
-                Some("sign_out.incomplete"),
-                Some("work 1".to_owned()),
-                Some(true),
-                None
-            )
+            (held, Some("work 1".to_owned()), Some(true), None)
         );
-        // The retry stays with the work account and asks for an email afterwards. It still
-        // reports the work account gone, without an email to save.
-        // Asked again after two starts that could not finish: the third is the last.
-        assert_eq!(
-            finished("work-email bob@contoso.example 1", &["cache.sqlite3"]),
-            (
-                Some("sign_out.incomplete"),
-                Some("work 2".to_owned()),
-                Some(true),
-                None
-            )
-        );
-        assert_eq!(
-            finished("work-email bob@contoso.example 2", &["cache.sqlite3"]),
-            (Some("sign_out.given_up"), None, Some(true), None)
-        );
-        assert_eq!(
-            finished("work-email bob@contoso.example 2", &[]),
-            (
-                None,
-                None,
-                Some(true),
-                Some(Some("bob@contoso.example".to_owned()))
-            )
-        );
+        // The retry stays with the work account and asks for an email afterwards.
         assert_eq!(
             finished("work 1", &[]),
-            (None, None, Some(true), Some(None))
+            (Finished::default(), None, Some(true), None)
         );
         assert_eq!(
             finished("work 2", &["cache.sqlite3"]),
-            (Some("sign_out.given_up"), None, Some(true), None)
+            (given_up, None, Some(true), None)
         );
     }
 
@@ -1213,60 +1128,52 @@ mod tests {
         // A folder in its place cannot be read as text.
         let marker = root.path().join("sign-out-pending");
         std::fs::create_dir(&marker).unwrap();
-        let notice = super::finish_pending_with(
+        let result = super::finish_pending_with(
             &marker,
             |_| panic!("nothing is removed"),
-            |_| panic!("no work removal is reported"),
+            |_| panic!("no email is adopted"),
         );
-        assert_eq!(notice, Some("sign_out.incomplete"));
+        assert_eq!(
+            result,
+            super::Finished {
+                notice: Some("sign_out.incomplete"),
+                left_to_retry: false,
+            }
+        );
         assert!(marker.exists(), "the next start tries again");
     }
 
     #[test]
     fn an_ordinary_sign_out_removes_both_contexts_and_asks_for_an_email() {
-        assert_eq!(finished("", &[]), (None, None, Some(false), None));
+        use super::Finished;
+        assert_eq!(
+            finished("", &[]),
+            (Finished::default(), None, Some(false), None)
+        );
         assert_eq!(
             finished("", &["cache.sqlite3"]),
             (
-                Some("sign_out.incomplete"),
+                Finished {
+                    notice: Some("sign_out.incomplete"),
+                    left_to_retry: true,
+                },
                 Some("1".to_owned()),
                 Some(false),
-                None
+                None,
             )
         );
         assert_eq!(
             finished("2", &["cache.sqlite3"]),
-            (Some("sign_out.given_up"), None, Some(false), None)
+            (
+                Finished {
+                    notice: Some("sign_out.given_up"),
+                    left_to_retry: false,
+                },
+                None,
+                Some(false),
+                None,
+            )
         );
-    }
-
-    #[test]
-    fn a_start_with_a_sign_out_left_to_retry_does_not_sign_in() {
-        use super::left_to_retry;
-        let root = tempfile::tempdir().unwrap();
-        let marker = root.path().join("sign-out-pending");
-        let incomplete = Some("sign_out.incomplete");
-        for text in [
-            "1",
-            "2",
-            "work 1",
-            "work 2",
-            "work-email bob@contoso.example 1",
-        ] {
-            std::fs::write(&marker, text).unwrap();
-            assert!(left_to_retry(&marker, incomplete), "{text}");
-            // Given up, even with its marker kept by a lock: nothing removes a sign-in now.
-            assert!(!left_to_retry(&marker, Some("sign_out.given_up")), "{text}");
-        }
-        for text in ["3", "work 3"] {
-            std::fs::write(&marker, text).unwrap();
-            assert!(!left_to_retry(&marker, incomplete), "{text}");
-        }
-        std::fs::remove_file(&marker).unwrap();
-        assert!(!left_to_retry(&marker, None), "finished");
-        // A marker that cannot be read would hold every start.
-        std::fs::create_dir(&marker).unwrap();
-        assert!(!left_to_retry(&marker, incomplete), "unreadable");
     }
 
     #[cfg(windows)]
@@ -1289,38 +1196,6 @@ mod tests {
         });
         assert_eq!(super::read_marker(&marker).unwrap(), "work 1");
         release.join().unwrap();
-    }
-
-    #[test]
-    fn a_marker_that_stays_is_counted_without_the_email() {
-        use super::{MAX_ATTEMPTS, retire_or_count_with};
-        use std::path::Path;
-        let root = tempfile::tempdir().unwrap();
-        let marker = root.path().join("sign-out-pending");
-        let stays = |_: &Path| Err(std::io::Error::other("locked"));
-        for (text, work_only, attempts, counted) in [
-            ("work-email bob@contoso.example", true, 1, "work 1"),
-            ("", false, 1, "1"),
-            ("work 2", true, MAX_ATTEMPTS, "work 3"),
-            ("2", false, MAX_ATTEMPTS, "3"),
-        ] {
-            std::fs::write(&marker, text).unwrap();
-            assert!(retire_or_count_with(&marker, work_only, attempts, stays).is_err());
-            assert_eq!(std::fs::read_to_string(&marker).unwrap(), counted, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_marker_that_outlived_the_removal_stops_at_the_limit() {
-        // Only a finished or given-up removal whose marker could not be removed counts to the
-        // limit. The next start removes nothing more: that would be the sign-in made since.
-        for marker in ["work 3", "3"] {
-            assert_eq!(
-                finished(marker, &[]),
-                (Some("sign_out.given_up"), None, None, None),
-                "{marker}"
-            );
-        }
     }
 
     #[test]

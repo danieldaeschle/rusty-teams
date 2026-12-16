@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -161,10 +160,6 @@ impl Mode {
     }
 }
 
-/// The latest cold-start email submitted. Shared by the account's orgs, each with its own
-/// state: an older answer must not relaunch or ask in any of them.
-static COLD_START_SUBMISSION: AtomicU64 = AtomicU64::new(0);
-
 pub struct AppState {
     /// The account whose session this state shows: its folders, browser and keyring entries.
     pub account: Account,
@@ -181,6 +176,8 @@ pub struct AppState {
     /// Set while the cold-start prompt has to ask: the typed work email names another account
     /// than the one signed in on this device. The prompt takes it and asks.
     pub cold_start_account_change: Option<ColdStartAccountChange>,
+    /// Counts cold-start email submissions so a late answer never overrides a newer one.
+    cold_start_submission: u64,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
@@ -461,6 +458,7 @@ impl AppState {
             task_dialog_host: None,
             relaunching: false,
             cold_start_account_change: None,
+            cold_start_submission: 0,
             store,
             engine: None,
             custom_emoji: if mode.demo {
@@ -2240,16 +2238,16 @@ impl AppState {
     /// Cold-start email prompt (ADR 0031): classifies `email` via
     /// `GetUserRealm.srf` and relaunches onto the right path. A lookup failure (offline, DNS)
     /// lands on Work, same as an `Unknown` answer — the web client falls back the same way.
-    /// Returns the submission, for [`AppState::cold_start_email_answered`].
-    pub fn submit_cold_start_email(&mut self, email: String, cx: &mut Context<Self>) -> u64 {
+    pub fn submit_cold_start_email(&mut self, email: String, cx: &mut Context<Self>) {
         let email = email.trim().to_owned();
         if email.is_empty() {
-            return 0;
+            return;
         }
         // An answer still out from a prompt that is gone must not open for this email, and
         // must not finish once it comes: only the latest submission relaunches or asks.
         self.cold_start_account_change = None;
-        let submission = COLD_START_SUBMISSION.fetch_add(1, Ordering::SeqCst) + 1;
+        self.cold_start_submission = self.cold_start_submission.wrapping_add(1);
+        let submission = self.cold_start_submission;
         let account = self.account.clone();
         cx.spawn(async move |this, cx| {
             // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
@@ -2282,7 +2280,6 @@ impl AppState {
             .ok();
         })
         .detach();
-        submission
     }
 
     /// The answer for the cold-start email of `submission`. Only the latest submission's answer
@@ -2295,18 +2292,9 @@ impl AppState {
         signed_in: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if submission == COLD_START_SUBMISSION.load(Ordering::SeqCst) {
+        if submission == self.cold_start_submission {
             self.finish_cold_start_email(email, realm, signed_in, cx);
-        } else {
-            // Its prompt, perhaps of another org, waits for it: a later email took its place.
-            cx.notify();
         }
-    }
-
-    /// A later email was submitted than `submission`, perhaps at the prompt of another org: no
-    /// answer comes for this one any more.
-    pub fn cold_start_email_answered(submission: u64) -> bool {
-        submission != COLD_START_SUBMISSION.load(Ordering::SeqCst)
     }
 
     /// `signed_in` is the work account signed in on this device when `email` names another one.
@@ -2845,20 +2833,20 @@ mod tests {
     fn only_the_latest_cold_start_email_is_answered(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        // The home org and a guest org: each has its own state, and one counter.
-        let home = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
-        let guest = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
-        let change = |typed: &str| super::ColdStartAccountChange {
-            typed: typed.to_owned(),
-            signed_in: "ada@contoso.example".to_owned(),
-        };
-        // Two submissions, the first at the home org's prompt and the latest at the guest
-        // org's, their answers in reverse order.
-        let latest = super::COLD_START_SUBMISSION.fetch_add(2, Ordering::SeqCst) + 2;
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
         cx.update(|cx| {
-            guest.update(cx, |state, cx| {
+            app.update(cx, |state, cx| {
+                state.cold_start_submission = 2;
                 state.answer_cold_start_email(
-                    latest,
+                    1,
+                    "bob@contoso.example",
+                    session::RealmKind::Work,
+                    Some("ada@contoso.example".to_owned()),
+                    cx,
+                );
+                assert_eq!(state.cold_start_account_change, None);
+                state.answer_cold_start_email(
+                    2,
                     "carol@contoso.example",
                     session::RealmKind::Work,
                     Some("ada@contoso.example".to_owned()),
@@ -2866,25 +2854,13 @@ mod tests {
                 );
                 assert_eq!(
                     state.cold_start_account_change,
-                    Some(change("carol@contoso.example"))
-                );
-            });
-            home.update(cx, |state, cx| {
-                state.answer_cold_start_email(
-                    latest - 1,
-                    "bob@contoso.example",
-                    session::RealmKind::Work,
-                    Some("ada@contoso.example".to_owned()),
-                    cx,
-                );
-                assert_eq!(
-                    state.cold_start_account_change, None,
-                    "the late answer is dropped"
+                    Some(super::ColdStartAccountChange {
+                        typed: "carol@contoso.example".to_owned(),
+                        signed_in: "ada@contoso.example".to_owned(),
+                    })
                 );
             });
         });
-        assert!(AppState::cold_start_email_answered(latest - 1));
-        assert!(!AppState::cold_start_email_answered(latest));
     }
 
     #[gpui_kit::test]

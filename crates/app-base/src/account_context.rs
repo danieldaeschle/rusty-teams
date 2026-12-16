@@ -189,39 +189,10 @@ pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountC
     adopted
 }
 
-/// The work account was removed from this device for another work account (ADR 0031), and
-/// `email` is the one typed at the cold-start prompt when the marker still knew it.
-///
-/// "Switch account" removed the context before the question, so a context that is there now
-/// was chosen at a prompt since, perhaps a personal one after a start that could not read the
-/// marker. That choice stays, and the email of the older question is dropped.
-pub fn after_work_account_removed(account: &Account, email: Option<&str>) {
-    if let (Some(email), Some(path)) = (email, AccountContext::path(account))
-        && !adopt_work_unless_chosen_in(&path, email)
-    {
-        crate::diagnostics::record(
-            "switch account: a context was chosen since the question, the typed email is dropped",
-        );
-    }
-}
-
-/// Saves `email` as the work context unless a context was saved since. False when it was.
-fn adopt_work_unless_chosen_in(context_path: &Path, email: &str) -> bool {
-    if context_path.is_file() {
-        return false;
-    }
-    let adopted = AccountContext {
-        context: TeamsContext::Work,
-        account_key: email.to_owned(),
-    };
-    let _ = adopted.save(context_path);
-    true
-}
-
 /// Part of removing the work account for another work account (ADR 0031). The empty work
 /// profile would sign the Windows account in through OS single sign-on whatever is typed, so
-/// the work sign-ins run without it until `Online` and Microsoft's page asks for the account
-/// (ADR 0034). The work profile went with the old account, so these starts must not drop the
+/// the work sign-in runs without it until `Online` and Microsoft's page asks for the account
+/// (ADR 0034). The work profile went with the old account, so that start must not drop the
 /// new sign-in's profile once more. An error fails the removal, so the next start tries again.
 #[cfg(windows)]
 pub fn first_sign_in_without_os_sso(account: &Account) -> std::io::Result<()> {
@@ -231,11 +202,8 @@ pub fn first_sign_in_without_os_sso(account: &Account) -> std::io::Result<()> {
     first_sign_in_without_os_sso_in(&root)
 }
 
-/// `first_sign_in_without_os_sso` in one write. This start holds it in memory first: an
-/// unwritten marker must not let the Windows account sign in before the next start retries.
 #[cfg(any(windows, test))]
 fn first_sign_in_without_os_sso_in(root: &Path) -> std::io::Result<()> {
-    *os_sso_off_this_start() = Some(root.to_path_buf());
     std::fs::create_dir_all(root)?;
     std::fs::write(root.join(OS_SSO_REFUSED_FILE), OS_SSO_PROFILE_DROPPED)
 }
@@ -257,27 +225,14 @@ pub const OS_SSO_REFUSED_FILE: &str = "os-sso-refused";
 /// profile is not removed again on the next start.
 const OS_SSO_PROFILE_DROPPED: &str = "profile dropped";
 
-/// The data folder whose work account this start removed for another work email: its sign-in
-/// runs without OS single sign-on, with the profile already gone, whatever the marker says.
-fn os_sso_off_this_start() -> std::sync::MutexGuard<'static, Option<PathBuf>> {
-    static ROOT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-    ROOT.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn off_this_start(root: &Path) -> bool {
-    os_sso_off_this_start().as_deref() == Some(root)
-}
-
 fn os_sso_refused_in(root: &Path) -> bool {
-    off_this_start(root) || root.join(OS_SSO_REFUSED_FILE).exists()
+    root.join(OS_SSO_REFUSED_FILE).exists()
 }
 
 fn os_sso_profile_dropped_in(root: &Path) -> bool {
-    off_this_start(root)
-        || std::fs::read_to_string(root.join(OS_SSO_REFUSED_FILE))
-            .map(|text| text.trim() == OS_SSO_PROFILE_DROPPED)
-            .unwrap_or(false)
+    std::fs::read_to_string(root.join(OS_SSO_REFUSED_FILE))
+        .map(|text| text.trim() == OS_SSO_PROFILE_DROPPED)
+        .unwrap_or(false)
 }
 
 fn mark_os_sso_refused_in(root: &Path) -> bool {
@@ -290,11 +245,6 @@ fn mark_os_sso_profile_dropped_in(root: &Path) {
 }
 
 fn clear_os_sso_refused_in(root: &Path) {
-    let mut off = os_sso_off_this_start();
-    if off.as_deref() == Some(root) {
-        *off = None;
-    }
-    drop(off);
     let _ = std::fs::remove_file(root.join(OS_SSO_REFUSED_FILE));
 }
 
@@ -494,53 +444,6 @@ mod tests {
     }
 
     #[test]
-    fn the_email_of_the_question_does_not_replace_a_context_chosen_since() {
-        let temp = tempfile::tempdir().unwrap();
-        let context_path = temp.path().join("state").join(CONTEXT_FILE);
-
-        assert!(adopt_work_unless_chosen_in(
-            &context_path,
-            "bob@contoso.example"
-        ));
-        assert_eq!(
-            AccountContext::load(&context_path).typed_email(),
-            Some("bob@contoso.example")
-        );
-
-        let personal = AccountContext {
-            context: TeamsContext::Personal,
-            account_key: "carol@outlook.example".to_owned(),
-        };
-        personal.save(&context_path).unwrap();
-        assert!(!adopt_work_unless_chosen_in(
-            &context_path,
-            "bob@contoso.example"
-        ));
-        assert_eq!(AccountContext::load(&context_path), personal);
-    }
-
-    #[test]
-    fn a_context_chosen_before_the_yes_gives_way_to_the_email() {
-        let temp = tempfile::tempdir().unwrap();
-        let context_path = temp.path().join("state").join(CONTEXT_FILE);
-        // Chosen at a prompt held by a retry, then a yes for another work email.
-        let personal = AccountContext {
-            context: TeamsContext::Personal,
-            account_key: "carol@outlook.example".to_owned(),
-        };
-        personal.save(&context_path).unwrap();
-        clear_and_skip_profile_detection_in(&context_path);
-        assert!(adopt_work_unless_chosen_in(
-            &context_path,
-            "bob@contoso.example"
-        ));
-        assert_eq!(
-            AccountContext::load(&context_path).typed_email(),
-            Some("bob@contoso.example")
-        );
-    }
-
-    #[test]
     fn the_first_sign_in_for_another_work_account_runs_without_os_sso() {
         let temp = tempfile::tempdir().unwrap();
         // The data folder may be gone with the old account.
@@ -554,18 +457,9 @@ mod tests {
         clear_os_sso_refused_in(&root);
         assert!(!os_sso_refused_in(&root), "`Online` turns it on again");
 
-        // One test: the start holds a single data folder in memory. A file where the data
-        // folder should be leaves the marker unwritten, and this start still signs in without.
-        let root = temp.path().join("not-a-folder");
-        std::fs::write(&root, "").unwrap();
-        assert!(first_sign_in_without_os_sso_in(&root).is_err());
-        assert!(os_sso_refused_in(&root) && os_sso_profile_dropped_in(&root));
-        assert!(
-            !os_sso_refused_in(temp.path()),
-            "another account is not touched"
-        );
-        clear_os_sso_refused_in(&root);
-        assert!(!os_sso_refused_in(&root));
+        let blocked = temp.path().join("not-a-folder");
+        std::fs::write(&blocked, "").unwrap();
+        assert!(first_sign_in_without_os_sso_in(&blocked).is_err());
     }
 
     #[cfg(not(windows))]
