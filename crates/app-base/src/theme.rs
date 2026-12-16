@@ -406,6 +406,20 @@ pub fn calendar_color(index: usize) -> Hsla {
     }
 }
 
+/// Outlook's category presets in order (`preset0` Red .. `preset24` DarkCranberry).
+const CATEGORY_PRESETS: [u32; 25] = [
+    0xd13438, 0xf7630c, 0x8e562e, 0xffb900, 0x107c10, 0x00b7c3, 0x498205, 0x0078d4, 0x8764b8,
+    0xc50f1f, 0x69797e, 0x4a5459, 0x7a7574, 0x5d5a58, 0x393939, 0xa4262c, 0xca5010, 0x603d30,
+    0xc19c00, 0x0b6a0b, 0x038387, 0x5c7e10, 0x004e8c, 0x5c2e91, 0x750b1c,
+];
+
+/// `None` for a preset Outlook does not define.
+pub fn category_color(preset: u8) -> Option<Hsla> {
+    CATEGORY_PRESETS
+        .get(usize::from(preset))
+        .map(|hex| color(*hex))
+}
+
 pub fn avatar_palette_len() -> usize {
     palette().avatar_palette.len()
 }
@@ -425,6 +439,13 @@ mod tests {
             super::calendar_color(1 + avatar_palette_len()),
             avatar_color(0)
         );
+    }
+
+    #[test]
+    fn category_presets_cover_outlooks_twenty_five_colors() {
+        assert_eq!(super::category_color(0), Some(color(0xd13438)));
+        assert_eq!(super::category_color(24), Some(color(0x750b1c)));
+        assert_eq!(super::category_color(25), None);
     }
 
     #[test]
