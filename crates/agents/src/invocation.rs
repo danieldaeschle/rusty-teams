@@ -470,6 +470,37 @@ mod tests {
     }
 
     #[test]
+    fn qoder_reads_the_prompt_from_stdin_and_resumes_by_session_id() {
+        let profile = AgentProfile::qoder_host();
+        let action = AgentAction::answer_this("qoder");
+        let plan = build_invocation(&profile, &action, "hi there", "sid-4", None, None).unwrap();
+        assert_eq!(plan.run.program, "qoder");
+        assert_eq!(
+            plan.run.args,
+            [
+                "-p",
+                "--output-format",
+                "text",
+                "--session-id",
+                "sid-4",
+                "--allowed-tools",
+                "mcp__teams",
+            ]
+            .map(String::from)
+        );
+        assert_eq!(plan.run.stdin.as_deref(), Some("hi there"));
+        let resume = resume_invocation(&profile, &action, "go on", "sid-4", None, None).unwrap();
+        assert!(!resume.run.args.contains(&"--session-id".to_string()));
+        assert!(
+            resume
+                .run
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--resume", "sid-4"])
+        );
+    }
+
+    #[test]
     fn copilot_runs_without_claude_only_flags() {
         for action in [
             AgentAction::answer_this("copilot"),

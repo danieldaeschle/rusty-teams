@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 const CLAUDE_COMMAND: &str =
     "claude -p --output-format stream-json --verbose --session-id {session_id}";
 const COPILOT_COMMAND: &str = "copilot -p {prompt} --output-format json --session-id {session_id}";
+const QODER_COMMAND: &str = "qoder -p --output-format text --session-id {session_id}";
 pub(crate) const LEGACY_CLAUDE_WSL_OPEN_SESSION: &str =
     "wt.exe wsl.exe --cd {cwd} -e claude --resume {session_id}";
 pub(crate) const LEGACY_COPILOT_WSL_OPEN_SESSION: &str =
@@ -177,6 +178,20 @@ impl AgentProfile {
             command: "agy -p {prompt}".to_string(),
             output: OutputFormat::Text,
             ..Self::default()
+        }
+    }
+
+    /// `text` is what Qoder prints by default, and pinned anyway: the parser reads plain text.
+    pub fn qoder_host() -> Self {
+        Self {
+            id: "qoder".to_string(),
+            name: "Qoder CLI".to_string(),
+            environment: Environment::Host,
+            command: QODER_COMMAND.to_string(),
+            output: OutputFormat::Text,
+            open_session_command: windows_terminal("wt.exe -d {cwd} qoder --resume {session_id}"),
+            mcp_config_flag: "--mcp-config".to_string(),
+            backend: AgentBackend::Command,
         }
     }
 

@@ -41,6 +41,11 @@ pub fn scan_clis() -> Vec<CliHit> {
             build: AgentProfile::agy_host,
             cursor: false,
         },
+        Template {
+            names: &["qoder"],
+            build: AgentProfile::qoder_host,
+            cursor: false,
+        },
     ];
     templates
         .into_iter()

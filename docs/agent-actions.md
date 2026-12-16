@@ -45,6 +45,7 @@ Delegate a message to a coding-agent CLI. Hover a message, click the robot butto
 | Claude Code (WSL) | WSL default distro | Claude stream-json | `wt.exe wsl.exe --cd {cwd} -e claude --resume {session_id}` |
 | Claude Code (Windows) | Windows | Claude stream-json | `wt.exe -d {cwd} claude --resume {session_id}` |
 | Copilot CLI (WSL) | WSL default distro | Copilot JSON | `wt.exe wsl.exe --cd {cwd} -e copilot --resume {session_id}` |
+| Qoder CLI | This computer | Plain text | `wt.exe -d {cwd} qoder --resume {session_id}`, Windows only |
 | Custom | Windows | Plain text | empty |
 
 ## Limits
