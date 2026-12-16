@@ -88,7 +88,7 @@ impl MqttSettings {
     /// A host is all a connection needs besides the defaults. `enabled` is checked by the
     /// caller so a saved server can be edited while publishing is off.
     pub fn has_server(&self) -> bool {
-        !self.host.trim().is_empty() && self.port > 0
+        !normalize_host(&self.host).is_empty() && self.port > 0
     }
 
     pub fn is_live(&self) -> bool {
@@ -308,6 +308,16 @@ mod tests {
             topics.raise_hand_set,
             "home/teams/rusty_teams_a1b2c3_work/raise_hand/set"
         );
+    }
+
+    #[test]
+    fn a_scheme_without_a_host_is_not_a_server() {
+        let settings = MqttSettings {
+            enabled: true,
+            host: "mqtt://".to_owned(),
+            ..MqttSettings::default()
+        };
+        assert!(!settings.is_live());
     }
 
     #[test]
