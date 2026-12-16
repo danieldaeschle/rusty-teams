@@ -67,5 +67,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0051](0051-downloads-dialog-and-history.md) | Downloads dialog and saved-file history |
 | [0052](0052-linux-ui-font-follows-the-desktop.md) | The Linux UI font follows the desktop |
 | [0053](0053-linux-tray-icon-carries-the-presence.md) | The Linux tray icon carries the presence |
+| [0054](0054-theme-files.md) | Theme files in the user config folder |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

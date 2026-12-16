@@ -150,6 +150,9 @@ pub struct SystemTheme {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AppearanceSettings {
     pub color_scheme: &'static ColorScheme,
+    /// The saved scheme from a theme file that is not there (yet). It is written back as it was,
+    /// so a file that is late or has a typo does not cost the user the choice.
+    pub pending_scheme: Option<&'static str>,
     pub app_icon: AppIcon,
     pub theme: ThemeChoice,
     pub zoom: f32,
@@ -160,6 +163,7 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         AppearanceSettings {
             color_scheme: theme::default_scheme(),
+            pending_scheme: None,
             app_icon: AppIcon::default(),
             theme: ThemeChoice::default(),
             zoom: DEFAULT_ZOOM,
@@ -236,7 +240,7 @@ pub fn save(store: &Store, settings: &AppearanceSettings) {
 fn serialize(settings: &AppearanceSettings) -> String {
     format!(
         "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{FONT_KEY}={}",
-        settings.color_scheme.id,
+        settings.pending_scheme.unwrap_or(settings.color_scheme.id),
         settings.app_icon.key(),
         settings.theme.key(),
         settings.zoom,
@@ -251,6 +255,8 @@ fn parse(text: &str) -> AppearanceSettings {
             Some((COLOR_SCHEME_KEY, value)) => {
                 if let Some(scheme) = theme::scheme_by_id(value) {
                     settings.color_scheme = scheme;
+                } else if theme::custom::is_custom_id(value) {
+                    settings.pending_scheme = Some(Box::leak(value.to_owned().into_boxed_str()));
                 }
             }
             Some((APP_ICON_KEY, value)) => {
@@ -296,12 +302,21 @@ mod tests {
     fn round_trips_every_field() {
         let settings = AppearanceSettings {
             color_scheme: theme::SCHEMES[1],
+            pending_scheme: None,
             app_icon: AppIcon::RustyTeams,
             theme: ThemeChoice::FollowOperatingSystem,
             zoom: 1.25,
             font: FontChoice::System,
         };
         assert_eq!(parse(&serialize(&settings)), settings);
+    }
+
+    #[test]
+    fn a_saved_theme_file_scheme_that_is_not_there_is_kept_for_later() {
+        let settings = parse("color_scheme=custom-not-there-yet");
+        assert_eq!(settings.color_scheme.id, "rusty-teams");
+        assert_eq!(settings.pending_scheme, Some("custom-not-there-yet"));
+        assert!(serialize(&settings).starts_with("color_scheme=custom-not-there-yet\n"));
     }
 
     #[test]
@@ -337,6 +352,7 @@ mod tests {
         assert_eq!(load(&store), AppearanceSettings::default());
         let changed = AppearanceSettings {
             color_scheme: theme::scheme_by_id("teams").unwrap(),
+            pending_scheme: None,
             app_icon: AppIcon::RustyTeams,
             theme: ThemeChoice::Light,
             zoom: 0.9,

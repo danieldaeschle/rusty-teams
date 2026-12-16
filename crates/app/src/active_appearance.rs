@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui_kit::*;
 use store::Store;
 
@@ -23,10 +25,15 @@ pub fn system_theme(appearance: WindowAppearance) -> SystemTheme {
     }
 }
 
+/// How long to wait after a theme file changed before it is read.
+const THEME_FILE_SETTLE: Duration = Duration::from_millis(150);
+
 pub fn install(store: &Store, cx: &mut App) {
+    // Before the settings load: the saved scheme may be a custom one.
+    theme::custom::apply_sources(theme::custom::read_sources());
     let settings = appearance::load(store);
     let system = system_theme(cx.window_appearance());
-    theme::set_active_scheme(settings.color_scheme.id);
+    theme::activate_scheme(settings.color_scheme);
     theme::set_active_shade(settings.theme.shade(system));
     apply_font_choice(settings.font, cx);
     zoom::set_factor(settings.zoom);
@@ -49,6 +56,11 @@ pub fn current(cx: &App) -> AppearanceSettings {
         .unwrap_or_default()
 }
 
+/// The shade the user picked, before a scheme locked to one shade has its say.
+pub fn chosen_shade(cx: &App) -> crate::theme::Shade {
+    current(cx).theme.shade(system(cx))
+}
+
 fn system(cx: &App) -> SystemTheme {
     cx.try_global::<ActiveAppearance>()
         .map(|active| active.system)
@@ -57,6 +69,10 @@ fn system(cx: &App) -> SystemTheme {
 
 fn store_settings(settings: AppearanceSettings, store: &Store, cx: &mut App) {
     appearance::save(store, &settings);
+    store_settings_in_memory(settings, cx);
+}
+
+fn store_settings_in_memory(settings: AppearanceSettings, cx: &mut App) {
     let system = system(cx);
     cx.set_global(ActiveAppearance { settings, system });
 }
@@ -64,18 +80,59 @@ fn store_settings(settings: AppearanceSettings, store: &Store, cx: &mut App) {
 fn restyle(cx: &mut App) {
     let active = cx.global::<ActiveAppearance>();
     let shade = active.settings.theme.shade(active.system);
-    let scheme = active.settings.color_scheme.id;
-    if theme::scheme().id != scheme || theme::shade() != shade {
-        theme::set_active_scheme(scheme);
-        theme::set_active_shade(shade);
-        theme::apply(cx);
-    }
+    theme::activate_scheme(active.settings.color_scheme);
+    theme::set_active_shade(shade);
+    theme::apply(cx);
     cx.refresh_windows();
+}
+
+/// Takes the custom themes just read. When they differ from the installed ones, the chosen
+/// scheme is looked up again, so a changed theme restyles the app at once. A scheme whose file
+/// is gone for a moment (an editor may replace a file) stays as it was, and the saved choice is
+/// untouched.
+fn apply_theme_files(sources: Vec<theme::custom::ThemeSource>, cx: &mut App) {
+    if !theme::custom::apply_sources(sources) || cx.try_global::<ActiveAppearance>().is_none() {
+        return;
+    }
+    let settings = current(cx);
+    let pending = settings.pending_scheme.and_then(theme::scheme_by_id);
+    let settings = AppearanceSettings {
+        color_scheme: pending
+            .or_else(|| theme::scheme_by_id(settings.color_scheme.id))
+            .unwrap_or(settings.color_scheme),
+        pending_scheme: settings.pending_scheme.filter(|_| pending.is_none()),
+        ..settings
+    };
+    store_settings_in_memory(settings, cx);
+    restyle(cx);
+}
+
+/// Follows the theme files for as long as the app runs, so saving one restyles Rusty Teams
+/// without a restart.
+pub fn watch_theme_files(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut watcher = theme::watch::ThemeWatcher::new();
+        loop {
+            watcher.retarget(theme::custom::watch_targets());
+            let sources = cx
+                .background_spawn(async { theme::custom::read_sources() })
+                .await;
+            cx.update(|cx| apply_theme_files(sources, cx));
+            if !watcher.changed().await {
+                break;
+            }
+            // A save is several file events; read once the burst has passed.
+            cx.background_executor().timer(THEME_FILE_SETTLE).await;
+            watcher.settle();
+        }
+    })
+    .detach();
 }
 
 pub fn set_color_scheme(scheme: &'static ColorScheme, store: &Store, cx: &mut App) {
     let settings = AppearanceSettings {
         color_scheme: scheme,
+        pending_scheme: None,
         ..current(cx)
     };
     store_settings(settings, store, cx);
@@ -139,7 +196,7 @@ mod tests {
     use store::Store;
 
     use super::{
-        current, install, set_color_scheme, set_font, set_theme, set_zoom,
+        apply_theme_files, current, install, set_color_scheme, set_font, set_theme, set_zoom,
         system_appearance_changed,
     };
     use crate::appearance::{self, AppearanceSettings, FontChoice, ThemeChoice};
@@ -196,6 +253,86 @@ mod tests {
             set_font(FontChoice::Teams, &store, cx);
             assert_eq!(appearance::load(&store).font, FontChoice::Teams);
             assert_eq!(theme::font_family().as_ref(), "Google Sans Flex");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_changed_theme_file_restyles_the_running_app(cx: &mut TestAppContext) {
+        let _theme_state = theme_state();
+        let store = Store::open_in_memory().expect("in-memory store");
+        let file = |text: &str| {
+            vec![theme::custom::ThemeSource {
+                id: "custom-restyle-test".to_owned(),
+                name: "Restyle test".to_owned(),
+                theme: theme::custom::ThemeSpec::parse(text).expect("test theme"),
+            }]
+        };
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(&store, cx);
+            apply_theme_files(
+                file("background = \"#112233\"\nforeground = \"#e0e0e0\""),
+                cx,
+            );
+            let scheme = theme::scheme_by_id("custom-restyle-test").expect("custom scheme");
+            set_color_scheme(scheme, &store, cx);
+            assert_eq!(theme::scheme().id, "custom-restyle-test");
+            assert_eq!(theme::shade(), Shade::Dark);
+            let dark_background = theme::background();
+
+            apply_theme_files(
+                file("background = \"#f5f0e0\"\nforeground = \"#202020\""),
+                cx,
+            );
+            assert_eq!(theme::scheme().id, "custom-restyle-test");
+            assert_eq!(theme::shade(), Shade::Light);
+            assert_ne!(theme::background(), dark_background);
+            assert_eq!(current(cx).color_scheme.id, "custom-restyle-test");
+
+            // A file that is gone for a moment leaves the app as it looks.
+            let light_background = theme::background();
+            apply_theme_files(Vec::new(), cx);
+            assert_eq!(theme::scheme().id, "custom-restyle-test");
+            assert_eq!(theme::background(), light_background);
+
+            set_color_scheme(theme::default_scheme(), &store, cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_saved_scheme_whose_file_shows_up_later_is_picked_up(cx: &mut TestAppContext) {
+        let _theme_state = theme_state();
+        let store = Store::open_in_memory().expect("in-memory store");
+        store
+            .set_meta("appearance.settings", "color_scheme=custom-late-test")
+            .ok();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(&store, cx);
+            assert_eq!(current(cx).pending_scheme, Some("custom-late-test"));
+            set_zoom(1.25, &store, cx);
+            assert!(
+                store
+                    .meta("appearance.settings")
+                    .unwrap()
+                    .unwrap()
+                    .contains("color_scheme=custom-late-test")
+            );
+            apply_theme_files(
+                vec![theme::custom::ThemeSource {
+                    id: "custom-late-test".to_owned(),
+                    name: "Late".to_owned(),
+                    theme: theme::custom::ThemeSpec::parse(
+                        "background = \"#112233\"\nforeground = \"#e0e0e0\"",
+                    )
+                    .unwrap(),
+                }],
+                cx,
+            );
+            assert_eq!(theme::scheme().id, "custom-late-test");
+            assert_eq!(current(cx).pending_scheme, None);
+            set_color_scheme(theme::default_scheme(), &store, cx);
+            apply_theme_files(Vec::new(), cx);
         });
     }
 

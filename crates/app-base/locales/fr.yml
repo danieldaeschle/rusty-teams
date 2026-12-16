@@ -299,8 +299,11 @@ settings:
   appearance:
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
+    color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
     theme: Thème
     theme_detail: Le thème de Teams
+    theme_detail_locked_light: Ce jeu de couleurs est toujours clair. Le contraste élevé s’applique toujours
+    theme_detail_locked_dark: Ce jeu de couleurs est toujours sombre. Le contraste élevé s’applique toujours
     theme_follow_os: "Suivre le thème du système d'exploitation"
     theme_light: Clair
     theme_dark: Sombre
