@@ -455,6 +455,7 @@ calls:
     camera_effects_failed: Nie udało się uruchomić efektów kamery. Obraz z kamery pozostanie ukryty, dopóki jest wybrane tło.
     camera_stopped: "Kamera zatrzymana: %{detail}"
     screen_share_stopped: "Udostępnianie ekranu zatrzymane: %{detail}"
+    share_stopped_group_call: "Udostępnianie ekranu zatrzymało się, gdy rozmowa stała się grupowa"
     admit_failed: Nie udało się wpuścić tej osoby
     admit_all_failed: Nie udało się wpuścić wszystkich
     deny_failed: Nie udało się odmówić tej osobie

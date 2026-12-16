@@ -432,6 +432,7 @@ calls:
     camera_effects_failed: No se han podido iniciar los efectos de cámara. El vídeo permanecerá oculto mientras haya un fondo seleccionado.
     camera_stopped: "Cámara detenida: %{detail}"
     screen_share_stopped: "Uso compartido de pantalla detenido: %{detail}"
+    share_stopped_group_call: "Se ha detenido el uso compartido de pantalla porque la llamada ha pasado a ser de grupo"
     admit_failed: No se ha podido admitir a esa persona
     admit_all_failed: No se ha podido admitir a todo el mundo
     deny_failed: No se ha podido denegar a esa persona

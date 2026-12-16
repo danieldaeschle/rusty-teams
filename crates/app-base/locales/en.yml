@@ -595,6 +595,7 @@ calls:
     camera_effects_failed: Camera effects couldn’t start. Your video stays hidden while a background is selected.
     camera_stopped: "Camera stopped: %{detail}"
     screen_share_stopped: "Screen share stopped: %{detail}"
+    share_stopped_group_call: "Screen sharing stopped when the call became a group call"
     admit_failed: Could not admit that person
     admit_all_failed: Could not admit everyone
     deny_failed: Could not deny that person

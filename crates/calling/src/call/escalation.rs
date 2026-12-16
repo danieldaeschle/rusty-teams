@@ -385,13 +385,32 @@ pub(super) fn tell_bound_share(
     if !local_video.share_live() {
         return;
     }
-    tell_media_descriptions(
-        remote,
-        links,
-        mixer_share_description(local_video),
-        request_id,
-        timeline,
-    );
+    tell_share_update(remote, links, local_video, request_id, timeline);
+}
+
+/// Only a line we send on: Teams ends the call for a receive-only one.
+pub(super) fn tell_share_update(
+    remote: &RemoteCall,
+    links: &BTreeMap<String, String>,
+    local_video: &LocalVideo,
+    request_id: &mut u32,
+    timeline: &Timeline,
+) {
+    match mixer_share_update(local_video) {
+        Some(description) => {
+            tell_media_descriptions(remote, links, description, request_id, timeline)
+        }
+        None => timeline.record(
+            "updateMediaDescriptions skipped",
+            "the share line only receives",
+        ),
+    }
+}
+
+pub(super) fn mixer_share_update(video: &LocalVideo) -> Option<MediaDescription> {
+    video
+        .share_sending()
+        .then(|| mixer_share_description(video))
 }
 
 pub(super) fn mixer_share_description(video: &LocalVideo) -> MediaDescription {

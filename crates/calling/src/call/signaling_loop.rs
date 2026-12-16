@@ -5,7 +5,7 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
-fn report_stopped_share(
+pub(super) fn report_stopped_share(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
@@ -172,6 +172,9 @@ pub(super) async fn promote_escalation(
             if let Err(error) = s.local_video.set_lines(media.video.clone()) {
                 timeline.record("video lines not attached", error.to_string());
             }
+            if s.share_carry != ShareCarry::Idle {
+                stop_carried_share(s, options, live, control, timeline);
+            }
             tell_bound_camera(
                 &s.remote,
                 &s.media_links,
@@ -192,7 +195,15 @@ pub(super) async fn promote_escalation(
             s.layout = Layout::Conference;
             s.layout_plan = answered.remote.plan();
             match video_lines_from_answer(&s.current.peer, &answered) {
-                Some(lines) => {
+                Some(mut lines) => {
+                    s.share_carry = if s.local_video.share_live()
+                        && !lines.share.as_ref().is_some_and(line_sends)
+                    {
+                        lines.share = None;
+                        s.share_carry.lost_line(Instant::now())
+                    } else {
+                        ShareCarry::Idle
+                    };
                     if let Err(error) = s.local_video.set_lines(lines) {
                         timeline.record("video lines not attached", error.to_string());
                     }
@@ -203,6 +214,9 @@ pub(super) async fn promote_escalation(
                         "video lines not attached",
                         "no transceiver for the answered camera line",
                     );
+                    if s.local_video.share_live() {
+                        s.share_carry = s.share_carry.lost_line(Instant::now());
+                    }
                 }
             }
             negotiate_video_lines(
@@ -662,6 +676,7 @@ pub(super) async fn on_callback(
                         if let Some(pending) = s.next.take() {
                             pending.session.peer.close();
                         }
+                        share_carry_failed(s, options, live, control, timeline);
                         if s.layout == Layout::OneToOne {
                             s.start_camera_pending = false;
                             drop_local_media(&mut s.local_video, control);
@@ -675,6 +690,18 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::MediaRenegotiation(renegotiation)) => {
+            if matches!(s.share_carry, ShareCarry::Offered { .. })
+                && (renegotiation.new_offer || renegotiation.escalation)
+                && let Some(ours) = s.next.take_if(|pending| pending.offered.is_some())
+            {
+                ours.session.peer.close();
+                s.negotiator.escalation_failed();
+                share_carry_failed(s, options, live, control, timeline);
+                timeline.record(
+                    "share carry",
+                    "Teams offers a new peer, ours gives way and goes out after",
+                );
+            }
             if !renegotiation.escalation
                 && !renegotiation.new_offer
                 && let Some(pending) = s.same_peer.take()
@@ -1291,6 +1318,7 @@ pub(super) async fn on_callback(
                 if let Some(pending) = s.next.take() {
                     pending.session.peer.close();
                 }
+                share_carry_failed(s, options, live, control, timeline);
                 if s.layout == Layout::OneToOne {
                     s.start_camera_pending = false;
                     drop_local_media(&mut s.local_video, control);
@@ -1376,6 +1404,8 @@ pub(super) async fn on_callback(
         {
             if let Some(pending) = s.next.as_mut() {
                 pending.retargeted = true;
+            } else if s.share_carry.may_offer_early() {
+                carry_share_to_own_line(s, options, live, control, timeline).await;
             }
         }
         Ok(CallEvent::RetargetCompletion(body)) => {
@@ -1414,6 +1444,7 @@ pub(super) async fn on_callback(
                     &mut s.local_video,
                     control,
                 );
+                share_carry_failed(s, options, live, control, timeline);
                 timeline.record(
                     "escalation failed",
                     "retarget rejected, staying on the old peer connection",
@@ -1858,6 +1889,7 @@ pub(super) async fn on_next_peer(
                     &mut s.local_video,
                     control,
                 );
+                share_carry_failed(s, options, live, control, timeline);
             }
             timeline.record(
                 "escalation failed",

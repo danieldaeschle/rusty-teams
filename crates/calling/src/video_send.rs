@@ -686,13 +686,7 @@ impl LocalVideo {
         self.lines
             .as_ref()
             .and_then(|lines| lines.share.as_ref())
-            .and_then(|share| share.current_direction())
-            .is_some_and(|direction| {
-                matches!(
-                    direction,
-                    RtpTransceiverDirection::SendOnly | RtpTransceiverDirection::SendRecv
-                )
-            })
+            .is_some_and(line_sends)
     }
 
     pub fn is_available(&self) -> bool {
@@ -1323,6 +1317,13 @@ fn record_camera_failure(timeline: Option<&Timeline>, reason: &str) {
         Some(timeline) => timeline.record(CAMERA_FAILED_EVENT, reason),
         None => eprintln!("calls: {CAMERA_FAILED_EVENT}: {reason}"),
     }
+}
+
+pub fn line_sends(line: &RtpTransceiver) -> bool {
+    matches!(
+        line.current_direction(),
+        Some(RtpTransceiverDirection::SendOnly | RtpTransceiverDirection::SendRecv)
+    )
 }
 
 #[cfg(test)]

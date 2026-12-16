@@ -483,7 +483,9 @@ pub(super) async fn on_next_peer_timeout(
             "escalation failed",
             "no answer for the new peer connection in time",
         );
-        control.send(CallUpdate::Notice(VIDEO_FAILED_NOTICE.into()));
+        if !share_carry_failed(s, options, live, control, timeline) {
+            control.send(CallUpdate::Notice(VIDEO_FAILED_NOTICE.into()));
+        }
     }
 
     Ok(DriveStep::Stay)

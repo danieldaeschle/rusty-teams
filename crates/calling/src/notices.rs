@@ -41,6 +41,7 @@ pub const BACKGROUND_IMAGE_FAILED_NOTICE: &str = "calls.notice.background_image_
 pub const CAMERA_EFFECTS_FAILED_NOTICE: &str = "calls.notice.camera_effects_failed";
 pub const CAMERA_STOPPED_NOTICE: &str = "calls.notice.camera_stopped";
 pub const SCREEN_SHARE_STOPPED_NOTICE: &str = "calls.notice.screen_share_stopped";
+pub const SHARE_STOPPED_GROUP_CALL_NOTICE: &str = "calls.notice.share_stopped_group_call";
 pub const ADMIT_FAILED_NOTICE: &str = "calls.notice.admit_failed";
 pub const ADMIT_ALL_FAILED_NOTICE: &str = "calls.notice.admit_all_failed";
 pub const DENY_FAILED_NOTICE: &str = "calls.notice.deny_failed";

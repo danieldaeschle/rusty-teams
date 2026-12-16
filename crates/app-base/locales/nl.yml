@@ -432,6 +432,7 @@ calls:
     camera_effects_failed: De camera-effecten konden niet worden gestart. Je video blijft verborgen zolang er een achtergrond is geselecteerd.
     camera_stopped: "Camera gestopt: %{detail}"
     screen_share_stopped: "Scherm delen gestopt: %{detail}"
+    share_stopped_group_call: "Scherm delen is gestopt toen het gesprek een groepsgesprek werd"
     admit_failed: Die persoon kon niet worden toegelaten
     admit_all_failed: Niet iedereen kon worden toegelaten
     deny_failed: Die persoon kon niet worden geweigerd
