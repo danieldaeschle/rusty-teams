@@ -185,8 +185,9 @@ impl ConversationView {
         }
         let index = {
             let mut rows = self.rows.borrow_mut();
-            let index = rows.iter_mut().position(|row| {
-                matches!(row, Row::Message(message) if std::mem::take(&mut message.new_marker))
+            let index = rows.iter_mut().position(|row| match row {
+                Row::Message(message) => std::mem::take(&mut message.new_marker),
+                _ => false,
             });
             assign_series(&mut rows);
             index
