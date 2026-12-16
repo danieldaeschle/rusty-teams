@@ -613,31 +613,41 @@ impl<'a> ReactionImages<'a> {
                 detail_text(text),
             );
         };
+        let heart = || icon(IconName::Heart, 10., theme::text_muted()).into_any_element();
         let Some(entry) = self.lookup(image) else {
-            return (
-                marker.child(icon(IconName::Heart, 10., theme::text_muted())),
-                detail_text(text),
-            );
+            return (marker.child(heart()), detail_text(text));
         };
-        let picture = |size: f32| {
-            img(bounded(entry.path.clone()))
-                .size(px(size))
-                .object_fit(ObjectFit::Contain)
-                .flex_none()
-        };
+        let source = bounded(entry.path.clone());
+        let label = reaction_text(glyph);
         // Replace only the leading reaction, never a matching shortcode in the message.
-        let line = match text.strip_prefix(&reaction_text(glyph)) {
+        let line = match text.strip_prefix(&label) {
             Some(rest) => h_flex()
                 .min_w_0()
                 .overflow_hidden()
                 .items_center()
-                .child(picture(14.).debug_selector(|| "activity-reaction-preview".into()))
+                .child(
+                    img(source.clone())
+                        .h(px(14.))
+                        .min_w(px(14.))
+                        .max_w(px(96.))
+                        .object_fit(ObjectFit::Contain)
+                        .with_fallback(move || {
+                            detail_text(label.clone())
+                                .debug_selector(|| "activity-reaction-name".into())
+                                .into_any_element()
+                        })
+                        .debug_selector(|| "activity-reaction-preview".into()),
+                )
                 .child(detail_text(rest.to_owned()).min_w_0().flex_1()),
             None => detail_text(text),
         };
         (
             marker.child(
-                picture(KIND_MARKER_SIZE - 4.).debug_selector(|| "activity-reaction-badge".into()),
+                img(source)
+                    .size(px(KIND_MARKER_SIZE - 4.))
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(heart)
+                    .debug_selector(|| "activity-reaction-badge".into()),
             ),
             line,
         )
@@ -1367,16 +1377,47 @@ mod tests {
         assert!(cx.debug_bounds("activity-row-demo-activity-2").is_some());
         assert!(cx.debug_bounds("activity-reaction-preview").is_none());
         assert!(cx.update(|_, cx| panel.read(cx).waiting_images.contains(&url)));
+        let notified = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&panel, move |_, _| notified.set(true))
+        });
+        cx.update(|_, cx| app.update(cx, |_, cx| cx.emit(AppEvent::Images(vec!["other".into()]))));
+        assert!(!notified.get());
         cx.update(|_, cx| {
             app.update(cx, |state, cx| {
                 state.directory.images.insert(url.clone(), image);
                 cx.emit(AppEvent::Images(vec![url]));
             })
         });
+        assert!(notified.get());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("activity-reaction-badge").is_some());
         assert!(cx.debug_bounds("activity-reaction-preview").is_some());
         assert!(cx.update(|_, cx| panel.read(cx).waiting_images.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn unreadable_cached_reaction_shows_its_name(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        let url = chatsvc::custom_emoji(crate::demo::CUSTOM_REACTIONS[1])
+            .unwrap()
+            .image_url();
+        let broken = tempfile::NamedTempFile::new().unwrap();
+        app.update(cx, |state, _| {
+            state.directory.set_image(&url, broken.path())
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let mut panel = ActivityPanel::new(app, activity, cx);
+            panel.filter = Filter::Reactions;
+            panel
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let name = cx.debug_bounds("activity-reaction-name").unwrap();
+        assert!(name.size.width > gpui_kit::px(14.));
     }
 
     #[gpui_kit::test]

@@ -87,9 +87,10 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let directory = &self.app.read(cx).directory;
+        let mut seen = std::collections::HashSet::new();
         let images: Vec<_> = keys
             .filter_map(crate::rows::custom_emoji_image)
-            .filter(|image| directory.image(&image.url).is_none())
+            .filter(|image| directory.image(&image.url).is_none() && seen.insert(image.url.clone()))
             .collect();
         if !images.is_empty() {
             self.app
