@@ -287,11 +287,58 @@ impl SystemLauncher {
     }
 }
 
+// Launch Services can route a Dock click to our windowless Chrome if it registered
+// first. Opt in because starting the personal browser can restore the user's tabs.
+#[cfg(target_os = "macos")]
+fn chrome_bundle(executable: &Path, headless: bool, enabled: bool) -> Option<&Path> {
+    if enabled && headless && executable.ends_with("Google Chrome.app/Contents/MacOS/Google Chrome")
+    {
+        executable.ancestors().nth(3)
+    } else {
+        None
+    }
+}
+
+// A reused session counts as a start too. Never reopen the personal browser
+// when the watchdog later replaces a hung or closed session.
+#[cfg(target_os = "macos")]
+pub(crate) static FIRST_CHROME_START: std::sync::Once = std::sync::Once::new();
+
+#[cfg(target_os = "macos")]
+fn start_chrome_first(executable: &Path, headless: bool) {
+    use std::os::unix::ffi::OsStrExt;
+
+    let enabled = std::env::var("TEAMS_CHROME_FIRST").as_deref() == Ok("1");
+    FIRST_CHROME_START.call_once(|| {
+        let Some(bundle) = chrome_bundle(executable, headless, enabled) else {
+            return;
+        };
+        let Ok(processes) = Command::new("/bin/ps").args(["-x", "-o", "comm="]).output() else {
+            return;
+        };
+        if !processes.status.success()
+            || processes
+                .stdout
+                .split(|&b| b == b'\n')
+                .any(|line| line == executable.as_os_str().as_bytes())
+        {
+            return;
+        }
+        // Open the bundle in the background, without Teams URLs, profile or debug port.
+        let _ = Command::new("/usr/bin/open")
+            .arg("-gj")
+            .arg(bundle)
+            .status();
+    });
+}
+
 impl Launcher for SystemLauncher {
     fn spawn(&self, request: &LaunchRequest) -> Result<(), BrowserError> {
         let executable = self.config.executable()?;
         let arguments = match self.config.engine {
             Engine::Chromium => {
+                #[cfg(target_os = "macos")]
+                start_chrome_first(&executable, request.headless);
                 let agent = user_agent(
                     self.config.platform,
                     chrome_major(self.config.platform, &executable),
@@ -413,6 +460,20 @@ fn detach(command: &mut Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn chrome_first_only_applies_to_opted_in_headless_google_chrome() {
+        let chrome = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        assert_eq!(
+            chrome_bundle(chrome, true, true),
+            Some(Path::new("/Applications/Google Chrome.app"))
+        );
+        assert_eq!(chrome_bundle(chrome, true, false), None);
+        assert_eq!(chrome_bundle(chrome, false, true), None);
+        let other = Path::new("/Applications/Chromium.app/Contents/MacOS/Chromium");
+        assert_eq!(chrome_bundle(other, true, true), None);
+    }
 
     struct Owners(Vec<(u16, bool)>);
 
