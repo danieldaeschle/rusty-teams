@@ -44,6 +44,7 @@ mod table;
 mod history;
 mod mentions;
 mod render;
+mod spelling;
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -223,6 +224,7 @@ pub struct Composer {
     typing: OutgoingTyping,
     draft: Draft,
     decorations: DraftDecorations,
+    spelling: spelling::Spelling,
     pending_style: Option<TypingStyle>,
     history: Vec<HistoryStep>,
     history_index: usize,
@@ -325,6 +327,7 @@ impl Composer {
         });
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let observer = cx.observe_in(&input, window, |this, _, window, cx| {
+            this.track_spelling_input(cx);
             this.redirect_caret_from_table(window, cx);
             cx.notify();
         });
@@ -342,12 +345,16 @@ impl Composer {
                 this.update_emoji(cx);
                 cx.notify();
             });
+        let spelling_decorations = input.update(cx, |state, cx| {
+            state.create_decorations_collection(Vec::new(), cx)
+        });
         let decorations = input.update(cx, |state, cx| {
             (
                 state.create_decorations_collection(Vec::new(), cx),
                 state.create_range_decorations_collection(Vec::new(), cx),
             )
         });
+        let spelling = spelling::Spelling::new(spelling_decorations, &app, cx);
         let recent_emoji = emoji::Recent::load(&app.read(cx).store);
         Composer {
             app,
@@ -373,6 +380,7 @@ impl Composer {
             typing: OutgoingTyping::default(),
             draft: Draft::default(),
             decorations,
+            spelling,
             pending_style: None,
             history: vec![HistoryStep {
                 draft: Draft::default(),
@@ -451,6 +459,7 @@ impl Composer {
             self.update_slash(cx);
             self.update_link_preview(cx);
             self.schedule_draft_save(cx);
+            self.schedule_spellcheck(true, cx);
             cx.emit(ComposerEvent::Edited);
         }
         let value = input.read(cx).value();
@@ -737,6 +746,7 @@ impl Composer {
         self.history_index = 0;
         self.record(StepKind::Other, cx);
         self.refresh_style(cx);
+        self.schedule_spellcheck(false, cx);
     }
 
     /// Returns the cursor, kept at the same spot relative to the text after `range`.
