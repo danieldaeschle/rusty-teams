@@ -101,6 +101,8 @@ impl Composer {
             fallback = Draft::plain(&value);
             &fallback
         };
+        // Every host in `MEETING_HOSTS` contains "teams.", so this skips HTML parsing
+        // for text that cannot be a Teams join link.
         let has_teams_hint = |text: &str| {
             text.as_bytes()
                 .windows(6)

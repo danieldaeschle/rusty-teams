@@ -382,6 +382,8 @@ impl EventEmitter<SidebarEvent> for SidebarView {}
 
 struct CachedChatSections {
     minute: i64,
+    /// Section titles and previews are built with `tr`, so a language change must rebuild them.
+    locale: &'static str,
     sections: Vec<Section>,
     section_menus: Vec<SectionMenuTarget>,
 }
@@ -1366,11 +1368,14 @@ impl SidebarView {
             } else {
                 let now = Utc::now();
                 let minute = now.timestamp() / 60;
+                let locale = app_base::ui_locale::effective_locale(
+                    crate::active_locale::current_preference(cx),
+                );
                 let needs_rebuild = self
                     .sections_cache
                     .borrow()
                     .as_ref()
-                    .is_none_or(|cached| cached.minute != minute);
+                    .is_none_or(|cached| cached.minute != minute || cached.locale != locale);
                 if needs_rebuild {
                     let state = self.state.read(cx);
                     let offset = app_base::format::Zone::Local;
@@ -1390,6 +1395,7 @@ impl SidebarView {
                         sections.iter().map(|section| section.id.clone()).collect();
                     *self.sections_cache.borrow_mut() = Some(CachedChatSections {
                         minute,
+                        locale,
                         sections,
                         section_menus,
                     });

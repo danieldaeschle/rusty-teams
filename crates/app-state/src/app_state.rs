@@ -897,7 +897,8 @@ impl AppState {
             return;
         }
         // Mark pending up front so scrolling does not queue duplicate loads, and run SQLite reads
-        // plus any >480 px avatar shrink off the UI thread.
+        // plus any >480 px avatar shrink off the UI thread. A photo already on disk therefore
+        // paints on the next frame instead of in this one.
         self.directory.mark_avatars_pending(&wanted);
         let store = self.store.clone();
         let personal = self.mode.context == app_base::account_context::TeamsContext::Personal;

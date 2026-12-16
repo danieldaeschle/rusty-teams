@@ -1323,6 +1323,8 @@ impl ConversationView {
         let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.as_str());
         let mut receipts = HashMap::new();
         let mut labels = HashMap::new();
+        // `receipt_label` is the Sent/Seen line under the author's own message.
+        // Someone else's message has no receipt row, so those records are skipped.
         for record in records {
             if let Some(me) = my_user_id
                 && !record

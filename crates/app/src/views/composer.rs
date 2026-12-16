@@ -1276,7 +1276,7 @@ impl Composer {
         if self.draft.text() == value.as_ref() {
             self.draft.is_blank()
         } else {
-            value.trim().is_empty()
+            Draft::plain(&value).is_blank()
         }
     }
 
