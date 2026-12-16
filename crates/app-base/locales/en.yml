@@ -1040,6 +1040,9 @@ calendar:
     email_guests: Email guests
     canceled_prefix: "Canceled: "
     no_title: (No title)
+    forward: Forward
+    forward_occurrence: Forward occurrence
+    forward_series: Forward series
   view:
     title: Calendar
     today: Today
@@ -1102,6 +1105,12 @@ calendar:
     m12: December
   dialog:
     request_cancelled: "The request was cancelled."
+  forward:
+    title: Forward meeting
+    series_title: Forward series
+    note_placeholder: Add a note (optional)
+    err_no_people: Add at least one person.
+    err_read_only: "Read-only mode: meeting not forwarded"
 agents:
   start:
     new_session: New session

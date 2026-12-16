@@ -117,6 +117,20 @@ pub fn response_for(reply: Reply) -> ResponseType {
     }
 }
 
+/// Teams offers Forward on meetings you were invited to; an organizer adds people instead.
+pub fn can_forward(event: &CalendarEvent) -> bool {
+    event.source == chatsvc::CalendarSource::Outlook
+        && event.response != ResponseType::Organizer
+        && !event.cancelled
+}
+
+pub fn forward_target(event: &CalendarEvent, series: bool) -> (String, Option<String>) {
+    match event.series_master_id.as_ref().filter(|_| series) {
+        Some(master) => (master.clone(), None),
+        None => (event.object_id.clone(), event.ical_uid.clone()),
+    }
+}
+
 fn demo_event(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
     CalendarEvent {
         object_id: format!("demo-new-{serial}"),
@@ -528,6 +542,38 @@ impl AppState {
         .detach();
     }
 
+    pub fn forward_event(
+        &mut self,
+        event: &CalendarEvent,
+        series: bool,
+        people: Vec<Invitee>,
+        comment: String,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (sender, receiver) = oneshot::channel();
+        if self.mode.demo {
+            let _ = sender.send(Ok(()));
+            return receiver;
+        }
+        if self.mode.read_only {
+            let _ = sender.send(Err(app_base::ui_locale::tr(
+                "calendar.forward.err_read_only",
+            )));
+            return receiver;
+        }
+        let Some(launcher) = self.call_launcher.clone() else {
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
+            return receiver;
+        };
+        let (event_id, ical_uid) = forward_target(event, series);
+        runtime::spawn(async move {
+            let outcome = launcher
+                .forward_event(&event_id, ical_uid.as_deref(), &people, &comment)
+                .await;
+            let _ = sender.send(outcome);
+        });
+        receiver
+    }
+
     pub fn respond_to_event(
         &mut self,
         event_key: &str,
@@ -792,5 +838,43 @@ mod tests {
         assert_eq!(response_for(Reply::Accept), ResponseType::Accepted);
         assert_eq!(response_for(Reply::Tentative), ResponseType::Tentative);
         assert_eq!(response_for(Reply::Decline), ResponseType::Declined);
+    }
+
+    #[test]
+    fn only_an_invited_outlook_meeting_can_be_forwarded() {
+        let invited = CalendarEvent {
+            object_id: "occurrence".into(),
+            response: ResponseType::Accepted,
+            ..Default::default()
+        };
+        assert!(can_forward(&invited));
+        assert!(!can_forward(&CalendarEvent {
+            response: ResponseType::Organizer,
+            ..invited.clone()
+        }));
+        assert!(!can_forward(&CalendarEvent {
+            cancelled: true,
+            ..invited.clone()
+        }));
+        assert!(!can_forward(&CalendarEvent {
+            source: chatsvc::CalendarSource::Google,
+            ..invited
+        }));
+    }
+
+    #[test]
+    fn a_series_is_forwarded_through_its_master() {
+        let event = CalendarEvent {
+            object_id: "occurrence".into(),
+            ical_uid: Some("uid".into()),
+            series: true,
+            series_master_id: Some("master".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            forward_target(&event, false),
+            ("occurrence".to_owned(), Some("uid".to_owned()))
+        );
+        assert_eq!(forward_target(&event, true), ("master".to_owned(), None));
     }
 }

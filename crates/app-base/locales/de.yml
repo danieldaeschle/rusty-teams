@@ -1040,6 +1040,9 @@ calendar:
     email_guests: Gäste per E-Mail
     canceled_prefix: "Abgesagt: "
     no_title: (Kein Titel)
+    forward: Weiterleiten
+    forward_occurrence: Diesen Termin weiterleiten
+    forward_series: Serie weiterleiten
   view:
     title: Kalender
     today: Heute
@@ -1102,6 +1105,12 @@ calendar:
     m12: Dezember
   dialog:
     request_cancelled: "Die Anfrage wurde abgebrochen."
+  forward:
+    title: Besprechung weiterleiten
+    series_title: Serie weiterleiten
+    note_placeholder: Notiz hinzufügen (optional)
+    err_no_people: Mindestens eine Person hinzufügen.
+    err_read_only: "Schreibgeschützter Modus: Besprechung nicht weitergeleitet"
 agents:
   start:
     new_session: Neue Sitzung
