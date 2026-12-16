@@ -221,6 +221,20 @@ pub struct MessageRow {
     pub call: Option<CallCard>,
 }
 
+impl MessageRow {
+    /// Whose picture the row shows: the sender, or `28:<bot id>` for a message an app sent.
+    pub fn avatar_id(&self) -> Option<String> {
+        self.sender_id.clone().or_else(|| {
+            let bot_id = self.application_id.as_deref()?;
+            Some(if store::is_bot_id(bot_id) {
+                bot_id.to_owned()
+            } else {
+                format!("{}{bot_id}", store::BOT_MRI_PREFIX)
+            })
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartInfo {
     pub title: String,
@@ -1370,6 +1384,22 @@ mod tests {
             call_event_json: None,
             importance: Default::default(),
         }
+    }
+
+    #[test]
+    fn an_app_message_takes_the_bot_avatar_key() {
+        let person = message_row(&record("p", None, 9, 6), &context());
+        assert_eq!(person.avatar_id().as_deref(), Some("u"));
+        let mut from_app = record("a", None, 9, 6);
+        from_app.sender_id = None;
+        from_app.sender_application_id = Some("bot-guid".into());
+        let app = message_row(&from_app, &context());
+        assert_eq!(app.avatar_id().as_deref(), Some("28:bot-guid"));
+        from_app.sender_application_id = Some("28:bot-guid".into());
+        let prefixed = message_row(&from_app, &context());
+        assert_eq!(prefixed.avatar_id().as_deref(), Some("28:bot-guid"));
+        from_app.sender_application_id = None;
+        assert_eq!(message_row(&from_app, &context()).avatar_id(), None);
     }
 
     #[test]
