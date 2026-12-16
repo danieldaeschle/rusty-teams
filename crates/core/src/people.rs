@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use graph::{Tag, UNKNOWN_USER_NAME, User};
+use graph::{Tag, User};
 
 use crate::engine::{Conversation, META_USER_ID, SyncEngine};
 use crate::error::Result;
@@ -13,6 +13,7 @@ const DIRECTORY_MIN_QUERY_CHARS: usize = 2;
 const RECENT_SENDERS_SCANNED: usize = 200;
 const TAG_CACHE_TTL: Duration = Duration::from_secs(300);
 const GROUP_CHAT_KIND: &str = "group";
+const ONE_ON_ONE_CHAT_KIND: &str = "oneOnOne";
 pub const EVERYONE_MENTION_TEXT: &str = "Everyone";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,27 +211,25 @@ impl<R: Remote> SyncEngine<R> {
             source: PersonSource::Member,
         };
         if let Some(chat) = self.store.chat(conversation_id)? {
-            // The directory has no name for some people of another organization; their messages do.
-            let unnamed: Vec<String> = chat
+            let mut people: Vec<PersonCandidate> = chat
                 .members
                 .iter()
-                .filter(|record| record.display_name == UNKNOWN_USER_NAME)
-                .filter_map(|record| record.user_id.clone())
+                .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
                 .collect();
-            let names_from_messages = self.store.display_names(&unnamed)?;
-            return Ok(chat
-                .members
-                .iter()
-                .filter_map(|record| {
-                    let user_id = record.user_id.as_deref()?;
-                    let display_name = if record.display_name == UNKNOWN_USER_NAME {
-                        names_from_messages.get(user_id)?
-                    } else {
-                        &record.display_name
-                    };
-                    Some(member(user_id, display_name))
-                })
-                .collect());
+            // In a 1:1 the one the member list leaves out is a bot.
+            if !chat.kind.eq_ignore_ascii_case(ONE_ON_ONE_CHAT_KIND) {
+                let unlisted = unlisted_ids(
+                    crate::native::roster_user_ids(conversation_id),
+                    &chat.members,
+                );
+                let names = self.store.display_names(&unlisted).unwrap_or_default();
+                people.extend(
+                    unlisted
+                        .iter()
+                        .filter_map(|user_id| Some(member(user_id, names.get(user_id)?))),
+                );
+            }
+            return Ok(people);
         }
         let mut recent = self
             .store
@@ -288,6 +287,19 @@ impl<R: Remote> SyncEngine<R> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// The roster ids that are not among the stored members: people the directory has no profile
+/// for, such as those of another organization. The picker names them from their messages.
+fn unlisted_ids(roster_user_ids: Vec<String>, members: &[store::MemberRecord]) -> Vec<String> {
+    roster_user_ids
+        .into_iter()
+        .filter(|user_id| {
+            !members
+                .iter()
+                .any(|record| record.user_id.as_deref() == Some(user_id))
+        })
+        .collect()
 }
 
 fn tag_candidate(tag: Tag) -> MentionCandidate {
@@ -382,6 +394,23 @@ mod tests {
             .iter()
             .map(|candidate| candidate.display_name().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn roster_ids_missing_from_the_member_list_are_unlisted() {
+        let members = [
+            store::MemberRecord {
+                user_id: Some("user-ada".to_owned()),
+                display_name: "Ada Example".to_owned(),
+            },
+            store::MemberRecord {
+                user_id: None,
+                display_name: "Guest".to_owned(),
+            },
+        ];
+        let roster = vec!["user-ada".to_owned(), "user-outside".to_owned()];
+        assert_eq!(unlisted_ids(roster, &members), ["user-outside"]);
+        assert!(unlisted_ids(Vec::new(), &members).is_empty());
     }
 
     #[test]

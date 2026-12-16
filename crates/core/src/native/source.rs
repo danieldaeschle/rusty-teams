@@ -88,10 +88,7 @@ impl<'a> NativeChats<'a> {
         let items = conversations
             .into_iter()
             .zip(rosters)
-            .filter_map(|(conversation, roster)| {
-                let drop_unknown = chat_type(conversation) == Some("oneOnOne");
-                graph_chat(conversation, self.named(roster, drop_unknown))
-            })
+            .filter_map(|(conversation, roster)| graph_chat(conversation, self.named(roster, true)))
             .collect();
         Ok(ChatsPage {
             items,
@@ -304,8 +301,7 @@ impl<'a> NativeChats<'a> {
         CACHES_DIRTY.store(true, Ordering::Relaxed);
     }
 
-    /// `drop_unknown` leaves out ids the directory does not know, which in a 1:1 is a bot. In a
-    /// group or meeting chat it is a person of another organization, who stays a member.
+    /// `drop_unknown` leaves out ids the directory does not know, which in a 1:1 is a bot.
     fn named(&self, members: Vec<NativeMember>, drop_unknown: bool) -> Vec<Value> {
         let known = PROFILES.lock().unwrap();
         members
@@ -350,6 +346,22 @@ pub fn remember_external(profiles: Vec<UserProfile>) -> Vec<graph::User> {
             user
         })
         .collect()
+}
+
+/// Who is on the chat's roster as last read from the chat service. The chat list leaves out a
+/// member the directory has no profile for, such as a person of another organization.
+pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
+    ROSTERS
+        .lock()
+        .unwrap()
+        .get(chat_id)
+        .map(|(_, members)| {
+            members
+                .iter()
+                .map(|member| member.user_id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Fills the roster and profile caches from the store, once per process; unreadable data is ignored.
@@ -562,6 +574,11 @@ mod tests {
         );
         assert_eq!(super::PROFILES.lock().unwrap()["cache-test-bot"], None);
         drop(rosters);
+        assert_eq!(
+            super::roster_user_ids("19:cache-test@thread.v2"),
+            ["cache-test-user"]
+        );
+        assert!(super::roster_user_ids("19:never-listed@thread.v2").is_empty());
         super::ROSTERS
             .lock()
             .unwrap()
