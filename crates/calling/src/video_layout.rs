@@ -574,6 +574,14 @@ impl VideoRouter {
         }
     }
 
+    /// Drops frames already taken for this line without removing its route.
+    pub fn invalidate(&self, mid: &str) {
+        let mut routes = self.routes.lock().expect("router lock");
+        if routes.keys.contains_key(mid) {
+            *routes.generations.entry(mid.to_owned()).or_default() += 1;
+        }
+    }
+
     pub fn key_for(&self, mid: &str) -> Option<VideoKey> {
         self.route_for(mid).map(|(key, _)| key)
     }
@@ -932,6 +940,19 @@ mod tests {
         );
         router.set("2", None);
         assert_eq!(router.key_for("2"), None);
+    }
+
+    #[test]
+    fn invalidating_a_route_drops_the_old_generation_and_keeps_the_key() {
+        let router = VideoRouter::default();
+        router.set("11", Some(VideoKey::Person("8:orgid:a".into())));
+        let (_, generation) = router.route_for("11").unwrap();
+        router.invalidate("11");
+        let (key, next) = router.route_for("11").unwrap();
+        assert_eq!(key, VideoKey::Person("8:orgid:a".into()));
+        assert_ne!(next, generation);
+        assert!(!router.is_current("11", generation));
+        assert!(router.is_current("11", next));
     }
 
     #[test]

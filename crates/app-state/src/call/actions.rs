@@ -225,9 +225,6 @@ fn demo_consult_target() -> TransferCandidate {
 
 /// Clears the pictures and share stage of a share or camera that is no longer on.
 pub(super) fn drop_stopped_media(call: &mut ActiveCall, cx: &mut App) {
-    if call.model.local_share_source.is_none() {
-        call.pictures.forget(&VideoKey::LocalScreen, cx);
-    }
     if call.model.screen_sharer.is_none() {
         call.stage_fullscreen = false;
         call.share_stage.end();
@@ -746,6 +743,16 @@ impl AppState {
                                     let Some(call) =
                                         state.call.as_mut().filter(|call| call.id == call_id)
                                     else {
+                                        // The timer outlived a consult hold. Leave the flag clear
+                                        // so the first frame after resume is not dropped.
+                                        if let Some(held) = state
+                                            .held_call
+                                            .as_mut()
+                                            .filter(|call| call.id == call_id)
+                                        {
+                                            held.video_apply_scheduled = false;
+                                            held.last_video_apply = None;
+                                        }
                                         return;
                                     };
                                     call.video_apply_scheduled = false;
@@ -857,6 +864,8 @@ impl AppState {
             self.transcript_panel = None;
         }
         if call.model.screen_sharer != sharer_before {
+            // Drop the previous share before the deferred paint, or that frame comes back.
+            call.video.forget(&VideoKey::Screen);
             call.pictures.forget(&VideoKey::Screen, cx);
         }
         if let Some(language) = call.model.take_ready_caption_language() {
@@ -915,6 +924,8 @@ impl AppState {
             // the hub sends no `VideoReady` again until they are.
             // Shares and the camera that stopped while held were never cleared.
             if let Some(call) = self.call.as_mut() {
+                call.video_apply_scheduled = false;
+                call.last_video_apply = None;
                 call.pictures.apply(&call.video, cx);
                 drop_stopped_media(call, cx);
             }

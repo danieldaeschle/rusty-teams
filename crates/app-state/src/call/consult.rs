@@ -57,9 +57,12 @@ impl AppState {
         let callee = (target.mri.clone(), target.name.clone());
         self.note_call_feature("consult", format!("start with {}", target.mri));
         self.send_call_command(CallCommand::Hold(true));
-        let Some(held) = self.call.take() else {
+        let Some(mut held) = self.call.take() else {
             return;
         };
+        // A paint already queued for this call must not stay armed across the hold.
+        held.video_apply_scheduled = false;
+        held.last_video_apply = None;
         let held_name = held.model.peer_name.clone();
         self.held_call = Some(held);
         if let Some(user_id) = target.user_id.clone() {

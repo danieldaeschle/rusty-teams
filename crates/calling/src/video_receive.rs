@@ -58,16 +58,21 @@ fn spawn_convert_worker(
     hub: Arc<VideoHub>,
     counters: Arc<VideoCounters>,
     slot: Arc<LatestVideoFrame>,
-) {
+) -> bool {
     let name = format!("video-rx-{mid}");
-    let _ = std::thread::Builder::new().name(name).spawn(move || {
+    let spawned = std::thread::Builder::new().name(name).spawn(move || {
         loop {
             let next = {
                 let mut state = slot.state.lock().expect("video slot lock");
                 while state.pending.is_none() && !state.closed {
                     state = slot.wake.wait(state).expect("video slot condvar");
                 }
-                state.pending.take()
+                if state.closed {
+                    state.pending = None;
+                    None
+                } else {
+                    state.pending.take()
+                }
             };
             let Some((frame, key, generation)) = next else {
                 break;
@@ -84,6 +89,7 @@ fn spawn_convert_worker(
             }
         }
     });
+    spawned.is_ok()
 }
 
 pub fn spawn_video_pump(
@@ -114,25 +120,33 @@ pub fn spawn_video_pump(
                 continue;
             }
             // Offload scaling and YUV->BGRA conversion off Tokio workers, keeping only the newest frame.
-            let slot = &worker
-                .get_or_insert_with(|| {
-                    let slot = Arc::new(LatestVideoFrame {
-                        state: Mutex::new(SlotState {
-                            pending: None,
-                            closed: false,
-                        }),
-                        wake: Condvar::new(),
-                    });
-                    spawn_convert_worker(
-                        mid.clone(),
-                        router.clone(),
-                        hub.clone(),
-                        counters.clone(),
-                        slot.clone(),
-                    );
-                    CloseOnDrop(slot)
-                })
-                .0;
+            // If the worker thread cannot start, convert this frame here and try again next time.
+            if worker.is_none() {
+                let slot = Arc::new(LatestVideoFrame {
+                    state: Mutex::new(SlotState {
+                        pending: None,
+                        closed: false,
+                    }),
+                    wake: Condvar::new(),
+                });
+                if spawn_convert_worker(
+                    mid.clone(),
+                    router.clone(),
+                    hub.clone(),
+                    counters.clone(),
+                    slot.clone(),
+                ) {
+                    worker = Some(CloseOnDrop(slot));
+                } else {
+                    if let Some(picture) = picture_from_frame(frame, key.max_width())
+                        && hub.publish_if(key, picture, || router.is_current(&mid, generation))
+                    {
+                        counters.published.fetch_add(1, Ordering::Relaxed);
+                    }
+                    continue;
+                }
+            }
+            let slot = &worker.as_ref().expect("video worker").0;
             {
                 let mut state = slot.state.lock().expect("video slot lock");
                 state.pending = Some((frame, key, generation));
