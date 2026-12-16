@@ -130,7 +130,8 @@ fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Val
         Some(time_zone_name)
             if event.repeat != Repeat::Never
                 || crate::ical::resolve_tzid(time_zone_name)
-                    .is_some_and(|zone| utc.with_timezone(&zone).naive_local() == local) =>
+                    .and_then(|zone| local.and_local_timezone(zone).single())
+                    .is_some_and(|zoned| zoned.with_timezone(&Utc) == utc) =>
         {
             json!({
                 "dateTime": local.format(GRAPH_TIME_FORMAT).to_string(),
@@ -616,6 +617,19 @@ mod tests {
             new_event_body(&matching)["start"]["timeZone"],
             "W. Europe Standard Time"
         );
+    }
+
+    #[test]
+    fn a_one_time_meeting_keeps_either_instant_of_a_repeated_hour() {
+        for (offset, start_utc) in [(-4, "05:15:00"), (-5, "06:15:00")] {
+            let mut event = zoned(Repeat::Never, local(2026, 11, 1, 1, 15), offset);
+            event.time_zone_name = Some("Eastern Standard Time".into());
+            let body = new_event_body(&event);
+            assert_eq!(
+                body["start"],
+                json!({"dateTime": format!("2026-11-01T{start_utc}"), "timeZone": "UTC"})
+            );
+        }
     }
 
     #[test]
