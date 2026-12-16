@@ -11,6 +11,8 @@ pub enum ChannelMenuItem {
     Notifications,
     Pin,
     Unpin,
+    /// Out of the chat folder (Favorites or the user's own) that keeps the channel.
+    RemoveFromSection,
     Show,
     Hide,
     EditChannel,
@@ -42,6 +44,9 @@ impl ChannelMenuItem {
             }
             ChannelMenuItem::Pin => app_base::ui_locale::tr("state.channel.pin"),
             ChannelMenuItem::Unpin => app_base::ui_locale::tr("state.channel.unpin"),
+            ChannelMenuItem::RemoveFromSection => {
+                app_base::ui_locale::tr("chat_menu.remove_from_section")
+            }
             ChannelMenuItem::Show => app_base::ui_locale::tr("state.channel.show"),
             ChannelMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
             ChannelMenuItem::EditChannel => app_base::ui_locale::tr("state.channel.edit"),
@@ -86,6 +91,8 @@ impl LinkUse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChannelMenuState {
     pub pinned: bool,
+    /// The channel sits in a chat folder, so the chat list shows it.
+    pub in_folder: bool,
     pub shown: bool,
     pub admin: ChannelAdmin,
 }
@@ -104,13 +111,18 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
         } else {
             ChannelMenuItem::Pin
         }),
+    ];
+    if state.in_folder {
+        entries.push(MenuEntry::Item(ChannelMenuItem::RemoveFromSection));
+    }
+    entries.extend([
         MenuEntry::Item(if state.shown {
             ChannelMenuItem::Hide
         } else {
             ChannelMenuItem::Show
         }),
         MenuEntry::Separator,
-    ];
+    ]);
     if state.admin.can_edit {
         entries.push(MenuEntry::Item(ChannelMenuItem::EditChannel));
     }
@@ -218,6 +230,12 @@ impl AppState {
     pub fn channel_menu_state(&self, channel_id: &str) -> ChannelMenuState {
         ChannelMenuState {
             pinned: self.channel_pinned(channel_id),
+            in_folder: self.directory.folder_of(channel_id).is_some_and(|folder| {
+                matches!(
+                    folder.kind,
+                    crate::data::FolderKind::Favorites | crate::data::FolderKind::UserCreated
+                )
+            }),
             shown: self
                 .sidebar
                 .teams
@@ -446,7 +464,16 @@ impl AppState {
     ) {
         let receiver = crate::runtime::spawn(call);
         cx.spawn(async move |this, cx| {
-            let failed = !matches!(receiver.await, Ok(Ok(())));
+            let failed = match receiver.await {
+                Ok(Ok(())) => false,
+                Ok(Err(error)) => {
+                    // The notice says only what failed; the reason goes to the diagnostics log.
+                    log::warn!("{failure}: {error}");
+                    crate::diagnostics::record(format!("channel action: {failure}: {error}"));
+                    true
+                }
+                Err(_) => true,
+            };
             this.update(cx, |state, cx| {
                 if failed {
                     revert(state, cx);
@@ -521,6 +548,24 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_in_a_chat_folder_can_leave_it() {
+        let favorite = channel_menu_entries(ChannelMenuState {
+            shown: true,
+            in_folder: true,
+            ..ChannelMenuState::default()
+        });
+        assert_eq!(
+            labels(&favorite, ChannelMenuItem::label)[..4],
+            [
+                "Channel notifications",
+                "Pin",
+                "Remove from section",
+                "Hide"
+            ]
+        );
+    }
+
+    #[test]
     fn pinned_channels_cannot_be_hidden() {
         let pinned = ChannelMenuState {
             pinned: true,
@@ -541,6 +586,7 @@ mod tests {
     fn edit_and_delete_appear_only_with_the_rights() {
         let admin = ChannelMenuState {
             pinned: false,
+            in_folder: false,
             shown: true,
             admin: ChannelAdmin {
                 can_edit: true,
