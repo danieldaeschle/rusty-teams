@@ -16,7 +16,7 @@ impl Store {
         transaction.execute("DELETE FROM pinned_channels", [])?;
         {
             let mut insert_folder = transaction.prepare_cached(
-                "INSERT INTO folders (id, position, name, kind, expanded) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO folders (id, position, name, kind, expanded, sort_type) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             let mut insert_item = transaction.prepare_cached(
                 "INSERT INTO folder_items (folder_id, position, conversation_id) VALUES (?1, ?2, ?3)",
@@ -27,7 +27,8 @@ impl Store {
                     position as i64,
                     folder.name,
                     folder.kind,
-                    folder.expanded
+                    folder.expanded,
+                    folder.sort_type
                 ])?;
                 for (item_position, conversation_id) in folder.conversation_ids.iter().enumerate() {
                     insert_item.execute(params![
@@ -49,8 +50,9 @@ impl Store {
 
     pub fn folders(&self) -> Result<Vec<FolderRecord>> {
         let connection = self.read()?;
-        let mut statement = connection
-            .prepare_cached("SELECT id, name, kind, expanded FROM folders ORDER BY position")?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id, name, kind, expanded, sort_type FROM folders ORDER BY position",
+        )?;
         let mut folders = statement
             .query_map([], |row| {
                 Ok(FolderRecord {
@@ -58,6 +60,7 @@ impl Store {
                     name: row.get(1)?,
                     kind: row.get(2)?,
                     expanded: row.get(3)?,
+                    sort_type: row.get(4)?,
                     conversation_ids: Vec::new(),
                 })
             })?
