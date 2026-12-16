@@ -6,7 +6,7 @@ use chatsvc::{EventKind, MessageEvent, Realtime, RealtimeEvent, StatusKind};
 use chrono::{DateTime, Local, Utc};
 use graph::Graph;
 use store::MessageRecord;
-use teams_core::SyncEngine;
+use teams_core::{Draft, MessageExtras, SyncEngine};
 
 use crate::BoxedResult;
 use crate::cache_commands::open_store;
@@ -98,6 +98,11 @@ pub async fn read(
     Ok(())
 }
 
+/// The composer's markdown, so the text is formatted as if typed in the app: bare URLs become links.
+fn message_html(text: &str) -> String {
+    Draft::from_markdown(text).to_html()
+}
+
 /// A channel takes a new post, a chat takes a message.
 pub async fn send(
     graph: Graph,
@@ -110,10 +115,16 @@ pub async fn send(
     }
     let engine = engine(graph, database)?;
     let target = resolve(&engine, chat, Ambiguity::Refuse).await?;
+    let html = message_html(text);
+    let extras = MessageExtras::default();
     let record = if target.is_channel {
-        engine.post_to_channel(&target.id, text, None).await?
+        engine
+            .post_to_channel_with_extras(&target.id, &html, None, &[], &extras)
+            .await?
     } else {
-        engine.send_message(&target.id, text, None).await?
+        engine
+            .send_message_with_extras(&target.id, &html, None, &[], &extras)
+            .await?
     };
     println!("sent to {}: {}", target.title, record.message_id);
     Ok(())
@@ -365,6 +376,17 @@ mod tests {
     #[test]
     fn skips_a_message_with_nothing_to_show() {
         assert_eq!(format_message(&message(""), "t"), None);
+    }
+
+    #[test]
+    fn bare_urls_are_sent_as_links() {
+        let html = message_html("see https://example.com/page, and **this**");
+        assert!(
+            html.contains(r#"href="https://example.com/page""#),
+            "{html}"
+        );
+        assert!(html.contains("this</"), "{html}");
+        assert!(!html.contains("page,\""), "{html}");
     }
 
     #[test]
