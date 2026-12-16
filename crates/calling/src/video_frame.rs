@@ -21,20 +21,19 @@ pub enum VideoKey {
     Person(String),
     Screen,
     LocalCamera,
-    LocalScreen,
 }
 
 impl VideoKey {
     pub fn max_width(&self) -> u32 {
         match self {
-            VideoKey::Screen | VideoKey::LocalScreen => SCREEN_MAX_WIDTH,
+            VideoKey::Screen => SCREEN_MAX_WIDTH,
             VideoKey::Person(_) | VideoKey::LocalCamera => PERSON_MAX_WIDTH,
         }
     }
 
     pub fn max_fps(&self) -> u32 {
         match self {
-            VideoKey::Screen | VideoKey::LocalScreen => SCREEN_FPS,
+            VideoKey::Screen => SCREEN_FPS,
             VideoKey::Person(_) | VideoKey::LocalCamera => PERSON_FPS,
         }
     }

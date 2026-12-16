@@ -48,6 +48,8 @@ pub struct ActiveCall {
     pub conversation_id: Option<String>,
     pub video: Arc<VideoHub>,
     pub pictures: CallPictures,
+    pub last_video_apply: Option<Instant>,
+    pub video_apply_scheduled: bool,
     pub stage_fullscreen: bool,
     pub fullscreen: Option<FullscreenState>,
     pub stage_size: Rc<Cell<(f32, f32)>>,
@@ -138,6 +140,8 @@ impl ActiveCall {
             conversation_id,
             video,
             pictures: CallPictures::default(),
+            last_video_apply: None,
+            video_apply_scheduled: false,
             stage_fullscreen: false,
             fullscreen: None,
             stage_size: Rc::default(),
@@ -311,6 +315,7 @@ pub struct CallModel {
     pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
+    evicted_thumbnails: Vec<Arc<gpui_kit::RenderImage>>,
     pub last_sample: Option<StatsSample>,
     pub share_sound: bool,
     pub own_hand: Option<u64>,
@@ -384,6 +389,7 @@ impl CallModel {
             local_share_source: None,
             share_sources: Vec::new(),
             share_thumbnails: Vec::new(),
+            evicted_thumbnails: Vec::new(),
             last_sample: None,
             share_sound: false,
             own_hand: None,
@@ -535,13 +541,26 @@ impl CallModel {
             }
             CallUpdate::SharePicker(picker) => self.share_picker = picker,
             CallUpdate::ShareSources(sources) => {
-                self.share_thumbnails
-                    .retain(|(source, _)| sources.contains(source));
+                let evicted = &mut self.evicted_thumbnails;
+                self.share_thumbnails.retain(|(source, image)| {
+                    let keep = sources.contains(source);
+                    if !keep {
+                        evicted.push(image.clone());
+                    }
+                    keep
+                });
                 self.share_sources = sources;
             }
             CallUpdate::ShareThumbnail { source, picture } => {
                 if let Some(image) = crate::pictures::render_image((*picture).clone()) {
-                    self.share_thumbnails.retain(|(known, _)| *known != source);
+                    let evicted = &mut self.evicted_thumbnails;
+                    self.share_thumbnails.retain(|(known, previous)| {
+                        let keep = *known != source;
+                        if !keep {
+                            evicted.push(previous.clone());
+                        }
+                        keep
+                    });
                     self.share_thumbnails.push((source, image));
                 }
             }
@@ -587,6 +606,19 @@ impl CallModel {
             | CallUpdate::BreakoutMove(_)
             | CallUpdate::ReplacementLink(_)
             | CallUpdate::TransferResult { .. } => {}
+        }
+    }
+
+    pub fn drop_evicted_thumbnails(&mut self, cx: &mut gpui_kit::App) {
+        for image in self.evicted_thumbnails.drain(..) {
+            cx.drop_image(image, None);
+        }
+    }
+
+    pub fn clear_share_thumbnails(&mut self, cx: &mut gpui_kit::App) {
+        self.drop_evicted_thumbnails(cx);
+        for (_, image) in self.share_thumbnails.drain(..) {
+            cx.drop_image(image, None);
         }
     }
 

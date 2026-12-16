@@ -225,9 +225,6 @@ fn demo_consult_target() -> TransferCandidate {
 
 /// Clears the pictures and share stage of a share or camera that is no longer on.
 pub(super) fn drop_stopped_media(call: &mut ActiveCall, cx: &mut App) {
-    if call.model.local_share_source.is_none() {
-        call.pictures.forget(&VideoKey::LocalScreen, cx);
-    }
     if call.model.screen_sharer.is_none() {
         call.stage_fullscreen = false;
         call.share_stage.end();
@@ -633,6 +630,9 @@ impl AppState {
                         if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS) {
                             state.list_share_sources_while_empty();
                         }
+                        if let Some(call) = state.call.as_mut() {
+                            call.pictures.sweep_stale(cx);
+                        }
                         state.tick_call_layout(cx);
                         CallMedia::changed(&state.call_media, cx);
                     }
@@ -715,8 +715,57 @@ impl AppState {
         };
         match update {
             CallUpdate::VideoReady => {
-                call.pictures.apply(&call.video, cx);
-                CallMedia::changed(&media, cx);
+                // Coalesce staggered multi-stream arrivals to display cadence (~60 Hz) so 10
+                // participants at 30 fps do not trigger 300 full call-window repaints per second.
+                const VIDEO_APPLY_INTERVAL: Duration = Duration::from_millis(16);
+                let now = Instant::now();
+                let wait = call
+                    .last_video_apply
+                    .and_then(|last| {
+                        VIDEO_APPLY_INTERVAL.checked_sub(now.saturating_duration_since(last))
+                    })
+                    .filter(|remaining| !remaining.is_zero());
+                match wait {
+                    None => {
+                        call.last_video_apply = Some(now);
+                        call.video_apply_scheduled = false;
+                        if call.pictures.apply(&call.video, cx) {
+                            CallMedia::changed(&media, cx);
+                        }
+                    }
+                    Some(delay) => {
+                        if !call.video_apply_scheduled {
+                            call.video_apply_scheduled = true;
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(delay).await;
+                                let _ = this.update(cx, |state, cx| {
+                                    let media = state.call_media.clone();
+                                    let Some(call) =
+                                        state.call.as_mut().filter(|call| call.id == call_id)
+                                    else {
+                                        // The timer outlived a consult hold. Leave the flag clear
+                                        // so the first frame after resume is not dropped.
+                                        if let Some(held) = state
+                                            .held_call
+                                            .as_mut()
+                                            .filter(|call| call.id == call_id)
+                                        {
+                                            held.video_apply_scheduled = false;
+                                            held.last_video_apply = None;
+                                        }
+                                        return;
+                                    };
+                                    call.video_apply_scheduled = false;
+                                    call.last_video_apply = Some(Instant::now());
+                                    if call.pictures.apply(&call.video, cx) {
+                                        CallMedia::changed(&media, cx);
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
+                    }
+                }
                 return;
             }
             CallUpdate::VideoStopped(key) => {
@@ -789,6 +838,7 @@ impl AppState {
         let local_share_before = call.model.local_share_source.is_some();
         let lobby_before = call.model.lobby_mris();
         call.model.apply(update);
+        call.model.drop_evicted_thumbnails(cx);
         if call.model.someone_entered_the_lobby(&lobby_before)
             && call
                 .lobby_tone_at
@@ -814,6 +864,8 @@ impl AppState {
             self.transcript_panel = None;
         }
         if call.model.screen_sharer != sharer_before {
+            // Drop the previous share before the deferred paint, or that frame comes back.
+            call.video.forget(&VideoKey::Screen);
             call.pictures.forget(&VideoKey::Screen, cx);
         }
         if let Some(language) = call.model.take_ready_caption_language() {
@@ -857,6 +909,7 @@ impl AppState {
             .then(|| CallEndScreen::for_call(call, &reason))
             .flatten();
         call.pictures.clear(cx);
+        call.model.clear_share_thumbnails(cx);
         if let Some(thread) = call.chat_thread() {
             crate::agent_api::clear_captions(thread, cx);
         }
@@ -871,6 +924,8 @@ impl AppState {
             // the hub sends no `VideoReady` again until they are.
             // Shares and the camera that stopped while held were never cleared.
             if let Some(call) = self.call.as_mut() {
+                call.video_apply_scheduled = false;
+                call.last_video_apply = None;
                 call.pictures.apply(&call.video, cx);
                 drop_stopped_media(call, cx);
             }

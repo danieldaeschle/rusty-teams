@@ -134,17 +134,22 @@ fn view_submenu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
     app: &Entity<AppState>,
-    model: &CallModel,
+    _model: &CallModel,
     fullscreen: bool,
 ) -> PopupMenu {
     let app = app.clone();
-    let model = model.clone();
     popup.submenu_with_icon(
         Some(Icon::new(IconName::LayoutGrid)),
         tr("calls.chrome.view"),
         window,
         cx,
-        move |menu, _, _| view_items(menu, &app, &model, fullscreen),
+        move |menu, _, cx| {
+            let state = app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return menu;
+            };
+            view_items(menu, &app, &call.model, fullscreen)
+        },
     )
 }
 

@@ -21,8 +21,8 @@ use super::call_control_fold::{
     leave_width,
 };
 use super::call_extras::{
-    CameraMenu, consent_overlay, consult_banner, hold_panel, recording_chip, return_button,
-    room_chip, whiteboard_stage,
+    consent_overlay, consult_banner, hold_panel, recording_chip, return_button, room_chip,
+    whiteboard_stage,
 };
 use super::call_health::{health_banner, health_indicator};
 use super::call_layouts::stage_region;
@@ -881,10 +881,13 @@ fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> A
     }
     let app = app.clone();
     let open_app = app.clone();
-    let model = model.clone();
     tool_trigger("call-share", face)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            share_items(popup, &app, &model)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, cx| {
+            let state = app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return popup;
+            };
+            share_items(popup, &app, &call.model)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -1219,14 +1222,17 @@ fn devices_menu(
     popup
 }
 
-fn mic_menu_button(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
+fn mic_menu_button(app: &Entity<AppState>) -> impl IntoElement {
     let app = app.clone();
-    let model = model.clone();
     split_chevron("call-mic-menu", "call-mic-menu-face").dropdown_menu_with_anchor(
         Anchor::TopRight,
         move |popup, _, cx| {
             let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
-            devices_menu(popup, &app, &model, meter)
+            let state = app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return popup;
+            };
+            devices_menu(popup, &app, &call.model, meter)
         },
     )
 }
@@ -1518,7 +1524,7 @@ pub fn render_call_view(
                 .text_color(status_color)
                 .child(status),
         )
-        .children(health_indicator(model))
+        .children(health_indicator(app, model))
         .children(recording_chip(model))
         .children(lock_chip(model))
         .children(room_chip(model));
@@ -1571,13 +1577,13 @@ pub fn render_call_view(
                 .debug_selector(|| "shell/islands/main/call-header/controls/mic".into())
                 .items_center()
                 .child(toolbar_mic(app, model))
-                .child(mic_menu_button(app, model)),
+                .child(mic_menu_button(app)),
         )
         .child(
             h_flex()
                 .items_center()
                 .child(toolbar_camera(app, model))
-                .children(camera_menu_button(app, model, CameraMenu::of(state))),
+                .children(camera_menu_button(app, model)),
         )
         .child(share_button(app, model, call.share_menu_open));
     let controls = h_flex()

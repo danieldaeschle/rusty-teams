@@ -975,9 +975,13 @@ pub(super) async fn on_callback(
                                     ));
                                 }
                                 if !offer_sends_video(&renegotiation.sdp)
-                                    && let Some(key) = main_video_mid(&answered.remote)
-                                        .and_then(|mid| s.video.router().key_for(&mid))
+                                    && let Some(mid) = main_video_mid(&answered.remote)
+                                    && let Some(key) = s.video.router().key_for(&mid)
                                 {
+                                    // Bump the route generation before dropping the hub frame, so a
+                                    // conversion already queued cannot paint the tile again.
+                                    // The route stays, so the next frame of this line is still delivered.
+                                    s.video.router().invalidate(&mid);
                                     control.video.forget(&key);
                                     control.send(CallUpdate::VideoStopped(key));
                                 }

@@ -35,9 +35,7 @@ use crate::send_control::{
 };
 use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
-use crate::video_frame::{
-    FrameGate, PERSON_FPS, SCREEN_FPS, VideoHub, VideoKey, picture_from_i420,
-};
+use crate::video_frame::{FrameGate, VideoHub, VideoKey, picture_from_i420};
 use crate::video_layout::VideoLines;
 use crate::video_pattern::{PatternKind, spawn_pattern};
 use crate::video_quality::VideoQuality;
@@ -82,11 +80,7 @@ pub struct LocalSink {
 impl LocalSink {
     pub fn new(source: NativeVideoSource, hub: Option<(Arc<VideoHub>, VideoKey)>) -> Self {
         let self_view = hub.map(|(hub, key)| {
-            let fps = if matches!(key, VideoKey::LocalScreen) {
-                SCREEN_FPS
-            } else {
-                PERSON_FPS
-            };
+            let fps = key.max_fps();
             (hub, key, FrameGate::new(fps))
         });
         LocalSink {
@@ -903,14 +897,11 @@ impl LocalVideo {
         .reporting_size(self.camera.frame_size.clone())
     }
 
-    /// Local share frames go to the encoder and to the window in the chat.
+    /// Local share frames go straight to the encoder; the UI never displays a local screen preview.
     fn screen_sink(&self) -> LocalSink {
-        LocalSink::new(
-            self.screen.source.clone(),
-            Some((self.hub.clone(), VideoKey::LocalScreen)),
-        )
-        .with_standout(self.blur.clone())
-        .reporting_size(self.screen.frame_size.clone())
+        LocalSink::new(self.screen.source.clone(), None)
+            .with_standout(self.blur.clone())
+            .reporting_size(self.screen.frame_size.clone())
     }
 
     /// A capture thread that was replaced meanwhile must not switch off its successor.
@@ -1277,7 +1268,6 @@ impl LocalVideo {
         self.portal_keep = false;
         self.portal_bound = false;
         self.screen.capture = None;
-        self.hub.forget(&VideoKey::LocalScreen);
         if let Some(share) = self.share_line() {
             self.share_parameters_pending = Self::set_active(&share.sender(), false).is_err();
         }

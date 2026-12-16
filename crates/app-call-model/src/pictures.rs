@@ -24,8 +24,9 @@ pub(crate) fn render_image(picture: VideoPicture) -> Option<Arc<RenderImage>> {
 }
 
 impl CallPictures {
-    pub fn apply(&mut self, hub: &VideoHub, cx: &mut App) {
+    pub fn apply(&mut self, hub: &VideoHub, cx: &mut App) -> bool {
         let now = Instant::now();
+        let mut changed = false;
         for (key, picture) in hub.drain() {
             let picture = Arc::try_unwrap(picture).unwrap_or_else(|shared| (*shared).clone());
             let Some(image) = render_image(picture) else {
@@ -40,7 +41,31 @@ impl CallPictures {
             ) {
                 cx.drop_image(previous.image, None);
             }
+            changed = true;
         }
+        changed |= self.sweep_stale_at(now, cx);
+        changed
+    }
+
+    pub fn sweep_stale(&mut self, cx: &mut App) -> bool {
+        self.sweep_stale_at(Instant::now(), cx)
+    }
+
+    fn sweep_stale_at(&mut self, now: Instant, cx: &mut App) -> bool {
+        let mut expired = Vec::new();
+        self.shown.retain(|key, shown| {
+            let keep = *key == VideoKey::Screen
+                || now.saturating_duration_since(shown.updated) < STALE_AFTER;
+            if !keep {
+                expired.push(shown.image.clone());
+            }
+            keep
+        });
+        let swept = !expired.is_empty();
+        for image in expired {
+            cx.drop_image(image, None);
+        }
+        swept
     }
 
     pub fn live(&self, key: &VideoKey, now: Instant) -> Option<Arc<RenderImage>> {
