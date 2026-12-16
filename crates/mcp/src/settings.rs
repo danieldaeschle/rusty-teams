@@ -119,6 +119,9 @@ fn parse(text: &str) -> AgentPolicy {
             _ => {}
         }
     }
+    if !policy.calendar {
+        policy.calendar_details = false;
+    }
     policy
 }
 
@@ -147,6 +150,13 @@ mod tests {
             granted: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
+    }
+
+    #[test]
+    fn calendar_details_cannot_stay_on_without_calendar_access() {
+        let policy = parse("calendar=false\ncalendar_details=true");
+        assert!(!policy.calendar);
+        assert!(!policy.calendar_details);
     }
 
     #[test]
