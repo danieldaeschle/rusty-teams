@@ -1223,6 +1223,7 @@ auth:
     checking: Перевірка…
 shell:
   settings_and_more: Параметри та інше
+  show_apps: Показати застосунки
   search_hint: Пошук чатів, людей і каналів
   restart_to_update: Перезапустити для оновлення
   restarting: Перезапуск...
