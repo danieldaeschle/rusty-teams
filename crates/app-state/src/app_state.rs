@@ -226,6 +226,8 @@ pub struct AppState {
     pub dismissed_absence_notices: std::collections::HashSet<String>,
     pub followed_changes: Vec<(String, String)>,
     pub keep_unread: Option<String>,
+    /// The main window shows a page such as the calendar in place of the selected conversation.
+    pub conversation_covered: bool,
     pub restorable_deletes: crate::restorable_deletes::RestorableDeletes,
     pub typing: TypingState,
     typing_timer_running: bool,
@@ -497,6 +499,7 @@ impl AppState {
             dismissed_absence_notices: Default::default(),
             followed_changes: Vec::new(),
             keep_unread: None,
+            conversation_covered: false,
             restorable_deletes: Default::default(),
             typing: TypingState::default(),
             typing_timer_running: false,
