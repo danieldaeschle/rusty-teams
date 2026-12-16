@@ -668,13 +668,57 @@ pub fn strip_html(input: &str) -> String {
 }
 
 fn html_entities(input: &str) -> String {
-    input
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        if let Some(end) = after.find(';')
+            && let Some(decoded) = decode_entity(&after[..end])
+        {
+            out.push_str(&decoded);
+            rest = &after[end + 1..];
+            continue;
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_entity(entity: &str) -> Option<String> {
+    let named = match entity {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" | "#39" => "'",
+        "nbsp" => " ",
+        "ndash" => "–",
+        "mdash" => "—",
+        "lsquo" => "‘",
+        "rsquo" => "’",
+        "ldquo" => "“",
+        "rdquo" => "”",
+        "hellip" => "…",
+        "copy" => "©",
+        "reg" => "®",
+        "trade" => "™",
+        "euro" => "€",
+        "pound" => "£",
+        _ => {
+            let code = entity.strip_prefix('#')?;
+            let value = if let Some(hex) = code.strip_prefix('x').or_else(|| code.strip_prefix('X'))
+            {
+                u32::from_str_radix(hex, 16).ok()?
+            } else {
+                code.parse::<u32>().ok()?
+            };
+            return char::from_u32(value).map(|character| character.to_string());
+        }
+    };
+    Some(named.to_owned())
 }
 
 pub fn truncate_preview(preview: &str) -> String {
@@ -742,6 +786,9 @@ pub fn response_counts_from_attendees(entry: &Value) -> Option<AttendeeResponseC
 
 /// Merge Graph / detail fields into a calendar event without wiping list data.
 pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
+    if let Some(subject) = text(entry, "subject").filter(|value| !value.is_empty()) {
+        event.subject = subject;
+    }
     if entry.get("location").is_some() || entry.get("locationDisplayName").is_some() {
         event.location = location_text(entry);
     }
@@ -986,6 +1033,10 @@ mod tests {
     fn strip_html_flattens_markup_for_peek_preview() {
         assert_eq!(strip_html("<p>Hello&nbsp;<b>team</b></p>"), "Hello team");
         assert_eq!(strip_html("<p>NEUE</p><p>Agenda</p>"), "NEUE Agenda");
+        assert_eq!(
+            strip_html("<p>O&#8217;Brien &amp;lt;x&amp;gt;</p>"),
+            "O’Brien &lt;x&gt;"
+        );
         assert_eq!(truncate_preview(&"x".repeat(4_100)).chars().count(), 4_001);
     }
 
@@ -993,6 +1044,7 @@ mod tests {
     fn apply_event_details_fills_missing_peek_fields() {
         let mut event = CalendarEvent {
             object_id: "a".into(),
+            subject: "Old title".into(),
             start: Utc.with_ymd_and_hms(2026, 10, 12, 8, 30, 0).unwrap(),
             end: Utc.with_ymd_and_hms(2026, 10, 12, 9, 0, 0).unwrap(),
             ..Default::default()
@@ -1000,6 +1052,7 @@ mod tests {
         apply_event_details(
             &mut event,
             &serde_json::json!({
+                "subject": "New title",
                 "bodyPreview": "Notes",
                 "location": {"displayName": "Room A"},
                 "type": "seriesMaster",
@@ -1011,6 +1064,7 @@ mod tests {
                 "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/l/meetup-join/z"}
             }),
         );
+        assert_eq!(event.subject, "New title");
         assert_eq!(event.body_preview.as_deref(), Some("Notes"));
         assert_eq!(event.location.as_deref(), Some("Room A"));
         assert!(event.series);
