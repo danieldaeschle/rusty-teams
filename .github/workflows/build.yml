@@ -49,9 +49,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       # Its own key: build scripts cached on a newer Ubuntu would need a newer glibc.
+      # No job here saves: a cache saved on a tag is only restorable by that same tag.
       - uses: Swatinem/rust-cache@v2
         with:
           key: build-ubuntu-22.04
+          save-if: false
 
       - name: Build
         run: cargo build -p app --release
@@ -148,6 +150,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: build
+          save-if: false
 
       # After the toolchain: staging runs `cargo metadata`.
       - uses: ./.github/actions/setup-windows
@@ -177,6 +180,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: build-windows-arm
+          save-if: false
 
       # After the toolchain: staging runs `cargo metadata` for aarch64.
       - uses: ./.github/actions/setup-windows
@@ -201,6 +205,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: build
+          save-if: false
 
       # scripts/build-macos.sh builds the aarch64-apple-darwin binary and wraps
       # it in a .app with the icon (README "Quick start"); it needs Xcode CLT only.
