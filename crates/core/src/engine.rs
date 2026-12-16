@@ -492,7 +492,8 @@ impl<R: Remote> SyncEngine<R> {
         Ok(user.id)
     }
 
-    pub(crate) async fn my_tenant_id(&self) -> Result<String> {
+    /// The tenant of the signed-in account, cached after the first lookup.
+    pub async fn my_tenant_id(&self) -> Result<String> {
         let tenant = self
             .my_tenant_id
             .get_or_try_init(|| async {
