@@ -216,7 +216,7 @@ pub struct AppState {
     pub task_dialog: Option<TaskDialogState>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
     pub bot_apps_pending: HashSet<String>,
-    /// `None` until requested; bots installed for the user that a chat's app list leaves out.
+    /// Empty while loading.
     pub user_apps: Option<Vec<ChatApp>>,
     pub notice: Option<Notice>,
     pub connection_banner: crate::connection_banner::BannerTiming,
