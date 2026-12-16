@@ -595,6 +595,7 @@ async fn drive(
         let echo_add_pending = session.echo_add_pending;
         let device_deadline = session.device_debounce.deadline();
         let reconnect_deadline = session.reconnect_deadline;
+        let restart_at = session.restart_at;
         let leave_at = session.leave_at;
         let same_peer_deadline = session.same_peer_deadline;
         let same_peer_grace_until = session.same_peer_grace_until;
@@ -619,6 +620,9 @@ async fn drive(
                 DriveWake::DeviceSettle
             }
             _ = std::future::ready(()), if restart_ready => DriveWake::RestartIce,
+            _ = sleep_until(restart_at.unwrap_or_else(far_future)), if restart_at.is_some() => {
+                DriveWake::RestartDue
+            }
             _ = sleep_until(reconnect_deadline.unwrap_or_else(far_future)), if reconnect_deadline.is_some() => {
                 DriveWake::Reconnect
             }
@@ -769,6 +773,14 @@ async fn drive(
             DriveWake::RestartIce => {
                 media_ticks::restart_ice(&mut session, live, state, control, timeline).await
             }
+            DriveWake::RestartDue => {
+                session.restart_at = None;
+                session.restart_requested = session.reconnect_deadline.is_some();
+                if session.restart_requested {
+                    timeline.record("ICE restart", "due, the peer is still not connected");
+                }
+                setup::DriveStep::Stay
+            }
             DriveWake::Reconnect => {
                 media_ticks::on_reconnect_timeout(
                     &mut session,
@@ -911,6 +923,7 @@ enum DriveWake {
     Device(Option<String>),
     DeviceSettle,
     RestartIce,
+    RestartDue,
     Reconnect,
     Leave,
     NextPeerTimeout,

@@ -7,6 +7,9 @@ use super::*;
 
 // Direct calls may spend five seconds gathering ICE candidates before the signaling POST.
 const ICE_RESTART_OFFER_LIMIT: Duration = Duration::from_secs(7);
+/// A restart answer that has not come this soon is lost with the old route: offer again.
+const ICE_RESTART_ANSWER_LIMIT: Duration = Duration::from_secs(8);
+const RESTART_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_stats(
@@ -607,7 +610,15 @@ pub(super) async fn on_same_peer_timeout(
     report: &mut CallReport,
 ) -> Result<DriveStep> {
     s.same_peer_deadline = None;
-    if s.same_peer.is_some() {
+    if s.same_peer
+        .as_ref()
+        .is_some_and(|pending| pending.change == Change::IceRestart)
+    {
+        s.same_peer = None;
+        timeline.record("ICE restart", "no answer in time");
+        discard_restart_offer(&s.current.peer, &mut s.negotiator).await;
+        s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
+    } else if s.same_peer.is_some() {
         s.same_peer_grace_until = Some(Instant::now() + SAME_PEER_LATE_GRACE);
         timeline.record("same-peer offer", "no answer yet, waiting a little longer");
     }
@@ -696,6 +707,7 @@ pub(super) async fn restart_ice(
 ) -> DriveStep {
     s.restart_requested = false;
     s.restart_attempted = true;
+    s.restart_at = None;
     s.current.gathered.restart(&s.current.peer);
     timeline.record(
         "ICE restart",
@@ -758,6 +770,7 @@ pub(super) async fn restart_ice(
                 "ICE restart offer timed out",
                 "waiting for transport recovery",
             );
+            s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
         }
         Ok(Ok(Ok((browser_offer, signaled, reply_tags)))) => {
             s.same_peer = Some(SamePeerOffer {
@@ -766,12 +779,24 @@ pub(super) async fn restart_ice(
                 change: Change::IceRestart,
                 reply_tags,
             });
-            s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
+            s.same_peer_deadline = Some(Instant::now() + ICE_RESTART_ANSWER_LIMIT);
             s.same_peer_grace_until = None;
         }
-        Ok(Ok(Err(error))) => timeline.record("ICE restart offer failed", error.to_string()),
+        Ok(Ok(Err(error))) => {
+            timeline.record("ICE restart offer failed", error.to_string());
+            s.restart_at = retry_restart_at(s.reconnect_deadline, Instant::now());
+        }
     }
     DriveStep::Stay
+}
+
+/// A restart that could not be offered or got no answer, as while the network is still changing,
+/// is asked for again as long as the reconnect window leaves room for it.
+fn retry_restart_at(reconnect_deadline: Option<Instant>, now: Instant) -> Option<Instant> {
+    let retry_at = now + RESTART_RETRY_AFTER;
+    reconnect_deadline
+        .is_some_and(|deadline| retry_at < deadline)
+        .then_some(retry_at)
 }
 
 async fn discard_restart_offer(peer: &PeerConnection, negotiator: &mut MediaNegotiator) {
@@ -784,6 +809,17 @@ async fn discard_restart_offer(peer: &PeerConnection, negotiator: &mut MediaNego
 #[cfg(test)]
 mod restart_timeout_tests {
     use super::*;
+
+    #[test]
+    fn a_restart_is_retried_only_while_the_reconnect_window_leaves_room() {
+        let now = Instant::now();
+        assert_eq!(retry_restart_at(None, now), None);
+        assert_eq!(
+            retry_restart_at(Some(now + Duration::from_secs(20)), now),
+            Some(now + RESTART_RETRY_AFTER)
+        );
+        assert_eq!(retry_restart_at(Some(now + RESTART_RETRY_AFTER), now), None);
+    }
 
     #[tokio::test]
     async fn a_timed_out_restart_releases_the_peer_for_another_offer() {
