@@ -52,7 +52,7 @@ fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
 impl RenderEnv {
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
         let senders: Vec<String> = (!message.own && !message.series.has_prev)
-            .then(|| message.sender_id.clone())
+            .then(|| message.avatar_id())
             .flatten()
             .into_iter()
             .chain(
