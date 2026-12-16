@@ -224,6 +224,48 @@ fn demo_consult_target() -> TransferCandidate {
     }
 }
 
+pub fn merge_endpoint_presence(
+    a: chatsvc::EndpointPresence,
+    b: chatsvc::EndpointPresence,
+) -> chatsvc::EndpointPresence {
+    fn rank(presence: chatsvc::EndpointPresence) -> u8 {
+        match presence {
+            chatsvc::EndpointPresence::Available => 0,
+            chatsvc::EndpointPresence::InACall => 1,
+            chatsvc::EndpointPresence::InAConferenceCall => 2,
+            chatsvc::EndpointPresence::Presenting => 3,
+        }
+    }
+    if rank(a) >= rank(b) { a } else { b }
+}
+
+pub(crate) fn call_endpoint_presence(
+    call: Option<&ActiveCall>,
+    held_call: Option<&ActiveCall>,
+) -> chatsvc::EndpointPresence {
+    fn for_call(model: &CallModel, held: bool) -> chatsvc::EndpointPresence {
+        if !model.is_live() || model.kind == CallKind::Test {
+            return chatsvc::EndpointPresence::Available;
+        }
+        if !held && model.hold == calling::HoldState::Active && model.local_share_source.is_some() {
+            return chatsvc::EndpointPresence::Presenting;
+        }
+        match model.kind {
+            CallKind::Direct => chatsvc::EndpointPresence::InACall,
+            CallKind::Group | CallKind::Meeting => chatsvc::EndpointPresence::InAConferenceCall,
+            CallKind::Test => chatsvc::EndpointPresence::Available,
+        }
+    }
+
+    let primary = call
+        .map(|active| for_call(&active.model, false))
+        .unwrap_or_default();
+    let held = held_call
+        .map(|active| for_call(&active.model, true))
+        .unwrap_or_default();
+    merge_endpoint_presence(primary, held)
+}
+
 /// Clears the pictures and share stage of a share or camera that is no longer on.
 pub(super) fn drop_stopped_media(call: &mut ActiveCall, cx: &mut App) {
     if call.model.local_share_source.is_none() {
@@ -452,6 +494,7 @@ impl AppState {
             conversation_id,
             video,
         ));
+        self.sync_call_presence();
         if let Some(call) = self.call.as_ref() {
             crate::diagnostics::record(format!(
                 "calls: start kind={:?} incoming={} peer_chars={}",
@@ -824,6 +867,7 @@ impl AppState {
         }
         drop_stopped_media(call, cx);
         let Some(reason) = call.model.ended_reason().cloned() else {
+            self.sync_call_presence();
             cx.emit(AppEvent::Call);
             cx.notify();
             return;
@@ -878,6 +922,7 @@ impl AppState {
             }
         }
         self.stop_system_mic();
+        self.sync_call_presence();
         match (next_move, end_screen) {
             (Some(next_move), _) => self.join_moved_call(next_move, cx),
             (None, Some(end_screen)) => self.call_end = Some(end_screen),
@@ -886,6 +931,31 @@ impl AppState {
         self.refresh_call_history_after_call(cx);
         cx.emit(AppEvent::Call);
         cx.notify();
+    }
+
+    pub fn current_call_presence(&self) -> chatsvc::EndpointPresence {
+        call_endpoint_presence(self.call.as_ref(), self.held_call.as_ref())
+    }
+
+    pub fn publish_call_presence(&self, wanted: chatsvc::EndpointPresence) {
+        let Some(sender) = &self.call_presence else {
+            return;
+        };
+        sender.send_if_modified(|current| {
+            if *current == wanted {
+                false
+            } else {
+                *current = wanted;
+                true
+            }
+        });
+    }
+
+    pub(crate) fn sync_call_presence(&self) {
+        if self.call_elsewhere && self.call.is_none() && self.held_call.is_none() {
+            return;
+        }
+        self.publish_call_presence(self.current_call_presence());
     }
 
     pub(super) fn send_call_command(&self, command: CallCommand) {
@@ -3736,6 +3806,125 @@ mod tests {
                 assert!(state.running_meeting("19:meeting@thread.v2").is_some());
                 state.apply_live_meeting("19:meeting@thread.v2".into(), None, cx);
                 assert!(state.running_meeting("19:meeting@thread.v2").is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn call_lifecycle_updates_endpoint_presence(cx: &mut TestAppContext) {
+        let app = app_with_chats(cx);
+        let (presence_tx, presence_rx) =
+            tokio::sync::watch::channel(chatsvc::EndpointPresence::Available);
+        let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (upd_tx, _upd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let share = calling::ShareSource {
+            id: 1,
+            title: "Main display".into(),
+            kind: calling::ShareKind::Screen,
+        };
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call_presence = Some(presence_tx);
+
+                // Starting a 1:1 call (Connecting) does not mark busy yet.
+                state.call = Some(ActiveCall::new(
+                    1,
+                    CallModel::people("Bea", &[("8:orgid:bea".into(), "Bea".into())]),
+                    cmd_tx.clone(),
+                    None,
+                    calling::VideoHub::new(upd_tx.clone()),
+                ));
+                state.sync_call_presence();
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
+
+                // Connecting marks the endpoint as Busy / InACall.
+                state.apply_call_update(
+                    1,
+                    CallUpdate::State(CallState::Connected {
+                        since: Instant::now(),
+                    }),
+                    cx,
+                );
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+
+                // Local screen share upgrades to DoNotDisturb / Presenting, drops back on hold,
+                // and restores on stop.
+                state.apply_call_update(1, CallUpdate::LocalShare(Some(share.clone())), cx);
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Presenting);
+                state.apply_call_update(1, CallUpdate::Hold(calling::HoldState::Local), cx);
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+                state.apply_call_update(1, CallUpdate::Hold(calling::HoldState::Active), cx);
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Presenting);
+                state.apply_call_update(1, CallUpdate::LocalShare(None), cx);
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+
+                // Holding a live call while a consult call connects keeps InACall.
+                let held = state.call.take();
+                state.held_call = held;
+                state.call = Some(ActiveCall::new(
+                    2,
+                    CallModel::people("Carl", &[("8:orgid:carl".into(), "Carl".into())]),
+                    cmd_tx.clone(),
+                    None,
+                    calling::VideoHub::new(upd_tx.clone()),
+                ));
+                state.sync_call_presence();
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+
+                // Ending both calls restores Available.
+                state.held_call = None;
+                state.apply_call_update(
+                    2,
+                    CallUpdate::State(CallState::Ended {
+                        reason: EndReason::LocalHangup,
+                    }),
+                    cx,
+                );
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
+
+                // A meeting reports InAConferenceCall once live, and Test calls stay Available.
+                state.call = Some(ActiveCall::new(
+                    3,
+                    CallModel::meeting("Standup", false),
+                    cmd_tx.clone(),
+                    None,
+                    calling::VideoHub::new(upd_tx.clone()),
+                ));
+                state.apply_call_update(
+                    3,
+                    CallUpdate::State(CallState::Connected {
+                        since: Instant::now(),
+                    }),
+                    cx,
+                );
+                assert_eq!(
+                    *presence_rx.borrow(),
+                    chatsvc::EndpointPresence::InAConferenceCall
+                );
+                state.apply_call_update(
+                    3,
+                    CallUpdate::State(CallState::Ended {
+                        reason: EndReason::LocalHangup,
+                    }),
+                    cx,
+                );
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
+
+                state.call = Some(ActiveCall::new(
+                    4,
+                    CallModel::test(),
+                    cmd_tx,
+                    None,
+                    calling::VideoHub::new(upd_tx),
+                ));
+                state.apply_call_update(
+                    4,
+                    CallUpdate::State(CallState::Connected {
+                        since: Instant::now(),
+                    }),
+                    cx,
+                );
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
             })
         });
     }

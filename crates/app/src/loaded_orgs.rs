@@ -279,6 +279,16 @@ impl LoadedOrgs {
             state.update(cx, |state, _| state.call_elsewhere = elsewhere);
         }
         let target = holder.unwrap_or_else(|| self.home.clone());
+        let combined_presence =
+            states
+                .iter()
+                .fold(chatsvc::EndpointPresence::Available, |combined, state| {
+                    state::call::actions::merge_endpoint_presence(
+                        combined,
+                        state.read(cx).current_call_presence(),
+                    )
+                });
+        target.read(cx).publish_call_presence(combined_presence);
         if let Some(center) = crate::views::shell::notification_center(cx) {
             center.update(cx, |center, cx| center.follow_call(&target, cx));
         }

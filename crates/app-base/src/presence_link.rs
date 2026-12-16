@@ -2,7 +2,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chatsvc::cards::CardTransport;
-use chatsvc::{ActivityReporting, PresenceService, error_status, is_endpoint_missing};
+use chatsvc::{
+    ActivityReporting, EndpointPresence, PresenceService, error_status, is_endpoint_missing,
+};
 use session::Session;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval};
@@ -42,6 +44,7 @@ pub fn is_permanent_failure(status: Option<u16>) -> bool {
 pub fn start(
     session: &Session,
     activity: watch::Receiver<bool>,
+    call_presence: watch::Receiver<EndpointPresence>,
     resend: Arc<Notify>,
     unregister: &Unregister,
 ) -> mpsc::UnboundedSender<LinkSignal> {
@@ -50,7 +53,12 @@ pub fn start(
     if let Ok(mut senders) = unregister.0.lock() {
         senders.push(sender);
     }
-    let link = Link::new(PresenceService::new(session), activity, resend);
+    let link = Link::new(
+        PresenceService::new(session),
+        activity,
+        call_presence,
+        resend,
+    );
     tokio::spawn(link.run(receiver, unregisters));
     signals
 }
@@ -88,6 +96,7 @@ struct RetryState {
     failures: u32,
     next_attempt: Option<Instant>,
     last_error: Option<String>,
+    permanent: bool,
 }
 
 impl RetryState {
@@ -99,9 +108,18 @@ impl RetryState {
         *self = RetryState::default();
     }
 
+    fn clear_transient(&mut self) {
+        if !self.permanent {
+            self.failures = 0;
+            self.next_attempt = None;
+        }
+    }
+
     fn failed(&mut self, now: Instant, error: &chatsvc::Error) -> Option<String> {
         self.failures += 1;
-        let delay = if is_permanent_failure(error_status(error)) {
+        let permanent = is_permanent_failure(error_status(error));
+        self.permanent = permanent;
+        let delay = if permanent {
             PERMANENT_FAILURE_RETRY
         } else {
             retry_delay(self.failures)
@@ -117,10 +135,12 @@ impl RetryState {
 struct Link<T: CardTransport> {
     service: PresenceService<T>,
     activity: watch::Receiver<bool>,
+    call_presence: watch::Receiver<EndpointPresence>,
     resend: Arc<Notify>,
     endpoint_id: Option<String>,
     registered: bool,
     applied: ActivityReporting,
+    applied_presence: EndpointPresence,
     down_since: Option<Instant>,
     last_report: Option<Instant>,
     retry: RetryState,
@@ -131,15 +151,18 @@ impl<T: CardTransport> Link<T> {
     fn new(
         service: PresenceService<T>,
         activity: watch::Receiver<bool>,
+        call_presence: watch::Receiver<EndpointPresence>,
         resend: Arc<Notify>,
     ) -> Self {
         Link {
             service,
             activity,
+            call_presence,
             resend,
             endpoint_id: None,
             registered: false,
             applied: ActivityReporting::Transport,
+            applied_presence: EndpointPresence::Available,
             down_since: None,
             last_report: None,
             retry: RetryState::default(),
@@ -164,6 +187,11 @@ impl<T: CardTransport> Link<T> {
                     self.activity.borrow_and_update();
                     self.reconcile(true).await;
                 }
+                Ok(()) = self.call_presence.changed() => {
+                    self.call_presence.borrow_and_update();
+                    self.retry.clear_transient();
+                    self.reconcile(false).await;
+                }
                 _ = check.tick() => self.reconcile(false).await,
                 Some(done) = unregisters.recv() => {
                     if let Some(endpoint_id) = &self.endpoint_id {
@@ -186,6 +214,7 @@ impl<T: CardTransport> Link<T> {
                 }
                 self.registered = false;
                 self.applied = ActivityReporting::Transport;
+                self.applied_presence = EndpointPresence::Available;
                 self.down_since = None;
                 self.last_report = None;
                 self.retry.succeeded();
@@ -213,8 +242,12 @@ impl<T: CardTransport> Link<T> {
             Some(down_for) if down_for >= FALLBACK_AFTER => ActivityReporting::Direct,
             _ => ActivityReporting::Transport,
         };
-        if (!self.registered || self.applied != wanted) && self.retry.may_attempt(now) {
-            self.register(&endpoint_id, wanted, now).await;
+        let wanted_presence = *self.call_presence.borrow();
+        if (!self.registered || self.applied != wanted || self.applied_presence != wanted_presence)
+            && self.retry.may_attempt(now)
+        {
+            self.register(&endpoint_id, wanted, wanted_presence, now)
+                .await;
         }
         if wanted != ActivityReporting::Direct || !self.registered || self.applied != wanted {
             return;
@@ -227,7 +260,13 @@ impl<T: CardTransport> Link<T> {
         }
     }
 
-    async fn register(&mut self, endpoint_id: &str, reporting: ActivityReporting, now: Instant) {
+    async fn register(
+        &mut self,
+        endpoint_id: &str,
+        reporting: ActivityReporting,
+        presence: EndpointPresence,
+        now: Instant,
+    ) {
         if !self.endpoint_logged {
             self.endpoint_logged = true;
             let endpoint = self.service.endpoint().await;
@@ -236,12 +275,25 @@ impl<T: CardTransport> Link<T> {
                 endpoint.base, endpoint.resource
             ));
         }
-        match self.service.register_endpoint(endpoint_id, reporting).await {
+        let was_registered = self.registered;
+        let previous_reporting = self.applied;
+        let previous_presence = self.applied_presence;
+        match self
+            .service
+            .register_endpoint_with_presence(endpoint_id, reporting, presence)
+            .await
+        {
             Ok(()) => {
                 self.registered = true;
                 self.applied = reporting;
+                self.applied_presence = presence;
                 self.retry.succeeded();
-                if reporting == ActivityReporting::Transport {
+                if reporting == ActivityReporting::Transport
+                    && (!was_registered
+                        || previous_reporting != ActivityReporting::Transport
+                        || (previous_presence != EndpointPresence::Available
+                            && presence == EndpointPresence::Available))
+                {
                     self.resend.notify_one();
                 }
             }
@@ -255,23 +307,30 @@ impl<T: CardTransport> Link<T> {
         }
     }
 
-    async fn report_with_recovery(&self, endpoint_id: &str, active: bool) {
+    async fn report_with_recovery(&mut self, endpoint_id: &str, active: bool) {
         let Err(error) = self.service.report_activity(endpoint_id, active).await else {
             return;
         };
+        let presence = *self.call_presence.borrow();
         if is_endpoint_missing(&error)
             && self
                 .service
-                .register_endpoint(endpoint_id, ActivityReporting::Direct)
+                .register_endpoint_with_presence(endpoint_id, ActivityReporting::Direct, presence)
                 .await
                 .is_ok()
-            && self
+        {
+            self.registered = true;
+            self.applied = ActivityReporting::Direct;
+            self.applied_presence = presence;
+            self.retry.succeeded();
+            if self
                 .service
                 .report_activity(endpoint_id, active)
                 .await
                 .is_ok()
-        {
-            return;
+            {
+                return;
+            }
         }
         crate::diagnostics::record(format!("presence: activity not reported: {error}"));
     }
@@ -295,7 +354,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
-    type Sent = Arc<Mutex<Vec<(Method, String, Option<String>)>>>;
+    type Sent = Arc<Mutex<Vec<(Method, String, Option<String>, Option<String>)>>>;
 
     struct Scripted {
         statuses: Mutex<Vec<u16>>,
@@ -309,10 +368,15 @@ mod tests {
                 .as_ref()
                 .and_then(|body| body["activityReporting"].as_str())
                 .map(str::to_owned);
+            let activity = request
+                .body
+                .as_ref()
+                .and_then(|body| body["activity"].as_str())
+                .map(str::to_owned);
             self.sent
                 .lock()
                 .unwrap()
-                .push((request.method, request.url, reporting));
+                .push((request.method, request.url, reporting, activity));
             let mut statuses = self.statuses.lock().unwrap();
             let status = if statuses.is_empty() {
                 200
@@ -327,27 +391,61 @@ mod tests {
         }
     }
 
-    fn link(statuses: Vec<u16>) -> (Link<Scripted>, Sent, Arc<Notify>) {
+    fn link_with_presence(
+        statuses: Vec<u16>,
+    ) -> (
+        Link<Scripted>,
+        watch::Sender<EndpointPresence>,
+        Sent,
+        Arc<Notify>,
+    ) {
         let sent: Sent = Arc::default();
         let resend = Arc::new(Notify::new());
         let (_, activity) = watch::channel(true);
+        let (call_presence_tx, call_presence_rx) = watch::channel(EndpointPresence::Available);
         let service = PresenceService::with_transport(Scripted {
             statuses: Mutex::new(statuses),
             sent: sent.clone(),
         });
-        (Link::new(service, activity, resend.clone()), sent, resend)
+        (
+            Link::new(service, activity, call_presence_rx, resend.clone()),
+            call_presence_tx,
+            sent,
+            resend,
+        )
+    }
+
+    fn link(statuses: Vec<u16>) -> (Link<Scripted>, Sent, Arc<Notify>) {
+        let (link, _tx, sent, resend) = link_with_presence(statuses);
+        (link, sent, resend)
     }
 
     fn calls(sent: &Sent) -> Vec<String> {
         sent.lock()
             .unwrap()
             .iter()
-            .map(|(method, url, reporting)| {
+            .map(|(method, url, reporting, _)| {
                 let path = url.strip_prefix(PRESENCE).unwrap();
                 format!(
                     "{} {path} {}",
                     method.as_str(),
                     reporting.as_deref().unwrap_or("-")
+                )
+            })
+            .collect()
+    }
+
+    fn calls_with_activity(sent: &Sent) -> Vec<String> {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .map(|(method, url, reporting, activity)| {
+                let path = url.strip_prefix(PRESENCE).unwrap();
+                format!(
+                    "{} {path} {} {}",
+                    method.as_str(),
+                    reporting.as_deref().unwrap_or("-"),
+                    activity.as_deref().unwrap_or("-")
                 )
             })
             .collect()
@@ -468,14 +566,57 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_endpoint_is_registered_again_before_the_report_is_repeated() {
-        let (link, sent, _) = link(vec![404, 200, 200]);
+        let (mut link, call_presence, sent, _) = link_with_presence(vec![404, 200, 200]);
+        call_presence.send_replace(EndpointPresence::InACall);
         link.report_with_recovery("epid-1", true).await;
+        assert!(link.registered);
+        assert_eq!(link.applied_presence, EndpointPresence::InACall);
         assert_eq!(
-            calls(&sent),
+            calls_with_activity(&sent),
             [
-                "POST /reportmyactivity/ -",
-                "PUT /endpoints/ Direct",
-                "POST /reportmyactivity/ -",
+                "POST /reportmyactivity/ - -",
+                "PUT /endpoints/ Direct InACall",
+                "POST /reportmyactivity/ - -",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn call_presence_transitions_republish_endpoint_and_restore_available() {
+        let (mut link, call_presence, sent, resend) = link_with_presence(vec![]);
+        link.apply(LinkSignal::Endpoint("a".into())).await;
+        tokio::time::timeout(Duration::from_millis(500), resend.notified())
+            .await
+            .expect("initial resend");
+
+        call_presence.send_replace(EndpointPresence::InACall);
+        link.reconcile(false).await;
+        call_presence.send_replace(EndpointPresence::Presenting);
+        link.reconcile(false).await;
+        call_presence.send_replace(EndpointPresence::InAConferenceCall);
+        link.reconcile(false).await;
+        // Re-registering with a new endpoint mid-call keeps the active call presence.
+        link.apply(LinkSignal::Endpoint("b".into())).await;
+        tokio::time::timeout(Duration::from_millis(500), resend.notified())
+            .await
+            .expect("new endpoint resend");
+
+        call_presence.send_replace(EndpointPresence::Available);
+        link.reconcile(false).await;
+        tokio::time::timeout(Duration::from_millis(500), resend.notified())
+            .await
+            .expect("resend on return to available");
+
+        assert_eq!(
+            calls_with_activity(&sent),
+            [
+                "PUT /endpoints/ Transport Available",
+                "PUT /endpoints/ Transport InACall",
+                "PUT /endpoints/ Transport Presenting",
+                "PUT /endpoints/ Transport InAConferenceCall",
+                "DELETE /endpoints/a - -",
+                "PUT /endpoints/ Transport InAConferenceCall",
+                "PUT /endpoints/ Transport Available",
             ]
         );
     }

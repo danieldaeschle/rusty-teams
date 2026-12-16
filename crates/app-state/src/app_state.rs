@@ -275,6 +275,7 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    pub(crate) call_presence: Option<tokio::sync::watch::Sender<chatsvc::EndpointPresence>>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -543,6 +544,7 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            call_presence: None,
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
@@ -2051,6 +2053,12 @@ impl AppState {
                 // A conversation reopened at start asked before calls were ready.
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
+                }
+            }
+            BackendEvent::CallPresence(sender) => {
+                self.call_presence = Some(sender);
+                if self.call.is_some() || self.held_call.is_some() {
+                    self.sync_call_presence();
                 }
             }
             BackendEvent::Calendar(events) => {

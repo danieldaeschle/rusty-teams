@@ -151,11 +151,13 @@ impl AppState {
             }
         }
         if held.model.ended_reason().is_none() {
+            self.sync_call_presence();
             return;
         }
         let Some(mut ended) = self.held_call.take() else {
             return;
         };
+        self.sync_call_presence();
         ended.pictures.clear(cx);
         let consult = self.call.as_mut().and_then(|call| {
             let transferred = call
