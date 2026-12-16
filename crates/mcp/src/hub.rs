@@ -111,12 +111,54 @@ pub struct NewProposal {
     pub direct: bool,
 }
 
+/// What an agent wants to do with one existing message. One per message is pending at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageAction {
+    React {
+        emoji: String,
+    },
+    Unreact {
+        emoji: String,
+    },
+    Edit {
+        text: String,
+        mentions: Vec<ProposalMention>,
+    },
+    Delete,
+}
+
+impl Default for MessageAction {
+    fn default() -> Self {
+        MessageAction::React {
+            emoji: String::new(),
+        }
+    }
+}
+
+impl MessageAction {
+    pub fn name(&self) -> &'static str {
+        match self {
+            MessageAction::React { .. } => "react",
+            MessageAction::Unreact { .. } => "unreact",
+            MessageAction::Edit { .. } => "edit",
+            MessageAction::Delete => "delete",
+        }
+    }
+
+    pub fn emoji(&self) -> &str {
+        match self {
+            MessageAction::React { emoji } | MessageAction::Unreact { emoji } => emoji,
+            MessageAction::Edit { .. } | MessageAction::Delete => "",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReactionProposal {
     pub id: String,
     pub conversation_id: String,
     pub message_id: String,
-    pub emoji: String,
+    pub action: MessageAction,
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
@@ -128,7 +170,7 @@ pub struct ReactionProposal {
 pub struct NewReactionProposal {
     pub conversation_id: String,
     pub message_id: String,
-    pub emoji: String,
+    pub action: MessageAction,
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
@@ -233,6 +275,13 @@ pub enum EventKind {
         message_id: String,
         outcome: ReactionOutcome,
     },
+    MessageChangeResolved {
+        proposal_id: String,
+        conversation_id: String,
+        message_id: String,
+        action: &'static str,
+        outcome: ReactionOutcome,
+    },
     ReactionChanged {
         conversation_id: String,
         message_id: String,
@@ -276,6 +325,9 @@ impl EventKind {
                 conversation_id, ..
             }
             | EventKind::ReactionResolved {
+                conversation_id, ..
+            }
+            | EventKind::MessageChangeResolved {
                 conversation_id, ..
             }
             | EventKind::ReactionChanged {
@@ -771,7 +823,7 @@ impl AgentHub {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             message_id: new.message_id,
-            emoji: new.emoji,
+            action: new.action,
             agent: new.agent,
             writer: new.writer,
             session_id: new.session_id,
@@ -782,12 +834,27 @@ impl AgentHub {
             id: reaction.id.clone(),
             conversation_id: reaction.conversation_id.clone(),
             message_id: reaction.message_id.clone(),
-            emoji: reaction.emoji.clone(),
+            emoji: reaction.action.emoji().to_owned(),
             agent: reaction.agent.clone(),
             session_id: reaction.session_id.clone(),
             created_at: reaction.created_at,
             state: PENDING_STATE.to_owned(),
             resolved_at: None,
+            action: reaction.action.name().to_owned(),
+            text: match &reaction.action {
+                MessageAction::Edit { text, .. } => Some(text.clone()),
+                _ => None,
+            },
+            mentions: match &reaction.action {
+                MessageAction::Edit { mentions, .. } => mentions
+                    .iter()
+                    .map(|mention| AgentProposalMention {
+                        user_id: mention.user_id.clone(),
+                        name: mention.name.clone(),
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
         })?;
         let mut state = self.lock();
         if let Some(previous) = state
@@ -1037,15 +1104,27 @@ impl AgentHub {
         {
             eprintln!("mcp: could not store reaction proposal state: {error}");
         }
-        push_event(
-            state,
-            EventKind::ReactionResolved {
-                proposal_id: reaction.id.clone(),
-                conversation_id: reaction.conversation_id.clone(),
-                message_id: reaction.message_id.clone(),
+        let (proposal_id, conversation_id, message_id) = (
+            reaction.id.clone(),
+            reaction.conversation_id.clone(),
+            reaction.message_id.clone(),
+        );
+        let event = match reaction.action {
+            MessageAction::React { .. } => EventKind::ReactionResolved {
+                proposal_id,
+                conversation_id,
+                message_id,
                 outcome,
             },
-        );
+            _ => EventKind::MessageChangeResolved {
+                proposal_id,
+                conversation_id,
+                message_id,
+                action: reaction.action.name(),
+                outcome,
+            },
+        };
+        push_event(state, event);
     }
 
     fn finish(
@@ -1142,12 +1221,35 @@ fn reaction_from_record(record: AgentReactionRecord) -> ReactionProposal {
         id: record.id,
         conversation_id: record.conversation_id,
         message_id: record.message_id,
-        emoji: record.emoji,
+        action: action_from_record(record.action, record.emoji, record.text, record.mentions),
         agent: record.agent,
         writer: None,
         session_id: record.session_id,
         created_at: record.created_at,
         direct: false,
+    }
+}
+
+fn action_from_record(
+    action: String,
+    emoji: String,
+    text: Option<String>,
+    mentions: Vec<AgentProposalMention>,
+) -> MessageAction {
+    match action.as_str() {
+        "unreact" => MessageAction::Unreact { emoji },
+        "edit" => MessageAction::Edit {
+            text: text.unwrap_or_default(),
+            mentions: mentions
+                .into_iter()
+                .map(|mention| ProposalMention {
+                    user_id: mention.user_id,
+                    name: mention.name,
+                })
+                .collect(),
+        },
+        "delete" => MessageAction::Delete,
+        _ => MessageAction::React { emoji },
     }
 }
 
@@ -1256,7 +1358,9 @@ mod tests {
         hub.add_reaction_proposal(NewReactionProposal {
             conversation_id: conversation_id.to_owned(),
             message_id: message_id.to_owned(),
-            emoji: "\u{1F44D}".to_owned(),
+            action: MessageAction::React {
+                emoji: "\u{1F44D}".to_owned(),
+            },
             ..NewReactionProposal::default()
         })
         .unwrap()
@@ -1752,6 +1856,48 @@ mod tests {
             hub.lock().events[0].kind,
             EventKind::ReactionResolved {
                 outcome: ReactionOutcome::Accepted,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_edit_or_delete_survives_a_restart_and_reports_its_action() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let edit = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: "c1".to_owned(),
+                message_id: "m1".to_owned(),
+                action: MessageAction::Edit {
+                    text: "green now, @Ada".to_owned(),
+                    mentions: vec![ProposalMention {
+                        user_id: "user-ada".to_owned(),
+                        name: "Ada".to_owned(),
+                    }],
+                },
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        let delete = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: "c1".to_owned(),
+                message_id: "m2".to_owned(),
+                action: MessageAction::Delete,
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restored = AgentHub::new(store, open_policy(), sender);
+        restored.restore_pending().unwrap();
+        let mut pending = restored.pending_reactions("c1");
+        pending.sort_by(|left, right| left.message_id.cmp(&right.message_id));
+        assert_eq!(pending, [edit.clone(), delete]);
+        assert!(restored.resolve_reaction(&edit.id, ReactionOutcome::Discarded));
+        assert!(matches!(
+            &restored.lock().events[0].kind,
+            EventKind::MessageChangeResolved {
+                action: "edit",
+                outcome: ReactionOutcome::Discarded,
                 ..
             }
         ));
