@@ -260,8 +260,10 @@ def load_pull_request(github: GitHub, number: int) -> tuple[dict, PullRequest]:
     for issue_number in linked_issue_numbers(body):
         try:
             issue = github.request("GET", f"/issues/{issue_number}")
-        except urllib.error.HTTPError:
-            continue
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                continue
+            raise
         if "pull_request" not in issue:
             issue_labels[issue_number] = [label["name"] for label in issue.get("labels", [])]
     labels = [label["name"] for label in raw.get("labels", [])]
