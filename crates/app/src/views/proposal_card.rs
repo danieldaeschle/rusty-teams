@@ -63,7 +63,7 @@ pub const FREE_WRITING_BAR: &str = "shell/islands/main/free-writing-bar";
 pub const REVISION_BAR: &str = "shell/islands/main/revision-bar";
 const REVISION_ORIGINAL_MAX_HEIGHT: f32 = 120.;
 /// Share of the window a draft card may take; the draft text is clipped first.
-pub const MAX_HEIGHT_SHARE: f32 = 0.4;
+pub const MAX_HEIGHT_SHARE: f32 = 0.6;
 
 pub fn free_writing_choices(asked: u32) -> Vec<u32> {
     let mut choices: Vec<u32> = FREE_WRITING_CHOICES.to_vec();
@@ -630,17 +630,10 @@ pub fn render(
         .bg(theme::row_hover())
         .debug_selector(|| PROPOSAL_CARD.into())
         .child(header.flex_none())
-        .child(
-            v_flex()
-                .gap(px(CARD_GAP))
-                .flex_shrink(1.)
-                .min_h_0()
-                .overflow_hidden()
-                .children(quote)
-                .children(subject)
-                .child(body)
-                .children(images),
-        )
+        .children(quote.map(|quote| quote.flex_none()))
+        .children(subject.map(|subject| subject.flex_none()))
+        .child(body.flex_shrink(1.).min_h_0().overflow_hidden())
+        .children(images.map(|images| images.flex_none()))
         .map(|card| match feedback {
             Some(field) => card.child(feedback_row(
                 field,
