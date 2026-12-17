@@ -1332,6 +1332,10 @@ impl NotificationCenter {
                     }
                     #[cfg(not(target_os = "linux"))]
                     this.call_windows.insert(key, window);
+                    // The switch can have been turned on while the card was opening.
+                    if !this.call_toasts(cx).iter().any(|(toast, _)| *toast == key) {
+                        this.close_call_window(key, cx);
+                    }
                 }
                 // Only an anchored card replaces the banner: publish it for a window or no card.
                 #[cfg(target_os = "linux")]
@@ -1848,7 +1852,14 @@ impl NotificationCenter {
         let mut visible = Vec::new();
         let mut visible_logical = HashSet::new();
         let mut used_avatars = HashSet::new();
-        let message_toasts: Vec<_> = self.stack.visible().to_vec();
+        // A dismissed toast is only fading out: it must not be published again.
+        let message_toasts: Vec<_> = self
+            .stack
+            .visible()
+            .iter()
+            .filter(|toast| !toast.dismissed)
+            .cloned()
+            .collect();
         let (ring_payloads, meeting_payloads) = {
             let state = self.home.read(cx);
             let rings: Vec<_> = state
