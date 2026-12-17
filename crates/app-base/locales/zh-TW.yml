@@ -1,0 +1,2735 @@
+_version: 1
+meta:
+  native_name: 繁體中文
+common:
+  cancel: 取消
+  save: 儲存
+  upload: 上傳
+  close: 關閉
+  delete: 刪除
+  ok: 確定
+  add: 新增
+  remove: 移除
+  join: 加入
+  leave: 離開
+  retry: 重試
+  invite: 邀請
+  admit: 准許進入
+  deny: 拒絕
+  stop: 停止
+  resume: 繼續
+  done: 完成
+  send: 傳送
+  sending: 正在傳送...
+  you: 你
+  create: 建立
+  attach: 附加
+  chat: 聊天
+  call: 通話
+  settings: 設定
+  open: 開啟
+  quit: 結束
+  copy: 複製
+  copied: 已複製
+  open_link: 開啟連結
+  copy_link: 複製連結
+  preview: "預覽"
+  search: "搜尋"
+  unknown: "未知"
+notice:
+  generic_detail: "發生錯誤：%{detail}"
+  refused_org_no_sign_in: "%{name} 要求進行 Rusty Teams 目前無法顯示的登入步驟，因此維持開啟您的主要組織"
+  refused_org: "未完成 %{name} 的登入，因此維持開啟您的主要組織。請再次切換至 %{name} 以重試。"
+  personal_reaction_unavailable: "個人版 Teams Free 尚未支援：未傳送心情回應"
+  personal_delete_unavailable: "個人版 Teams Free 尚未支援：未刪除訊息"
+  personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
+settings:
+  search:
+    no_results: 找不到設定
+  nav:
+    general: 一般
+    notifications: 通知和活動
+    appearance: 外觀和協助工具
+    chats: 聊天與頻道
+    calls: 通話
+    calendar: 行事曆
+    calendar_accounts: 行事曆帳戶
+    devices: 裝置
+    agents: 代理程式
+    mcp: MCP
+    help: 說明
+    about: 關於
+    agent_runs: "代理程式執行紀錄"
+  devices:
+    auto_gain: "自動調整麥克風靈敏度"
+    noise_suppression: "雜音抑制"
+    noise_suppression_detail: "消除麥克風的背景雜音"
+    off_in_music_mode: "音樂模式開啟時會停用"
+    auto_framing: "自動取景"
+    camera_in_use: "通話正在使用攝影機"
+    music_mode_detail: "保留回音消除，停用其他效果"
+    report: "每次通話結束後儲存測試報告"
+    report_detail: "已去識別化，僅儲存在這台電腦上"
+    soft_focus_high: "高"
+    soft_focus_low: "低"
+    soft_focus_medium: "中"
+    soft_focus_strength: "柔焦強度"
+    test_call_detail: "回音測試機器人，檢查喇叭與麥克風"
+  help:
+    caption_client: 用戶端
+    caption_paths: 路徑
+    caption_packages: 支援套件
+    caption_actions: 支援
+    packages_empty: 尚無支援套件
+    copy_path_tooltip: 複製路徑
+    preview_truncated: 僅顯示前 256 KB
+    preview_binary: 這不是純文字檔案，無法在此預覽。
+    preview_error: 無法讀取這個檔案。
+    version: 版本
+    platform: 平台
+    locale: 語言與時區
+    signed_in: 已登入
+    "yes": "是"
+    "no": "否"
+    debug_logging: 偵錯記錄
+    debug_logging_on_detail: 正在將詳細記錄寫入 diagnostics.log，完成後請關閉
+    debug_logging_off_detail: 預設為關閉，請在重現錯誤前開啟
+    clear_logs: 清除記錄
+    clear_logs_detail: "移除這台電腦上的診斷記錄、當機記錄與通話傾印檔"
+    clear_logs_button: 清除
+    logs_path: 記錄根目錄
+    bundles_path: 支援套件
+    detail: "建立本機支援套件，然後在上游 GitHub 開啟 Issue 並附上這些檔案。系統不會自動上傳任何資料。"
+    create_bundle: 支援套件
+    create_bundle_detail: 這台電腦上已去敏化的診斷資料與近期通話報告
+    create_bundle_button: 建立
+    open_issue: GitHub Issue
+    open_issue_detail: 開啟 danieldaeschle/rusty-teams 並預填草稿
+    open_issue_button: 開啟
+    copy_summary: 用戶端摘要
+    copy_summary_detail: 複製與 Issue 相同的英文資訊區塊
+    copy_button: 複製
+    open_logs: 記錄資料夾
+    open_logs_detail: diagnostics.log 與通話傾印檔
+  caption:
+    system: 系統
+    browser: 瀏覽器
+    compose_box: 撰寫方塊
+    translation: 翻譯
+    language: 語言
+    regional_format: 地區格式
+    theme: 佈景主題
+    appearance_and_sound: 外觀與音效
+    sound: 音效
+    spellcheck: 拼字檢查
+    access: "存取權限"
+    audio_devices: "音訊裝置"
+    camera: "攝影機"
+    chat: "聊天"
+    chat_list: "聊天清單"
+    chats: "聊天"
+    diagnostics: "診斷"
+    install: "安裝"
+    meetings_and_calls: "會議與通話"
+    people: "人員"
+    ringtones: "鈴聲"
+    server: "伺服器"
+    teams_and_channels: "團隊與頻道"
+  calendar:
+    section_google: GOOGLE
+    section_caldav: CALDAV
+    section_ics: ICS 訂閱
+    section_home: 主要行事曆
+    section_write: 同時寫入至
+    google_title: Google 日曆
+    google_client_status_title: OAuth 用戶端
+    google_client_status_own: 自訂用戶端
+    google_client_status_builtin: "內建用戶端，或已設定的 TEAMS_GOOGLE_CLIENT_ID"
+    google_client_status_missing: "尚無用戶端。請在此儲存一組，或使用內含用戶端的建置版本。"
+    google_client_id: 用戶端 ID
+    google_client_secret: 用戶端密鑰
+    google_client_secret_kept: 已儲存密鑰。留空即可保留原密鑰。
+    google_client_save: 儲存
+    google_client_reset: 使用內建用戶端
+    google_client_saved: 已儲存。連接 Google 時將使用此用戶端。
+    google_client_saved_reconnect: 已儲存。請重新連接 Google，現有權杖屬於先前的用戶端。
+    google_client_cleared: 已清除。將重新使用內建用戶端連線。
+    google_client_cleared_reconnect: 已清除。請重新連接 Google，現有權杖屬於先前的用戶端。
+    google_client_secret_required: 請輸入用戶端密鑰。若已儲存密鑰可留空。
+    google_client_save_failed: 無法儲存 Google 用戶端設定。
+    google_client_guide_1: "1. 開啟 https://console.cloud.google.com/ 並選擇一個專案。"
+    google_client_guide_2: "2. 啟用 Google Calendar API。"
+    google_client_guide_3: "3. Google Auth Platform（OAuth 同意畫面）：選擇「外部」。加入 calendar 與 userinfo.email 範圍。在目標對象中將您的 Google 帳戶加為測試使用者，或發佈應用程式。"
+    google_client_guide_4: "4. 前往「用戶端」，點選「建立用戶端」（舊版控制台為「憑證」>「OAuth 用戶端 ID」），應用程式類型選「電腦版應用程式」。請勿設定重新導向 URI，應用程式會使用本機空閒連接埠的 http://127.0.0.1。"
+    google_client_guide_5: "5. 在這裡貼上用戶端 ID 與用戶端密鑰並儲存，再點選「連接 Google」。"
+    caldav_title: CalDAV 行事曆
+    caldav_url: 伺服器網址
+    caldav_username: 使用者名稱
+    caldav_password: 應用程式密碼
+    caldav_connect: 連接 CalDAV
+    caldav_hint: "請使用應用程式密碼。範本會填入 Nextcloud、Fastmail 或 iCloud 的常見網址格式。"
+    caldav_template_nextcloud: Nextcloud
+    caldav_template_fastmail: Fastmail
+    caldav_template_icloud: iCloud
+    caldav_connected: 已連接 CalDAV 帳戶
+    caldav_connect_failed: CalDAV 連線失敗
+    caldav_readonly: 唯讀
+    ics_title: ICS 訂閱
+    ics_url: ICS 網址
+    ics_name: 顯示名稱
+    ics_connect: 新增訂閱
+    ics_hint: 唯讀。適用於國定假日或共用行事曆連結（包含 Proton 共用連結）。
+    ics_connected: 已新增 ICS 訂閱
+    ics_connect_failed: ICS 訂閱失敗
+    connect_button: 連接 Google
+    connect_hint: "將開啟瀏覽器進行登入。若 Google 顯示尚未驗證此應用程式，請點選「進階」再繼續。"
+    finish_in_browser: 請在瀏覽器中完成登入。
+    open_browser_again: 重新開啟瀏覽器
+    copy_link: 複製連結
+    connected_detail: 已連結的帳戶會顯示在下方。中斷連線會從這台裝置移除權杖。
+    google_account: Google 帳戶
+    disconnect: 中斷連線
+    primary: 主要行事曆
+    show_in_grid: 在行事曆格線中顯示
+    also_write_to: "同時將新會議寫入 %{name}"
+    outlook_mailbox: Outlook（Microsoft 信箱）
+    dual_write_when_google_home: 主要行事曆不是 Outlook 時也寫入
+    outlook_home_detail: 未選擇其他主要行事曆時的預設值
+    no_extra_targets: 沒有額外寫入目標
+    connect_then_dual_write: "請先連結另一個帳戶，再於上方行事曆啟用同時寫入。"
+    section_view: 檢視
+    default_view: 預設檢視
+    default_view_detail: 開啟行事曆時顯示的檢視
+    last_used: 上次使用
+    work_days: 工作日
+    work_hours: 工作時間
+    mailbox_detail: "會儲存到您的 Outlook 信箱，與 Teams 和 Outlook 同步"
+    work_start: 開始
+    work_end: 結束
+    time_scale: 時間刻度
+    time_scale_detail: 格線列的高度
+    minutes: "%{count} 分鐘"
+    weekend: 非工作日的工作週檢視
+    weekend_detail: 當今天不是工作日，「今天」在工作週檢視中的顯示方式
+    weekend_next: 顯示下週
+    weekend_this: 顯示本週
+    open_expanded: 在完整檢視中開啟會議詳細資料
+    open_expanded_detail: 點按會議時略過小型資訊卡
+    work_hours_not_saved: 無法將工作時間儲存至您的信箱。
+    connect_in_settings: 請至「設定 › 行事曆」連接 Google
+    google_label: Google
+    not_in_build: 此建置版本未包含 Google 日曆功能。
+    sign_in_start_failed: 無法啟動 Google 登入。
+    sign_in_cancelled: 已取消 Google 登入。
+    connected: "已連接 Google 日曆 (%{email})。"
+    picker_connect_hint: 請至「設定 › 行事曆」連接 Google
+    ics_name_placeholder: "國定假日"
+  general:
+    auto_start: 自動啟動 Teams
+    open_in_background: 在背景中開啟應用程式
+    reopen_last_view: "重新開啟上次停留的位置"
+    reopen_last_view_detail: "啟動應用程式時開啟上次的聊天、頻道或檢視。關閉時預設從「聊天」開始。僅套用於這個組織"
+    show_in_tray: 在系統匣顯示圖示
+    show_in_tray_detail: "位於 macOS 選單列或系統匣。關閉此選項時，關閉視窗會結束應用程式"
+    close_to_tray: "關閉時讓應用程式繼續執行"
+    close_to_tray_detail: 標題列的 X 會將視窗隱藏到系統匣
+    confirm_quit_in_call: 通話期間結束前先詢問
+    confirm_quit_in_call_detail: 當「結束」或關閉視窗將會掛斷進行中的通話時先確認
+    confirm_quit_in_call_detail_macos: "當按下 ⌘Q、選單列的「結束」或關閉視窗將會掛斷進行中的通話時先確認"
+    ask_where_to_save: 一律詢問檔案的儲存位置
+    ask_where_to_save_detail: 每次下載檔案時顯示儲存對話方塊。關閉時直接存到「下載項目」資料夾
+    sign_in_browser: Teams 工作階段瀏覽器
+    sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
+    sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"
+    sign_in_browser_automatic: 自動
+    external_browser: 開啟連結與 Google 登入的瀏覽器
+    external_browser_detail: 不會影響 Teams 工作階段瀏覽器。
+    external_browser_system: 系統預設
+    up_arrow: 撰寫方塊中的向上鍵行為
+    up_arrow_detail: 選擇在撰寫方塊開頭按向上鍵時的動作。
+    translation_not_loaded: 尚未載入翻譯設定
+    translation_title: 翻譯
+    translate_into: 將訊息翻譯成這個語言
+    behavior_title: 處理其他語言訊息的方式
+    behavior_ask: 翻譯前先詢問我
+    behavior_auto: 自動翻譯所有訊息
+    behavior_never: 永不翻譯
+    never_translate: 永不翻譯這些語言的訊息
+    spellcheck: 拼字檢查
+    spellcheck_detail: 在撰寫方塊中為拼錯的單字加上底線
+    spellcheck_languages: 語言
+    spellcheck_languages_detail: 系統缺少的字典會從 GitHub (wooorm/dictionaries) 下載
+    spellcheck_download_failed: "無法下載：%{languages}"
+    spellcheck_downloading: "%{language}（下載中...）"
+  notifications:
+    weekly_pause: "每週暫停時段"
+    pause_detail: "在指定的本機時間暫停這台裝置的通知。"
+    pause_days: "開始暫停的星期"
+    pause_start: "開始時間"
+    pause_end: "結束時間"
+    next_day: "於隔日結束"
+    scheduled_now: "依排程暫停中"
+    end_manual: "結束手動暫停"
+    schedule_error: "無法儲存每週暫停排程。"
+    flash_taskbar: 收到通知時閃爍工作列
+    flash_taskbar_detail: "收到新訊息時持續提醒，直到開啟視窗"
+    play_sounds: 收到通知時播放音效
+    urgent_sounds: 收到緊急與優先聯絡人通知時播放音效
+    call_sounds: "收到來電、加入要求及會議開始通知時播放音效"
+    busy_sounds: "當我忙碌或正在會議中時仍播放音效"
+    hide_in_calls: 在通話與會議期間隱藏通知
+    hide_in_calls_detail: 通話進行中不顯示訊息快顯通知
+    position: 螢幕上的位置
+    position_detail: 主螢幕的角落
+    test: 測試通知
+    test_detail: 依上方設定顯示測試通知
+    send_test: 傳送測試通知
+    notification_sound: 通知音效
+    urgent_sound: 緊急通知音效
+    chat_messages: 聊天訊息通知
+    meeting_chats: 會議聊天通知
+    likes_reactions: 按讚和心情回應
+    teams_channels: 團隊與頻道
+    show_preview: 顯示訊息預覽
+    channel_mentions: "頻道 @提及"
+    everyone_mentions: "聊天室中所有人 @提及"
+    personal_mentions: "個人 @提及"
+    show_preview_detail: "關閉時僅顯示「新訊息」"
+    team_mentions: "團隊 @提及"
+  appearance:
+    color_scheme: 配色方案
+    color_scheme_detail: Rusty Teams 使用的色彩風格
+    theme: 佈景主題
+    theme_detail: Teams 使用的外觀主題
+    theme_follow_os: 跟隨作業系統主題
+    theme_light: 淺色
+    theme_dark: 深色
+    theme_high_contrast: 高對比
+    language:
+      title: 語言
+      detail: Rusty Teams 介面與控制項使用的語言
+      follow_system: 跟隨系統
+    region:
+      title: 地區
+      detail: "日期與數字格式（即使應用程式語言不同也會套用）"
+      follow_system: "跟隨系統 (%{region})"
+    clock:
+      title: 時間格式
+      detail: "聊天、行事曆與通知中的時間顯示格式"
+      auto: "自動 (%{example})"
+      hours_24: "24 小時制 (%{example})"
+      hours_12: "12 小時制 (%{example})"
+    first_day:
+      title: 每週的第一天
+      detail: "行事曆的週、月檢視與日期選擇器的起始星期"
+      auto: "自動 (%{day})"
+  chats:
+    channel_newest_first: "最新活動優先"
+    channel_oldest_first: "最舊優先"
+    channel_posts: "頻道貼文"
+    channel_posts_detail: "頻道「貼文」動態中的貼文排序方式"
+    density: 訊息密度
+    read_receipts: 已讀回條
+    message_actions: 按右鍵時顯示訊息動作
+    muted_section: 在獨立區段顯示已靜音的項目
+    enter_to: "撰寫訊息時，按下 Enter 鍵"
+    markdown: 使用 Markdown 格式化訊息
+    markdown_detail: "使用 Markdown 語法定義訊息結構與樣式，傳送後即會套用格式。開啟時不會顯示格式設定選項選單。"
+    density_detail: "精簡顯示聊天內容以容納更多訊息"
+    enter_detail: "當訊息格式設定開啟時，不會套用此設定。"
+    message_actions_detail: "改在訊息上按右鍵時才顯示心情回應與更多選項，而非游標停駐時顯示。"
+    read_from_account: "此設定來自您的 Teams 帳戶"
+    read_receipts_detail: "讓對方知道您已查看他們的訊息，也讓您知道對方何時已讀。請關閉並重新開啟聊天視窗以套用設定。"
+  calls:
+    ringtones: 鈴聲
+  about:
+    build: "建置版本"
+  account:
+    alert_banner: "在橫幅中顯示"
+    alert_feed: "在最新動態中顯示"
+    alert_feed_banner: "在最新動態和橫幅中顯示"
+    density_comfy: "舒適"
+    density_compact: "精簡"
+    enter_new_line: "換行（要傳送請點選「傳送」或按 Ctrl+Enter）。"
+    enter_send: "傳送訊息"
+    meeting_mute: "靜音"
+    meeting_mute_detail: "不傳送任何會議的通知。"
+    meeting_mute_until_join: "靜音，直到我加入或傳送訊息"
+    meeting_unmute: "取消靜音"
+    meeting_unmute_detail: "傳送所有會議的通知。"
+    meeting_until_join_detail: "只有在我已加入會議或傳送訊息時才傳送通知。"
+    preset_all: "所有活動"
+    preset_all_detail: "新訊息、心情回應與所有提及"
+    preset_custom: "自訂"
+    preset_custom_detail: "目前已套用自訂設定。"
+    preset_mentions: "提及與回覆"
+    preset_mentions_detail: "個人提及與對您訊息的回覆"
+    up_edit: "編輯上一則訊息"
+    up_navigate: "將焦點移至訊息清單"
+    up_stay: "留在撰寫方塊中"
+  mcp:
+    add_channel: "+ 新增頻道"
+    add_chat: "+ 新增聊天"
+    added: "已新增"
+    all: "全部"
+    all_channels: "所有頻道"
+    all_chats: "所有聊天"
+    calendar: "行事曆與會議"
+    calendar_detail: "時間、標題、主辦人、加入連結"
+    channels: "頻道"
+    channels_selected: "已選取 %{count} 個"
+    chats: "聊天"
+    chats_selected: "已選取 %{count} 個（含會議聊天）"
+    conversation_access: "對話存取權限"
+    could_not_start: "無法啟動"
+    install: "安裝"
+    installed: "已安裝"
+    installing: "正在安裝..."
+    kind_group: "群組"
+    kind_meeting: "會議"
+    meetings: "安排會議"
+    meetings_off: "免審核：代理程式可直接建立會議並邀請人員"
+    meetings_on: "查詢與會者空閒時間，並在行事曆顯示會議提案卡，由您決定是否建立"
+    new_token: "重新產生"
+    no_channel: "沒有可見的頻道"
+    no_chat: "沒有可見的聊天"
+    none: "無"
+    not_installed: "尚未安裝"
+    note_direct: "代理程式只看得到此處允許的範圍；未開啟審核時會以您的身分直接傳送。"
+    note_review: "代理程式只看得到此處允許的範圍，永遠不會擅自傳送——必須由您確認。"
+    off: "已關閉 - 代理程式無法連線至 Rusty Teams"
+    out_of_date: "已有新版本 - 更新"
+    port: "連接埠"
+    port_detail: "僅限這台電腦連線"
+    port_in_use: "連接埠 %{port} 已被其他程式佔用。請選擇另一個連接埠，並為每個代理程式重新按一次安裝。"
+    port_invalid: "請輸入 1 到 65535 之間的連接埠。尚未儲存任何變更。"
+    removing: "正在移除..."
+    review: "傳送前先審核"
+    review_off: "關閉：代理程式會以您的身分立即傳送訊息與心情回應"
+    review_on: "在撰寫區上方顯示卡片、訊息下方顯示提示，由您決定"
+    running: "這台電腦上的代理程式可進行讀寫"
+    selected: "已選取"
+    server: "MCP 伺服器"
+    token: "權杖"
+    transcripts: "會議逐字稿"
+    transcripts_detail: "語音轉錄文字會傳送給代理程式的服務供應商"
+    update: "更新"
+    updating: "正在更新..."
+    write: "撰寫訊息與心情回應"
+    write_detail: "代理程式可以在上方選取的聊天與頻道中回覆"
+    wsl_warning: "Windows 上的 WSL 代理程式無法連線至 127.0.0.1。請在 .wslconfig 加入 networkingMode=mirrored 並執行 wsl --shutdown。"
+  search_placeholder: "在設定中尋找"
+  sound_choice:
+    default: "預設"
+  ringtone_type:
+    regular: "給您的通話"
+    call_group: "轉接的通話"
+    call_queue: "通話佇列來電"
+    delegate: "代理通話"
+rail:
+  activity: 最新動態
+  chat: 聊天
+  chat_short: 聊天
+  teams: 團隊
+  calendar: 行事曆
+  calendar_short: 行事曆
+  calls: 通話
+  agents: 代理程式
+  shortcut_activity: 開啟最新動態
+  shortcut_chats: 顯示聊天
+  shortcut_channels: 顯示頻道
+  shortcut_calendar: 開啟行事曆
+  shortcut_calls: 顯示通話
+  shortcut_agents: 開啟代理程式
+app_menu:
+  about: "關於 %{app}"
+  settings: 設定…
+  services: 服務
+  hide: "隱藏 %{app}"
+  hide_others: 隱藏其他
+  show_main_window: 顯示主視窗
+  show_all: 全部顯示
+  quit: "結束 %{app}"
+  undo: 還原
+  redo: 重做
+  cut: 剪下
+  copy: 拷貝
+  paste: 貼上
+  select_all: 全選
+  minimize: 縮到最小
+  zoom: 縮放
+  paste_and_match_style: 貼上並符合樣式
+  delete: 刪除
+  actual_size: 實際大小
+  zoom_in: 放大
+  zoom_out: 縮小
+  full_screen: 進入全螢幕
+  close: 關閉
+  bring_all_to_front: 將此程式所有視窗移至最前
+  help: "%{app} 說明"
+  collect_support_files: 收集支援檔案
+  check_for_updates: 檢查更新…
+  menu_edit: "編輯"
+  menu_help: "說明"
+  menu_view: "檢視"
+  menu_window: "視窗"
+sign_out:
+  title: "確定要登出嗎？"
+  body: "%{app} 將重新啟動並從這台裝置移除此帳戶，包括登入狀態、快取的聊天、草稿與應用程式設定。您的聊天內容仍會保留在 Teams 中。"
+  in_call: "您仍在通話中，登出將會掛斷通話。"
+  demo: "示範模式下無法登出。"
+  custom_session: "使用 --database 或 --endpoint 參數啟動時無法登出。"
+  incomplete: "登出未完成。請重新啟動應用程式後再試一次。"
+  given_up: "登出未完成。請再次登出以清除殘留資料。"
+quit:
+  title: "確定要結束 %{app} 嗎？"
+  body: 您仍在通話中，結束將會掛斷通話。
+  always_ask: 結束前一律詢問
+  hang_up_and_quit: 掛斷並結束
+tray:
+  open: 開啟
+  quit: 結束
+  do_not_disturb: 請勿打擾
+  notifications: 通知
+  mute_sound: 關閉通知音效
+notify:
+  mark_read: 標示為已讀
+  reply: 回覆
+  decline: 拒絕
+  accept: 接受
+  audio: 音訊
+  video: 視訊
+  join: 加入
+  snooze: 延後提醒
+  reply_placeholder: 回覆...
+  test_message: "這是一則測試通知。"
+  mention: 提及
+  new_count: "%{count} 則新訊息"
+  hint_send: 傳送
+  hint_new_line: 換行
+  hint_close: 關閉
+  sent_to: "已傳送給 %{name}"
+  could_not_send: "無法傳送"
+  hide_all: 全部隱藏
+  more_waiting: "還有 %{count} 則通知等待中"
+  agent_done: "完成"
+  agent_failed: "%{agent} 失敗：%{action}（%{sender}）"
+  agent_finished: "%{agent} 已完成：%{action}（%{sender}）"
+  auto_start_failed: "無法變更自動啟動設定：%{error}"
+  sent_picture: "傳送了一張圖片"
+  ends_current_call: "接受會結束目前的通話"
+install:
+  title: 要安裝 Rusty Teams 嗎？
+  body: "要將 Rusty Teams 放入 %{folder} 並加入應用程式選單嗎？"
+  move: 安裝
+  not_now: 稍後再說
+  dont_ask: "不要再詢問"
+  failed: "無法安裝：%{detail}"
+  removed: 已從應用程式選單移除
+  remove_failed: "無法移除：%{detail}"
+  menu_title: 應用程式選單
+  installed_detail: "已安裝於 %{folder}"
+  other_copy_detail: "%{folder} 中已安裝另一個版本"
+  not_installed_detail: 尚未安裝。安裝會將 Rusty Teams 加入應用程式選單
+  replace: 以此版本取代
+  remove: 移除
+  ask_on_start: 啟動時詢問是否安裝
+  updates_title: 更新
+  updates_detail: "%{version}。已安裝的複本會自動更新；其他複本會開啟發佈頁面"
+  updates_detail_dev: "%{version}。此建置版本不會檢查更新"
+  updates_dev_build: 此建置版本不會檢查更新
+  check_now: 立即檢查
+  update_checking: 正在檢查更新...
+  auto_updates: 更新
+  auto_updates_detail: 自動尋找新版本。已安裝的複本會自行更新；其他複本會開啟發佈頁面
+  update_available_title: 有可用的更新
+  update_available_body: "已有 Rusty Teams %{version} 可供更新。您目前的版本為 %{current}。"
+  update_now: 立即更新
+  update_downloading: "正在下載 %{version}... %{percent}%"
+  hide: 隱藏
+  update_ready_title: 更新已就緒
+  update_ready_body: "%{version} 已下載完成。請重新啟動 Rusty Teams 以完成更新。"
+  later: 稍後
+  restart_now: 立即重新啟動
+  open_release: 開啟發佈頁面
+  up_to_date: Rusty Teams 已是最新版本
+  update_failed: "檢查更新失敗：%{detail}"
+calls:
+  notice:
+    not_connected: 尚未連線至 Teams
+    call_elsewhere: "您已在另一個組織的通話中"
+    read_only: 唯讀模式下無法使用通話功能
+    not_callable: 此聊天無法撥打通話
+    meeting_unavailable: 無法加入此會議
+    answer_failed: 無法接聽通話
+    consult_ended: 諮詢已結束
+    response_failed: 無法傳送您的回覆
+    delete_failed: 無法刪除會議
+    delete_read_only: 唯讀模式下無法刪除會議。
+    no_meeting_chat: 無法使用此會議聊天
+    invite_failed: 無法新增該聯絡人
+    no_peer: 無法將此通話擴展為多人通話
+    missed: 未接來電
+    not_found: 找不到該會議
+    meet_now_failed: 無法立即開始會議
+    consent_first: 請先接受錄製通知
+    on_hold: 請先繼續通話
+    change_running: "仍有另一項變更進行中，請稍後再試"
+    video_failed: "無法開啟視訊，通話將維持純語音模式"
+    share_queued: 即將開始螢幕分享
+    share_refused: 對方未接受螢幕分享
+    portal_unavailable: 此系統需要桌面 Portal 才能分享螢幕
+    share_source_gone: 分享的來源已無法使用
+    files_later: 聊天建立後即可附加檔案。
+    calendar_load_failed: "無法載入您的行事曆。"
+    no_calls: 尚無通話紀錄
+    video_starts_once_connected: 連線後即會開啟視訊
+    call_transferred: 通話已轉接
+    call_transferred_to: "通話已轉接給 %{name}"
+    hand_raised: "已舉手"
+    pick_background_picture: "請選擇 JPG 或 PNG 圖片"
+    transfer_failed: 轉接未完成
+    recording_join_failed: 錄製服務無法加入
+    echo_test_failed: 無法啟動測試通話
+    captions_join_failed: 字幕服務無法加入
+    caption_language_failed: 無法變更口說語言
+    camera_start: "攝影機無法啟動：%{detail}"
+    camera_restart: "攝影機無法重新啟動：%{detail}"
+    sharing_start: "無法開始分享：%{detail}"
+    raise_hand_failed: 無法舉手
+    lower_hand_failed: 無法放下手
+    lower_that_hand_failed: 無法讓該與會者放下手
+    lower_all_hands_failed: 無法放下所有人的手
+    confirm_recording_failed: 無法確認錄製通知
+    hold_failed: 無法保留通話
+    resume_failed: 無法繼續通話
+    transfer_not_allowed: 此通話無法轉接
+    transfer_call_failed: 無法轉接通話
+    transferring: "正在轉接給 %{detail}..."
+    whiteboards_meetings_only: 白板僅能在會議中使用
+    whiteboard_open_failed: 無法開啟白板
+    reaction_failed: 無法傳送心情回應
+    recording_not_started: 尚未開始錄製
+    recording_start_failed: 無法開始錄製
+    captions_start_failed: 無法啟動字幕
+    hold_change_failed: 保留狀態變更未完成
+    recording_stop_failed: 無法停止錄製
+    background_image_failed: 無法使用該背景圖片
+    camera_effects_failed: 無法套用攝影機效果。選取背景效果時，您的視訊畫面會保持隱藏。
+    camera_stopped: "攝影機已停止：%{detail}"
+    screen_share_stopped: "螢幕分享已停止：%{detail}"
+    share_stopped_group_call: "通話變成群組通話時已停止螢幕分享"
+    admit_failed: 無法准許該人員加入
+    admit_all_failed: 無法准許所有人加入
+    deny_failed: 無法拒絕該人員加入
+    remove_participant_failed: 無法移除該人員
+    mute_participant_failed: 無法靜音該人員
+    mute_all_failed: 無法將所有人靜音
+    meeting_lock_failed: 無法變更會議鎖定狀態
+    change_role_failed: 無法變更該角色
+    mic_setting_failed: 無法變更該麥克風設定
+    camera_setting_failed: 無法變更該攝影機設定
+    attendee_settings_failed: 無法變更出席者設定
+    invite_person_failed: 無法邀請該人員
+    spotlight_failed: 無法將該人員設為焦點
+    stop_spotlight_failed: 無法停止焦點顯示
+    no_chat: "尚未與此人建立聊天"
+    bad_meeting_id: "請輸入邀請函中的會議識別碼。"
+    consult_hung_up: "%{name} 已掛斷"
+    moving_main: "正在將您移回主會議"
+    moving_room: "正在將您移至 %{room}"
+    service_unreachable: "無法連線至 Teams 通話服務。請檢查網路連線並再試一次。"
+    captions_no_chat: "此通話沒有可用於字幕和錄製的聊天"
+    mic_default_fallback: "分享系統音效時無法擷取所選麥克風，改用預設麥克風"
+    mic_unavailable_sharing: "分享系統音效時無法擷取麥克風，其他人暫時聽不到您的聲音"
+    computer_sound_failed: "無法啟動電腦音效分享，將僅分享畫面"
+    mic_processing_failed: "無法啟動麥克風處理，改用標準麥克風"
+    mic_starting: "麥克風仍在啟動中，其他人暫時還聽不到您的聲音"
+    mic_start_failed: "您的麥克風無法啟動，其他人無法聽到您的聲音。請嘗試靜音後取消靜音，或改選其他麥克風。"
+    device_disconnected: "%{detail} 已中斷連線。"
+    device_disconnected_using: "%{detail} 已中斷連線，改用 %{detail2}。"
+    stop_reason_macos: "macOS 已停止擷取"
+    stop_reason_system: "系統已停止擷取"
+  page:
+    title: 通話
+    history: 通話紀錄
+    speed_dial: 快速撥號
+    speed_dial_empty: 將聯絡人加入快速撥號以便快速聯絡。
+    speed_dial_add: 新增至快速撥號
+    pick_one: 選取一位聯絡人進行通話
+    call_back: "回撥"
+    open_chat: "開啟聊天"
+    remove_speed_dial: "從快速撥號移除"
+  chrome:
+    video_call: 視訊通話
+    audio_call: 語音通話
+    call_options: 通話選項
+    meet_now: 立即開會
+    stop_sharing: 停止分享
+    raise_hand: 舉手
+    lower_hand: 放下手
+    lower_all_hands: 放下所有人的手
+    end_meeting_for_all: 為所有人結束會議
+    open_chat: 開啟聊天
+    close_chat: 關閉聊天
+    share_entire_screen: 分享整個螢幕
+    share_screen_n: "分享螢幕 %{n}"
+    share_window: 分享視窗
+    share_window_ellipsis: 分享視窗...
+    computer_sound_on: 電腦音效已開啟
+    computer_sound_off: 電腦音效已關閉
+    sharing_label: "您正在分享：%{label}"
+    no_microphone: 找不到麥克風
+    audio_off_meeting: 此會議已關閉音訊
+    no_camera: 找不到攝影機
+    sharing_when_connected: 連線後即會開始分享
+    no_windows: 找不到視窗
+    lobby_waiting: 正在大廳等候...
+    include_computer_sound: 包含電腦音效
+    optimize_motion: 針對動作最佳化
+    show_me_over_content: 將我顯示於內容上方
+    camera_on_first: 請先開啟攝影機
+    noise_suppression: 雜音抑制
+    music_mode: 音樂模式
+    mic_level: 麥克風音量
+    push_to_talk: 已取消靜音 - 放開 Ctrl+Space 鍵即可靜音
+    hand_raised: 已舉手
+    hand_position: "舉手順序 %{position}"
+    reconnecting: 重新連線中...
+    microphone: 麥克風
+    speaker: 喇叭
+    return_main: 返回主會議
+    breakout_room: 分組討論室
+    on_hold: 保留中
+    you_on_hold: "您目前處於保留狀態"
+    open_in_browser: 在瀏覽器中開啟
+    recording_notice: 此會議正在錄製中
+    recording_accept_hint: 在您接受之前，麥克風與攝影機都會保持關閉。
+    transfer: 轉接
+    resume_person: "繼續與 %{name} 通話"
+    video_quality: 視訊畫質
+    auto: 自動
+    effects: 效果
+    mirror_video: 鏡像我的視訊畫面
+    auto_framing: 自動取景
+    adjust_brightness: 調整亮度
+    soft_focus: 柔焦效果
+    background: 背景
+    background_none: 無
+    background_blur: 模糊
+    add_image: 新增圖片...
+    mic: 麥克風
+    camera: 攝影機
+    share: 分享
+    reactions: 心情回應
+    open_chat_unread: "開啟聊天 (%{count})"
+    view: "檢視"
+  prejoin:
+    camera_off: 您的攝影機已關閉
+    default_device: 預設裝置
+    starting_camera: 正在啟動攝影機...
+    camera_failed: "攝影機無法啟動：%{detail}"
+    background: 背景
+    camera: 攝影機
+    microphone: 麥克風
+    speaker: 喇叭
+    join_now: 立即加入
+    choose_av: "請選擇您的視訊和音訊設定，然後加入"
+  join_dialog:
+    title: 使用會議識別碼加入
+    meeting_id: 會議識別碼
+    passcode: 密碼
+    passcode_placeholder: 密碼（如果邀請函中有提供）
+  meeting:
+    new_title: 新增會議
+    title_label: 標題
+    title_placeholder: 新增標題
+    people: 人員
+    date: 日期
+    start: 開始
+    end: 結束
+    repeat: 重複
+    details: 詳細資料
+    details_placeholder: 新增詳細資料
+    teams_link_added: 已加入 Teams 會議連結
+    show_as: 顯示為
+    show_as_free: 空閒
+    show_as_working_elsewhere: 在其他地方工作
+    show_as_tentative: 暫訂
+    show_as_busy: 忙碌
+    show_as_out_of_office: 不在辦公室
+    err_read_only: "唯讀模式下無法排程會議。"
+    err_title: "請新增標題。"
+    err_date: "請選擇日期。"
+    err_start: "該開始時間不存在。"
+    err_end: "該結束時間不存在。"
+    err_order: "結束時間必須晚於開始時間。"
+    err_no_email: "找不到 %{name} 的電子郵件地址。"
+    err_ics_delete: "唯讀的 ICS 訂閱無法刪除活動"
+    err_ics_rsvp: "唯讀的 ICS 訂閱無法回覆邀請"
+    err_other_outlook_delete: "唯讀的 Outlook 行事曆無法刪除活動"
+    err_other_outlook_rsvp: "唯讀的 Outlook 行事曆無法回覆邀請"
+    err_cancelled: "要求已取消。"
+    partial_create: "已建立會議連結，但無法寫入 %{calendars} 行事曆：%{url}"
+    repeat_never: "不重複"
+    repeat_daily: "每天"
+    repeat_weekdays: "每個工作日"
+    repeat_weekly: "每週"
+  model:
+    respond: "回覆"
+    size_small: "小"
+    size_medium: "中"
+    size_large: "大"
+    position_bottom: "下方"
+    position_top: "上方"
+    layout_gallery: "圖庫"
+    layout_speaker: "演講者"
+    layout_content: "專注於內容"
+    in_this_call: "在通話中"
+    group_organizers: "主辦人"
+    group_presenters: "簡報者"
+    group_attendees: "出席者"
+    role_organizer: "主辦人"
+    role_presenter: "簡報者"
+    role_attendee: "出席者"
+    level_good: "良好"
+    level_poor: "欠佳"
+    level_bad: "不良"
+    net_loss: "封包遺失率"
+    net_round_trip: "往返延遲"
+    net_jitter: "抖動"
+    net_sent: "已傳送"
+    net_received: "已接收"
+    transport: "傳輸：DTLS-SRTP"
+    transport_cipher: "傳輸：DTLS-SRTP (%{cipher})"
+    media_direct: "媒體：直連 %{name}"
+    media_mixer: "媒體：透過 Microsoft 媒體伺服器"
+    ring_video: "視訊來電"
+    ring_group_audio: "群組語音來電"
+    ring_audio: "語音來電"
+    rr_role_recording: "只有會議主辦人和簡報者可以控制錄製"
+    rr_role_transcription: "只有會議主辦人和簡報者可以控制轉錄"
+    rr_organizer_off: "無法使用，因為會議主辦人已停用此會議的錄製功能"
+    rr_organizer_only: "只有會議主辦人和共同主辦人可以控制此會議的錄製"
+    rr_starting: "正在開始..."
+    rr_external: "與主辦人屬於不同組織的人員無法使用"
+    rr_call_policy: "因組織原則限制，此通話無法使用。請聯絡您的 IT 管理員以取得存取權限。"
+    rr_meeting_policy: "因組織原則限制，此會議無法使用。請聯絡您的 IT 管理員以取得存取權限。"
+    rr_org_policy: "因組織原則限制而無法使用。請聯絡您的 IT 管理員以取得存取權限。"
+    rr_capability: "在此會議中無法使用"
+    rec_start: "開始錄製"
+    rec_audio_only: "僅錄製音訊"
+    rec_transcript_only: "僅開始轉錄"
+    rec_confirm_both: "要停止錄製與轉錄嗎？"
+    rec_confirm_recording: "要停止錄製嗎？"
+    rec_confirm_transcription: "要停止轉錄嗎？"
+    rec_stop: "停止錄製"
+    rec_stop_transcription: "停止轉錄"
+    rec_stop_both: "全部停止"
+    chip_recording_audio: "正在錄音"
+    chip_recording: "正在錄製"
+    chip_transcribing: "正在轉錄"
+    end_removed_meeting: "已從會議中移除"
+    end_removed_call: "已從通話中移除"
+    end_dropped: "通話已斷線"
+    end_removed_meeting_detail: "有人剛將您移出會議。您可以嘗試重新加入。"
+    end_removed_call_detail: "有人剛將您移出通話。您可以嘗試重新加入。"
+    end_dropped_call_detail: "抱歉，我們無法重新連接您的通話。請確認您的網路連線並嘗試回撥。"
+    end_dropped_meeting_detail: "抱歉，我們無法讓您重新回到會議中。請確認您的網路連線並嘗試重新加入。"
+    end_call_back: "回撥"
+    end_rejoin: "重新加入"
+    dismiss: "關閉"
+    test_call: "測試通話"
+    consult_on_hold: "%{name} 保留中"
+    consult_transferring: "正在將 %{name} 轉接給 %{target}..."
+    someone: "某人"
+    is_sharing: "%{name} 正在分享"
+    is_sharing_whiteboard: "%{name} 正在共用白板"
+    ringing: "響鈴中"
+    calling: "撥號中..."
+    left: "已離開"
+    joining: "正在加入..."
+    connecting: "正在連線..."
+    call_ended_after: "通話已結束 %{elapsed}"
+    call_ended: "通話已結束"
+    call_cancelled: "通話已取消"
+    call_failed: "通話失敗：%{message}"
+    unexpected_stop: "通話非預期地停止"
+    peer_declined: "%{name} 已拒絕"
+    no_answer: "無人接聽"
+    peer_unavailable: "%{name} 目前不在線上"
+    meeting: "會議"
+    unknown: "未知"
+    log_missed: "未接來電"
+    log_declined: "已拒絕的通話"
+    log_incoming: "來電"
+    log_outgoing: "去電"
+    filter_all: "全部"
+    filter_missed: "未接來電"
+    no_missed: "沒有未接來電"
+    no_incoming: "沒有來電紀錄"
+    no_outgoing: "沒有去電紀錄"
+    audio_computer: "電腦音訊"
+    audio_none: "不使用音訊"
+    reminder_started: "%{clock} - 已開始"
+    reminder_live: "%{clock} - 進行中"
+    reminder_now: "%{clock} - 即將開始"
+    reminder_soon: "%{clock} - %{minutes} 分鐘後開始"
+  gallery:
+    maximize: "最大化會議視窗"
+    show_more_people: "顯示更多人員"
+    show_speaker_only: "僅顯示發言者"
+  health:
+    cpu_banner: "您的電腦負載過高，關閉視訊效果可能會有所幫助。"
+    encryption: "加密"
+    measuring: "測量中..."
+    network: "網路"
+    network_banner: "您的網路連線不穩定，關閉接收視訊可能會有所幫助。"
+    quality: "品質"
+    secured: "已受 Teams 加密保護"
+    title: "通話狀態"
+    turn_off_effects: "關閉效果"
+    turn_off_incoming: "關閉接收視訊"
+  hold:
+    local_detail: "%{name} 聽不到您的聲音，您也聽不到對方的聲音。"
+    remote_detail: "%{name} 已將通話保留。"
+  layout:
+    fullscreen_hint: "按 Esc 鍵退出全螢幕"
+    next_page: "下一頁"
+    previous_page: "上一頁"
+    show_me: "顯示我自己"
+    show_without_video: "顯示未開啟視訊的人員"
+    without_video: "%{count} 位未開啟視訊"
+  mini:
+    back_to_call: "返回通話"
+  options:
+    attendee_camera: "允許出席者使用攝影機"
+    attendee_mic: "允許出席者使用麥克風"
+    bypass_lobby: "誰可以略過大廳"
+    chat: "會議聊天"
+    choice:
+      everyone: "所有人"
+      in_meeting_only: "僅會議進行中"
+      off: "關閉"
+      on: "開啟"
+      only_me: "僅限我"
+      people_i_invite: "我邀請的人員"
+      people_in_my_org: "我組織中的人員"
+      people_in_my_org_and_trusted_orgs: "我組織中的人員和信任的組織"
+      people_in_my_org_no_guests: "我組織中的人員（不含來賓）"
+    loading: "正在載入會議選項..."
+    presenters: "誰可以簡報"
+    reactions: "允許心情回應"
+    record: "自動錄製"
+    saving: "儲存中..."
+    title: "會議選項"
+  organizer:
+    admit_all: "全部准許"
+    allow_camera: "允許攝影機"
+    allow_mic: "允許麥克風"
+    captions_failed: "無法啟動即時輔助字幕"
+    captions_off: "關閉即時輔助字幕"
+    captions_on: "開啟即時輔助字幕"
+    captions_starting: "正在啟動即時輔助字幕..."
+    disable_camera: "停用攝影機"
+    disable_mic: "停用麥克風"
+    fill_frame: "填滿畫面"
+    fit_frame: "符合畫面比例"
+    hide_for_me: "為我隱藏"
+    hold: "保留"
+    lobby_many: "有 %{count} 人正在大廳等候"
+    lobby_one: "有 1 人正在大廳等候"
+    make_attendee: "設為出席者"
+    make_presenter: "設為簡報者"
+    more: "更多"
+    mute: "靜音"
+    pin_for_me: "為我釘選"
+    remove_detail: "他們將離開通話，僅能透過重新加入回到通話中。"
+    remove_from_meeting: "從會議中移除..."
+    remove_title: "要將 %{name} 從會議中移除嗎？"
+    spotlight: "焦點顯示"
+    spotlight_all: "為所有人開啟焦點顯示"
+    stop_spotlight: "停止焦點顯示"
+    transfer_menu: "轉接..."
+    turn_on_incoming_video: "開啟接收視訊"
+    unpin: "取消釘選"
+    whiteboard: "白板"
+  people:
+    admit_all: "全部准許"
+    allow_attendee_camera: "允許出席者使用攝影機"
+    allow_attendee_mic: "允許出席者使用麥克風"
+    close_list: "關閉人員清單"
+    disable_attendee_camera: "停用出席者攝影機"
+    disable_attendee_mic: "停用出席者麥克風"
+    hands_count: "已舉手 (%{count})"
+    lobby_count: "正在大廳等候 (%{count})"
+    lock_meeting: "鎖定會議"
+    locked: "已鎖定"
+    locked_detail: "會議已鎖定，新與會者無法加入。"
+    lower_all: "全部放下"
+    meeting_options_menu: "會議選項..."
+    more: "更多"
+    mute_all: "全部靜音"
+    people_count: "人員 (%{count})"
+    ringing: "響鈴中"
+    show: "顯示人員"
+    title: "人員"
+    unlock: "解除鎖定"
+    unlock_meeting: "解除鎖定會議"
+  reaction:
+    applause: "掌聲"
+    heart: "愛心"
+    laugh: "大笑"
+    like: "讚"
+    surprised: "驚訝"
+  recap:
+    content: "內容"
+    expires_many: "將於 %{count} 天後到期"
+    expires_one: "將於 1 天後到期"
+    view: "檢視回顧"
+  record:
+    captions_settings: "字幕設定"
+    label: "錄製和轉錄"
+    position: "位置"
+    show_transcript: "顯示逐字稿"
+    size: "大小"
+    spoken_language: "口說語言"
+    stop_detail: "檔案已儲存至主辦人的 OneDrive，連結會張貼在會議聊天中。"
+  stage:
+    bring_back: "移回視窗"
+    full_window_hint: "按兩下或按 Esc 鍵退出全視窗"
+    pop_out: "彈出顯示"
+    popped: "分享的內容已開啟在獨立視窗中"
+    reset_zoom: "重設縮放"
+    shared_content: "分享的內容"
+    waiting: "正在載入分享的螢幕..."
+  transcript:
+    close: "關閉逐字稿"
+    empty: "尚無發言內容。說出的內容會顯示在這裡。"
+    jump_latest: "跳至最新"
+    no_match: "沒有符合搜尋的項目。"
+    search: "搜尋逐字稿"
+    title: "逐字稿"
+  view:
+    chat_bubbles: "聊天氣泡"
+    hide_me: "隱藏自己"
+    hide_no_video: "隱藏未開啟視訊的人員"
+    hide_timer: "隱藏會議計時器"
+    layout: "版面配置"
+    only_while_sharing: "僅在有人分享時顯示"
+calendar:
+  peek:
+    all_day: 全天
+    teams_meeting: Microsoft Teams 會議
+    google_meet: Google Meet
+    series: 週期性會議
+    accepted: 已接受
+    declined: 已拒絕
+    tentative: 暫訂
+    no_response: "尚未回覆"
+    email_organizer: 寄送電子郵件給主辦人
+    message_placeholder: 新增訊息（選填）
+    accept: 接受
+    decline: 拒絕
+    tentative_action: 暫訂
+    this_occurrence: 僅此事件
+    entire_series: 整個週期性事件
+    join_link: 加入連結
+    tracking: 追蹤
+    rsvp: 出席回覆
+    accepted_of: "%{total} 人中有 %{accepted} 人已接受"
+    you_responded: 您已回覆「%{reply}」
+    more_people: "還有另外 %{count} 人"
+    attendees: 出席者
+    organizer: 主辦人
+    required: 必要
+    optional: 選填
+    attendees_unknown: 無法取得出席者清單。
+    when_starts: 活動開始時
+    minute_before: "%{count} 分鐘前"
+    minutes_before: "%{count} 分鐘前"
+    hour_before: "%{count} 小時前"
+    hours_before: "%{count} 小時前"
+    day_before: "%{count} 天前"
+    days_before: "%{count} 天前"
+    view_source: 檢視來源
+    open_in_google: 在 Google 日曆中開啟
+    email_guests: 寄送電子郵件給來賓
+    canceled_prefix: "已取消："
+    no_title: （無標題）
+    forward: 轉寄
+    forward_occurrence: 轉寄此事件
+    forward_series: 轉寄整個週期性事件
+  view:
+    title: 行事曆
+    today: 今天
+    span_day: 日
+    span_work_week: 工作週
+    span_week: 週
+    span_month: 月
+    previous_day: 前往上一天
+    previous_week: 前往上一週
+    previous_month: 前往上個月
+    next_day: 前往下一天
+    next_week: 前往下一週
+    next_month: 前往下個月
+    join_with_id: 使用識別碼加入
+    meet_now: 立即開會
+    new_meeting: 新增會議
+    toggle_pane: 顯示或隱藏行事曆清單
+    loading: 載入中…
+    source_failed: "無法載入 %{source}。"
+    more: "還有 %{count} 個"
+    copy_join_info: 複製加入資訊
+    chat_with_participants: 與參與者聊天
+    previous_month_short: 上個月
+    next_month_short: 下個月
+    add_calendar: 新增行事曆
+    my_calendars: 我的行事曆
+    outlook_groups: 群組
+    outlook_no_access: 無存取權限
+    show_all: 全部顯示
+    show_fewer: 顯示較少
+    series: 週期性事件
+  weekday:
+    mon: 星期一
+    tue: 星期二
+    wed: 星期三
+    thu: 星期四
+    fri: 星期五
+    sat: 星期六
+    sun: 星期日
+  weekday_short:
+    mon: 週一
+    tue: 週二
+    wed: 週三
+    thu: 週四
+    fri: 週五
+    sat: 週六
+    sun: 週日
+  month:
+    m01: 一月
+    m02: 二月
+    m03: 三月
+    m04: 四月
+    m05: 五月
+    m06: 六月
+    m07: 七月
+    m08: 八月
+    m09: 九月
+    m10: 十月
+    m11: 十一月
+    m12: 十二月
+  dialog:
+    request_cancelled: "要求已取消。"
+  forward:
+    title: 轉寄會議
+    series_title: 轉寄週期性事件
+    note_placeholder: 新增備註（選填）
+    err_no_people: 請至少新增一位人員。
+    err_read_only: "唯讀模式：未轉寄會議"
+agents:
+  start:
+    new_session: 新增工作階段
+    recent_sessions: 最近的工作階段
+    other_sessions: 其他工作階段
+    recent: 最近
+    browse: 瀏覽...
+    session: 工作階段
+    working_dir: 工作目錄
+    message_to_session: 傳送給工作階段的訊息
+    extra_instructions: 額外指示（選填）
+    show_prompt: 顯示提示詞
+    send: 傳送
+    allow_and_start: 允許並開始
+    start: 開始
+    message_placeholder: 輸入要傳送的訊息
+    chat_invisible: "代理程式目前還看不到這個聊天。"
+    extra_placeholder: "例如：只改後端、完成後建立 PR"
+    action_default: 動作預設值
+    from_session: 來自工作階段
+    other_distro: 該資料夾位於與代理程式不同的 WSL 發行版本中
+  panel:
+    empty: 尚無代理程式執行紀錄。將游標移至訊息上並點按機器人按鈕即可啟動。
+    running: 執行中
+    show: 顯示
+  settings:
+    note: "代理程式會收到該訊息、寄件者及最多前 20 則訊息。未經您的確認不會傳送任何內容至 Teams。"
+    on_this_computer: 在這台電腦上
+    scan_again: 重新掃描
+    no_cli_found: "找不到待新增的 Claude、Copilot、Codex、Cursor 或 Antigravity CLI。"
+    agents_header: 代理程式
+    actions_header: 動作 - 依選單顯示順序排列
+    write_with: 協作寫作模型
+    rewrite_hint: 在撰寫方塊與聊天助理列中改寫文字。Microsoft Copilot 需具備對應授權。
+    answer_with: "使用 %{name} 回覆"
+    new_action: 新增動作
+    custom_agent: 自訂代理程式
+    unknown_agent: 未知的代理程式
+    add_action: "+ 新增動作"
+    add_agent: "+ 新增代理程式"
+    agent: "代理程式"
+    api_key: "API 金鑰"
+    api_key_saved: "已儲存金鑰。輸入新金鑰即可取代；Ollama 可留空。"
+    api_key_stored: "儲存在本機應用程式資料庫中。Ollama 可留空。"
+    ask_extra: "要求輸入額外指示"
+    ask_extra_detail: "每次執行前顯示對話方塊"
+    base_url: "Base URL"
+    base_url_hint: "須相容於 OpenAI 格式，包含 /v1。"
+    choose_agent: "選擇代理程式"
+    choose_model: "選擇模型"
+    command: "指令"
+    command_empty: "指令不可為空"
+    command_hint: "除非指令包含 {prompt}，否則提示詞會傳送至標準輸入（stdin）。"
+    distro_name: "發行版本名稱"
+    extra_args: "額外參數"
+    extra_args_hint: "附加在代理程式指令後方。"
+    found: "已找到：%{line}"
+    host: "這台電腦"
+    installed_models: "已安裝的模型"
+    installed_models_hint: "從端點載入，選擇後會填入模型欄位。"
+    label: "標籤"
+    loading_models: "正在載入模型..."
+    mcp_flag: "MCP 設定參數"
+    mcp_flag_hint: "將 Teams MCP 端點傳遞給代理程式。留空表示不使用。"
+    model: "模型"
+    model_hint: "選擇已載入的模型，或直接輸入 ID。離開 URL 或金鑰欄位即可重新載入。"
+    models_many: "%{count} 個模型"
+    models_one: "1 個模型"
+    name: "名稱"
+    open_session_hint: "可用變數：{cwd} 與 {session_id}。"
+    output: "輸出格式"
+    output_claude: "Claude stream-json - 即時步驟"
+    output_copilot: "Copilot JSON - 即時步驟"
+    output_hint: "純文字格式只會顯示時間與最後一行。"
+    output_text: "純文字 - 時間與最後一行"
+    prompt: "提示詞"
+    resume: "繼續中斷的執行"
+    resume_detail: "應用程式重新啟動後繼續執行代理程式"
+    runs_in: "執行環境"
+    runs_in_hint: "這台電腦或 WSL 發行版本。下方的路徑均對應該系統。"
+    test: "測試"
+    testing: "測試中..."
+    working_dir_hint: "代理程式所在系統中的路徑。"
+    wsl_default: "WSL - 預設發行版本"
+    wsl_named: "WSL - 指定發行版本"
+  run:
+    open_session: 開啟工作階段
+    log: 記錄
+    failed: 失敗
+    stopped: 已停止
+    no_output: 沒有輸出
+    no_steps: 尚無步驟
+  toast:
+    open_chat: 開啟聊天
+    review: 檢視
+auth:
+  sign_in: 登入
+  splash:
+    starting: 正在啟動 Rusty Teams
+    signing_in: 正在登入
+    opening_browser: 正在開啟瀏覽器以進行登入…
+    awaiting_browser: 請在開啟的瀏覽器視窗中登入 Teams
+    finishing: 正在完成登入…
+    browser_failed: "無法開啟瀏覽器進行登入（Chrome、Edge、Brave、Helium、Firefox、Zen）"
+    browser_still_loading_hint: 瀏覽器中顯示 Teams 標誌表示登入頁面仍在載入中
+    first_start_hint: 首次啟動可能需要稍久一點時間
+    loading_chats: 正在載入您的聊天
+    syncing: 正在同步新訊息
+    opening: "正在開啟 %{title}"
+    cannot_reach: "無法連線至 Teams，正在重試"
+    personal_account_unsupported: 尚未支援個人 Microsoft 帳戶，請使用工作或學校帳戶登入。應用程式每分鐘會再次檢查一次。
+  banner:
+    connecting: 連線中...
+    reconnecting: 重新連線中...
+    offline: 連線至 Teams 時發生錯誤，請重新連線以繼續對話。
+    sign_in: 需要登入。請在開啟的瀏覽器視窗中登入 Teams。
+    back_to_org: "返回 %{name}"
+    personal_account_unsupported: 尚未支援個人 Microsoft 帳戶，請使用工作或學校帳戶登入。應用程式每分鐘會再次檢查一次。
+    live_unavailable: 無法使用即時更新
+    last_synced: "上次同步於 %{time}"
+    sign_in_page: "登入頁面：%{host}"
+  email_prompt:
+    title: 登入 Teams
+    hint: 請輸入您的電子郵件地址，讓應用程式區分工作／學校帳戶或個人帳戶。
+    placeholder: 電子郵件地址
+    continue: 繼續
+    checking: 檢查中…
+shell:
+  settings_and_more: 設定與其他
+  show_apps: 顯示應用程式
+  search_hint: 搜尋聊天、人員和頻道
+  restart_to_update: 重新啟動以更新
+  restarting: 正在重新啟動...
+  link_copied: "已複製連結"
+  opening_host: "正在開啟 %{host}..."
+  opening_link: "正在開啟連結..."
+status:
+  available: 有空
+  busy: 忙碌中
+  do_not_disturb: 請勿打擾
+  be_right_back: 馬上回來
+  away: 離開
+  offline: 離線
+  appear_away: 顯示為離開
+  appear_offline: 顯示為離線
+  duration_30_minutes: 30 分鐘
+  duration_1_hour: 1 小時
+  duration_2_hours: 2 小時
+  duration_today: 今天
+  duration_this_week: 本週
+  set_status: 設定狀態
+  work_location_failed: "無法設定工作地點，請再試一次。"
+  duration_never: 永不
+  duration_4_hours: 4 小時
+  placeholder: "您目前的狀態訊息是什麼？"
+  clear_after: 在此時間後清除狀態訊息
+  show_when_messaged: 當有人傳送訊息給我時顯示
+  clear_message: 清除訊息
+status_menu:
+  guest_org: "%{name}（來賓）"
+  org_sign_in: 這個組織發生問題，請切換過去以深入了解。
+  view_account: 檢視帳戶
+  sign_out: "登出"
+  switch_account: 切換帳戶
+  set_status_message: 設定狀態訊息
+  resume_notifications: 恢復通知
+  chat_list: 聊天清單
+  translation: 翻譯
+  notification_settings: 通知設定
+  test_call: 撥打測試通話
+  simulate_incoming: 模擬來電
+  duration: 持續時間
+  reset_status: 重設狀態
+  work_location_today: 設定今天的工作地點
+  office: 辦公室
+  remote: 遠端
+  clear_work_location: 清除工作地點
+  build: "建置版本 %{build_id}"
+sidebar:
+  pinned: 已釘選
+  quick_views: 快速檢視
+  teams: 團隊
+  proposal_from: "來自 %{agent} 的提案"
+  show_message_previews: 顯示訊息預覽
+  mark_all_read: 全部標示為已讀
+  collapse_all: 摺疊所有區段
+  hidden_teams: 隱藏的團隊
+  see_all_channels: 查看所有頻道
+  see_fewer_channels: 顯示較少頻道
+  loading_older: 正在載入較舊的聊天
+  new_chat: 新增聊天
+  new_chat_shortcut: 新增聊天 (Ctrl+N)
+  more_options: 更多選項
+  draft: 草稿
+  draft_prefix: "草稿："
+  not_sent: 未傳送
+  see_more: "顯示更多 (%{count})"
+  see_less: 顯示較少
+  new_section: 新增區段
+  rename_section: 重新命名區段
+  move_up: 上移
+  move_down: 下移
+  delete_section: 刪除區段
+  delete_section_title: "要刪除區段「%{name}」嗎？"
+  delete_section_detail: 裡面的聊天會移回「聊天」清單。
+  new_channel: 新增頻道
+  new_message: 新訊息
+  new_items: 新項目
+  notifications: 通知
+  notify_banner_activity: 橫幅與活動
+  notify_activity_only: 僅顯示於活動
+  notify_off: "關閉"
+  include_thread_replies: 包含討論串回覆
+  filter:
+    placeholder: 依人員或聊天名稱篩選
+    channel_placeholder: 依頻道名稱篩選
+    no_matches: "找不到任何相符項目。"
+    clear: 清除篩選條件
+    clear_text: 清除篩選文字
+    show_box: 顯示篩選文字方塊
+    close_box: 關閉篩選文字方塊
+    show_shortcut: "%{label} (Ctrl+Shift+F)"
+    unread: 未讀
+  pill:
+    unread: 未讀
+    mentions: "@提及"
+    chats: 聊天
+    meetings: 會議聊天
+    muted: 已靜音
+  quick_view:
+    mentions: 提及
+    drafts: 草稿
+    saved: 已儲存
+    mentions_empty: "尚無提及。當有人 @提及您時，會顯示在這裡。"
+    drafts_empty: 沒有草稿。您開始撰寫但尚未傳送的訊息會顯示在這裡。
+    saved_empty: 沒有已儲存的訊息。請在訊息的「...」選單中使用「儲存此訊息」。
+  favorites: 我的最愛
+  other_chats: 其他聊天
+  empty_folder: 空的資料夾。可將聊天拖曳至此處。
+  message_deleted: 訊息已刪除
+  chat_message_deleted: 此訊息已刪除
+  preview:
+    image: "傳送了圖片"
+    gif: "📷 GIF"
+    video: "🎥 影片"
+    file: "傳送了檔案"
+    card: "傳送了卡片"
+    forward: "轉寄了訊息"
+    audio: "🎙 語音訊息"
+    loop: "Loop 元件"
+    recording_started: "已開始錄製"
+    recording_stopped: "已停止錄製"
+    recording_ready: "錄製內容已就緒"
+    transcript: "已可檢視逐字稿"
+    user_added: "已新增使用者"
+    user_joined: "使用者已加入"
+shortcuts:
+  search: "依動作或按鍵搜尋"
+  empty: "沒有相符的快速鍵"
+  title: 鍵盤快速鍵
+  key:
+    shift: "Shift"
+    up: "上"
+    down: "下"
+    enter: "Enter"
+    space: "空白鍵"
+    page_up: "Page Up"
+    page_down: "Page Down"
+    home: "Home"
+    end: "End"
+    plus: "加號"
+    minus: "減號"
+    escape: "Esc"
+  group:
+    general: 一般
+    navigation: 導覽
+    composer: 訊息與撰寫區
+    calls: 通話
+  label:
+    accept_audio_call: "接聽語音通話"
+    accept_video_call: "接聽視訊通話"
+    bold: "粗體"
+    code: "程式碼"
+    code_block: "程式碼區塊"
+    decline_call: "拒絕來電"
+    delete_column_row_or_table: "刪除欄、列或表格"
+    edit_last_message: "編輯上一則訊息"
+    expand_compose_box: "展開撰寫方塊"
+    filter_chat_list_by_chats_only: "只顯示聊天以篩選聊天清單"
+    filter_chat_list_by_meeting_chats_only: "只顯示會議聊天以篩選聊天清單"
+    filter_chat_list_by_muted_chats_only: "只顯示已靜音聊天以篩選聊天清單"
+    filter_chat_list_by_unread_chats_only: "只顯示未讀聊天以篩選聊天清單"
+    find_in_chat: "在聊天中尋找"
+    full_screen: "全螢幕"
+    go_to_a_specific_chat_or_channel: "前往特定聊天或頻道"
+    go_to_compose_box: "移至撰寫方塊"
+    go_to_next_unread_conversation: "前往下一個未讀對話"
+    go_to_previous_unread_conversation: "前往上一個未讀對話"
+    hang_up_or_leave: "掛斷或離開"
+    heading_1: "標題 1"
+    heading_2: "標題 2"
+    heading_3: "標題 3"
+    hold_to_talk_while_muted: "靜音時按住即可說話"
+    insert_column_or_row: "插入欄或列"
+    insert_link: "插入連結"
+    italic: "斜體"
+    join_the_meeting_from_its_reminder: "從會議提醒加入會議"
+    jump_to_last_read_or_newest_message: "跳至最後已讀或最新訊息"
+    keyboard_shortcuts: "鍵盤快速鍵"
+    mute_or_unmute: "靜音或取消靜音"
+    new_chat: "新增聊天"
+    next_chat_or_channel: "下一個聊天或頻道"
+    open_activity: "開啟最新動態"
+    open_agents: "開啟代理程式"
+    open_calendar: "開啟行事曆"
+    open_filter: "開啟篩選"
+    open_saved: "開啟已儲存項目"
+    open_the_lobby_list: "開啟大廳清單"
+    open_the_share_menu_or_stop_sharing: "開啟分享選單或停止分享"
+    paragraph: "段落"
+    paste_as_plain_text: "以純文字貼上"
+    pop_out_selected_chat: "彈出所選聊天"
+    previous_chat_or_channel: "上一個聊天或頻道"
+    quote: "引述"
+    raise_or_lower_hand: "舉手或放下手"
+    remove_all_filters_in_the_chat_list: "移除聊天清單中的所有篩選"
+    reply_to_the_last_message: "回覆最後一則訊息"
+    reply_to_the_message_under_the_pointer: "回覆游標下的訊息"
+    reset_zoom_level: "重設縮放比例"
+    reset_zoom_on_shared_content: "重設分享內容的縮放比例"
+    schedule_send: "排程傳送"
+    search_and_switch_chats: "搜尋並切換聊天"
+    scroll_messages_up_one_page: "向上捲動一頁訊息"
+    scroll_messages_down_one_page: "向下捲動一頁訊息"
+    scroll_messages_to_the_top: "捲動至訊息頂端"
+    scroll_messages_to_the_bottom: "捲動至訊息底端"
+    send_expanded_compose_box: "傳送（已展開的撰寫方塊）"
+    set_presence_status_to_available: "將線上狀態設為有空"
+    set_presence_status_to_away: "將線上狀態設為離開"
+    set_presence_status_to_be_right_back: "將線上狀態設為馬上回來"
+    set_presence_status_to_busy: "將線上狀態設為忙碌中"
+    set_presence_status_to_do_not_disturb: "將線上狀態設為請勿打擾"
+    settings: "設定"
+    show_calls: "顯示通話"
+    show_channels: "顯示頻道"
+    show_chats: "顯示聊天"
+    start_a_video_call_in_this_chat: "在此聊天發起視訊通話"
+    start_an_audio_call_in_this_chat: "在此聊天發起語音通話"
+    strikethrough: "刪除線"
+    subscript: "下標"
+    superscript: "上標"
+    toggle_background_blur: "切換背景模糊"
+    toggle_live_captions: "切換即時輔助字幕"
+    turn_camera_on_or_off: "開啟或關閉攝影機"
+    underline: "底線"
+    zoom_in: "放大"
+    zoom_in_on_shared_content: "放大分享的內容"
+    zoom_out: "縮小"
+    zoom_out_on_shared_content: "縮小分享的內容"
+regional:
+  today: 今天
+  yesterday: 昨天
+  tomorrow: 明天
+  today_clock: "今天 %{clock}"
+  today_at: "今天 %{clock}"
+  yesterday_at: "昨天 %{clock}"
+  date_at: "%{date} %{clock}"
+  until: "直到 %{time}"
+  region:
+    at: 奧地利
+    au: 澳洲
+    br: 巴西
+    ca: 加拿大
+    ch: 瑞士
+    cz: 捷克
+    de: 德國
+    dk: 丹麥
+    es: 西班牙
+    fi: 芬蘭
+    fr: 法國
+    gb: 英國
+    ie: 愛爾蘭
+    in: 印度
+    it: 義大利
+    jp: 日本
+    nl: 荷蘭
+    "no": 挪威
+    pl: 波蘭
+    se: 瑞典
+    us: 美國
+text_viewer:
+  too_large: "此檔案太大無法預覽（超過 %{size}）。"
+  download: 下載
+  open_in_browser: 在瀏覽器中開啟
+  cant_preview: 無法預覽此檔案。
+  failed: "無法載入檔案：%{detail}"
+  preview: 預覽
+  diagram_failed: 無法算繪圖表
+  block_too_large: 此區塊太大無法預覽。
+  over_limit: 超出預覽限制。
+  external_image_blocked: 已封鎖外部圖片，請使用同一租用戶內的圖片。
+video_viewer:
+  open_externally: 使用外部程式開啟
+  full_screen: "全螢幕 (F11)"
+  close: "關閉 (Esc)"
+  play: "播放 (空白鍵)"
+  pause: "暫停 (空白鍵)"
+  replay: "重播 (空白鍵)"
+  mute: "靜音 (M)"
+  unmute: "取消靜音 (M)"
+  failed: "無法播放影片：%{detail}"
+group_picture:
+  change_picture: 變更圖片
+  wrong_type: 請選擇 PNG 或 JPEG 圖片。
+  too_large: 請選擇小於 4 MB 的圖片。
+  unreadable: "無法使用這張圖片，請選擇其他圖片。"
+  in_flight: 群組圖片仍在變更中，請稍後再試。
+translation:
+  translate: 翻譯
+  never: "永不翻譯 %{language}"
+  working: 翻譯中...
+  failed: "無法翻譯。"
+  showing_original: 顯示原文
+  translated_from: "翻譯自 %{language}"
+  translated: 已翻譯
+  see_translation: 查看翻譯
+  see_original: 查看原文
+conversation:
+  tab:
+    posts: 貼文
+    shared: 共用
+    chat: 聊天
+    recap: 回顧
+  details:
+    open_channel: 開啟頻道詳細資料
+    close_channel: 關閉頻道詳細資料
+    open_chat: 開啟聊天詳細資料
+    close_chat: 關閉聊天詳細資料
+    in_this_chat: 在此聊天中
+    people: 人員
+    pinned: 已釘選
+    see_all: 查看全部
+    see_all_pinned: 查看所有已釘選貼文
+    see_all_shared: 查看所有共用檔案
+    see_all_people: 查看此聊天中的所有成員
+    back: 返回
+    pinned_post: 已釘選貼文
+  header:
+    back_to_channel: 返回頻道
+    conversation: 對話
+    not_up_to_date: 尚未同步最新狀態
+    loading_message: 正在載入訊息...
+    taking_longer: 載入時間比平時久...
+    loading_messages: 正在載入訊息...
+    external: "外部"
+    more_channel: "更多頻道選項"
+    more_chat: "更多聊天選項"
+    schedule_meeting: "排程會議"
+  pin:
+    fallback: 已釘選訊息
+    unpin_for_everyone: 為所有人取消釘選
+    position: "第 %{position} / %{total} 則"
+  deleted_tombstone: 此訊息已刪除。
+  undo_delete: 還原
+  older_failed: 無法載入較舊的訊息
+  copilot:
+    close: "關閉 %{name}"
+    failed: "%{name} 無法回覆："
+    greeting: "嗨，需要什麼協助嗎？"
+    message_to: "傳送訊息給 %{name}"
+    open: "開啟 %{name}"
+    reading: "%{name} 正在閱讀聊天內容..."
+    suggest_decisions: "這段對話做了哪些決定？"
+    suggest_open: "還有哪些待辦項目？"
+    suggest_summary: "整理這段聊天的摘要"
+    unavailable: "%{name} 需要已登入的帳戶。"
+  notes:
+    text: "這是專屬您自己的私人聊天空間，可用來記錄草稿、傳送檔案給自己，或熟悉聊天功能。"
+    title: "這是您的個人空間"
+  drop:
+    one_file: "1 個檔案"
+    files: "%{count} 個檔案"
+    attach_to: "拖放以附加至 %{title}"
+    chat_detail: "%{files}。圖片會直接插入訊息，其他檔案會上傳到您的 OneDrive。"
+    channel_detail: "%{files}。圖片會直接插入訊息，其他檔案會上傳到頻道的「檔案」。"
+    upload_to: "拖放以上傳至 %{title}"
+    library_detail: "%{files}。檔案會上傳到您目前開啟的資料夾。"
+    new_chat: "拖放以附加至新聊天"
+    new_chat_detail: "%{files}。圖片會插入訊息中；聊天建立後即可附加檔案。"
+  notice:
+    add_person: "請先新增至少一位聯絡人"
+    create_failed: "無法建立聊天。"
+    delete_failed: "刪除失敗：%{error}"
+    edit_failed: "編輯失敗"
+    edit_failed_restored: "編輯失敗：您的文字已還原至撰寫方塊"
+    folder_not_created: "未建立資料夾"
+    large_images: "大型圖片將以檔案形式上傳——請檢查草稿並按傳送"
+    link_copied: "已複製連結"
+    load_message_failed: "無法載入訊息：%{error}"
+    load_messages_failed: "無法載入多則訊息：%{error}"
+    load_post_failed: "無法載入貼文：%{error}"
+    load_replies_failed: "無法載入所有回覆：%{error}"
+    message_not_found: "找不到該訊息"
+    no_access: "沒有存取此聊天的權限"
+    not_connected: "未連線"
+    posted_without_banner: "已發佈，但 Teams 未接受橫幅圖片。"
+    not_connected_nothing_sent: "尚未連線：未傳送任何內容"
+    not_sent: "未傳送：%{error}"
+    reaction_failed: "心情回應失敗：%{error}"
+    read_only_edit: "唯讀模式：未儲存編輯"
+    read_only_not_deleted: "唯讀模式：未刪除訊息"
+    read_only_nothing_changed: "唯讀模式：未變更任何內容"
+    read_only_nothing_sent: "唯讀模式：未傳送任何內容"
+    read_only_reaction: "唯讀模式：未傳送心情回應"
+    recording_not_deleted: "未刪除錄製內容：%{reason}"
+    refresh_failed: "無法重新整理：%{error}"
+    schedule_failed: "無法排程：%{error}"
+    schedule_post_subject: "目前尚未支援排程含有主旨的貼文"
+    scheduled_edit_lost: "已無法變更此排程訊息：您的文字已還原至撰寫方塊"
+    seen: "已讀"
+    send_failed: "無法傳送訊息。"
+    sent: "已傳送"
+    still_creating: "仍在建立聊天中"
+    uploading: "正在上傳 %{count}..."
+  recap:
+    search_transcript: "搜尋逐字稿"
+  shared:
+    folder_name: "資料夾名稱"
+    not_uploaded: "未上傳 %{name}"
+  jump_to_newest: "跳至最新訊息"
+  select_chat: "請選擇一個聊天或頻道"
+  loading_older: "正在載入較舊的訊息"
+  loading_newer: "正在載入較新的訊息"
+  beginning: "這是對話的開端"
+  no_posts: "這個頻道還沒有貼文"
+proposal:
+  send_and_allow: 傳送並允許期間為
+  duration_minutes: "%{minutes} 分鐘"
+  duration_hours: "%{hours} 小時"
+  duration_hours_minutes: "%{hours} 小時 %{minutes} 分鐘"
+  free_writing: "%{agent} 可在未經審核下在此書寫至 %{time}"
+  free_writing_request: "%{agent} 請求在未經審核下繼續在此書寫 %{duration}"
+  free_writing_request_reason: "%{agent} 請求在未經審核下繼續在此書寫 %{duration}：%{reason}"
+  just_now: 剛剛
+  minutes_ago: "%{count} 分鐘前"
+  hours_ago: "%{count} 小時前"
+  days_ago: "%{count} 天前"
+  proposes_post: "%{agent} 建議發佈一則貼文"
+  proposes_reply: "%{agent} 建議回覆"
+  outdated: "%{agent} 的回覆已過時——您已在 %{time} 回應"
+  could_not_send: "無法傳送 - %{reason}"
+  read_only: "唯讀模式"
+  not_connected: "尚未連線"
+  mentions: "提及：%{names}"
+  edit: 編輯
+  discard: 捨棄
+  request_changes: 要求修改
+  request_changes_placeholder: "希望 %{agent} 修改什麼？"
+  send_feedback: "傳送給 %{agent}"
+  revision_waiting: "正在等待 %{agent} 依回饋改寫：%{feedback}"
+composer:
+  emoji_gifs_stickers: "表情符號、GIF 與貼圖"
+  placeholder: 輸入訊息
+  message_to: "傳送訊息給 %{name}"
+  reply_in_thread: 在討論串中回覆
+  spelling:
+    finding_suggestions: 正在尋找建議...
+    no_suggestions: 沒有建議
+    add_to_dictionary: 新增至字典
+  menu:
+    cut: 剪下
+    copy: 複製
+    paste: 貼上
+    select_all: 全選
+  attach:
+    attach_failed: "無法附加 %{name}。"
+    button: "附加檔案"
+    cloud_files: "附加雲端檔案"
+    failed: "無法載入檔案。"
+    loading: "載入中..."
+    no_recent: "您最近使用的檔案會顯示在這裡。"
+    no_results: "找不到檔案。"
+    opened_day: "%{count} 天前開啟"
+    opened_days: "%{count} 天前開啟"
+    opened_hour: "%{count} 小時前開啟"
+    opened_hours: "%{count} 小時前開啟"
+    opened_minute: "%{count} 分鐘前開啟"
+    opened_minutes: "%{count} 分鐘前開啟"
+    opened_now: "剛剛開啟"
+    recent: "最近的雲端檔案"
+    results: "雲端檔案"
+    search: "搜尋雲端檔案"
+    upload: "從這台裝置上傳"
+  cloud:
+    col_modified: "修改時間"
+    col_modified_by: "修改者"
+    col_name: "名稱"
+    col_opened: "開啟時間"
+    col_owner: "擁有者"
+    col_shared_by: "共用者"
+    col_shared_date: "共用日期"
+    documents: "文件"
+    empty: "這個資料夾是空的。"
+    home: "首頁"
+    hours_ago: "%{count} 小時前"
+    just_now: "剛剛"
+    minutes_ago: "%{count} 分鐘前"
+    my_files: "我的檔案"
+    quick_access: "快速存取"
+    shared: "已共用"
+    shared_with_you: "與我共用"
+  delivery:
+    send_as_standard: "以標準訊息傳送"
+  draft:
+    image: "圖片"
+  format:
+    automatic: "自動"
+    color_eucalyptus: "尤加利綠"
+    color_faded_jade: "淡翡翠綠"
+    color_fun_blue: "活力藍"
+    color_goldenrod: "金麒麟黃"
+    color_kobi_red: "柔粉紅"
+    color_mantis: "螳螂綠"
+    color_pale_rose: "淺玫瑰粉"
+    color_pear: "梨綠"
+    color_periwinkle_grey: "淡紫灰"
+    color_primrose: "櫻草黃"
+    color_red: "紅色"
+    color_regent_blue: "攝政藍"
+    color_rose_bud: "玫瑰蕾粉"
+    color_sunglow: "日暉黃"
+    color_tuscan_orange: "托斯卡納橘"
+    color_tyrian_purple: "皇家紫"
+    no_highlight: "無醒目提示色彩"
+    size_large: "大"
+    size_medium: "中"
+    size_small: "小"
+    hide: "隱藏格式設定選項 (%{shortcut})"
+    show: "顯示格式設定選項 (%{shortcut})"
+    bold: "粗體 (Ctrl+B)"
+    italic: "斜體 (Ctrl+I)"
+    underline: "底線 (Ctrl+U)"
+    strike: "刪除線 (Ctrl+Alt+X)"
+    superscript: "上標 (Ctrl+Shift+=)"
+    subscript: "下標 (Ctrl+=)"
+    size_normal: "一般文字"
+    code: "程式碼 (Ctrl+Shift+C)"
+    link: "連結 (Ctrl+K)"
+    bulleted: "項目符號清單"
+    numbered: "編號清單"
+    quote: "引述 (Ctrl+Alt+4)"
+    table: "插入表格"
+    table_insert: "插入欄或列 (Ctrl+Alt+=)"
+    table_remove: "刪除欄、列或表格 (Ctrl+Alt+-)"
+    highlight: "文字醒目提示色彩"
+    font_color: "字型色彩"
+    paragraph_style: "豐富格式"
+    clear: "清除所有格式"
+    outdent: "減少縮排"
+    indent: "增加縮排"
+    code_block: "程式碼區塊 (Ctrl+Shift+B)"
+    rule: "插入水平線"
+    font_size: "字型大小"
+    more: "更多選項"
+    link_apply: "套用"
+    link_invalid: "僅支援 http、https 與 mailto 連結"
+    style_paragraph: "段落"
+    style_heading_1: "標題 1"
+    style_heading_2: "標題 2"
+    style_heading_3: "標題 3"
+  mention:
+    channel: "頻道"
+    tag: "標籤"
+    team: "團隊"
+  plus:
+    schedule_meeting: "排程會議"
+    schedule_message: "排程訊息"
+    title: "動作與應用程式"
+  post:
+    announcement: "公告"
+    audience_many: "將有 %{count} 人看到您的訊息。"
+    audience_one: "將有 1 人看到您的訊息。"
+    headline: "輸入標題"
+    post: "貼文"
+    subheading: "新增副標題"
+    subject: "新增主旨"
+    upload_image: "上傳圖片"
+  render:
+    editing: "正在編輯訊息"
+    editing_scheduled: "正在編輯排程訊息 - %{time}"
+    markdown_formatted: "由 Markdown 格式化"
+    plain_text: "純文字"
+    replying_to: "正在回覆 %{name}"
+  rewrite:
+    adjust: "調整"
+    adjust_casual: "輕鬆口吻"
+    adjust_concise: "精簡"
+    adjust_confident: "自信"
+    adjust_enthusiastic: "熱情"
+    adjust_longer: "更詳細"
+    adjust_professional: "專業"
+    button: "使用 Copilot 撰寫"
+    custom: "自訂"
+    custom_placeholder: "描述要如何調整，例如：語氣更親切一點"
+    disclaimer: "AI 產生的內容可能不正確"
+    empty: "請先輸入訊息，再讓 %{name} 幫您改寫。"
+    failed: "%{name} 無法改寫這段內容："
+    proofread: "校對"
+    replace: "取代"
+    rewrite: "改寫"
+    switch_hint: "請在「設定 > 代理程式 > 協作寫作模型」選擇其他模型。"
+    text_only: "%{name} 只能改寫文字，請先將圖片與表格移出訊息。"
+    with: "使用 %{name} 改寫"
+    writing: "%{name} 正在撰寫..."
+  schedule:
+    bad_time: "請輸入例如 14:30 的時間格式。"
+    blocked_blank: "尚無可排程的內容"
+    blocked_editing: "編輯訊息時無法排程"
+    blocked_files: "目前尚未支援排程含圖片或檔案的訊息"
+    blocked_mentions: "目前尚未支援排程含 @提及 的訊息"
+    blocked_new_chat: "尚未支援在新建聊天中排程"
+    blocked_notes: "您的私人空間不支援排程傳送"
+    blocked_read_only: "唯讀模式"
+    blocked_replies: "目前尚未支援排程回覆"
+    blocked_reply: "請開啟對話再排程回覆"
+    confirm: "排程"
+    custom: "自訂..."
+    send: "排程傳送"
+  slash:
+    desc_available: "將狀態設為有空"
+    desc_away: "將狀態設為離開"
+    desc_brb: "將狀態設為馬上回來"
+    desc_busy: "將狀態設為忙碌中"
+    desc_dnd: "將狀態設為請勿打擾"
+    desc_goto: "直接前往特定聊天或頻道"
+    desc_leavechat: "離開聊天"
+    desc_mute: "將聊天設為靜音"
+    desc_offline: "將狀態設為離線"
+    desc_reset: "重設您的線上狀態"
+    desc_schedulemessage: "排程訊息"
+    desc_settings: "開啟設定"
+    desc_shortcuts: "開啟鍵盤快速鍵"
+    desc_unmute: "取消聊天靜音"
+    done_available: "您的狀態已設為有空。"
+    done_away: "您的狀態已設為離開。"
+    done_brb: "您的狀態已設為馬上回來。"
+    done_busy: "您的狀態已設為忙碌中。"
+    done_dnd: "您的狀態已設為請勿打擾。"
+    done_offline: "您的狀態已設為離線。"
+    done_reset: "您的線上狀態已重設。"
+    header: "指令"
+    no_results: "沒有結果"
+  table:
+    insert: "插入 %{columns}x%{rows} 表格"
+  toolbar:
+    link_placeholder: "貼上或輸入連結"
+  upload:
+    paste_failed: "無法貼上 %{name}。"
+  table_edit:
+    insert_row_above: "在上方插入列"
+    insert_row_below: "在下方插入列"
+    insert_column_left: "在左側插入欄"
+    insert_column_right: "在右側插入欄"
+    delete_row: "刪除列"
+    delete_column: "刪除欄"
+    delete_table: "刪除表格"
+  code_plain_text: "純文字"
+fun_picker:
+  popular: 熱門
+  recent: 最近使用
+  custom: 自訂
+  all_emojis: 所有表情符號
+  search_emoji: 搜尋表情符號
+  search_gifs: 搜尋 GIF
+  search_stickers: 搜尋貼圖
+  results: 結果
+  no_emoji_found: 找不到表情符號
+  no_emoji_results: "找不到符合「%{query}」的表情符號"
+  no_gifs: 找不到 GIF
+  no_gifs_results: "找不到符合「%{query}」的 GIF"
+  gifs_failed: 無法載入 GIF。
+  gifs_disabled: 您的組織已停用 GIF 功能。
+  no_stickers_results: "找不到符合「%{query}」的貼圖"
+  powered_by_giphy: "由 GIPHY 提供"
+  tab_emoji: "表情符號"
+  tab_gif: "GIF"
+  tab_sticker: "貼圖"
+typing:
+  one_on_one: 正在輸入...
+  named: "%{name} 正在輸入..."
+  many: "有 %{count} 人正在輸入..."
+  tooltip_one: "%{name} 正在輸入"
+  tooltip_two: "%{first} 和 %{second} 正在輸入"
+  tooltip_many: 正在輸入
+base:
+  agent_problem:
+    unknown_placeholder: "未知的預留位置 %{placeholder}"
+    empty_command: "指令不可為空"
+    unknown_agent: "此代理程式已不存在"
+  drive:
+    one_item: "1 個項目"
+    items: "%{count} 個項目"
+    earlier: "更早之前"
+  download:
+    download: "下載"
+    saving: "正在儲存"
+    show_in_folder: "在資料夾中顯示：%{path}"
+    save_failed: "儲存失敗：%{reason}。點選即可重試"
+  recap:
+    empty: "此會議沒有錄製內容或逐字稿。"
+    no_transcript: "此錄製內容沒有逐字稿。"
+    attendance_off: "您的組織已關閉出席報告功能。"
+    attendance_failed: "無法載入出席紀錄。"
+    delete_question: "要為所有人刪除此錄製內容嗎？"
+    expires_today: "今天到期"
+    expires_in_one_day: "將於 1 天後到期"
+    expires_in_days: "將於 %{days} 天後到期"
+    span_under_minute: "< 1 分鐘"
+    span_minutes: "%{minutes} 分鐘"
+    span_hours: "%{hours} 小時"
+    span_hours_minutes: "%{hours} 小時 %{minutes} 分鐘"
+    default_file_name: "會議錄製"
+  schedule:
+    past: "該時間已經過去。"
+    too_far: "Teams 最多支援排程未來 7 天內的訊息。"
+    later_today: "今天稍後"
+    tomorrow_morning: "明天上午"
+    monday_morning: "週一上午"
+  taskbar:
+    unread_chats: "未讀聊天"
+state:
+  activity:
+    filter:
+      all: "全部"
+      mentions: "@提及"
+      unread: "未讀"
+      replies: "回覆"
+      reactions: "心情回應"
+      missed_calls: "未接來電"
+    empty:
+      all: "尚無動態"
+      mentions: "沒有提及"
+      unread: "沒有未讀項目"
+      replies: "沒有回覆"
+      reactions: "沒有心情回應"
+      missed_calls: "沒有未接來電"
+    bucket:
+      earlier: "更早之前"
+    preview:
+      sent_file: "傳送了檔案"
+      sent_image: "傳送了圖片"
+      sent_card: "傳送了卡片"
+      unavailable: "無法預覽"
+      deleted: "此訊息已刪除。"
+      forwarded: "已轉寄的訊息"
+      meeting: "Teams 會議"
+      reply_with_quote: "已引述並回覆"
+    recap_ready: "會議回顧已就緒"
+    recap_ready_subject: "回顧已就緒：%{subject}"
+  absence:
+    out_of_office: "%{name} 目前不在辦公室，可能無法即時回覆"
+  action_failed: "%{label} 失敗：%{reason}"
+  cancelled: "已取消"
+  read_only:
+    chat: "唯讀模式：未變更聊天"
+    forward: "唯讀模式：未轉寄訊息"
+    status: "唯讀模式：未變更狀態"
+    sections: "唯讀模式：未變更區段"
+    chat_not_created: "唯讀模式：未建立聊天"
+  label:
+    mark_unread: "標示為未讀"
+    mute: "靜音"
+    unmute: "取消靜音"
+    change_notifications: "變更通知設定"
+    hide: "隱藏"
+    undo: "復原"
+    leave_chat: "離開聊天"
+    remove_from_chat: "從聊天中移除"
+    add_people: "新增人員"
+    remove_history: "移除聊天記錄"
+    rename_group: "重新命名群組聊天"
+    change_picture: "變更群組圖片"
+    chat_list_setting: "聊天清單設定"
+    skin_tone: "膚色"
+    setting: "設定"
+    sound_setting: "音效設定"
+    chat_notifications: "聊天通知"
+    status: "狀態"
+    status_message: "狀態訊息"
+    save: "儲存"
+    unsave: "取消儲存"
+    pin: "釘選"
+    unpin: "取消釘選"
+    move_section: "移動區段"
+    translation_language: "翻譯語言"
+    translation_setting: "翻譯設定"
+    default_reactions: "自訂預設心情回應"
+  chat:
+    hidden: "已隱藏「%{title}」"
+    only_you: "（只有您自己）"
+    unknown_user: "未知使用者"
+  work_location:
+    set: "設定工作地點"
+    office: "在辦公室"
+    office_planned: "計畫在辦公室"
+    office_checked_in: "已打卡於辦公室"
+    remote_planned: "計畫遠端工作"
+    remote: "遠端工作中"
+  message:
+    link_copied: "已複製連結"
+    copy_link_failed: "複製連結失敗：%{reason}"
+    unknown_author: "未知"
+  receipt:
+    sent: "已傳送"
+    seen_by_everyone: "所有人都已讀"
+    seen_by: "%{names} 已讀"
+    seen: "已讀"
+  replies:
+    count_one: "%{count} 則回覆"
+    count_other: "%{count} 則回覆"
+    from_one: "來自 %{people} 的 %{count} 則回覆"
+    from_other: "來自 %{people} 的 %{count} 則回覆"
+    two: "%{first} 和 %{second}"
+    three: "%{first}、%{second} 和 %{third}"
+    many: "%{first}、%{second} 以及其他 %{count} 人"
+  reply_excerpt:
+    image: "圖片"
+    message: "訊息"
+  unknown_user: "未知使用者"
+  someone: "某人"
+  call:
+    meeting: "會議"
+    missed: "未接來電"
+    day_one: "1 天"
+    day_other: "%{count} 天"
+    started_recording_period: "%{name} 已開始錄製。"
+    stopped_recording_period: "%{name} 已停止錄製。"
+    started_recording: "%{name} 已開始錄製"
+    saved_and_expires: "%{saved}，並將於 %{days} 後到期。"
+    recording_saved_yours: "錄製內容已儲存至您的 OneDrive"
+    recording_saved_owner: "錄製內容已儲存至 %{owner} 的 OneDrive"
+    recording_saved: "錄製內容已儲存至 OneDrive"
+    title_missed: "未接來電"
+    title_call_started: "通話已開始"
+    title_call_ended: "通話已結束"
+    title_meeting_started: "會議已開始"
+    title_meeting_ended: "會議已結束"
+    title_recording_started: "已開始錄製"
+    title_recording_stopped: "已停止錄製"
+    title_recording_ready: "錄製內容已就緒"
+    title_transcript_started: "已開始轉錄"
+    title_colon: "%{title}："
+    title_period: "%{title}。"
+    duration_hours: "%{n} 小時"
+    duration_minutes: "%{n} 分鐘"
+    duration_seconds: "%{n} 秒"
+  forward:
+    forward: "轉寄"
+    this_message: "此訊息"
+    multiple_messages: "多則訊息"
+    select_message: "選取訊息"
+    next: "下一步"
+    selected: "已選取 %{count} 則"
+    limit_reason: "每次最多只能轉寄 5 則訊息。"
+    image_limit_reason: "無法轉寄包含超過 5 張圖片的訊息。"
+    undelivered_reason: "尚未送達的訊息無法轉寄。"
+    scheduled_reason: "排程訊息必須在傳送後才能轉寄。"
+    default_reason: "無法轉寄此訊息。"
+    loading: "正在載入轉寄訊息"
+    unavailable: "無法取得原始訊息"
+  importance:
+    important: "重要！"
+    urgent: "緊急！"
+    urgent_toast: "%{sender} 傳送了一則緊急訊息"
+  notifications:
+    turn_off: "關閉通知"
+    turn_on: "開啟通知"
+  post_follow:
+    turned_on: "已開啟通知"
+    turned_off: "已關閉通知"
+    turn_on_failed: "無法開啟通知"
+    turn_off_failed: "無法關閉通知"
+  presence:
+    notify_when_available: "在對方有空時通知我"
+    manage_notifications: "管理狀態通知"
+    notifications_description: "持續追蹤聯絡人的狀態，並在對方顯示為有空或離線時收到通知。"
+    turn_off: "關閉"
+    now_available: "目前有空"
+    now_offline: "目前離線"
+    following: "您現在正追蹤 %{name} 的線上狀態"
+    unfollowing: "您已停止追蹤 %{name} 的線上狀態"
+    out_of_office: "不在辦公室"
+    in_call: "通話中"
+    in_meeting: "會議中"
+    presenting: "正在簡報"
+  find:
+    find_in_chat: "在聊天中尋找"
+    find_in_channel: "在頻道中尋找"
+    empty_hint: "尋找此聊天中分享的訊息和連結。"
+    no_results_chat: "在此聊天中找不到任何結果"
+    no_results_channel: "在此頻道中找不到任何結果"
+    load_error: "載入結果時發生錯誤。"
+    loading: "正在擷取資料..."
+    from: "寄件者"
+    date: "日期"
+    has_attachment: "包含附件"
+    mentions: "@提及"
+    this_month: "本月"
+    last_month: "上個月"
+    no_results_filters: "套用篩選條件後，找不到符合「%{term}」的結果。"
+  pause:
+    menu_label: "暫停通知"
+    paused_until: "已暫停（%{until}）"
+  restore_failed: "還原訊息失敗，請再試一次"
+  share_outlook: "分享至 Outlook"
+  channel:
+    notifications: "頻道通知"
+    pin: "釘選"
+    unpin: "取消釘選"
+    show: "顯示"
+    hide: "隱藏"
+    edit: "編輯頻道"
+    manage: "管理頻道"
+    delete: "刪除頻道"
+    add: "新增頻道"
+    manage_team: "管理團隊"
+    copy_failed: "複製連結失敗：%{reason}"
+    open_web_failed: "無法在網頁版開啟 Teams：%{reason}"
+    copied_to_clipboard: "已複製到剪貼簿"
+    pinned_cannot_hide: "無法隱藏已釘選的頻道。"
+    pin_failed: "無法釘選頻道。"
+    unpin_failed: "無法取消釘選頻道。"
+    show_failed: "無法顯示頻道。"
+    hide_failed: "無法隱藏頻道。"
+    team_show_failed: "無法顯示團隊。"
+    team_hide_failed: "無法隱藏團隊。"
+    pin_post_title: "釘選到頻道中"
+    pin_post_body: "這則訊息將為檢視此頻道的所有人釘選。"
+    unpin_post_title: "要取消釘選這則訊息嗎？"
+    unpin_post_body: "這則訊息將為檢視此頻道的所有人取消釘選。"
+    post_pinned: "已釘選貼文"
+    post_unpinned: "已取消釘選貼文"
+    post_pin_failed: "無法釘選貼文。"
+    post_unpin_failed: "無法取消釘選貼文。"
+    title_fallback: "頻道"
+  team_admin:
+    create_failed: "無法建立頻道。"
+    edit_failed: "尚未重新命名頻道。"
+    name_characters: "頻道名稱不可包含 ~ # % & * { } + / \\ : < > ? | ' \" , 或 .."
+    name_edges: "頻道名稱不可用 _ 或 . 開頭，也不可用 . 結尾"
+    name_length: "頻道名稱最多只能包含 50 個字元。"
+    delete_failed: "無法刪除 %{name} 頻道，請再次嘗試刪除。"
+    deleted: "已刪除 %{name}"
+  filters:
+    more: "更多篩選條件"
+    fewer: "較少篩選條件"
+  profile:
+    email_copied: "已複製電子郵件"
+    no_chat_yet: "尚未與此人建立聊天"
+    chat_open_failed: "無法開啟聊天：%{reason}"
+    local_time: "當地時間 %{time}"
+    status_local_time: "%{availability} - 當地時間 %{time}"
+  reactions:
+    and_last: "%{names} 和 %{last}"
+    and_others: "%{names} 以及其他 %{count} 人"
+    all: "全部"
+  notify:
+    new_message: "新訊息"
+    image: "圖片"
+    file: "檔案"
+    direct: "私人訊息"
+    group_people: "群組（%{count} 人）"
+  scheduled:
+    row_time: "已排程 %{when}"
+  viewer:
+    today_time: "今天 %{time}"
+  outbox:
+    unreadable: "無法讀取已儲存的訊息"
+  org:
+    not_saved: "未儲存 %{file}"
+  share:
+    no_link: "找不到訊息連結：%{reason}"
+  support:
+    open_folder: "開啟資料夾"
+    package_ready: "支援套件已就緒：%{folder}。請將這些檔案附加到 GitHub Issue。"
+  calendar:
+    caldav_no_calendars: "此 CalDAV 帳戶中找不到活動行事曆"
+    caldav_url_empty: "CalDAV 網址為空"
+    url_credentials: "請將使用者名稱與應用程式密碼填入表單欄位中，不要寫在網址裡"
+    ics_url_empty: "ICS 網址為空"
+    ics_scheme: "不支援的 ICS 網址架構：%{scheme}"
+    caldav_password_missing: "缺少 %{user} 的 CalDAV 密碼：%{error}"
+    caldav_account_missing: "缺少 CalDAV 帳戶"
+    caldav_address_missing: "缺少 CalDAV calendar-user-address"
+    google_account_missing: "缺少 Google 帳戶"
+    google_credentials_missing: "缺少憑證；請重新登入"
+    google_refresh_failed: "更新 Google 權杖失敗：%{error}"
+  team:
+    not_connected: "尚未連線"
+    members_failed: "無法載入成員，請稍後再試。"
+  card:
+    not_connected: "尚未連線"
+    read_only: "唯讀模式"
+    cancelled: "已取消"
+    search_failed: "搜尋失敗"
+    unreadable: "無法讀取卡片"
+    invalid_value: "無效的值"
+  corner:
+    top_left: "左上角"
+    top_right: "右上角"
+    bottom_left: "左下角"
+    bottom_right: "右下角"
+  delivery:
+    button_title: "設定傳遞選項"
+    urgent_too_many: "在超過 20 人的聊天室中無法使用"
+    standard: "標準"
+    standard_content: "訊息會以一般方式傳送"
+    important: "重要"
+    important_content: "訊息將會標示為重要"
+    urgent: "緊急"
+    urgent_content: "每 2 分鐘通知收件者一次，持續 20 分鐘"
+    banner_many: "每 2 分鐘通知收件者一次，持續 20 分鐘"
+    banner_one: "每 2 分鐘通知收件者一次，持續 20 分鐘"
+  roster:
+    join_two: "%{first} 和 %{second}"
+    join_others: "%{first} 以及其他 %{count} 人"
+    left: "%{initiator} 已離開聊天。"
+    renamed: "%{initiator} 已將群組名稱變更為 %{topic}。"
+    renamed_none: "%{initiator} 已移除此對話的群組名稱。"
+    removed: "%{initiator} 已將 %{targets} 移出聊天。"
+    invited_one: "已邀請 %{targets} 加入會議。"
+    invited_many: "已邀請 %{targets} 加入會議。"
+    meeting_named: "%{initiator} 已將會議命名為 %{topic}。"
+    unnamed_app: "應用程式"
+    app_added: "%{initiator} 已將 %{app} 新增至聊天。"
+    added: "%{initiator} 已將 %{targets} 新增至聊天。"
+    added_all_history: "%{initiator} 已將 %{targets} 新增至聊天，並分享所有聊天記錄。"
+    added_history_day: "%{initiator} 已將 %{targets} 新增至聊天，並分享過去 1 天的聊天記錄。"
+    added_history_days: "%{initiator} 已將 %{targets} 新增至聊天，並分享過去 %{days} 天的聊天記錄。"
+activity:
+  a_team: "團隊"
+  added_you: "%{actor} 已將您新增至 %{team}"
+  agent_proposals: "代理程式提案"
+  asked_join_meeting: "%{actor} 邀請您加入會議"
+  chat_with: "與 %{names} 聊天"
+  made_owner: "%{actor} 已將您設為 %{team} 的擁有者"
+  mark_read: "標示為已讀"
+  mentioned_channel: "%{names} 提及了頻道"
+  mentioned_everyone: "%{names} 提及了所有人"
+  mentioned_name: "%{names} 提及了 %{target}"
+  mentioned_team: "%{names} 提及了團隊"
+  mentioned_you: "%{names} 提及了您"
+  missed_call_from: "來自 %{actor} 的未接來電"
+  missed_calls: "%{count} 通未接來電"
+  posted_new_message: "%{names} 張貼了新訊息"
+  reacted: "%{names} 對您的訊息傳送了心情回應"
+  reaction_to: "%{glyphs} 回應給：%{preview}"
+  replied: "%{names} 已回覆"
+  replied_to_message: "%{names} 回覆了訊息"
+  replied_to_post: "%{names} 回覆了您的貼文"
+  voicemail_from: "來自 %{actor} 的語音留言"
+add_people:
+  all_history: "包含所有聊天記錄"
+  no_history: "不包含聊天記錄"
+  some_history: "包含過去幾天的聊天記錄："
+  title: "新增人員"
+announcement:
+  indigo: "靛藍"
+  orange_sherbet: "雪酪橘"
+  periwinkle: "長春花紫"
+  rose: "玫瑰粉"
+attachments:
+  empty_file: "%{name} 是空白檔案。"
+  kind_archive: "壓縮檔"
+  kind_excel: "Excel 試算表"
+  kind_file: "檔案"
+  kind_image: "圖片"
+  kind_loop: "Loop 元件"
+  kind_pdf: "PDF 文件"
+  kind_powerpoint: "PowerPoint"
+  kind_video: "影片"
+  kind_word: "Word 文件"
+  limit_many: "每則訊息最多可附加 %{max} 個檔案，有 %{dropped} 個檔案未加入。"
+  limit_one: "每則訊息最多可附加 %{max} 個檔案，有 1 個檔案未加入。"
+  loading_image: "正在載入圖片"
+  not_shared: "您的組織不允許分享至此聊天，其他成員可能需要要求存取權限。"
+  read_failed: "無法讀取 %{name}。"
+  reading: "讀取中..."
+  sent_as_file: "%{size}，以檔案形式傳送"
+  share_failed: "分享失敗。"
+  too_large: "%{name} 超過 %{size} MB。"
+  upload_failed: "上傳失敗。"
+  uploading: "正在上傳 %{percent} %"
+card:
+  collapse: "摺疊"
+  copy_code: "複製程式碼"
+  expand_lines: "展開（還有 %{hidden} 行）"
+  more_actions: "更多動作"
+  not_supported: "此應用程式不支援"
+  add_app_unavailable: "不支援新增應用程式"
+channel_dialog:
+  channel_name: "頻道名稱"
+  choose_type: "選擇頻道類型"
+  create_title: "為「%{team}」團隊建立頻道"
+  delete_private: "確定要刪除 %{channel} 頻道嗎？所有檔案與對話都將被刪除。"
+  delete_standard: "確定要刪除 %{channel} 頻道嗎？所有對話都將被刪除。"
+  delete_title: "刪除頻道"
+  description: "描述"
+  description_optional: "描述（選填）"
+  description_placeholder: "提供描述以協助其他人找到合適的頻道"
+  edit_title: "編輯「%{team}」團隊中的「%{channel}」頻道"
+  name_placeholder: "可使用字母、數字與空格"
+  private: "私人：僅限特定團隊成員存取"
+  standard: "標準：團隊中的所有人皆可存取"
+chat_menu:
+  all_new_messages: "所有新訊息"
+  desktop_match: "符合所有聊天的設定"
+  desktop_off: "不要接收桌面通知"
+  desktop_preference: "設定桌面通知偏好"
+  hide: "隱藏"
+  leave: "離開聊天..."
+  leave_many: "其他成員會看見您已離開。必須由其他人將您重新加入，才能回到聊天中。"
+  leave_n: "其他 %{count} 位成員會看見您已離開。必須由其他人將您重新加入，才能回到聊天中。"
+  leave_one: "另一位成員會看見您已離開。必須由對方將您重新加入，才能回到聊天中。"
+  leave_title: "確定要離開「%{title}」嗎？"
+  let_agents_write: 允許代理程式在此書寫
+  let_agents_write_hint: 免審核，持續
+  until_end_of_day: 直到今日結束
+  stop_agents_writing: "停止（原定至 %{time}）"
+  manage_notifications: "管理通知"
+  mark_read: "標示為已讀"
+  mark_unread: "標示為未讀"
+  move_to_section: "移至區段"
+  mute: "靜音"
+  notification_mode: "聊天通知模式"
+  remove_from_section: "從區段移除"
+  remove_history: "移除聊天記錄"
+  remove_history_text: "這會將此聊天從您的清單與搜尋結果中移除，僅影響您自己。"
+  remove_history_title: "要移除聊天記錄嗎？"
+  unmute: "取消靜音"
+chat_pop_out:
+  pop_in: "收回主視窗"
+  pop_out: "彈出聊天"
+emoji_popup:
+  close: "關閉"
+  insert: "插入"
+  select: "選取"
+forward:
+  action: "轉寄"
+  sent_to: "已轉寄至 %{title}"
+  attachment: "附件"
+  message_placeholder: "新增訊息（選填）"
+  not_connected: "未連線"
+  read_only: "唯讀模式：未轉寄訊息"
+  search_placeholder: "搜尋聊天與頻道"
+  subtitle: "您可以轉寄至任何聊天或頻道。"
+  title: "轉寄此訊息"
+  to: "收件者：%{title}"
+group_name:
+  button_tooltip: "為群組聊天命名"
+  field_label: "群組名稱"
+  invalid_character: "群組名稱中不可包含無效字元 '%{character}'。"
+  placeholder: "輸入群組名稱"
+  too_long: "群組名稱長度不可超過 %{max} 個字元。"
+image_menu:
+  copy: "複製圖片"
+  download: "下載"
+  share: "分享"
+image_viewer:
+  copy_image: "複製圖片 (Ctrl C)"
+  forward: "轉寄"
+  forward_read_only: "唯讀模式：未轉寄訊息"
+  image_copied: "已複製圖片"
+  loading: "正在載入圖片"
+  open_photos: "在「照片」中開啟"
+  path_copied: "已複製檔案路徑"
+  rotate: "旋轉 (R)"
+  rotate_failed: "無法旋轉"
+  rotating: "正在旋轉"
+  save_as: "另存新檔 (Ctrl S)"
+  save_failed: "無法儲存圖片"
+  saved: "已儲存 %{name}"
+  unavailable: "無法使用圖片"
+  zoom_in: "放大 (Ctrl +)"
+  zoom_out: "縮小 (Ctrl -)"
+meeting_proposal:
+  invites: "邀請 %{names}"
+  proposes: "%{agent} 建議建立會議 - %{age}"
+members:
+  add_people: "新增人員"
+  people_count: "人員 (%{count})"
+  remove_detail: "對方仍可存取先前的聊天記錄。"
+  remove_from_chat: "從聊天中移除"
+  remove_title: "要將 %{name} 從對話中移除嗎？"
+  view_and_add: "檢視與新增參與者"
+message_menu:
+  agents: "代理程式"
+  copy_text: "複製文字"
+  edit: "編輯"
+  manage_actions: "管理動作..."
+  mark_unread: "標示為未讀"
+  pin: "為所有人釘選"
+  refresh_card: "重新整理卡片"
+  reply: "回覆"
+  save: "儲存此訊息"
+  translation: "翻譯"
+  unpin: "取消釘選"
+  unsave: "取消儲存此訊息"
+message_row:
+  edited: "已編輯"
+  forwarded: "已轉寄"
+  new: "新訊息"
+  scheduled_change_failed: "無法變更排程訊息。"
+  scheduled_failed: "無法在排程時間傳送。"
+  send_failed: "傳送失敗。"
+  send_now: "立即傳送"
+new_chat:
+  group_name_placeholder: "群組名稱（選填）"
+  name: "名稱"
+  new_group: "包含您與其他 %{count} 人的新群組聊天"
+  no_messages: "尚無訊息，打聲招呼吧。"
+  no_people: "找不到符合「%{query}」的人員"
+  people: "人員"
+  search_failed: "搜尋失敗"
+  searching: "搜尋中..."
+  starting_hint: "請在下方輸入您的第一則訊息。"
+  starting_title: "您正開始一段新對話"
+  suggested: "建議聯絡人"
+  to_placeholder: "輸入名稱或電子郵件"
+  to_label: "收件者："
+notice_toast:
+  update_failed: "更新失敗：%{message}"
+post_card:
+  announcement: "公告"
+  post: "貼文"
+  post_in_channel: "在頻道中張貼"
+profile_card:
+  audio_call_with: "與 %{name} 進行語音通話"
+  contact: "聯絡資訊"
+  copy_email: "複製電子郵件"
+  direct_reports: "%{count} 位直屬部屬"
+  email: "電子郵件"
+  load_failed: "無法載入個人檔案詳細資料。"
+  manager: "主管"
+  one_direct_report: "1 位直屬部屬"
+  organization: "組織"
+  schedule_meeting: "排程會議"
+  unknown_person: "未知人員"
+  video_call_with: "與 %{name} 進行視訊通話"
+quick_view:
+  unknown_author: "未知"
+  unsave: "取消儲存"
+reactions:
+  choose_emoji: "選擇表情符號"
+  customize_description: "點選下方任一個心情回應，然後選擇要替換的表情符號。"
+  customize_title: "自訂您在 Teams 中的心情回應與外觀"
+  customize_tooltip: "自訂預設心情回應"
+  no_emoji_found: "找不到表情符號"
+  remove: "移除心情回應"
+  results: "結果"
+  search_emoji: "搜尋表情符號"
+  skin_tone_text: "選擇膚色。選擇後，心情回應與表情符號都會套用此膚色。"
+recap:
+  attendance: "出席紀錄"
+  audio_only: "僅限音訊"
+  download_docx: "下載 .docx"
+  download_vtt: "下載 .vtt"
+  duration: "時間長度"
+  files: "檔案"
+  joined: "已加入"
+  left: "已離開"
+  loading_attendance: "正在載入出席紀錄..."
+  loading_recording: "正在載入錄製內容..."
+  loading_transcript: "正在載入逐字稿..."
+  name: "名稱"
+  no_attendees: "沒有記錄任何出席者。"
+  no_lines: "沒有符合的文字內容。"
+  play: "播放"
+  recording: "錄製"
+  recording_unavailable: "無法取得錄製內容：%{reason}"
+  transcript: "逐字稿"
+  transcript_unavailable: "無法取得逐字稿：%{reason}"
+rsvp:
+  send_response: "傳送回應"
+scheduled_toolbar:
+  edit: "編輯"
+section_dialog:
+  name_placeholder: "區段名稱"
+  rename: "重新命名"
+share_bar:
+  keep_visible: "保持工具列顯示"
+  unpin: "取消釘選工具列"
+shared_tab:
+  copy_links: "複製連結 (%{count})"
+  create_hint: "按 Enter 建立，按 Esc 取消"
+  empty_library: "尚無檔案。請上傳或將檔案拖放到這裡。"
+  empty_messages: "此頻道尚未分享任何檔案或連結。"
+  failed_retry: "失敗，點選重試"
+  filter_all: "全部"
+  filter_files: "檔案"
+  filter_links: "連結"
+  in_library: "於檔案庫中"
+  in_messages: "於訊息中"
+  load_failed: "無法載入檔案：%{reason}"
+  modified: "修改時間"
+  modified_by: "修改者"
+  name: "名稱"
+  new_folder: "新增資料夾"
+  open_sharepoint: "在 SharePoint 中開啟 ↗"
+  saved: "已儲存"
+  size: "大小"
+switcher:
+  message_in_conversation: "於 %{conversation}"
+  group_channels: "頻道"
+  group_chat_subtitle: "群組聊天，共 %{count} 位參與者"
+  group_chats: "聊天"
+  group_messages: "訊息"
+  group_people: "人員"
+  hint_close: "Esc 關閉"
+  hint_open: "Enter 開啟"
+  hint_select: "方向鍵選取"
+  placeholder: "跳至聊天、頻道、人員或訊息"
+  unknown_sender: "未知"
+team_page:
+  loading: "正在載入成員..."
+  member: "成員"
+  members: "成員"
+  members_and_guests: "成員與來賓"
+  no_match: "找不到符合「%{query}」的成員"
+  open_in_browser: "在瀏覽器中開啟"
+  owner: "擁有者"
+  owners: "擁有者"
+  search_placeholder: "搜尋成員"
+title_bar:
+  demo: "示範"
+  read_only: "唯讀"
+transfer:
+  consult_first: "先諮詢對方"
+  invite_people: "邀請人員"
+  search_people: "搜尋人員"
+  transfer_call: "轉接通話"
+  transfer_now: "立即轉接"
+window_zoom:
+  default_size: "預設大小"
+  maximum: "最大縮放"
+  minimum: "最小縮放"
+  reset: "重設縮放"
+  zoom: "縮放"
+  zoom_in: "放大"
+  zoom_out: "縮小"
+  zoomed_in: "已放大"
+  zoomed_out: "已縮小"
+agent_run:
+  queued: "排隊中"
+  starting: "正在啟動"
+  api_retry_message: "API 無回應 - 正在重試 (%{message})"
+  api_retry_minutes: "API 無回應 - %{count} 分鐘後重試"
+  api_retry_seconds: "API 無回應 - %{count} 秒後重試"
+  mcp_unavailable: "MCP 伺服器未執行 - 代理程式無法回覆"
+  mcp_tools_unavailable: "無法使用 MCP 工具：%{error}"
+  mcp_off: "MCP 伺服器已關閉 - 無法建立回覆提案"
+  stopping: "正在停止"
+  done: "完成"
+  done_line: "完成 - %{line}"
+  interrupted: "已中斷 - 執行期間應用程式已關閉"
+  cancelled: "執行已取消"
+  could_not_resume: "無法繼續 - %{reason}"
+  delivered_to: "已傳送給 %{name}"
+  delivered_text: "回覆已送達並存為 Teams 草稿。"
+  opened_in_terminal: "已在終端機開啟工作階段 - 已取消傳送"
+  resuming: "工作階段已結束 - 正在繼續"
+  resumed: "重啟後已恢復執行"
+  action_gone: "此動作已不存在"
+  action_agent_gone: "此動作的代理程式已不存在"
+  message_gone: "該訊息已無法使用"
+  run_gone: "此執行紀錄已不存在"
+  agent_gone: "此執行的代理程式已不存在"
+  could_not_start: "無法啟動代理程式：%{error}"
+  could_not_open: "無法開啟工作階段：%{error}"
+  not_from_app: "此工作階段不是從本應用程式啟動的，請在終端機中開啟"
+  wsl_distro: "WSL - %{distro}"
+  wakes_up: "將於 %{time} 喚醒 - %{reason}"
+  revision_requested: "已要求修改 - %{feedback}"
+  woke_up: "已喚醒 - %{reason}"
+  age_now: "剛剛"
+  age_minutes: "%{n} 分鐘"
+  age_hours: "%{n} 小時"
+  meta_done: "完成 - %{age}"
+  meta_failed: "失敗 - %{age}"
+  meta_stopped: "已停止 - %{age}"
+  idle: "閒置"
+  idle_age: "閒置 - %{age}"
+  action_answer: "回覆這個"
+  action_build: "實作這個"
+agent_api:
+  not_installed: "這台電腦上尚未安裝 %{target}"
+  cannot_access: "無法存取 %{path}：%{error}"
+  not_valid: "%{path} 無效：%{message}"
+  cannot_start_server: "無法在連接埠 %{port} 啟動 MCP 伺服器：%{error}"
+  could_not_update: "無法更新 %{target}：%{error}"
+  proposes_meeting: "%{agent} 建議建立會議：%{subject}"
+  meetings_off: "已關閉安排會議功能 - 未建立 %{subject}"
+  could_not_create: "無法建立 %{subject}：%{reason}"
+  proposes_reply: "%{agent} 建議回覆"
+  proposes_reaction: "%{agent} 建議新增心情回應"
+  headline_in: "在 %{chat} 中的 %{title}"
+  reaction_to: "%{glyph} 回應給：%{excerpt}"
+  not_in_contacts: "%{name}（不在您的聯絡人清單中）"
+errors:
+  gifs_disabled: "組織已停用 GIF 功能"
+  core:
+    cannot_write: "無法寫入檔案：%{error}"
+    folders: "資料夾服務：%{error}"
+    unknown_conversation: "未知的對話 %{id}"
+    unsupported: "尚未支援 %{what}"
+    banner_image: "橫幅圖片：%{reason}"
+    banner_gone: "選擇的檔案已不存在"
+    banner_not_png: "不是 PNG 檔案"
+    picture_too_large: "圖片大小超過 4 MB"
+    picture_format: "不是 PNG 或 JPEG 圖片"
+    picture_unreadable: "無法讀取圖片"
+    picture_too_big_to_shrink: "圖片無法縮小至符合限制的大小"
+    posted_without_banner: "已發佈，但未包含橫幅圖片"
+    stale_older_link: "較舊聊天記錄的連結已無法使用"
+  chatsvc:
+    unexpected_answer: "非預期的服務回應：%{error}"
+    stale_link: "較舊分頁連結已無法使用：%{error}"
+    no_favorites: "對話資料夾中找不到「我的最愛」資料夾"
+    unknown_folder: "未知的資料夾 %{id}"
+    system_folder: "資料夾 %{id} 是系統資料夾"
+    version_conflict: "寫入期間釘選清單兩度變更，已放棄操作"
+    access_denied: "沒有存取此聊天的權限"
+    decode: "無效的事件資料：%{error}"
+    copilot_no_answer: "Copilot 沒有回應"
+    copilot_gave_no_answer: "Copilot 未提供任何回覆"
+  graph:
+    parse: "非預期的 Graph 回應：%{error}"
+    foreign_next_link: "拒絕追蹤指向 Graph 以外網域的 next 連結"
+    decode: "無法解碼二進位回應：%{error}"
+    not_a_member: "您不是此聊天的成員"
+    empty_upload: "無法上傳空白檔案"
+    upload: "上傳失敗：%{error}"
+    members_not_loaded: "尚未載入聊天成員。"
+    sharing_denied: "分享遭拒：%{error}"
+    download: "下載失敗：%{error}"
+  session:
+    no_browser: "%{endpoint} 上找不到瀏覽器：%{reason}"
+    no_app_tab: "瀏覽器中沒有開啟的 Teams 或 Outlook 分頁"
+    login_required: "需要登入 Microsoft 365：%{error}"
+    no_fresh_token: "找不到 %{scope} 的最新權杖%{detail}"
+    cdp: "瀏覽器通訊協定錯誤：%{error}"
+    write_interrupted: "寫入期間分頁連線中斷 (%{error})；重試前請確認是否已成功傳送"
+  store:
+    database: "資料庫錯誤：%{error}"
+    data_directory: "無法建立資料目錄 %{path}：%{error}"
+    no_data_directory: "找不到可用的平台資料目錄"
+    schema_too_new: "資料庫結構版本 %{found} 新於此建置支援的版本 (%{supported})"
+    image_files: "圖片檔案快取：%{error}"
+    google_credentials: "無法從作業系統鑰匙圈存取 Google 日曆憑證"
+    poisoned: "資料庫鎖定已損毀"
+  transcript:
+    no_recording: "此會議聊天中沒有已完成的錄製內容"
+    no_transcript: "此錄製內容沒有逐字稿"
+    access_denied: "沒有存取此錄製內容或其逐字稿的權限"
+  invocation:
+    empty_command: "指令為空"
+    mcp_config: "無法寫入 MCP 設定檔：%{error}"
+    cannot_resume: "代理程式指令未包含用於繼續執行的 \"--session-id {session_id}\""
+    invalid_session_id: "工作階段 ID 無效"
+  delivery:
+    session_gone: "此工作階段已停止執行"
+  agent:
+    no_pipes: "無法連接至處理程序管道"
+    no_result: "結束時未回傳結果"
+    too_many_tool_calls: "工具呼叫次數過多，已停止"
+    no_answer: "10 秒內沒有回應"
+    not_chat_api: "此代理程式為指令型工具，非聊天 API"
+    is_command: "此代理程式為指令型工具"
+    no_models: "端點未列出任何模型"
+    key_empty: "Anthropic 金鑰為空"
+    not_anthropic: "不是 Anthropic 設定檔"
+    choose_model: "請先選擇模型"
+    empty_answer: "模型回傳了空白回答"
+    session_no_messages: "此工作階段不接受訊息"
+    session_key: "無法讀取工作階段的訊息金鑰"
+    windows_delivery: "不支援傳送至 Windows 原生工作階段"
+    cannot_start: "無法啟動 %{program}：%{error}"
+    cannot_connect: "無法連線至工作階段：%{error}"
+    send_failed: "傳送失敗：%{error}"
+    delivery_failed: "傳遞失敗：%{error}"
+    exited_with_code: "結束代碼為 %{code}"
+  browser:
+    no_browser: "%{endpoint} 上找不到瀏覽器"
+    chrome_not_found: "找不到 Chrome：%{error}"
+    environment: "無法讀取 Windows 環境設定：%{error}"
+    port_busy: "連接埠 %{port} 已被其他程式使用"
+    port_taken: "連接埠 %{port} 正由其他程式或使用者佔用"
+    start_timeout: "Chrome 在 %{seconds} 秒內未開啟偵錯連接埠 %{port}"
+    pipe_timeout: "瀏覽器在 %{seconds} 秒內未於專用偵錯管道回應"
+    stop_timeout: "連接埠 %{port} 上的 Chrome 未在 %{seconds} 秒內關閉"
+    session_taken: "連接埠 %{port} 上的瀏覽器正被其他程序的 WebDriver 工作階段使用"
+    http: "HTTP：%{error}"
+    devtools: "DevTools：%{error}"
+    parse: "非預期的回應：%{error}"
+    launch: "啟動失敗：%{error}"
