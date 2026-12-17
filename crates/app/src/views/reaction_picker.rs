@@ -18,6 +18,7 @@ use super::customize_reactions::open_customize_reactions;
 use super::skin_tone_choices::{tone_badge, tone_choices};
 use super::widgets::icon;
 use crate::app_state::{AppEvent, AppState};
+use crate::default_reactions::reaction_id_for_glyph;
 use crate::emoji;
 use crate::emoticons;
 use crate::rows::{custom_emoji_image, reaction_glyph};
@@ -221,6 +222,9 @@ impl ReactionPicker {
     /// `to_top` for a new search or tab; custom emoji that load later keep the scroll position.
     fn refresh_results(&mut self, to_top: bool, cx: &mut Context<Self>) {
         self.results = self.results(cx);
+        let customizing = self.customizing;
+        self.results
+            .retain(|glyph| offered_in_picker(glyph, customizing));
         let mut rows = Vec::new();
         self.category_rows.clear();
         if self.browsing() {
@@ -232,7 +236,13 @@ impl ReactionPicker {
         if self.browsing() {
             // The quick reactions take the indices right after the results.
             let mut next = self.results.len() + PICKER_QUICK.len();
-            for category in emoji::categories() {
+            for mut category in emoji::categories() {
+                category
+                    .glyphs
+                    .retain(|glyph| offered_in_picker(glyph, customizing));
+                if category.glyphs.is_empty() {
+                    continue;
+                }
                 let count = category.glyphs.len();
                 self.category_rows
                     .push((category.label, category.glyphs[0], rows.len()));
@@ -675,6 +685,12 @@ fn grid_cells(glyphs: impl Iterator<Item = (usize, String)>) -> Vec<GridRow> {
         .collect()
 }
 
+/// Default reactions are saved as Teams reaction ids, so customizing offers only emoji
+/// that have one.
+fn offered_in_picker(glyph: &str, customizing: bool) -> bool {
+    !customizing || reaction_id_for_glyph(glyph).is_some()
+}
+
 fn search_reactions(query: &str, recent: &[String], custom: &[String]) -> Vec<String> {
     emoji::suggestions(
         query.trim_matches(':'),
@@ -716,7 +732,15 @@ impl Render for ReactionPicker {
 
 #[cfg(test)]
 mod tests {
-    use super::{GRID_COLUMNS, search_reactions};
+    use super::{GRID_COLUMNS, offered_in_picker, search_reactions};
+
+    #[test]
+    fn customizing_offers_only_emoji_that_have_a_teams_reaction() {
+        let (thumbs_up, french_flag) = ("\u{1F44D}", "\u{1F1EB}\u{1F1F7}");
+        assert!(offered_in_picker(thumbs_up, true));
+        assert!(!offered_in_picker(french_flag, true));
+        assert!(offered_in_picker(french_flag, false));
+    }
 
     #[test]
     fn search_by_name_returns_the_full_key_for_enter_and_never_matches_the_object_id() {
