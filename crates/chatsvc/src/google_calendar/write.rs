@@ -44,13 +44,9 @@ impl From<&NewEvent> for GoogleEventDraft {
     }
 }
 
-/// Google gets the computer's zone, so the wall-clock times come from that same zone:
-/// `local_start` is in the Outlook mailbox zone, which can differ, and `chrono::Local`
-/// follows `TZ`, which can differ from the zone name the OS reports. Without a known zone
-/// the event goes out in UTC.
+/// Times in the OS zone whose name Google gets (`chrono::Local` follows `TZ`); UTC if unknown.
 fn local_times(event: &NewEvent, iana_zone: String) -> Option<LocalTimes> {
-    // A Linux `/etc/localtime` link into `zoneinfo/posix/` or `zoneinfo/right/` reports
-    // the zone with that prefix.
+    // `/etc/localtime` can point into `zoneinfo/posix/` or `zoneinfo/right/`.
     let iana_zone = ["posix/", "right/"]
         .iter()
         .find_map(|prefix| iana_zone.strip_prefix(prefix))
