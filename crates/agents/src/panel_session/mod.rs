@@ -30,6 +30,9 @@ use crate::template::split_command;
 
 pub(crate) const STDERR_TAIL_LINES: usize = 20;
 const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// How much an agent may send for one question, of every kind: far more than any answer, and what
+/// keeps one that never stops talking from filling the memory.
+pub(crate) const MAX_TURN_BYTES: usize = 64 * 1024 * 1024;
 const WSL_CWD_TIMEOUT: Duration = Duration::from_secs(5);
 const WSL_RESOLVE_CWD_SCRIPT: &str = r#"case "$1" in "~"*) d="$HOME${1#\~}";; *) d="$1";; esac; mkdir -p "$d" 2>/dev/null; cd "$d" 2>/dev/null && pwd || printf "%s" "$d""#;
 
@@ -757,6 +760,50 @@ pub(crate) async fn read_bounded_line(
     read_line(reader, buffer, MAX_LINE_BYTES, Oversized::Fail).await
 }
 
+/// Reads the frames of one turn like [`read_bounded_line`], and fails once they come to more than
+/// [`MAX_TURN_BYTES`] together.
+#[derive(Default)]
+pub(crate) struct TurnReader {
+    received: usize,
+}
+
+impl TurnReader {
+    pub(crate) async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(
+        &mut self,
+        reader: &mut R,
+        buffer: &mut Vec<u8>,
+    ) -> std::io::Result<Option<String>> {
+        self.next_line_up_to(reader, buffer, MAX_LINE_BYTES).await
+    }
+
+    /// For output that is the answer itself: one line may take all of the turn.
+    pub(crate) async fn next_answer_line<R: tokio::io::AsyncBufRead + Unpin>(
+        &mut self,
+        reader: &mut R,
+        buffer: &mut Vec<u8>,
+    ) -> std::io::Result<Option<String>> {
+        self.next_line_up_to(reader, buffer, MAX_TURN_BYTES).await
+    }
+
+    async fn next_line_up_to<R: tokio::io::AsyncBufRead + Unpin>(
+        &mut self,
+        reader: &mut R,
+        buffer: &mut Vec<u8>,
+        max_bytes: usize,
+    ) -> std::io::Result<Option<String>> {
+        let line = read_line(reader, buffer, max_bytes, Oversized::Fail).await?;
+        // The line break counts, or empty lines would cost nothing.
+        self.received += line.as_ref().map_or(0, |line| line.len() + 1);
+        if self.received > MAX_TURN_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("the agent sent more than {MAX_TURN_BYTES} bytes for one question"),
+            ));
+        }
+        Ok(line)
+    }
+}
+
 /// Reads one line of diagnostic output, cut off after `max_bytes`. Cancel-safe.
 pub(crate) async fn read_bounded_line_with_limit<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -836,6 +883,30 @@ pub(crate) async fn kill_child_process(child: &mut Child) {
 mod tests {
     use super::*;
     use crate::panel_session::lifecycle::stop_in_distro;
+
+    #[tokio::test]
+    async fn a_turn_may_send_only_so_much() {
+        let line = format!("{}\n", "x".repeat(MAX_LINE_BYTES));
+        let mut turn = TurnReader::default();
+        let mut buffer = Vec::new();
+        let fitting = MAX_TURN_BYTES / line.len();
+        for _ in 0..fitting {
+            let read = turn.next_line(&mut line.as_bytes(), &mut buffer).await;
+            assert_eq!(read.unwrap().map(|line| line.len()), Some(MAX_LINE_BYTES));
+        }
+        assert!(
+            turn.next_line(&mut line.as_bytes(), &mut buffer)
+                .await
+                .is_err()
+        );
+        // The next question starts over.
+        let mut turn = TurnReader::default();
+        assert!(
+            turn.next_line(&mut line.as_bytes(), &mut buffer)
+                .await
+                .is_ok()
+        );
+    }
 
     #[tokio::test]
     async fn a_stop_helper_that_cannot_run_is_not_a_confirmed_stop() {

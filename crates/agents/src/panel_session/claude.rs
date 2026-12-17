@@ -14,7 +14,7 @@ use crate::panel_session::policy::{
 };
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    PendingCancel, SessionCommand, drain_queued_cancel, normalized_model_override,
+    PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, normalized_model_override,
     race_callback_write, read_bounded_line, wrap_environment,
 };
 use crate::profile::AgentProfile;
@@ -626,6 +626,7 @@ async fn run_single_turn(
         }
     }
 
+    let mut turn = TurnReader::default();
     let mut streamed_text = String::new();
     let mut assistant_text = String::new();
     let mut last_step: Option<String> = None;
@@ -694,7 +695,7 @@ async fn run_single_turn(
                     }
                 }
             }
-            line = read_bounded_line(&mut proc.stdout, &mut proc.line_buf) => {
+            line = turn.next_line(&mut proc.stdout, &mut proc.line_buf) => {
                 match line {
                     Ok(Some(line)) => {
                         let Ok(value) = serde_json::from_str::<Value>(&line) else {

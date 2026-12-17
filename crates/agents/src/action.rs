@@ -39,19 +39,63 @@ const LEGACY_WORKING_DIR: &str = "~";
 const LEGACY_ANSWER_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat}\":\n\n{message}\n\nEarlier messages in this chat:\n{thread}\n\nResearch what is needed. The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message. Then write my reply with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". Never send anything any other way. {extra}";
 const LEGACY_BUILD_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat}\" to build something:\n\n{message}\n\nEarlier messages in this chat:\n{thread}\n\nBuild what is asked in this repository. The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message. When done, write a short reply to {sender} with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart. {extra}";
 
-/// True when the command runs the Codex, Cursor or Antigravity CLI, which fail on Claude Code flags.
-fn rejects_claude_flags(command: &str) -> bool {
+const CURSOR_PROGRAMS: [&str; 2] = ["cursor-agent", "agent"];
+/// Cursor CLI options that let it act without asking, or choose another mode than the panel's.
+const CURSOR_UNATTENDED_FLAGS: [&str; 6] = [
+    "--approve-mcps",
+    "--force",
+    "-f",
+    "--yolo",
+    "--auto-review",
+    "--plan",
+];
+
+fn program_of(command: &str) -> String {
     let program = crate::template::split_command(command)
         .into_iter()
         .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let name = program.rsplit(['/', '\\']).next().unwrap_or(&program);
-    let name = [".exe", ".cmd", ".bat"]
-        .iter()
-        .find_map(|suffix| name.strip_suffix(suffix))
-        .unwrap_or(name);
-    matches!(name, "codex" | "cursor-agent" | "agent" | "agy")
+        .unwrap_or_default();
+    crate::panel_session::normalized_program(&program)
+}
+
+/// True when the command runs the Codex, Cursor or Antigravity CLI, which fail on Claude Code flags.
+fn rejects_claude_flags(command: &str) -> bool {
+    let program = program_of(command);
+    matches!(program.as_str(), "codex" | "agy") || CURSOR_PROGRAMS.contains(&program.as_str())
+}
+
+/// True when the agent takes Claude Code's flags: it is Claude Code, or a command that wraps it.
+fn takes_claude_flags(profile: &AgentProfile) -> bool {
+    profile.output == OutputFormat::ClaudeStreamJson
+        || profile.mcp_config_flag.trim() == "--mcp-config"
+        || profile.command.to_ascii_lowercase().contains("claude")
+}
+
+/// The Cursor command for the chat panel. `--print` alone may write files and run commands, and
+/// `--approve-mcps` starts every MCP server of the user's own, so the panel leaves such options
+/// out and asks for the read-only `ask` mode (`agent --help` describes all of these).
+fn read_only_cursor(tokens: Vec<String>) -> Vec<String> {
+    let mut tokens = tokens.into_iter();
+    let mut kept: Vec<String> = tokens.next().into_iter().collect();
+    kept.extend(["--mode", "ask"].map(String::from));
+    while let Some(token) = tokens.next() {
+        // What follows is the prompt, whatever it looks like.
+        if token == "--" {
+            kept.push(token);
+            break;
+        }
+        let takes_value = token == "--mode" || token == "--sandbox";
+        if takes_value {
+            tokens.next();
+        } else if token.starts_with("--mode=") || token.starts_with("--sandbox=") {
+        } else if token == "-pf" || token == "-fp" {
+            kept.push("-p".to_owned());
+        } else if !CURSOR_UNATTENDED_FLAGS.contains(&token.as_str()) {
+            kept.push(token);
+        }
+    }
+    kept.extend(tokens);
+    kept
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,11 +148,33 @@ impl AgentAction {
         }
     }
 
+    fn is_chat_panel(&self) -> bool {
+        self.extra_args == PANEL_ANSWER_ARGS
+    }
+
+    /// The command of `profile`, split, as this action runs it.
+    pub(crate) fn command_tokens(&self, profile: &AgentProfile) -> Vec<String> {
+        let tokens = crate::template::split_command(&profile.command);
+        if self.is_chat_panel() && CURSOR_PROGRAMS.contains(&program_of(&profile.command).as_str())
+        {
+            read_only_cursor(tokens)
+        } else {
+            tokens
+        }
+    }
+
     /// The extra args to run with `profile`. The defaults are Claude Code flags; for
     /// Copilot CLI an untouched default becomes its Copilot equivalent, and Codex,
     /// Cursor and Antigravity get none, as they reject them. Args the user changed,
-    /// and the defaults for any other program, are passed as they are.
+    /// and the defaults for any other program, are passed as they are. The user cannot
+    /// change the panel's, so only Claude Code gets those.
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
+        if self.is_chat_panel()
+            && profile.output != OutputFormat::CopilotJsonl
+            && !takes_claude_flags(profile)
+        {
+            return "";
+        }
         let (answer, build, panel) = if profile.output == OutputFormat::CopilotJsonl {
             (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS, COPILOT_PANEL_ARGS)
         } else if profile.output == OutputFormat::Acp || rejects_claude_flags(&profile.command) {
@@ -308,6 +374,66 @@ mod tests {
         assert_eq!(
             AgentAction::answer_this("x").extra_args_for(&custom_claude),
             ANSWER_ARGS
+        );
+    }
+
+    #[test]
+    fn the_panel_gives_claude_flags_to_claude_only() {
+        let generic = AgentProfile {
+            command: "llm {prompt}".to_string(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(AgentAction::ask_chat("x").extra_args_for(&generic), "");
+        // The actions' own flags are the user's to change: they stay as they were.
+        assert_eq!(
+            AgentAction::answer_this("x").extra_args_for(&generic),
+            ANSWER_ARGS
+        );
+        for claude in [
+            AgentProfile {
+                command: "npx @anthropic-ai/claude-code -p {prompt}".to_string(),
+                ..generic.clone()
+            },
+            AgentProfile {
+                mcp_config_flag: "--mcp-config".to_string(),
+                ..generic
+            },
+        ] {
+            assert_eq!(
+                AgentAction::ask_chat("x").extra_args_for(&claude),
+                PANEL_ANSWER_ARGS
+            );
+        }
+    }
+
+    #[test]
+    fn cursor_only_reads_in_the_panel() {
+        let panel = |command: &str| {
+            let profile = AgentProfile {
+                command: command.to_string(),
+                ..AgentProfile::cursor_host()
+            };
+            AgentAction::ask_chat("x")
+                .command_tokens(&profile)
+                .join(" ")
+        };
+        assert_eq!(
+            panel(&AgentProfile::cursor_host().command),
+            "agent --mode ask -p --trust {prompt}"
+        );
+        assert_eq!(
+            panel(
+                "cursor-agent.cmd -pf --mode plan --mode=plan --sandbox disabled --yolo --model m -- -f"
+            ),
+            "cursor-agent.cmd --mode ask -p --model m -- -f"
+        );
+        // A message action runs the command as the user wrote it.
+        assert_eq!(
+            AgentAction::answer_this("x")
+                .command_tokens(&AgentProfile::cursor_host())
+                .join(" "),
+            AgentProfile::cursor_host().command
         );
     }
 

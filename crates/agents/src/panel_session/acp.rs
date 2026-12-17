@@ -22,12 +22,12 @@ use crate::panel_session::policy::{
 };
 use crate::panel_session::{
     CallbackWrite, MAX_STDERR_LINE_BYTES, PanelModelOption, PanelSessionConfig, PanelSessionEvent,
-    PanelTurnOutcome, PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
-    normalized_model_override, normalized_program, race_callback_write, read_bounded_line,
-    read_bounded_line_with_limit, resolve_session_cwd, wrap_environment,
+    PanelTurnOutcome, PendingCancel, SessionCommand, TurnReader, drain_queued_cancel,
+    kill_child_process, normalized_model_override, normalized_program, race_callback_write,
+    read_bounded_line, read_bounded_line_with_limit, resolve_session_cwd, wrap_environment,
 };
 use crate::parse::RunEvent;
-use crate::profile::AgentProfile;
+use crate::profile::{AgentProfile, Environment};
 use crate::runner::{RunOutcome, RunStatus, RunUpdate, announce_start, command_for};
 use crate::template::split_command;
 
@@ -1065,7 +1065,7 @@ async fn wait_for_handshake_response(
 }
 
 /// True when a `session/update` notification belongs to `session_id`.
-fn is_update_for(params: &Value, session_id: &str) -> bool {
+fn is_for_session(params: &Value, session_id: &str) -> bool {
     params.get("sessionId").and_then(Value::as_str) == Some(session_id)
 }
 
@@ -1120,7 +1120,7 @@ async fn wait_for_handshake_response_observing(
             Some(IncomingMessage::Notification { method, params })
                 if method == "session/update"
                     && !replay_session.is_empty()
-                    && is_update_for(&params, replay_session)
+                    && is_for_session(&params, replay_session)
                     && matches!(
                         params
                             .pointer("/update/sessionUpdate")
@@ -1352,6 +1352,7 @@ async fn run_single_turn(
         }
     };
 
+    let mut turn = TurnReader::default();
     let mut streamed_text = String::new();
     let mut emitted_thinking = false;
     let mut saw_tool_since_text = false;
@@ -1415,7 +1416,7 @@ async fn run_single_turn(
                     }
                 }
             }
-            line = read_bounded_line(&mut proc.stdout, &mut proc.line_buf) => {
+            line = turn.next_line(&mut proc.stdout, &mut proc.line_buf) => {
                 match line {
                     Ok(Some(line)) => {
                         let Some(message) = parse_incoming(&line) else {
@@ -1500,9 +1501,11 @@ async fn run_single_turn(
                             }
                             IncomingMessage::Request { id, method, params } => {
                                 // After `session/cancel`, ACP requires every pending permission
-                                // request to be answered `cancelled`, never with a grant.
-                                let cancel_permission =
-                                    interrupt_requested && method == "session/request_permission";
+                                // request to be answered `cancelled`, never with a grant. One for
+                                // another session is not part of this question either.
+                                let cancel_permission = method == "session/request_permission"
+                                    && (interrupt_requested
+                                        || !is_for_session(&params, &proc.session_id));
                                 let writer = &mut proc.writer;
                                 let reply = async move {
                                     if cancel_permission {
@@ -1563,7 +1566,7 @@ async fn run_single_turn(
                             IncomingMessage::Notification { method, params } => {
                                 // Only updates of this session count: an agent may also report on
                                 // others it holds.
-                                if method == "session/update" && is_update_for(&params, &proc.session_id) {
+                                if method == "session/update" && is_for_session(&params, &proc.session_id) {
                                     saw_update = true;
                                     handle_session_update(
                                         &params,
@@ -1755,6 +1758,13 @@ pub(crate) async fn run_oneshot_action(
                     .unwrap_or_else(|_| ".".to_owned())
             }),
     };
+    // Files are checked on this computer's disk. A path in a WSL distro names another one there,
+    // or none, so nothing is granted by its location.
+    let allowed_root = plan
+        .acp
+        .as_ref()
+        .is_none_or(|cfg| cfg.environment == Environment::Host)
+        .then_some(cwd.as_str());
     let mut command = command_for(&plan.run);
     command
         .stdin(Stdio::piped())
@@ -1833,7 +1843,7 @@ pub(crate) async fn run_oneshot_action(
                 &mut line_buf,
                 &stderr_tail,
                 policy,
-                Some(cwd.as_str()),
+                allowed_root,
             )
             .await?;
             let supports_load = init_result
@@ -1866,7 +1876,7 @@ pub(crate) async fn run_oneshot_action(
                     &load_id,
                     &stderr_tail,
                     policy,
-                    Some(cwd.as_str()),
+                    allowed_root,
                 )
                 .await?;
                 loaded
@@ -1883,7 +1893,7 @@ pub(crate) async fn run_oneshot_action(
                     &mcp_servers,
                     &stderr_tail,
                     policy,
-                    Some(cwd.as_str()),
+                    allowed_root,
                 )
                 .await?;
                 created_id
@@ -1981,7 +1991,7 @@ pub(crate) async fn run_oneshot_action(
         &panel_tx,
         &mut cmd_rx,
         policy,
-        Some(cwd.as_str()),
+        allowed_root,
         supports_load,
     )
     .await;

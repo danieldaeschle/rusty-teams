@@ -42,6 +42,13 @@ log("launches.log", tag.split("=", 1)[1])
 if flag("agent-breaks"):
     sys.exit(1)
 
+if agent == "llm":
+    log("asked.log", " ".join(args[9:]))
+    print("partial", flush=True)
+    if "DIES_ON_STOP" in args[-1]:
+        time.sleep(30)
+    sys.exit(0)
+
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
@@ -83,6 +90,11 @@ for line in sys.stdin:
         asked = (params.get("input") or params.get("prompt"))[0]["text"]
         if agent == "codex":
             reply({"turn": {"id": "t"}})
+        if "EDITS" in asked:
+            emit({"jsonrpc": "2.0", "id": "edit", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": {"toolCallId": "t", "kind": "edit", "locations": [{"path": args[7] + "/new.txt"}]}, "options": [{"optionId": "granted", "kind": "allow_once"}, {"optionId": "refused", "kind": "reject_once"}]}})
+            text_delta(json.loads(sys.stdin.readline())["result"]["outcome"]["optionId"])
+            reply({"stopReason": "end_turn"})
+            continue
         text_delta("partial")
         if "DIES_ON_STOP" in asked:
             # The launcher goes away on Stop; whether its agent did is up to the in-distro stop.
@@ -199,7 +211,11 @@ impl FakeDistro {
     }
 
     fn session(&self, agent: &str, resume: Option<&str>) -> PanelSession {
-        PanelSession::start(PanelSessionConfig {
+        PanelSession::start(self.session_config(agent, resume))
+    }
+
+    fn session_config(&self, agent: &str, resume: Option<&str>) -> PanelSessionConfig {
+        PanelSessionConfig {
             profile: self.profile(agent),
             working_dir: "/work".to_owned(),
             system_prompt: String::new(),
@@ -207,7 +223,7 @@ impl FakeDistro {
             model_override: None,
             mcp: None,
             mcp_config_directory: None,
-        })
+        }
     }
 
     async fn wait_for(&self, marker: &str) {
@@ -413,6 +429,73 @@ async fn claude_is_stopped_by_its_launch_tag_even_when_the_launcher_exits_by_its
             assert!(unconfirmed.contains(&"claude-reported".to_owned()));
         }
     }
+}
+
+#[tokio::test]
+async fn a_cli_that_names_no_session_is_stopped_by_its_launch_tag() {
+    for stop_works in [true, false] {
+        let Some(distro) = FakeDistro::new() else {
+            return;
+        };
+        if !stop_works {
+            distro.set("stops-fail");
+        }
+        let mut config = distro.session_config("llm", Some("saved-1"));
+        config.profile.command = "llm --session-id {session_id} {prompt}".to_owned();
+        let mut session = PanelSession::start(config);
+        let handle = session.interrupt_handle();
+        let stop = async {
+            distro.wait_for("asked.log").await;
+            handle.interrupt();
+        };
+        let ((stopped, events), ()) = tokio::join!(ask(&mut session, "DIES_ON_STOP", None), stop);
+        assert!(
+            matches!(stopped, PanelTurnOutcome::Interrupted { .. }),
+            "{stopped:?}"
+        );
+        distro.assert_every_launch_was_stopped(1);
+        // A session its old process may still write to is not handed back.
+        assert_eq!(stopped.session_id(), stop_works.then_some("saved-1"));
+        assert_eq!(
+            events.contains(&PanelSessionEvent::SessionReset),
+            !stop_works
+        );
+        let (next, _) = ask(&mut session, "next", None).await;
+        assert!(
+            matches!(next, PanelTurnOutcome::Completed { .. }),
+            "{next:?}"
+        );
+        let asked = distro.lines("asked.log");
+        assert_eq!(asked[0], "--resume saved-1 DIES_ON_STOP");
+        assert_eq!(asked[1] == "--resume saved-1 next", stop_works, "{asked:?}");
+        assert_eq!(shut_down(&handle).await, stop_works);
+    }
+}
+
+#[tokio::test]
+async fn an_acp_build_in_a_distro_gets_no_files_by_their_path() {
+    let Some(distro) = FakeDistro::new() else {
+        return;
+    };
+    let mut action = crate::AgentAction::build_this("agy");
+    // It exists in the distro and, as another folder, on this computer.
+    action.working_dir = if cfg!(windows) { "/Windows" } else { "/tmp" }.to_owned();
+    let plan = crate::build_invocation(
+        &distro.profile("agy"),
+        &action,
+        "EDITS",
+        "sid-1",
+        None,
+        None,
+    )
+    .unwrap();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (_keep_alive, stop) = oneshot::channel();
+    let outcome = run(plan, OutputFormat::Acp, tx, stop).await;
+    let refused = RunStatus::Completed {
+        final_text: "refused".to_owned(),
+    };
+    assert_eq!(outcome.status, refused);
 }
 
 #[tokio::test]

@@ -18,7 +18,7 @@ use crate::panel_session::lifecycle::{
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    PendingCancel, SessionCommand, drain_queued_cancel, normalized_model_override,
+    PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, normalized_model_override,
     race_callback_write, read_bounded_line, resolve_session_cwd, wrap_environment,
 };
 use crate::profile::{AgentProfile, Environment};
@@ -794,6 +794,7 @@ async fn run_single_turn(
         }
     };
 
+    let mut turn = TurnReader::default();
     let mut turn_id: Option<String> = None;
     let mut text = AnswerText::default();
     let mut commentary_items: HashSet<String> = HashSet::new();
@@ -864,7 +865,7 @@ async fn run_single_turn(
                     }
                 }
             }
-            line = read_bounded_line(&mut proc.stdout, &mut proc.line_buf) => {
+            line = turn.next_line(&mut proc.stdout, &mut proc.line_buf) => {
                 match line {
                     Ok(Some(line)) => {
                         let Some(message) = parse_incoming(&line) else {
@@ -1049,23 +1050,34 @@ async fn run_single_turn(
                                         let status = params
                                             .pointer("/turn/status")
                                             .and_then(Value::as_str)
-                                            .unwrap_or("completed");
+                                            .unwrap_or_default();
+                                        // Only a status that ends a turn leaves a usable process.
+                                        let ended =
+                                            matches!(status, "completed" | "interrupted" | "failed");
                                         if status == "interrupted" || (interrupt_requested && status != "completed") {
-                                            return stopped_turn(text, &proc.thread_id, events, true);
+                                            return stopped_turn(text, &proc.thread_id, events, ended);
                                         }
-                                        if status == "failed" {
+                                        if status != "completed" {
                                             let message = params
                                                 .pointer("/turn/error/message")
                                                 .and_then(Value::as_str)
-                                                .unwrap_or("Codex turn failed")
-                                                .to_owned();
+                                                .map_or_else(
+                                                    || match status {
+                                                        "failed" => "Codex turn failed".to_owned(),
+                                                        "" => "Codex ended the turn without a status.".to_owned(),
+                                                        other => format!(
+                                                            "Codex ended the turn with an unknown status ({other})."
+                                                        ),
+                                                    },
+                                                    str::to_owned,
+                                                );
                                             let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
                                             return (
                                                 PanelTurnOutcome::Failed {
                                                     message,
                                                     session_id: Some(proc.thread_id.clone()),
                                                 },
-                                                true,
+                                                ended,
                                                 false,
                                             );
                                         }

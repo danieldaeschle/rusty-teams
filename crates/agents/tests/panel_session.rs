@@ -251,6 +251,11 @@ while True:
             emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "p1", "delta": "own answer"}})
             emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
             continue
+        if "ODD_STATUS" in text or "NO_STATUS" in text:
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "o1", "delta": "half"}})
+            turn = {"id": turn_id, "status": "abandoned"} if "ODD_STATUS" in text else {"id": turn_id}
+            emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": turn}})
+            continue
         if "WHICH_MODEL" in text:
             emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "w1", "delta": thread_model}})
             emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
@@ -473,6 +478,22 @@ while True:
         if "OVERSIZED_FRAME" in text:
             # The answer to the question itself, just over the frame limit.
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn", "pad": "x" * (4 * 1024 * 1024)}})
+            continue
+        if "FOREIGN_PERMISSION" in text:
+            # A tool the policy allows, asked for by another session the agent holds.
+            emit({
+                "jsonrpc": "2.0",
+                "id": "foreign",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": "another-session",
+                    "toolCall": {"toolCallId": "t1", "kind": "read", "_meta": {"mcp": {"serverName": "teams", "toolName": "read_messages"}}},
+                    "options": [{"optionId": "allow-f", "kind": "allow_once"}],
+                },
+            })
+            answer = await_response("foreign")["result"]["outcome"]["outcome"]
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": answer}}}})
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
             continue
         if "NO_STOP_REASON" in text:
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "half"}}}})
@@ -2441,6 +2462,49 @@ async fn a_question_stopped_while_its_resume_fails_is_not_asked_again() {
         }
         session.shutdown();
     }
+}
+
+#[tokio::test]
+async fn codex_turn_ended_without_a_known_status_is_not_a_completed_answer() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "codex", &python, FAKE_CODEX_SCRIPT);
+    let mut config = acp_session_config(dir.path(), &shim, "", None);
+    config.profile.command = format!("\"{}\"", shim.display());
+    config.profile.output = OutputFormat::Text;
+    let mut session = PanelSession::start(config);
+    for question in ["ODD_STATUS", "NO_STATUS"] {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        match session
+            .ask(question.to_owned(), question.to_owned(), tx)
+            .await
+        {
+            PanelTurnOutcome::Failed { message, .. } => {
+                assert!(message.contains("status"), "{message}");
+            }
+            other => panic!("expected a failed turn, got {other:?}"),
+        }
+    }
+    session.shutdown();
+}
+
+#[tokio::test]
+async fn acp_permission_for_another_session_is_not_granted() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let mut session = PanelSession::start(acp_session_config(dir.path(), &shim, "", None));
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let question = "FOREIGN_PERMISSION".to_owned();
+    match session.ask(question.clone(), question, tx).await {
+        PanelTurnOutcome::Completed { final_text, .. } => assert_eq!(final_text, "cancelled"),
+        other => panic!("{other:?}"),
+    }
+    session.shutdown();
 }
 
 #[tokio::test]

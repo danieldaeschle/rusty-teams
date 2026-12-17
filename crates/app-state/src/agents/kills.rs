@@ -13,10 +13,8 @@ const RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocation> {
     let launch_id = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
     let in_distro = match &run.launched_as {
-        Some(launched) => {
-            agents::wsl_run_stop_invocation(&launched.environment, launched.acp, launch_id)
-        }
-        // Saved before launches were recorded: a CLI run of the agent it names.
+        Some(launched) => agents::wsl_run_stop_invocation(&launched.environment, true, launch_id),
+        // Saved before launches were recorded and tagged: a CLI run of the agent it names.
         None => settings
             .agents
             .iter()

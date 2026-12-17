@@ -265,7 +265,8 @@ pub fn build_invocation(
     // An ACP prompt goes over JSON-RPC only: a token that would render it (`{prompt}`, also
     // inside a token such as `--msg={prompt}`, in the command or in the action's extra
     // arguments) is dropped, so Teams content never lands in the process arguments.
-    let raw_tokens: Vec<String> = split_command(&profile.command)
+    let raw_tokens: Vec<String> = action
+        .command_tokens(profile)
         .into_iter()
         .filter(|token| !is_acp || token != "{session_id}")
         .chain(split_command(action.extra_args_for(profile)))
@@ -324,22 +325,10 @@ pub fn build_invocation(
             })
         }
         Environment::Wsl { .. } => {
-            // An ACP adapter's command line names no session, so the app stop helper could not
-            // find it: its processes are tagged with the session id instead.
-            let (mut args, stop) = if is_acp {
-                (
-                    wsl_tracked_launch_args(&profile.environment, session_id),
-                    tracked_stop_invocation(&profile.environment, session_id),
-                )
-            } else {
-                let mut args = wsl_prefix(&profile.environment);
-                args.extend(
-                    ["-e", "sh", "-lc", WSL_SCRIPT, "sh"]
-                        .into_iter()
-                        .map(String::from),
-                );
-                (args, app_stop_invocation(&profile.environment, session_id))
-            };
+            // Tagged with the session id: not every agent names the session on its command line,
+            // and a stop that looked there would take an agent it did not find as gone.
+            let mut args = wsl_tracked_launch_args(&profile.environment, session_id);
+            let stop = tracked_stop_invocation(&profile.environment, session_id);
             args.push(working_dir);
             args.extend(tokens);
             Ok(RunPlan {
@@ -357,35 +346,28 @@ pub fn build_invocation(
     }
 }
 
-fn app_stop_invocation(environment: &Environment, session_id: &str) -> Invocation {
+/// The stop for a message action run launched as `session_id` in `environment` that may have
+/// outlived the app: by the tag of its launch (see [`build_invocation`]), or, for a run saved
+/// before launches were tagged, by the session its command line names. `None` on the host.
+pub fn wsl_run_stop_invocation(
+    environment: &Environment,
+    tagged: bool,
+    session_id: &str,
+) -> Option<Invocation> {
+    if !matches!(environment, Environment::Wsl { .. }) || !is_plain_session_id(session_id) {
+        return None;
+    }
+    if tagged {
+        return Some(tracked_stop_invocation(environment, session_id));
+    }
     let mut args = wsl_prefix(environment);
     args.extend(["-e", "sh", "-c", APP_STOP_SCRIPT, "sh", session_id].map(String::from));
-    Invocation {
+    Some(Invocation {
         program: WSL_PROGRAM.to_string(),
         args,
         cwd: None,
         stdin: None,
-    }
-}
-
-pub fn wsl_stop_invocation(environment: &Environment, session_id: &str) -> Option<Invocation> {
-    (matches!(environment, Environment::Wsl { .. }) && is_plain_session_id(session_id))
-        .then(|| app_stop_invocation(environment, session_id))
-}
-
-/// The stop for a message action run launched as `session_id` in `environment` that may have
-/// outlived the app: the app stop helper for CLI agents, the tagged-process stop for ACP agents
-/// (see [`build_invocation`]). `None` on the host.
-pub fn wsl_run_stop_invocation(
-    environment: &Environment,
-    acp: bool,
-    session_id: &str,
-) -> Option<Invocation> {
-    if !acp {
-        return wsl_stop_invocation(environment, session_id);
-    }
-    (matches!(environment, Environment::Wsl { .. }) && is_plain_session_id(session_id))
-        .then(|| tracked_stop_invocation(environment, session_id))
+    })
 }
 
 /// An id an ACP adapter assigned: it is only ever sent as a JSON string, so anything printable and
@@ -618,6 +600,8 @@ mod tests {
             "-d",
             "Ubuntu",
             "-e",
+            "env",
+            "RUSTY_TEAMS_RUN=sid-1",
             "sh",
             "-lc",
             WSL_SCRIPT,
@@ -649,7 +633,7 @@ mod tests {
                 "-e",
                 "sh",
                 "-c",
-                APP_STOP_SCRIPT,
+                WSL_TRACKED_STOP_SCRIPT,
                 "sh",
                 "sid-1"
             ]
@@ -663,7 +647,7 @@ mod tests {
         let action = AgentAction::answer_this("copilot");
         let plan = build_invocation(&profile, &action, "a b\nc", "sid-2", None, None).unwrap();
         assert_eq!(plan.run.stdin, None);
-        assert_eq!(plan.run.args[..2], ["-e".to_string(), "sh".to_string()]);
+        assert_eq!(plan.run.args[..2], ["-e".to_string(), "env".to_string()]);
         let prompt_position = plan.run.args.iter().position(|arg| arg == "-p").unwrap() + 1;
         assert_eq!(plan.run.args[prompt_position], "a b\nc");
     }
@@ -950,6 +934,8 @@ mod tests {
             "-d",
             "Ubuntu",
             "-e",
+            "env",
+            "RUSTY_TEAMS_RUN=sid-9",
             "sh",
             "-lc",
             WSL_SCRIPT,
@@ -977,7 +963,7 @@ mod tests {
                 "-e",
                 "sh",
                 "-c",
-                APP_STOP_SCRIPT,
+                WSL_TRACKED_STOP_SCRIPT,
                 "sh",
                 "sid-9"
             ]
@@ -1520,20 +1506,25 @@ mod tests {
         assert!(WSL_TRACKED_STOP_SCRIPT.contains(&format!("{WSL_RUN_MARKER}=$1")));
         // The stop rebuilt from the launch, and the one used after a restart, are the same.
         assert_eq!(wsl_tracked_stop(&plan.run), Some(stop.clone()));
-        let run_stop = |profile: &AgentProfile| {
-            let acp = profile.output == OutputFormat::Acp;
-            wsl_run_stop_invocation(&profile.environment, acp, "sid-5")
-        };
-        assert_eq!(run_stop(&profile), Some(stop));
-        // CLI agents keep the app stop helper; host agents have none.
+        let saved_stop =
+            |environment, tagged| wsl_run_stop_invocation(environment, tagged, "sid-5");
+        assert_eq!(saved_stop(&profile.environment, true), Some(stop));
+        // A CLI agent is tagged too, also one that names no session.
         let claude = AgentProfile::claude_wsl();
-        assert_eq!(
-            run_stop(&claude),
-            wsl_stop_invocation(&claude.environment, "sid-5")
-        );
-        assert_eq!(run_stop(&acp_profile(Environment::Host)), None);
-        let untagged = build_invocation(&claude, &action, "p", "sid-5", None, None).unwrap();
-        assert_eq!(wsl_tracked_stop(&untagged.run), None);
+        let unnamed = AgentProfile {
+            command: "llm {prompt}".to_owned(),
+            output: OutputFormat::Text,
+            ..claude.clone()
+        };
+        for profile in [&claude, &unnamed] {
+            let plan = build_invocation(profile, &action, "p", "sid-5", None, None).unwrap();
+            assert_eq!(wsl_tracked_stop(&plan.run), plan.stop);
+            assert_eq!(saved_stop(&profile.environment, true), plan.stop);
+        }
+        // A run saved before that is looked for by its session.
+        let untagged = saved_stop(&claude.environment, false).unwrap();
+        assert!(untagged.args.contains(&APP_STOP_SCRIPT.to_owned()));
+        assert_eq!(saved_stop(&Environment::Host, true), None);
         // A distro that happens to be called `env` does not hide the marker.
         let mut named_env = profile.clone();
         named_env.environment = Environment::Wsl {

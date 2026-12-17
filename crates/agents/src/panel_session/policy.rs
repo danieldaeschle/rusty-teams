@@ -159,7 +159,7 @@ pub fn is_allowed_acp_tool_call_for(
             if !matches!(kind, Some("edit" | "read" | "search")) {
                 return false;
             }
-            let Some(root) = allowed_root.map(str::trim).filter(|r| !r.is_empty()) else {
+            let Some(root) = allowed_root.filter(|root| !root.trim().is_empty()) else {
                 return false;
             };
             acp_locations_within_root(tool_call, root)
@@ -199,8 +199,11 @@ fn acp_locations_within_root(tool_call: &Value, root: &str) -> bool {
 /// Linux path inside WSL, or one that does not exist) grants nothing, since a symlink under it
 /// could point anywhere and cannot be checked from here.
 pub fn is_path_inside_root(candidate: &str, root: &str) -> bool {
-    let candidate = candidate.trim();
-    let root = root.trim();
+    // The agent uses the path as it wrote it: one that trimming changes names another file than
+    // the one that would be checked here.
+    if candidate.trim() != candidate || root.trim() != root {
+        return false;
+    }
     if candidate.is_empty()
         || root.is_empty()
         || candidate.contains('\0')
@@ -515,6 +518,19 @@ mod tests {
             &existing
         ));
         assert!(is_path_inside_root("src/lib.rs", &existing));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_is_checked_exactly_as_the_agent_wrote_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        let file = dir.path().join("a.rs").to_string_lossy().into_owned();
+        assert!(is_path_inside_root(&file, &root));
+        // With the blank in front, this is a path below whatever folder the agent is in.
+        for altered in [format!(" {file}"), format!("{file} "), format!("\t{file}")] {
+            assert!(!is_path_inside_root(&altered, &root), "{altered:?}");
+        }
     }
 
     #[cfg(unix)]

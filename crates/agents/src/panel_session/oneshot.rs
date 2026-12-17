@@ -2,9 +2,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::action::AgentAction;
 use crate::invocation::{build_invocation, resume_invocation, supports_resume};
+use crate::panel_session::lifecycle::settle_turn;
 use crate::panel_session::{
     PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel, SessionCommand,
-    drain_queued_cancel,
+    drain_queued_cancel, note_stop_unconfirmed,
 };
 use crate::parse::RunEvent;
 use crate::runner::{RunStatus, RunUpdate, run};
@@ -50,7 +51,7 @@ pub(crate) async fn run_actor(
                     &mut commands,
                 )
                 .await;
-                let _ = done.send(outcome);
+                settle_turn(outcome, &mut active_session_id, &events, done);
                 if should_exit {
                     break;
                 }
@@ -188,6 +189,9 @@ async fn execute_turn(
             partial_text,
             had_output,
         } = observed;
+        if outcome.stop_unconfirmed {
+            note_stop_unconfirmed(&[&session_id, &observed_session_id]);
+        }
 
         let status = match outcome.status {
             // A run that failed after Stop is a stopped question: it is neither reported as a
