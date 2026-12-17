@@ -27,3 +27,4 @@ windows-core = "0.62"
 [dev-dependencies]
 serde_json.workspace = true
 session.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
