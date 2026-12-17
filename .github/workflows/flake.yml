@@ -68,7 +68,15 @@ jobs:
           test -f "$app/Contents/Resources/icon.icns"
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
-          codesign -d -r- "$app/Contents/MacOS/teams" 2>&1 \
+          codesign -dv "$app/Contents/MacOS/teams" 2>&1 \
+            | grep -F 'Identifier=app.rusty-teams.teams'
+
+      - name: Check stable macOS signing identity
+        if: runner.os == 'macOS'
+        run: |
+          nix build -L .#packages.${{ matrix.system }}.stableMacIdentity --out-link result-stable
+          app="result-stable/Applications/Rusty Teams.app/Contents/MacOS/teams"
+          codesign -d -r- "$app" 2>&1 \
             | grep -F 'designated => identifier "app.rusty-teams.teams"'
 
       - name: Start with --demo
