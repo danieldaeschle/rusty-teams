@@ -505,6 +505,9 @@ impl ConversationView {
             .handing_off
             .insert(registry_key.clone())
         {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(HANDOFF_IN_PROGRESS.to_owned(), None, cx)
+            });
             return;
         }
         self.shutdown_live_session();
@@ -603,10 +606,15 @@ impl ConversationView {
             });
             if finished.is_err() {
                 // The pane closed while it waited (a pop-out was closed): nothing was launched.
+                // Sessions whose stop was not confirmed stay blocked.
                 let _ = cx.update(|cx| {
-                    cx.default_global::<PanelSessionRegistry>()
-                        .handing_off
-                        .remove(&registry_key);
+                    let registry = cx.default_global::<PanelSessionRegistry>();
+                    registry.handing_off.remove(&registry_key);
+                    for session in &unconfirmed {
+                        registry
+                            .unconfirmed
+                            .insert(PanelSessionRegistry::key(&agent_id, session));
+                    }
                 });
             }
         })
@@ -1045,6 +1053,13 @@ impl ConversationView {
                     return;
                 };
                 let _ = this.update(cx, |this, cx| {
+                    if let Ok(committed) = &outcome {
+                        // Two panes' resets can reach the store in either order: every pane
+                        // follows the generation the store kept last.
+                        cx.default_global::<PanelSessionRegistry>()
+                            .generations
+                            .insert(key.clone(), committed.generation);
+                    }
                     if outcome.is_err() {
                         // The store kept the old record and its session: so does this app.
                         let registry = cx.default_global::<PanelSessionRegistry>();
@@ -2159,6 +2174,16 @@ impl ConversationView {
                 };
                 turn.answer = AgentsAnswer::Failed(format!("{failed_prefix} {text}"));
             }
+        }
+        // After the turn's own save, which a detach replaces. The stop of this session's process failed (a turn that failed after the session was
+        // reported, say): the store forgets it now, so a restart does not resume it either.
+        if let Some(session_id) = self.agents_chat.session_id.clone()
+            && cx
+                .default_global::<PanelSessionRegistry>()
+                .unconfirmed
+                .contains(&PanelSessionRegistry::key(agent_id, &session_id))
+        {
+            self.forget_unconfirmed_session(chat_id, agent_id, &session_id, cx);
         }
         scroll_to_bottom_if_at_bottom(&self.agents_chat.scroll);
         cx.notify();
