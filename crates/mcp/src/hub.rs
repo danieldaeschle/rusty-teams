@@ -66,6 +66,10 @@ pub struct Revision {
     pub session_id: Option<String>,
     #[serde(default)]
     pub writer: Option<String>,
+    #[serde(default)]
+    pub reply_to_message_id: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
     pub asked_at: DateTime<Utc>,
     /// The feedback reached a session rusty-teams started; not sent again after a restart.
     #[serde(default)]
@@ -814,6 +818,8 @@ impl AgentHub {
             agent: proposal.agent.clone(),
             session_id: proposal.session_id.clone(),
             writer: proposal.writer.clone(),
+            reply_to_message_id: proposal.reply_to_message_id.clone(),
+            subject: proposal.subject.clone(),
             asked_at: now_millis(),
             delivered: false,
         };
@@ -861,6 +867,9 @@ impl AgentHub {
 
     /// Whether the agent that wrote this draft will hear the feedback: a session rusty-teams resumes, or a connection that called in just now.
     pub fn revision_reaches_agent(&self, revision: &Revision) -> bool {
+        if revision.delivered {
+            return true;
+        }
         let state = self.lock();
         if revision
             .session_id
@@ -879,7 +888,7 @@ impl AgentHub {
     pub fn take_outcomes(&self, writers: &[String], agent: Option<&str>) -> Vec<UnseenOutcome> {
         let mut state = self.lock();
         let now = Instant::now();
-        let woke: Vec<String> = state
+        let mut woke: Vec<String> = state
             .revisions
             .values()
             .filter(|revision| {
@@ -904,6 +913,24 @@ impl AgentHub {
         }
         if !visible.is_empty() {
             self.save_outcomes(&state);
+        }
+        let mut delivered = false;
+        for outcome in &visible {
+            if let Some(revision) =
+                state
+                    .revisions
+                    .get_mut(&outcome.conversation_id)
+                    .filter(|revision| {
+                        revision.proposal_id == outcome.proposal_id && !revision.delivered
+                    })
+            {
+                revision.delivered = true;
+                delivered = true;
+                woke.push(outcome.conversation_id.clone());
+            }
+        }
+        if delivered {
+            self.save_revisions(&state);
         }
         drop(state);
         for conversation_id in woke {
@@ -1888,6 +1915,17 @@ mod tests {
         let outcomes = restarted.take_outcomes(&["connection:b".to_owned()], Some("claude"));
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].proposal_id, proposal.id);
+    }
+
+    #[test]
+    fn a_reconnected_agent_that_got_the_feedback_counts_as_reached() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let proposal = write_as(&hub, "c1", "connection:a");
+        let revision = hub.request_revision(&proposal.id, "shorter").unwrap();
+        assert!(!hub.revision_reaches_agent(&revision));
+        let outcomes = hub.take_outcomes(&["connection:b".to_owned()], Some("claude"));
+        assert_eq!(outcomes.len(), 1);
+        assert!(hub.revision_reaches_agent(&hub.revision("c1").unwrap()));
     }
 
     #[test]

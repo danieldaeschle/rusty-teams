@@ -144,10 +144,17 @@ impl ConversationView {
         let Some(revision) = agent_api::revision(&conversation_id, cx) else {
             return;
         };
-        self.composer.update(cx, |composer, cx| {
-            composer.load_proposal(&revision.original_text, &[], Vec::new(), window, cx);
-            composer.focus(window, cx);
-        });
+        self.load_draft(
+            &revision.original_text,
+            &[],
+            Vec::new(),
+            (
+                revision.reply_to_message_id.as_deref(),
+                revision.subject.as_deref(),
+            ),
+            window,
+            cx,
+        );
         agent_api::dismiss_revision(&conversation_id, cx);
     }
 
@@ -289,12 +296,36 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        let reply_to = entry.proposal.reply_to_message_id.as_deref();
+        let mentions = proposal_card::mentions(&entry);
+        let pictures = picture_files(&entry);
+        self.load_draft(
+            &entry.proposal.text,
+            &mentions,
+            pictures,
+            (
+                entry.proposal.reply_to_message_id.as_deref(),
+                entry.proposal.subject.as_deref(),
+            ),
+            window,
+            cx,
+        );
+        agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
+    }
+
+    fn load_draft(
+        &mut self,
+        text: &str,
+        mentions: &[MentionInput],
+        pictures: Vec<(String, Vec<u8>)>,
+        (reply_to, subject): (Option<&str>, Option<&str>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(message_id) = reply_to {
             self.begin_reply(message_id, window, cx);
         } else if self.in_feed() {
             self.open_new_post(window, cx);
-            if let Some(subject) = entry.proposal.subject.as_deref() {
+            if let Some(subject) = subject {
                 self.restore_subject(Some(subject), window, cx);
             }
         }
@@ -302,13 +333,10 @@ impl ConversationView {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
             _ => self.composer.clone(),
         };
-        let mentions = proposal_card::mentions(&entry);
-        let pictures = picture_files(&entry);
         composer.update(cx, |composer, cx| {
-            composer.load_proposal(&entry.proposal.text, &mentions, pictures, window, cx);
+            composer.load_proposal(text, mentions, pictures, window, cx);
             composer.focus(window, cx);
         });
-        agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
     }
 
     fn discard_proposal(&mut self, _: &mut Window, cx: &mut Context<Self>) {
