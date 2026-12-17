@@ -109,7 +109,7 @@ pub fn resolve_browser_path(input: &str) -> Result<InstalledBrowser, BrowserPath
     resolve_browser_path_in(
         input,
         home.as_deref(),
-        &crate::host::is_file,
+        &crate::host::exists_now,
         &crate::host::is_executable,
         &app_bundle_executable,
     )
@@ -155,7 +155,7 @@ pub(crate) fn resolve_browser_path_in(
     if !is_executable(&path) {
         return Err(BrowserPathError::NotExecutable);
     }
-    let engine = Engine::classify(&path).ok_or(BrowserPathError::Unsupported)?;
+    let engine = Engine::classify_executable(&path).ok_or(BrowserPathError::Unsupported)?;
     Ok(InstalledBrowser {
         name: browser_display_name(&path),
         engine,
@@ -252,7 +252,7 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
         return None;
     }
     if let SignInBrowser::Program(path) = SignInBrowser::load()
-        && crate::host::is_file(&path)
+        && crate::host::exists_now(&path)
     {
         return Some(path);
     }
@@ -739,11 +739,18 @@ mod tests {
             .unwrap_err(),
             BrowserPathError::NotExecutable
         );
-        assert_eq!(
-            resolve_browser_path_in("/usr/bin/safari", None, &|_| true, &|_| true, &|_| None,)
-                .unwrap_err(),
-            BrowserPathError::Unsupported
-        );
+        for not_a_browser in [
+            "/usr/bin/safari",
+            "/usr/bin/zenity",
+            "/usr/bin/chromedriver",
+        ] {
+            assert_eq!(
+                resolve_browser_path_in(not_a_browser, None, &|_| true, &|_| true, &|_| None)
+                    .unwrap_err(),
+                BrowserPathError::Unsupported,
+                "{not_a_browser}"
+            );
+        }
     }
 
     #[test]

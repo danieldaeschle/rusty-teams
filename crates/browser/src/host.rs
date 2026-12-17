@@ -163,7 +163,19 @@ pub(crate) fn file_len(path: &Path) -> Option<u64> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
-/// Whether `path` is an executable file on the host.
+/// Whether `path` is a file on the host right now, bypassing the cached `PATH` listing.
+pub(crate) fn exists_now(path: &Path) -> bool {
+    if !in_flatpak() {
+        return path.is_file();
+    }
+    command("test")
+        .arg("-f")
+        .arg(path)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Whether `path` is an executable file on the host for the current user.
 pub(crate) fn is_executable(path: &Path) -> bool {
     if in_flatpak() {
         return command("test")
@@ -174,9 +186,12 @@ pub(crate) fn is_executable(path: &Path) -> bool {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        path.is_file() && unsafe { libc::access(c_path.as_ptr(), libc::X_OK) == 0 }
     }
     #[cfg(not(unix))]
     {
