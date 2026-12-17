@@ -76,9 +76,7 @@ enum GridRow {
 pub type PickHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub type DoneHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Which emoji the picker offers. A chat reacts with Teams reaction keys only (custom emoji
-/// included), while a channel can take any emoji through Graph. Default reactions are saved
-/// as Teams reaction ids.
+/// Emoji the picker offers: a chat needs a Teams reaction key, a default a Teams reaction id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offer {
     Any,
@@ -112,8 +110,7 @@ pub struct ReactionPicker {
     rows: Vec<GridRow>,
     /// Row of each category header, for the category tabs.
     category_rows: Vec<(&'static str, &'static str, usize)>,
-    /// The tab last clicked, until the list scrolls by hand: the last sections are too short
-    /// to reach the top of the list.
+    /// The tab last clicked, kept until a manual scroll (short last sections never reach the top).
     clicked_tab: Option<(usize, Pixels)>,
     scroll: UniformListScrollHandle,
     recent: Entity<emoji::Recent>,
@@ -280,8 +277,7 @@ impl ReactionPicker {
         }
         self.rows = rows;
         if self.category_rows != previous_sections {
-            // A clicked tab names a section by its old row; once sections move, the scroll
-            // position decides again.
+            // Sections moved, so the clicked tab no longer matches its row.
             self.clicked_tab = None;
         }
         if to_top {
@@ -532,8 +528,7 @@ impl ReactionPicker {
             .rposition(|(_, _, row)| *row <= top_row)
     }
 
-    /// How far the list is scrolled down. A wheel tick can go past the end until the list
-    /// clamps it during layout, after render.
+    /// Scroll offset; a wheel tick can overshoot until layout clamps it.
     fn scrolled(&self) -> Pixels {
         let state = self.scroll.0.borrow();
         let max = state.base_handle.max_offset().y.max(px(0.));
@@ -627,8 +622,7 @@ impl ReactionPicker {
             .children(self.customize_button(cx))
     }
 
-    /// None while browsing with no custom emoji: the list names its own sections, the recent
-    /// ones first.
+    /// None while browsing with no custom emoji: the list shows its own section names.
     fn header(&self, cx: &mut Context<Self>) -> Option<Div> {
         let header = h_flex()
             .h(px(HEADER_HEIGHT))

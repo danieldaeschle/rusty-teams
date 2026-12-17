@@ -202,8 +202,7 @@ pub fn glyphs() -> impl Iterator<Item = &'static str> {
         .map(|emoji| emoji.glyph)
 }
 
-/// The Unicode emoji groups as the pickers show them, each with its locale key and first emoji.
-/// The emoji files are in Unicode order, so a group runs until the next one starts.
+/// Unicode emoji groups with their locale key and first emoji; a group runs until the next.
 const CATEGORIES: [(&str, &str); 9] = [
     ("fun_picker.category.smileys", "\u{1F600}"),
     ("fun_picker.category.people", "\u{1F44B}"),
