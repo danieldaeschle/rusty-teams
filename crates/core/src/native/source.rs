@@ -368,10 +368,15 @@ pub fn remember_external(
     let mut external = EXTERNAL.lock().unwrap();
     let external = external.entry(guest_tenant.map(str::to_owned)).or_default();
     let mut known = PROFILES.lock().unwrap();
+    let mut classified = CLASSIFIED.lock().unwrap();
+    let classified = classified
+        .entry(guest_tenant.map(str::to_owned))
+        .or_default();
     profiles
         .into_iter()
         .map(|profile| {
             external.insert(profile.user_id.clone(), profile.tenant_name.clone());
+            classified.insert(profile.user_id.clone());
             let user = graph::User {
                 id: profile.user_id.clone(),
                 display_name: profile.display_name.clone(),
@@ -690,6 +695,13 @@ mod tests {
             Some("guest-org")
         )));
         assert!(!met(super::external_people(None, Some("home"))));
+        let colleague = ["scope-test-colleague".to_owned()];
+        assert_eq!(
+            super::profiles_to_learn(None, &colleague, &[]),
+            colleague,
+            "the home org classifies a person the guest org's search found"
+        );
+        assert!(super::profiles_to_learn(Some("guest-org"), &colleague, &[]).is_empty());
     }
 
     #[test]
