@@ -10,8 +10,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::invocation::{Invocation, WSL_PROGRAM};
 use crate::panel_session::{
-    PanelInterruptHandle, PanelSession, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    list_panel_models, probe_acp_agent,
+    PanelInterruptHandle, PanelProcess, PanelSession, PanelSessionConfig, PanelSessionEvent,
+    PanelTurnOutcome, list_panel_models, probe_acp_agent,
 };
 use crate::profile::{AgentProfile, Environment, OutputFormat};
 use crate::runner::{RunOutcome, RunStatus, RunUpdate, run};
@@ -107,7 +107,8 @@ for line in sys.stdin:
     elif method == "control_request":
         emit({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"], "response": {"models": []}}})
     elif method == "user":
-        emit({"type": "system", "subtype": "init", "session_id": "claude-reported"})
+        for again in ("", "", "-again"):
+            emit({"type": "system", "subtype": "init", "session_id": "claude-reported" + again})
         emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "claude-reported"})
         # The launcher ends by itself, which says nothing about what it started.
         sys.exit(0)
@@ -299,6 +300,53 @@ async fn test_and_model_discovery_end_their_agent_inside_the_distro() {
     distro.set("agent-breaks");
     assert_eq!(discover().await, [false; 4]);
     distro.assert_every_launch_was_stopped(8);
+}
+
+#[tokio::test]
+async fn an_agent_that_repeats_its_session_is_heard_once() {
+    let Some(distro) = FakeDistro::new() else {
+        return;
+    };
+    let (_, events) = ask(&mut distro.session("claude", None), "q", None).await;
+    let reported: Vec<_> = events
+        .into_iter()
+        .filter(|event| matches!(event, PanelSessionEvent::SessionReady(_)))
+        .collect();
+    let once = PanelSessionEvent::SessionReady("claude-reported".to_owned());
+    assert_eq!(reported, [once]);
+}
+
+#[tokio::test]
+async fn an_answered_one_shot_question_leaves_nothing_in_the_distro() {
+    let Some(distro) = FakeDistro::new() else {
+        return;
+    };
+    let mut session = distro.session("llm", None);
+    let running = session.interrupt_handle().processes();
+    let (answered, _) = ask(&mut session, "q", None).await;
+    assert!(
+        matches!(answered, PanelTurnOutcome::Completed { .. }),
+        "{answered:?}"
+    );
+    distro.assert_every_launch_was_stopped(1);
+    assert!(running.borrow().is_empty());
+
+    // What it left behind could not be stopped: it stays on the list.
+    distro.set("stops-fail");
+    let (answered, _) = ask(&mut session, "q", None).await;
+    assert!(
+        matches!(answered, PanelTurnOutcome::Completed { .. }),
+        "{answered:?}"
+    );
+    assert!(!session.interrupt_handle().unconfirmed_sessions().is_empty());
+    let left = running.borrow().clone();
+    let [left] = left.as_slice() else {
+        panic!("{left:?}");
+    };
+    // Also for the next start of the app, which reads it back.
+    let saved: PanelProcess = serde_json::from_str(&serde_json::to_string(left).unwrap()).unwrap();
+    let stop = saved.stop_invocation().unwrap();
+    assert_eq!(stop.args.last(), distro.lines("launches.log").last());
 }
 
 #[tokio::test]

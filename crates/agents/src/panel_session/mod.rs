@@ -16,16 +16,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdout};
 use tokio::sync::{mpsc, oneshot as tokio_oneshot};
 
 use crate::invocation::{
-    Invocation, McpEndpoint, WSL_PROGRAM, expand_home, new_wsl_marker, supports_resume, wsl_prefix,
+    Invocation, McpEndpoint, ProcessMark, WSL_PROGRAM, expand_home, kill_process_invocation,
+    new_wsl_marker, supports_resume, tracked_stop_invocation, wsl_launch_of, wsl_prefix,
     wsl_tracked_launch_args,
 };
 use crate::profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
-use crate::runner::command_for;
+use crate::runner::{command_for, process_identity};
 use crate::template::split_command;
 
 pub(crate) const STDERR_TAIL_LINES: usize = 20;
@@ -123,6 +125,66 @@ impl PanelTurnOutcome {
     }
 }
 
+/// An agent process of the chat panel, as a later start of the app needs it: if this one ends
+/// without stopping the agent, the next one does that before it opens the session again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelProcess {
+    process_id: Option<u32>,
+    identity: Option<String>,
+    /// The distro and tag of a WSL launch, whose process id here is only the launcher's.
+    wsl: Option<(Environment, String)>,
+}
+
+impl PanelProcess {
+    /// Records a process the session actor of this task started. Outside one nothing is recorded:
+    /// message actions save their own.
+    pub(crate) async fn started(child: &Child, invocation: &Invocation) -> Self {
+        if !in_panel_session() {
+            return Self::default();
+        }
+        let wsl = wsl_launch_of(invocation);
+        let identity = match &wsl {
+            Some(_) => None,
+            None => process_identity(child).await,
+        };
+        let process = Self {
+            process_id: child.id(),
+            identity,
+            wsl,
+        };
+        let _ = ACTOR_PROCESSES
+            .try_with(|running| running.send_modify(|all| all.push(process.clone())));
+        process
+    }
+
+    /// The process is over. It stays recorded when that could not be confirmed.
+    pub(crate) fn ended(&self, confirmed: bool) {
+        if confirmed {
+            let _ = ACTOR_PROCESSES
+                .try_with(|running| running.send_modify(|all| all.retain(|known| known != self)));
+        }
+    }
+
+    /// The command that ends the process, and only it, whatever became of its id.
+    pub fn stop_invocation(&self) -> Option<Invocation> {
+        if let Some((environment, marker)) = &self.wsl {
+            return Some(tracked_stop_invocation(environment, marker));
+        }
+        let mark = self
+            .identity
+            .as_deref()
+            .map_or(ProcessMark::Unknown, ProcessMark::Identity);
+        kill_process_invocation(self.process_id?, mark)
+    }
+}
+
+/// True in the task of a chat panel session.
+pub(crate) fn in_panel_session() -> bool {
+    ACTOR_PROCESSES.try_with(|_| ()).is_ok()
+}
+
+type ActorProcesses = Arc<tokio::sync::watch::Sender<Vec<PanelProcess>>>;
+
 /// What a session actor could not confirm stopped (the WSL stop helper failed or timed out).
 #[derive(Debug, Default)]
 struct UnconfirmedStops {
@@ -136,6 +198,7 @@ type SharedUnconfirmedStops = Arc<Mutex<UnconfirmedStops>>;
 
 tokio::task_local! {
     static STOP_UNCONFIRMED: SharedUnconfirmedStops;
+    static ACTOR_PROCESSES: ActorProcesses;
 }
 
 /// Records, for the actor running this task, that a process which may hold `sessions` (none when
@@ -186,10 +249,17 @@ pub struct PanelInterruptHandle {
     closed: tokio::sync::watch::Receiver<bool>,
     abort: tokio::task::AbortHandle,
     stop_unconfirmed: SharedUnconfirmedStops,
+    processes: ActorProcesses,
     shutting_down: Arc<AtomicBool>,
 }
 
 impl PanelInterruptHandle {
+    /// The agent processes of the session that run now, or may: one leaves the list only once it
+    /// is confirmed gone.
+    pub fn processes(&self) -> tokio::sync::watch::Receiver<Vec<PanelProcess>> {
+        self.processes.subscribe()
+    }
+
     pub fn interrupt(&self) {
         let _ = self.commands.send(SessionCommand::Interrupt);
     }
@@ -276,6 +346,7 @@ pub struct PanelSession {
     session_id: Option<String>,
     closed: tokio::sync::watch::Receiver<bool>,
     stop_unconfirmed: SharedUnconfirmedStops,
+    processes: ActorProcesses,
     shutting_down: Arc<AtomicBool>,
     _task: tokio::task::JoinHandle<()>,
 }
@@ -295,21 +366,18 @@ impl PanelSession {
         let (closed_tx, closed_rx) = tokio::sync::watch::channel(false);
         let stop_unconfirmed = SharedUnconfirmedStops::default();
         let actor_flag = Arc::clone(&stop_unconfirmed);
+        let processes = ActorProcesses::new(tokio::sync::watch::Sender::new(Vec::new()));
+        let actor_processes = Arc::clone(&processes);
         let task = tokio::spawn(async move {
-            STOP_UNCONFIRMED
-                .scope(actor_flag, async move {
-                    match protocol {
-                        PanelProtocol::ClaudeStreamJson => {
-                            claude::run_actor(config, commands_rx).await
-                        }
-                        PanelProtocol::CodexAppServer => {
-                            codex::run_actor(config, commands_rx).await
-                        }
-                        PanelProtocol::Acp => acp::run_actor(config, commands_rx).await,
-                        PanelProtocol::CliOneShot => oneshot::run_actor(config, commands_rx).await,
-                    }
-                })
-                .await;
+            let actor = STOP_UNCONFIRMED.scope(actor_flag, async move {
+                match protocol {
+                    PanelProtocol::ClaudeStreamJson => claude::run_actor(config, commands_rx).await,
+                    PanelProtocol::CodexAppServer => codex::run_actor(config, commands_rx).await,
+                    PanelProtocol::Acp => acp::run_actor(config, commands_rx).await,
+                    PanelProtocol::CliOneShot => oneshot::run_actor(config, commands_rx).await,
+                }
+            });
+            ACTOR_PROCESSES.scope(actor_processes, actor).await;
             let _ = closed_tx.send(true);
         });
         Self {
@@ -319,6 +387,7 @@ impl PanelSession {
             session_id,
             closed: closed_rx,
             stop_unconfirmed,
+            processes,
             shutting_down: Arc::default(),
             _task: task,
         }
@@ -343,6 +412,7 @@ impl PanelSession {
             closed: self.closed.clone(),
             abort: self._task.abort_handle(),
             stop_unconfirmed: Arc::clone(&self.stop_unconfirmed),
+            processes: Arc::clone(&self.processes),
             shutting_down: Arc::clone(&self.shutting_down),
         }
     }
@@ -480,6 +550,47 @@ pub fn ignored_panel_profile(profile: &AgentProfile) -> Option<String> {
                 _ => token.strip_prefix("--profile=")?.to_owned(),
             };
             (!name.is_empty() && !name.starts_with('-')).then_some(name)
+        })
+}
+
+/// The option with which a Codex command picks its model provider. The panel cannot apply it: the
+/// chat could go to the provider in the user's Codex configuration instead, a cloud one say, where
+/// the command names a model on this computer.
+pub fn ignored_panel_provider(profile: &AgentProfile) -> Option<String> {
+    if !profile.is_command() || detect_panel_protocol(profile) != PanelProtocol::CodexAppServer {
+        return None;
+    }
+    let tokens = split_command(&profile.command);
+    let picks_provider = |setting: &str| {
+        let key = setting.split('=').next().unwrap_or_default();
+        key.contains("provider") || key.contains("base_url") || key.trim() == "profile"
+    };
+    tokens
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(index, token)| {
+            let found = match token.as_str() {
+                "--oss" | "--local-provider" => true,
+                "-c" | "--config" => tokens
+                    .get(index + 1)
+                    .is_some_and(|next| picks_provider(next)),
+                _ => {
+                    token.starts_with("--local-provider=")
+                        || token
+                            .strip_prefix("--config=")
+                            .or_else(|| {
+                                token
+                                    .strip_prefix("-c")
+                                    .filter(|_| !token.starts_with("--"))
+                            })
+                            .is_some_and(picks_provider)
+                }
+            };
+            found.then(|| match token.as_str() {
+                "-c" | "--config" => format!("{token} {}", tokens[index + 1]),
+                _ => token.clone(),
+            })
         })
 }
 
@@ -761,6 +872,9 @@ pub(crate) async fn read_bounded_line(
     read_line(reader, buffer, MAX_LINE_BYTES, Oversized::Fail).await
 }
 
+/// Roughly what an event made of one line takes in memory besides its text.
+const LINE_OVERHEAD: usize = 64;
+
 /// Reads the frames of one turn like [`read_bounded_line`], and fails once they come to more than
 /// [`MAX_TURN_BYTES`] together.
 #[derive(Default)]
@@ -793,8 +907,8 @@ impl TurnReader {
         max_bytes: usize,
     ) -> std::io::Result<Option<String>> {
         let line = read_line(reader, buffer, max_bytes, Oversized::Fail).await?;
-        // The line break counts, or empty lines would cost nothing.
-        self.received += line.as_ref().map_or(0, |line| line.len() + 1);
+        // What keeping a line takes counts too, or a flood of tiny ones would cost next to nothing.
+        self.received += line.as_ref().map_or(0, |line| line.len() + LINE_OVERHEAD);
         if self.received > MAX_TURN_BYTES {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1172,6 +1286,41 @@ mod tests {
             // It can still be chosen as a custom adapter.
             profile.output = OutputFormat::Acp;
             assert_eq!(detect_panel_protocol(&profile), PanelProtocol::Acp);
+        }
+    }
+
+    #[test]
+    fn a_codex_command_that_picks_its_provider_is_recognized() {
+        let ignored = |command: &str| {
+            ignored_panel_provider(&AgentProfile {
+                command: command.to_owned(),
+                ..AgentProfile::codex_host()
+            })
+        };
+        for (command, option) in [
+            ("codex exec --oss {prompt}", "--oss"),
+            (
+                "codex exec --local-provider=ollama {prompt}",
+                "--local-provider=ollama",
+            ),
+            (
+                "codex -c model_provider=ollama exec {prompt}",
+                "-c model_provider=ollama",
+            ),
+            (
+                "codex exec --config model_providers.x.base_url=http://localhost {prompt}",
+                "--config model_providers.x.base_url=http://localhost",
+            ),
+            ("codex exec -cprofile=local {prompt}", "-cprofile=local"),
+        ] {
+            assert_eq!(ignored(command).as_deref(), Some(option), "{command}");
+        }
+        for command in [
+            "codex exec {prompt}",
+            "codex exec -m gpt-5 -c model_reasoning_effort=high {prompt}",
+            "claude --oss",
+        ] {
+            assert_eq!(ignored(command), None, "{command}");
         }
     }
 

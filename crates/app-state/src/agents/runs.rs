@@ -90,7 +90,8 @@ impl Launch {
             plan,
             format: profile.output,
             launched_as: LaunchedAs {
-                environment: profile.environment.clone(),
+                // By name: the default distro may be another one when the run has to be stopped.
+                environment: profile.environment.resolved(),
                 acp: profile.output == agents::OutputFormat::Acp,
                 teams_mcp: profile.uses_teams_mcp(),
                 destination: profile.destination(),
@@ -264,16 +265,17 @@ fn can_resume(settings: &AgentSettings, run: &AgentRun) -> bool {
 }
 
 /// The run's session can only be continued by the protocol, and on the system, that started it.
-/// For ACP it must be the same adapter too: the id is the adapter's own, and another one may know
-/// another session by it.
+/// For ACP it must be the same agent too, unedited: the id is the adapter's own, and another one
+/// may know another session by it.
 fn launched_like(run: &AgentRun, profile: &AgentProfile) -> bool {
     let acp = profile.output == agents::OutputFormat::Acp;
     match &run.launched_as {
         Some(launched) => {
             launched.acp == acp
-                && launched.environment == profile.environment
+                && launched.environment == profile.environment.resolved()
                 && (!acp
-                    || (run.native_session_id.is_some()
+                    || (run.agent_id == profile.id
+                        && run.native_session_id.is_some()
                         && launched.destination == profile.destination()))
         }
         None => !acp,
@@ -748,9 +750,20 @@ impl AgentRuns {
             .is_some_and(|agent| launched_like(run, agent))
     }
 
-    fn open_terminal(&self, run: &AgentRun, cx: &mut App) {
+    /// Refused, with a notice, while an agent works in the session: this is the last look before
+    /// the terminal starts, and the request may have waited for a stop. A run that has not started
+    /// yet does not count.
+    fn open_terminal(&self, run: &AgentRun, cx: &mut App) -> bool {
+        let working = self.runs.iter().any(|other| {
+            other.session_id == run.session_id && other.is_running() && !other.is_queued()
+        });
+        if working {
+            raise_notice(tr("agent_run.still_working"), cx);
+            return false;
+        }
         let session_id = self.started_run_of(run).agent_session_id();
         open_run_session(run, session_id.unwrap_or_default(), &self.settings, cx);
+        true
     }
 
     pub fn for_conversation<'a>(
@@ -1073,7 +1086,9 @@ impl AgentRuns {
             self.open_deferred.insert(run.id);
             return;
         }
-        self.open_when_stopped(run, cx, |runs, run, cx| runs.open_terminal(run, cx));
+        self.open_when_stopped(run, cx, |runs, run, cx| {
+            runs.open_terminal(run, cx);
+        });
     }
 
     fn open_when_stopped(
@@ -1101,7 +1116,9 @@ impl AgentRuns {
     }
 
     fn open_and_cancel_now(&mut self, run: &AgentRun, cx: &mut Context<Self>) {
-        self.open_terminal(run, cx);
+        if !self.open_terminal(run, cx) {
+            return;
+        }
         let waiting = self.lanes.drain_waiting(&run.session_id);
         for run_id in &waiting {
             if let Some(waiting_run) = self.run_mut(*run_id) {
@@ -1189,7 +1206,8 @@ impl AgentRuns {
             .find(|profile| profile.id == run.agent_id)
             .ok_or_else(|| tr("agent_run.agent_gone"))?;
         let started = self.started_run_of(run);
-        if run.sent_to.is_some() && started.is_acp() && !launched_like(started, profile) {
+        let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
+        if run.sent_to.is_some() && acp && !launched_like(started, profile) {
             return Err(tr("agent_run.agent_changed"));
         }
         let action = AgentAction {
@@ -1315,7 +1333,6 @@ impl AgentRuns {
                 }
                 return;
             }
-            RunUpdate::Stderr(_) => return,
         };
         let Some(run) = self.run_mut(run_id) else {
             return;
@@ -1784,11 +1801,18 @@ pub(super) mod tests {
     #[test]
     fn a_session_is_continued_only_by_what_started_it() {
         let acp = AgentProfile {
+            id: "acp".to_owned(),
             output: agents::OutputFormat::Acp,
             ..AgentProfile::default()
         };
         let cli = AgentProfile::default();
         assert!(launched_like(&acp_run(1, true, Some("s")), &acp));
+        // Its session went to another agent: the action was given to it before Retry, say.
+        let other = AgentProfile {
+            id: "other".to_owned(),
+            ..acp.clone()
+        };
+        assert!(!launched_like(&acp_run(1, true, Some("s")), &other));
         assert!(!launched_like(&acp_run(1, true, None), &acp));
         assert!(!launched_like(&acp_run(1, true, Some("s")), &cli));
         assert!(launched_like(&finished_run(1), &cli));
@@ -1979,6 +2003,39 @@ pub(super) mod tests {
                     .unwrap()
                     .destination_revision = 1;
                 assert!(!runs.can_open(&finished));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_stopped_run_does_not_open_the_session_another_run_works_in(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let stopped = AgentRun {
+                    state: RunState::Stopped,
+                    ..finished_run(1)
+                };
+                let session_id = stopped.session_id.clone();
+                let on_session = |id: u64| AgentRun {
+                    session_id: session_id.clone(),
+                    state: RunState::Running,
+                    ..finished_run(id)
+                };
+                let waiting = AgentRun {
+                    pending_prompt: Some("next".to_owned()),
+                    ..on_session(3)
+                };
+                runs.runs.extend([stopped, on_session(2), waiting]);
+                runs.lanes.admit(&session_id, 2);
+                runs.lanes.admit(&session_id, 3);
+                runs.stop_and_open_session(1, cx);
+                // Nothing was opened, so what waits for the working run still does.
+                assert!(runs.get(3).unwrap().is_queued());
+                assert!(runs.get(2).unwrap().is_running());
+                runs.runs[1].state = RunState::Done;
+                runs.stop_and_open_session(1, cx);
+                assert!(!runs.get(3).unwrap().is_queued());
             })
         });
     }

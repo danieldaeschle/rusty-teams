@@ -36,9 +36,10 @@ pub use panel_session::policy::{
     AcpPermissionPolicy, READ_ONLY_TEAMS_TOOLS, friendly_tool_step as panel_session_step,
 };
 pub use panel_session::{
-    PanelInterruptHandle, PanelModelOption, PanelProtocol, PanelSession, PanelSessionConfig,
-    PanelSessionEvent, PanelTurnOutcome, detect_panel_protocol, ignored_panel_profile,
-    is_stateful_panel_profile, list_panel_models, probe_acp_agent,
+    PanelInterruptHandle, PanelModelOption, PanelProcess, PanelProtocol, PanelSession,
+    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, detect_panel_protocol,
+    ignored_panel_profile, ignored_panel_provider, is_stateful_panel_profile, list_panel_models,
+    probe_acp_agent,
 };
 pub use parse::{OutputParser, RunEvent, parse_line};
 pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat, normalize_endpoint_url};

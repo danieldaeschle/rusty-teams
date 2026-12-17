@@ -965,6 +965,8 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let store = app.read(cx).store.clone();
+        agents_chat::follow_panel_store(&store, cx);
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let composer = cx.new(|cx| {
             Composer::new(app.clone(), window, cx).with_draft_thread(pinned_thread.clone())

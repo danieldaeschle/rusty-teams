@@ -13,8 +13,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::invocation::{Invocation, wsl_tracked_stop};
 use crate::panel_session::jsonrpc::WaitError;
 use crate::panel_session::{
-    PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process, note_stop_unconfirmed,
-    spawn_stderr_collector, stop_unconfirmed,
+    PanelProcess, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
+    note_stop_unconfirmed, spawn_stderr_collector, stop_unconfirmed,
 };
 use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
 
@@ -30,6 +30,7 @@ pub(super) struct AgentChild {
     pub(super) stderr_task: tokio::task::JoinHandle<()>,
     /// Ends the agent inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
     pub(super) wsl_stop: Option<Invocation>,
+    pub(super) process: PanelProcess,
 }
 
 impl AgentChild {
@@ -59,7 +60,9 @@ impl AgentChild {
             ));
         };
         let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+        let process = PanelProcess::started(&child, invocation).await;
         let agent = Self {
+            process,
             child,
             stderr_tail,
             stderr_task,
@@ -96,6 +99,7 @@ impl AgentChild {
 
     async fn stop_leftovers(&self, sessions: &[&str]) -> bool {
         let confirmed = stop_in_distro(self.wsl_stop.as_ref(), sessions).await;
+        self.process.ended(confirmed);
         self.stderr_task.abort();
         confirmed
     }

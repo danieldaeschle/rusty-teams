@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -12,6 +12,7 @@ use super::runs::AgentRun;
 const RUNS_KEY: &str = "agents.runs";
 const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
 const UNCONFIRMED_PANEL_SESSIONS_KEY: &str = "agents.panel_unconfirmed_sessions";
+const PANEL_PROCESSES_KEY: &str = "agents.panel_processes";
 const PANEL_GENERATIONS_KEY: &str = "agents.panel_generations";
 pub const RUNS_HISTORY_LIMIT: usize = 50;
 pub const PANEL_SESSIONS_LIMIT: usize = 50;
@@ -819,6 +820,31 @@ pub fn load_unconfirmed_panel_sessions(store: &Store) -> HashSet<(String, String
         });
     }
     sessions
+}
+
+/// A panel session whose agent processes run, and what stops them. Left in the store when the app
+/// ends without having done that.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelProcesses {
+    pub agent_id: String,
+    pub session_ids: Vec<String>,
+    pub processes: Vec<agents::PanelProcess>,
+}
+
+/// What [`save_panel_processes`] left, by the id of each panel session in that run of the app.
+pub fn load_panel_processes(store: &Store) -> HashMap<String, PanelProcesses> {
+    store
+        .meta(PANEL_PROCESSES_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_panel_processes(store: &Store, processes: &HashMap<&String, &PanelProcesses>) {
+    if let Ok(json) = serde_json::to_string(processes) {
+        let _ = store.set_meta(PANEL_PROCESSES_KEY, &json);
+    }
 }
 
 pub fn save_unconfirmed_panel_sessions(store: &Store, sessions: &HashSet<(String, String)>) {

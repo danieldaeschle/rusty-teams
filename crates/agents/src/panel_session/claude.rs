@@ -666,6 +666,7 @@ async fn run_single_turn(
     }
 
     let mut turn = TurnReader::default();
+    let mut session_reported = false;
     let mut streamed_text = String::new();
     let mut assistant_text = String::new();
     let mut last_step: Option<String> = None;
@@ -794,7 +795,11 @@ async fn run_single_turn(
                             Some("system") => {
                                 if value.get("subtype").and_then(Value::as_str) == Some("init") {
                                     proc.has_initialized = true;
-                                    if let Some(id) = value.get("session_id").and_then(Value::as_str) {
+                                    // Claude Code says it once per question. Each report is saved
+                                    // by the app, so a repeated one must not count.
+                                    if let Some(id) = value.get("session_id").and_then(Value::as_str)
+                                        && !std::mem::replace(&mut session_reported, true)
+                                    {
                                         proc.session_id = id.to_owned();
                                         let _ = events.send(PanelSessionEvent::SessionReady(proc.session_id.clone()));
                                     }

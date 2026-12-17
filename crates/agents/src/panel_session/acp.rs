@@ -21,10 +21,11 @@ use crate::panel_session::policy::{
     AcpPermissionPolicy, friendly_tool_step, is_allowed_acp_tool_call_for,
 };
 use crate::panel_session::{
-    CallbackWrite, MAX_STDERR_LINE_BYTES, PanelModelOption, PanelSessionConfig, PanelSessionEvent,
-    PanelTurnOutcome, PendingCancel, SessionCommand, TurnReader, drain_queued_cancel,
-    kill_child_process, normalized_model_override, normalized_program, race_callback_write,
-    read_bounded_line, read_bounded_line_with_limit, resolve_session_cwd, wrap_environment,
+    CallbackWrite, MAX_STDERR_LINE_BYTES, PanelModelOption, PanelProcess, PanelSessionConfig,
+    PanelSessionEvent, PanelTurnOutcome, PendingCancel, SessionCommand, TurnReader,
+    drain_queued_cancel, kill_child_process, normalized_model_override, normalized_program,
+    race_callback_write, read_bounded_line, read_bounded_line_with_limit, resolve_session_cwd,
+    wrap_environment,
 };
 use crate::parse::RunEvent;
 use crate::profile::{AgentProfile, Environment};
@@ -1879,7 +1880,6 @@ pub(crate) async fn run_oneshot_action(
     let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
     let agent = {
         let task_tail = Arc::clone(&stderr_tail);
-        let events = events.clone();
         let stderr_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut err_buf = Vec::new();
@@ -1890,9 +1890,8 @@ pub(crate) async fn run_oneshot_action(
                     if tail.len() == crate::panel_session::STDERR_TAIL_LINES {
                         tail.pop_front();
                     }
-                    tail.push_back(line.clone());
+                    tail.push_back(line);
                 }
-                let _ = events.send(RunUpdate::Stderr(line));
             }
         });
         AgentChild {
@@ -1901,6 +1900,7 @@ pub(crate) async fn run_oneshot_action(
             stderr_task,
             // Like the CLI runner, the plan's stop ends what the launcher left running (WSL).
             wsl_stop: plan.stop.clone(),
+            process: PanelProcess::default(),
         }
     };
 

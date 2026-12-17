@@ -10,7 +10,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::invocation::{Invocation, RunPlan};
 use crate::panel_session::lifecycle::stop_in_distro;
 use crate::panel_session::{
-    MAX_STDERR_LINE_BYTES, TurnReader, kill_child_process, read_bounded_line_with_limit,
+    MAX_STDERR_LINE_BYTES, PanelProcess, TurnReader, in_panel_session, kill_child_process,
+    read_bounded_line_with_limit,
 };
 use crate::parse::{OutputParser, RunEvent};
 use crate::profile::OutputFormat;
@@ -24,7 +25,6 @@ const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunUpdate {
     Event(RunEvent),
-    Stderr(String),
     Started {
         process_id: u32,
         /// Tells the process from a later one with the same id ([`crate::ProcessMark`]).
@@ -261,6 +261,7 @@ async fn run_plan(
         }
     };
     announce_start(&child, &events).await;
+    let process = PanelProcess::started(&child, &plan.run).await;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
@@ -283,7 +284,6 @@ async fn run_plan(
     let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
     let mut stderr_task = {
         let stderr_tail = Arc::clone(&stderr_tail);
-        let events = events.clone();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut line_buf = Vec::new();
@@ -295,9 +295,8 @@ async fn run_plan(
                     if tail.len() == STDERR_TAIL_LINES {
                         tail.pop_front();
                     }
-                    tail.push_back(line.clone());
+                    tail.push_back(line);
                 }
-                let _ = events.send(RunUpdate::Stderr(line));
             }
         })
     };
@@ -310,9 +309,14 @@ async fn run_plan(
     let mut turn = TurnReader::default();
     let mut stop_armed = true;
 
+    let mut session_reported = false;
     let mut handle_events = |parsed: Vec<RunEvent>| {
         for event in parsed {
             match &event {
+                // One run is one session. Each report is saved, so repeating it costs the reader.
+                RunEvent::SessionId(_) if std::mem::replace(&mut session_reported, true) => {
+                    continue;
+                }
                 RunEvent::Final(text) => final_text = Some(text.clone()),
                 RunEvent::Failed(message) => failure_message = Some(message.clone()),
                 _ => {}
@@ -363,6 +367,7 @@ async fn run_plan(
         Ended::Stopped | Ended::Unreadable(_) => {
             kill_child_process(&mut child).await;
             let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await;
+            process.ended(stopped);
             stdin_task.abort();
             stderr_task.abort();
             return RunOutcome {
@@ -391,11 +396,17 @@ async fn run_plan(
     let tail = snapshot(&stderr_tail);
 
     match (exit_code, final_text) {
-        (Some(0), Some(final_text)) => RunOutcome {
-            status: RunStatus::Completed { final_text },
-            exit_code,
-            stop_unconfirmed: false,
-        },
+        (Some(0), Some(final_text)) => {
+            // What a message action left running on purpose (a server it built) stays. In the chat
+            // panel the next question may use the same session, so nothing of this one may.
+            let stopped = !in_panel_session() || stop_in_distro(plan.stop.as_ref(), &[]).await;
+            process.ended(stopped);
+            RunOutcome {
+                status: RunStatus::Completed { final_text },
+                exit_code,
+                stop_unconfirmed: !stopped,
+            }
+        }
         _ => {
             let message = failure_message
                 .or_else(|| tail.last().cloned())
@@ -405,6 +416,7 @@ async fn run_plan(
                 });
             // The launcher may have ended without the agent it started in the distro.
             let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await;
+            process.ended(stopped);
             RunOutcome {
                 stop_unconfirmed: !stopped,
                 ..failed(message, tail, exit_code)

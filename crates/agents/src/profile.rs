@@ -21,6 +21,59 @@ pub enum Environment {
     },
 }
 
+impl Environment {
+    /// The same environment with the default WSL distro named, as long as Windows tells which one
+    /// it is. The user can make another one the default at any time.
+    pub fn resolved(&self) -> Environment {
+        match self {
+            Environment::Wsl { distro: None } => Environment::Wsl {
+                distro: default_wsl_distro(),
+            },
+            environment => environment.clone(),
+        }
+    }
+}
+
+/// The unit tests compare whole command lines, which must not depend on the computer.
+#[cfg(any(not(windows), test))]
+fn default_wsl_distro() -> Option<String> {
+    None
+}
+
+#[cfg(all(windows, not(test)))]
+fn default_wsl_distro() -> Option<String> {
+    const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    let id = user_registry_string(LXSS, "DefaultDistribution")?;
+    user_registry_string(&format!(r"{LXSS}\{id}"), "DistributionName")
+}
+
+#[cfg(all(windows, not(test)))]
+fn user_registry_string(key: &str, name: &str) -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::HSTRING;
+
+    let mut text = [0_u16; 256];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: `bytes` is the size of `text`, which outlives the call.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    }
+    .ok()
+    .ok()?;
+    let value: Vec<u16> = text.into_iter().take_while(|unit| *unit != 0).collect();
+    String::from_utf16(&value)
+        .ok()
+        .filter(|value| !value.is_empty())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OutputFormat {
     #[default]
@@ -102,17 +155,27 @@ pub fn normalize_endpoint_url(base_url: &str) -> String {
 }
 
 impl AgentProfile {
-    /// Stable recipient fingerprint for API-backed profiles (`None` for local CLI profiles).
+    /// Stable recipient fingerprint. `None` for a CLI profile that was never edited and does not
+    /// run in the default WSL distro, whose name is part of it: another distro has other sessions.
     /// Editing an API profile's endpoint or account in place changes it (also when the edit returns
     /// to an earlier URL), so saved Teams-derived Q&A history is never replayed to another server
     /// or account.
     pub fn destination(&self) -> Option<String> {
         match &self.backend {
             // Revision 0 keeps transcripts saved before revisions existed.
-            AgentBackend::Command => match self.destination_revision {
-                0 => None,
-                revision => Some(format!("cli#{revision}")),
-            },
+            AgentBackend::Command => {
+                let revision = self.destination_revision;
+                match (&self.environment, self.environment.resolved()) {
+                    (
+                        Environment::Wsl { distro: None },
+                        Environment::Wsl {
+                            distro: Some(distro),
+                        },
+                    ) => Some(format!("cli#{revision}@{distro}")),
+                    _ if revision == 0 => None,
+                    _ => Some(format!("cli#{revision}")),
+                }
+            }
             AgentBackend::OpenAi { base_url, .. } => {
                 let url = normalize_endpoint_url(base_url);
                 Some(match self.destination_revision {

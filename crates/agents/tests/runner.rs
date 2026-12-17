@@ -52,7 +52,7 @@ async fn completes_with_claude_final_text() {
 
 #[tokio::test]
 async fn failing_command_reports_stderr() {
-    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (sender, _receiver) = mpsc::unbounded_channel();
     let (_keep_alive, stop) = oneshot::channel();
     let outcome = run(
         plan("sh", &["-c", "echo boom >&2; exit 3"], None),
@@ -72,8 +72,6 @@ async fn failing_command_reports_stderr() {
         }
         other => panic!("unexpected status {other:?}"),
     }
-    let updates: Vec<RunUpdate> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
-    assert!(updates.contains(&RunUpdate::Stderr("boom".to_string())));
 }
 
 #[tokio::test]
@@ -116,15 +114,15 @@ async fn stop_reaches_an_agent_that_closed_its_output_and_works_on() {
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let (stop_sender, stop) = oneshot::channel();
     let started = Instant::now();
-    let script = "echo done; exec >&-; echo closed >&2; exec 2>&-; sleep 30";
+    let script = "echo done; exec >&- 2>&-; sleep 30";
     let handle = tokio::spawn(run(
         plan("sh", &["-c", script], None),
         OutputFormat::Text,
         sender,
         stop,
     ));
-    while receiver.recv().await.unwrap() != RunUpdate::Stderr("closed".to_string()) {}
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    while !matches!(receiver.recv().await.unwrap(), RunUpdate::Event(_)) {}
+    tokio::time::sleep(Duration::from_millis(500)).await;
     stop_sender.send(()).unwrap();
     assert_eq!(handle.await.unwrap().status, RunStatus::Stopped);
     assert!(started.elapsed() < Duration::from_secs(5));

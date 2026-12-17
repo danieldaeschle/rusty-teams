@@ -392,10 +392,21 @@ fn authorize(
     }
 }
 
+/// More than any answer or model list, and little enough to hold in memory.
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
 async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, String> {
-    let response = request.send().await.map_err(|error| error.to_string())?;
+    let mut response = request.send().await.map_err(|error| error.to_string())?;
     let status = response.status();
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err(format!(
+                "HTTP {status}: the answer is larger than {MAX_RESPONSE_BYTES} bytes"
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
         let body = String::from_utf8_lossy(&bytes);
         let snippet: String = body.trim().chars().take(180).collect();
@@ -595,6 +606,30 @@ mod tests {
             chat_url("http://mac-01.lan:11434"),
             "http://mac-01.lan:11434/v1/chat/completions"
         );
+    }
+
+    #[tokio::test]
+    async fn an_endless_answer_is_not_collected() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await;
+            let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000\r\n";
+            stream.write_all(head.as_bytes()).await.unwrap();
+            // Ends when the client hangs up.
+            let chunk = [vec![b' '; 0x10000], b"\r\n10000\r\n".to_vec()].concat();
+            let mut sent = 0;
+            while stream.write_all(&chunk).await.is_ok() {
+                sent += chunk.len();
+            }
+            sent
+        });
+        let request = reqwest::Client::new().get(format!("http://{address}/models"));
+        let error = read_json(request).await.unwrap_err();
+        assert!(error.contains("larger than"), "{error}");
+        assert!(server.await.unwrap() < 4 * MAX_RESPONSE_BYTES);
     }
 
     #[test]

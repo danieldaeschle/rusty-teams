@@ -13,10 +13,10 @@ use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::agents::store::{
-    HandoffWrite, PanelSessionWrite, PanelTurnWrite, SavedPanelSession, SavedPanelTurn,
-    SessionIdWrite, commit_panel_handoff, find_panel_session, load_unconfirmed_panel_sessions,
-    reset_panel_session, rollback_panel_handoff, save_unconfirmed_panel_sessions,
-    upsert_panel_session,
+    HandoffWrite, PanelProcesses, PanelSessionWrite, PanelTurnWrite, SavedPanelSession,
+    SavedPanelTurn, SessionIdWrite, commit_panel_handoff, find_panel_session, load_panel_processes,
+    load_unconfirmed_panel_sessions, reset_panel_session, rollback_panel_handoff,
+    save_panel_processes, save_unconfirmed_panel_sessions, upsert_panel_session,
 };
 use state::notice::errors::localize_agent_message;
 
@@ -34,6 +34,7 @@ pub const AGENTS_PANE_TAG: &str = "shell/islands/agents-chat";
 pub const AGENTS_CHAT_BUTTON_TAG: &str = "chat-header-agents";
 const AGENTS_SCROLL_DIVIDER: &str = "shell/islands/agents-chat/divider-scroll";
 const GREETING: &str = "conversation.agents.greeting";
+const RECOVERING_KEY: &str = "conversation.agents.recovering";
 const SUGGESTIONS: [&str; 3] = [
     "conversation.agents.suggest_summary",
     "conversation.agents.suggest_open",
@@ -112,7 +113,13 @@ struct PanelSessionRegistry {
     /// Their process could not be confirmed stopped: not even a terminal opens them, nor does the
     /// app after a restart (see [`Self::record_unconfirmed`]).
     unconfirmed: HashSet<(String, String)>,
-    /// Where `unconfirmed` is kept.
+    /// The processes of each live actor, by [`LivePanelSession::actor`], for the next start of the
+    /// app: this one may end (or crash) before it stopped them.
+    actors: HashMap<String, PanelProcesses>,
+    /// What an earlier start of the app left behind, while it is being stopped. No pane asks on
+    /// these sessions meanwhile, but they are not lost.
+    recovering: HashMap<String, PanelProcesses>,
+    /// Where `unconfirmed`, `actors` and `recovering` are kept.
     store: Option<Arc<store::Store>>,
     /// The session each live actor of any pane runs (one entry per actor), so a handoff can stop
     /// every process that holds the session.
@@ -154,6 +161,27 @@ struct ResetState {
     stored: Option<(u64, u64)>,
 }
 
+/// Lets the registry remember in `store`, and stops what an earlier start of the app left running
+/// there.
+pub(super) fn follow_panel_store(store: &Arc<store::Store>, cx: &mut App) {
+    let left = cx
+        .default_global::<PanelSessionRegistry>()
+        .follow_store(store);
+    for (actor, left) in left {
+        cx.spawn(async move |cx| {
+            let mut confirmed = true;
+            for process in &left.processes {
+                confirmed &= crate::agents::kills::execute(process.stop_invocation()).await;
+            }
+            cx.update(|cx| {
+                cx.default_global::<PanelSessionRegistry>()
+                    .recovered(&actor, confirmed);
+            });
+        })
+        .detach();
+    }
+}
+
 impl PanelSessionRegistry {
     fn key(agent_id: &str, session_id: &str) -> (String, String) {
         (agent_id.to_owned(), session_id.to_owned())
@@ -173,19 +201,82 @@ impl PanelSessionRegistry {
             || self.unconfirmed.contains(&key)
     }
 
-    /// Keeps `unconfirmed` in `store` from now on, together with what an earlier start of the app
-    /// left there.
-    fn follow_store(&mut self, store: &Arc<store::Store>) {
+    /// Keeps the registry's lasting part in `store` from now on, together with what an earlier
+    /// start of the app left there. Returns the processes of that one, which must be stopped.
+    fn follow_store(&mut self, store: &Arc<store::Store>) -> HashMap<String, PanelProcesses> {
         if self
             .store
             .as_ref()
             .is_some_and(|known| Arc::ptr_eq(known, store))
         {
-            return;
+            return HashMap::new();
         }
         self.unconfirmed
             .extend(load_unconfirmed_panel_sessions(store));
         self.store = Some(Arc::clone(store));
+        let mut left = load_panel_processes(store);
+        left.retain(|actor, _| !self.actors.contains_key(actor));
+        self.recovering.extend(left.clone());
+        left
+    }
+
+    /// The processes `actor` left behind were stopped, or (`confirmed` is false) may still run.
+    fn recovered(&mut self, actor: &str, confirmed: bool) {
+        let Some(left) = self.recovering.remove(actor) else {
+            return;
+        };
+        if !confirmed {
+            self.record_unconfirmed(
+                left.session_ids
+                    .iter()
+                    .map(|session| Self::key(&left.agent_id, session)),
+            );
+        }
+        self.save_processes();
+    }
+
+    fn is_recovering(&self, agent_id: &str, session_id: &str) -> bool {
+        self.recovering.values().any(|left| {
+            left.agent_id == agent_id && left.session_ids.iter().any(|known| known == session_id)
+        })
+    }
+
+    /// Changes what is known of a live actor, and saves it when that matters after a crash: only a
+    /// process that runs, on a session that can be opened again.
+    fn note_actor(&mut self, actor: &str, change: impl FnOnce(&mut PanelProcesses)) {
+        let lasting = |known: &PanelProcesses| {
+            (!known.processes.is_empty() && !known.session_ids.is_empty()).then(|| known.clone())
+        };
+        let known = self.actors.entry(actor.to_owned()).or_default();
+        let before = lasting(known);
+        change(known);
+        if lasting(known) != before {
+            self.save_processes();
+        }
+    }
+
+    fn note_actor_session(&mut self, actor: &str, session_id: &str) {
+        self.note_actor(actor, |known| {
+            if !known
+                .session_ids
+                .iter()
+                .any(|session| session == session_id)
+            {
+                known.session_ids.push(session_id.to_owned());
+            }
+        });
+    }
+
+    fn save_processes(&self) {
+        if let Some(store) = &self.store {
+            let lasting = self
+                .actors
+                .iter()
+                .chain(&self.recovering)
+                .filter(|(_, known)| !known.processes.is_empty() && !known.session_ids.is_empty())
+                .collect();
+            save_panel_processes(store, &lasting);
+        }
     }
 
     fn record_unconfirmed(&mut self, found: impl IntoIterator<Item = (String, String)>) {
@@ -484,6 +575,8 @@ struct LivePanelSession {
     /// The store generation the pane had when the actor started. After a New chat in another pane
     /// the actor still holds pre-reset context: its answer settles, but its session is not adopted.
     store_generation: u64,
+    /// Names the actor in [`PanelSessionRegistry::actors`].
+    actor: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1124,6 +1217,15 @@ impl ConversationView {
             return;
         }
         self.harvest_closed_sessions(cx);
+        if cx
+            .default_global::<PanelSessionRegistry>()
+            .is_recovering(&agent_id, &session_id)
+        {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr(RECOVERING_KEY), None, cx)
+            });
+            return;
+        }
         if cx
             .default_global::<PanelSessionRegistry>()
             .unconfirmed
@@ -2009,8 +2111,8 @@ impl ConversationView {
                 !closed
             });
         let store = self.app.read(cx).store.clone();
+        follow_panel_store(&store, cx);
         let registry = cx.default_global::<PanelSessionRegistry>();
-        registry.follow_store(&store);
         registry.record_unconfirmed(found);
         registry.harvest();
     }
@@ -2984,6 +3086,24 @@ impl ConversationView {
             return;
         }
 
+        // Nor does it take the provider a command picks, which may be a model on this computer.
+        if let Some(ignored) = agents::ignored_panel_provider(&profile) {
+            self.settle_agents_chat_failed(
+                generation,
+                turn_token,
+                &turn_id,
+                tr_with(
+                    "conversation.agents.codex_provider_unsupported",
+                    &[
+                        ("name", profile.name.as_str()),
+                        ("option", ignored.as_str()),
+                    ],
+                ),
+                cx,
+            );
+            return;
+        }
+
         if profile.is_chat() {
             let effective_profile = apply_api_model_override(profile, model_override.as_deref());
             // Plain http:// to another computer would carry the key and the chat in cleartext.
@@ -3030,6 +3150,18 @@ impl ConversationView {
             // the record still holds it, after that only the handoff marker does. Either way the
             // question waits instead of starting a fresh session the failed launch would orphan.
             let registry = cx.default_global::<PanelSessionRegistry>();
+            if let Some(stored_sid) = &saved.session_id
+                && registry.is_recovering(&agent_id, stored_sid)
+            {
+                self.settle_agents_chat_failed(
+                    generation,
+                    turn_token,
+                    &turn_id,
+                    tr(RECOVERING_KEY),
+                    cx,
+                );
+                return;
+            }
             let in_handoff = [
                 saved.session_id.as_deref(),
                 saved.handoff_session_id.as_deref(),
@@ -3079,6 +3211,20 @@ impl ConversationView {
                 turn_token,
                 &turn_id,
                 tr(HANDOFF_IN_PROGRESS_KEY),
+                cx,
+            );
+            return;
+        }
+        if let Some(session_id) = self.agents_chat.session_id.clone()
+            && cx
+                .default_global::<PanelSessionRegistry>()
+                .is_recovering(&agent_id, &session_id)
+        {
+            self.settle_agents_chat_failed(
+                generation,
+                turn_token,
+                &turn_id,
+                tr(RECOVERING_KEY),
                 cx,
             );
             return;
@@ -3155,11 +3301,41 @@ impl ConversationView {
             let session = agents::PanelSession::start(config);
             let interrupt = session.interrupt_handle();
             let stateful = session.is_stateful();
+            let actor = agents::new_session_id();
+            cx.default_global::<PanelSessionRegistry>()
+                .note_actor(&actor, |known| {
+                    known.agent_id = agent_id.clone();
+                    known
+                        .session_ids
+                        .extend(self.agents_chat.session_id.clone());
+                });
             // Whether it could be stopped is known only when it has closed, which may be long
             // after this pane last looked, or after the pane itself.
             let closing = interrupt.clone();
+            let mut running = interrupt.processes();
+            let watched = actor.clone();
             cx.spawn(async move |this, cx| {
-                closing.wait_closed().await;
+                loop {
+                    let closed = tokio::select! {
+                        changed = running.changed() => changed.is_err(),
+                        () = closing.wait_closed() => true,
+                    };
+                    let processes = running.borrow_and_update().clone();
+                    cx.update(|cx| {
+                        cx.default_global::<PanelSessionRegistry>()
+                            .note_actor(&watched, |known| known.processes = processes);
+                    });
+                    if closed {
+                        cx.update(|cx| {
+                            let registry = cx.default_global::<PanelSessionRegistry>();
+                            // What could not be stopped stays saved: the next start tries again.
+                            registry.actors.retain(|actor, known| {
+                                *actor != watched || !known.processes.is_empty()
+                            });
+                        });
+                        break;
+                    }
+                }
                 let harvested = this.update(cx, |this, cx| this.harvest_closed_sessions(cx));
                 if harvested.is_err() {
                     cx.update(|cx| cx.default_global::<PanelSessionRegistry>().harvest());
@@ -3177,6 +3353,7 @@ impl ConversationView {
                 stateful,
                 native_session: self.agents_chat.session_id.clone(),
                 store_generation: self.agents_chat.store_generation,
+                actor,
             });
         }
 
@@ -3636,6 +3813,7 @@ impl ConversationView {
                     live.native_session = Some(session_id.clone());
                     let handle = live.interrupt.clone();
                     let registry = cx.default_global::<PanelSessionRegistry>();
+                    registry.note_actor_session(&live.actor, &session_id);
                     registry.register_live(agent_id, &session_id, handle);
                     if is_busy {
                         registry.active_turns.insert(
@@ -3800,6 +3978,8 @@ impl ConversationView {
                 && live.agent_id == agent_id
             {
                 live.native_session = Some(session_id.to_owned());
+                cx.default_global::<PanelSessionRegistry>()
+                    .note_actor_session(&live.actor, session_id);
             }
         }
         // The chat context reached a session this pane keeps only when the turn ran on it: a
@@ -5481,6 +5661,15 @@ mod tests {
                         PanelSessionRegistry::key("mine", "sid-orphan"),
                         PanelSessionRegistry::key("mine", "sid-forgotten"),
                     ]);
+                let registry = cx.default_global::<PanelSessionRegistry>();
+                registry.note_actor("actor", |known| {
+                    known.agent_id = "mine".to_owned();
+                    known.session_ids = vec!["sid-running".to_owned()];
+                });
+                // Saved only while a process runs.
+                assert!(state::agents::store::load_panel_processes(&store).is_empty());
+                let process = agents::PanelProcess::default();
+                registry.note_actor("actor", |known| known.processes = vec![process]);
                 // The app starts again: only the store remembers.
                 cx.set_global(PanelSessionRegistry::default());
                 this.harvest_closed_sessions(cx);
@@ -5489,7 +5678,30 @@ mod tests {
                 assert!(registry.must_stop("mine", "sid-orphan"));
                 // No transcript names this one, so nothing would reopen it.
                 assert!(!registry.is_retired("mine", "sid-forgotten"));
+                // The process the app left behind is stopped first. The session is not lost.
+                assert!(registry.is_recovering("mine", "sid-running"));
+                assert!(!registry.is_retired("mine", "sid-running"));
             })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let registry = cx.global::<PanelSessionRegistry>();
+            assert!(!registry.is_recovering("mine", "sid-running"));
+            assert!(!registry.is_retired("mine", "sid-running"));
+            assert!(state::agents::store::load_panel_processes(&store).is_empty());
+            // One that cannot be stopped is not opened again.
+            let registry = cx.default_global::<PanelSessionRegistry>();
+            let left = registry.actors.remove("actor").unwrap_or_default();
+            registry.recovering.insert(
+                "other".to_owned(),
+                state::agents::store::PanelProcesses {
+                    agent_id: "mine".to_owned(),
+                    session_ids: vec!["sid-running".to_owned()],
+                    ..left
+                },
+            );
+            registry.recovered("other", false);
+            assert!(registry.is_retired("mine", "sid-running"));
         });
     }
 

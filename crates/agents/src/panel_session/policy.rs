@@ -134,14 +134,16 @@ pub fn is_allowed_acp_tool_call_for(
             if kind.is_some_and(|kind| DENIED_PANEL_ACP_KINDS.contains(&kind)) {
                 return false;
             }
-            extract_teams_mcp_tool(tool_call).is_some_and(is_read_only_teams_tool)
+            !touches_files(tool_call)
+                && extract_teams_mcp_tool(tool_call).is_some_and(is_read_only_teams_tool)
         }
         AcpPermissionPolicy::ActionAnswer => {
             if kind.is_some_and(|kind| DENIED_PANEL_ACP_KINDS.contains(&kind)) {
                 return false;
             }
-            extract_teams_mcp_tool(tool_call)
-                .is_some_and(|tool| is_action_teams_tool(tool, allow_wakeups))
+            !touches_files(tool_call)
+                && extract_teams_mcp_tool(tool_call)
+                    .is_some_and(|tool| is_action_teams_tool(tool, allow_wakeups))
         }
         AcpPermissionPolicy::ActionBuild => {
             if kind.is_some_and(|kind| DENIED_BUILD_ACP_KINDS.contains(&kind)) {
@@ -154,7 +156,9 @@ pub fn is_allowed_acp_tool_call_for(
             if let Some(tool) = extract_teams_mcp_tool(tool_call)
                 && (is_known_teams_tool(tool) || names_teams_server_explicitly(tool_call))
             {
-                return is_action_teams_tool(tool, allow_wakeups);
+                // One that also names files is neither: no Teams tool touches any, and the name may
+                // be a path (`teams/read_messages`) that the file check below would refuse.
+                return !touches_files(tool_call) && is_action_teams_tool(tool, allow_wakeups);
             }
             if !matches!(kind, Some("edit" | "read" | "search")) {
                 return false;
@@ -165,6 +169,30 @@ pub fn is_allowed_acp_tool_call_for(
             acp_locations_within_root(tool_call, root)
         }
     }
+}
+
+/// Where a tool call says which file it is about, in its raw input.
+const PATH_KEYS: [&str; 5] = ["path", "file_path", "filePath", "target_file", "targetFile"];
+
+/// True when the call is about files, whatever it is named. The title is the agent's own text, and
+/// for a file it is often just its path, which can read like a Teams tool.
+fn touches_files(tool_call: &Value) -> bool {
+    let has_location = tool_call
+        .get("locations")
+        .is_some_and(|locations| !locations.is_null() && locations != &Value::Array(Vec::new()));
+    let has_diff = tool_call
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|content| content.iter().any(|block| block["type"] == "diff"));
+    let has_path = tool_call
+        .get("rawInput")
+        .is_some_and(|input| PATH_KEYS.iter().any(|key| input.get(key).is_some()));
+    // A read, a search or an edit known only by its title: nothing tells a file from a tool.
+    let unnamed = matches!(
+        tool_call.get("kind").and_then(Value::as_str),
+        Some("edit" | "read" | "search")
+    ) && !names_teams_server_explicitly(tool_call);
+    has_location || has_diff || has_path || unnamed
 }
 
 fn acp_locations_within_root(tool_call: &Value, root: &str) -> bool {
@@ -183,7 +211,7 @@ fn acp_locations_within_root(tool_call: &Value, root: &str) -> bool {
         }
     }
     if let Some(raw_input) = tool_call.get("rawInput").and_then(Value::as_object) {
-        for key in ["path", "file_path", "filePath", "target_file", "targetFile"] {
+        for key in PATH_KEYS {
             if let Some(path) = raw_input.get(key).and_then(Value::as_str)
                 && !is_path_inside_root(path, root)
             {
@@ -530,6 +558,39 @@ mod tests {
         for altered in [format!(" {file}"), format!("{file} "), format!("\t{file}")] {
             assert!(!is_path_inside_root(&altered, &root), "{altered:?}");
         }
+    }
+
+    #[test]
+    fn a_file_named_like_a_teams_tool_is_still_a_file() {
+        let at = json!([{ "path": "/work/teams/read_messages" }]);
+        for call in [
+            json!({ "kind": "edit", "title": "teams/read_messages", "locations": at }),
+            json!({ "kind": "read", "title": "teams/read_messages", "locations": at }),
+            json!({ "kind": "read", "title": "teams/read_messages" }),
+            json!({ "kind": "search", "title": "teams:search_messages" }),
+            json!({ "title": "teams/read_messages", "rawInput": { "file_path": "x" } }),
+            json!({ "title": "teams/read_messages", "content": [{ "type": "diff", "path": "x" }] }),
+            json!({ "title": "mcp__teams__read_messages", "locations": at }),
+        ] {
+            for policy in [
+                AcpPermissionPolicy::PanelReadOnly,
+                AcpPermissionPolicy::ActionAnswer,
+                // In WSL: nothing is granted by its location.
+                AcpPermissionPolicy::ActionBuild,
+            ] {
+                let allowed = is_allowed_acp_tool_call_for(&call, policy, None, true);
+                assert!(!allowed, "{policy:?}: {call}");
+            }
+        }
+        // Called as the tool it is, with the fields an adapter fills in for one.
+        let tool = json!({
+            "kind": "read",
+            "title": "mcp__teams__read_messages",
+            "locations": [],
+            "rawInput": { "conversation_id": "19:a@thread.v2" },
+        });
+        let panel = AcpPermissionPolicy::PanelReadOnly;
+        assert!(is_allowed_acp_tool_call_for(&tool, panel, None, false));
     }
 
     #[cfg(unix)]

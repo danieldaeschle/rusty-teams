@@ -1652,6 +1652,8 @@ conversation:
     handoff_cancel_rollback_failed: "La sessione agente salvata rimane scollegata dopo l'annullamento del trasferimento (%{error}). Riapri la chat per riprovare a ripristinarla."
     history_save_failed: "Impossibile salvare la cronologia della chat agente: %{error}"
     codex_profile_unsupported: "Non inviato: il pannello Agenti non può applicare il profilo Codex \"%{profile}\" di %{name} (codex app-server non accetta profili), quindi la domanda potrebbe arrivare a un altro modello o fornitore. Usa un agente Codex il cui comando non indica alcun profilo e scegli il modello dal menu dei modelli del pannello."
+    codex_provider_unsupported: "Non inviato: il pannello Agenti non può applicare \"%{option}\" di %{name}, quindi la domanda potrebbe arrivare a un fornitore di modelli diverso da quello indicato nel comando. Usa un agente Codex il cui comando non sceglie alcun fornitore."
+    recovering: "Non inviato: un agente ancora in esecuzione alla chiusura dell'app è in fase di arresto. Riprova tra un momento."
     insecure_http_blocked: "Non inviato: %{name} usa http:// non crittografato (%{url}), che esporrebbe in rete la chiave API e la chat Teams. Usa https://, oppure http:// solo verso questo computer (localhost)."
   notes:
     text: "Questa chat è solo per te... con te. Usala per le bozze, per inviarti file o per scoprire meglio le funzionalità della chat."

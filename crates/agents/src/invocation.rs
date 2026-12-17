@@ -163,11 +163,13 @@ pub(crate) fn mcp_config_argument(flag: &str, path: &Path, environment: &Environ
     }
 }
 
+/// `wsl.exe` arguments that choose the distro, always by its name: the stop of an agent must not
+/// look in another one because the default was changed since.
 pub(crate) fn wsl_prefix(environment: &Environment) -> Vec<String> {
-    match environment {
+    match environment.resolved() {
         Environment::Wsl {
             distro: Some(distro),
-        } => vec!["-d".to_string(), distro.clone()],
+        } => vec!["-d".to_string(), distro],
         _ => Vec::new(),
     }
 }
@@ -194,7 +196,7 @@ pub(crate) fn new_wsl_marker() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn tracked_stop_invocation(environment: &Environment, marker: &str) -> Invocation {
+pub(crate) fn tracked_stop_invocation(environment: &Environment, marker: &str) -> Invocation {
     let mut args = wsl_prefix(environment);
     args.extend(["-e", "sh", "-c", WSL_TRACKED_STOP_SCRIPT, "sh", marker].map(String::from));
     Invocation {
@@ -209,6 +211,12 @@ fn tracked_stop_invocation(environment: &Environment, marker: &str) -> Invocatio
 /// [`wsl_tracked_launch_args`] started. Killing the Windows `wsl.exe` launcher alone can leave the
 /// Linux agent running. `None` for an invocation that is not such a launch.
 pub(crate) fn wsl_tracked_stop(invocation: &Invocation) -> Option<Invocation> {
+    let (environment, marker) = wsl_launch_of(invocation)?;
+    Some(tracked_stop_invocation(&environment, &marker))
+}
+
+/// The distro and the marker of a launch built by [`wsl_tracked_launch_args`].
+pub(crate) fn wsl_launch_of(invocation: &Invocation) -> Option<(Environment, String)> {
     if invocation.program != WSL_PROGRAM {
         return None;
     }
@@ -222,7 +230,7 @@ pub(crate) fn wsl_tracked_stop(invocation: &Invocation) -> Option<Invocation> {
             _ => None,
         },
     };
-    Some(tracked_stop_invocation(&environment, marker))
+    Some((environment, marker.to_owned()))
 }
 
 fn working_directory(profile: &AgentProfile, action: &AgentAction) -> String {
@@ -386,8 +394,9 @@ fn is_plain_session_id(session_id: &str) -> bool {
 }
 
 /// Prints when process `$1` started, in a form that only that process has: the boot and the clock
-/// tick on Linux, the UTC time where there is no /proc. Nothing when it is gone.
-pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); [ -n "$s" ] || return 0; s=${s##*) }; set -- $s; echo "$(cat /proc/sys/kernel/random/boot_id)/${20}"; else TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null; fi; }"#;
+/// tick on Linux, the UTC time where there is no /proc (without the padding `ps` adds, which a
+/// saved mark does not have). Nothing when it is gone.
+pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); [ -n "$s" ] || return 0; s=${s##*) }; set -- $s; echo "$(cat /proc/sys/kernel/random/boot_id)/${20}"; else set -- $(TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null); echo "$*"; fi; }"#;
 
 /// Ends process `$1`, with the process group it leads.
 const PROCESS_KILL: &str =
