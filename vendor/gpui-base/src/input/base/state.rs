@@ -3028,6 +3028,21 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// Whether the shaped text fits on one row if the editor gives up `reserved` pixels.
+    /// Uses the last layout, including the widths of decorated text and inline tokens.
+    pub fn fits_single_row_with_reserved_width(&self, reserved: Pixels) -> Option<bool> {
+        if self.text.len() == 0 {
+            return Some(true);
+        }
+        let layout = self.last_layout.as_ref()?;
+        let available = layout.wrap_width? - reserved;
+        Some(
+            self.text.lines_len() == 1
+                && matches!(layout.lines.as_slice(), [line] if line.wrapped_lines.len() == 1
+                && line.first_indent + line.longest_width <= available),
+        )
+    }
+
     /// Laid-out line height; `None` before first layout.
     pub fn line_height(&self) -> Option<gpui::Pixels> {
         self.last_layout.as_ref().map(|l| l.line_height)

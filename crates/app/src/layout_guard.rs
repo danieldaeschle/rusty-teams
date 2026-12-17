@@ -1530,6 +1530,64 @@ mod frames {
         );
     }
 
+    #[gpui_kit::test]
+    fn wrapped_draft_uses_full_width_then_returns_to_inline(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_INPUT_TAG));
+        for _ in 0..SETTLE_LIMIT {
+            if visual.debug_bounds("shell/splash").is_none() {
+                break;
+            }
+            collect(&mut visual, None);
+        }
+        assert!(
+            visual.debug_bounds("shell/splash").is_none(),
+            "startup splash still blocks the composer"
+        );
+        let compact = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        visual.simulate_click(compact.center(), Default::default());
+        // Stop at the first soft wrap. The draft still fits on one line in the
+        // wider input, which is the boundary at which using its height would flap.
+        for _ in 0..100 {
+            visual.simulate_input("sample ");
+            visual.update(|window, cx| window.render_frame(cx));
+            visual.run_until_parked();
+            if visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_some() {
+                break;
+            }
+        }
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+        let expanded = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        let actions = visual.debug_bounds(COMPOSER_ACTIONS_TAG).unwrap();
+        assert!(expanded.size.width > compact.size.width);
+        assert!(expanded.bottom() <= actions.top());
+        assert_eq!(expanded.size.height, compact.size.height);
+        for _ in 0..4 {
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_some());
+        }
+        visual.simulate_resize(size(px(1560.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_none());
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+
+        visual.simulate_input(&"More release notes. ".repeat(12));
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+        assert!(visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap().size.height > compact.size.height);
+
+        visual.simulate_keystrokes("secondary-a backspace");
+        visual.simulate_input("Thanks");
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_none());
+        assert_eq!(
+            visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap().size.width,
+            compact.size.width
+        );
+    }
+
     const TITLE_SEARCH: &str = "shell/title-bar/search";
     const TITLE_NEIGHBOURS: &[&str] = &[
         "shell/title-bar/leading",
