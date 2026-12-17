@@ -1690,6 +1690,8 @@ proposal:
   request_changes_placeholder: "Que doit modifier %{agent} ?"
   send_feedback: "Envoyer à %{agent}"
   revision_waiting: "En attente d'une nouvelle version de %{agent} : %{feedback}"
+  revision_unheard: "%{agent} n'est pas connecté et le recevra lors de son prochain accès à Teams : %{feedback}"
+  write_myself: "L'écrire moi-même"
 composer:
   emoji_gifs_stickers: "Emoji, GIF et autocollants"
   placeholder: Écrivez un message

@@ -7,9 +7,14 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ProgressNotificationParam, RequestMetaObject};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
+    ProgressNotificationParam, RequestMetaObject,
+};
 use rmcp::service::Peer;
+use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -28,6 +33,8 @@ use crate::source::{
     FileInfo, ForwardedInfo, ImageInfo, LinkInfo, MentionInfo, QuoteInfo, ReactionInfo, TeamsSource,
 };
 
+const REVIEW_NEXT: &str = "The user reviews this now. Before you end your turn, call wait_for_event until the result for this proposal_id arrives; revision_requested carries feedback: write it again with that feedback. If you stop earlier, the result comes with your next call as your_outcomes.";
+const WAIT_FOR_EVENT: &str = "wait_for_event";
 const NOT_ALLOWED: &str =
     "conversation not found or not allowed (allow it in rusty-teams Settings > MCP)";
 const WRITE_DISABLED: &str = "writing is turned off (enable it in rusty-teams Settings > MCP)";
@@ -884,6 +891,9 @@ impl TeamsTools {
         if !not_mentioned.is_empty() {
             result["not_mentioned"] = json!(not_mentioned);
         }
+        if !proposal.direct {
+            result["next"] = json!(REVIEW_NEXT);
+        }
         Ok(render(result))
     }
 
@@ -1043,7 +1053,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), reaction_resolved (outcome accepted, discarded or stale), message_change_resolved (edit_message, delete_message or remove_reaction: action edit, delete or unreact, outcome accepted, discarded, stale or superseded), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned."
+        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), reaction_resolved (outcome accepted, discarded or stale), message_change_resolved (edit_message, delete_message or remove_reaction: action edit, delete or unreact, outcome accepted, discarded, stale or superseded), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned, plus the results of your own earlier writes you have not seen yet."
     )]
     async fn wait_for_event(
         &self,
@@ -1061,14 +1071,20 @@ impl TeamsTools {
         let deadline = tokio::time::Instant::now() + timeout;
         let mut cursor = params.since;
         let mut elapsed_intervals = 0.0;
+        let agent = self.agent(None, &client);
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let (events, next) = self
-                .hub
-                .wait_events(cursor, remaining.min(PROGRESS_INTERVAL))
-                .await;
-            if !events.is_empty() || remaining <= PROGRESS_INTERVAL {
-                return Ok(render(json!({ "events": events, "next": next })));
+            let unseen = self.hub.take_outcomes(&self.writers(), agent.as_deref());
+            let interval = match unseen.is_empty() {
+                true => remaining.min(PROGRESS_INTERVAL),
+                false => Duration::ZERO,
+            };
+            let (events, next) = self.hub.wait_events(cursor, interval).await;
+            if !events.is_empty() || !unseen.is_empty() || remaining <= PROGRESS_INTERVAL {
+                return Ok(render(json!({
+                    "events": self.merge_outcomes(events, unseen, agent.as_deref()),
+                    "next": next,
+                })));
             }
             cursor = Some(next);
             elapsed_intervals += 1.0;
@@ -1361,7 +1377,12 @@ impl TeamsTools {
                 direct,
             })
             .map_err(failure)?;
-        Ok(json!({ "proposal_id": proposal.id, "state": write_state(proposal.direct) }))
+        let mut result =
+            json!({ "proposal_id": proposal.id, "state": write_state(proposal.direct) });
+        if !proposal.direct {
+            result["next"] = json!(REVIEW_NEXT);
+        }
+        Ok(result)
     }
 
     fn writer(&self, session_id: Option<&str>) -> String {
@@ -1374,6 +1395,81 @@ impl TeamsTools {
             writers.push(writer.clone());
         }
         writer
+    }
+
+    /// Every identity this connection wrote under, its own connection included.
+    fn writers(&self) -> Vec<String> {
+        let mut writers = self
+            .writers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        let connection = format!("connection:{}", self.connection_id);
+        if !writers.contains(&connection) {
+            writers.push(connection);
+        }
+        writers
+    }
+
+    /// Unseen outcomes first, without the ones the events already carry; resolved events count as seen.
+    fn merge_outcomes(
+        &self,
+        events: Vec<crate::hub::Event>,
+        unseen: Vec<crate::UnseenOutcome>,
+        agent: Option<&str>,
+    ) -> Vec<serde_json::Value> {
+        let resolved: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event.kind.proposal_id())
+            .collect();
+        self.hub.forget_outcomes(&resolved, &self.writers(), agent);
+        unseen
+            .iter()
+            .filter(|outcome| !resolved.contains(&outcome.proposal_id.as_str()))
+            .map(crate::UnseenOutcome::to_event)
+            .chain(
+                events
+                    .iter()
+                    .filter_map(|event| serde_json::to_value(event).ok()),
+            )
+            .collect()
+    }
+
+    /// Appends what became of this agent's earlier writes to any tool result but wait_for_event's.
+    async fn call_with_outcomes(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let tool = request.name.clone();
+        let session_id = request
+            .arguments
+            .as_ref()
+            .and_then(|arguments| arguments.get("session_id"))
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let agent = self.agent(session_id.as_deref(), &context.peer);
+        if session_id.is_some() {
+            self.writer(session_id.as_deref());
+        }
+        let mut response = self
+            .tool_router
+            .call(ToolCallContext::new(self, request, context))
+            .await?;
+        if tool == WAIT_FOR_EVENT {
+            return Ok(response);
+        }
+        let CallToolResponse::Complete(result) = &mut response else {
+            return Ok(response);
+        };
+        let unseen = self.hub.take_outcomes(&self.writers(), agent.as_deref());
+        if !unseen.is_empty() {
+            let outcomes: Vec<_> = unseen.iter().map(crate::UnseenOutcome::to_event).collect();
+            result.content.push(ContentBlock::text(render(
+                json!({ "your_outcomes": outcomes }),
+            )));
+        }
+        Ok(response)
     }
 
     fn free_until(&self, conversation_id: &str) -> Option<String> {
@@ -1433,9 +1529,18 @@ To write, call write_message (text, optional mentions and up to 4 images) or add
 list_meetings and get_transcript only work when the user turned on calendar or transcripts access. \
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
+After a write in state pending, call wait_for_event until its result arrives before you end your turn: the user may ask you for changes (revision_requested with feedback). Results you have not seen yet also come with any later tool call, as your_outcomes in an extra text block. \
 In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting."
 )]
-impl ServerHandler for TeamsTools {}
+impl ServerHandler for TeamsTools {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        self.call_with_outcomes(request, context).await
+    }
+}
 
 fn write_state(direct: bool) -> &'static str {
     if direct { "sending" } else { "pending" }
