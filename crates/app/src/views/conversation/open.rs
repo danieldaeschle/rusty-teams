@@ -3,6 +3,7 @@ use super::*;
 use super::super::channel_tabs::ChannelPane;
 use super::super::message_row::JUMP_HIGHLIGHT_PERIOD;
 use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
+use super::super::shell::UserInputHandle;
 use crate::app_state::{Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
 use crate::data::{existing_one_on_one, is_one_on_one, others};
@@ -1410,7 +1411,16 @@ impl ConversationView {
             }
             Selection::Channel(channel_id) => channel_unread(&state.sidebar, channel_id),
         };
-        let Some(plan) = plan_read(self.window_active, self.covered, unread, trigger) else {
+        let user_active = cx
+            .try_global::<UserInputHandle>()
+            .is_none_or(|input| input.0.active_now());
+        let Some(plan) = plan_read(
+            self.window_active,
+            self.covered,
+            user_active,
+            unread,
+            trigger,
+        ) else {
             return;
         };
         self.app.update(cx, |state, cx| match &selection {
