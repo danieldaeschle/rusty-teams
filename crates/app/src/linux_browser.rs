@@ -776,12 +776,20 @@ fn bring_login_window_forward(browser: browser::Browser) {
             "browser_sign_in: bring the open window forward (pid {pid:?})"
         ));
         #[cfg(target_os = "macos")]
-        if let Some(pid) = pid
-            && !app_base::window_focus::activate_process(pid)
-        {
-            log::warn!("could not bring the sign-in browser to the front");
-        }
+        raise_browser_app(pid);
     });
+}
+
+/// macOS keeps another app's window behind ours until that app is activated.
+#[cfg(target_os = "macos")]
+fn raise_browser_app(pid: Option<u32>) {
+    let Some(pid) = pid else {
+        return;
+    };
+    let raised = app_base::window_focus::activate_process(pid);
+    if !raised {
+        log::warn!("could not bring the sign-in browser to the front");
+    }
 }
 
 /// `Some(Opening)` means start the visible window. `None` means leave it alone.
