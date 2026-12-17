@@ -795,6 +795,37 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_window_saving_twice_after_eviction_restores_neither_session() {
+        let store = Store::open_in_memory().unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        evict_all(&store);
+
+        // The stale pop-out had handed one session to a terminal and still runs another.
+        let stale = |turns: &[SavedPanelTurn]| {
+            let mut stale = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], turns);
+            stale.handoff_session_id = Some("sid-terminal".to_owned());
+            stale
+        };
+        let first = upsert_panel_session(&store, stale(&[turn("t2", "Q2", "A2")])).unwrap();
+        // The second save finds the record the first one created, with the reset generation.
+        let second = upsert_panel_session(&store, stale(&[turn("t3", "Q3", "A3")])).unwrap();
+        for saved in [&first, &second] {
+            assert_eq!(saved.session_id, None);
+            assert_eq!(saved.handoff_session_id, None);
+            assert_eq!(saved.generation, 7);
+        }
+        assert_eq!(prompts(&second), ["Q2", "Q3"]);
+        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(stored.session_id, None);
+        assert_eq!(stored.handoff_session_id, None);
+    }
+
+    #[test]
     fn a_record_evicted_without_new_chat_is_stored_again_whole() {
         let store = Store::open_in_memory().unwrap();
         let old = turn("t1", "Old question", "Old answer");
