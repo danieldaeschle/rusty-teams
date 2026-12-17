@@ -106,6 +106,10 @@ pub struct UserInputHandle(pub Arc<UserInput>);
 
 impl Global for UserInputHandle {}
 
+pub struct UserActive(pub tokio::sync::watch::Receiver<bool>);
+
+impl Global for UserActive {}
+
 pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx: &mut App) {
     cx.set_global(crate::app_state::AppHandle(state.clone()));
     cx.set_global(UserInputHandle(user_input));
