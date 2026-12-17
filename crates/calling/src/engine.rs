@@ -688,7 +688,15 @@ async fn ring_wait_loop(
     tokio::pin!(sleep);
     loop {
         tokio::select! {
-            () = &mut sleep => break,
+            () = &mut sleep => {
+                // Teams never ended the ring: tell the UI too, so no toast outlives the task.
+                inner.emit(EngineEvent::RingEnded {
+                    ring_id,
+                    kind: EndKind::NoAnswer,
+                    answered_by: None,
+                });
+                break;
+            }
             callback = callbacks.recv() => {
                 let Some(callback) = callback else { break };
                 let event = decode_body(&callback).and_then(|body| classify(&callback.path, body));
@@ -817,6 +825,10 @@ mod tests {
     }
 
     async fn test_engine() -> CallEngine {
+        test_engine_with_events().await.0
+    }
+
+    async fn test_engine_with_events() -> (CallEngine, mpsc::UnboundedReceiver<EngineEvent>) {
         let transport: Arc<dyn session::Transport> = Arc::new(DummyTransport);
         let session = Session::with_transport(transport.clone(), session::SessionConfig::default())
             .await
@@ -824,7 +836,7 @@ mod tests {
         let poll_session = Session::with_transport(transport, session::SessionConfig::default())
             .await
             .expect("dummy poll session");
-        let (events, _event_rx) = mpsc::unbounded_channel();
+        let (events, event_rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             session,
             poll_session,
@@ -852,7 +864,7 @@ mod tests {
             stop: Mutex::new(None),
             tasks: Mutex::default(),
         });
-        CallEngine { inner }
+        (CallEngine { inner }, event_rx)
     }
 
     fn dummy_notification() -> CallNotification {
@@ -931,7 +943,7 @@ mod tests {
 
     #[tokio::test]
     async fn ring_wait_loop_times_out_and_cleans_up_without_end_callback() {
-        let engine = test_engine().await;
+        let (engine, mut events) = test_engine_with_events().await;
         let weak = Arc::downgrade(&engine.inner);
         let ring_id = engine.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
@@ -965,6 +977,14 @@ mod tests {
             .await
             .expect("ring task should exit after safety timeout")
             .expect("ring task should not panic");
+        assert!(matches!(
+            events.try_recv(),
+            Ok(EngineEvent::RingEnded {
+                ring_id: ended,
+                kind: EndKind::NoAnswer,
+                answered_by: None,
+            }) if ended == ring_id
+        ));
         assert!(engine.inner.routes.lock().expect("routes lock").is_empty());
         assert!(engine.inner.rings.lock().expect("rings lock").is_empty());
         drop(engine);

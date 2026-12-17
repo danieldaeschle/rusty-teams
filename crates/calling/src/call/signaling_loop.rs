@@ -806,6 +806,20 @@ pub(super) async fn on_callback(
                                     for change in s.deferred_changes.drain(..) {
                                         undo_change(change, &mut s.local_video, control);
                                     }
+                                    // The server may have applied the answer: tell it this peer
+                                    // is gone, as when the answer could not be built.
+                                    if let Some(url) = &rejection_link {
+                                        let _ = s
+                                            .remote
+                                            .signaling
+                                            .reject_renegotiation(
+                                                url,
+                                                &s.remote.participant,
+                                                s.links.call_id(),
+                                                NegotiationFailure::AnswerError,
+                                            )
+                                            .await;
+                                    }
                                     Err(error)
                                 }
                             }
