@@ -115,11 +115,16 @@ impl AgentRuns {
 
     fn arm(&self, wakeup: PendingWakeup, cx: &mut Context<Self>) {
         let delay = (wakeup.due_at - Utc::now()).to_std().unwrap_or_default();
-        let needs_mcp = self.uses_mcp(&wakeup.session_id);
         cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
+            // Read when the wakeup is due: the agent or the MCP setting may have changed since.
+            let needs_mcp = this
+                .update(cx, |runs, cx| {
+                    runs.uses_mcp(&wakeup.session_id) && crate::agent_api::policy(cx).enabled
+                })
+                .unwrap_or(false);
             let mut waited = Duration::ZERO;
             while needs_mcp
                 && waited < MCP_WAIT_LIMIT

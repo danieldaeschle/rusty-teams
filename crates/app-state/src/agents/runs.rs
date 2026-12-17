@@ -396,16 +396,20 @@ impl AgentRuns {
         if self.lanes.is_empty() {
             return;
         }
-        let needs_mcp = self.runs.iter().any(|run| {
-            run.is_running()
-                && (self.resume_queue.contains(&run.id) || run.is_queued())
-                && self
-                    .settings
-                    .agents
-                    .iter()
-                    .find(|agent| agent.id == run.agent_id)
-                    .is_some_and(|agent| agent.uses_teams_mcp())
-        });
+        // Waiting only makes sense while the Teams MCP server is switched on: a disabled server
+        // never supplies an endpoint, and such runs start without one.
+        let mcp_enabled = crate::agent_api::policy(cx).enabled;
+        let needs_mcp = mcp_enabled
+            && self.runs.iter().any(|run| {
+                run.is_running()
+                    && (self.resume_queue.contains(&run.id) || run.is_queued())
+                    && self
+                        .settings
+                        .agents
+                        .iter()
+                        .find(|agent| agent.id == run.agent_id)
+                        .is_some_and(|agent| agent.uses_teams_mcp())
+            });
         cx.spawn(async move |this, cx| {
             let mut waited = Duration::ZERO;
             while needs_mcp

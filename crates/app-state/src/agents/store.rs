@@ -769,12 +769,13 @@ mod tests {
             Some(7)
         );
 
+        // ID-only like what it saved before: the fence alone rejects the old session.
         let saved = upsert_panel_session(
             &store,
             write(
                 0,
                 SessionIdWrite::Set("sid-1".to_owned()),
-                &[turn("t1", "Old question", "Old answer")],
+                &[],
                 &[turn("t2", "New question", "New answer")],
             ),
         )

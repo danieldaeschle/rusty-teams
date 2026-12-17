@@ -506,14 +506,14 @@ async fn execute_turn(
                 session_id,
                 keep_process,
             } => {
-                *active_session_id = Some(session_id.clone());
+                *active_session_id = Some(session_id);
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
                 return (
                     PanelTurnOutcome::Interrupted {
                         partial_text,
-                        session_id: Some(session_id),
+                        session_id: resumable_session(active_session_id, events),
                     },
                     false,
                 );
@@ -522,13 +522,14 @@ async fn execute_turn(
                 partial_text,
                 session_id,
             } => {
+                *active_session_id = Some(session_id);
                 if let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
                 return (
                     PanelTurnOutcome::Interrupted {
                         partial_text,
-                        session_id: Some(session_id),
+                        session_id: resumable_session(active_session_id, events),
                     },
                     true,
                 );
@@ -556,13 +557,30 @@ async fn execute_turn(
                 return (
                     PanelTurnOutcome::Failed {
                         message,
-                        session_id: active_session_id.clone(),
+                        session_id: resumable_session(active_session_id, events),
                     },
                     false,
                 );
             }
         }
     }
+}
+
+/// The session a turn reports for resuming. One whose process could not be confirmed stopped is
+/// forgotten instead (the app is told with `SessionReset`), so nobody resumes it beside the
+/// orphaned process.
+fn resumable_session(
+    active_session_id: &mut Option<String>,
+    events: &mpsc::UnboundedSender<PanelSessionEvent>,
+) -> Option<String> {
+    if active_session_id
+        .as_deref()
+        .is_some_and(super::stop_unconfirmed)
+    {
+        *active_session_id = None;
+        let _ = events.send(PanelSessionEvent::SessionReset);
+    }
+    active_session_id.clone()
 }
 
 enum SingleTurn {
