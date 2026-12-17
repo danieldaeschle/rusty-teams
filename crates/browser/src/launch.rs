@@ -518,6 +518,12 @@ impl Launcher for SystemLauncher {
             }
             Engine::Firefox => {
                 write_firefox_prefs(&self.config.profile)?;
+                if let Err(error) = crate::firefox_exceptions::allow_app_sites(
+                    Path::new(&self.config.profile),
+                    &request.start_urls,
+                ) {
+                    log::warn!("could not add the Teams tracking protection exception: {error}");
+                }
                 firefox_arguments(&ArgumentSpec {
                     port: self.config.port,
                     pipe: false,

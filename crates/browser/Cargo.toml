@@ -10,6 +10,7 @@ directories.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 log = "0.4"
+rusqlite.workspace = true
 serde_json.workspace = true
 session.workspace = true
 thiserror.workspace = true

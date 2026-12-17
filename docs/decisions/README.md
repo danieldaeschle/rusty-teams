@@ -60,5 +60,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0043](0043-opus-sends-in-band-fec.md) | Our Opus encoder sends in-band FEC |
 | [0044](0044-macos-reopens-playout-on-output-format-change.md) | macOS reopens the playout when the output format changes |
 | [0045](0045-chromium-sign-in-browser-uses-a-debugging-pipe.md) | A Chromium sign-in browser talks DevTools over a pipe |
+| [0050](0050-firefox-profile-exempts-teams-from-tracking-protection.md) | The Firefox profile exempts the Teams sites from tracking protection |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0045` changes how `0003` talks to a Chromium browser. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
