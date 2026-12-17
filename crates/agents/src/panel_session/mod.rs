@@ -305,6 +305,37 @@ pub(crate) fn normalized_model_override(model: Option<&str>) -> Option<&str> {
     }
 }
 
+pub(crate) enum PendingCancel {
+    None,
+    Interrupt,
+    Shutdown,
+}
+
+/// Drains any queued `Interrupt`/`Shutdown` commands before initializing or submitting a turn.
+pub(crate) fn drain_queued_cancel(
+    commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
+    session_id: Option<&str>,
+) -> PendingCancel {
+    let mut state = PendingCancel::None;
+    while let Ok(command) = commands.try_recv() {
+        match command {
+            SessionCommand::Shutdown => state = PendingCancel::Shutdown,
+            SessionCommand::Interrupt => {
+                if !matches!(state, PendingCancel::Shutdown) {
+                    state = PendingCancel::Interrupt;
+                }
+            }
+            SessionCommand::Ask { done, .. } => {
+                let _ = done.send(PanelTurnOutcome::Failed {
+                    message: "another question is already running".to_owned(),
+                    session_id: session_id.map(str::to_owned),
+                });
+            }
+        }
+    }
+    state
+}
+
 pub(crate) fn normalized_program(program: &str) -> String {
     let lower = program.to_ascii_lowercase();
     let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);

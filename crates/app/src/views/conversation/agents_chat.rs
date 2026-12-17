@@ -103,6 +103,8 @@ struct CachedAgentModels {
     state: AgentModelsState,
 }
 
+type PanelPersistJob = Box<dyn FnOnce() + Send>;
+
 #[derive(Default)]
 pub(super) struct AgentsChatPane {
     open: bool,
@@ -119,6 +121,7 @@ pub(super) struct AgentsChatPane {
     generation: u64,
     next_turn_token: u64,
     stop: Option<ActiveTurnStop>,
+    persist_tx: Option<tokio::sync::mpsc::UnboundedSender<PanelPersistJob>>,
     _input_events: Option<Subscription>,
 }
 
@@ -472,6 +475,25 @@ impl ConversationView {
         }
     }
 
+    fn enqueue_panel_persist(&mut self, mut job: PanelPersistJob, cx: &App) {
+        if let Some(tx) = &self.agents_chat.persist_tx {
+            match tx.send(job) {
+                Ok(()) => return,
+                Err(error) => job = error.0,
+            }
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<PanelPersistJob>();
+        let _ = tx.send(job);
+        self.agents_chat.persist_tx = Some(tx);
+        cx.background_executor()
+            .spawn(async move {
+                while let Some(job) = rx.recv().await {
+                    job();
+                }
+            })
+            .detach();
+    }
+
     pub(super) fn reset_agents_chat(&mut self, cx: &App) {
         self.persist_in_flight_partial(cx);
         self.interrupt_agents_chat();
@@ -479,12 +501,14 @@ impl ConversationView {
         let input = self.agents_chat.input.take();
         let events = self.agents_chat._input_events.take();
         let model_cache = std::mem::take(&mut self.agents_chat.model_cache);
+        let persist_tx = self.agents_chat.persist_tx.take();
         self.agents_chat = AgentsChatPane {
             input,
             model_cache,
             next_model_probe_token: self.agents_chat.next_model_probe_token,
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
+            persist_tx,
             _input_events: events,
             ..AgentsChatPane::default()
         };
@@ -500,9 +524,10 @@ impl ConversationView {
             ))
         }) {
             let store = self.app.read(cx).store.clone();
-            cx.background_executor()
-                .spawn(async move { delete_panel_session(&store, &chat_id, &agent_id) })
-                .detach();
+            self.enqueue_panel_persist(
+                Box::new(move || delete_panel_session(&store, &chat_id, &agent_id)),
+                cx,
+            );
         }
         self.agents_chat.session_id = None;
         self.agents_chat.sent_initial_context = false;
@@ -567,7 +592,7 @@ impl ConversationView {
         true
     }
 
-    fn persist_agents_chat(&self, chat_id: &str, agent_id: &str, cx: &App) {
+    fn persist_agents_chat(&mut self, chat_id: &str, agent_id: &str, cx: &App) {
         let turns: Vec<SavedPanelTurn> = self
             .agents_chat
             .turns
@@ -598,9 +623,7 @@ impl ConversationView {
             turns,
             updated_at: Utc::now(),
         };
-        cx.background_executor()
-            .spawn(async move { upsert_panel_session(&store, record) })
-            .detach();
+        self.enqueue_panel_persist(Box::new(move || upsert_panel_session(&store, record)), cx);
     }
 
     fn select_agents_chat_agent(

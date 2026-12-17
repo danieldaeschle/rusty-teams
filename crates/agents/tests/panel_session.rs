@@ -137,7 +137,7 @@ while True:
 "#;
 
 const FAKE_CODEX_SCRIPT: &str = r#"
-import json, os, sys
+import json, os, sys, time
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -148,6 +148,7 @@ turn_counter = 0
 memory = []
 token_seen = os.environ.get("RUSTY_TEAMS_MCP_TOKEN", "")
 argv_has_token = any("secret-codex-token" in a for a in sys.argv)
+prompt_log = os.environ.get("FAKE_PROMPT_LOG", "")
 
 def await_response(expected_id):
     while True:
@@ -168,6 +169,8 @@ while True:
     params = msg.get("params") or {}
 
     if method == "initialize":
+        if "hang-init" in sys.argv:
+            time.sleep(30)
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"userAgent": "codex/0.155.0"}})
     elif method == "initialized":
         continue
@@ -185,7 +188,20 @@ while True:
         turn_counter += 1
         turn_id = f"turn-{turn_counter}"
         text = params["input"][0]["text"]
+        if prompt_log:
+            with open(prompt_log, "a", encoding="utf-8") as fh:
+                fh.write(text + "\n")
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
+
+        if "COMMENTARY_AND_FINAL" in text:
+            emit({"jsonrpc": "2.0", "method": "item/started", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "c1", "phase": "commentary"}}})
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "c1", "delta": "Checking recent messages..."}})
+            emit({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "c1", "phase": "commentary", "text": "Checking recent messages..."}}})
+            emit({"jsonrpc": "2.0", "method": "item/started", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "f1", "phase": "final_answer"}}})
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "f1", "delta": "Clean final summary."}})
+            emit({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "f1", "phase": "final_answer", "text": "Clean final summary."}}})
+            emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
+            continue
 
         if "WAIT_FOR_INTERRUPT" in text:
             emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "i1", "delta": "codex-partial"}})
@@ -213,16 +229,18 @@ while True:
 "#;
 
 const FAKE_ACP_SCRIPT: &str = r#"
-import json, sys, time
+import json, os, sys, time
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
 
 session_id = "acp-session-99"
+session_cwd = os.getcwd()
 mcp_urls = []
 mode_set = None
 memory = []
+prompt_log = os.environ.get("FAKE_PROMPT_LOG", "")
 
 def await_response(expected_id):
     while True:
@@ -258,6 +276,7 @@ while True:
             },
         })
     elif method == "session/new":
+        session_cwd = params.get("cwd") or os.getcwd()
         mcp_urls = [s.get("url") for s in params.get("mcpServers", [])]
         cli_model = None
         if "--model" in sys.argv:
@@ -295,6 +314,15 @@ while True:
         emit({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif method == "session/prompt":
         text = params["prompt"][0]["text"]
+        if prompt_log:
+            with open(prompt_log, "a", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+        if "GLUE_TEST" in text:
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Checking messages."}}}})
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "tool_call", "title": "mcp__teams__read_messages"}}})
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Here is the summary."}}}})
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            continue
         if "WAIT_FOR_INTERRUPT" in text:
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "acp-partial"}}}})
             while True:
@@ -325,7 +353,12 @@ while True:
                 "method": "session/request_permission",
                 "params": {
                     "sessionId": session_id,
-                    "toolCall": {"toolCallId": "t2", "kind": "edit", "title": "Edit main.rs"},
+                    "toolCall": {
+                        "toolCallId": "t2",
+                        "kind": "edit",
+                        "title": "Edit main.rs",
+                        "locations": [{"path": os.path.join(session_cwd, "src", "main.rs")}],
+                    },
                     "options": [{"optionId": "allow-e", "kind": "allow_once"}, {"optionId": "deny-e", "kind": "reject_once"}],
                 },
             })
@@ -341,7 +374,23 @@ while True:
                 },
             })
             s_opt = await_response("a3")["result"]["outcome"]["optionId"]
-            reply = f"write={w_opt},edit={e_opt},shell={s_opt},mcp={mcp_urls}"
+            emit({
+                "jsonrpc": "2.0",
+                "id": "a4",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": session_id,
+                    "toolCall": {
+                        "toolCallId": "t4",
+                        "kind": "edit",
+                        "title": "Edit .bashrc",
+                        "locations": [{"path": "/home/u/.bashrc"}],
+                    },
+                    "options": [{"optionId": "allow-d", "kind": "allow_once"}, {"optionId": "deny-d", "kind": "reject_once"}],
+                },
+            })
+            d_opt = await_response("a4")["result"]["outcome"]["optionId"]
+            reply = f"write={w_opt},edit={e_opt},shell={s_opt},dotfile={d_opt},mcp={mcp_urls}"
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}}})
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
             continue
@@ -719,6 +768,25 @@ async fn codex_app_server_declines_approvals_streams_steps_interrupts_and_falls_
         }
         other => panic!("expected codex turn 3 completion, got {other:?}"),
     }
+    // Turn 4: commentary phase does not leak into the final answer
+    let (tx4, mut rx4) = mpsc::unbounded_channel();
+    let outcome4 = session
+        .ask("COMMENTARY_AND_FINAL".to_owned(), "FRESH".to_owned(), tx4)
+        .await;
+    match outcome4 {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert_eq!(final_text, "Clean final summary.");
+        }
+        other => panic!("expected codex turn 4 completion, got {other:?}"),
+    }
+    let events4: Vec<PanelSessionEvent> = std::iter::from_fn(|| rx4.try_recv().ok()).collect();
+    assert!(
+        !events4.iter().any(|event| matches!(
+            event,
+            PanelSessionEvent::TextDelta(text) if text.contains("Checking recent messages")
+        )),
+        "commentary delta must not stream as answer text: {events4:?}"
+    );
     session.shutdown();
 }
 
@@ -821,6 +889,17 @@ async fn acp_agent_enforces_permissions_selects_plan_mode_and_cancels_cleanly() 
         }
         other => panic!("expected acp turn 3 completion, got {other:?}"),
     }
+    // Turn 4: text -> tool_call -> text inserts a paragraph break instead of gluing sentences
+    let (tx4, _rx4) = mpsc::unbounded_channel();
+    let outcome4 = session
+        .ask("GLUE_TEST".to_owned(), "GLUE_TEST".to_owned(), tx4)
+        .await;
+    match outcome4 {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert_eq!(final_text, "Checking messages.\n\nHere is the summary.");
+        }
+        other => panic!("expected acp turn 4 completion, got {other:?}"),
+    }
     session.shutdown();
 }
 
@@ -892,6 +971,7 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
             assert!(final_text.contains("write=allow-w"), "{final_text}");
             assert!(final_text.contains("edit=allow-e"), "{final_text}");
             assert!(final_text.contains("shell=deny-s"), "{final_text}");
+            assert!(final_text.contains("dotfile=deny-d"), "{final_text}");
         }
         other => panic!("expected completed build action, got {other:?}"),
     }
@@ -1007,4 +1087,80 @@ async fn copilot_preset_runs_over_acp_discovers_models_and_keeps_persistent_sess
         other => panic!("expected copilot ACP turn 2 completion, got {other:?}"),
     }
     session.shutdown();
+}
+
+#[tokio::test]
+async fn cancelling_during_codex_and_acp_handshake_never_submits_prompt() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let codex_shim = write_shim(dir.path(), "codex", &python, FAKE_CODEX_SCRIPT);
+    let acp_shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+
+    // 1. Codex hanging in `initialize` is interrupted promptly and never receives `turn/start`.
+    let codex_profile = AgentProfile {
+        id: "codex-hang".to_owned(),
+        name: "Codex Hang".to_owned(),
+        command: format!("\"{}\" --profile hang-init", codex_shim.display()),
+        output: OutputFormat::Text,
+        ..AgentProfile::default()
+    };
+    let mut codex_session = PanelSession::start(PanelSessionConfig {
+        profile: codex_profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    let codex_interrupt = codex_session.interrupt_handle();
+    let stopper = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        codex_interrupt.interrupt();
+    });
+    let (tx_c, _rx_c) = mpsc::unbounded_channel();
+    let codex_out = tokio::time::timeout(
+        Duration::from_secs(5),
+        codex_session.ask("cancelled".to_owned(), "cancelled".to_owned(), tx_c),
+    )
+    .await
+    .expect("interrupt during Codex handshake must not hang");
+    let _ = stopper.await;
+    assert!(matches!(codex_out, PanelTurnOutcome::Interrupted { .. }));
+    codex_session.shutdown();
+
+    // 2. ACP hanging in `initialize` is interrupted promptly and never receives `session/prompt`.
+    let acp_profile = AgentProfile {
+        id: "agy-hang".to_owned(),
+        name: "ACP Hang".to_owned(),
+        command: format!("\"{}\" acp --hang-init", acp_shim.display()),
+        output: OutputFormat::Acp,
+        ..AgentProfile::default()
+    };
+    let mut acp_session = PanelSession::start(PanelSessionConfig {
+        profile: acp_profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    let acp_interrupt = acp_session.interrupt_handle();
+    let stopper = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        acp_interrupt.interrupt();
+    });
+    let (tx_a, _rx_a) = mpsc::unbounded_channel();
+    let acp_out = tokio::time::timeout(
+        Duration::from_secs(5),
+        acp_session.ask("cancelled".to_owned(), "cancelled".to_owned(), tx_a),
+    )
+    .await
+    .expect("interrupt during ACP handshake must not hang");
+    let _ = stopper.await;
+    assert!(matches!(acp_out, PanelTurnOutcome::Interrupted { .. }));
+    acp_session.shutdown();
 }

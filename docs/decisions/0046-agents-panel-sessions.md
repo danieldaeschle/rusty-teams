@@ -29,3 +29,4 @@ The chat Agents panel uses protocol-native persistent sessions:
 - Users see live steps, streamed answers, and can stop a turn without destroying the session.
 - Switching chats shuts down the previous chat's live CLI process to avoid accumulating idle background processes; returning to that chat resumes via the saved vendor session ID.
 - ACP agents' built-in tools that do not request permission cannot be intercepted by the client; the panel activates read-only/plan mode when advertised and restricts MCP access via the read-only token.
+- ACP model discovery calls `session/new` to read advertised models and sends `session/close` when the adapter advertises `sessionCapabilities.close`; adapters without `session/close` may keep an empty probe session in their history.

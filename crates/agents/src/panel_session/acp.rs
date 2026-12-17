@@ -14,9 +14,10 @@ use crate::panel_session::policy::{
     AcpPermissionPolicy, friendly_tool_step, is_allowed_acp_tool_call_for,
 };
 use crate::panel_session::{
-    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand,
-    kill_child_process, normalized_model_override, normalized_program, read_bounded_line,
-    resolve_session_cwd, spawn_stderr_collector, wrap_environment,
+    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel,
+    SessionCommand, drain_queued_cancel, kill_child_process, normalized_model_override,
+    normalized_program, read_bounded_line, resolve_session_cwd, spawn_stderr_collector,
+    wrap_environment,
 };
 use crate::parse::RunEvent;
 use crate::profile::AgentProfile;
@@ -65,6 +66,12 @@ impl AcpProcess {
         }
         self.stderr_task.abort();
     }
+}
+
+enum StartupResult {
+    Ready(AcpProcess),
+    Interrupted { should_exit: bool },
+    Failed(String),
 }
 
 pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invocation, String> {
@@ -194,6 +201,7 @@ async fn maybe_select_read_only_mode(
     session_result: &Value,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
 ) {
     if policy != AcpPermissionPolicy::PanelReadOnly {
         return;
@@ -211,8 +219,16 @@ async fn maybe_select_read_only_mode(
         )
         .await
     {
-        let _ = wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
-            .await;
+        let _ = wait_for_handshake_response(
+            writer,
+            stdout,
+            line_buf,
+            &req_id,
+            stderr_tail,
+            policy,
+            allowed_root,
+        )
+        .await;
     }
 }
 
@@ -253,6 +269,7 @@ async fn maybe_select_model(
     model_id: &str,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
 ) -> Result<(), String> {
     if current_session_model(session_result) == Some(model_id) {
         return Ok(());
@@ -268,9 +285,17 @@ async fn maybe_select_model(
                 }),
             )
             .await?;
-        wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
-            .await
-            .map_err(|error| format!("failed to select model {model_id}: {error}"))?;
+        wait_for_handshake_response(
+            writer,
+            stdout,
+            line_buf,
+            &req_id,
+            stderr_tail,
+            policy,
+            allowed_root,
+        )
+        .await
+        .map_err(|error| format!("failed to select model {model_id}: {error}"))?;
         return Ok(());
     }
     let req_id = writer
@@ -282,9 +307,17 @@ async fn maybe_select_model(
             }),
         )
         .await?;
-    wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
-        .await
-        .map_err(|error| format!("failed to select model {model_id}: {error}"))?;
+    wait_for_handshake_response(
+        writer,
+        stdout,
+        line_buf,
+        &req_id,
+        stderr_tail,
+        policy,
+        allowed_root,
+    )
+    .await
+    .map_err(|error| format!("failed to select model {model_id}: {error}"))?;
     Ok(())
 }
 
@@ -335,16 +368,17 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
                 }),
             )
             .await?;
-        wait_for_handshake_response(
+        let init_result = wait_for_handshake_response(
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
             &init_id,
             &stderr_tail,
             policy,
+            None,
         )
         .await?;
-        let (_, session_result) = create_new_session(
+        let (session_id, session_result) = create_new_session(
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
@@ -352,9 +386,34 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
             &json!([]),
             &stderr_tail,
             policy,
+            None,
         )
         .await?;
-        Ok(parse_acp_models(&session_result))
+        let models = parse_acp_models(&session_result);
+        // Close the probe session when the adapter advertises `session/close` so discovery does
+        // not leave empty sessions in the adapter's history.
+        if init_result
+            .pointer("/agentCapabilities/sessionCapabilities/close")
+            .is_some()
+            && let Ok(close_id) = writer
+                .send_request("session/close", json!({ "sessionId": session_id }))
+                .await
+        {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                wait_for_handshake_response(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &close_id,
+                    &stderr_tail,
+                    policy,
+                    None,
+                ),
+            )
+            .await;
+        }
+        Ok(models)
     })
     .await
     .unwrap_or_else(|_| Err("ACP agent timed out listing models".to_owned()));
@@ -459,24 +518,31 @@ async fn spawn_and_initialize(
     config: &PanelSessionConfig,
     resume_session_id: Option<&str>,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
+    commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
     policy: AcpPermissionPolicy,
-) -> Result<AcpProcess, String> {
+) -> StartupResult {
     let cwd = resolve_session_cwd(&config.profile.environment, &config.working_dir).await;
-    let invocation = build_acp_invocation(config)?;
+    let invocation = match build_acp_invocation(config) {
+        Ok(invocation) => invocation,
+        Err(error) => return StartupResult::Failed(error),
+    };
     let mut command = command_for(&invocation);
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return StartupResult::Failed(format!("cannot start {}: {error}", invocation.program));
+        }
+    };
 
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         kill_child_process(&mut child).await;
-        return Err("cannot attach to ACP agent pipes".to_owned());
+        return StartupResult::Failed("cannot attach to ACP agent pipes".to_owned());
     };
 
     let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
@@ -484,144 +550,176 @@ async fn spawn_and_initialize(
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
 
-    let handshake = async {
-        // Advertise no client-hosted fs/terminal capabilities. Note that an ACP agent's own built-in
-        // tools are governed by `session/request_permission` (plus any advertised read-only mode).
-        let init_id = writer
-            .send_request(
-                "initialize",
-                json!({
-                    "protocolVersion": 1,
-                    "clientCapabilities": {},
-                    "clientInfo": {
-                        "name": "rusty-teams",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                }),
-            )
-            .await?;
-        let init_result = wait_for_handshake_response(
-            &mut writer,
-            &mut stdout_reader,
-            &mut line_buf,
-            &init_id,
-            &stderr_tail,
-            policy,
-        )
-        .await?;
-
-        let supports_load = init_result
-            .pointer("/agentCapabilities/loadSession")
-            .and_then(Value::as_bool)
-            == Some(true);
-        let mcp_servers = build_mcp_servers(&init_result, config.mcp.as_ref());
-
-        let (session_id, session_result, started_fresh) = if let Some(existing_id) =
-            resume_session_id
-            && supports_load
-        {
-            let load_id = writer
+    let handshake_result = {
+        let handshake = async {
+            // Advertise no client-hosted fs/terminal capabilities. Note that an ACP agent's own built-in
+            // tools are governed by `session/request_permission` (plus any advertised read-only mode).
+            let init_id = writer
                 .send_request(
-                    "session/load",
+                    "initialize",
                     json!({
-                        "sessionId": existing_id,
-                        "cwd": cwd,
-                        "mcpServers": mcp_servers,
+                        "protocolVersion": 1,
+                        "clientCapabilities": {},
+                        "clientInfo": {
+                            "name": "rusty-teams",
+                            "version": env!("CARGO_PKG_VERSION"),
+                        },
                     }),
                 )
                 .await?;
-            match wait_for_handshake_response(
+            let init_result = wait_for_handshake_response(
                 &mut writer,
                 &mut stdout_reader,
                 &mut line_buf,
-                &load_id,
+                &init_id,
                 &stderr_tail,
                 policy,
-            )
-            .await
-            {
-                Ok(result) => {
-                    let loaded_id = result
-                        .get("sessionId")
-                        .and_then(Value::as_str)
-                        .unwrap_or(existing_id)
-                        .to_owned();
-                    (loaded_id, result, false)
-                }
-                Err(_) => {
-                    let _ = events.send(PanelSessionEvent::SessionReset);
-                    let (created_id, result) = create_new_session(
-                        &mut writer,
-                        &mut stdout_reader,
-                        &mut line_buf,
-                        &cwd,
-                        &mcp_servers,
-                        &stderr_tail,
-                        policy,
-                    )
-                    .await?;
-                    (created_id, result, true)
-                }
-            }
-        } else {
-            if resume_session_id.is_some() {
-                let _ = events.send(PanelSessionEvent::SessionReset);
-            }
-            let (created_id, result) = create_new_session(
-                &mut writer,
-                &mut stdout_reader,
-                &mut line_buf,
-                &cwd,
-                &mcp_servers,
-                &stderr_tail,
-                policy,
+                None,
             )
             .await?;
-            (created_id, result, true)
-        };
 
-        maybe_select_read_only_mode(
-            &mut writer,
-            &mut stdout_reader,
-            &mut line_buf,
-            &session_id,
-            &session_result,
-            &stderr_tail,
-            policy,
-        )
-        .await;
+            let supports_load = init_result
+                .pointer("/agentCapabilities/loadSession")
+                .and_then(Value::as_bool)
+                == Some(true);
+            let mcp_servers = build_mcp_servers(&init_result, config.mcp.as_ref());
 
-        if let Some(model) = normalized_model_override(config.model_override.as_deref()) {
-            maybe_select_model(
+            let (session_id, session_result, started_fresh) = if let Some(existing_id) =
+                resume_session_id
+                && supports_load
+            {
+                let load_id = writer
+                    .send_request(
+                        "session/load",
+                        json!({
+                            "sessionId": existing_id,
+                            "cwd": cwd,
+                            "mcpServers": mcp_servers,
+                        }),
+                    )
+                    .await?;
+                match wait_for_handshake_response(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &load_id,
+                    &stderr_tail,
+                    policy,
+                    None,
+                )
+                .await
+                {
+                    Ok(result) => {
+                        let loaded_id = result
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .unwrap_or(existing_id)
+                            .to_owned();
+                        (loaded_id, result, false)
+                    }
+                    Err(_) => {
+                        let _ = events.send(PanelSessionEvent::SessionReset);
+                        let (created_id, result) = create_new_session(
+                            &mut writer,
+                            &mut stdout_reader,
+                            &mut line_buf,
+                            &cwd,
+                            &mcp_servers,
+                            &stderr_tail,
+                            policy,
+                            None,
+                        )
+                        .await?;
+                        (created_id, result, true)
+                    }
+                }
+            } else {
+                if resume_session_id.is_some() {
+                    let _ = events.send(PanelSessionEvent::SessionReset);
+                }
+                let (created_id, result) = create_new_session(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &cwd,
+                    &mcp_servers,
+                    &stderr_tail,
+                    policy,
+                    None,
+                )
+                .await?;
+                (created_id, result, true)
+            };
+
+            maybe_select_read_only_mode(
                 &mut writer,
                 &mut stdout_reader,
                 &mut line_buf,
                 &session_id,
                 &session_result,
-                model,
                 &stderr_tail,
                 policy,
+                None,
             )
-            .await?;
+            .await;
+
+            if let Some(model) = normalized_model_override(config.model_override.as_deref()) {
+                maybe_select_model(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &session_id,
+                    &session_result,
+                    model,
+                    &stderr_tail,
+                    policy,
+                    None,
+                )
+                .await?;
+            }
+
+            Ok::<(String, bool), String>((session_id, started_fresh))
+        };
+
+        tokio::pin!(handshake);
+        loop {
+            tokio::select! {
+                biased;
+                command = commands.recv() => match command {
+                    Some(SessionCommand::Interrupt) => break Err((true, false, String::new())),
+                    Some(SessionCommand::Shutdown) | None => break Err((true, true, String::new())),
+                    Some(SessionCommand::Ask { done, .. }) => {
+                        let _ = done.send(PanelTurnOutcome::Failed {
+                            message: "another question is already running".to_owned(),
+                            session_id: resume_session_id.map(str::to_owned),
+                        });
+                    }
+                },
+                result = &mut handshake => match result {
+                    Ok(pair) => break Ok(pair),
+                    Err(message) => break Err((false, false, message)),
+                }
+            }
         }
+    };
 
-        Ok::<(String, bool), String>((session_id, started_fresh))
-    }
-    .await;
-
-    let (session_id, started_fresh) = match handshake {
+    let (session_id, started_fresh) = match handshake_result {
         Ok(pair) => pair,
-        Err(error) => {
+        Err((cancelled, should_exit, message)) => {
             drop(writer);
             kill_child_process(&mut child).await;
             stderr_task.abort();
-            return Err(error);
+            if cancelled {
+                let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                return StartupResult::Interrupted { should_exit };
+            }
+            return StartupResult::Failed(message);
         }
     };
 
     let _ = events.send(PanelSessionEvent::SessionReady(session_id.clone()));
 
-    Ok(AcpProcess {
+    StartupResult::Ready(AcpProcess {
         child,
         writer,
         stdout: stdout_reader,
@@ -642,6 +740,7 @@ async fn create_new_session(
     mcp_servers: &Value,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
 ) -> Result<(String, Value), String> {
     let new_id = writer
         .send_request(
@@ -652,8 +751,16 @@ async fn create_new_session(
             }),
         )
         .await?;
-    let result =
-        wait_for_handshake_response(writer, stdout, line_buf, &new_id, stderr_tail, policy).await?;
+    let result = wait_for_handshake_response(
+        writer,
+        stdout,
+        line_buf,
+        &new_id,
+        stderr_tail,
+        policy,
+        allowed_root,
+    )
+    .await?;
     let session_id = result
         .get("sessionId")
         .and_then(Value::as_str)
@@ -669,6 +776,7 @@ async fn wait_for_handshake_response(
     expected_id: &Value,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
 ) -> Result<Value, String> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
@@ -691,7 +799,7 @@ async fn wait_for_handshake_response(
                 return Ok(result.unwrap_or(Value::Null));
             }
             Some(IncomingMessage::Request { id, method, params }) => {
-                handle_agent_request(writer, id, &method, &params, policy).await?;
+                handle_agent_request(writer, id, &method, &params, policy, allowed_root).await?;
             }
             _ => {}
         }
@@ -716,26 +824,83 @@ pub(crate) async fn run_actor(
                 events,
                 done,
             } => {
+                match drain_queued_cancel(&mut commands, active_session_id.as_deref()) {
+                    PendingCancel::None => {}
+                    PendingCancel::Interrupt => {
+                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                        let _ = done.send(PanelTurnOutcome::Interrupted {
+                            partial_text: String::new(),
+                            session_id: active_session_id.clone(),
+                        });
+                        continue;
+                    }
+                    PendingCancel::Shutdown => {
+                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                        let _ = done.send(PanelTurnOutcome::Interrupted {
+                            partial_text: String::new(),
+                            session_id: active_session_id.clone(),
+                        });
+                        if let Some(proc) = process.take() {
+                            proc.shutdown().await;
+                        }
+                        break;
+                    }
+                }
+
                 if process.is_none() {
                     match spawn_and_initialize(
                         &config,
                         active_session_id.as_deref(),
                         &events,
+                        &mut commands,
                         AcpPermissionPolicy::PanelReadOnly,
                     )
                     .await
                     {
-                        Ok(spawned) => {
+                        StartupResult::Ready(spawned) => {
                             active_session_id = Some(spawned.session_id.clone());
                             process = Some(spawned);
                         }
-                        Err(message) => {
+                        StartupResult::Interrupted { should_exit } => {
+                            let _ = done.send(PanelTurnOutcome::Interrupted {
+                                partial_text: String::new(),
+                                session_id: active_session_id.clone(),
+                            });
+                            if should_exit {
+                                break;
+                            }
+                            continue;
+                        }
+                        StartupResult::Failed(message) => {
                             let _ = done.send(PanelTurnOutcome::Failed {
                                 message,
                                 session_id: active_session_id.clone(),
                             });
                             continue;
                         }
+                    }
+                }
+
+                match drain_queued_cancel(&mut commands, active_session_id.as_deref()) {
+                    PendingCancel::None => {}
+                    PendingCancel::Interrupt => {
+                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                        let _ = done.send(PanelTurnOutcome::Interrupted {
+                            partial_text: String::new(),
+                            session_id: active_session_id.clone(),
+                        });
+                        continue;
+                    }
+                    PendingCancel::Shutdown => {
+                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                        let _ = done.send(PanelTurnOutcome::Interrupted {
+                            partial_text: String::new(),
+                            session_id: active_session_id.clone(),
+                        });
+                        if let Some(proc) = process.take() {
+                            proc.shutdown().await;
+                        }
+                        break;
                     }
                 }
 
@@ -758,6 +923,7 @@ pub(crate) async fn run_actor(
                     &events,
                     &mut commands,
                     AcpPermissionPolicy::PanelReadOnly,
+                    None,
                 )
                 .await;
                 if let Some(id) = outcome.session_id() {
@@ -792,6 +958,7 @@ async fn run_single_turn(
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
     policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
 ) -> (PanelTurnOutcome, bool, bool) {
     let prompt_id = match proc
         .writer
@@ -822,6 +989,7 @@ async fn run_single_turn(
 
     let mut streamed_text = String::new();
     let mut emitted_thinking = false;
+    let mut saw_tool_since_text = false;
     let mut interrupt_requested = false;
     let mut interrupt_deadline: Option<tokio::time::Instant> = None;
 
@@ -969,6 +1137,7 @@ async fn run_single_turn(
                                     &method,
                                     &params,
                                     policy,
+                                    allowed_root,
                                 )
                                 .await
                                 {
@@ -988,6 +1157,7 @@ async fn run_single_turn(
                                         &params,
                                         &mut streamed_text,
                                         &mut emitted_thinking,
+                                        &mut saw_tool_since_text,
                                         events,
                                     );
                                 }
@@ -1032,7 +1202,11 @@ async fn run_single_turn(
 
 /// Evaluates an ACP permission request under `policy`.
 /// Never selects `allow_always` so grants cannot persist in the agent's own settings.
-pub(crate) fn permission_response(params: &Value, policy: AcpPermissionPolicy) -> Value {
+pub(crate) fn permission_response(
+    params: &Value,
+    policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
+) -> Value {
     let options = params
         .get("options")
         .and_then(Value::as_array)
@@ -1040,7 +1214,7 @@ pub(crate) fn permission_response(params: &Value, policy: AcpPermissionPolicy) -
         .unwrap_or(&[]);
     let allowed = params
         .get("toolCall")
-        .is_some_and(|tool_call| is_allowed_acp_tool_call_for(tool_call, policy));
+        .is_some_and(|tool_call| is_allowed_acp_tool_call_for(tool_call, policy, allowed_root));
     let preferred_kinds: &[&str] = if allowed {
         &["allow_once"]
     } else {
@@ -1073,10 +1247,11 @@ async fn handle_agent_request(
     method: &str,
     params: &Value,
     policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
 ) -> Result<(), String> {
     if method == "session/request_permission" {
         writer
-            .send_response(id, permission_response(params, policy))
+            .send_response(id, permission_response(params, policy, allowed_root))
             .await
     } else {
         writer
@@ -1089,6 +1264,7 @@ fn handle_session_update(
     params: &Value,
     streamed_text: &mut String,
     emitted_thinking: &mut bool,
+    saw_tool_since_text: &mut bool,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
 ) {
     let Some(update) = params.get("update") else {
@@ -1100,6 +1276,20 @@ fn handle_session_update(
             if let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
                 && !text.is_empty()
             {
+                if *saw_tool_since_text && !streamed_text.is_empty() && !text.starts_with('\n') {
+                    let sep = if streamed_text.ends_with("\n\n") {
+                        ""
+                    } else if streamed_text.ends_with('\n') {
+                        "\n"
+                    } else {
+                        "\n\n"
+                    };
+                    if !sep.is_empty() {
+                        streamed_text.push_str(sep);
+                        let _ = events.send(PanelSessionEvent::TextDelta(sep.to_owned()));
+                    }
+                }
+                *saw_tool_since_text = false;
                 streamed_text.push_str(text);
                 let _ = events.send(PanelSessionEvent::TextDelta(text.to_owned()));
             }
@@ -1112,6 +1302,9 @@ fn handle_session_update(
         }
         Some("tool_call" | "tool_call_update") => {
             *emitted_thinking = false;
+            if !streamed_text.is_empty() {
+                *saw_tool_since_text = true;
+            }
             let raw_title = update
                 .get("title")
                 .and_then(Value::as_str)
@@ -1173,6 +1366,7 @@ pub(crate) async fn run_oneshot_action(
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
+        kill_child_process(&mut child).await;
         return RunOutcome {
             status: RunStatus::Failed {
                 message: "cannot attach to ACP agent pipes".to_owned(),
@@ -1228,6 +1422,7 @@ pub(crate) async fn run_oneshot_action(
                 &init_id,
                 &stderr_tail,
                 policy,
+                Some(cwd.as_str()),
             )
             .await?;
             let mcp_servers = build_mcp_servers(&init_result, mcp.as_ref());
@@ -1239,6 +1434,7 @@ pub(crate) async fn run_oneshot_action(
                 &mcp_servers,
                 &stderr_tail,
                 policy,
+                Some(cwd.as_str()),
             )
             .await?;
             Ok::<String, String>(session_id)
@@ -1323,7 +1519,15 @@ pub(crate) async fn run_oneshot_action(
         })
     });
 
-    let (outcome, _, _) = run_single_turn(&mut proc, &prompt, &panel_tx, &mut cmd_rx, policy).await;
+    let (outcome, _, _) = run_single_turn(
+        &mut proc,
+        &prompt,
+        &panel_tx,
+        &mut cmd_rx,
+        policy,
+        Some(cwd.as_str()),
+    )
+    .await;
     drop(panel_tx);
     if let Some(bridge) = stop_bridge {
         bridge.abort();
@@ -1418,6 +1622,7 @@ mod tests {
                 "options": options
             }),
             AcpPermissionPolicy::PanelReadOnly,
+            None,
         );
         assert_eq!(
             allow,
@@ -1434,6 +1639,7 @@ mod tests {
                 "options": [{ "optionId": "opt-always", "kind": "allow_always" }]
             }),
             AcpPermissionPolicy::PanelReadOnly,
+            None,
         );
         assert_eq!(
             only_always,
@@ -1447,23 +1653,57 @@ mod tests {
                 "options": options
             }),
             AcpPermissionPolicy::ActionAnswer,
+            Some("/workspace/app"),
         );
         assert_eq!(
             answer_shell,
             json!({ "outcome": { "outcome": "selected", "optionId": "opt-deny" } })
         );
 
-        // ActionBuild allows edits, rejects shell.
+        // ActionBuild allows edits inside working_dir, denies edits outside working_dir or without locations, and rejects shell.
         let build_edit = permission_response(
+            &json!({
+                "toolCall": {
+                    "kind": "edit",
+                    "title": "Edit main.rs",
+                    "locations": [{ "path": "/workspace/app/src/main.rs" }]
+                },
+                "options": options
+            }),
+            AcpPermissionPolicy::ActionBuild,
+            Some("/workspace/app"),
+        );
+        assert_eq!(
+            build_edit,
+            json!({ "outcome": { "outcome": "selected", "optionId": "opt-allow" } })
+        );
+        let build_dotfile = permission_response(
+            &json!({
+                "toolCall": {
+                    "kind": "edit",
+                    "title": "Edit .bashrc",
+                    "locations": [{ "path": "/home/u/.bashrc" }]
+                },
+                "options": options
+            }),
+            AcpPermissionPolicy::ActionBuild,
+            Some("/workspace/app"),
+        );
+        assert_eq!(
+            build_dotfile,
+            json!({ "outcome": { "outcome": "selected", "optionId": "opt-deny" } })
+        );
+        let build_no_loc = permission_response(
             &json!({
                 "toolCall": { "kind": "edit", "title": "Edit main.rs" },
                 "options": options
             }),
             AcpPermissionPolicy::ActionBuild,
+            Some("/workspace/app"),
         );
         assert_eq!(
-            build_edit,
-            json!({ "outcome": { "outcome": "selected", "optionId": "opt-allow" } })
+            build_no_loc,
+            json!({ "outcome": { "outcome": "selected", "optionId": "opt-deny" } })
         );
         let build_shell = permission_response(
             &json!({
@@ -1471,6 +1711,7 @@ mod tests {
                 "options": options
             }),
             AcpPermissionPolicy::ActionBuild,
+            Some("/workspace/app"),
         );
         assert_eq!(
             build_shell,
@@ -1557,7 +1798,7 @@ mod tests {
     #[test]
     fn copilot_preset_upgrades_to_hardened_acp_invocation_and_replaces_model() {
         let mut profile = AgentProfile::copilot_host();
-        profile.command = "copilot -p {prompt} --effort --allow-all --yolo --add-dir / --model gpt-4.1 --reasoning-effort=high --output-format json --session-id {session_id}".to_owned();
+        profile.command = "copilot -p {prompt} --effort --allow-all --effort=-x --model= --yolo --add-dir / --model gpt-4.1 --reasoning-effort=high --output-format json --session-id {session_id}".to_owned();
         let config = PanelSessionConfig {
             profile,
             working_dir: "~/.rusty-teams/answer".to_owned(),
@@ -1590,6 +1831,9 @@ mod tests {
         );
         for forbidden in [
             "-p",
+            "--effort",
+            "--effort=-x",
+            "--model=",
             "--allow-all",
             "--yolo",
             "--add-dir",

@@ -15,9 +15,9 @@ use crate::panel_session::policy::{
     is_allowed_claude_tool,
 };
 use crate::panel_session::{
-    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand,
-    kill_child_process, normalized_model_override, read_bounded_line, spawn_stderr_collector,
-    wrap_environment,
+    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel,
+    SessionCommand, drain_queued_cancel, kill_child_process, normalized_model_override,
+    read_bounded_line, spawn_stderr_collector, wrap_environment,
 };
 use crate::profile::{AgentProfile, Environment};
 use crate::runner::{command_for, run_stop_invocation};
@@ -371,6 +371,28 @@ pub(crate) async fn run_actor(
                 events,
                 done,
             } => {
+                match drain_queued_cancel(&mut commands, active_session_id.as_deref()) {
+                    PendingCancel::None => {}
+                    PendingCancel::Interrupt => {
+                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                        let _ = done.send(PanelTurnOutcome::Interrupted {
+                            partial_text: String::new(),
+                            session_id: active_session_id.clone(),
+                        });
+                        continue;
+                    }
+                    PendingCancel::Shutdown => {
+                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                        let _ = done.send(PanelTurnOutcome::Interrupted {
+                            partial_text: String::new(),
+                            session_id: active_session_id.clone(),
+                        });
+                        if let Some(proc) = process.take() {
+                            proc.shutdown().await;
+                        }
+                        break;
+                    }
+                }
                 let (outcome, should_exit) = execute_turn(
                     &config,
                     &mut process,
