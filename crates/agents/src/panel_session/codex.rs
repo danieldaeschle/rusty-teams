@@ -958,10 +958,10 @@ async fn run_single_turn(
                                         }
                                         let final_text = if let Some(answer) = final_answer_text {
                                             answer
-                                        } else if !streamed_text.is_empty() {
-                                            streamed_text
-                                        } else {
+                                        } else if !completed_item_text.is_empty() {
                                             completed_item_text
+                                        } else {
+                                            streamed_text
                                         };
                                         let _ = events.send(PanelSessionEvent::TurnCompleted {
                                             final_text: final_text.clone(),

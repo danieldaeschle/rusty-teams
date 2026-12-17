@@ -165,9 +165,7 @@ pub fn is_path_inside_root(candidate: &str, root: &str) -> bool {
         || root.is_empty()
         || candidate.contains('\0')
         || root.contains('\0')
-        || candidate == "~"
-        || candidate.starts_with("~/")
-        || candidate.starts_with("~\\")
+        || candidate.starts_with('~')
     {
         return false;
     }
@@ -552,6 +550,7 @@ mod tests {
         ));
         assert!(!is_path_inside_root("~/.bashrc", "/workspace/app"));
         assert!(!is_path_inside_root("~\\.bashrc", "C:\\workspace\\app"));
+        assert!(!is_path_inside_root("~root/.bashrc", "/workspace/app"));
     }
 
     #[test]
