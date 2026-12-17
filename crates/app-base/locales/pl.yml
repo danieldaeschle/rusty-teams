@@ -519,6 +519,7 @@ calls:
     audio_off_meeting: Dźwięk jest wyłączony na tym spotkaniu
     no_camera: Nie znaleziono kamery
     sharing_when_connected: Udostępnianie rozpocznie się po nawiązaniu połączenia
+    no_share_sources: Brak ekranów lub okien do udostępnienia
     no_windows: Nie znaleziono okien
     lobby_waiting: Oczekiwanie w poczekalni...
     include_computer_sound: Uwzględnij dźwięk komputera
