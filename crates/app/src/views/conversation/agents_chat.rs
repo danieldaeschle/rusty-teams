@@ -1177,7 +1177,7 @@ impl ConversationView {
             cx.spawn(async move |this, cx| {
                 let result = result_rx.await;
                 // The shared state is settled even when this pane closed meanwhile.
-                let _ = cx.update(|cx| {
+                let superseded = cx.update(|cx| {
                     let registry = cx.default_global::<PanelSessionRegistry>();
                     let stored = match &result {
                         Ok(Ok((committed, sequence))) => Some((committed.generation, *sequence)),
@@ -1185,7 +1185,11 @@ impl ConversationView {
                     };
                     registry.settle_reset(&key, generation_token, stored);
                     match &result {
-                        Ok(Ok(_)) => {}
+                        // Another New chat is now the one the panes follow: this result is
+                        // stale and must not take the pane back to this reset's generation.
+                        Ok(Ok((committed, _))) => {
+                            return registry.generations.get(&key) != Some(&committed.generation);
+                        }
                         _ => {
                             // The store kept the old record and its session: so does this app.
                             // Only this reset's claim goes: a session another New chat cleared
@@ -1200,12 +1204,27 @@ impl ConversationView {
                             }
                         }
                     }
+                    false
                 });
                 let Ok(outcome) = result else {
                     return;
                 };
                 let outcome = outcome.map(|(committed, _)| committed);
                 let _ = this.update(cx, |this, cx| {
+                    if superseded {
+                        // Only the bookkeeping of this write; the pane follows the newer reset.
+                        if this
+                            .agents_chat
+                            .session_snapshots
+                            .get(&key)
+                            .is_some_and(|snapshot| snapshot.seq == seq)
+                        {
+                            this.agents_chat.session_snapshots.remove(&key);
+                        }
+                        this.sync_reset_generation(cx);
+                        cx.notify();
+                        return;
+                    }
                     if outcome.is_err()
                         && this.agents_chat.store_generation == generation_token
                         && this.agents_chat.loaded_key.as_ref() == Some(&key)
