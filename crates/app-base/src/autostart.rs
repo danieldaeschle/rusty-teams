@@ -7,7 +7,7 @@ const BACKGROUND_META_KEY: &str = "startup.open_in_background";
 const ENTRY_ID: &str = "rusty-teams";
 /// The bundle id. System Settings > Login Items lists the agent under the app.
 #[cfg(any(target_os = "macos", test))]
-const BUNDLE_ID: &str = "org.rusty-teams.teams";
+const BUNDLE_ID: &str = "app.rusty-teams.teams";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StartupSettings {
@@ -380,17 +380,17 @@ mod tests {
 
     #[test]
     fn a_mac_login_item_is_a_launch_agent_that_runs_the_app_at_login() {
-        assert_eq!(launch_agent_label(None), "org.rusty-teams.teams");
+        assert_eq!(launch_agent_label(None), "app.rusty-teams.teams");
         assert_eq!(
             launch_agent_label(Some("work")),
-            "org.rusty-teams.teams-work"
+            "app.rusty-teams.teams-work"
         );
         let agent = launch_agent(
-            "org.rusty-teams.teams-work",
+            "app.rusty-teams.teams-work",
             Path::new("/Applications/R&D/Rusty Teams.app/Contents/MacOS/teams"),
             &["--account".to_owned(), "work".to_owned()],
         );
-        assert!(agent.contains("<string>org.rusty-teams.teams-work</string>"));
+        assert!(agent.contains("<string>app.rusty-teams.teams-work</string>"));
         let arguments = [
             "/Applications/R&amp;D/Rusty Teams.app/Contents/MacOS/teams",
             "--account",
@@ -402,7 +402,7 @@ mod tests {
         assert!(agent.contains(&format!("    <array>\n{arguments}    </array>\n")));
         assert!(agent.contains("<key>RunAtLoad</key>\n    <true/>"));
         assert!(agent.contains("<key>AbandonProcessGroup</key>\n    <true/>"));
-        assert!(agent.contains("<string>org.rusty-teams.teams</string>\n</dict>"));
+        assert!(agent.contains("<string>app.rusty-teams.teams</string>\n</dict>"));
     }
 
     #[test]
