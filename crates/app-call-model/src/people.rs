@@ -91,7 +91,7 @@ fn own_row(model: &CallModel, role: Option<MeetingRole>) -> Option<PersonRow> {
 }
 
 fn by_name(rows: &mut [PersonRow]) {
-    rows.sort_by_key(|row| (!row.own, row.name.to_lowercase()));
+    rows.sort_by_cached_key(|row| (!row.own, store::name_sort_key(&row.name)));
 }
 
 pub fn people_sections(model: &CallModel) -> PeopleSections {

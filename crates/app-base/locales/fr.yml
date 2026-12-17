@@ -240,6 +240,7 @@ settings:
     ask_where_to_save_detail: "Affiche une boîte de dialogue d'enregistrement pour chaque fichier téléchargé. Désactivé, les fichiers vont dans votre dossier Téléchargements"
     sign_in_browser: Navigateur de la session Teams
     sign_in_browser_detail: "Teams s'exécute dans son propre profil de ce navigateur, masqué après la connexion. Automatique prend votre navigateur par défaut s'il est basé sur Chromium ou Firefox. Le modifier redémarre l'application."
+    sign_in_browser_port_note: "Ce navigateur garde ouvert un port de débogage local que d'autres programmes de cet ordinateur peuvent utiliser pour contrôler ta session Teams. Un navigateur basé sur Chromium évite cela."
     sign_in_browser_automatic: Automatique
     external_browser: Ouvrir les liens et la connexion Google avec
     external_browser_detail: Ne change pas le navigateur de la session Teams.
@@ -2725,6 +2726,7 @@ errors:
     port_busy: "quelque chose écoute déjà sur le port %{port}"
     port_taken: "le port %{port} est utilisé par un autre programme ou un autre utilisateur"
     start_timeout: "Chrome n'a pas ouvert le port de débogage %{port} en %{seconds} s"
+    pipe_timeout: "Le navigateur n'a pas répondu sur son canal de débogage privé en %{seconds} s"
     stop_timeout: "Chrome sur le port %{port} ne s'est pas fermé en %{seconds} s"
     session_taken: "le navigateur sur le port %{port} détient une session WebDriver d'un autre processus"
     http: "http : %{error}"

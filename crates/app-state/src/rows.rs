@@ -452,11 +452,7 @@ pub struct Thread {
 }
 
 pub fn clock_label(time: DateTime<Utc>, offset: impl Into<Zone>) -> String {
-    offset
-        .into()
-        .at(time)
-        .format(app_base::format::clock_format())
-        .to_string()
+    app_base::format::clock_label(&offset.into().at(time))
 }
 
 pub fn reaction_label(reaction_type: &str) -> String {

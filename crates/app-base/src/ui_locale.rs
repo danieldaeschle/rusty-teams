@@ -495,10 +495,18 @@ mod tests {
         assert!(missing.is_empty(), "keys missing from en.yml: {missing:#?}");
     }
 
+    /// Languages that still lack keys, which then show in English. Every other language has
+    /// every key of `en.yml`, so a change that adds a key translates it into each of them. Once
+    /// a language here is complete, the test below asks to take it off, and it stays complete.
+    const PARTIAL_LOCALES: [&str; 5] = ["es", "ja", "nl", "pt-BR", "tr"];
+
     #[test]
-    fn locale_files_share_placeholders_and_german_and_french_are_complete() {
+    fn locale_files_share_placeholders_and_complete_languages_stay_complete() {
         let catalogs = catalogs();
         let english = &catalogs["en"];
+        for code in PARTIAL_LOCALES {
+            assert!(catalogs.contains_key(code), "no locale file for {code}");
+        }
         for (code, keys) in &catalogs {
             if code == "en" {
                 continue;
@@ -508,12 +516,20 @@ mod tests {
                 .filter(|key| !english.contains_key(*key))
                 .collect();
             assert!(extra.is_empty(), "{code} has unknown keys: {extra:?}");
-            if code == "de" || code == "fr" {
-                let missing: Vec<_> = english
-                    .keys()
-                    .filter(|key| !keys.contains_key(*key))
-                    .collect();
-                assert!(missing.is_empty(), "{code} is missing keys: {missing:?}");
+            let missing: Vec<_> = english
+                .keys()
+                .filter(|key| !keys.contains_key(*key))
+                .collect();
+            if PARTIAL_LOCALES.contains(&code.as_str()) {
+                assert!(
+                    !missing.is_empty(),
+                    "{code} has every key now: take it off PARTIAL_LOCALES so it stays complete"
+                );
+            } else {
+                assert!(
+                    missing.is_empty(),
+                    "{code} is missing keys, add them to locales/{code}.yml: {missing:#?}"
+                );
             }
             if code == "de" || code.starts_with("de-") {
                 let sharp_s: Vec<_> = keys

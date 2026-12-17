@@ -367,8 +367,7 @@ impl RenderOnce for CodeBody {
             .left_0()
             .size_full()
         };
-        // The cap sits on this outer box: the scrollable copies its own max height onto its
-        // content too, which would stop the content from overflowing.
+        // The cap sits on this outer box, which bounds the absolutely placed scroll area.
         v_flex()
             .debug_selector(|| CODE_BODY_TAG.into())
             .relative()

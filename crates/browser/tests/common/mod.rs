@@ -7,7 +7,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use browser::{
-    Browser, BrowserError, Config, ConfigInputs, LaunchRequest, Launcher, Owner, Platform, Timeouts,
+    Browser, BrowserError, Config, ConfigInputs, LaunchRequest, Launcher, Owner, PipeConnection,
+    Platform, Timeouts,
 };
 use futures_util::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -342,7 +343,7 @@ pub struct FakeLauncher {
 }
 
 impl Launcher for FakeLauncher {
-    fn spawn(&self, request: &LaunchRequest) -> Result<(), BrowserError> {
+    fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError> {
         self.requests.lock().unwrap().push(request.clone());
         if *self.fail.lock().unwrap() {
             return Err(BrowserError::ChromeNotFound("fake failure".into()));
@@ -356,7 +357,7 @@ impl Launcher for FakeLauncher {
             let refs: Vec<&str> = urls.iter().map(String::as_str).collect();
             mock.start(&refs).await;
         });
-        Ok(())
+        Ok(None)
     }
 
     fn kill_listener(&self, _port: u16) -> Result<(), BrowserError> {
@@ -404,7 +405,9 @@ pub async fn harness_with_profile_release(profile_release: Duration) -> Harness 
         home_dir: None,
         to_local: &to_local,
     };
-    let config = Config::resolve(Platform::Linux, mock.port, &inputs).unwrap();
+    let config = Config::resolve(Platform::Linux, mock.port, &inputs)
+        .unwrap()
+        .with_debug_port(mock.port);
     let mode_file = config.mode_file.clone();
     let launcher = Arc::new(FakeLauncher {
         mock: mock.clone(),

@@ -22,7 +22,7 @@ use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 
 const BANNER_TEXT: f32 = 13.;
 const PILL_HEIGHT: f32 = 26.;
@@ -442,8 +442,9 @@ fn more_overlay(
                 .xsmall()
                 .size(px(MORE_SIZE))
                 .rounded_full()
-                .bg(black().opacity(0.55))
-                .text_color(theme::white())
+                // Theme colours: a dark chip looked out of place on light-mode tiles.
+                .toast_surface()
+                .text_color(theme::text())
                 .tooltip(tr("calls.organizer.more"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
                     tile_menu(popup, &app, &model, &mri_owned, &name, own)

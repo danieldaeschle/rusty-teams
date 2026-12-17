@@ -23,7 +23,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use session::Transport as _;
 
 const PARK_DELAY: Duration = Duration::from_secs(60);
 const PARK_POLL: Duration = Duration::from_secs(15);
@@ -130,7 +129,7 @@ pub fn spawn(
     endpoint: &str,
     on_guest_tenant: impl Fn() -> bool + Send + 'static,
 ) {
-    let transport = session::CdpTransport::new(endpoint);
+    let transport = browser::session_transport(&browser, endpoint);
     app_base::runtime::handle().spawn(async move {
         while !clock.given_up() {
             tokio::time::sleep(PARK_POLL).await;
@@ -184,7 +183,7 @@ enum Attempt {
 
 async fn park(
     browser: &browser::Browser,
-    transport: &session::CdpTransport,
+    transport: &std::sync::Arc<dyn session::Transport>,
     clock: &ParkClock,
     attempt: u64,
 ) -> Attempt {

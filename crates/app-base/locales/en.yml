@@ -240,6 +240,7 @@ settings:
     ask_where_to_save_detail: Shows a save dialog for each file you download. Off saves to your Downloads folder
     sign_in_browser: Teams session browser
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
+    sign_in_browser_port_note: "This browser keeps a local debugging port open, which other programs on this computer can use to control your Teams session. A Chromium-based browser avoids that."
     sign_in_browser_automatic: Automatic
     external_browser: Open links and Google sign-in with
     external_browser_detail: Does not change the Teams session browser.
@@ -2725,6 +2726,7 @@ errors:
     port_busy: "something already listens on port %{port}"
     port_taken: "port %{port} is held by another program or user"
     start_timeout: "chrome did not open debugging port %{port} within %{seconds}s"
+    pipe_timeout: "the browser did not answer on its private debugging pipe within %{seconds}s"
     stop_timeout: "chrome on port %{port} did not close within %{seconds}s"
     session_taken: "the browser on port %{port} holds a WebDriver session of another process"
     http: "http: %{error}"

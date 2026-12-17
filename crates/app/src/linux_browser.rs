@@ -88,6 +88,10 @@ fn describe_browser_error(error: &browser::BrowserError) -> String {
             "errors.browser.start_timeout",
             &[("port", &number(port)), ("seconds", &number(seconds))],
         ),
+        BrowserError::PipeTimeout { seconds } => tr_with(
+            "errors.browser.pipe_timeout",
+            &[("seconds", &number(seconds))],
+        ),
         BrowserError::StopTimeout { port, seconds } => tr_with(
             "errors.browser.stop_timeout",
             &[("port", &number(port)), ("seconds", &number(seconds))],
@@ -478,7 +482,7 @@ impl BrowserHost {
             Err(error) => {
                 log::warn!("Could not detect Chrome/Chromium on system: {error}");
                 self.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
-                return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
+                return Arc::new(browser::PipeTransport::without_browser());
             }
         };
         let endpoint = &endpoint(browser.config().port);
@@ -839,6 +843,11 @@ fn with_own_port(
     config: browser::Config,
     candidates: &[u16],
 ) -> browser::Config {
+    if !config.listens_on_port() || config.debug_port_requested() {
+        // On the debugging pipe each account's browser is reached through its own pipe: no
+        // port to share out, and none to probe. A port a developer asked for stays theirs.
+        return config;
+    }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)

@@ -44,42 +44,6 @@ pub fn scroll_offset(handle: &ScrollHandle) -> Point<Pixels> {
     settled_offset(handle.offset(), handle.max_offset())
 }
 
-pub fn pushes_past_edge(offset_y: Pixels, max_offset_y: Pixels, delta: Point<Pixels>) -> bool {
-    let vertical = if delta.y.is_zero() { delta.x } else { delta.y };
-    if vertical > px(0.) {
-        !content_hidden_above(offset_y)
-    } else if vertical < px(0.) {
-        f32::from(offset_y + max_offset_y) <= SCROLLED_THRESHOLD
-    } else {
-        false
-    }
-}
-
-pub fn edge_scroll_guard(handle: &ScrollHandle) -> impl IntoElement {
-    let handle = handle.clone();
-    canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |_, hitbox, window, _| {
-            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture
-                    && hitbox.should_handle_scroll(window)
-                    && pushes_past_edge(
-                        handle.offset().y,
-                        handle.max_offset().y,
-                        event.delta.pixel_delta(window.line_height()),
-                    )
-                {
-                    cx.stop_propagation();
-                }
-            });
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
 pub fn with_top_edge(
     scroll_area: impl IntoElement,
     handle: &ScrollHandle,
@@ -93,7 +57,6 @@ pub fn with_top_edge(
         .flex_1()
         .min_h_0()
         .w_full()
-        .child(edge_scroll_guard(handle))
         .child(scroll_area)
         .when(visible, |area| {
             area.child(edge_divider(tag).absolute().top_0().left_0().right_0())
@@ -112,8 +75,7 @@ mod tests {
     };
 
     use super::{
-        EdgeRule, content_hidden_above, edge_visible, pushes_past_edge, scroll_offset,
-        settled_offset, with_top_edge,
+        EdgeRule, content_hidden_above, edge_visible, scroll_offset, settled_offset, with_top_edge,
     };
 
     const EDGE_TAG: &str = "test-edge-line";
@@ -269,6 +231,60 @@ mod tests {
         assert!(!harness.shows_line());
     }
 
+    struct NestedList {
+        outer: ScrollHandle,
+        inner: ScrollHandle,
+    }
+
+    impl Render for NestedList {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            // A page that fits, so it sits at both edges at once, holding a
+            // short list that scrolls on its own, like a field in Settings.
+            let inner = div()
+                .id("nested-inner")
+                .h(px(200.))
+                .flex_none()
+                .overflow_y_scroll()
+                .track_scroll(&self.inner)
+                .children((0..20).map(|row_index| div().id(row_index).h(px(ROW_HEIGHT))));
+            let page = div()
+                .id("nested-outer")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.outer)
+                .child(inner);
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(with_top_edge(page, &self.outer, EDGE_TAG))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_list_inside_a_page_at_its_edge_still_scrolls(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let outer = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let (_, window_cx) = cx.add_window_view({
+            let outer = outer.clone();
+            let inner = inner.clone();
+            move |_, _| NestedList { outer, inner }
+        });
+        window_cx.update(|window, cx| window.draw(cx).clear(cx));
+        for delta_y in [-120., 40.] {
+            window_cx.simulate_event(ScrollWheelEvent {
+                position: point(px(100.), px(100.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta_y))),
+                ..Default::default()
+            });
+            window_cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert_eq!(inner.offset().y, px(-80.));
+        assert_eq!(outer.offset().y, px(0.));
+    }
+
     #[test]
     fn settled_offset_stays_inside_the_scroll_range() {
         let max = point(px(0.), px(500.));
@@ -279,18 +295,6 @@ mod tests {
             settled_offset(point(px(0.), px(-40.)), point(px(0.), px(0.))).y,
             px(0.)
         );
-    }
-
-    #[test]
-    fn only_deltas_beyond_an_edge_are_held_back() {
-        let max = px(500.);
-        assert!(pushes_past_edge(px(0.), max, point(px(0.), px(30.))));
-        assert!(pushes_past_edge(px(0.), max, point(px(12.), px(0.))));
-        assert!(!pushes_past_edge(px(0.), max, point(px(0.), px(-30.))));
-        assert!(!pushes_past_edge(px(-10.), max, point(px(0.), px(30.))));
-        assert!(pushes_past_edge(px(-500.), max, point(px(0.), px(-30.))));
-        assert!(!pushes_past_edge(px(-500.), max, point(px(0.), px(30.))));
-        assert!(!pushes_past_edge(px(0.), max, point(px(0.), px(0.))));
     }
 
     #[test]

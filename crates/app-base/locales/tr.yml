@@ -1224,6 +1224,7 @@ auth:
     checking: Kontrol ediliyor…
 shell:
   settings_and_more: Ayarlar ve daha fazlası
+  show_apps: Uygulamaları göster
   search_hint: Sohbet, kişi ve kanallarda ara
   restart_to_update: Güncellemek için yeniden başlat
   restarting: Yeniden başlatılıyor...

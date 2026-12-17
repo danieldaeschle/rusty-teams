@@ -216,6 +216,8 @@ pub struct AppState {
     pub task_dialog: Option<TaskDialogState>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
     pub bot_apps_pending: HashSet<String>,
+    /// Empty while loading.
+    pub user_apps: Option<Vec<ChatApp>>,
     pub notice: Option<Notice>,
     pub connection_banner: crate::connection_banner::BannerTiming,
     pub live_retry: Option<Arc<tokio::sync::Notify>>,
@@ -486,6 +488,7 @@ impl AppState {
             task_dialog: None,
             bot_apps: HashMap::new(),
             bot_apps_pending: HashSet::new(),
+            user_apps: None,
             notice: None,
             connection_banner: Default::default(),
             live_retry: None,

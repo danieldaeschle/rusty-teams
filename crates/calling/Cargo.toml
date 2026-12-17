@@ -34,7 +34,8 @@ uuid.workspace = true
 libc = "0.2"
 log = "0.4"
 # Ubuntu ships ONNX Runtime 1.23. Newer libraries also support this API.
-ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23"] }
+# Execution provider features only enable dynamic registration hooks; no GPU SDKs are linked.
+ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23", "openvino", "cuda", "rocm", "webgpu"] }
 # GPU compositing of camera backgrounds (gpu_effects); the same wgpu the UI renders with.
 pollster = "0.2"
 wgpu = "29.0.4"
