@@ -216,6 +216,11 @@ def app_version(text: str) -> str | None:
     return match.group(1) + (match.group(2) or "").lower() if match else None
 
 
+def minor_version_label(version: str) -> str:
+    major, minor = version.split(".")[:2]
+    return f"version: {major}.{minor}"
+
+
 def issue_kind(title: str) -> str | None:
     """Bug or Feature when the title says so, else None for a maintainer to decide."""
     head = title.strip().lower()
@@ -384,7 +389,7 @@ def decide(
         decision.remove.append(LABEL_NEEDS_INFO)
 
     if version:
-        version_label = f"version: {version}"
+        version_label = minor_version_label(version)
         add.append(version_label)
         # The old label is wrong even when the new version has no label yet.
         decision.remove.extend(label for label in labels if label.startswith("version:") and label != version_label)
