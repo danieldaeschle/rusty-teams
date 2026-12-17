@@ -385,6 +385,9 @@ mod tests {
         assert_eq!(duration_label(2280), "38m");
         assert_eq!(duration_label(3600), "1h");
         assert_eq!(duration_label(3900), "1h 5m");
+        app_base::ui_locale::apply_locale("de");
+        assert_eq!(duration_label(252), "4 Min. 12 Sek.");
+        assert_eq!(duration_label(3900), "1 Std. 5 Min.");
     }
 
     #[test]

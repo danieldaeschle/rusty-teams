@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use app_base::format::{self, WeekdayWidth, clock_format, weekday_name};
+use app_base::format::{self, WeekdayWidth, weekday_name};
 use chatsvc::{CalendarEvent, ResponseType, join_info_text};
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, Offset, Timelike, Utc};
 use gpui_kit::assets::IconName;
@@ -947,7 +947,7 @@ impl CalendarView {
         let row = self.hour_height;
         let steps = self.steps_per_hour;
         let total_height = 24. * row;
-        let twelve_hour = clock_format().contains("%p") || clock_format().contains("%P");
+        let twelve_hour = format::twelve_hour_clock();
         let now_minute = {
             let local = now.with_timezone(&Local);
             local.hour() * 60 + local.minute()
@@ -1099,8 +1099,7 @@ impl CalendarView {
 
 /// Width of the column of hour labels.
 fn gutter_width() -> f32 {
-    let twelve_hour = clock_format().contains("%p");
-    if twelve_hour && format::unit_hour_label(0).is_some() {
+    if format::twelve_hour_clock() && format::writes_units() {
         UNIT_GUTTER_WIDTH
     } else {
         GUTTER_WIDTH

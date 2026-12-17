@@ -131,8 +131,15 @@ fn first_day_for(locale: &str, language: &str) -> Weekday {
     }
 }
 
+/// chrono pattern of the regional clock. The Korean pattern's `%p` stands for 오전/오후, which
+/// chrono would print as AM/PM, so print a time with [`clock_label`].
 pub fn clock_format() -> &'static str {
     current_date_style().map_or(TWENTY_FOUR_HOUR_CLOCK, |style| style.clock)
+}
+
+/// The regional clock writes am/pm: "2:30 PM", "오후 2:30".
+pub fn twelve_hour_clock() -> bool {
+    current_date_style().is_some_and(|style| style.twelve_hour())
 }
 
 /// "14:30" / "2:30 PM" / "오후 2:30": a time of day on the regional clock.
@@ -181,7 +188,8 @@ impl DateStyle {
         self.first_day
     }
 
-    /// chrono pattern of the clock, such as `%H:%M`.
+    /// chrono pattern of the clock, such as `%H:%M`. Print a time with [`clock_label_in`]: the
+    /// Korean pattern's `%p` stands for 오전/오후.
     pub fn clock(&self) -> &'static str {
         self.clock
     }
@@ -362,8 +370,26 @@ pub fn weekday_date_label(date: NaiveDate) -> String {
     format!("{weekday}, {}", day_month_label(date))
 }
 
+/// "Thu 16.11.2026" / "2026. 11. 16. (목)": short weekday and the numeric date with the year.
+pub fn weekday_date_year_label(date: NaiveDate) -> String {
+    let weekday = weekday_name(date.weekday(), WeekdayWidth::Short);
+    if writes_units() {
+        return format!("{} ({weekday})", date_label(date));
+    }
+    format!("{weekday} {}", date_label(date))
+}
+
+/// "Thursday, 16. November 2026" / "2026년 11월 16일 목요일": full weekday and the long date.
+pub fn weekday_long_date_label(date: NaiveDate) -> String {
+    let weekday = weekday_name(date.weekday(), WeekdayWidth::Full);
+    if writes_units() {
+        return format!("{} {weekday}", long_date_label(date));
+    }
+    format!("{weekday}, {}", long_date_label(date))
+}
+
 /// The regional format writes units after the numbers, and the weekday after the date.
-fn writes_units() -> bool {
+pub fn writes_units() -> bool {
     current_date_style().is_some_and(|style| style.units.is_some())
 }
 
@@ -734,6 +760,23 @@ mod tests {
         let thursday = date(2026, 12, 17);
         assert_eq!(weekday_date_label(thursday), "12. 17. (Thu)");
         assert_eq!(day_label(thursday, today()), "2026년 12월 17일 (Thu)");
+        set_date_locale(None);
+    }
+
+    #[test]
+    fn the_weekday_goes_before_the_date_unless_the_format_writes_units() {
+        let _guard = crate::ui_locale::locale_test_lock();
+        let thursday = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+        set_date_locale(Some("de-DE"));
+        assert_eq!(weekday_date_year_label(thursday), "Thu 17.12.2026");
+        assert_eq!(
+            weekday_long_date_label(thursday),
+            "Thursday, 17. December 2026"
+        );
+        set_date_locale(Some("ko-KR"));
+        assert_eq!(weekday_date_year_label(thursday), "2026. 12. 17. (Thu)");
+        let long = weekday_long_date_label(thursday);
+        assert_eq!(long, "2026년 12월 17일 Thursday");
         set_date_locale(None);
     }
 

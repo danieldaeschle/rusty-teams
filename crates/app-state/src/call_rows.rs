@@ -326,9 +326,8 @@ fn recap_date_line(
 /// "Thursday, 16. November 2026 14:30" in the app language and regional format.
 fn recap_start_label(start: DateTime<FixedOffset>) -> String {
     format!(
-        "{}, {} {}",
-        format::weekday_name(start.weekday(), format::WeekdayWidth::Full),
-        format::long_date_label(start.date_naive()),
+        "{} {}",
+        format::weekday_long_date_label(start.date_naive()),
         format::clock_label(&start)
     )
 }
