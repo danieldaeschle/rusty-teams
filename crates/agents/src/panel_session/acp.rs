@@ -1710,14 +1710,6 @@ fn handle_session_update(
 }
 
 /// Runs a single ACP turn for message actions (`runner::run` when `OutputFormat::Acp`).
-/// Replaces the id the prompt was rendered with by the id the adapter actually assigned.
-fn rewrite_prompt_session_id(prompt: &str, rendered_id: &str, session_id: &str) -> String {
-    if rendered_id.trim().is_empty() || rendered_id == session_id {
-        return prompt.to_owned();
-    }
-    prompt.replace(rendered_id, session_id)
-}
-
 pub(crate) async fn run_oneshot_action(
     plan: RunPlan,
     events: mpsc::UnboundedSender<RunUpdate>,
@@ -1916,17 +1908,11 @@ pub(crate) async fn run_oneshot_action(
             }
         }
     };
-    let _ = events.send(RunUpdate::Event(RunEvent::SessionId(session_id.clone())));
-    // A fresh run is now registered under the adapter's id. A prompt rendered with the
-    // app-generated id (a UUID) would make the agent call tools such as `schedule_wakeup` with an
-    // id nothing knows. A resumed run's prompt already names the adapter's id and is left alone:
-    // such an id can be short enough to occur inside quoted chat text.
-    let prompt = plan
-        .acp
-        .as_ref()
-        .filter(|cfg| cfg.resume_session_id.is_none())
-        .map(|cfg| rewrite_prompt_session_id(&prompt, &cfg.prompt_session_id, &session_id))
-        .unwrap_or(prompt);
+    // Only an id that can be loaded again is worth keeping. The prompt names the app's own id of
+    // the run, which the agent's Teams tools are bound to.
+    if supports_load {
+        let _ = events.send(RunUpdate::Event(RunEvent::SessionId(session_id.clone())));
+    }
 
     let mut proc = AcpProcess {
         agent,
@@ -2025,18 +2011,6 @@ pub(crate) async fn run_oneshot_action(
 mod tests {
     use super::*;
     use crate::profile::AgentProfile;
-
-    #[test]
-    fn build_prompt_names_the_session_id_the_adapter_assigned() {
-        let app_id = "6f1c2a9e-0000-4000-8000-000000000001";
-        let prompt = format!("Session {app_id}. Call schedule_wakeup with session_id {app_id}.");
-        assert_eq!(
-            rewrite_prompt_session_id(&prompt, app_id, "session_42"),
-            "Session session_42. Call schedule_wakeup with session_id session_42."
-        );
-        assert_eq!(rewrite_prompt_session_id(&prompt, app_id, app_id), prompt);
-        assert_eq!(rewrite_prompt_session_id(&prompt, "", "session_42"), prompt);
-    }
 
     #[test]
     fn legacy_agy_command_is_upgraded_to_agy_acp() {

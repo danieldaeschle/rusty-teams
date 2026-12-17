@@ -1192,6 +1192,54 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
     )
     .unwrap();
     assert_eq!(no_mcp_plan.acp.as_ref().and_then(|c| c.mcp.as_ref()), None);
+    // The app hands the run its own key on the launched plan, and the adapter gets that one.
+    let mut own_key_plan = no_mcp_plan;
+    let run_endpoint = McpEndpoint {
+        url: "http://127.0.0.1:41234/mcp-run".to_owned(),
+        token: "run-tok".to_owned(),
+    };
+    own_key_plan.acp.as_mut().unwrap().mcp = Some(run_endpoint);
+    let (tx_k, mut rx_k) = mpsc::unbounded_channel();
+    let (_stop_k, stop_rx_k) = oneshot::channel();
+    let own_key_out = run(own_key_plan, OutputFormat::Acp, tx_k, stop_rx_k).await;
+    match own_key_out.status {
+        RunStatus::Completed { final_text } => {
+            assert!(
+                final_text.contains("http://127.0.0.1:41234/mcp-run"),
+                "{final_text}"
+            );
+        }
+        other => panic!("expected completed action, got {other:?}"),
+    }
+    let mut reported = Vec::new();
+    while let Ok(update) = rx_k.try_recv() {
+        if let RunUpdate::Event(RunEvent::SessionId(id)) = update {
+            reported.push(id);
+        }
+    }
+    assert_eq!(reported, ["acp-session-99"]);
+
+    // A session the agent cannot load again is not reported as one to resume.
+    let no_load_profile = AgentProfile {
+        command: format!("\"{}\" acp --no-load", shim.display()),
+        ..default_acp_profile.clone()
+    };
+    let no_load_plan = build_invocation(
+        &no_load_profile,
+        &answer_action,
+        "ECHO_PROMPT",
+        "sid-nl",
+        None,
+        None,
+    )
+    .unwrap();
+    let (tx_nl, mut rx_nl) = mpsc::unbounded_channel();
+    let (_stop_nl, stop_rx_nl) = oneshot::channel();
+    let no_load_out = run(no_load_plan, OutputFormat::Acp, tx_nl, stop_rx_nl).await;
+    assert!(matches!(no_load_out.status, RunStatus::Completed { .. }));
+    while let Ok(update) = rx_nl.try_recv() {
+        assert!(!matches!(update, RunUpdate::Event(RunEvent::SessionId(_))));
+    }
 
     // Answer action allows a Teams write_message permission request (a `teams` server the
     // adapter configured itself), denies file edit and shell execute.
@@ -1295,7 +1343,8 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         &profile,
         &build_action,
         "ECHO_PROMPT",
-        "acp-resumed-77",
+        "sid-resumed",
+        Some("acp-resumed-77"),
         Some(&endpoint),
         None,
     )

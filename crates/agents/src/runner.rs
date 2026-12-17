@@ -38,8 +38,8 @@ pub enum RunStatus {
 pub struct RunOutcome {
     pub status: RunStatus,
     pub exit_code: Option<i32>,
-    /// An ACP agent may still run inside its WSL distro: the stop that ends it there failed. The
-    /// run must not be taken as over for anything that needs its session or working directory.
+    /// The agent may still run inside its WSL distro: the stop that ends it there failed. The run
+    /// must not be taken as over for anything that needs its session or working directory.
     pub stop_unconfirmed: bool,
 }
 
@@ -280,15 +280,14 @@ async fn run_plan(
                         kill_process_group(process_id).await;
                     }
                     let _ = child.kill().await;
-                    if let Some(stop_invocation) = &plan.stop {
-                        run_stop_invocation(stop_invocation).await;
-                    }
+                    let stopped =
+                        crate::panel_session::lifecycle::stop_in_distro(plan.stop.as_ref(), &[]).await;
                     stdin_task.abort();
                     stderr_task.abort();
                     return RunOutcome {
                         status: RunStatus::Stopped,
                         exit_code: None,
-                        stop_unconfirmed: false,
+                        stop_unconfirmed: !stopped,
                     };
                 }
                 stop_armed = false;

@@ -2,7 +2,7 @@ pub(crate) mod acp;
 mod claude;
 mod codex;
 mod jsonrpc;
-mod lifecycle;
+pub(crate) mod lifecycle;
 mod oneshot;
 pub mod policy;
 #[cfg(test)]

@@ -106,7 +106,7 @@ impl AgentChild {
 /// false when it cannot be confirmed (the helper failed twice), and then records `sessions`, the
 /// native sessions the agent may still hold, so they are not reopened. Without a stop (a host
 /// agent) there is nothing left to confirm.
-pub(super) async fn stop_in_distro(stop: Option<&Invocation>, sessions: &[&str]) -> bool {
+pub(crate) async fn stop_in_distro(stop: Option<&Invocation>, sessions: &[&str]) -> bool {
     let Some(stop) = stop else {
         return true;
     };
