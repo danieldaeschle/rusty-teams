@@ -102,14 +102,14 @@ impl RenderEnv {
                 .filter(|image| {
                     app.directory.image(&image.url).is_none()
                         && !app.directory.images_requested.contains(&image.url)
-                        && !app.directory.image_failed(&image.url)
+                        && !app.directory.image_in_cooldown(&image.url)
                 })
                 .collect();
             let public_missing = app.loads_public_images()
                 && public_card_images(&message.adaptive_cards).any(|image| {
                     app.directory.image(&image.url).is_none()
                         && !app.directory.images_requested.contains(&image.url)
-                        && !app.directory.image_failed(&image.url)
+                        && !app.directory.image_in_cooldown(&image.url)
                 });
             (senders, missing_images, public_missing)
         };

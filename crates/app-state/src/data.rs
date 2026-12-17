@@ -195,7 +195,7 @@ impl Directory {
         );
     }
 
-    fn image_in_cooldown(&self, key: &str) -> bool {
+    pub fn image_in_cooldown(&self, key: &str) -> bool {
         self.images_failed
             .get(key)
             .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER)
