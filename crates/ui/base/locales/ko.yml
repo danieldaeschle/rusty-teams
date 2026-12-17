@@ -697,6 +697,7 @@ calls:
     open_chat: "채팅 열기"
     remove_speed_dial: "단축번호에서 제거"
   chrome:
+    no_share_sources: "공유할 수 있는 화면이나 창이 없습니다"
     video_call: "화상 통화"
     audio_call: "음성 통화"
     call_options: "통화 옵션"
