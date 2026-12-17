@@ -126,11 +126,11 @@ pub fn ask_again(store: &store::Store) {
     let _ = store.set_meta(DONT_ASK_META_KEY, "0");
 }
 
-/// The tray's one-colour glyphs in the user's `hicolor`: plain, and with the unread dot.
-pub const TRAY_GLYPH_NAMES: [&str; 2] = [
-    "rusty-teams-tray-symbolic",
-    "rusty-teams-tray-unread-symbolic",
-];
+/// The tray's one-colour glyph in the user's `hicolor`.
+pub const TRAY_GLYPH_NAME: &str = "rusty-teams-tray-symbolic";
+/// Glyphs earlier versions installed. The unread one went when the tray icon took over the
+/// presence dot; it is deleted so no name the app no longer serves is left behind.
+pub const STALE_TRAY_GLYPH_NAMES: [&str; 1] = ["rusty-teams-tray-unread-symbolic"];
 
 /// Removes the menu entry and the installed binary (with a staged update). Sign-in
 /// and cache stay. A running installed copy keeps running.
@@ -146,7 +146,8 @@ pub fn uninstall(layout: &Layout) -> io::Result<()> {
     for size in ICON_SIZES {
         remove(layout.icon_file(size))?;
     }
-    for name in TRAY_GLYPH_NAMES {
+    remove(layout.tray_glyph_file(TRAY_GLYPH_NAME))?;
+    for name in STALE_TRAY_GLYPH_NAMES {
         remove(layout.tray_glyph_file(name))?;
     }
     // Only when empty: anything else in there belongs to the user.
