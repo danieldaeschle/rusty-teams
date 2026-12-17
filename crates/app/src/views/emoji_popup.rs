@@ -151,7 +151,9 @@ fn row(
             highlight,
             recent,
         } => (
-            chatsvc::custom_emoji(key).unwrap().name,
+            chatsvc::custom_emoji(key)
+                .map(|emoji| emoji.name)
+                .unwrap_or(key.as_str()),
             None,
             highlight,
             *recent,
@@ -160,7 +162,7 @@ fn row(
     };
     let code = format!(":{name}:");
     let code_highlight = if alias.is_none() {
-        highlight.start + 1..highlight.end + 1
+        highlight.start.saturating_add(1)..highlight.end.saturating_add(1)
     } else {
         0..0
     };
@@ -295,5 +297,23 @@ pub fn render(
             .mb(px(6.))
             .child(panel)
             .into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row;
+    use crate::data::Directory;
+    use crate::emoji::Suggestion;
+
+    #[test]
+    fn custom_emoji_row_does_not_panic_on_malformed_or_missing_key() {
+        let directory = Directory::default();
+        let invalid = Suggestion::Custom {
+            key: "not-a-valid-custom-key".to_owned(),
+            highlight: 0..3,
+            recent: false,
+        };
+        let _ = row(0, &invalid, false, 0, &directory);
     }
 }

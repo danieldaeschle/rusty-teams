@@ -4,7 +4,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::blocks::{Block, Inline, StyleFlags, TableCell};
+use super::blocks::{Block, Inline, Script, StyleFlags, TableCell};
 use super::flow_text::{FlowSegment, FlowText};
 use super::hooks::jump_to_quoted;
 use super::selectable::{Pill, SelectableRichText};
@@ -13,7 +13,7 @@ use crate::widgets::symbol;
 use app_base::emoji::fluent;
 use app_base::theme;
 use app_base::ui_locale::tr;
-use teams_core::Align;
+use teams_core::{Align, FontSize};
 
 const LIST_GAP: f32 = 2.;
 const INDENT_STEP: f32 = teams_core::INDENT_PIXELS as f32;
@@ -37,25 +37,54 @@ pub const CODE_BODY_TAG: &str = "message/code-block-body";
 pub const CODE_LINES_TAG: &str = "message/code-block-lines";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
-    render_block_list(blocks, id, own, 0, cx)
+    render_block_list(blocks, id, own, 0, None, cx)
 }
 
-fn render_block_list(blocks: &[Block], id: &str, own: bool, depth: usize, cx: &App) -> AnyElement {
+pub fn render_blocks_with_trailing_room(
+    blocks: &[Block],
+    id: &str,
+    own: bool,
+    trailing_room: Option<usize>,
+    cx: &App,
+) -> AnyElement {
+    render_block_list(blocks, id, own, 0, trailing_room, cx)
+}
+
+fn render_block_list(
+    blocks: &[Block],
+    id: &str,
+    own: bool,
+    depth: usize,
+    trailing_room: Option<usize>,
+    cx: &App,
+) -> AnyElement {
+    let last_index = blocks.len().saturating_sub(1);
     v_flex()
         .w_full()
         .gap(px(6.))
-        .children(
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(index, block)| render_block(block, format!("{id}-{index}"), own, depth, cx)),
-        )
+        .children(blocks.iter().enumerate().map(|(index, block)| {
+            let room = (index == last_index).then_some(trailing_room).flatten();
+            render_block(block, format!("{id}-{index}"), own, depth, room, cx)
+        }))
         .into_any_element()
 }
 
-fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) -> AnyElement {
+fn render_block(
+    block: &Block,
+    id: String,
+    own: bool,
+    depth: usize,
+    trailing_room: Option<usize>,
+    cx: &App,
+) -> AnyElement {
     match block {
-        Block::Paragraph(inline) => render_inline(inline, id, own, cx),
+        Block::Paragraph(inline) => match trailing_room {
+            Some(room) => {
+                let padded = inline.with_trailing_room(room);
+                render_inline(&padded, id, own, cx)
+            }
+            None => render_inline(inline, id, own, cx),
+        },
         Block::Heading { level, inline } => div()
             .w_full()
             .text_size(px(heading_size(*level)))
@@ -88,7 +117,7 @@ fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) ->
             .bg(theme::quote_fill())
             .text_size(px(12.5))
             .text_color(theme::text_muted())
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, None, cx))
             .into_any_element(),
         Block::Quote(children) => div()
             .w_full()
@@ -99,18 +128,18 @@ fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) ->
             .rounded_r(px(4.))
             .bg(theme::quote_fill())
             .text_color(theme::text_soft())
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, None, cx))
             .into_any_element(),
         Block::Indent { level, children } => div()
             .w_full()
             .pl(px(f32::from(*level) * INDENT_STEP))
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, None, cx))
             .into_any_element(),
         Block::List {
             ordered,
             start,
             items,
-        } => render_list(*ordered, *start, items, &id, own, depth, cx),
+        } => render_list(*ordered, *start, items, &id, own, depth, trailing_room, cx),
         Block::Image { .. } => div().into_any_element(),
         Block::Table { header, rows } => render_table(*header, rows, &id, own, cx, &|_| None),
         Block::Rule => div()
@@ -522,9 +551,11 @@ fn render_list(
     id: &str,
     own: bool,
     depth: usize,
+    trailing_room: Option<usize>,
     cx: &App,
 ) -> AnyElement {
     let last_number = start as usize + items.len().saturating_sub(1);
+    let last_item = items.len().saturating_sub(1);
     let marker_width = if ordered && last_number >= 10 {
         WIDE_MARKER_WIDTH
     } else {
@@ -544,6 +575,7 @@ fn render_list(
             } else {
                 BULLETS[depth.min(BULLETS.len() - 1)].to_owned()
             };
+            let room = (index == last_item).then_some(trailing_room).flatten();
             h_flex()
                 .w_full()
                 .items_start()
@@ -560,22 +592,29 @@ fn render_list(
                     &format!("{id}-{index}"),
                     own,
                     depth + 1,
+                    room,
                     cx,
                 )))
         }))
         .into_any_element()
 }
 
-fn render_list_item(blocks: &[Block], id: &str, own: bool, depth: usize, cx: &App) -> AnyElement {
+fn render_list_item(
+    blocks: &[Block],
+    id: &str,
+    own: bool,
+    depth: usize,
+    trailing_room: Option<usize>,
+    cx: &App,
+) -> AnyElement {
+    let last_index = blocks.len().saturating_sub(1);
     v_flex()
         .w_full()
         .gap(px(LIST_GAP))
-        .children(
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(index, block)| render_block(block, format!("{id}-{index}"), own, depth, cx)),
-        )
+        .children(blocks.iter().enumerate().map(|(index, block)| {
+            let room = (index == last_index).then_some(trailing_room).flatten();
+            render_block(block, format!("{id}-{index}"), own, depth, room, cx)
+        }))
         .into_any_element()
 }
 
@@ -785,7 +824,7 @@ fn table_column_widths(
             cell.inline.text.hash(&mut hasher);
             for segment in &cell.inline.segments {
                 (segment.range.clone(), segment.emoji.is_some()).hash(&mut hasher);
-                format!("{:?}", segment.style).hash(&mut hasher);
+                hash_style_flags(segment.style, &mut hasher);
             }
             width.to_bits().hash(&mut hasher);
         }
@@ -805,6 +844,34 @@ fn table_column_widths(
     }
     cache.insert(key, widths.clone());
     widths
+}
+
+fn hash_style_flags(style: StyleFlags, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash as _;
+    (
+        style.bold,
+        style.italic,
+        style.code,
+        style.mention,
+        style.link,
+        style.strike,
+        style.underline,
+        match style.script {
+            None => 0u8,
+            Some(Script::Super) => 1,
+            Some(Script::Sub) => 2,
+        },
+        match style.size {
+            None => (0u8, 0u16),
+            Some(FontSize::Small) => (1, 0),
+            Some(FontSize::Large) => (2, 0),
+            Some(FontSize::Hidden) => (3, 0),
+            Some(FontSize::Pixels(px)) => (4, px),
+        },
+        style.color,
+        style.background,
+    )
+        .hash(hasher);
 }
 
 /// `advances` gives every character of a cell's text with the width it is drawn at.

@@ -487,7 +487,7 @@ impl FindPanel {
         let marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = hit
             .highlights
             .iter()
-            .filter(|range| hit.text.is_char_boundary(range.start) && range.end <= hit.text.len())
+            .filter(|range| is_valid_highlight_range(&hit.text, range))
             .map(|range| {
                 (
                     range.clone(),
@@ -571,6 +571,10 @@ impl Render for FindPanel {
                     .child(self.results(cx)),
             )
     }
+}
+
+fn is_valid_highlight_range(text: &str, range: &std::ops::Range<usize>) -> bool {
+    range.start <= range.end && text.get(range.clone()).is_some()
 }
 
 fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
@@ -744,5 +748,24 @@ mod tests {
         assert_eq!(jump.selection, Selection::Channel(channel.into()));
         assert_eq!(jump.message_id, "older");
         assert_eq!(jump.root_message_id.as_deref(), Some("root"));
+    }
+
+    #[test]
+    fn highlight_range_validation_rejects_inverted_and_mid_utf8_ranges() {
+        use super::is_valid_highlight_range;
+
+        // "café 😀" bytes: 'c'(0) 'a'(1) 'f'(2) 'é'(3..5) ' '(5) '😀'(6..10)
+        let text = "café 😀";
+        assert!(is_valid_highlight_range(text, &(0..5)));
+        assert!(is_valid_highlight_range(text, &(3..5)));
+        assert!(is_valid_highlight_range(text, &(6..10)));
+        // Inverted range
+        assert!(!is_valid_highlight_range(text, &(5..2)));
+        // Mid-UTF-8 start or end
+        assert!(!is_valid_highlight_range(text, &(4..5)));
+        assert!(!is_valid_highlight_range(text, &(0..4)));
+        assert!(!is_valid_highlight_range(text, &(6..8)));
+        // Out of bounds
+        assert!(!is_valid_highlight_range(text, &(0..11)));
     }
 }

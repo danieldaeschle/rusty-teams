@@ -1,6 +1,6 @@
 use crate::i18n::{tr, tr_with};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -297,11 +297,13 @@ impl ActivityPanel {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
         entry: &Entry,
-        text: &RowText,
-        sidebar: &Sidebar,
+        text: RowText,
+        sidebar: &SidebarIndex<'_>,
+        recompute_headline: bool,
         images: &mut ReactionImages<'_>,
         today: NaiveDate,
         offset: app_base::format::Zone,
@@ -328,15 +330,20 @@ impl ActivityPanel {
                 detail_text(detail(entry)),
             ),
         };
+        let headline = if recompute_headline {
+            headline_with_index(entry, sidebar, &self.resolved_names)
+        } else {
+            text.headline
+        };
         row_frame(RowParts {
             element_id: format!("activity-row-{id}"),
             avatar: avatar.into_any_element(),
             marker,
             group,
-            headline: headline(entry, sidebar, &self.resolved_names),
+            headline,
             headline_wraps: text.headline_wraps,
             detail,
-            lines: text.lines.clone(),
+            lines: text.lines,
             unread: !entry.read,
             time: format::list_time_label(entry.updated_at, today, offset),
             mark_read: Rc::new({
@@ -673,7 +680,58 @@ fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
     }
 }
 
+struct SidebarIndex<'a> {
+    chats: HashMap<&'a str, &'a store::ChatRecord>,
+    channels: HashMap<&'a str, (&'a str, &'a str)>,
+}
+
+impl<'a> SidebarIndex<'a> {
+    fn new(sidebar: &'a Sidebar) -> Self {
+        let mut chats = HashMap::with_capacity(sidebar.chats.len());
+        for chat in &sidebar.chats {
+            chats.entry(chat.id.as_str()).or_insert(chat);
+        }
+        let mut channels = HashMap::new();
+        for team in &sidebar.teams {
+            for channel in &team.channels {
+                channels
+                    .entry(channel.id.as_str())
+                    .or_insert((team.team.name.as_str(), channel.name.as_str()));
+            }
+        }
+        Self { chats, channels }
+    }
+
+    fn channel_of(&self, conversation_id: &str) -> Option<(&'a str, &'a str)> {
+        self.channels.get(conversation_id).copied()
+    }
+
+    fn conversation_label(&self, conversation_id: &str) -> Option<String> {
+        if let Some(chat) = self.chats.get(conversation_id) {
+            return match (is_one_on_one(chat), chat.title.trim().is_empty()) {
+                (true, _) => None,
+                (false, true) => Some(tr_with(
+                    "activity.chat_with",
+                    &[("names", &chat_title(chat))],
+                )),
+                (false, false) => Some(chat_title(chat)),
+            };
+        }
+        self.channel_of(conversation_id)
+            .map(|(team_name, channel_name)| format!("{team_name} > {channel_name}"))
+    }
+}
+
+#[cfg(test)]
 fn headline(entry: &Entry, sidebar: &Sidebar, resolved_names: &HashMap<String, String>) -> String {
+    headline_with_index(entry, &SidebarIndex::new(sidebar), resolved_names)
+}
+
+fn headline_with_index(
+    entry: &Entry,
+    sidebar: &SidebarIndex<'_>,
+    resolved_names: &HashMap<String, String>,
+) -> String {
     let actor = entry
         .latest_actor()
         .map(|actor| actor.display_name(resolved_names).to_owned())
@@ -683,7 +741,7 @@ fn headline(entry: &Entry, sidebar: &Sidebar, resolved_names: &HashMap<String, S
     } else {
         actor.clone()
     };
-    let channel = channel_of(sidebar, &entry.conversation_id);
+    let channel = sidebar.channel_of(&entry.conversation_id);
     let verb = match (entry.kind, entry.subtype.as_str()) {
         (Kind::Mention, "everyone") => tr_with("activity.mentioned_everyone", &[("names", &names)]),
         (Kind::Mention, "channel") => match channel {
@@ -768,15 +826,6 @@ fn team_label(entry: &Entry, channel: Option<(&str, &str)>) -> String {
         .unwrap_or_else(|| tr("activity.a_team"))
 }
 
-fn channel_of<'a>(sidebar: &'a Sidebar, conversation_id: &str) -> Option<(&'a str, &'a str)> {
-    sidebar.teams.iter().find_map(|team| {
-        team.channels
-            .iter()
-            .find(|channel| channel.id == conversation_id)
-            .map(|channel| (team.team.name.as_str(), channel.name.as_str()))
-    })
-}
-
 fn detail(entry: &Entry) -> String {
     match entry.kind {
         Kind::Reaction if !entry.glyphs.is_empty() => tr_with(
@@ -802,25 +851,6 @@ fn detail(entry: &Entry) -> String {
     }
 }
 
-fn conversation_label(sidebar: &Sidebar, conversation_id: &str) -> Option<String> {
-    if let Some(chat) = sidebar.chats.iter().find(|chat| chat.id == conversation_id) {
-        return match (is_one_on_one(chat), chat.title.trim().is_empty()) {
-            (true, _) => None,
-            (false, true) => Some(tr_with(
-                "activity.chat_with",
-                &[("names", &chat_title(chat))],
-            )),
-            (false, false) => Some(chat_title(chat)),
-        };
-    }
-    sidebar.teams.iter().find_map(|team| {
-        team.channels
-            .iter()
-            .find(|channel| channel.id == conversation_id)
-            .map(|channel| format!("{} > {}", team.team.name, channel.name))
-    })
-}
-
 fn group_header(label: impl Into<SharedString>) -> Div {
     div()
         .h(px(HEADER_HEIGHT - 4.))
@@ -836,19 +866,26 @@ fn group_header(label: impl Into<SharedString>) -> Div {
 }
 
 struct RowText {
+    headline: String,
     headline_wraps: bool,
     lines: Vec<String>,
 }
 
 impl RowText {
-    fn new(entry: &Entry, sidebar: &Sidebar, headline_wraps: bool) -> Self {
+    fn new(
+        entry: &Entry,
+        sidebar: &SidebarIndex<'_>,
+        headline: String,
+        headline_wraps: bool,
+    ) -> Self {
         let lines = entry
             .event_range
             .map(|(start, end)| event_line(start, end, &Local))
             .into_iter()
-            .chain(location_line(entry, sidebar))
+            .chain(location_line_with_index(entry, sidebar))
             .collect();
         Self {
+            headline,
             headline_wraps,
             lines,
         }
@@ -884,30 +921,57 @@ fn recap_tile() -> Div {
         .child(symbol("recap", RECAP_GLYPH_SIZE, theme::white()))
 }
 
-fn headline_wraps(headline: String, text_width: f32, window: &mut Window) -> bool {
+const HEADLINE_WRAP_CACHE_LIMIT: usize = 4096;
+
+#[derive(Default)]
+struct HeadlineWrapCache {
+    entries: HashMap<(u64, u32), bool>,
+    order: VecDeque<(u64, u32)>,
+}
+
+impl HeadlineWrapCache {
+    fn get(&self, key: &(u64, u32)) -> Option<bool> {
+        self.entries.get(key).copied()
+    }
+
+    fn insert(&mut self, key: (u64, u32), wraps: bool, limit: usize) {
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = wraps;
+            return;
+        }
+        while self.entries.len() >= limit {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, wraps);
+        self.order.push_back(key);
+    }
+}
+
+fn headline_wraps(headline: &str, text_width: f32, window: &mut Window) -> bool {
     if text_width <= 0. {
         return false;
     }
-    let key = (text_hash(&headline), text_width.to_bits());
-    if let Some(cached) = HEADLINE_WRAPS.with(|cache| cache.borrow().get(&key).copied()) {
+    let hash = text_hash(headline);
+    let key = (hash, text_width.to_bits());
+    if let Some(cached) = HEADLINE_WRAPS.with(|cache| cache.borrow().get(&key)) {
         return cached;
     }
     let mut run = window.text_style().to_run(headline.len());
     run.font.weight = FontWeight::SEMIBOLD;
-    let text = headline.clone();
     let width = window
         .text_system()
-        .shape_line_by_hash(text_hash(&text), text.len(), px(13.), &[run], None, || {
-            text.into()
+        .shape_line_by_hash(hash, headline.len(), px(13.), &[run], None, || {
+            headline.to_owned().into()
         })
         .width;
     let wraps = f32::from(width) > text_width;
     HEADLINE_WRAPS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() > 256 {
-            cache.clear();
-        }
-        cache.insert(key, wraps);
+        cache
+            .borrow_mut()
+            .insert(key, wraps, HEADLINE_WRAP_CACHE_LIMIT);
     });
     wraps
 }
@@ -920,13 +984,18 @@ fn text_hash(text: &str) -> u64 {
 }
 
 thread_local! {
-    static HEADLINE_WRAPS: RefCell<HashMap<(u64, u32), bool>> = RefCell::new(HashMap::new());
+    static HEADLINE_WRAPS: RefCell<HeadlineWrapCache> = RefCell::new(HeadlineWrapCache::default());
 }
 
+#[cfg(test)]
 fn location_line(entry: &Entry, sidebar: &Sidebar) -> Option<String> {
+    location_line_with_index(entry, &SidebarIndex::new(sidebar))
+}
+
+fn location_line_with_index(entry: &Entry, sidebar: &SidebarIndex<'_>) -> Option<String> {
     match entry.kind {
         Kind::Mention | Kind::Reply | Kind::Reaction | Kind::Posted => {
-            conversation_label(sidebar, &entry.conversation_id)
+            sidebar.conversation_label(&entry.conversation_id)
         }
         _ => None,
     }
@@ -1012,12 +1081,13 @@ impl Render for ActivityPanel {
         if !proposals.is_empty() {
             slots.push(Slot::Proposals(proposals));
         }
+        let sidebar_index = SidebarIndex::new(&state.sidebar);
         for section in &sections {
             slots.push(Slot::Header(section.bucket.label()));
             slots.extend(section.entries.iter().map(|entry| {
-                let text = headline(entry, &state.sidebar, &self.resolved_names);
-                let wraps = headline_wraps(text, text_width, window);
-                Slot::Row(entry, RowText::new(entry, &state.sidebar, wraps))
+                let text = headline_with_index(entry, &sidebar_index, &self.resolved_names);
+                let wraps = headline_wraps(&text, text_width, window);
+                Slot::Row(entry, RowText::new(entry, &sidebar_index, text, wraps))
             }));
         }
         if slots.is_empty() {
@@ -1036,8 +1106,7 @@ impl Render for ActivityPanel {
             top - VIEWPORT_MARGIN,
             top + height + VIEWPORT_MARGIN,
         );
-        let visible_slots = &slots[visible.range.clone()];
-        let unresolved: Vec<String> = visible_slots
+        let unresolved: Vec<String> = slots[visible.range.clone()]
             .iter()
             .filter_map(|slot| match slot {
                 Slot::Row(entry, _) => Some(entry.unresolved_user_ids()),
@@ -1047,10 +1116,14 @@ impl Render for ActivityPanel {
             .filter(|user_id| !self.looked_up.contains(*user_id))
             .cloned()
             .collect();
+        let mut resolved_changed = false;
         if !unresolved.is_empty() {
             self.looked_up.extend(unresolved.iter().cloned());
-            self.resolved_names
-                .extend(resolve_names(state, &unresolved));
+            let newly_resolved = resolve_names(state, &unresolved);
+            if !newly_resolved.is_empty() {
+                self.resolved_names.extend(newly_resolved);
+                resolved_changed = true;
+            }
         }
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut images = ReactionImages {
@@ -1060,7 +1133,7 @@ impl Render for ActivityPanel {
         if visible.before > 0. {
             rows.push(div().h(px(visible.before)).flex_none().into_any_element());
         }
-        for slot in visible_slots {
+        for slot in slots.drain(visible.range) {
             rows.push(match slot {
                 Slot::Proposals(proposals) => v_flex()
                     .debug_selector(|| ACTIVITY_PROPOSALS_TAG.into())
@@ -1080,7 +1153,8 @@ impl Render for ActivityPanel {
                 Slot::Row(entry, text) => self.row(
                     entry,
                     text,
-                    &state.sidebar,
+                    &sidebar_index,
+                    resolved_changed,
                     &mut images,
                     today,
                     offset,
@@ -1450,5 +1524,24 @@ mod tests {
             activity.update(cx, |activity, cx| activity.mark_read(&first_unread, cx))
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[test]
+    fn headline_wrap_cache_evicts_oldest_without_clearing_active_entries() {
+        let mut cache = super::HeadlineWrapCache::default();
+        cache.insert((1, 100), true, 3);
+        cache.insert((2, 100), false, 3);
+        cache.insert((3, 100), true, 3);
+        // Inserting a 4th entry evicts only the oldest (1), keeping (2) and (3).
+        cache.insert((4, 100), false, 3);
+        assert_eq!(cache.get(&(1, 100)), None);
+        assert_eq!(cache.get(&(2, 100)), Some(false));
+        assert_eq!(cache.get(&(3, 100)), Some(true));
+        assert_eq!(cache.get(&(4, 100)), Some(false));
+        // Updating an existing key does not evict anything.
+        cache.insert((2, 100), true, 3);
+        assert_eq!(cache.get(&(2, 100)), Some(true));
+        assert_eq!(cache.get(&(3, 100)), Some(true));
+        assert_eq!(cache.get(&(4, 100)), Some(false));
     }
 }

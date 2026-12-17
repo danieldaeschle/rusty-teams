@@ -1465,6 +1465,15 @@ impl AppState {
         .detach();
     }
 
+    pub fn needs_presence_request(&self, user_id: &str) -> bool {
+        !self.directory.presence_pending(user_id)
+            && self.directory.presence_needs_refresh(
+                user_id,
+                Instant::now(),
+                self.live == LiveState::Live,
+            )
+    }
+
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
         let now = Instant::now();
         let pushed = self.live == LiveState::Live;
