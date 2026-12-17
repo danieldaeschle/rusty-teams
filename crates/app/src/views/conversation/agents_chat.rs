@@ -247,6 +247,20 @@ fn retire_result(
     reported
 }
 
+/// Waits for `retire` unless Stop comes first; `None` when stopped. A Stop sent before the wait
+/// began counts too (`notify_one` keeps a permit). Stopping drops only the wait: the retiring
+/// actors keep their own bounded shutdown and stay registered, so nothing else resumes their
+/// session before they are gone.
+async fn retire_unless_stopped(
+    retire: impl std::future::Future<Output = Vec<String>>,
+    stop: &tokio::sync::Notify,
+) -> Option<Vec<String>> {
+    tokio::select! {
+        unconfirmed = retire => Some(unconfirmed),
+        _ = stop.notified() => None,
+    }
+}
+
 /// Starts an actor's orderly shutdown with an abort deadline of its own, so a wedged actor is torn
 /// down even when nothing later waits for it.
 fn retire_in_background(handle: &agents::PanelInterruptHandle) {
@@ -1879,9 +1893,14 @@ impl ConversationView {
             let unconfirmed = if retiring.is_empty() {
                 Vec::new()
             } else {
-                tokio::select! {
-                    unconfirmed = retire_handles(retiring, task_waited_session.clone()) => unconfirmed,
-                    _ = task_stop_signal.notified() => {
+                match retire_unless_stopped(
+                    retire_handles(retiring, task_waited_session.clone()),
+                    &task_stop_signal,
+                )
+                .await
+                {
+                    Some(unconfirmed) => unconfirmed,
+                    None => {
                         return (
                             agents::PanelTurnOutcome::Interrupted {
                                 partial_text: String::new(),
@@ -3530,6 +3549,39 @@ mod tests {
         assert!(retire_result(Some("sid"), true, true, Vec::new()).is_empty());
         // A fresh session that never had an id names nothing.
         assert!(retire_result(None, false, false, Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn stop_ends_the_wait_for_an_old_process_before_and_during_it() {
+        use super::retire_unless_stopped;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let never = || std::future::pending::<Vec<String>>();
+            // Stop before the wait began.
+            let stop = tokio::sync::Notify::new();
+            stop.notify_one();
+            assert_eq!(retire_unless_stopped(never(), &stop).await, None);
+
+            // Stop while it waits.
+            let stop = std::sync::Arc::new(tokio::sync::Notify::new());
+            let stopper = std::sync::Arc::clone(&stop);
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                stopper.notify_one();
+            });
+            assert_eq!(retire_unless_stopped(never(), &stop).await, None);
+
+            // No Stop: the retirement's result.
+            let stop = tokio::sync::Notify::new();
+            let done = async { vec!["sid".to_owned()] };
+            assert_eq!(
+                retire_unless_stopped(done, &stop).await,
+                Some(vec!["sid".to_owned()])
+            );
+        });
     }
 
     #[test]
