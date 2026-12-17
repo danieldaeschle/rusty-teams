@@ -3,8 +3,8 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # The prebuilt libwebrtc that vendor/webrtc-sys links: WEBRTC_TAG of the webrtc-sys-build
-    # version in Cargo.lock. .github/workflows/flake.yml keeps the tag in step.
+    # The prebuilt libwebrtc that vendor/webrtc-sys links: WEBRTC_TAG in vendor/webrtc-sys-build.
+    # .github/workflows/flake.yml keeps the tag in step.
     libwebrtc-x86_64-linux = {
       url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-x64-release.zip";
       flake = false;
