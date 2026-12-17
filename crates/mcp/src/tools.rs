@@ -1232,6 +1232,12 @@ fn post_subject(
     Ok(Some(subject.to_owned()))
 }
 
+fn supports_cache_hints(context: &RequestContext<RoleServer>) -> bool {
+    context
+        .protocol_version()
+        .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28)
+}
+
 const INSTRUCTIONS: &str = "Read access to the user's Teams chats and channels from their local rusty-teams app; writing goes through write_message and add_reaction. \
 Only conversations the user allowed in rusty-teams Settings > MCP are visible; anything else looks like it does not exist. \
 Start with list_chats or list_channels, then read_messages or search_messages; use recent_messages to catch up on what is new across all allowed conversations (cached messages only). \
@@ -1275,17 +1281,19 @@ impl ServerHandler for TeamsTools {
     async fn list_resources(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        Ok(crate::skills::list_resources_result())
+        Ok(crate::skills::list_resources_result(supports_cache_hints(
+            &context,
+        )))
     }
 
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        crate::skills::read_resource(&request.uri)
+        crate::skills::read_resource(&request.uri, supports_cache_hints(&context))
     }
 }
 

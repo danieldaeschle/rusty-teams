@@ -566,6 +566,10 @@ async fn serves_skills_over_the_skills_extension_and_resources() {
     };
     assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
 
+    let listed_resources = client.list_resources(None).await.unwrap();
+    assert_eq!(listed_resources.ttl_ms, None);
+    assert_eq!(listed_resources.cache_scope, None);
+    assert_eq!(listed_resources.resources[0].name, "teams-catch-up");
     let resources = client.list_all_resources().await.unwrap();
     let uris: Vec<&str> = resources
         .iter()
@@ -584,6 +588,8 @@ async fn serves_skills_over_the_skills_extension_and_resources() {
         .read_resource(ReadResourceRequestParams::new(uri))
         .await
         .unwrap();
+    assert_eq!(read.ttl_ms, None);
+    assert_eq!(read.cache_scope, None);
     assert_eq!(read.contents.len(), 1);
     let rmcp::model::ResourceContents::TextResourceContents {
         uri: got_uri,
