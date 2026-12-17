@@ -56,15 +56,20 @@ write). A document from before that rule is moved into the keyring on the next l
 and the keyring is read only when a server is configured. When a keyring write fails, a
 marker records that the document owns the latest choice, including a cleared password, so
 an older keyring entry can never bring back a password the user replaced or deleted. The
-marker moves to the document before the keyring is touched and back to the keyring only
-after the write succeeded and the marker was recorded, so an interrupted save leaves the
-document authoritative instead of hiding the old entry; the document copy is kept until
-that marker is recorded, and the move to the keyring is retried on the next save. A
-keyring that cannot be read leaves the password unknown rather than empty: an unrelated
-settings save keeps the entry, and only an explicit edit touches it. A settings write that
-fails is reported on the page instead of showing the change as recorded. The page masks
-the password, it is never written to a log, and `MqttSettings` masks it in `Debug`, so
-`{:?}` on the whole document cannot leak it.
+document receives the new password before the marker names it owner, and the marker moves
+back to the keyring only after the keyring write succeeded and that marker was recorded.
+An exit between two of those writes leaves either the old entry in force or the document's
+value to be retried into the keyring, never an empty document that a launch would read as
+an explicit clear and act on by deleting what is saved. The document copy is kept until
+the keyring marker is recorded, and the move is retried on the next save. A keyring that
+cannot be read leaves the password unknown rather than empty: an unrelated settings save
+keeps the entry, and only an explicit edit touches it. A launch that skipped the read
+because no server was configured reads the entry when a host is added, for that submitted
+server, and the marker decides what wins: the document's value is retried into the keyring
+instead of being replaced by an older entry, and a document fallback is never dropped
+before the keyring has it. A settings write that fails is reported on the page instead of
+showing the change as recorded. The page masks the password, it is never written to a log,
+and `MqttSettings` masks it in `Debug`, so `{:?}` on the whole document cannot leak it.
 
 One retained document holds every value:
 

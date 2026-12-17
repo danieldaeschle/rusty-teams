@@ -45,6 +45,56 @@ fn remember_password_owner(store: &Store, in_keyring: bool) -> bool {
     store.set_meta(PASSWORD_OWNER, owner).is_ok()
 }
 
+/// The database and keyring writes the password handoff makes. A test replaces them with
+/// a fake, because the ordering between the document, the owner marker and the keyring
+/// write is what keeps an exit between two of them from losing the only copy of a
+/// password, and the real keyring cannot be made to fail on demand.
+trait PasswordSides {
+    /// Whether the document holds the latest choice.
+    fn owner_is_document(&self) -> bool;
+    /// Records which side owns the latest choice. Returns whether it was written.
+    fn record_owner(&self, in_keyring: bool) -> bool;
+    /// Stores the settings document, with or without its password field.
+    fn save_document(&self, settings: &MqttSettings, with_password: bool) -> bool;
+    /// The keyring entry: `Ok(None)` when there is none, `Err` when it is unreadable.
+    fn read_keyring(&self, key: &str) -> Result<Option<String>, String>;
+    /// Writes the keyring entry; an empty password removes it.
+    fn write_keyring(&self, key: &str, password: &str) -> Result<(), String>;
+}
+
+/// The real sides: the local database and the OS keyring.
+struct StoreSides<'a>(&'a Store);
+
+impl PasswordSides for StoreSides<'_> {
+    fn owner_is_document(&self) -> bool {
+        password_owner_is_document(self.0)
+    }
+
+    fn record_owner(&self, in_keyring: bool) -> bool {
+        remember_password_owner(self.0, in_keyring)
+    }
+
+    fn save_document(&self, settings: &MqttSettings, with_password: bool) -> bool {
+        if with_password {
+            settings.save(self.0)
+        } else {
+            settings.save_without_password(self.0)
+        }
+    }
+
+    fn read_keyring(&self, key: &str) -> Result<Option<String>, String> {
+        crate::mqtt_credentials::load_password_optional(key)
+    }
+
+    fn write_keyring(&self, key: &str, password: &str) -> Result<(), String> {
+        if password.is_empty() {
+            crate::mqtt_credentials::delete_password(key)
+        } else {
+            crate::mqtt_credentials::store_password(key, password)
+        }
+    }
+}
+
 /// The user's presence reduced to the states the presence sensor offers. An offline user
 /// is still running the app, so the sensor says "invisible"; "offline" is what a closed
 /// app leaves behind.
@@ -269,15 +319,30 @@ impl StatusBridge {
         account: Option<&str>,
         runtime: tokio::runtime::Handle,
     ) {
-        let changed = settings != self.settings || password_edited;
-        let mut settings = settings;
-        // A launch that skipped the read leaves the password unknown. Re-adding a host
-        // must pick the saved entry up again instead of persisting an empty password and
-        // deleting it, unless the user typed a new one in this save.
+        self.save_with(
+            settings,
+            password_edited,
+            &StoreSides(store),
+            account,
+            runtime,
+        );
+    }
+
+    fn save_with(
+        &mut self,
+        mut settings: MqttSettings,
+        password_edited: bool,
+        sides: &dyn PasswordSides,
+        account: Option<&str>,
+        runtime: tokio::runtime::Handle,
+    ) {
+        // A launch that skipped the read leaves the password unknown. A host added now
+        // must pick the saved entry up before the reconnect, instead of connecting with
+        // the empty document and deleting what the keyring holds.
         if !password_edited && self.password_unread {
-            self.adopt_keyring_password(store);
-            settings.password = self.settings.password.clone();
+            self.adopt_keyring_password(&mut settings, sides);
         }
+        let changed = settings != self.settings || password_edited;
         let password_changed = password_edited || settings.password != self.settings.password;
         self.settings = settings;
         // An explicit edit is a choice; every other save leaves an unread keyring entry
@@ -285,27 +350,13 @@ impl StatusBridge {
         if password_edited {
             self.password_unread = false;
         }
-        // Only touch the keyring when the password changed, or while the fallback owns
-        // it and the keyring may work now: every other field edit must not unlock it
-        // again. The owner marker keeps a stale entry from winning on the next launch.
-        let mut clear_document = self.password_in_keyring;
-        if password_changed || (!self.password_unread && !self.password_in_keyring) {
-            // Record the document as owner before the keyring is touched. A crash or a
-            // failed keyring write then leaves the document authoritative, so an old
-            // entry can never win on the next launch; a success moves it back below.
-            remember_password_owner(store, false);
-            self.password_in_keyring = self.persist_password();
-        }
-        if !self.password_unread {
-            // Record the owner on every save, so a marker write that failed when the
-            // password moved across is retried; the document copy stays until it lands.
-            let recorded = remember_password_owner(store, self.password_in_keyring);
-            clear_document = self.password_in_keyring && recorded;
-        }
-        let stored = if clear_document {
-            self.settings.save_without_password(store)
+        // The keyring is touched when the password changed, and while the fallback owns it
+        // in case the keyring works again; every other field edit must not unlock it.
+        let handoff = password_changed || (!self.password_unread && !self.password_in_keyring);
+        let stored = if handoff && !self.password_unread {
+            self.handoff_password(sides)
         } else {
-            self.settings.save(store)
+            self.store_document(sides)
         };
         // A failed write leaves the page showing Off while the database still says On;
         // say so instead of pretending the choice was recorded.
@@ -320,49 +371,77 @@ impl StatusBridge {
         }
     }
 
+    /// Moves the password to the keyring in the only order that survives an exit between
+    /// the writes, then stores the document. Returns whether the document was stored.
+    ///
+    /// The document keeps the submitted password before the owner marker names it, so an
+    /// exit right after that marker finds the value instead of reading an empty document
+    /// as an explicit clear and deleting the entry. The marker moves back to the keyring
+    /// only after the keyring really has the value, and the document copy is cleared only
+    /// then, so a failed write stays the fallback a launch reads and retries.
+    fn handoff_password(&mut self, sides: &dyn PasswordSides) -> bool {
+        if !sides.save_document(&self.settings, true) || !sides.record_owner(false) {
+            // Nothing moved: the next save must try the whole handoff again, not clear a
+            // copy the keyring never received.
+            self.password_in_keyring = false;
+            return false;
+        }
+        let in_keyring = self.write_keyring(sides);
+        self.password_in_keyring = in_keyring;
+        let recorded = in_keyring && sides.record_owner(true);
+        sides.save_document(&self.settings, !recorded)
+    }
+
+    /// Stores the document without moving the password. Its copy is cleared only while the
+    /// keyring owns the value and the marker that says so was recorded, retried here
+    /// because a failed marker write must not be forgotten by the next save.
+    fn store_document(&self, sides: &dyn PasswordSides) -> bool {
+        let clear = !self.password_unread && self.password_in_keyring && sides.record_owner(true);
+        sides.save_document(&self.settings, !clear)
+    }
+
     /// Reads the keyring for a password the launch did not read, because no server was
-    /// configured then. Keeps the saved entry usable after a host is cleared and added
-    /// again, and drops a document copy written before the keyring rule.
-    fn adopt_keyring_password(&mut self, store: &Store) {
-        if !self.settings.has_server() {
+    /// configured then. The submitted host decides whether to read at all, and the owner
+    /// marker decides what wins: the document is the latest choice after a failed keyring
+    /// write, so it is retried into the keyring instead of being replaced by an older
+    /// entry. Only the keyring is touched; the enclosing save stores the document.
+    fn adopt_keyring_password(&mut self, submitted: &mut MqttSettings, sides: &dyn PasswordSides) {
+        if !submitted.has_server() {
             return;
         }
-        match crate::mqtt_credentials::load_password_optional(self.settings.credential_key()) {
+        let key = submitted.credential_key();
+        if sides.owner_is_document() {
+            // Move the committed value across as a launch does; an empty value is a
+            // committed clear, which removes the entry.
+            let moved = sides.write_keyring(key, &submitted.password).is_ok();
+            self.password_in_keyring = moved && sides.record_owner(true);
+            self.password_unread = false;
+            return;
+        }
+        match sides.read_keyring(key) {
             Ok(Some(password)) => {
-                self.settings.password = password;
+                submitted.password = password;
                 self.password_in_keyring = true;
                 self.password_unread = false;
             }
             Ok(None) => {
+                // No entry and the document does not own the choice: nothing to adopt.
+                // The document keeps whatever it has and the enclosing save stores it as
+                // the fallback, instead of clearing it before the keyring has it.
                 self.password_in_keyring = false;
                 self.password_unread = false;
             }
             // Still unreadable: keep the unknown state and try again on the next save.
-            Err(_) => return,
-        }
-        if stores_password(store) && remember_password_owner(store, true) {
-            self.settings.save_without_password(store);
+            Err(_) => {}
         }
     }
 
-    /// Writes the password to the OS keyring. Returns whether the keyring now owns it; an
-    /// empty password removes the entry and counts as owned, so the document stays clean.
-    /// When the keyring is unavailable (no Secret Service, a failed unlock) the same
-    /// document keeps it as the fallback that [`load_settings`] reads.
-    fn persist_password(&self) -> bool {
-        if self.settings.password.is_empty() {
-            if let Err(error) =
-                crate::mqtt_credentials::delete_password(self.settings.credential_key())
-            {
-                log::warn!("could not remove the MQTT password from the keyring: {error}");
-                return false;
-            }
-            return true;
-        }
-        match crate::mqtt_credentials::store_password(
-            self.settings.credential_key(),
-            &self.settings.password,
-        ) {
+    /// Writes the password to the OS keyring. Returns whether the keyring owns it; an empty
+    /// password removes the entry and counts as owned. When the keyring is unavailable (no
+    /// Secret Service, a failed unlock) the document keeps it as the fallback that
+    /// [`load_settings`] reads.
+    fn write_keyring(&self, sides: &dyn PasswordSides) -> bool {
+        match sides.write_keyring(self.settings.credential_key(), &self.settings.password) {
             Ok(()) => true,
             Err(error) => {
                 log::warn!("MQTT password kept in the local settings, keyring failed: {error}");
@@ -612,6 +691,242 @@ mod tests {
             started: true,
             ticking: false,
         }
+    }
+
+    /// A fake database and keyring, so a single failed write can be checked. The order of
+    /// the writes is what keeps an exit in the middle from losing the only copy of a
+    /// password, and the real keyring cannot be made to fail on demand.
+    #[derive(Clone, Default)]
+    struct FakeSides {
+        document: Arc<Mutex<Option<MqttSettings>>>,
+        owner_document: Arc<Mutex<bool>>,
+        keyring: Arc<Mutex<Option<String>>>,
+        /// The one write that fails, by name.
+        fail: Arc<Mutex<Option<&'static str>>>,
+        /// Every write, in the order it was attempted.
+        wrote: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl FakeSides {
+        fn with(keyring: Option<&str>, document: &MqttSettings, owner_document: bool) -> Self {
+            let sides = FakeSides::default();
+            *sides.keyring.lock().unwrap() = keyring.map(str::to_owned);
+            *sides.document.lock().unwrap() = Some(document.clone());
+            *sides.owner_document.lock().unwrap() = owner_document;
+            sides
+        }
+
+        fn failing(self, step: &'static str) -> Self {
+            *self.fail.lock().unwrap() = Some(step);
+            self
+        }
+
+        fn fails(&self, step: &str) -> bool {
+            let mut fail = self.fail.lock().unwrap();
+            if fail.as_deref() == Some(step) {
+                *fail = None;
+                return true;
+            }
+            false
+        }
+
+        fn keyring(&self) -> Option<String> {
+            self.keyring.lock().unwrap().clone()
+        }
+
+        fn document(&self) -> MqttSettings {
+            self.document.lock().unwrap().clone().expect("stored")
+        }
+
+        fn document_owns(&self) -> bool {
+            *self.owner_document.lock().unwrap()
+        }
+
+        fn wrote(&self) -> Vec<&'static str> {
+            self.wrote.lock().unwrap().clone()
+        }
+    }
+
+    impl super::PasswordSides for FakeSides {
+        fn owner_is_document(&self) -> bool {
+            self.document_owns()
+        }
+
+        fn record_owner(&self, in_keyring: bool) -> bool {
+            let step = if in_keyring {
+                "marker_keyring"
+            } else {
+                "marker_document"
+            };
+            self.wrote.lock().unwrap().push(step);
+            if self.fails(step) {
+                return false;
+            }
+            *self.owner_document.lock().unwrap() = !in_keyring;
+            true
+        }
+
+        fn save_document(&self, settings: &MqttSettings, with_password: bool) -> bool {
+            self.wrote.lock().unwrap().push("document");
+            if self.fails("document") {
+                return false;
+            }
+            let mut document = settings.clone();
+            if !with_password {
+                document.password.clear();
+            }
+            *self.document.lock().unwrap() = Some(document);
+            true
+        }
+
+        fn read_keyring(&self, _key: &str) -> Result<Option<String>, String> {
+            if self.fails("read") {
+                return Err("unreadable".to_owned());
+            }
+            Ok(self.keyring())
+        }
+
+        fn write_keyring(&self, _key: &str, password: &str) -> Result<(), String> {
+            self.wrote.lock().unwrap().push("keyring");
+            if self.fails("keyring") {
+                return Err("failed".to_owned());
+            }
+            *self.keyring.lock().unwrap() = (!password.is_empty()).then(|| password.to_owned());
+            Ok(())
+        }
+    }
+
+    fn password_bridge(settings: MqttSettings, in_keyring: bool, unread: bool) -> StatusBridge {
+        let mut bridge = bridge(FakePublisher::default());
+        bridge.settings = settings;
+        bridge.password_in_keyring = in_keyring;
+        bridge.password_unread = unread;
+        // Not started, so a save never reconnects; the runtime handle is unused.
+        bridge.started = false;
+        bridge
+    }
+
+    fn unused_runtime() -> tokio::runtime::Handle {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .handle()
+            .clone()
+    }
+
+    fn server(password: &str) -> MqttSettings {
+        MqttSettings {
+            enabled: true,
+            host: "broker.local".to_owned(),
+            password: password.to_owned(),
+            install_id: "install".to_owned(),
+            ..MqttSettings::default()
+        }
+    }
+
+    #[test]
+    fn the_password_moves_to_the_keyring_only_after_the_document_has_it() {
+        let stored = server("");
+        let sides = FakeSides::with(Some("P1"), &stored, false);
+        let mut bridge = password_bridge(stored, true, false);
+
+        bridge.save_with(server("P2"), true, &sides, None, unused_runtime());
+
+        assert_eq!(
+            sides.wrote(),
+            vec![
+                "document",
+                "marker_document",
+                "keyring",
+                "marker_keyring",
+                "document"
+            ],
+            "the fallback is written before the marker, and cleared after the marker"
+        );
+        assert_eq!(sides.keyring().as_deref(), Some("P2"));
+        assert!(!sides.document_owns());
+        assert_eq!(sides.document().password, "");
+    }
+
+    #[test]
+    fn a_failed_document_write_stops_the_handoff() {
+        let stored = server("");
+        let sides = FakeSides::with(Some("P1"), &stored, false).failing("document");
+        let mut bridge = password_bridge(stored, true, false);
+
+        bridge.save_with(server("P2"), true, &sides, None, unused_runtime());
+
+        // The document never got P2, so neither the keyring nor its marker may claim it.
+        assert_eq!(sides.keyring().as_deref(), Some("P1"));
+        assert!(!sides.document_owns());
+        assert_eq!(sides.wrote(), vec!["document"]);
+        assert!(!bridge.password_in_keyring);
+    }
+
+    #[test]
+    fn a_failed_marker_write_keeps_the_document_copy() {
+        let stored = server("");
+        let sides = FakeSides::with(Some("P1"), &stored, false).failing("marker_keyring");
+        let mut bridge = password_bridge(stored, true, false);
+
+        // The keyring took P2 but the marker that would let the document copy go was not
+        // written: P2 stays in the document, or a launch would read an empty document as
+        // an explicit clear and delete the entry.
+        bridge.save_with(server("P2"), true, &sides, None, unused_runtime());
+
+        assert_eq!(sides.keyring().as_deref(), Some("P2"));
+        assert!(sides.document_owns());
+        assert_eq!(sides.document().password, "P2");
+
+        // A later, unrelated save retries the marker before it clears anything.
+        bridge.save_with(server("P2"), false, &sides, None, unused_runtime());
+
+        assert!(!sides.document_owns());
+        assert_eq!(sides.document().password, "");
+        assert_eq!(sides.keyring().as_deref(), Some("P2"));
+    }
+
+    #[test]
+    fn a_restored_host_reads_the_keyring_for_the_submitted_server() {
+        let sides = FakeSides::with(Some("P1"), &MqttSettings::default(), false);
+        let mut bridge = password_bridge(MqttSettings::default(), false, true);
+
+        // The launch skipped the read because no server was configured; adding one now
+        // must connect with the saved password, not with the empty document.
+        bridge.save_with(server(""), false, &sides, None, unused_runtime());
+
+        assert_eq!(bridge.settings().password, "P1");
+        assert_eq!(sides.keyring().as_deref(), Some("P1"));
+        assert!(!bridge.password_unread);
+    }
+
+    #[test]
+    fn the_document_password_is_never_replaced_by_an_older_entry() {
+        let document = server("P2");
+        let sides = FakeSides::with(Some("P1"), &document, true);
+        let mut bridge = password_bridge(MqttSettings::default(), false, true);
+
+        // The document holds the replacement whose keyring write failed, so it wins over
+        // the old entry instead of being replaced by it.
+        bridge.save_with(document.clone(), false, &sides, None, unused_runtime());
+
+        assert_eq!(bridge.settings().password, "P2");
+        assert_eq!(sides.keyring().as_deref(), Some("P2"));
+        assert!(!sides.document_owns());
+    }
+
+    #[test]
+    fn an_empty_keyring_keeps_the_document_fallback() {
+        let document = server("P2");
+        let sides = FakeSides::with(None, &document, false);
+        let mut bridge = password_bridge(MqttSettings::default(), false, true);
+
+        // No entry: the fallback is moved to the keyring, never dropped from both sides.
+        bridge.save_with(document.clone(), false, &sides, None, unused_runtime());
+
+        assert_eq!(sides.keyring().as_deref(), Some("P2"));
+        assert_eq!(bridge.settings().password, "P2");
+        assert!(!sides.document_owns());
     }
 
     #[test]

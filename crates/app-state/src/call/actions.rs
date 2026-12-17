@@ -727,9 +727,18 @@ impl AppState {
                         self.pending_muted = None;
                     }
                 }
-                CallUpdate::Notice(_) => {
-                    self.pending_camera = None;
-                    self.pending_muted = None;
+                // The recording-consent refusal is the one notice that replaces the
+                // request: the engine answers neither an unmute nor a camera start then,
+                // so the request is released and a retry is sent again. Every other
+                // notice belongs to an unrelated operation and must not drop a request
+                // the engine has not answered yet.
+                CallUpdate::Notice(text) if text == calling::notices::CONSENT_FIRST_NOTICE => {
+                    if self.pending_camera == Some(true) {
+                        self.pending_camera = None;
+                    }
+                    if self.pending_muted == Some(false) {
+                        self.pending_muted = None;
+                    }
                 }
                 _ => {}
             }
@@ -928,13 +937,15 @@ impl AppState {
     }
 
     pub fn toggle_call_mute(&mut self, _cx: &mut Context<Self>) {
-        let can_toggle = self
-            .call
-            .as_ref()
-            .is_some_and(|call| call.model.can_unmute());
-        if can_toggle {
-            self.send_call_command(CallCommand::Mute(MuteCommand::Toggle));
-        }
+        let Some(call) = self.call.as_ref().filter(|call| call.model.can_unmute()) else {
+            return;
+        };
+        // Record the toggle like the MQTT switch does, against the request in flight
+        // when there is one, so a switch that arrives before the engine answers is
+        // compared with the last request instead of the stale confirmed state.
+        let desired = self.pending_muted.unwrap_or(call.model.muted);
+        self.pending_muted = Some(!desired);
+        self.send_call_command(CallCommand::Mute(MuteCommand::Toggle));
     }
 
     pub fn toggle_call_camera(&mut self, _cx: &mut Context<Self>) {
@@ -3959,6 +3970,88 @@ mod tests {
         assert_eq!(
             control.try_recv_command(),
             Some(CallCommand::SetCamera(true))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn an_outstanding_request_survives_an_unrelated_notice(cx: &mut TestAppContext) {
+        let mut model = live_meeting(true);
+        model.muted = true;
+        let (app, mut control) = app_with_commands(cx, model, None);
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_muted(false, cx);
+                // A notice from another operation, such as a failed hold, must not drop a
+                // request the engine has not answered yet.
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Notice("calls.notice.hold_failed".into()),
+                    cx,
+                );
+                assert_eq!(state.pending_muted, Some(false));
+                // The broker asks for Mute; the last request has to reach the engine
+                // instead of being deduplicated against the confirmed state.
+                state.set_call_muted(true, cx);
+            });
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Mute(calling::MuteCommand::Unmute))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Mute(calling::MuteCommand::Mute))
+        );
+        assert_eq!(control.try_recv_command(), None);
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_muted(false, cx);
+                assert_eq!(state.pending_muted, Some(false));
+                // The recording-consent refusal replaces the request, so it is released
+                // and a retry is sent instead of being deduplicated forever.
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Notice(calling::notices::CONSENT_FIRST_NOTICE.into()),
+                    cx,
+                );
+                assert_eq!(state.pending_muted, None);
+                state.set_call_muted(false, cx);
+            });
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Mute(calling::MuteCommand::Unmute))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Mute(calling::MuteCommand::Unmute))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_mute_button_records_its_toggle_for_a_later_switch(cx: &mut TestAppContext) {
+        let mut model = live_meeting(true);
+        model.muted = true;
+        let (app, mut control) = app_with_commands(cx, model, None);
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                // The button unmutes while the model still reports muted; a switch that
+                // then asks for Mute must not be dropped as a duplicate of that state.
+                state.toggle_call_mute(cx);
+                assert_eq!(state.pending_muted, Some(false));
+                state.set_call_muted(true, cx);
+            });
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Mute(calling::MuteCommand::Toggle))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Mute(calling::MuteCommand::Mute))
         );
     }
 
