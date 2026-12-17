@@ -9,9 +9,11 @@ import sys
 
 # The root README.md stays out: a vendored gpui test includes it. scripts/ and tools/ stay
 # out too: the Windows job applies scripts/gpui-windows-patches and builds tools/onnxruntime-dll.
+# This script stays out as well, so a change that widens this list runs the tests once.
 NOT_CODE = re.compile(
     r"^(docs|site|Casks|packaging)/"
-    r"|^\.github/(ISSUE_TEMPLATE|scripts)/"
+    r"|^\.github/ISSUE_TEMPLATE/"
+    r"|^\.github/scripts/(?!code_changed\.py$)"
     r"|^\.github/workflows/(?!test\.yml$)[^/]+$"
     r"|^\.github/(pull_request_template\.md|FUNDING\.yml|dependabot\.yml|app-demo\.png)$"
     r"|^(AGENTS|CLAUDE|CONTRIBUTING|GUARDRAILS|ROADMAP|SECURITY)\.md$"

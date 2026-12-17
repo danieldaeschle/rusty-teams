@@ -47,25 +47,28 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
           BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
           AFTER: ${{ github.sha }}
         run: |
           set -euo pipefail
           files="$RUNNER_TEMP/changed.txt"
           : > "$files"
+          # A rename lists its old path too, so moving code out of crates/ still tests.
           case "$EVENT" in
             pull_request)
               # The API lists at most 3000 files; a list that long just runs everything.
               for page in $(seq 1 30); do
-                batch="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename')" || { : > "$files"; break; }
+                batch="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[] | .filename, (.previous_filename // empty)')" || { : > "$files"; break; }
                 [ -n "$batch" ] || break
                 printf '%s\n' "$batch" >> "$files"
               done
               [ "$(wc -l < "$files")" -lt 3000 ] || : > "$files"
               ;;
             push)
-              if [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ]; then
+              # A force push compares from the merge base and can hide dropped code commits.
+              if [ "$FORCED" != "true" ] && [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ]; then
                 # compare lists at most 300 files; a full page may be cut short, so run all.
-                gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq '.files[].filename' > "$files" || : > "$files"
+                gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq '.files[] | .filename, (.previous_filename // empty)' > "$files" || : > "$files"
                 [ "$(wc -l < "$files")" -lt 300 ] || : > "$files"
               fi
               ;;

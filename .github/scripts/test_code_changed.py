@@ -28,8 +28,13 @@ class NeedsTestsTests(unittest.TestCase):
             ".github/workflows/test.yml",
             ".github/actions/setup-linux/action.yml",
             "crates/app/README.md",
+            ".github/scripts/code_changed.py",
         ):
             self.assertTrue(needs_tests(["docs/a.md", path]), path)
+
+    def test_a_file_moved_out_of_the_code_runs_the_tests(self):
+        # The workflow lists a rename's old path next to its new one.
+        self.assertTrue(needs_tests(["docs/foo.rs", "crates/x/src/foo.rs"]))
 
     def test_an_empty_list_runs_the_tests(self):
         self.assertTrue(needs_tests([]))
