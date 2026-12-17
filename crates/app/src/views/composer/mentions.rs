@@ -134,7 +134,11 @@ impl Composer {
         self.popup = Some(MentionPopup {
             range,
             query: query.clone(),
-            highlighted: (!candidates.is_empty()).then_some(0),
+            // Nor everyone, when the text only happens to fit that word.
+            highlighted: candidates
+                .first()
+                .is_some_and(|candidate| !matches!(candidate, MentionCandidate::Everyone { .. }))
+                .then_some(0),
             candidates,
             add_someone,
             scroll: ScrollHandle::new(),
@@ -213,9 +217,6 @@ impl Composer {
         })
     }
     pub(super) fn accept_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mention_is_pending() {
-            return;
-        }
         let Some(popup) = self.popup.take() else {
             return;
         };

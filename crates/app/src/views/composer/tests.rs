@@ -1931,8 +1931,8 @@ two https://c.d"
         typist.type_text("every");
         assert_eq!(
             popup(&mut typist),
-            (1, true, Some(0)),
-            "people the text rules out go before the lookup answers"
+            (1, true, None),
+            "people the text rules out go before the lookup answers, Everyone is not picked"
         );
         typist.act(|window, cx| {
             let app = composer.read(cx).app.clone();
@@ -2019,20 +2019,17 @@ two https://c.d"
             })
         });
         typist.type_text("@ada");
-        let takes_enter =
-            |typist: &mut Typist<'_>| typist.cx.update(|cx| composer.read(cx).popup_takes_enter());
-        assert!(!takes_enter(&mut typist), "no lookup runs");
-
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
                 composer.lookup = Some(cx.spawn(async |_, _| std::future::pending().await))
             })
         });
-        assert!(takes_enter(&mut typist));
         typist.press("enter");
         assert_eq!(typist.value(), "@ada");
         let open = typist.cx.update(|cx| composer.read(cx).popup.is_some());
         assert!(open, "the answer can still arrive");
+        typist.press("shift-enter");
+        assert_eq!(typist.value(), "@ada\n", "a new line sends nothing");
     }
 
     #[gpui_kit::test]

@@ -1050,7 +1050,7 @@ impl Composer {
                 .is_some_and(|popup| popup.row_count() > 0)
     }
 
-    /// Nobody matches yet, but the lookup for the typed name is still running.
+    /// No row is picked yet, but the lookup for the typed name is still running.
     fn mention_is_pending(&self) -> bool {
         self.popup
             .as_ref()
@@ -1061,16 +1061,14 @@ impl Composer {
                 .is_some_and(|lookup| !lookup.is_ready())
     }
 
-    /// Enter during a running lookup would send a half-typed mention as plain text.
     fn popup_takes_enter(&self) -> bool {
-        self.mention_is_pending()
-            || self.popup_is_open()
-                && (self.slash_popup.is_some()
-                    || self.emoji_popup.is_some()
-                    || self
-                        .popup
-                        .as_ref()
-                        .is_some_and(|popup| popup.highlighted.is_some()))
+        self.popup_is_open()
+            && (self.slash_popup.is_some()
+                || self.emoji_popup.is_some()
+                || self
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.highlighted.is_some()))
     }
 
     /// Page Up, Page Down, Home and End scroll the messages only from the message

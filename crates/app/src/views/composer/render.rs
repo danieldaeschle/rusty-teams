@@ -812,6 +812,9 @@ impl Render for Composer {
                         }),
                         cx,
                     );
+                } else if !action.shift && this.mention_is_pending() {
+                    // It would send the half-typed mention as plain text.
+                    cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
