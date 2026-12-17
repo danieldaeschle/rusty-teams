@@ -76,6 +76,26 @@ enum GridRow {
 pub type PickHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub type DoneHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Which emoji the picker offers. A chat reacts with Teams reaction keys only (custom emoji
+/// included), while a channel can take any emoji through Graph. Default reactions are saved
+/// as Teams reaction ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    Any,
+    ChatReactions,
+    DefaultReactions,
+}
+
+impl Offer {
+    fn allows(self, glyph: &str) -> bool {
+        match self {
+            Offer::Any => true,
+            Offer::ChatReactions => chatsvc::reaction_key(glyph).is_some(),
+            Offer::DefaultReactions => reaction_id_for_glyph(glyph).is_some(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct PickTarget {
     on_pick: PickHandler,
@@ -102,6 +122,7 @@ pub struct ReactionPicker {
     skin_tone: u8,
     tone_menu: Option<(String, Point<Pixels>)>,
     customizing: bool,
+    offer: Offer,
     _subscriptions: [Subscription; 2],
 }
 
@@ -142,6 +163,7 @@ impl ReactionPicker {
             skin_tone: 0,
             tone_menu: None,
             customizing: false,
+            offer: Offer::Any,
             _subscriptions: [subscription, images],
         }
     }
@@ -157,6 +179,8 @@ impl ReactionPicker {
         on_done: DoneHandler,
         popover: WeakEntity<PopoverState>,
         selected: HashSet<String>,
+        offer: Offer,
+        cx: &mut Context<Self>,
     ) {
         self.target = Some(PickTarget {
             on_pick,
@@ -167,6 +191,10 @@ impl ReactionPicker {
             .iter()
             .map(|glyph| emoticons::without_tone(glyph))
             .collect();
+        if self.offer != offer {
+            self.offer = offer;
+            self.refresh_results(true, cx);
+        }
     }
 
     pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -222,11 +250,10 @@ impl ReactionPicker {
     /// `to_top` for a new search or tab; custom emoji that load later keep the scroll position.
     fn refresh_results(&mut self, to_top: bool, cx: &mut Context<Self>) {
         self.results = self.results(cx);
-        let customizing = self.customizing;
-        self.results
-            .retain(|glyph| offered_in_picker(glyph, customizing));
+        let offer = self.offer;
+        self.results.retain(|glyph| offer.allows(glyph));
         let mut rows = Vec::new();
-        self.category_rows.clear();
+        let previous_sections = std::mem::take(&mut self.category_rows);
         if self.browsing() {
             // Like Teams: the recent emoji are the first section, behind a clock tab.
             self.category_rows.push((RECENT_LABEL, RECENT_TAB, 0));
@@ -237,9 +264,7 @@ impl ReactionPicker {
             // The quick reactions take the indices right after the results.
             let mut next = self.results.len() + PICKER_QUICK.len();
             for mut category in emoji::categories() {
-                category
-                    .glyphs
-                    .retain(|glyph| offered_in_picker(glyph, customizing));
+                category.glyphs.retain(|glyph| offer.allows(glyph));
                 if category.glyphs.is_empty() {
                     continue;
                 }
@@ -254,6 +279,11 @@ impl ReactionPicker {
             }
         }
         self.rows = rows;
+        if self.category_rows != previous_sections {
+            // A clicked tab names a section by its old row; once sections move, the scroll
+            // position decides again.
+            self.clicked_tab = None;
+        }
         if to_top {
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
             // The scroll above lands after this render; the tabs read the top already.
@@ -685,12 +715,6 @@ fn grid_cells(glyphs: impl Iterator<Item = (usize, String)>) -> Vec<GridRow> {
         .collect()
 }
 
-/// Default reactions are saved as Teams reaction ids, so customizing offers only emoji
-/// that have one.
-fn offered_in_picker(glyph: &str, customizing: bool) -> bool {
-    !customizing || reaction_id_for_glyph(glyph).is_some()
-}
-
 fn search_reactions(query: &str, recent: &[String], custom: &[String]) -> Vec<String> {
     emoji::suggestions(
         query.trim_matches(':'),
@@ -732,14 +756,19 @@ impl Render for ReactionPicker {
 
 #[cfg(test)]
 mod tests {
-    use super::{GRID_COLUMNS, offered_in_picker, search_reactions};
+    use super::{GRID_COLUMNS, Offer, search_reactions};
 
     #[test]
-    fn customizing_offers_only_emoji_that_have_a_teams_reaction() {
-        let (thumbs_up, french_flag) = ("\u{1F44D}", "\u{1F1EB}\u{1F1F7}");
-        assert!(offered_in_picker(thumbs_up, true));
-        assert!(!offered_in_picker(french_flag, true));
-        assert!(offered_in_picker(french_flag, false));
+    fn a_chat_and_customizing_offer_only_emoji_teams_can_send_or_save() {
+        let (thumbs_up, french_flag, custom) =
+            ("\u{1F44D}", "\u{1F1EB}\u{1F1F7}", "party;0-demo-abc");
+        assert!(Offer::Any.allows(french_flag));
+        assert!(Offer::ChatReactions.allows(thumbs_up));
+        assert!(Offer::ChatReactions.allows(custom));
+        assert!(!Offer::ChatReactions.allows(french_flag));
+        assert!(Offer::DefaultReactions.allows(thumbs_up));
+        assert!(!Offer::DefaultReactions.allows(custom));
+        assert!(!Offer::DefaultReactions.allows(french_flag));
     }
 
     #[test]

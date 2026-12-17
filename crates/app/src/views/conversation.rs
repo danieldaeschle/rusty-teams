@@ -1780,6 +1780,7 @@ impl ConversationView {
             quick,
             mine,
             done: action(|this, key, _, cx| this.suppress_toolbar(key, cx)),
+            offer: self.reaction_offer(),
         }
     }
 
