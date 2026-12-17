@@ -1297,6 +1297,39 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn send_shortcut_submits_lists_in_the_expanded_composer(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        use super::super::ComposerEvent;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let submitted = Rc::new(RefCell::new(Vec::new()));
+        let seen = submitted.clone();
+        typist.act(|_, cx| {
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if let ComposerEvent::Submit(outgoing) = event {
+                    seen.borrow_mut().push(outgoing.html());
+                }
+            })
+            .detach();
+        });
+        typist.press("secondary-shift-x");
+        assert!(format_bar_open(&mut typist));
+        for (first_item, tag) in [("- one", "ul"), ("1. one", "ol")] {
+            typist.type_text(first_item);
+            typist.press("enter");
+            typist.type_text("two");
+            typist.press("secondary-enter");
+            assert_eq!(
+                submitted.borrow_mut().pop(),
+                Some(format!("<{tag}><li>one</li><li>two</li></{tag}>"))
+            );
+            assert_eq!(typist.value(), "");
+        }
+    }
+
+    #[gpui_kit::test]
     fn tab_nests_a_list_item(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("- a");
