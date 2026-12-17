@@ -1657,7 +1657,8 @@ impl AppState {
         let chat = self.store.chat(conversation_id).ok().flatten();
         let was_unread = Self::writes_read_horizon(chat.as_ref());
         let last_message_at = chat.and_then(|chat| chat.last_message_at).unwrap_or(now);
-        let _ = self.store.mark_chat_read(conversation_id, now);
+        // Read up to what the receipt says, not now: a message the receipt misses stays unread.
+        let _ = self.store.mark_chat_read(conversation_id, last_message_at);
         self.reload_sidebar(cx);
         if let Some(session) = self.personal_session.clone() {
             // A chat that already looked read has no new receipt, but a receipt that failed on
