@@ -1017,6 +1017,15 @@ impl NotificationCenter {
         }
     }
 
+    /// The calls ringing while all notifications are off, for the window to show quietly. Rings
+    /// reach the home org, whichever org the window shows.
+    pub fn quiet_rings(&self, cx: &App) -> Vec<crate::call::RingEntry> {
+        if !self.settings.all_off {
+            return Vec::new();
+        }
+        self.home.read(cx).rings.ringing().cloned().collect()
+    }
+
     fn call_toasts(&self, cx: &App) -> Vec<(CallToast, f32)> {
         if self.settings.all_off {
             return Vec::new();

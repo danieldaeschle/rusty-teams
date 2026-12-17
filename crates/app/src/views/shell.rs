@@ -700,6 +700,22 @@ impl AppShell {
             .detach();
         cx.observe(&sidebar, |this, _, cx| this.save_view_soon(cx))
             .detach();
+        // Calls ring on the home org: a shell of another org shows them too when the center
+        // changes which are pending.
+        let mut quiet_rings: Vec<u64> = Vec::new();
+        cx.observe(&shell.notifications, move |_, center, cx| {
+            let now: Vec<u64> = center
+                .read(cx)
+                .quiet_rings(cx)
+                .iter()
+                .map(|entry| entry.ring.ring_id)
+                .collect();
+            if now != quiet_rings {
+                quiet_rings = now;
+                cx.notify();
+            }
+        })
+        .detach();
         // The window can close into the tray long before the app quits.
         cx.on_app_quit(|this, cx| {
             this.save_last_view(cx);
@@ -1636,14 +1652,12 @@ impl Render for AppShell {
                 )
             });
         // With all notifications off the call card and the ringtone are gone, so the call is
-        // still shown here, quietly.
-        let pending_call = self
+        // still shown here, quietly: every ringing call, each with its own buttons.
+        let pending_calls: Vec<_> = self
             .notifications
             .read(cx)
-            .settings()
-            .all_off
-            .then(|| state.rings.ringing().next().cloned())
-            .flatten()
+            .quiet_rings(cx)
+            .into_iter()
             .map(|entry| {
                 let ring_id = entry.ring.ring_id;
                 render_pending_call_banner(
@@ -1662,7 +1676,8 @@ impl Render for AppShell {
                         });
                     }),
                 )
-            });
+            })
+            .collect();
         let title_bar = render_title_bar(
             show_apps,
             crate::active_appearance::current(cx).app_icon,
@@ -1905,7 +1920,7 @@ impl Render for AppShell {
                     .size_full()
                     .child(title_bar)
                     .children(banner)
-                    .children(pending_call)
+                    .children(pending_calls)
                     .child(rising_in(
                         self.islands(
                             show_sidebar,
