@@ -354,10 +354,7 @@ impl<R: Remote> SyncEngine<R> {
     async fn store_external_people(&self) -> Result<()> {
         let home_tenant = self.my_tenant_id().await.ok();
         self.store
-            .upsert_external_people(&crate::native::external_people(
-                self.remote.guest_tenant(),
-                home_tenant.as_deref(),
-            ))?;
+            .upsert_external_people(&crate::native::external_people(home_tenant.as_deref()))?;
         Ok(())
     }
 
