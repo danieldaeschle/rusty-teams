@@ -66,6 +66,9 @@ pub fn available(section: SettingsSection, agents_available: bool) -> SettingsSe
 
 pub struct SettingsDialog {
     app: Entity<AppState>,
+    /// The account's home state. A guest org's Settings page still edits the account's
+    /// MQTT publisher, which only the home state owns.
+    mqtt_state: Entity<AppState>,
     center: Entity<NotificationCenter>,
     section: SettingsSection,
     devices: Option<Entity<DevicesView>>,
@@ -109,8 +112,14 @@ impl SettingsDialog {
         ];
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        // A guest window's Settings must drive the account's publisher, not the guest
+        // bridge, which never starts one. The account's settings are shared either way.
+        let mqtt_state = crate::loaded_orgs::handle(cx)
+            .map(|orgs| orgs.read(cx).home().clone())
+            .unwrap_or_else(|| app.clone());
         let mut dialog = SettingsDialog {
             app,
+            mqtt_state,
             center,
             section,
             devices: None,
@@ -162,7 +171,7 @@ impl SettingsDialog {
             self.mcp = Some(cx.new(|cx| McpView::new(app, window, cx)));
         }
         if section == SettingsSection::Mqtt && self.mqtt.is_none() {
-            let app = self.app.clone();
+            let app = self.mqtt_state.clone();
             self.mqtt = Some(cx.new(|cx| MqttView::new(app, window, cx)));
         }
         if section == SettingsSection::Agents && self.agents.is_none() {
@@ -216,11 +225,20 @@ impl SettingsDialog {
             .into_any_element()
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
-            cx.emit(SettingsDialogEvent::Close);
+            self.close(window, cx);
             cx.stop_propagation();
         }
+    }
+
+    /// Publishes the typed field before the view is released: Escape closes without a
+    /// blur, and the blur would arrive after the view is dropped.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(mqtt) = &self.mqtt {
+            mqtt.update(cx, |view, cx| super::mqtt::commit_pending(view, window, cx));
+        }
+        cx.emit(SettingsDialogEvent::Close);
     }
 
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -300,7 +318,7 @@ impl SettingsDialog {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::popup_hover()))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsDialogEvent::Close)))
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
                     .child(icon(IconName::X, 16., theme::text_muted())),
             )
     }
@@ -396,7 +414,7 @@ impl Render for SettingsDialog {
                     .size_full()
                     .bg(black().opacity(BACKDROP_OPACITY))
                     .occlude()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsDialogEvent::Close))),
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
             .child(
                 h_flex()

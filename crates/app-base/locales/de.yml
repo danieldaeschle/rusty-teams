@@ -429,7 +429,7 @@ settings:
     enabled: "Meinen Status veröffentlichen"
     enabled_detail: "Präsenz und Anrufstatus gehen an den Broker"
     home_assistant: "Home-Assistant-Erkennung"
-    home_assistant_detail: "Legt die Statussensoren und die Schalter für Kamera, Mikrofon und Handheben an"
+    home_assistant_detail: "Legt die Statussensoren und die Schalter für Kamera, Mikrofon und Handheben an; beim Ausschalten werden sie mit der nächsten Verbindung entfernt"
     host: "Broker"
     host_detail: "Hostname oder IP-Adresse"
     last_error: "Verbindung fehlgeschlagen: %{error}"

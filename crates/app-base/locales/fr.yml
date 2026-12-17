@@ -429,7 +429,7 @@ settings:
     enabled: "Publier mon statut"
     enabled_detail: "La présence et l'état des appels sont envoyés au broker"
     home_assistant: "Découverte Home Assistant"
-    home_assistant_detail: "Crée les capteurs de statut et les commutateurs caméra, microphone et lever de main"
+    home_assistant_detail: "Crée les capteurs de statut et les commutateurs caméra, microphone et lever de main ; les retirer a lieu à la prochaine connexion"
     host: "Broker"
     host_detail: "Nom d'hôte ou adresse IP"
     last_error: "Connexion impossible : %{error}"

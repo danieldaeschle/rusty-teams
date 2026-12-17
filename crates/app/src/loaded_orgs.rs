@@ -149,6 +149,11 @@ impl LoadedOrgs {
             .collect()
     }
 
+    /// The home org's state, which owns the account's status publisher.
+    pub fn home(&self) -> &Entity<AppState> {
+        &self.home
+    }
+
     fn on_state_event(
         &mut self,
         state: Entity<AppState>,

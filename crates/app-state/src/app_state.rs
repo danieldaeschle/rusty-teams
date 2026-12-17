@@ -266,6 +266,11 @@ pub struct AppState {
     pub profiles: ProfileCache,
     pub profile_request: Option<ProfileRequest>,
     pub call: Option<ActiveCall>,
+    /// A camera or microphone request the call loop has not confirmed yet, so a second
+    /// switch for the same value does not send a second command. The model keeps the
+    /// confirmed state; a failed start therefore leaves it off and a retry works.
+    pub(crate) pending_camera: Option<bool>,
+    pub(crate) pending_muted: Option<bool>,
     pub held_call: Option<ActiveCall>,
     pub call_end: Option<crate::call::end_screen::CallEndScreen>,
     pub call_media: Option<Entity<CallMedia>>,
@@ -536,6 +541,8 @@ impl AppState {
             profiles: ProfileCache::new(),
             profile_request: None,
             call: None,
+            pending_camera: None,
+            pending_muted: None,
             call_end: None,
             held_call: None,
             call_media: None,

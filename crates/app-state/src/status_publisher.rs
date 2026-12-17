@@ -23,6 +23,25 @@ use crate::data::PresenceKind;
 /// How often the published state is compared with the last one.
 const TICK: Duration = Duration::from_secs(1);
 
+/// Which side owns the latest password choice. Without the marker a stale keyring entry
+/// would win over a fallback the document had to keep after a failed keyring write.
+const PASSWORD_OWNER: &str = "mqtt.password_owner";
+const OWNER_KEYRING: &str = "keyring";
+const OWNER_DOCUMENT: &str = "document";
+
+fn password_owner_is_document(store: &Store) -> bool {
+    store.meta(PASSWORD_OWNER).ok().flatten().as_deref() == Some(OWNER_DOCUMENT)
+}
+
+fn remember_password_owner(store: &Store, in_keyring: bool) {
+    let owner = if in_keyring {
+        OWNER_KEYRING
+    } else {
+        OWNER_DOCUMENT
+    };
+    let _ = store.set_meta(PASSWORD_OWNER, owner);
+}
+
 /// The user's presence reduced to the states the presence sensor offers. An offline user
 /// is still running the app, so the sensor says "invisible"; "offline" is what a closed
 /// app leaves behind.
@@ -89,12 +108,12 @@ fn sharing_screen(model: Option<&CallModel>) -> bool {
 
 /// The snapshot the application publishes for a presence, a call and the ringing phone.
 fn snapshot_for(
-    presence: PresenceKind,
+    presence: UserPresence,
     model: Option<&CallModel>,
     incoming_call: bool,
 ) -> StatusSnapshot {
     StatusSnapshot {
-        presence: user_presence(presence),
+        presence,
         camera: camera_status(model),
         microphone: microphone_status(model),
         in_call: in_call(model),
@@ -114,6 +133,21 @@ fn load_settings(store: &Store) -> (MqttSettings, bool) {
     if !settings.has_server() {
         return (settings, false);
     }
+    // The document owns the latest choice after a failed keyring write or a failed
+    // delete of a cleared password; an older keyring entry must not overwrite it.
+    if password_owner_is_document(store) {
+        let in_keyring = if settings.password.is_empty() {
+            crate::mqtt_credentials::delete_password(settings.credential_key()).is_ok()
+        } else {
+            crate::mqtt_credentials::store_password(settings.credential_key(), &settings.password)
+                .is_ok()
+        };
+        remember_password_owner(store, in_keyring);
+        if in_keyring {
+            settings.save_without_password(store);
+        }
+        return (settings, in_keyring);
+    }
     match crate::mqtt_credentials::load_password(settings.credential_key()) {
         Ok(password) => {
             settings.password = password;
@@ -122,6 +156,7 @@ fn load_settings(store: &Store) -> (MqttSettings, bool) {
             if stores_password(store) {
                 settings.save_without_password(store);
             }
+            remember_password_owner(store, true);
             (settings, true)
         }
         // No keyring entry: move a password from the stored document across so the next
@@ -135,9 +170,13 @@ fn load_settings(store: &Store) -> (MqttSettings, bool) {
             if stored {
                 settings.save_without_password(store);
             }
+            remember_password_owner(store, stored);
             (settings, stored)
         }
-        Err(_) => (settings, false),
+        Err(_) => {
+            remember_password_owner(store, true);
+            (settings, false)
+        }
     }
 }
 
@@ -208,10 +247,12 @@ impl StatusBridge {
         let changed = settings != self.settings;
         let password_changed = settings.password != self.settings.password;
         self.settings = settings;
-        // Only touch the keyring when the password changed, or while the fallback is in
-        // use and might work now: every other field edit must not unlock it again.
-        if password_changed || (!self.password_in_keyring && !self.settings.password.is_empty()) {
+        // Only touch the keyring when the password changed, or while the fallback owns
+        // it and the keyring may work now: every other field edit must not unlock it
+        // again. The owner marker keeps a stale entry from winning on the next launch.
+        if password_changed || !self.password_in_keyring {
             self.password_in_keyring = self.persist_password();
+            remember_password_owner(store, self.password_in_keyring);
         }
         if self.password_in_keyring {
             self.settings.save_without_password(store);
@@ -273,6 +314,15 @@ impl StatusBridge {
         changed
     }
 
+    /// Ends the publisher and starts its final off publish. The task is detached, so a
+    /// quit waits for it with [`integrations::mqtt::wait_for_shutdown`].
+    pub fn stop(&mut self) {
+        self.publisher = None;
+        self.started = false;
+        self.last = None;
+        self.status = PublisherStatus::default();
+    }
+
     fn reconnect(&mut self, account: Option<&str>, runtime: tokio::runtime::Handle) {
         // Dropping the old publisher closes its channel. A new session on the same broker
         // takes over first, so the old task does not remove the entities the new one just
@@ -307,15 +357,19 @@ impl AppState {
     /// claim that the app is closed.
     pub fn status_snapshot(&self) -> Option<StatusSnapshot> {
         let presence = match self.connection {
-            ConnectionState::Online => self.own_presence_kind(),
+            ConnectionState::Online => {
+                let kind = self.own_presence_kind();
+                if kind == PresenceKind::Unknown {
+                    return None;
+                }
+                user_presence(kind)
+            }
             ConnectionState::Connecting => return None,
             // The session is gone and the directory cache still reports the last kind,
             // which is not a session any more: the app is open, but nobody is online.
-            _ => PresenceKind::Offline,
+            // This is `offline`, not the `invisible` a user chooses in Teams.
+            _ => UserPresence::Offline,
         };
-        if presence == PresenceKind::Unknown {
-            return None;
-        }
         Some(snapshot_for(
             presence,
             self.call.as_ref().map(|call| &call.model),
@@ -365,6 +419,11 @@ impl AppState {
         self.ensure_status_tick(cx);
     }
 
+    /// Ends the publisher so its final off publish starts before the process leaves.
+    pub fn stop_status_publisher(&mut self) {
+        self.status_bridge.stop();
+    }
+
     /// Starts the one second tick while a publisher exists. It stops by itself when the
     /// server is turned off, so a user without MQTT pays for nothing.
     fn ensure_status_tick(&mut self, cx: &mut Context<Self>) {
@@ -409,7 +468,8 @@ mod tests {
         CallKind, CallModel, CameraStatus, MicrophoneStatus, MqttSettings, PresenceKind,
         PublisherStatus, StatusBridge, StatusCommand, StatusPublisher, StatusSnapshot,
         UserPresence, camera_status, hand_raised, in_call, meeting, microphone_status,
-        sharing_screen, snapshot_for, user_presence,
+        password_owner_is_document, remember_password_owner, sharing_screen, snapshot_for,
+        user_presence,
     };
 
     fn call(kind: CallKind) -> CallModel {
@@ -584,7 +644,7 @@ mod tests {
     fn a_snapshot_combines_presence_with_the_call_and_the_ringing_phone() {
         let mut call = call(CallKind::Meeting);
         call.own_hand = Some(1);
-        let snapshot = snapshot_for(PresenceKind::Busy, Some(&call), true);
+        let snapshot = snapshot_for(user_presence(PresenceKind::Busy), Some(&call), true);
         assert_eq!(snapshot.presence, UserPresence::Busy);
         assert_eq!(snapshot.microphone, MicrophoneStatus::On);
         assert!(snapshot.in_call);
@@ -593,7 +653,7 @@ mod tests {
         assert!(snapshot.incoming_call);
         assert!(!snapshot.sharing);
 
-        let ringing = snapshot_for(PresenceKind::Available, None, true);
+        let ringing = snapshot_for(user_presence(PresenceKind::Available), None, true);
         assert!(ringing.incoming_call);
         assert!(!ringing.in_call);
         assert!(!ringing.meeting);
@@ -614,7 +674,7 @@ mod tests {
         let fake = FakePublisher::default();
         let published = fake.published.clone();
         let mut bridge = bridge(fake);
-        let snapshot = snapshot_for(PresenceKind::Available, None, false);
+        let snapshot = snapshot_for(user_presence(PresenceKind::Available), None, false);
 
         assert!(bridge.tick(Some(snapshot)));
         assert!(!bridge.tick(Some(snapshot)));
@@ -643,12 +703,50 @@ mod tests {
         let fake = FakePublisher::default();
         let status = fake.status.clone();
         let mut bridge = bridge(fake);
-        let snapshot = snapshot_for(PresenceKind::Available, None, false);
+        let snapshot = snapshot_for(user_presence(PresenceKind::Available), None, false);
 
         assert!(bridge.tick(Some(snapshot)));
         status.lock().unwrap().connected = true;
         assert!(bridge.tick(Some(snapshot)));
         assert!(bridge.status().connected);
         assert!(!bridge.tick(Some(snapshot)));
+    }
+
+    #[test]
+    fn the_document_owns_the_password_after_a_failed_keyring_write() {
+        use store::Store;
+
+        let store = Store::open_in_memory().unwrap();
+        assert!(!password_owner_is_document(&store));
+        remember_password_owner(&store, false);
+        assert!(password_owner_is_document(&store));
+        remember_password_owner(&store, true);
+        assert!(!password_owner_is_document(&store));
+    }
+
+    #[gpui_kit::test]
+    fn a_signed_out_app_is_offline_and_not_invisible(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_state::{AppState, Mode};
+        use crate::backend::ConnectionState;
+        use gpui_kit::AppContext as _;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                // No session: the app is open, but nobody is online. That is `offline`,
+                // not the `invisible` a user chooses in Teams.
+                state.connection = ConnectionState::LoginRequired;
+                assert_eq!(
+                    state.status_snapshot().map(|snapshot| snapshot.presence),
+                    Some(UserPresence::Offline)
+                );
+                // While signing in nothing is claimed at all.
+                state.connection = ConnectionState::Connecting;
+                assert!(state.status_snapshot().is_none());
+            });
+        });
     }
 }

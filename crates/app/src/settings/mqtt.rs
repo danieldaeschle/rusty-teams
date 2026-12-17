@@ -102,7 +102,19 @@ impl MqttView {
         let mut settings = current.clone();
         match field {
             MqttField::Host => {
+                // A host pasted as `mqtts://` must not end up on a plaintext connection
+                // with the credentials in the clear: the scheme turns TLS on and moves
+                // the usual port, exactly as the switch does.
+                let secure = integrations::mqtt::secure_scheme(&typed);
                 settings.host = integrations::mqtt::normalize_host(&typed);
+                if secure {
+                    settings.use_tls = true;
+                    if settings.port == PLAIN_PORT {
+                        settings.port = TLS_PORT;
+                    }
+                    let port = self.port.clone();
+                    self.remember(&port, &settings.port.to_string(), window, cx);
+                }
                 self.remember(input, &settings.host, window, cx);
             }
             MqttField::Port => {
@@ -164,6 +176,11 @@ impl MqttView {
         if !settings.has_server() {
             return tr("settings.mqtt.no_server");
         }
+        // A refusal (a switch topic the broker rejected) keeps the connection but must
+        // stay visible, so the error wins over the plain connected line.
+        if let Some(error) = &status.last_error {
+            return tr_with("settings.mqtt.last_error", &[("error", error.as_str())]);
+        }
         if status.connected {
             return tr_with(
                 "settings.mqtt.connected",
@@ -173,10 +190,23 @@ impl MqttView {
                 ],
             );
         }
-        if let Some(error) = &status.last_error {
-            return tr_with("settings.mqtt.last_error", &[("error", error.as_str())]);
-        }
         tr("settings.mqtt.connecting")
+    }
+}
+
+/// Saves the field that still has focus before the dialog releases this view. Escape
+/// closes the dialog without a blur, and by the time the blur arrives the released view
+/// cannot be upgraded any more; without this, the typed value would be lost.
+pub fn commit_pending(view: &mut MqttView, window: &mut Window, cx: &mut Context<MqttView>) {
+    let fields = [
+        (MqttField::Host, view.host.clone()),
+        (MqttField::Port, view.port.clone()),
+        (MqttField::Username, view.username.clone()),
+        (MqttField::Password, view.password.clone()),
+        (MqttField::TopicPrefix, view.topic_prefix.clone()),
+    ];
+    for (field, input) in fields {
+        view.commit(field, &input, &InputEvent::Blur, window, cx);
     }
 }
 

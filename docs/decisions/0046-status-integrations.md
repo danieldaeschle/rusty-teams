@@ -25,9 +25,11 @@ for any live call, `meeting` only for a live meeting, and `incoming_call` for a 
 has not been answered. A transport also hands back the switches it received: the
 application polls `take_commands()` and applies `StatusCommand::SetCamera`,
 `SetMicrophone` and `SetHand` through the same call actions as the buttons, so a
-transport never calls into the interface thread. The camera, microphone and hand actions
-remember the request before the call loop confirms it, so two switches in one tick are
-applied in order instead of collapsing to the first.
+transport never calls into the interface thread. The camera and microphone actions keep
+the request that is in flight apart from the confirmed state: two switches for the same
+value in one tick send one command, and a start the call loop refuses leaves the
+confirmed state off, so a retried `ON` is sent again instead of reporting a camera or
+microphone that never opened.
 
 The presence sensor has five values. `invisible` is the user who chose "Offline" in Teams
 while the app runs; `offline` is no session at all, which is also what a closed app leaves
@@ -51,9 +53,12 @@ rule for CalDAV credentials (ADR 0019): it lives in the OS keyring under
 `rusty-teams.mqtt`, keyed by the install id, and the settings document keeps it only as
 the fallback when the keyring is unavailable (no Secret Service, a failed unlock, a failed
 write). A document from before that rule is moved into the keyring on the next launch,
-and the keyring is read only when a server is configured. The page masks the password, it
-is never written to a log, and `MqttSettings` masks it in `Debug`, so `{:?}` on the whole
-document cannot leak it.
+and the keyring is read only when a server is configured. When a keyring write fails, a
+marker records that the document owns the latest choice, including a cleared password, so
+an older keyring entry can never bring back a password the user replaced or deleted; the
+move to the keyring is retried on the next save. The page masks the password, it is never
+written to a log, and `MqttSettings` masks it in `Debug`, so `{:?}` on the whole document
+cannot leak it.
 
 One retained document holds every value:
 
@@ -71,22 +76,31 @@ discovery documents are retained.
 The node is `rusty_teams` plus the install id, plus the account when the app knows one,
 so two accounts on one broker do not overwrite each other. A prefix with `+`, `#` or a
 NUL would break the protocol, so it is rejected in the page and the default is used for
-topics if one was stored before; a pasted `mqtt://broker/path` loses its scheme and path
-in the host field. Discovery documents go under
+topics if one was stored before; a pasted `mqtt://broker/path` loses its scheme, path and
+port in the host field, because the port has its own field. A pasted `mqtts://` or
+`ssl://` host turns TLS on, so a secure scheme can never end up on a plaintext
+connection with the credentials in the clear; plaintext stays possible when the user
+chooses it explicitly. Discovery documents go under
 `homeassistant/{sensor|switch|binary_sensor}/{node}/{object}/config`, retained, and every
-entity reads the one state document through a `value_template`. Discovery is on by
-default; turning it off removes the entities. Home Assistant entity names and the
-manufacturer stay English like the rest of the discovery document; they are not part of
-the app catalogs.
+entity reads the one state document through a `value_template`. A broker that accepts the
+connection and the state topic but refuses a `/set` subscription is reported on the
+settings page: the switch would never deliver a command, while the state keeps being
+published. Discovery is on by default; turning it off removes the entities. Home Assistant
+entity names and the manufacturer stay English like the rest of the discovery document;
+they are not part of the app catalogs.
 
 The last will carries the whole off document (`presence: offline`, everything else off),
 retained, so a crash changes every sensor at once instead of leaving some stale. A closed
 app keeps its device in Home Assistant with every value off: dropping the publisher
 publishes the same document before the clean disconnect, and the will covers the cases
 where the process dies without publishing. The off document is published once more after
-the connection is up, because a will from a superseded session can land just after it. A
-clean disconnect is only sent when that off document was accepted, so a full request
-queue lets the will fire instead of leaving a live retained state.
+the connection is up, for a few seconds, because a will from a superseded session can land
+just after it. A clean disconnect is only sent when that off document was accepted, so a
+full request queue lets the will fire instead of leaving a live retained state. Quitting
+drops the publisher and then waits for the final publish within the cleanup deadline
+before the process leaves; the will remains the fallback when the broker does not
+acknowledge it. No state is published before the bridge has submitted a snapshot, so a
+launch does not show `offline` while the presence is still loading.
 
 When the broker is unreachable the app retries with a 2 to 60 second backoff. Presence or
 call changes keep the latest snapshot in the watch channel for the next connection instead
@@ -102,4 +116,13 @@ and settings page later. Anyone who can publish to the broker can switch the cam
 microphone and hand, which the page says next to the topics; a broker that needs
 credentials is the way to keep that closed. The TLS setup trusts the system store only,
 so a self-signed home broker is not supported yet. Turning the server off sends the off
-document; turning discovery off removes the entities instead of leaving them behind.
+document; turning discovery off removes the entities on the next connection instead of
+leaving them behind, because removing them needs a broker connection and publishing
+being off leaves none.
+
+The publisher belongs to the account's home organization, and the settings page of a
+guest organization edits that same publisher. A call that a guest organization holds is
+therefore not reported, and the switches act on the home organization's call; following
+the guest call would need one bridge reading every organization's call holder, which is
+left for a follow-up. Account presence, the settings and the password are shared, so the
+usual case of one signed-in organization is unaffected.

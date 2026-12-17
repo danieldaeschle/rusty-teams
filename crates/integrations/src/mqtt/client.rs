@@ -6,8 +6,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rumqttc::{
-    AsyncClient, Event, EventLoop, LastWill, MqttOptions, Packet, Publish, QoS, TlsConfiguration,
-    Transport,
+    AsyncClient, Event, EventLoop, LastWill, MqttOptions, Packet, Publish, QoS,
+    SubscribeReasonCode, TlsConfiguration, Transport,
 };
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -22,6 +22,9 @@ const KEEP_ALIVE: Duration = Duration::from_secs(30);
 const RECONNECT_MIN: Duration = Duration::from_secs(2);
 const RECONNECT_MAX: Duration = Duration::from_secs(60);
 const RETRY_STATE: Duration = Duration::from_millis(500);
+/// How many times the current state is sent again after a connect, so a will from the
+/// session it replaced cannot leave the off document on the broker for good.
+const REPAIR_ROUNDS: u8 = 6;
 const CLEANUP_FLUSH: Duration = Duration::from_secs(2);
 const CLEANUP_IDLE: Duration = Duration::from_millis(200);
 const MAX_ERROR_CHARS: usize = 160;
@@ -69,6 +72,23 @@ fn lock_sessions() -> MutexGuard<'static, HashMap<String, u64>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Waits until every publisher task has finished its final publish, or the deadline
+/// passes. Dropping a [`MqttPublisher`] only starts the cleanup, which runs on the
+/// network runtime; a quit calls this after the interface loop returns so the off
+/// document leaves before the process does. The last will stays the fallback.
+pub fn wait_for_shutdown(deadline: Duration) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        if lock_sessions().is_empty() {
+            return true;
+        }
+        if start.elapsed() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn lock_commands(queue: &Mutex<Vec<StatusCommand>>) -> MutexGuard<'_, Vec<StatusCommand>> {
     queue
         .lock()
@@ -96,7 +116,7 @@ fn session_key(settings: &MqttSettings, node_id: &str, topics: &MqttTopics) -> S
 /// value publishes that state, and the retained last will does the same when the process
 /// dies without a chance to publish.
 pub struct MqttPublisher {
-    updates: watch::Sender<StatusSnapshot>,
+    updates: watch::Sender<Option<StatusSnapshot>>,
     commands: Arc<Mutex<Vec<StatusCommand>>>,
     status: Arc<Mutex<PublisherStatus>>,
 }
@@ -114,7 +134,7 @@ impl MqttPublisher {
         let node_id = settings.node_id(account);
         let topics = settings.topics(account);
         let session = Session::register(session_key(&settings, &node_id, &topics));
-        let (updates, receiver) = watch::channel(StatusSnapshot::default());
+        let (updates, receiver) = watch::channel(None);
         let commands = Arc::new(Mutex::new(Vec::new()));
         let task_commands = commands.clone();
         let status = Arc::new(Mutex::new(PublisherStatus::default()));
@@ -143,10 +163,10 @@ impl MqttPublisher {
 impl StatusPublisher for MqttPublisher {
     fn publish(&self, status: &StatusSnapshot) {
         let _ = self.updates.send_if_modified(|current| {
-            if current == status {
+            if current.as_ref() == Some(status) {
                 return false;
             }
-            *current = *status;
+            *current = Some(*status);
             true
         });
     }
@@ -187,7 +207,7 @@ async fn run(
     node_id: String,
     topics: MqttTopics,
     device: MqttDevice,
-    mut updates: watch::Receiver<StatusSnapshot>,
+    mut updates: watch::Receiver<Option<StatusSnapshot>>,
     commands: Arc<Mutex<Vec<StatusCommand>>>,
     status: Arc<Mutex<PublisherStatus>>,
     session: Session,
@@ -230,7 +250,10 @@ async fn run(
 /// snapshot in the watch channel, which the next connection publishes; they must not
 /// shorten the wait, or a busy call during an outage turns the backoff into a tight
 /// reconnect loop. Returns false when the publisher was dropped.
-async fn wait_backoff(updates: &mut watch::Receiver<StatusSnapshot>, backoff: Duration) -> bool {
+async fn wait_backoff(
+    updates: &mut watch::Receiver<Option<StatusSnapshot>>,
+    backoff: Duration,
+) -> bool {
     let sleep = tokio::time::sleep(backoff);
     tokio::pin!(sleep);
     loop {
@@ -251,7 +274,7 @@ async fn connect(
     node_id: &str,
     topics: &MqttTopics,
     device: &MqttDevice,
-    updates: &mut watch::Receiver<StatusSnapshot>,
+    updates: &mut watch::Receiver<Option<StatusSnapshot>>,
     commands: &Mutex<Vec<StatusCommand>>,
     status: &Arc<Mutex<PublisherStatus>>,
     session: &Session,
@@ -272,28 +295,76 @@ async fn connect(
     let (client, mut eventloop) = AsyncClient::new(options, CLIENT_CAPACITY);
     let mut connected = false;
     let mut pending = false;
+    let mut repairs = 0;
+    // A snapshot can arrive after the connect; the repair window starts with the first
+    // state this session actually publishes, not with the handshake.
+    let mut first_publish = false;
     loop {
-        tokio::select! {
-            event = eventloop.poll() => match event {
+        // Before the handshake completes, wait for the event loop alone. Cancelling
+        // `poll()` on a status change would restart rumqttc's connection timeout, so a
+        // broker that accepts TCP but never sends CONNACK could keep the attempt alive
+        // forever while the snapshots change. The latest snapshot is published at
+        // CONNACK; a dropped publisher is noticed by the next poll or the timeout.
+        if !connected {
+            match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     // The switches are the only thing the broker sends us; the state and
                     // the discovery documents are ours alone.
                     let _ = client.try_subscribe(topics.camera_set.clone(), QoS::AtLeastOnce);
                     let _ = client.try_subscribe(topics.microphone_set.clone(), QoS::AtLeastOnce);
                     let _ = client.try_subscribe(topics.raise_hand_set.clone(), QoS::AtLeastOnce);
+                    // A snapshot that has not been submitted is not a state yet:
+                    // publishing the default would claim `offline` at startup.
+                    let snapshot = *updates.borrow();
                     let Some(()) = session.while_current(|| {
                         announce(&client, settings, node_id, topics, device);
-                        let _ = publish_state(&client, topics, &updates.borrow());
+                        if let Some(snapshot) = snapshot {
+                            let _ = publish_state(&client, topics, &snapshot);
+                        }
                     }) else {
                         return SessionEnd::Closed;
                     };
                     connected = true;
                     set_status(status, true, None);
                     // A will from a superseded session may still be in flight and land
-                    // after this publish; one more send repairs that instead of leaving
-                    // every sensor on the off document. It is also the retry when the
-                    // request queue was full.
+                    // after this session's first publish, so the current state is sent
+                    // again for a bounded time. It is also the retry when the request
+                    // queue was full.
                     pending = true;
+                    repairs = if snapshot.is_some() { REPAIR_ROUNDS } else { 0 };
+                    first_publish = snapshot.is_none();
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return SessionEnd::Lost {
+                        error: short_error(error),
+                        connected,
+                    };
+                }
+            }
+            continue;
+        }
+        tokio::select! {
+            event = eventloop.poll() => match event {
+                Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                    // A second CONNACK only follows a reconnection inside one poll; the
+                    // subscriptions and the state are sent again.
+                    let _ = client.try_subscribe(topics.camera_set.clone(), QoS::AtLeastOnce);
+                    let _ = client.try_subscribe(topics.microphone_set.clone(), QoS::AtLeastOnce);
+                    let _ = client.try_subscribe(topics.raise_hand_set.clone(), QoS::AtLeastOnce);
+                    let snapshot = *updates.borrow();
+                    if session.while_current(|| {
+                        announce(&client, settings, node_id, topics, device);
+                        if let Some(snapshot) = snapshot {
+                            let _ = publish_state(&client, topics, &snapshot);
+                        }
+                    }).is_none() {
+                        return SessionEnd::Closed;
+                    }
+                    set_status(status, true, None);
+                    pending = true;
+                    repairs = if snapshot.is_some() { REPAIR_ROUNDS } else { 0 };
+                    first_publish = snapshot.is_none();
                 }
                 Ok(Event::Incoming(Packet::Publish(publish))) => {
                     if let Some(command) = switch_command(topics, &publish) {
@@ -306,6 +377,15 @@ async fn connect(
                         });
                     }
                 }
+                // A broker can accept the connection and the state topic but refuse a
+                // `/set` subscription; the affected switch then never delivers a
+                // command. Report it instead of showing a working integration.
+                Ok(Event::Incoming(Packet::SubAck(suback))) => {
+                    if let Some(error) = refused_switches(&suback) {
+                        log::warn!("MQTT: {error}");
+                        set_status(status, true, Some(error));
+                    }
+                }
                 Ok(_) => {}
                 Err(error) => {
                     return SessionEnd::Lost {
@@ -316,23 +396,46 @@ async fn connect(
             },
             changed = updates.changed() => {
                 if changed.is_err() {
-                    if connected {
-                        cleanup(&client, &mut eventloop, topics, session).await;
-                    }
+                    cleanup(&client, &mut eventloop, topics, session).await;
                     return SessionEnd::Closed;
                 }
-                if connected {
-                    match session.while_current(|| publish_state(&client, topics, &updates.borrow())) {
-                        Some(sent) => pending = !sent,
-                        None => return SessionEnd::Closed,
+                let snapshot = *updates.borrow();
+                let Some(sent) = session.while_current(|| match snapshot {
+                    Some(snapshot) => publish_state(&client, topics, &snapshot),
+                    None => true,
+                }) else {
+                    return SessionEnd::Closed;
+                };
+                pending = !sent;
+                if sent {
+                    // The first state this session published starts the repair window,
+                    // so a will from the session it replaced cannot keep the off
+                    // document on the broker.
+                    if first_publish {
+                        first_publish = false;
+                        repairs = REPAIR_ROUNDS;
                     }
+                    repairs = repairs.saturating_sub(1);
                 }
             }
-            // A full request queue is retried after the event loop has drained it.
-            _ = tokio::time::sleep(RETRY_STATE), if pending => {
-                match session.while_current(|| publish_state(&client, topics, &updates.borrow())) {
-                    Some(sent) => pending = !sent,
-                    None => return SessionEnd::Closed,
+            // A full request queue is retried after the event loop has drained it, and
+            // the state is republished a few times so a late will cannot keep the off
+            // document on the broker.
+            _ = tokio::time::sleep(RETRY_STATE), if pending || repairs > 0 => {
+                let snapshot = *updates.borrow();
+                let Some(sent) = session.while_current(|| match snapshot {
+                    Some(snapshot) => publish_state(&client, topics, &snapshot),
+                    None => true,
+                }) else {
+                    return SessionEnd::Closed;
+                };
+                pending = !sent;
+                if sent {
+                    if first_publish {
+                        first_publish = false;
+                        repairs = REPAIR_ROUNDS;
+                    }
+                    repairs = repairs.saturating_sub(1);
                 }
             }
         }
@@ -348,6 +451,22 @@ fn switch_command(topics: &MqttTopics, publish: &Publish) -> Option<StatusComman
         return None;
     }
     command_from(topics, &publish.topic, &publish.payload)
+}
+
+/// The error a refused subscription leaves on the settings page, or `None` when every
+/// `/set` topic was accepted. The state topic is published regardless.
+fn refused_switches(suback: &rumqttc::SubAck) -> Option<String> {
+    let refused = suback
+        .return_codes
+        .iter()
+        .filter(|code| matches!(code, SubscribeReasonCode::Failure))
+        .count();
+    (refused > 0).then(|| {
+        format!(
+            "the broker refused {refused} of the {} switch topics; the state is still published",
+            suback.return_codes.len()
+        )
+    })
 }
 
 fn options_for(settings: &MqttSettings, node_id: &str, topics: &MqttTopics) -> MqttOptions {
@@ -580,16 +699,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_refused_switch_subscription_is_reported() {
+        let accepted = rumqttc::SubAck::new(
+            1,
+            vec![
+                SubscribeReasonCode::Success(QoS::AtLeastOnce),
+                SubscribeReasonCode::Success(QoS::AtLeastOnce),
+                SubscribeReasonCode::Success(QoS::AtLeastOnce),
+            ],
+        );
+        assert_eq!(refused_switches(&accepted), None);
+        let refused = rumqttc::SubAck::new(
+            2,
+            vec![
+                SubscribeReasonCode::Failure,
+                SubscribeReasonCode::Success(QoS::AtLeastOnce),
+                SubscribeReasonCode::Failure,
+            ],
+        );
+        let error = refused_switches(&refused).expect("reported");
+        assert!(error.contains("2 of the 3"), "{error}");
+        assert!(error.contains("state is still published"), "{error}");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_status_change_never_shortens_the_reconnect_wait() {
-        let (updates, mut receiver) = watch::channel(StatusSnapshot::default());
+        let (updates, mut receiver) = watch::channel(None);
         // A change that landed just before the backoff starts, as a call would during an
         // outage, must be consumed without ending the wait.
         updates
-            .send(StatusSnapshot {
+            .send(Some(StatusSnapshot {
                 in_call: true,
                 ..StatusSnapshot::default()
-            })
+            }))
             .unwrap();
         let start = tokio::time::Instant::now();
         assert!(wait_backoff(&mut receiver, RECONNECT_MIN).await);
@@ -598,7 +741,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn dropping_the_publisher_ends_the_reconnect_wait() {
-        let (updates, mut receiver) = watch::channel(StatusSnapshot::default());
+        let (updates, mut receiver) = watch::channel(None);
         drop(updates);
         assert!(!wait_backoff(&mut receiver, RECONNECT_MAX).await);
     }

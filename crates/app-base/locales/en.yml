@@ -429,7 +429,7 @@ settings:
     enabled: "Publish my status"
     enabled_detail: "Presence and call state go to the broker"
     home_assistant: "Home Assistant discovery"
-    home_assistant_detail: "Creates the status sensors and the camera, microphone and raise-hand switches"
+    home_assistant_detail: "Creates the status sensors and the camera, microphone and raise-hand switches; turning it off removes them on the next connection"
     host: "Broker"
     host_detail: "Host name or IP address"
     last_error: "Could not connect: %{error}"

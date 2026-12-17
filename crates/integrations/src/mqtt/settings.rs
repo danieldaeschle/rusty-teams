@@ -168,15 +168,43 @@ pub fn stores_password(store: &Store) -> bool {
         .unwrap_or(false)
 }
 
-/// A pasted `mqtt://broker.local:1883/` would be looked up with the scheme and the path
-/// still attached, so the host field only keeps the name. The port has its own field.
+/// A pasted `mqtt://broker.local:1883/` would be looked up with the scheme, the port and
+/// the path still attached, so the host field only keeps the name. The port has its own
+/// field and is authoritative; leaving one in the host would make rumqttc look up
+/// `broker.local:1883:1883`.
 pub fn normalize_host(host: &str) -> String {
     let host = host.trim();
     let host = ["mqtt://", "mqtts://", "ssl://", "tcp://"]
         .iter()
         .find_map(|scheme| host.strip_prefix(scheme))
         .unwrap_or(host);
-    host.split('/').next().unwrap_or_default().trim().to_owned()
+    let host = host.split('/').next().unwrap_or_default().trim();
+    // Brackets keep an IPv6 address apart from the colons inside it, so only a port
+    // after the closing bracket is removed there.
+    let host = match host.strip_prefix('[') {
+        Some(rest) => match rest.find(']') {
+            Some(close) => &host[..close + 2],
+            None => host,
+        },
+        None => match host.rsplit_once(':') {
+            Some((name, port))
+                if !name.contains(':')
+                    && !port.is_empty()
+                    && port.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                name
+            }
+            _ => host,
+        },
+    };
+    host.trim().to_owned()
+}
+
+/// Whether a pasted host asked for TLS with its scheme. The settings page turns the TLS
+/// switch on for these, so a `mqtts://` host can never end up on a plaintext connection.
+pub fn secure_scheme(host: &str) -> bool {
+    let host = host.trim();
+    host.starts_with("mqtts://") || host.starts_with("ssl://")
 }
 
 fn new_install_id() -> String {
@@ -390,6 +418,29 @@ mod tests {
         assert_eq!(normalize_host("tcp://broker.local/path"), "broker.local");
         assert_eq!(normalize_host("broker.local"), "broker.local");
         assert_eq!(normalize_host("mqtt://"), "");
+    }
+
+    #[test]
+    fn a_pasted_port_leaves_the_host_alone() {
+        // The port field is sent next to the host, so a second one here would make
+        // rumqttc look up `broker.local:1883:1883`.
+        assert_eq!(normalize_host("mqtt://broker.local:1883/"), "broker.local");
+        assert_eq!(normalize_host("broker.local:1884"), "broker.local");
+        assert_eq!(normalize_host("[::1]:1883"), "[::1]");
+        assert_eq!(normalize_host("[::1]"), "[::1]");
+        assert_eq!(normalize_host("::1"), "::1");
+        assert_eq!(
+            normalize_host("broker.local:notaport"),
+            "broker.local:notaport"
+        );
+    }
+
+    #[test]
+    fn a_secure_scheme_is_recognised_before_it_is_stripped() {
+        assert!(secure_scheme("mqtts://broker.local"));
+        assert!(secure_scheme("  ssl://broker.local:8883  "));
+        assert!(!secure_scheme("mqtt://broker.local"));
+        assert!(!secure_scheme("broker.local:8883"));
     }
 
     #[test]

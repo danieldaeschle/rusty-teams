@@ -22,6 +22,8 @@ const KEYS: &[&str] = &[
     "main_window_bounds",
     "mcp.settings",
     "mcp_servers",
+    "mqtt.password_owner",
+    "mqtt.settings",
     "notifications.settings",
     "notify_paused_until",
     "notify_weekly_pause",
@@ -70,6 +72,9 @@ mod tests {
         guest.take_app_settings_from(home.clone());
         guest.set_meta("appearance.settings", "dark").unwrap();
         guest.set_meta("call_mic", "usb").unwrap();
+        guest
+            .set_meta("mqtt.settings", "{\"enabled\":true}")
+            .unwrap();
         guest.set_meta("call_speed_dial", "guest people").unwrap();
         guest.set_meta("me_user_id", "guest-me").unwrap();
         assert_eq!(
@@ -78,6 +83,10 @@ mod tests {
         );
         assert_eq!(guest.meta("call_mic").unwrap().as_deref(), Some("usb"));
         assert_eq!(home.meta("call_mic").unwrap().as_deref(), Some("usb"));
+        assert_eq!(
+            home.meta("mqtt.settings").unwrap().as_deref(),
+            Some("{\"enabled\":true}")
+        );
         assert_eq!(home.meta("call_speed_dial").unwrap(), None);
         assert_eq!(home.meta("me_user_id").unwrap(), None);
         assert_eq!(

@@ -351,7 +351,10 @@ fn main() {
                     .map(|orgs| orgs.read(cx).states())
                     .unwrap_or_default();
                 for state in states {
-                    state.update(cx, |state, _| state.write_call_reports_on_quit());
+                    state.update(cx, |state, _| {
+                        state.stop_status_publisher();
+                        state.write_call_reports_on_quit();
+                    });
                 }
                 // On macOS `run` never returns (NSApp terminates the process), so the
                 // cleanup after it never runs. Stop the managed Chrome here instead.
@@ -474,6 +477,10 @@ fn main() {
             })
             .detach();
         });
+    // Quitting dropped the publishers; their off publish runs on the network runtime.
+    // Wait for it within the cleanup deadline so the broker does not keep the last
+    // values until it notices the disconnect. The last will is the fallback.
+    let _ = integrations::mqtt::wait_for_shutdown(std::time::Duration::from_millis(2500));
     presence.on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
     #[cfg(target_os = "linux")]
     if let Some(browser) = browser_on_exit {
