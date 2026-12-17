@@ -1139,6 +1139,7 @@ dependencies = [
  "futures-util",
  "libc",
  "log",
+ "rusqlite",
  "serde",
  "serde_json",
  "session",
