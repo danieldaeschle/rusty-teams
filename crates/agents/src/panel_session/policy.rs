@@ -61,6 +61,36 @@ pub fn is_read_only_teams_tool(name: &str) -> bool {
     READ_ONLY_TEAMS_TOOLS.contains(&name)
 }
 
+fn is_known_teams_tool(name: &str) -> bool {
+    READ_ONLY_TEAMS_TOOLS.contains(&name)
+        || ACTION_BASE_TEAMS_TOOLS.contains(&name)
+        || ACTION_WAKEUP_TEAMS_TOOLS.contains(&name)
+}
+
+/// True when the call names the `teams` MCP server outright: in its MCP metadata, or with an
+/// `mcp__teams__` / `teams__` tool name. A bare `teams/` or `teams:` title may be a file path.
+fn names_teams_server_explicitly(tool_call: &Value) -> bool {
+    let meta_server = tool_call
+        .pointer("/_meta/mcp")
+        .or_else(|| tool_call.pointer("/meta/mcp"))
+        .and_then(|meta| {
+            meta.get("serverName")
+                .or_else(|| meta.get("server_name"))
+                .or_else(|| meta.get("server"))
+        })
+        .and_then(Value::as_str);
+    if meta_server == Some("teams") {
+        return true;
+    }
+    ["toolName", "name", "title"]
+        .into_iter()
+        .filter_map(|key| tool_call.get(key).and_then(Value::as_str))
+        .any(|name| {
+            let name = name.trim();
+            name.starts_with("mcp__teams__") || name.starts_with("teams__")
+        })
+}
+
 fn is_action_teams_tool(name: &str, allow_wakeups: bool) -> bool {
     is_read_only_teams_tool(name)
         || ACTION_BASE_TEAMS_TOOLS.contains(&name)
@@ -117,10 +147,13 @@ pub fn is_allowed_acp_tool_call_for(
             if kind.is_some_and(|kind| DENIED_BUILD_ACP_KINDS.contains(&kind)) {
                 return false;
             }
-            // A recognised Teams tool is decided by the Teams allowlist alone. It must never fall
-            // through to the filesystem check, or a denied tool (such as `schedule_wakeup` when the
-            // adapter cannot resume) could be approved because it also carries in-root locations.
-            if let Some(tool) = extract_teams_mcp_tool(tool_call) {
+            // A Teams tool is decided by the Teams allowlist alone. It must never fall through to
+            // the filesystem check, or a denied tool (such as `schedule_wakeup` when the adapter
+            // cannot resume) could be approved because it also carries in-root locations. A title
+            // that only looks like `teams/...` (an edit of a file in a `teams` folder) is not one.
+            if let Some(tool) = extract_teams_mcp_tool(tool_call)
+                && (is_known_teams_tool(tool) || names_teams_server_explicitly(tool_call))
+            {
                 return is_action_teams_tool(tool, allow_wakeups);
             }
             if !matches!(kind, Some("edit" | "read" | "search")) {
@@ -517,6 +550,18 @@ mod tests {
         });
         assert!(!is_allowed_acp_tool_call_for(
             &wakeup_with_locations,
+            AcpPermissionPolicy::ActionBuild,
+            root,
+            false,
+        ));
+        // An edit of a file in a `teams/` folder is a file edit, judged by its locations.
+        let edit_teams_folder = json!({
+            "kind": "edit",
+            "title": "teams/notes.md: old => new",
+            "locations": [{ "path": format!("{}/teams/notes.md", root.unwrap()) }],
+        });
+        assert!(is_allowed_acp_tool_call_for(
+            &edit_teams_folder,
             AcpPermissionPolicy::ActionBuild,
             root,
             false,

@@ -1,5 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -297,8 +298,13 @@ fn append_codex_models(page: &Value, out: &mut Vec<PanelModelOption>) {
 
 enum StartupResult {
     Ready(CodexProcess),
-    Interrupted { should_exit: bool },
+    Interrupted {
+        should_exit: bool,
+    },
     Failed(String),
+    /// The saved session could not be reopened because the transport failed (not because the
+    /// agent rejected it). The process is gone; the next question starts a fresh session.
+    ResumeFailed(String),
 }
 
 async fn spawn_and_initialize(
@@ -342,6 +348,7 @@ async fn spawn_and_initialize(
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
+    let resume_transport_failed = AtomicBool::new(false);
 
     let handshake_result = {
         let handshake = async {
@@ -397,6 +404,7 @@ async fn spawn_and_initialize(
                     // Only a rejected resume falls back to a fresh thread. A transport failure
                     // means this process is unusable, so it is reported instead of reused.
                     Err(error) if !error.is_rejection() || writer.is_poisoned() => {
+                        resume_transport_failed.store(true, Ordering::SeqCst);
                         return Err(String::from(error));
                     }
                     Err(_) => {
@@ -484,6 +492,9 @@ async fn spawn_and_initialize(
             if cancelled {
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
                 return StartupResult::Interrupted { should_exit };
+            }
+            if resume_transport_failed.load(Ordering::SeqCst) {
+                return StartupResult::ResumeFailed(message);
             }
             return StartupResult::Failed(message);
         }
@@ -614,6 +625,17 @@ pub(crate) async fn run_actor(
                             let _ = done.send(PanelTurnOutcome::Failed {
                                 message,
                                 session_id: active_thread_id.clone(),
+                            });
+                            continue;
+                        }
+                        StartupResult::ResumeFailed(message) => {
+                            // Retrying the same resume would fail the same way on every question:
+                            // forget it, so the next question starts a fresh session.
+                            active_thread_id = None;
+                            let _ = events.send(PanelSessionEvent::SessionReset);
+                            let _ = done.send(PanelTurnOutcome::Failed {
+                                message,
+                                session_id: None,
                             });
                             continue;
                         }

@@ -170,12 +170,21 @@ fn merge_panel_write(
     mut write: PanelSessionWrite,
 ) -> SavedPanelSession {
     let Some(existing) = existing else {
-        let mut turns: Vec<SavedPanelTurn> =
-            write.turns.into_iter().map(|write| write.turn).collect();
+        // A view that holds committed turns loaded a record that is gone now (cleared by New chat
+        // and then evicted by the session limit, or evicted itself). Only what it started since
+        // is kept, without the old native session, so the cleared transcript stays cleared.
+        let record_vanished = write.turns.iter().any(|turn| turn.committed);
+        let mut turns: Vec<SavedPanelTurn> = write
+            .turns
+            .into_iter()
+            .filter(|turn| !turn.committed)
+            .map(|write| write.turn)
+            .collect();
         retain_latest_turns(&mut turns);
         let (session_id, context_sent) = match write.session_id {
-            SessionIdWrite::Set(id) => (Some(id), write.context_sent),
-            SessionIdWrite::Keep => (None, write.context_sent),
+            SessionIdWrite::Set(id) if !record_vanished => (Some(id), write.context_sent),
+            SessionIdWrite::Set(_) => (None, false),
+            SessionIdWrite::Keep => (None, write.context_sent && !record_vanished),
             SessionIdWrite::Detach { .. } => (None, false),
         };
         return SavedPanelSession {
@@ -626,6 +635,25 @@ mod tests {
         assert_eq!(prompts(&saved), ["New question"]);
         assert_eq!(saved.session_id, None);
         assert_eq!(saved.generation, 1);
+    }
+
+    #[test]
+    fn a_window_whose_record_vanished_cannot_bring_it_back() {
+        let store = Store::open_in_memory().unwrap();
+        let old = turn("t1", "Old question", "Old answer");
+        let saved = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[old],
+                &[turn("t2", "New question", "New answer")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(prompts(&saved), ["New question"]);
+        assert_eq!(saved.session_id, None);
+        assert!(!saved.context_sent);
     }
 
     #[test]
