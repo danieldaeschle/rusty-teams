@@ -1,19 +1,21 @@
 use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::BufReader;
-use tokio::process::{Child, ChildStdout};
+use tokio::process::ChildStdout;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::invocation::wsl_tracked_stop;
 use crate::invocation::{Invocation, McpEndpoint, RunPlan};
 use crate::panel_session::jsonrpc::{
     INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
     parse_incoming,
+};
+use crate::panel_session::lifecycle::{
+    AgentChild, ResumeProgress, Startup, resumable_session, run_handshake, settle_turn,
+    stop_in_distro,
 };
 use crate::panel_session::policy::{
     AcpPermissionPolicy, friendly_tool_step, is_allowed_acp_tool_call_for,
@@ -22,8 +24,7 @@ use crate::panel_session::{
     CallbackWrite, MAX_STDERR_LINE_BYTES, PanelModelOption, PanelSessionConfig, PanelSessionEvent,
     PanelTurnOutcome, PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
     normalized_model_override, normalized_program, race_callback_write, read_bounded_line,
-    read_bounded_line_with_limit, resolve_session_cwd, spawn_stderr_collector, stop_in_distro,
-    wrap_environment,
+    read_bounded_line_with_limit, resolve_session_cwd, wrap_environment,
 };
 use crate::parse::RunEvent;
 use crate::profile::AgentProfile;
@@ -55,23 +56,21 @@ const COPILOT_PANEL_HARDENING_ARGS: [&str; 9] = [
 ];
 
 struct AcpProcess {
-    child: Child,
+    agent: AgentChild,
     writer: JsonRpcWriter,
     stdout: BufReader<ChildStdout>,
     line_buf: Vec<u8>,
-    stderr_tail: Arc<Mutex<VecDeque<String>>>,
-    stderr_task: tokio::task::JoinHandle<()>,
     session_id: String,
-    started_fresh: bool,
-    system_prompt_sent: bool,
+    /// The session has not answered a prompt yet: the next one carries the system instructions and
+    /// the full context (`fresh_prompt`).
+    awaiting_first_prompt: bool,
     /// The agent advertised `session/close`: its session is closed before the process goes.
     close_supported: bool,
-    /// Ends the agent inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
-    wsl_stop: Option<Invocation>,
 }
 
 impl AcpProcess {
-    async fn shutdown(mut self) {
+    /// Ends an agent between two turns. Returns whether the stop is confirmed.
+    async fn shutdown(mut self) -> bool {
         if self.close_supported && !self.writer.is_poisoned() {
             close_session(
                 &mut self.writer,
@@ -81,15 +80,15 @@ impl AcpProcess {
             )
             .await;
         }
+        self.discard().await
+    }
+
+    /// Ends an agent whose turn went wrong or ignored Stop. It is not asked to close its session:
+    /// it is not expected to answer, and whoever stopped it would wait for that. Returns whether
+    /// the stop is confirmed.
+    async fn discard(self) -> bool {
         drop(self.writer);
-        if tokio::time::timeout(Duration::from_secs(2), self.child.wait())
-            .await
-            .is_err()
-        {
-            kill_child_process(&mut self.child).await;
-        }
-        stop_in_distro(self.wsl_stop.as_ref(), Some(&self.session_id)).await;
-        self.stderr_task.abort();
+        self.agent.finish(&[&self.session_id]).await
     }
 }
 
@@ -141,20 +140,6 @@ async fn close_session(
     })
     .await
     .unwrap_or(Ok::<(), String>(()));
-}
-
-enum StartupResult {
-    Ready(AcpProcess),
-    Interrupted {
-        should_exit: bool,
-        /// The agent rejected the saved session, so it is not reported back as resumable.
-        forget_session: bool,
-    },
-    Failed(String),
-    /// The saved session can no longer be used: the transport failed while reopening it, or the
-    /// agent rejected it and setting up the fresh replacement then failed. The process is gone;
-    /// the next question starts a fresh session.
-    ResumeFailed(String),
 }
 
 pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invocation, String> {
@@ -489,7 +474,7 @@ async fn initialize_agent(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Value, WaitError> {
     // Advertise no client-hosted fs/terminal capabilities. An ACP agent's own built-in tools are
     // governed by `session/request_permission` (plus any advertised read-only mode).
     let init_id = writer
@@ -519,15 +504,15 @@ async fn initialize_agent(
     Ok(init_result)
 }
 
-/// ACP has both sides agree on one version: an agent that answers with another one cannot be
-/// driven with v1 session requests. An answer without a version is taken as v1.
+/// ACP has both sides agree on one version, which the agent must name: one that answers with
+/// another, or with none, cannot be driven with v1 session requests.
 fn check_protocol_version(init_result: &Value) -> Result<(), String> {
     match init_result.get("protocolVersion") {
-        None => Ok(()),
         Some(version) if version.as_u64() == Some(ACP_PROTOCOL_VERSION) => Ok(()),
         Some(version) => Err(format!(
             "the ACP agent uses protocol version {version}, but Rusty Teams supports only version {ACP_PROTOCOL_VERSION}"
         )),
+        None => Err("the ACP agent did not name its protocol version".to_owned()),
     }
 }
 
@@ -574,21 +559,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     };
     let cwd = resolve_session_cwd(&profile.environment, &config.working_dir).await;
     let invocation = build_acp_invocation(&config)?;
-    let mut command = command_for(&invocation);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        kill_child_process(&mut child).await;
-        return Err("cannot attach to ACP agent pipes".to_owned());
-    };
-    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
@@ -599,7 +570,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
-            &stderr_tail,
+            &agent.stderr_tail,
             policy,
             None,
         )
@@ -610,7 +581,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
             &mut line_buf,
             &cwd,
             &json!([]),
-            &stderr_tail,
+            &agent.stderr_tail,
             policy,
             None,
         )
@@ -628,12 +599,8 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     {
         close_session(&mut writer, &mut stdout_reader, &mut line_buf, session_id).await;
     }
-    let result = discovered.map(|(models, ..)| models);
-
-    drop(writer);
-    kill_child_process(&mut child).await;
-    stderr_task.abort();
-    result
+    agent.kill(&[]).await;
+    discovered.map(|(models, ..)| models)
 }
 
 /// Settings' Test for an ACP agent: starts the configured command and completes a bounded
@@ -650,21 +617,7 @@ pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
         mcp_config_directory: None,
     };
     let invocation = build_acp_invocation(&config)?;
-    let mut command = command_for(&invocation);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        kill_child_process(&mut child).await;
-        return Err("cannot attach to ACP agent pipes".to_owned());
-    };
-    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
@@ -673,7 +626,7 @@ pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
-            &stderr_tail,
+            &agent.stderr_tail,
             AcpPermissionPolicy::PanelReadOnly,
             None,
         )
@@ -682,9 +635,7 @@ pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
     })
     .await
     .unwrap_or_else(|_| Err("no ACP answer within 10 seconds".to_owned()));
-    drop(writer);
-    kill_child_process(&mut child).await;
-    stderr_task.abort();
+    agent.kill(&[]).await;
     result
 }
 
@@ -810,40 +761,22 @@ async fn spawn_and_initialize(
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
     policy: AcpPermissionPolicy,
-) -> StartupResult {
+) -> Startup<AcpProcess> {
     let cwd = resolve_session_cwd(&config.profile.environment, &config.working_dir).await;
     let invocation = match build_acp_invocation(config) {
         Ok(invocation) => invocation,
-        Err(error) => return StartupResult::Failed(error),
+        Err(error) => return Startup::failed(error),
     };
-    let wsl_stop = wsl_tracked_stop(&invocation);
-    let mut command = command_for(&invocation);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            return StartupResult::Failed(format!("cannot start {}: {error}", invocation.program));
-        }
+    let (agent, stdin, stdout) = match AgentChild::launch(&invocation, &[]).await {
+        Ok(launched) => launched,
+        Err(message) => return Startup::failed(message),
     };
 
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        kill_child_process(&mut child).await;
-        return StartupResult::Failed("cannot attach to ACP agent pipes".to_owned());
-    };
-
-    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let stderr_tail = Arc::clone(&agent.stderr_tail);
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
-    let resume_transport_failed = AtomicBool::new(false);
-    // Set once the agent rejected the saved session and startup committed to a fresh one: from
-    // then on the old id is never reported back, whatever happens to the fresh setup.
-    let resume_rejected = AtomicBool::new(false);
+    let progress = ResumeProgress::default();
 
     let handshake_result = {
         let handshake = async {
@@ -899,8 +832,7 @@ async fn spawn_and_initialize(
             let mut replayed_history = false;
             let mut loaded: Option<(String, Value)> = None;
             if let Some(existing_id) = reopen_id {
-                // A failed write is a transport failure like a failed read: the process is
-                // unusable and the saved session is not retried on the next question.
+                progress.mark_requested();
                 let load_id = writer
                     .send_request(
                         "session/load",
@@ -910,8 +842,7 @@ async fn spawn_and_initialize(
                             "mcpServers": mcp_servers,
                         }),
                     )
-                    .await
-                    .inspect_err(|_| resume_transport_failed.store(true, Ordering::SeqCst))?;
+                    .await?;
                 match wait_for_handshake_response_observing(
                     &mut writer,
                     &mut stdout_reader,
@@ -936,8 +867,7 @@ async fn spawn_and_initialize(
                     // Only a rejected load falls back to a fresh session. A transport failure
                     // means this process is unusable, so it is reported instead of reused.
                     Err(error) if !error.is_rejection() || writer.is_poisoned() => {
-                        resume_transport_failed.store(true, Ordering::SeqCst);
-                        return Err(String::from(error));
+                        return Err(WaitError::Transport(error.into()));
                     }
                     Err(_) => {}
                 }
@@ -966,7 +896,7 @@ async fn spawn_and_initialize(
                 {
                     Ok(()) => {}
                     Err(error) if error.is_rejection() => keep_loaded = false,
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(error),
                 }
             }
 
@@ -975,10 +905,8 @@ async fn spawn_and_initialize(
                 _ => {
                     if resume_session_id.is_some() {
                         // Startup committed to a fresh session (the agent cannot reopen sessions,
-                        // rejected this one, or would keep another model): from then on the old
-                        // id is never reported back, whatever happens to the fresh setup.
-                        resume_rejected.store(true, Ordering::SeqCst);
-                        let _ = events.send(PanelSessionEvent::SessionReset);
+                        // rejected this one, or would keep another model).
+                        progress.mark_replaced(events);
                     }
                     let (created_id, result) = create_new_session(
                         &mut writer,
@@ -1024,75 +952,34 @@ async fn spawn_and_initialize(
                 remember_default_model(&config.profile, &session_result);
             }
 
-            let prompt_accepted = !started_fresh && replayed_history;
-            Ok::<(String, bool, bool, bool), String>((
-                session_id,
-                started_fresh,
-                prompt_accepted,
-                close_supported,
-            ))
+            let awaiting_first_prompt = started_fresh || !replayed_history;
+            Ok((session_id, awaiting_first_prompt, close_supported))
         };
-
-        tokio::pin!(handshake);
-        loop {
-            tokio::select! {
-                biased;
-                command = commands.recv() => match command {
-                    Some(SessionCommand::Interrupt) => break Err((true, false, String::new())),
-                    Some(SessionCommand::Shutdown) | None => break Err((true, true, String::new())),
-                    Some(SessionCommand::Ask { done, .. }) => {
-                        let _ = done.send(PanelTurnOutcome::Failed {
-                            message: "another question is already running".to_owned(),
-                            session_id: resume_session_id
-                                .filter(|_| !resume_rejected.load(Ordering::SeqCst))
-                                .map(str::to_owned),
-                        });
-                    }
-                },
-                result = &mut handshake => match result {
-                    Ok(started) => break Ok(started),
-                    Err(message) => break Err((false, false, message)),
-                }
-            }
-        }
+        run_handshake(
+            handshake,
+            agent,
+            resume_session_id,
+            &progress,
+            events,
+            commands,
+        )
+        .await
     };
-
-    let (session_id, started_fresh, prompt_accepted, close_supported) = match handshake_result {
+    let ((session_id, awaiting_first_prompt, close_supported), agent) = match handshake_result {
         Ok(started) => started,
-        Err((cancelled, should_exit, message)) => {
-            drop(writer);
-            kill_child_process(&mut child).await;
-            stop_in_distro(wsl_stop.as_ref(), resume_session_id).await;
-            stderr_task.abort();
-            let forget_session = resume_rejected.load(Ordering::SeqCst);
-            if cancelled {
-                let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                return StartupResult::Interrupted {
-                    should_exit,
-                    forget_session,
-                };
-            }
-            if forget_session || resume_transport_failed.load(Ordering::SeqCst) {
-                return StartupResult::ResumeFailed(message);
-            }
-            return StartupResult::Failed(message);
-        }
+        Err(ended) => return ended,
     };
 
     let _ = events.send(PanelSessionEvent::SessionReady(session_id.clone()));
 
-    StartupResult::Ready(AcpProcess {
-        child,
+    Startup::Ready(AcpProcess {
+        agent,
         writer,
         stdout: stdout_reader,
         line_buf,
-        stderr_tail,
-        stderr_task,
         session_id,
-        started_fresh,
-        system_prompt_sent: prompt_accepted,
+        awaiting_first_prompt,
         close_supported,
-        wsl_stop,
     })
 }
 
@@ -1252,114 +1139,59 @@ pub(crate) async fn run_actor(
                 } else {
                     drain_queued_cancel(&mut commands, active_session_id.as_deref())
                 };
-                match pending {
-                    PendingCancel::None => {}
-                    PendingCancel::Interrupt => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_session_id.clone(),
-                        });
-                        continue;
+                if !matches!(pending, PendingCancel::None) {
+                    let should_exit = matches!(pending, PendingCancel::Shutdown);
+                    let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                    if should_exit && let Some(proc) = process.take() {
+                        proc.shutdown().await;
                     }
-                    PendingCancel::Shutdown => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_session_id.clone(),
-                        });
-                        if let Some(proc) = process.take() {
-                            proc.shutdown().await;
-                        }
+                    let outcome = PanelTurnOutcome::interrupted(String::new());
+                    settle_turn(outcome, &mut active_session_id, &events, done);
+                    if should_exit {
                         break;
                     }
+                    continue;
                 }
 
                 if process.is_none() {
+                    let saved = resumable_session(&mut active_session_id, &events);
                     match spawn_and_initialize(
                         &config,
-                        active_session_id.as_deref(),
+                        saved.as_deref(),
                         &events,
                         &mut commands,
                         AcpPermissionPolicy::PanelReadOnly,
                     )
                     .await
                     {
-                        StartupResult::Ready(spawned) => {
+                        Startup::Ready(spawned) => {
                             active_session_id = Some(spawned.session_id.clone());
                             process = Some(spawned);
                         }
-                        StartupResult::Interrupted {
-                            should_exit,
+                        Startup::Ended {
+                            outcome,
                             forget_session,
+                            should_exit,
                         } => {
                             if forget_session {
                                 active_session_id = None;
                             }
-                            let _ = done.send(PanelTurnOutcome::Interrupted {
-                                partial_text: String::new(),
-                                session_id: active_session_id.clone(),
-                            });
+                            settle_turn(outcome, &mut active_session_id, &events, done);
                             if should_exit {
                                 break;
                             }
                             continue;
                         }
-                        StartupResult::Failed(message) => {
-                            let _ = done.send(PanelTurnOutcome::Failed {
-                                message,
-                                session_id: active_session_id.clone(),
-                            });
-                            continue;
-                        }
-                        StartupResult::ResumeFailed(message) => {
-                            // Retrying the same resume would fail the same way on every question:
-                            // forget it, so the next question starts a fresh session.
-                            active_session_id = None;
-                            let _ = events.send(PanelSessionEvent::SessionReset);
-                            let _ = done.send(PanelTurnOutcome::Failed {
-                                message,
-                                session_id: None,
-                            });
-                            continue;
-                        }
-                    }
-                }
-
-                match drain_queued_cancel(&mut commands, active_session_id.as_deref()) {
-                    PendingCancel::None => {}
-                    PendingCancel::Interrupt => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_session_id.clone(),
-                        });
-                        continue;
-                    }
-                    PendingCancel::Shutdown => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_session_id.clone(),
-                        });
-                        if let Some(proc) = process.take() {
-                            proc.shutdown().await;
-                        }
-                        break;
                     }
                 }
 
                 let proc = process.as_mut().expect("process initialized above");
-                let base_prompt = if proc.started_fresh {
-                    &fresh_prompt
+                let turn_prompt = if !proc.awaiting_first_prompt {
+                    prompt
+                } else if config.system_prompt.is_empty() {
+                    fresh_prompt
                 } else {
-                    &prompt
-                };
-                let will_send_system = !proc.system_prompt_sent && !config.system_prompt.is_empty();
-                let turn_prompt = if will_send_system {
-                    format!("{}\n\n{base_prompt}", config.system_prompt)
-                } else {
-                    base_prompt.clone()
+                    format!("{}\n\n{fresh_prompt}", config.system_prompt)
                 };
                 let (outcome, keep_process, should_exit) = run_single_turn(
                     proc,
@@ -1380,20 +1212,21 @@ pub(crate) async fn run_actor(
                         } if !partial_text.is_empty()
                     );
                 if turn_accepted {
-                    proc.started_fresh = false;
-                    if will_send_system {
-                        proc.system_prompt_sent = true;
-                    }
+                    proc.awaiting_first_prompt = false;
                 }
                 if let Some(id) = outcome.session_id() {
                     active_session_id = Some(id.to_owned());
                 }
-                let _ = done.send(outcome);
                 // A poisoned writer may have left a partial frame on stdin: never reuse it.
                 let keep_process = keep_process && !proc.writer.is_poisoned();
                 if !keep_process && let Some(dead) = process.take() {
-                    dead.shutdown().await;
+                    if should_exit {
+                        dead.shutdown().await;
+                    } else {
+                        dead.discard().await;
+                    }
                 }
+                settle_turn(outcome, &mut active_session_id, &events, done);
                 if should_exit {
                     break;
                 }
@@ -1482,7 +1315,8 @@ async fn run_single_turn(
                     partial_text: String::new(),
                     session_id: Some(proc.session_id.clone()),
                 },
-                false,
+                // Nothing of the question was sent unless the writer says so (`is_poisoned`).
+                !should_exit,
                 should_exit,
             );
         }
@@ -1723,18 +1557,16 @@ async fn run_single_turn(
                             IncomingMessage::Response { .. } | IncomingMessage::MalformedResponse { .. } => {}
                         }
                     }
-                    _ => {
-                        let tail = proc
-                            .stderr_tail
-                            .lock()
-                            .ok()
-                            .and_then(|lines| lines.back().cloned());
+                    ended => {
                         if interrupt_requested {
                             return stopped_turn(streamed_text, &proc.session_id, events, false);
                         }
-                        let message = tail.unwrap_or_else(|| {
-                            "ACP agent exited before answering".to_owned()
-                        });
+                        let message = match ended {
+                            Err(error) => format!("failed reading from ACP agent: {error}"),
+                            Ok(_) => proc.agent.last_stderr().unwrap_or_else(|| {
+                                "ACP agent exited before answering".to_owned()
+                            }),
+                        };
                         return (
                             PanelTurnOutcome::Failed {
                                 message,
@@ -1925,6 +1757,7 @@ pub(crate) async fn run_oneshot_action(
                     stderr_tail: Vec::new(),
                 },
                 exit_code: None,
+                stop_unconfirmed: false,
             };
         }
     };
@@ -1935,20 +1768,22 @@ pub(crate) async fn run_oneshot_action(
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         kill_child_process(&mut child).await;
+        let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await;
         return RunOutcome {
             status: RunStatus::Failed {
                 message: "cannot attach to ACP agent pipes".to_owned(),
                 stderr_tail: Vec::new(),
             },
             exit_code: None,
+            stop_unconfirmed: !stopped,
         };
     };
 
-    let (stderr_tail, stderr_task) = {
-        let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
+    let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
+    let agent = {
         let task_tail = Arc::clone(&stderr_tail);
         let events = events.clone();
-        let task = tokio::spawn(async move {
+        let stderr_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut err_buf = Vec::new();
             while let Ok(Some(line)) =
@@ -1963,7 +1798,13 @@ pub(crate) async fn run_oneshot_action(
                 let _ = events.send(RunUpdate::Stderr(line));
             }
         });
-        (stderr_tail, task)
+        AgentChild {
+            child,
+            stderr_tail: Arc::clone(&stderr_tail),
+            stderr_task,
+            // Like the CLI runner, the plan's stop ends what the launcher left running (WSL).
+            wsl_stop: plan.stop.clone(),
+        }
     };
 
     let mut writer = JsonRpcWriter::new(stdin);
@@ -2046,12 +1887,10 @@ pub(crate) async fn run_oneshot_action(
             tokio::select! {
                 stop_result = &mut stop, if stop_armed => {
                     if stop_result.is_ok() {
-                        kill_child_process(&mut child).await;
-                        stop_in_distro(plan.stop.as_ref(), None).await;
-                        stderr_task.abort();
                         return RunOutcome {
                             status: RunStatus::Stopped,
                             exit_code: None,
+                            stop_unconfirmed: !agent.kill(&[]).await,
                         };
                     }
                     stop_armed = false;
@@ -2059,9 +1898,7 @@ pub(crate) async fn run_oneshot_action(
                 result = &mut handshake => match result {
                     Ok(started) => break (started, stop_armed),
                     Err(message) => {
-                        kill_child_process(&mut child).await;
-                        stop_in_distro(plan.stop.as_ref(), None).await;
-                        stderr_task.abort();
+                        let stopped = agent.kill(&[]).await;
                         let tail = stderr_tail
                             .lock()
                             .map(|lines| lines.iter().cloned().collect())
@@ -2072,6 +1909,7 @@ pub(crate) async fn run_oneshot_action(
                                 stderr_tail: tail,
                             },
                             exit_code: None,
+                            stop_unconfirmed: !stopped,
                         };
                     }
                 }
@@ -2091,18 +1929,13 @@ pub(crate) async fn run_oneshot_action(
         .unwrap_or(prompt);
 
     let mut proc = AcpProcess {
-        child,
+        agent,
         writer,
         stdout: stdout_reader,
         line_buf,
-        stderr_tail: Arc::clone(&stderr_tail),
-        stderr_task,
         session_id,
-        started_fresh: false,
-        system_prompt_sent: true,
+        awaiting_first_prompt: false,
         close_supported,
-        // Like the CLI runner, the plan's stop ends what the launcher left running (WSL).
-        wsl_stop: plan.stop.clone(),
     };
 
     let (panel_tx, mut panel_rx) = mpsc::unbounded_channel();
@@ -2138,7 +1971,7 @@ pub(crate) async fn run_oneshot_action(
         })
     });
 
-    let (outcome, _, _) = run_single_turn(
+    let (outcome, keep_process, _) = run_single_turn(
         &mut proc,
         &prompt,
         &panel_tx,
@@ -2158,16 +1991,24 @@ pub(crate) async fn run_oneshot_action(
         .lock()
         .map(|lines| lines.iter().cloned().collect())
         .unwrap_or_default();
-    proc.shutdown().await;
+    let stopped = if keep_process {
+        proc.shutdown().await
+    } else {
+        proc.discard().await
+    };
+    // What the turn came to stands; an unconfirmed stop is reported beside it.
+    let stop_unconfirmed = !stopped;
 
     match outcome {
         PanelTurnOutcome::Completed { final_text, .. } => RunOutcome {
             status: RunStatus::Completed { final_text },
             exit_code: Some(0),
+            stop_unconfirmed,
         },
         PanelTurnOutcome::Interrupted { .. } => RunOutcome {
             status: RunStatus::Stopped,
             exit_code: None,
+            stop_unconfirmed,
         },
         PanelTurnOutcome::Failed { message, .. } => RunOutcome {
             status: RunStatus::Failed {
@@ -2175,6 +2016,7 @@ pub(crate) async fn run_oneshot_action(
                 stderr_tail: tail,
             },
             exit_code: None,
+            stop_unconfirmed,
         },
     }
 }
@@ -2538,7 +2380,9 @@ mod tests {
     #[test]
     fn only_acp_v1_is_accepted_at_initialization() {
         assert!(check_protocol_version(&json!({ "protocolVersion": 1 })).is_ok());
-        assert!(check_protocol_version(&json!({})).is_ok());
+        let error = check_protocol_version(&json!({})).unwrap_err();
+        assert!(error.contains("did not name"), "{error}");
+        assert!(check_protocol_version(&json!({ "protocolVersion": null })).is_err());
         let error = check_protocol_version(&json!({ "protocolVersion": 2 })).unwrap_err();
         assert!(error.contains("version 2"), "{error}");
         assert!(check_protocol_version(&json!({ "protocolVersion": "1" })).is_err());

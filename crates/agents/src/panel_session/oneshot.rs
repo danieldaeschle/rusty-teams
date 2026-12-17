@@ -3,7 +3,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::action::AgentAction;
 use crate::invocation::{build_invocation, resume_invocation, supports_resume};
 use crate::panel_session::{
-    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand,
+    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel, SessionCommand,
+    drain_queued_cancel,
 };
 use crate::parse::RunEvent;
 use crate::runner::{RunStatus, RunUpdate, run};
@@ -135,6 +136,8 @@ async fn execute_turn(
             partial_text: String::new(),
             had_output: false,
         };
+        // Stop was accepted for this question, also when it came too late for the run to see it.
+        let mut stop_requested = false;
         let mut shutdown_requested = false;
 
         let outcome = loop {
@@ -144,11 +147,13 @@ async fn execute_turn(
                 command = commands.recv(), if !shutdown_requested => {
                     match command {
                         Some(SessionCommand::Interrupt) => {
+                            stop_requested = true;
                             if let Some(sender) = stop_tx.take() {
                                 let _ = sender.send(());
                             }
                         }
                         Some(SessionCommand::Shutdown) | None => {
+                            stop_requested = true;
                             shutdown_requested = true;
                             if let Some(sender) = stop_tx.take() {
                                 let _ = sender.send(());
@@ -165,7 +170,15 @@ async fn execute_turn(
             }
         };
 
-        // The run can end before its last updates were taken: they count the same.
+        // The run can end before the last commands and updates were taken: they count the same.
+        match drain_queued_cancel(commands, active_session_id.as_deref()) {
+            PendingCancel::None => {}
+            PendingCancel::Interrupt => stop_requested = true,
+            PendingCancel::Shutdown => {
+                stop_requested = true;
+                shutdown_requested = true;
+            }
+        }
         while let Ok(update) = update_rx.try_recv() {
             observed.apply(update, events);
         }
@@ -175,7 +188,13 @@ async fn execute_turn(
             had_output,
         } = observed;
 
-        match outcome.status {
+        let status = match outcome.status {
+            // A run that failed after Stop is a stopped question: it is neither reported as a
+            // failure nor asked again in a fresh session.
+            RunStatus::Failed { .. } if stop_requested => RunStatus::Stopped,
+            status => status,
+        };
+        match status {
             RunStatus::Completed { final_text } => {
                 *completed_any_turn = true;
                 if resumable {
@@ -207,12 +226,7 @@ async fn execute_turn(
             RunStatus::Failed { message, .. } => {
                 // Only fall back when the very first attempt to resume a persisted session fails
                 // before producing any output.
-                if should_resume
-                    && !*completed_any_turn
-                    && !had_output
-                    && !retried_fresh
-                    && !shutdown_requested
-                {
+                if should_resume && !*completed_any_turn && !had_output && !retried_fresh {
                     retried_fresh = true;
                     *active_session_id = None;
                     *session_established = false;

@@ -41,6 +41,13 @@ impl std::fmt::Display for WaitError {
     }
 }
 
+/// A failed write, or an answer that makes no sense: nothing an agent rejected.
+impl From<String> for WaitError {
+    fn from(message: String) -> Self {
+        Self::Transport(message)
+    }
+}
+
 impl From<WaitError> for String {
     fn from(error: WaitError) -> Self {
         match error {
@@ -71,8 +78,8 @@ pub enum IncomingMessage {
         method: String,
         params: Value,
     },
-    /// An answer to request `id` that carries both or neither of `result` and `error`. It is a
-    /// protocol violation, never a usable result: the request it answers has failed.
+    /// An answer to request `id` that carries both or neither of `result` and `error`, or an
+    /// `error` that is no JSON-RPC error object. It is a protocol violation, never a usable result: the request it answers has failed.
     MalformedResponse {
         id: Value,
     },
@@ -97,28 +104,27 @@ pub fn parse_incoming(line: &str) -> Option<IncomingMessage> {
             params: value.get("params").cloned().unwrap_or(Value::Null),
         }),
         (Some(id), None) => {
-            // JSON-RPC 2.0 requires exactly one of `result` (which may be null) and `error`.
-            let has_result = value.get("result").is_some();
-            let has_error = value.get("error").is_some();
-            if has_result == has_error {
-                return Some(IncomingMessage::MalformedResponse { id });
-            }
-            let error = value.get("error").map(|err| JsonRpcError {
-                code: err.get("code").and_then(Value::as_i64).unwrap_or(-1),
-                message: err
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("JSON-RPC error")
-                    .to_owned(),
-            });
-            Some(IncomingMessage::Response {
-                id,
-                result: value.get("result").cloned(),
-                error,
+            // JSON-RPC 2.0 requires exactly one of `result` (which may be null) and `error` (an
+            // object with an integer code and a message). Anything else is not a rejection.
+            let answer = match (value.get("result"), value.get("error")) {
+                (Some(result), None) => Some((Some(result.clone()), None)),
+                (None, Some(error)) => parse_error(error).map(|error| (None, Some(error))),
+                _ => None,
+            };
+            Some(match answer {
+                Some((result, error)) => IncomingMessage::Response { id, result, error },
+                None => IncomingMessage::MalformedResponse { id },
             })
         }
         (None, None) => None,
     }
+}
+
+fn parse_error(error: &Value) -> Option<JsonRpcError> {
+    Some(JsonRpcError {
+        code: error.get("code")?.as_i64()?,
+        message: error.get("message")?.as_str()?.to_owned(),
+    })
 }
 
 pub struct JsonRpcWriter {
@@ -427,5 +433,25 @@ mod tests {
             ),
             Some(IncomingMessage::MalformedResponse { id: json!(5) })
         );
+    }
+
+    #[test]
+    fn an_error_that_is_no_error_object_is_malformed_not_a_rejection() {
+        for error in [
+            "null",
+            "\"boom\"",
+            "{}",
+            r#"{"code":-32000}"#,
+            r#"{"message":"x"}"#,
+            r#"{"code":"-32000","message":"x"}"#,
+            r#"{"code":1.5,"message":"x"}"#,
+            r#"{"code":-32000,"message":null}"#,
+        ] {
+            assert_eq!(
+                parse_incoming(&format!(r#"{{"jsonrpc":"2.0","id":6,"error":{error}}}"#)),
+                Some(IncomingMessage::MalformedResponse { id: json!(6) }),
+                "{error}"
+            );
+        }
     }
 }

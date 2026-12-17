@@ -1,28 +1,27 @@
 use std::collections::{HashSet, VecDeque};
-use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::BufReader;
-use tokio::process::{Child, ChildStdout};
+use tokio::process::ChildStdout;
 use tokio::sync::mpsc;
 
-use crate::invocation::{Invocation, wsl_tracked_stop};
+use crate::invocation::Invocation;
 use crate::panel_session::jsonrpc::{
     INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
     parse_incoming,
 };
+use crate::panel_session::lifecycle::{
+    AgentChild, ResumeProgress, Startup, resumable_session, run_handshake, settle_turn,
+};
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
-    normalized_model_override, race_callback_write, read_bounded_line, resolve_session_cwd,
-    spawn_stderr_collector, stop_in_distro, wrap_environment,
+    PendingCancel, SessionCommand, drain_queued_cancel, normalized_model_override,
+    race_callback_write, read_bounded_line, resolve_session_cwd, wrap_environment,
 };
 use crate::profile::{AgentProfile, Environment};
-use crate::runner::command_for;
 use crate::template::split_command;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -41,34 +40,46 @@ const DISABLED_PANEL_FEATURES: [&str; 5] = [
 ];
 
 struct CodexProcess {
-    child: Child,
+    agent: AgentChild,
     writer: JsonRpcWriter,
     stdout: BufReader<ChildStdout>,
     line_buf: Vec<u8>,
-    stderr_tail: Arc<Mutex<VecDeque<String>>>,
-    stderr_task: tokio::task::JoinHandle<()>,
     thread_id: String,
+    /// The model every turn asks for; `None` leaves it to the thread, which started on the default.
+    model: Option<String>,
     started_fresh: bool,
-    /// Ends the app-server inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
-    wsl_stop: Option<Invocation>,
 }
 
 impl CodexProcess {
-    async fn shutdown(mut self) {
+    async fn shutdown(self) {
         drop(self.writer);
-        if tokio::time::timeout(Duration::from_secs(2), self.child.wait())
-            .await
-            .is_err()
-        {
-            kill_child_process(&mut self.child).await;
-        }
-        stop_in_distro(self.wsl_stop.as_ref(), Some(&self.thread_id)).await;
-        self.stderr_task.abort();
+        self.agent.finish(&[&self.thread_id]).await;
     }
 }
 
 fn toml_string_literal(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+/// The model the panel asks Codex for: the user's choice in the panel, else the `-m`/`--model` of
+/// the profile's command. `None` leaves it to Codex's own configuration. It is sent with the thread
+/// requests, because `codex app-server` accepts the command line flag but does not apply it.
+fn requested_model(config: &PanelSessionConfig) -> Option<String> {
+    let tokens = split_command(&config.profile.command);
+    let from_command = tokens
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(index, token)| {
+            let value = match token.as_str() {
+                "-m" | "--model" => tokens.get(index + 1)?.as_str(),
+                _ => token.strip_prefix("--model=")?,
+            };
+            normalized_model_override(Some(value))
+        });
+    normalized_model_override(config.model_override.as_deref())
+        .or(from_command)
+        .map(str::to_owned)
 }
 
 pub(crate) fn build_codex_app_server_invocation(
@@ -81,52 +92,11 @@ pub(crate) fn build_codex_app_server_invocation(
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| "codex".to_owned());
 
-    let model_override = normalized_model_override(config.model_override.as_deref());
-
     // Codex accepts `-m`/`--model` BEFORE `app-server`, while `-p`/`--profile` is rejected by
     // Codex's `app-server` subcommand validator (only runtime commands like `exec` accept it).
     let mut args = Vec::new();
-    let mut index = 1;
-    while index < raw_tokens.len() {
-        let token = &raw_tokens[index];
-        match token.as_str() {
-            "-m" | "--model" => {
-                if let Some(value) = raw_tokens.get(index + 1) {
-                    if model_override.is_none() && !value.starts_with('-') {
-                        args.push(token.clone());
-                        args.push(value.clone());
-                    }
-                    index += 2;
-                } else {
-                    index += 1;
-                }
-            }
-            "-p" | "--profile" => {
-                if raw_tokens.get(index + 1).is_some() {
-                    index += 2;
-                } else {
-                    index += 1;
-                }
-            }
-            _ if token.starts_with("--model=") => {
-                if model_override.is_none()
-                    && token
-                        .split_once('=')
-                        .is_some_and(|(_, value)| !value.is_empty() && !value.starts_with('-'))
-                {
-                    args.push(token.clone());
-                }
-                index += 1;
-            }
-            _ => {
-                index += 1;
-            }
-        }
-    }
-
-    if let Some(model) = model_override {
-        args.push("-m".to_owned());
-        args.push(model.to_owned());
+    if let Some(model) = requested_model(config) {
+        args.extend(["-m".to_owned(), model]);
     }
 
     args.extend([
@@ -180,86 +150,120 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         mcp_config_directory: None,
     };
     let (invocation, _) = build_codex_app_server_invocation(&config);
-    let mut command = command_for(&invocation);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        kill_child_process(&mut child).await;
-        return Err("cannot attach to Codex app-server pipes".to_owned());
-    };
-    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
 
     let result = tokio::time::timeout(MODEL_LIST_TIMEOUT, async {
-        let init_id = writer
-            .send_request(
-                "initialize",
-                json!({
-                    "clientInfo": {
-                        "name": "rusty-teams",
-                        "title": "Rusty Teams",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                    "capabilities": null,
-                }),
-            )
-            .await?;
-        wait_for_response(
+        initialize(
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
-            &init_id,
-            &stderr_tail,
+            &agent.stderr_tail,
         )
         .await?;
-        writer.send_notification("initialized", Value::Null).await?;
-
-        let mut options = Vec::new();
-        let mut cursor: Option<String> = None;
-        for _ in 0..MODEL_LIST_MAX_PAGES {
-            let params = match &cursor {
-                Some(next) => json!({ "cursor": next }),
-                None => json!({}),
-            };
-            let req_id = writer.send_request("model/list", params).await?;
-            let page = wait_for_response(
-                &mut writer,
-                &mut stdout_reader,
-                &mut line_buf,
-                &req_id,
-                &stderr_tail,
-            )
-            .await?;
-            append_codex_models(&page, &mut options);
-            let next = page
-                .get("nextCursor")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned);
-            if next.is_none() || next == cursor {
-                break;
-            }
-            cursor = next;
-        }
-        Ok(options)
+        let models = fetch_models(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &agent.stderr_tail,
+        )
+        .await?;
+        Ok(models)
     })
     .await
     .unwrap_or_else(|_| Err("Codex app-server timed out listing models".to_owned()));
 
-    drop(writer);
-    kill_child_process(&mut child).await;
-    stderr_task.abort();
+    agent.kill(&[]).await;
     result
+}
+
+/// Completes the `initialize` handshake every app-server connection starts with.
+async fn initialize(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+) -> Result<(), WaitError> {
+    let init_id = writer
+        .send_request(
+            "initialize",
+            json!({
+                "clientInfo": {
+                    "name": "rusty-teams",
+                    "title": "Rusty Teams",
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+                "capabilities": null,
+            }),
+        )
+        .await?;
+    wait_for_response(writer, stdout, line_buf, &init_id, stderr_tail).await?;
+    writer.send_notification("initialized", Value::Null).await?;
+    Ok(())
+}
+
+async fn fetch_models(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+) -> Result<Vec<PanelModelOption>, WaitError> {
+    let mut options = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MODEL_LIST_MAX_PAGES {
+        let params = match &cursor {
+            Some(next) => json!({ "cursor": next }),
+            None => json!({}),
+        };
+        let req_id = writer.send_request("model/list", params).await?;
+        let page = wait_for_response(writer, stdout, line_buf, &req_id, stderr_tail).await?;
+        append_codex_models(&page, &mut options);
+        let next = page
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        if next.is_none() || next == cursor {
+            break;
+        }
+        cursor = next;
+    }
+    Ok(options)
+}
+
+/// The model a new thread in `cwd` starts with: the one in the user's Codex configuration, else
+/// the one Codex lists as its default. `None` when Codex does not answer either question (an older
+/// version).
+async fn default_model(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    cwd: &str,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+) -> Result<Option<String>, WaitError> {
+    let found = async {
+        let read_id = writer
+            .send_request("config/read", json!({ "cwd": cwd }))
+            .await?;
+        let answer = wait_for_response(writer, stdout, line_buf, &read_id, stderr_tail).await?;
+        let configured = answer.pointer("/config/model").and_then(Value::as_str);
+        if let Some(model) = normalized_model_override(configured) {
+            return Ok(Some(model.to_owned()));
+        }
+        let models = fetch_models(writer, stdout, line_buf, stderr_tail).await?;
+        Ok(models
+            .into_iter()
+            .find(|model| model.is_default)
+            .map(|model| model.id))
+    }
+    .await;
+    match found {
+        Err(WaitError::Rejected(_)) if !writer.is_poisoned() => Ok(None),
+        found => found,
+    }
 }
 
 fn append_codex_models(page: &Value, out: &mut Vec<PanelModelOption>) {
@@ -300,165 +304,100 @@ fn append_codex_models(page: &Value, out: &mut Vec<PanelModelOption>) {
     }
 }
 
-enum StartupResult {
-    Ready(CodexProcess),
-    Interrupted {
-        should_exit: bool,
-        /// The agent rejected the saved thread, so it is not reported back as resumable.
-        forget_session: bool,
-    },
-    Failed(String),
-    /// The saved thread can no longer be used: the transport failed while reopening it, or the
-    /// agent rejected it and starting the fresh replacement then failed. The process is gone;
-    /// the next question starts a fresh thread.
-    ResumeFailed(String),
-}
-
 async fn spawn_and_initialize(
     config: &PanelSessionConfig,
     resume_thread_id: Option<&str>,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
-) -> StartupResult {
+) -> Startup<CodexProcess> {
     let cwd = resolve_session_cwd(&config.profile.environment, &config.working_dir).await;
     let (invocation, mcp_env) = build_codex_app_server_invocation(config);
-    let wsl_stop = wsl_tracked_stop(&invocation);
-    let mut command = command_for(&invocation);
+    let mut env = Vec::new();
     if let Some((key, value)) = mcp_env {
-        command.env(&key, &value);
         if matches!(config.profile.environment, Environment::Wsl { .. }) && cfg!(windows) {
             let wslenv = match std::env::var("WSLENV") {
                 Ok(existing) if !existing.is_empty() => format!("{existing}:{key}/u"),
                 _ => format!("{key}/u"),
             };
-            command.env("WSLENV", wslenv);
+            env.push(("WSLENV".to_owned(), wslenv));
         }
+        env.push((key, value));
     }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            return StartupResult::Failed(format!("cannot start {}: {error}", invocation.program));
-        }
+    let (agent, stdin, stdout) = match AgentChild::launch(&invocation, &env).await {
+        Ok(launched) => launched,
+        Err(message) => return Startup::failed(message),
     };
 
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        kill_child_process(&mut child).await;
-        return StartupResult::Failed("cannot attach to Codex app-server pipes".to_owned());
-    };
-
-    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let stderr_tail = Arc::clone(&agent.stderr_tail);
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
-    let resume_transport_failed = AtomicBool::new(false);
-    // Set once the agent rejected the saved thread and startup committed to a fresh one: from
-    // then on the old id is never reported back, whatever happens to the fresh setup.
-    let resume_rejected = AtomicBool::new(false);
+    let progress = ResumeProgress::default();
 
-    let handshake_result = {
-        let handshake = async {
-            let init_id = writer
-                .send_request(
-                    "initialize",
-                    json!({
-                        "clientInfo": {
-                            "name": "rusty-teams",
-                            "title": "Rusty Teams",
-                            "version": env!("CARGO_PKG_VERSION"),
-                        },
-                        "capabilities": null,
-                    }),
-                )
-                .await?;
-            wait_for_response(
+    let handshake = async {
+        initialize(&mut writer, &mut stdout_reader, &mut line_buf, &stderr_tail).await?;
+
+        let thread_params = |model: Option<&str>| {
+            let mut params = json!({
+                "cwd": cwd,
+                "approvalPolicy": "untrusted",
+                "sandbox": "read-only",
+                "developerInstructions":
+                    (!config.system_prompt.is_empty()).then_some(&config.system_prompt),
+            });
+            if let Some(model) = model {
+                params["model"] = json!(model);
+            }
+            params
+        };
+        let requested = requested_model(config);
+
+        let mut reopened = None;
+        if let Some(existing_id) = resume_thread_id {
+            // Codex reopens a thread on the model it last used unless the request names one: with
+            // Default picked, the default is named.
+            let model = match &requested {
+                Some(model) => Some(model.clone()),
+                None => {
+                    default_model(
+                        &mut writer,
+                        &mut stdout_reader,
+                        &mut line_buf,
+                        &cwd,
+                        &stderr_tail,
+                    )
+                    .await?
+                }
+            };
+            let mut params = thread_params(model.as_deref());
+            params["threadId"] = json!(existing_id);
+            progress.mark_requested();
+            let resume_id = writer.send_request("thread/resume", params).await?;
+            match wait_for_response(
                 &mut writer,
                 &mut stdout_reader,
                 &mut line_buf,
-                &init_id,
+                &resume_id,
                 &stderr_tail,
             )
-            .await?;
-            writer.send_notification("initialized", Value::Null).await?;
-
-            let developer_instructions =
-                (!config.system_prompt.is_empty()).then_some(&config.system_prompt);
-            let model_override = normalized_model_override(config.model_override.as_deref());
-
-            let (thread_response, started_fresh) = if let Some(existing_id) = resume_thread_id {
-                let mut resume_params = json!({
-                    "threadId": existing_id,
-                    "cwd": cwd,
-                    "approvalPolicy": "untrusted",
-                    "sandbox": "read-only",
-                    "developerInstructions": developer_instructions,
-                });
-                if let Some(model) = model_override {
-                    resume_params["model"] = json!(model);
+            .await
+            {
+                Ok(result) => reopened = Some((result, model)),
+                // Only a rejected resume falls back to a fresh thread. A transport failure
+                // means this process is unusable, so it is reported instead of reused.
+                Err(error) if !error.is_rejection() || writer.is_poisoned() => {
+                    return Err(WaitError::Transport(error.into()));
                 }
-                // A failed write is a transport failure like a failed read: the process is
-                // unusable and the saved thread is not retried on the next question.
-                let resume_id = writer
-                    .send_request("thread/resume", resume_params)
-                    .await
-                    .inspect_err(|_| resume_transport_failed.store(true, Ordering::SeqCst))?;
-                match wait_for_response(
-                    &mut writer,
-                    &mut stdout_reader,
-                    &mut line_buf,
-                    &resume_id,
-                    &stderr_tail,
-                )
-                .await
-                {
-                    Ok(result) => (result, false),
-                    // Only a rejected resume falls back to a fresh thread. A transport failure
-                    // means this process is unusable, so it is reported instead of reused.
-                    Err(error) if !error.is_rejection() || writer.is_poisoned() => {
-                        resume_transport_failed.store(true, Ordering::SeqCst);
-                        return Err(String::from(error));
-                    }
-                    Err(_) => {
-                        resume_rejected.store(true, Ordering::SeqCst);
-                        let _ = events.send(PanelSessionEvent::SessionReset);
-                        let mut start_params = json!({
-                            "cwd": cwd,
-                            "approvalPolicy": "untrusted",
-                            "sandbox": "read-only",
-                            "developerInstructions": developer_instructions,
-                        });
-                        if let Some(model) = model_override {
-                            start_params["model"] = json!(model);
-                        }
-                        let start_id = writer.send_request("thread/start", start_params).await?;
-                        let result = wait_for_response(
-                            &mut writer,
-                            &mut stdout_reader,
-                            &mut line_buf,
-                            &start_id,
-                            &stderr_tail,
-                        )
-                        .await?;
-                        (result, true)
-                    }
-                }
-            } else {
-                let mut start_params = json!({
-                    "cwd": cwd,
-                    "approvalPolicy": "untrusted",
-                    "sandbox": "read-only",
-                    "developerInstructions": developer_instructions,
-                });
-                if let Some(model) = model_override {
-                    start_params["model"] = json!(model);
-                }
-                let start_id = writer.send_request("thread/start", start_params).await?;
-                let result = wait_for_response(
+                Err(_) => progress.mark_replaced(events),
+            }
+        }
+        let (response, model, started_fresh) = match reopened {
+            Some((response, model)) => (response, model, false),
+            None => {
+                let start_id = writer
+                    .send_request("thread/start", thread_params(requested.as_deref()))
+                    .await?;
+                let response = wait_for_response(
                     &mut writer,
                     &mut stdout_reader,
                     &mut line_buf,
@@ -466,76 +405,42 @@ async fn spawn_and_initialize(
                     &stderr_tail,
                 )
                 .await?;
-                (result, true)
-            };
-
-            let thread_id = thread_response
-                .pointer("/thread/id")
-                .or_else(|| thread_response.get("threadId"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| "Codex app-server returned no thread id".to_owned())?
-                .to_owned();
-            Ok::<(String, bool), String>((thread_id, started_fresh))
+                (response, requested, true)
+            }
         };
 
-        tokio::pin!(handshake);
-        loop {
-            tokio::select! {
-                biased;
-                command = commands.recv() => match command {
-                    Some(SessionCommand::Interrupt) => break Err((true, false, String::new())),
-                    Some(SessionCommand::Shutdown) | None => break Err((true, true, String::new())),
-                    Some(SessionCommand::Ask { done, .. }) => {
-                        let _ = done.send(PanelTurnOutcome::Failed {
-                            message: "another question is already running".to_owned(),
-                            session_id: resume_thread_id
-                                .filter(|_| !resume_rejected.load(Ordering::SeqCst))
-                                .map(str::to_owned),
-                        });
-                    }
-                },
-                result = &mut handshake => match result {
-                    Ok(pair) => break Ok(pair),
-                    Err(message) => break Err((false, false, message)),
-                }
-            }
-        }
+        let thread_id = response
+            .pointer("/thread/id")
+            .or_else(|| response.get("threadId"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| "Codex app-server returned no thread id".to_owned())?
+            .to_owned();
+        Ok((thread_id, model, started_fresh))
     };
-
-    let (thread_id, started_fresh) = match handshake_result {
-        Ok(pair) => pair,
-        Err((cancelled, should_exit, message)) => {
-            drop(writer);
-            kill_child_process(&mut child).await;
-            stop_in_distro(wsl_stop.as_ref(), resume_thread_id).await;
-            stderr_task.abort();
-            let forget_session = resume_rejected.load(Ordering::SeqCst);
-            if cancelled {
-                let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                return StartupResult::Interrupted {
-                    should_exit,
-                    forget_session,
-                };
-            }
-            if forget_session || resume_transport_failed.load(Ordering::SeqCst) {
-                return StartupResult::ResumeFailed(message);
-            }
-            return StartupResult::Failed(message);
-        }
+    let ((thread_id, model, started_fresh), agent) = match run_handshake(
+        handshake,
+        agent,
+        resume_thread_id,
+        &progress,
+        events,
+        commands,
+    )
+    .await
+    {
+        Ok(started) => started,
+        Err(ended) => return ended,
     };
 
     let _ = events.send(PanelSessionEvent::SessionReady(thread_id.clone()));
 
-    StartupResult::Ready(CodexProcess {
-        child,
+    Startup::Ready(CodexProcess {
+        agent,
         writer,
         stdout: stdout_reader,
         line_buf,
-        stderr_tail,
-        stderr_task,
         thread_id,
+        model,
         started_fresh,
-        wsl_stop,
     })
 }
 
@@ -611,99 +516,43 @@ pub(crate) async fn run_actor(
                 } else {
                     drain_queued_cancel(&mut commands, active_thread_id.as_deref())
                 };
-                match pending {
-                    PendingCancel::None => {}
-                    PendingCancel::Interrupt => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_thread_id.clone(),
-                        });
-                        continue;
+                if !matches!(pending, PendingCancel::None) {
+                    let should_exit = matches!(pending, PendingCancel::Shutdown);
+                    let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                    if should_exit && let Some(proc) = process.take() {
+                        proc.shutdown().await;
                     }
-                    PendingCancel::Shutdown => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_thread_id.clone(),
-                        });
-                        if let Some(proc) = process.take() {
-                            proc.shutdown().await;
-                        }
+                    let outcome = PanelTurnOutcome::interrupted(String::new());
+                    settle_turn(outcome, &mut active_thread_id, &events, done);
+                    if should_exit {
                         break;
                     }
+                    continue;
                 }
 
                 if process.is_none() {
-                    match spawn_and_initialize(
-                        &config,
-                        active_thread_id.as_deref(),
-                        &events,
-                        &mut commands,
-                    )
-                    .await
+                    let saved = resumable_session(&mut active_thread_id, &events);
+                    match spawn_and_initialize(&config, saved.as_deref(), &events, &mut commands)
+                        .await
                     {
-                        StartupResult::Ready(spawned) => {
+                        Startup::Ready(spawned) => {
                             active_thread_id = Some(spawned.thread_id.clone());
                             process = Some(spawned);
                         }
-                        StartupResult::Interrupted {
-                            should_exit,
+                        Startup::Ended {
+                            outcome,
                             forget_session,
+                            should_exit,
                         } => {
                             if forget_session {
                                 active_thread_id = None;
                             }
-                            let _ = done.send(PanelTurnOutcome::Interrupted {
-                                partial_text: String::new(),
-                                session_id: active_thread_id.clone(),
-                            });
+                            settle_turn(outcome, &mut active_thread_id, &events, done);
                             if should_exit {
                                 break;
                             }
                             continue;
                         }
-                        StartupResult::Failed(message) => {
-                            let _ = done.send(PanelTurnOutcome::Failed {
-                                message,
-                                session_id: active_thread_id.clone(),
-                            });
-                            continue;
-                        }
-                        StartupResult::ResumeFailed(message) => {
-                            // Retrying the same resume would fail the same way on every question:
-                            // forget it, so the next question starts a fresh session.
-                            active_thread_id = None;
-                            let _ = events.send(PanelSessionEvent::SessionReset);
-                            let _ = done.send(PanelTurnOutcome::Failed {
-                                message,
-                                session_id: None,
-                            });
-                            continue;
-                        }
-                    }
-                }
-
-                match drain_queued_cancel(&mut commands, active_thread_id.as_deref()) {
-                    PendingCancel::None => {}
-                    PendingCancel::Interrupt => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_thread_id.clone(),
-                        });
-                        continue;
-                    }
-                    PendingCancel::Shutdown => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_thread_id.clone(),
-                        });
-                        if let Some(proc) = process.take() {
-                            proc.shutdown().await;
-                        }
-                        break;
                     }
                 }
 
@@ -713,14 +562,8 @@ pub(crate) async fn run_actor(
                 } else {
                     &prompt
                 };
-                let (outcome, keep_process, should_exit) = run_single_turn(
-                    proc,
-                    turn_prompt,
-                    normalized_model_override(config.model_override.as_deref()),
-                    &events,
-                    &mut commands,
-                )
-                .await;
+                let (outcome, keep_process, should_exit) =
+                    run_single_turn(proc, turn_prompt, &events, &mut commands).await;
                 let turn_accepted = matches!(outcome, PanelTurnOutcome::Completed { .. })
                     || matches!(
                         outcome,
@@ -735,12 +578,12 @@ pub(crate) async fn run_actor(
                 if let Some(id) = outcome.session_id() {
                     active_thread_id = Some(id.to_owned());
                 }
-                let _ = done.send(outcome);
                 // A poisoned writer may have left a partial frame on stdin: never reuse it.
                 let keep_process = keep_process && !proc.writer.is_poisoned();
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
+                settle_turn(outcome, &mut active_thread_id, &events, done);
                 if should_exit {
                     break;
                 }
@@ -818,7 +661,6 @@ fn stopped_turn(
 async fn run_single_turn(
     proc: &mut CodexProcess,
     prompt: &str,
-    model_override: Option<&str>,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
 ) -> (PanelTurnOutcome, bool, bool) {
@@ -834,7 +676,7 @@ async fn run_single_turn(
             "type": "readOnly",
         },
     });
-    if let Some(model) = model_override {
+    if let Some(model) = &proc.model {
         turn_params["model"] = json!(model);
     }
     let start_id = match proc
@@ -850,7 +692,8 @@ async fn run_single_turn(
                     partial_text: String::new(),
                     session_id: Some(proc.thread_id.clone()),
                 },
-                false,
+                // Nothing of the question was sent unless the writer says so (`is_poisoned`).
+                !should_exit,
                 should_exit,
             );
         }
@@ -1153,18 +996,16 @@ async fn run_single_turn(
                             }
                         }
                     }
-                    _ => {
-                        let tail = proc
-                            .stderr_tail
-                            .lock()
-                            .ok()
-                            .and_then(|lines| lines.back().cloned());
+                    ended => {
                         if interrupt_requested {
                             return stopped_turn(text, &proc.thread_id, events, false);
                         }
-                        let message = tail.unwrap_or_else(|| {
-                            "Codex app-server exited before answering".to_owned()
-                        });
+                        let message = match ended {
+                            Err(error) => format!("failed reading from Codex app-server: {error}"),
+                            Ok(_) => proc.agent.last_stderr().unwrap_or_else(|| {
+                                "Codex app-server exited before answering".to_owned()
+                            }),
+                        };
                         return (
                             PanelTurnOutcome::Failed {
                                 message,
