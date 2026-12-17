@@ -222,9 +222,11 @@ fn ensure_allowed(path: &Path) -> io::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn needs_approval(plist: &Path) -> bool {
-    use objc2_foundation::{NSString, NSURL};
+    use objc2_foundation::NSURL;
     use objc2_service_management::{SMAppService, SMAppServiceStatus};
-    let url = NSURL::fileURLWithPath(&NSString::from_str(&plist.to_string_lossy()));
+    let Some(url) = NSURL::from_file_path(plist) else {
+        return false;
+    };
     // SAFETY: `url` is a valid file URL that outlives the call.
     let status = unsafe { SMAppService::statusForLegacyURL(&url) };
     status == SMAppServiceStatus::RequiresApproval
