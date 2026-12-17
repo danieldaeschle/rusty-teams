@@ -249,6 +249,17 @@ settings:
     sign_in_browser_detail: "Teams працює в окремому профілі цього браузера, прихованому після входу. «Автоматично» бере ваш типовий браузер, якщо він на основі Chromium або Firefox. Зміна перезапускає застосунок."
     sign_in_browser_port_note: "Цей браузер залишає відкритим локальний порт налагодження, який інші програми на цьому комп’ютері можуть використовувати для керування сеансом Teams. Браузер на основі Chromium цього не робить."
     sign_in_browser_automatic: Автоматично
+    sign_in_browser_other: Інший браузер…
+    sign_in_browser_path: Шлях до браузера
+    sign_in_browser_path_detail: "Шлях до виконуваного файлу браузера на основі Firefox або Chromium чи до пакета .app macOS. Використовуйте для браузера на іншому диску або поза переглянутими папками."
+    sign_in_browser_path_placeholder: Шлях до виконуваного файлу браузера або пакета .app
+    sign_in_browser_path_use: Використовувати цей браузер
+    sign_in_browser_path_empty: Введіть шлях до браузера.
+    sign_in_browser_path_not_found: За цим шляхом браузер не знайдено.
+    sign_in_browser_path_not_executable: Файл за цим шляхом неможливо запустити.
+    sign_in_browser_path_unsupported: Це не підтримуваний браузер на основі Chromium або Firefox.
+    sign_in_browser_path_save_failed: Не вдалося зберегти вибір браузера.
+    sign_in_browser_restart_failed: Не вдалося перезапустити застосунок для використання нового браузера.
     external_browser: Відкривати посилання та вхід у Google за допомогою
     external_browser_detail: Не змінює браузер для сеансу Teams.
     external_browser_system: Типовий системний

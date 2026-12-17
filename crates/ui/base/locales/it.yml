@@ -249,6 +249,17 @@ settings:
     sign_in_browser_detail: "Teams viene eseguito in un proprio profilo di questo browser, nascosto dopo l'accesso. Automatico usa il browser predefinito se è basato su Chromium o Firefox. La modifica riavvia l'app."
     sign_in_browser_port_note: Questo browser lascia aperta una porta di debug locale che altri programmi su questo computer possono usare per controllare la tua sessione di Teams. Un browser basato su Chromium evita questo problema.
     sign_in_browser_automatic: Automatico
+    sign_in_browser_other: Altro browser…
+    sign_in_browser_path: Percorso del browser
+    sign_in_browser_path_detail: "Percorso di un eseguibile del browser basato su Firefox o Chromium o di un bundle .app macOS. Usalo per un browser su un altro disco o fuori dalle cartelle analizzate."
+    sign_in_browser_path_placeholder: Percorso dell'eseguibile del browser o del bundle .app
+    sign_in_browser_path_use: Usa questo browser
+    sign_in_browser_path_empty: Inserisci un percorso del browser.
+    sign_in_browser_path_not_found: Nessun browser trovato a questo percorso.
+    sign_in_browser_path_not_executable: Il file a questo percorso non può essere eseguito.
+    sign_in_browser_path_unsupported: Questo non è un browser basato su Chromium o Firefox supportato.
+    sign_in_browser_path_save_failed: Impossibile salvare la scelta del browser.
+    sign_in_browser_restart_failed: Impossibile riavviare l'app per usare il nuovo browser.
     external_browser: Apri collegamenti e accesso a Google con
     external_browser_detail: Non modifica il browser della sessione di Teams.
     external_browser_system: Predefinito di sistema
