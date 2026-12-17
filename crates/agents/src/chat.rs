@@ -328,9 +328,49 @@ fn endpoint(profile: &AgentProfile) -> Result<(String, String, bool, String), St
     }
 }
 
+fn same_origin(left: &reqwest::Url, right: &reqwest::Url) -> bool {
+    left.scheme().eq_ignore_ascii_case(right.scheme())
+        && left.host_str().map(str::to_ascii_lowercase)
+            == right.host_str().map(str::to_ascii_lowercase)
+        && left.port_or_known_default() == right.port_or_known_default()
+}
+
+/// Returns true when `base_url` uses unencrypted `http://` to a non-loopback host.
+pub fn is_non_loopback_http(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url.trim()) else {
+        return false;
+    };
+    if !url.scheme().eq_ignore_ascii_case("http") {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.eq_ignore_ascii_case("localhost") {
+        return false;
+    }
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return !ip.is_loopback();
+    }
+    true
+}
+
 fn client(timeout: std::time::Duration) -> Result<reqwest::Client, String> {
+    let redirect = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if let Some(initial) = attempt.previous().first()
+            && !same_origin(initial, attempt.url())
+        {
+            return attempt.error("cross-origin redirect refused");
+        }
+        attempt.follow()
+    });
     reqwest::Client::builder()
         .timeout(timeout)
+        .redirect(redirect)
         .build()
         .map_err(|error| error.to_string())
 }
@@ -555,5 +595,27 @@ mod tests {
             chat_url("http://mac-01.lan:11434"),
             "http://mac-01.lan:11434/v1/chat/completions"
         );
+    }
+
+    #[test]
+    fn same_origin_and_non_loopback_http_checks_work() {
+        let a = reqwest::Url::parse("https://api.example.com/v1/chat/completions").unwrap();
+        let same = reqwest::Url::parse("https://API.EXAMPLE.COM:443/v2/chat/completions").unwrap();
+        let cross_host =
+            reqwest::Url::parse("https://evil.example.com/v1/chat/completions").unwrap();
+        let cross_scheme =
+            reqwest::Url::parse("http://api.example.com/v1/chat/completions").unwrap();
+        let cross_port = reqwest::Url::parse("https://api.example.com:8443/v1").unwrap();
+        assert!(same_origin(&a, &same));
+        assert!(!same_origin(&a, &cross_host));
+        assert!(!same_origin(&a, &cross_scheme));
+        assert!(!same_origin(&a, &cross_port));
+
+        assert!(!is_non_loopback_http("https://api.example.com/v1"));
+        assert!(!is_non_loopback_http("http://localhost:11434/v1"));
+        assert!(!is_non_loopback_http("http://127.0.0.1:11434/v1"));
+        assert!(!is_non_loopback_http("http://[::1]:11434/v1"));
+        assert!(is_non_loopback_http("http://mac-01.lan:11434/v1"));
+        assert!(is_non_loopback_http("http://192.168.1.50:8080/v1"));
     }
 }

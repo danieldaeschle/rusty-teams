@@ -1184,6 +1184,7 @@ agents:
     command: "Befehl"
     command_empty: "Der Befehl ist leer"
     command_hint: "Der Prompt geht an stdin, ausser der Befehl enthält {prompt}."
+    command_hint_acp: "Befehl zum Starten eines ACP-Servers. Die Frage wird über session/prompt gesendet, nicht über {prompt}."
     distro_name: "Distributionsname"
     extra_args: "Zusätzliche Argumente"
     extra_args_hint: "Werden nach dem Agentenbefehl angefügt."
@@ -1641,6 +1642,7 @@ conversation:
     handoff_cancel_rollback_failed: "Die gespeicherte Agenten-Sitzung bleibt nach dem Abbrechen der Übergabe getrennt (%{error}). Öffnen Sie den Chat erneut, um die Wiederherstellung erneut zu versuchen."
     history_save_failed: "Der Verlauf des Agenten-Chats konnte nicht gespeichert werden: %{error}"
     codex_profile_ignored: "Das Agenten-Panel führt %{name} ohne das Codex-Profil \"%{profile}\" aus: codex app-server akzeptiert keine Profile. Wählen Sie das Modell im Modellmenü des Panels."
+    insecure_http_warning: "%{name} verwendet unverschlüsseltes http:// (%{url}). Zugangsdaten und Teams-Chat-Kontext können im Netzwerk sichtbar sein."
   notes:
     text: "Dieser Chat ist nur für Sie ... mit Ihnen. Nutzen Sie ihn für Entwürfe, senden Sie sich Dateien oder lernen Sie die Chatfunktionen besser kennen."
     title: "Das ist Ihr Bereich"

@@ -112,6 +112,7 @@ struct PendingHandoffRollback {
     session_id: String,
     restore_session: bool,
     restore_context_sent: bool,
+    previous_handoff_session_id: Option<String>,
 }
 
 /// Native panel sessions, keyed by `(agent id, session id)` and shared by the main window and
@@ -289,7 +290,7 @@ impl PanelSessionRegistry {
             .collect();
         for handle in &others {
             if !handle.is_shutting_down() && !handle.is_closed() {
-                handle.shutdown();
+                retire_in_background(handle);
             }
         }
         others
@@ -490,6 +491,8 @@ pub(super) struct AgentsChatPane {
     handoff_pending: Option<u64>,
     /// Agents already told that the panel runs them without their Codex profile.
     profile_notices: HashSet<String>,
+    /// API destinations already warned about sending credentials/context over non-loopback HTTP.
+    insecure_http_notices: HashSet<String>,
     model_cache: HashMap<String, CachedAgentModels>,
     next_model_probe_token: u64,
     sent_initial_context: bool,
@@ -759,11 +762,11 @@ impl ConversationView {
         let store = self.app.read(cx).store.clone();
         if let Some(saved) = find_panel_session(&store, &chat_id, &agent_id)
             && saved.generation == self.agents_chat.store_generation
-            && saved.handoff_session_id.is_none()
+            && saved.handoff_session_id.as_deref() != Some(detached_sid.as_str())
         {
             self.clear_detached_handoff_snapshot(&key, saved.generation, &detached_sid);
             self.agents_chat.session_id = saved.session_id;
-            self.agents_chat.handoff_session_id = None;
+            self.agents_chat.handoff_session_id = saved.handoff_session_id;
             self.agents_chat.sent_initial_context =
                 self.agents_chat.sent_initial_context || saved.context_sent;
         }
@@ -795,11 +798,12 @@ impl ConversationView {
             &pending.session_id,
             pending.restore_session,
             pending.restore_context_sent,
+            pending.previous_handoff_session_id.as_deref(),
         ) {
             let registry = cx.default_global::<PanelSessionRegistry>();
             registry.pending_handoff_rollbacks.remove(&key);
             if let Some(saved) = restored {
-                if saved.handoff_session_id.is_none() {
+                if saved.handoff_session_id.as_deref() != Some(pending.session_id.as_str()) {
                     registry
                         .rolled_back_handoffs
                         .insert(key.clone(), (saved.generation, pending.session_id.clone()));
@@ -904,6 +908,13 @@ impl ConversationView {
         );
         let epoch = self.agents_chat.generation;
         let key = self.agents_chat.loaded_key.clone();
+        let authorized_target = crate::agents::chat_agent_profile(cx).map(|profile| {
+            (
+                profile.command,
+                profile.open_session_command,
+                profile.environment,
+            )
+        });
         self.agents_chat.handoff_pending = Some(epoch);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1134,6 +1145,8 @@ impl ConversationView {
             let commit_gen = commit.saved.generation;
             let detached_session = commit.detached_session;
             let fenced = commit.fenced;
+            let previous_handoff = commit.previous_handoff_session_id.clone();
+            let rollback_prev_handoff = previous_handoff.clone();
             let phase2 = this.update(cx, |this, cx| {
                 if this.agents_chat.handoff_pending == Some(epoch) {
                     this.agents_chat.handoff_pending = None;
@@ -1142,6 +1155,13 @@ impl ConversationView {
                 this.sync_reset_generation(cx);
                 let cleared = this.terminal_session_id().as_deref() != Some(session_id.as_str());
                 let reset_pending = this.reset_pending_elsewhere(cx);
+                let target_changed = crate::agents::chat_agent_profile(cx).map(|profile| {
+                    (
+                        profile.command,
+                        profile.open_session_command,
+                        profile.environment,
+                    )
+                }) != authorized_target;
                 let already_gone = {
                     let registry = cx.default_global::<PanelSessionRegistry>();
                     registry.retired.contains_key(&registry_key)
@@ -1149,6 +1169,7 @@ impl ConversationView {
                 };
                 if cleared
                     || reset_pending
+                    || target_changed
                     || already_gone
                     || this.agents_chat.generation != epoch
                     || this.agents_chat.loaded_key != key
@@ -1165,6 +1186,7 @@ impl ConversationView {
                                     &rollback_sid,
                                     detached_session,
                                     restore_context_sent,
+                                    rollback_prev_handoff.as_deref(),
                                 ));
                             }),
                             cx,
@@ -1190,6 +1212,7 @@ impl ConversationView {
                                     &rollback_sid,
                                     detached_session,
                                     restore_context_sent,
+                                    rollback_prev_handoff.as_deref(),
                                 ));
                             }),
                             cx,
@@ -1241,6 +1264,7 @@ impl ConversationView {
                         let bg_chat = chat_id.clone();
                         let bg_agent = loaded_agent.clone();
                         let bg_sid = session_id.clone();
+                        let bg_prev_handoff = previous_handoff.clone();
                         runtime::spawn(async move {
                             rollback_panel_handoff(
                                 &bg_store,
@@ -1250,6 +1274,7 @@ impl ConversationView {
                                 &bg_sid,
                                 detached_session,
                                 restore_context_sent,
+                                bg_prev_handoff.as_deref(),
                             )
                         })
                         .await
@@ -1266,7 +1291,9 @@ impl ConversationView {
                 Ok(restored) => {
                     let rolled_back_entry = restored
                         .as_ref()
-                        .filter(|saved| saved.handoff_session_id.is_none())
+                        .filter(|saved| {
+                            saved.handoff_session_id.as_deref() != Some(session_id.as_str())
+                        })
                         .map(|saved| (saved.generation, session_id.clone()));
                     let updated = this.update(cx, |this, cx| {
                         let registry = cx.default_global::<PanelSessionRegistry>();
@@ -1313,6 +1340,7 @@ impl ConversationView {
                         session_id: session_id.clone(),
                         restore_session: detached_session,
                         restore_context_sent,
+                        previous_handoff_session_id: previous_handoff,
                     };
                     let notice = if launch_failed {
                         tr_with(
@@ -1725,11 +1753,13 @@ impl ConversationView {
         let session_snapshots = std::mem::take(&mut self.agents_chat.session_snapshots);
         let retiring_sessions = std::mem::take(&mut self.agents_chat.retiring_sessions);
         let profile_notices = std::mem::take(&mut self.agents_chat.profile_notices);
+        let insecure_http_notices = std::mem::take(&mut self.agents_chat.insecure_http_notices);
         self.agents_chat = AgentsChatPane {
             input,
             model_cache,
             retiring_sessions,
             profile_notices,
+            insecure_http_notices,
             next_model_probe_token: self.agents_chat.next_model_probe_token,
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
@@ -1871,7 +1901,9 @@ impl ConversationView {
                         && this.agents_chat.loaded_key.as_ref() == Some(&key)
                     {
                         this.agents_chat.store_generation = previous_generation;
-                        if this.agents_chat.generation == epoch {
+                        if this.agents_chat.generation == epoch
+                            || this.agents_chat.loaded_snapshot_seq == Some(seq)
+                        {
                             let store = this.app.read(cx).store.clone();
                             let expected_dest = this.agents_chat.loaded_destination.clone();
                             let restored =
@@ -1927,6 +1959,7 @@ impl ConversationView {
         self.sync_rolled_back_handoff(cx);
         if self.agents_chat.loaded_key.as_ref() == Some(&key) {
             if self.agents_chat.loaded_destination == expected_destination {
+                self.sync_reset_generation(cx);
                 return false;
             }
             // The API profile's destination (`base_url` / backend) changed in place in Settings:
@@ -2166,6 +2199,13 @@ impl ConversationView {
         }
         if restored_this_write {
             self.agents_chat.loaded_snapshot_seq = None;
+        }
+        // A stale write rejected for a mismatched destination returns the store's record for the
+        // newer destination: never reconcile another endpoint's transcript into this pane.
+        if committed.destination != self.agents_chat.loaded_destination
+            && (committed.destination.is_some() || self.agents_chat.loaded_destination.is_some())
+        {
+            return;
         }
         self.reconcile_with_commit(committed);
         cx.notify();
@@ -2477,6 +2517,23 @@ impl ConversationView {
 
         if profile.is_chat() {
             let effective_profile = apply_api_model_override(profile, model_override.as_deref());
+            if let agents::AgentBackend::OpenAi { base_url, .. } = &effective_profile.backend
+                && agents::is_non_loopback_http(base_url)
+                && self
+                    .agents_chat
+                    .insecure_http_notices
+                    .insert(normalize_endpoint_url(base_url))
+            {
+                let warning = tr_with(
+                    "conversation.agents.insecure_http_warning",
+                    &[
+                        ("name", effective_profile.name.as_str()),
+                        ("url", base_url.trim()),
+                    ],
+                );
+                self.app
+                    .update(cx, |state, cx| state.raise_notice(warning, None, cx));
+            }
             self.ask_api_agent(
                 effective_profile,
                 chat_id,
@@ -2497,6 +2554,23 @@ impl ConversationView {
         self.harvest_closed_sessions(cx);
         self.retry_pending_handoff_rollback(&chat_id, &agent_id, cx);
         self.sync_rolled_back_handoff(cx);
+        // If this pane has no session id yet, check whether a sibling pane already saved one for
+        // the same generation and destination so this pane reuses it instead of starting a second
+        // native session.
+        if self.agents_chat.session_id.is_none()
+            && self.agents_chat.detached_session.is_none()
+            && let Some(saved) = find_panel_session(&store, &chat_id, &agent_id)
+            && saved.generation == self.agents_chat.store_generation
+            && saved.destination == self.agents_chat.loaded_destination
+            && let Some(stored_sid) = saved.session_id
+            && !cx
+                .default_global::<PanelSessionRegistry>()
+                .is_retired(&agent_id, &stored_sid)
+        {
+            self.agents_chat.session_id = Some(stored_sid);
+            self.agents_chat.sent_initial_context =
+                self.agents_chat.sent_initial_context || saved.context_sent;
+        }
         let pending_handoff_sid = self
             .agents_chat
             .session_id
@@ -3188,9 +3262,13 @@ impl ConversationView {
                 };
                 let had_partial = !effective_partial.trim().is_empty();
                 turn.answer = AgentsAnswer::stopped(effective_partial, timed_out);
-                if had_partial || timed_out {
+                if had_partial {
                     self.agents_chat.sent_initial_context = true;
                     self.agents_chat.seen_message_ids.extend(thread_ids);
+                } else if timed_out {
+                    // On an unacknowledged timeout before any output, keep `seen_message_ids`
+                    // unchanged so messages stay eligible for resend with the overlap wording.
+                    self.agents_chat.sent_initial_context = true;
                 }
                 self.persist_agents_chat_tracked(chat_id, agent_id, cx);
             }

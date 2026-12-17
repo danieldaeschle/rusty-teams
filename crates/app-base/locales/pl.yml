@@ -1184,6 +1184,7 @@ agents:
     command: "Polecenie"
     command_empty: "Polecenie jest puste"
     command_hint: "Prompt trafia na stdin, chyba że polecenie zawiera {prompt}."
+    command_hint_acp: "Polecenie uruchamiające serwer ACP. Pytanie jest wysyłane przez session/prompt, a nie {prompt}."
     distro_name: "Nazwa dystrybucji"
     extra_args: "Dodatkowe argumenty"
     extra_args_hint: "Dodawane po poleceniu agenta."
@@ -1641,6 +1642,7 @@ conversation:
     handoff_cancel_rollback_failed: "Zapisana sesja agenta pozostaje odłączona po anulowaniu przekazania (%{error}). Otwórz czat ponownie, aby spróbować ją przywrócić."
     history_save_failed: "Nie udało się zapisać historii czatu agenta: %{error}"
     codex_profile_ignored: "Panel Agentów uruchamia %{name} bez profilu Codex \"%{profile}\": codex app-server nie obsługuje profili. Wybierz model w menu modeli panelu."
+    insecure_http_warning: "%{name} używa nieszyfrowanego http:// (%{url}). Dane uwierzytelniające i kontekst czatu Teams mogą być widoczne w sieci."
   notes:
     text: "Ten czat jest tylko dla Ciebie... z Tobą. Używaj go na wersje robocze, wysyłaj sobie pliki albo lepiej poznaj funkcje czatu."
     title: "To jest Twoje miejsce"

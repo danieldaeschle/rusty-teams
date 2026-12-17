@@ -15,7 +15,10 @@ mod template;
 
 pub use action::{ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR};
 pub use catalog::{CliHit, already_installed, resolve_program, scan_clis};
-pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, complete_text, list_models, next_turn};
+pub use chat::{
+    ChatMessage, ChatReply, ToolCall, ToolSpec, complete_text, is_non_loopback_http, list_models,
+    next_turn,
+};
 pub use context::{
     CHAT_ASK_SYSTEM, ChatTurn, MessageContext, ThreadMessage, build_chat_prompt,
     build_followup_chat_prompt, build_initial_chat_prompt, build_prompt,

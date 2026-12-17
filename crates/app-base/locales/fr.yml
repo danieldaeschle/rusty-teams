@@ -1184,6 +1184,7 @@ agents:
     command: "Commande"
     command_empty: "La commande est vide"
     command_hint: "L'invite est envoyée sur l'entrée standard, sauf si la commande contient {prompt}."
+    command_hint_acp: "Commande qui démarre un serveur ACP. La question est envoyée via session/prompt et non {prompt}."
     distro_name: "Nom de la distribution"
     extra_args: "Arguments supplémentaires"
     extra_args_hint: "Ajoutés après la commande de l'agent."
@@ -1641,6 +1642,7 @@ conversation:
     handoff_cancel_rollback_failed: "La session d'agent enregistrée reste détachée après l'annulation du transfert (%{error}). Rouvrez la conversation pour réessayer de la restaurer."
     history_save_failed: "Impossible d'enregistrer l'historique de la conversation d'agent : %{error}"
     codex_profile_ignored: "Le panneau Agents exécute %{name} sans son profil Codex \"%{profile}\" : codex app-server n'accepte pas les profils. Choisissez le modèle dans le menu des modèles du panneau."
+    insecure_http_warning: "%{name} utilise http:// non chiffré (%{url}). Les identifiants et le contexte de la conversation Teams peuvent être visibles sur le réseau."
   notes:
     text: "Cette conversation est juste pour vous... avec vous. Utilisez-la pour vos brouillons, envoyez-vous des fichiers ou découvrez un peu mieux les fonctionnalités de la conversation."
     title: "Voici votre espace"

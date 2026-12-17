@@ -1184,6 +1184,7 @@ agents:
     command: "Command"
     command_empty: "The command is empty"
     command_hint: "The prompt goes to stdin unless the command has {prompt}."
+    command_hint_acp: "Command that starts an ACP server. The question is sent through session/prompt, not {prompt}."
     distro_name: "Distro name"
     extra_args: "Extra args"
     extra_args_hint: "Added after the agent command."
@@ -1641,6 +1642,7 @@ conversation:
     handoff_cancel_rollback_failed: "The saved agent session remains detached after cancelling handoff (%{error}). Reopen the chat to retry restoring it."
     history_save_failed: "Could not save agent chat history: %{error}"
     codex_profile_ignored: "The Agents panel runs %{name} without its Codex profile \"%{profile}\": codex app-server does not accept profiles. Pick the model in the panel's model menu."
+    insecure_http_warning: "%{name} uses unencrypted http:// (%{url}). Credentials and Teams chat context may be visible on the network."
   notes:
     text: "This chat is just for you...with you. Use it for drafts, send files to yourself, or get to know chat features a little better."
     title: "This is your space"

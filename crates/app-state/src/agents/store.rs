@@ -325,6 +325,9 @@ pub struct PanelHandoffCommit {
     pub detached_session: bool,
     /// True when the committed record carries the handoff fence for `expected`.
     pub fenced: bool,
+    /// Prior handoff marker on the same generation before this commit replaced it, so rollback can
+    /// restore that fence instead of erasing an earlier completed handoff.
+    pub previous_handoff_session_id: Option<String>,
 }
 
 /// Durably commits a terminal handoff detach+fence and reports what state this commit changed so
@@ -359,6 +362,15 @@ pub fn commit_panel_handoff(
         }
         None => fence.is_none_or(|fenced_gen| fenced_gen == write.generation),
     };
+    let previous_handoff_session_id = existing.as_ref().and_then(|session| {
+        if session.generation == write.generation
+            && session.handoff_session_id.as_deref() != Some(expected_session_id)
+        {
+            session.handoff_session_id.clone()
+        } else {
+            None
+        }
+    });
     let committed = merge_panel_write(existing, fence, write);
     let fenced = committed.handoff_session_id.as_deref() == Some(expected_session_id);
     let detached_session = had_expected_session && fenced && committed.session_id.is_none();
@@ -372,6 +384,7 @@ pub fn commit_panel_handoff(
         saved: committed,
         detached_session,
         fenced,
+        previous_handoff_session_id,
     })
 }
 
@@ -380,7 +393,9 @@ pub fn commit_panel_handoff(
 /// Only mutates the stored record when it still belongs to `generation` and holds
 /// `handoff_session_id == Some(session_id)`. When `restore_session` is true, restores
 /// `session_id` only if the stored `session_id` is still `None`, so rollback can never undo a
-/// New chat or overwrite a newer session saved by another pane.
+/// New chat or overwrite a newer session saved by another pane. Restores
+/// `previous_handoff_session_id` if an earlier handoff marker existed on the same generation.
+#[allow(clippy::too_many_arguments)]
 pub fn rollback_panel_handoff(
     store: &Store,
     conversation_id: &str,
@@ -389,6 +404,7 @@ pub fn rollback_panel_handoff(
     session_id: &str,
     restore_session: bool,
     restore_context_sent: bool,
+    previous_handoff_session_id: Option<&str>,
 ) -> Result<Option<SavedPanelSession>, String> {
     let _guard = PANEL_SESSIONS_LOCK
         .lock()
@@ -403,7 +419,7 @@ pub fn rollback_panel_handoff(
     if record.generation != generation || record.handoff_session_id.as_deref() != Some(session_id) {
         return Ok(Some(record.clone()));
     }
-    record.handoff_session_id = None;
+    record.handoff_session_id = previous_handoff_session_id.map(str::to_owned);
     if restore_session && record.session_id.is_none() {
         record.session_id = Some(session_id.to_owned());
         record.context_sent = record.context_sent || restore_context_sent;
@@ -1354,6 +1370,7 @@ mod tests {
             "sid-S",
             commit_t.detached_session,
             true,
+            commit_t.previous_handoff_session_id.as_deref(),
         )
         .unwrap()
         .unwrap();
@@ -1383,6 +1400,7 @@ mod tests {
             "sid-T",
             commit_real.detached_session,
             true,
+            commit_real.previous_handoff_session_id.as_deref(),
         )
         .unwrap()
         .unwrap();
@@ -1390,9 +1408,9 @@ mod tests {
         assert!(restored.context_sent);
         assert_eq!(restored.handoff_session_id, None);
 
-        // Case 3: If another pane saves U or New chat bumps generation before rollback runs,
-        // rollback neither overwrites U nor undoes New chat.
-        let mut detach_again = write(
+        // Case 2b: Sequential handoff (S handed off, then T2 started and its handoff rolled back)
+        // restores T2 as session_id AND preserves S as the prior handoff marker.
+        let mut handoff_s = write(
             0,
             SessionIdWrite::Detach {
                 expected: "sid-T".to_owned(),
@@ -1400,25 +1418,76 @@ mod tests {
             &[],
             &[],
         );
-        detach_again.handoff = HandoffWrite::Set("sid-T".to_owned());
-        let commit_again = commit_panel_handoff(&store, detach_again, "sid-T").unwrap();
+        handoff_s.handoff = HandoffWrite::Set("sid-S-prev".to_owned());
+        upsert_panel_session(&store, handoff_s).unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-T2".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        let mut detach_t2 = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-T2".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach_t2.handoff = HandoffWrite::Set("sid-T2".to_owned());
+        let commit_t2 = commit_panel_handoff(&store, detach_t2, "sid-T2").unwrap();
+        assert_eq!(
+            commit_t2.previous_handoff_session_id.as_deref(),
+            Some("sid-S-prev")
+        );
+        let restored_t2 = rollback_panel_handoff(
+            &store,
+            "chat-1",
+            "claude",
+            0,
+            "sid-T2",
+            commit_t2.detached_session,
+            true,
+            commit_t2.previous_handoff_session_id.as_deref(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(restored_t2.session_id.as_deref(), Some("sid-T2"));
+        assert_eq!(
+            restored_t2.handoff_session_id.as_deref(),
+            Some("sid-S-prev")
+        );
+
+        // Case 3: If another pane saves U or New chat bumps generation before rollback runs,
+        // rollback neither overwrites U nor undoes New chat.
+        let mut detach_again = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-T2".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach_again.handoff = HandoffWrite::Set("sid-T2".to_owned());
+        let commit_again = commit_panel_handoff(&store, detach_again, "sid-T2").unwrap();
         assert!(commit_again.detached_session);
         upsert_panel_session(
             &store,
             write(0, SessionIdWrite::Set("sid-U".to_owned()), &[], &[]),
         )
         .unwrap();
-        let kept_u = rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-T", true, true)
-            .unwrap()
-            .unwrap();
+        let kept_u =
+            rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-T2", true, true, None)
+                .unwrap()
+                .unwrap();
         assert_eq!(kept_u.session_id.as_deref(), Some("sid-U"));
         assert_eq!(kept_u.handoff_session_id, None);
 
         // Case 4: New chat advances generation: rollback is a complete no-op.
         reset_panel_session(&store, "chat-1", "claude", 9).unwrap();
-        let kept_reset = rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-T", true, true)
-            .unwrap()
-            .unwrap();
+        let kept_reset =
+            rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-T2", true, true, None)
+                .unwrap()
+                .unwrap();
         assert_eq!(kept_reset.generation, 9);
         assert_eq!(kept_reset.session_id, None);
 
@@ -1446,6 +1515,7 @@ mod tests {
             "sid-evicted",
             commit_evicted.detached_session,
             true,
+            commit_evicted.previous_handoff_session_id.as_deref(),
         )
         .unwrap()
         .unwrap();

@@ -1162,6 +1162,9 @@ agents:
     actions_header: EYLEMLER - MENÜDE BU SIRAYLA
     write_with: Şununla yaz
     rewrite_hint: Yazma kutusunda ve sohbet asistanı adasında yeniden yaz. Microsoft Copilot lisans gerektirir.
+    rewrite_hint_composer: "Yalnızca yazma kutusunda yeniden yaz. Microsoft Copilot lisans gerektirir."
+    show_agents: "Sohbetlerde Copilot yerine Agent'ları göster"
+    show_agents_detail: "Sohbet başlığından bir Agent'lar paneli açar. Şununla yaz o zaman yalnızca yazma kutusu düğmesini değiştirir."
     answer_with: "%{name} ile yanıtla"
     new_action: Yeni eylem
     custom_agent: Özel agent
@@ -1181,6 +1184,7 @@ agents:
     command: Komut
     command_empty: Komut boş
     command_hint: Komutta {prompt} yoksa istem stdin'e gider.
+    command_hint_acp: "Bir ACP sunucusu başlatan komut. Soru {prompt} yerine session/prompt üzerinden gönderilir."
     distro_name: Dağıtım adı
     extra_args: Ek argümanlar
     extra_args_hint: Agent komutundan sonra eklenir.
@@ -1605,6 +1609,40 @@ conversation:
     suggest_open: Açık konular neler?
     suggest_summary: Bu sohbeti özetle
     unavailable: "%{name} için oturum açmış bir hesap gerekir."
+  agents:
+    close: "Agent'ları kapat"
+    choose_agent: "Bir agent seçin"
+    failed: "%{name} yanıt veremedi:"
+    greeting: "Bu sohbet hakkında bir agent'a sorun"
+    mcp_unavailable: "Teams araçları kullanılamıyor, bu nedenle bu yanıt yalnızca sohbet iletilerini kullanır: %{error}"
+    message_to: "Bu sohbet hakkında %{name} ile sor"
+    model_default: "Varsayılan"
+    model_loading: "Yükleniyor..."
+    model_refresh: "Modelleri yenile"
+    no_agents: "Henüz hiçbir agent ayarlanmadı. Ayarlar > Agent'lar bölümünden bir tane ekleyin."
+    note: "Yanıtlar bu panelde kalır. Sohbete hiçbir şey gönderilmez."
+    open: "Agent'ları aç"
+    new_chat: "Yeni sohbet"
+    open_session: "Oturumu terminalde aç (etkileşimli, sohbet iletilerini içerir)"
+    reading: "%{name} sohbeti okuyor ..."
+    stop: "Durdur"
+    stopped: "Durduruldu."
+    suggest_decisions: "Hangi kararlar alındı?"
+    suggest_open: "Açık konular neler?"
+    suggest_summary: "Bu sohbeti özetle"
+    timed_out: "Agent çok uzun sürdü ve durduruldu."
+    title: "Agent'lar"
+    handoff_in_progress: "Bu sohbetin agent oturumu terminalde açılıyor. İşlem tamamlandıktan sonra yeniden sorun."
+    reset_in_progress: "Yeni sohbet hala kaydediliyor. Birazdan tekrar deneyin."
+    stop_unconfirmed: "Bu sohbet için agent'ın önceki işleminin durduğu doğrulanamadığından oturum yeniden açılmadı. Yeni bir oturum başlatmak için yeniden sorun."
+    session_busy_elsewhere: "Başka bir pencere şu anda bu agent oturumunda yanıt veriyor. Bitmesini bekleyip tekrar deneyin."
+    session_already_handed_off: "Bu agent oturumu zaten bir terminalde açıldı."
+    handoff_save_failed: "Agent sohbet aktarımı kaydedilemedi: %{error}"
+    handoff_rollback_failed: "Aktarım geri alınamadığı için kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın veya Terminalde aç'a tıklayın."
+    handoff_cancel_rollback_failed: "Aktarım iptal edildikten sonra kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın."
+    history_save_failed: "Agent sohbet geçmişi kaydedilemedi: %{error}"
+    codex_profile_ignored: "Agent'lar paneli %{name} agent'ını Codex profili \"%{profile}\" olmadan çalıştırır: codex app-server profilleri kabul etmez. Modeli panelin model menüsünden seçin."
+    insecure_http_warning: "%{name} şifrelenmemiş http:// (%{url}) kullanıyor. Kimlik bilgileri ve Teams sohbet bağlamı ağda görünür olabilir."
   notes:
     text: Bu sohbet yalnızca sizin için...sizinle. Taslaklar için kullanın, kendinize dosya gönderin veya sohbet özelliklerini biraz daha yakından tanıyın.
     title: Burası sizin alanınız

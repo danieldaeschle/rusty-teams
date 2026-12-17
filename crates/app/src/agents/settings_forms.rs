@@ -386,7 +386,11 @@ impl AgentsSettings {
                         slot.child(field(
                             tr("agents.settings.command"),
                             text_field(&form_state.command, true, command_problem.is_some(), cx),
-                            Some(hint(tr("agents.settings.command_hint"))),
+                            Some(hint(if profile.output == OutputFormat::Acp {
+                                tr("agents.settings.command_hint_acp")
+                            } else {
+                                tr("agents.settings.command_hint")
+                            })),
                             command_problem,
                         ))
                     })

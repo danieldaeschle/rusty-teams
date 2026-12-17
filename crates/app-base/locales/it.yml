@@ -1184,6 +1184,7 @@ agents:
     command: Comando
     command_empty: Il comando è vuoto
     command_hint: "Il prompt viene inviato a stdin, a meno che il comando non contenga {prompt}."
+    command_hint_acp: "Comando che avvia un server ACP. La domanda viene inviata tramite session/prompt, non con {prompt}."
     distro_name: Nome distribuzione
     extra_args: Argomenti aggiuntivi
     extra_args_hint: "Aggiunti dopo il comando dell'agente."
@@ -1641,6 +1642,7 @@ conversation:
     handoff_cancel_rollback_failed: "La sessione agente salvata rimane scollegata dopo l'annullamento del trasferimento (%{error}). Riapri la chat per riprovare a ripristinarla."
     history_save_failed: "Impossibile salvare la cronologia della chat agente: %{error}"
     codex_profile_ignored: "Il pannello Agenti esegue %{name} senza il suo profilo Codex \"%{profile}\": codex app-server non accetta profili. Scegli il modello dal menu dei modelli del pannello."
+    insecure_http_warning: "%{name} usa http:// non crittografato (%{url}). Credenziali e contesto della chat Teams potrebbero essere visibili in rete."
   notes:
     text: "Questa chat è solo per te... con te. Usala per le bozze, per inviarti file o per scoprire meglio le funzionalità della chat."
     title: Questo è il tuo spazio
