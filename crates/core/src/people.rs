@@ -168,7 +168,7 @@ impl<R: Remote> SyncEngine<R> {
         let conversation = self.resolve(conversation_id).await?;
         let query = query.trim().trim_start_matches('@').trim().to_lowercase();
         let my_user_id = self.store.meta(META_USER_ID)?.unwrap_or_default();
-        let mut seen: HashSet<String> = HashSet::from([my_user_id]);
+        let mut seen: HashSet<String> = HashSet::from([my_user_id.clone()]);
 
         let mut candidates: Vec<MentionCandidate> =
             ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
@@ -179,7 +179,12 @@ impl<R: Remote> SyncEngine<R> {
                 .map(MentionCandidate::Person),
             &query,
         ));
-        let members_known = matches!(conversation, Conversation::Chat) && seen.len() > 1;
+        // A list without me is only the people added since, not the whole chat.
+        let members_known = self.store.chat(conversation_id)?.is_some_and(|chat| {
+            chat.members
+                .iter()
+                .any(|member| member.user_id.as_deref() == Some(my_user_id.as_str()))
+        });
         // A member without a known name is on the roster only.
         let roster = crate::native::roster_user_ids(conversation_id);
         if let Conversation::Channel { team_id } = &conversation {

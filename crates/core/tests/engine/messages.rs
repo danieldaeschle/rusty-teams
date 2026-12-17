@@ -780,11 +780,21 @@ async fn directory_hits_are_not_marked_where_the_members_are_unknown() {
     *fake.directory_users.lock().unwrap() = vec![directory_user("user-adam", "Adam Directory")];
     let engine = chat_engine(&fake, small_pages()).await;
     let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
-    chat.members.clear();
-    engine.store().upsert_chats(&[chat]).unwrap();
-    let found = engine.mention_candidates(CHAT, "adam", 10).await.unwrap();
-    assert_eq!(found.len(), 1);
-    assert!(!found[0].is_not_in_chat());
+    let member = |user_id: &str| store::MemberRecord {
+        user_id: Some(user_id.to_owned()),
+        display_name: user_id.to_owned(),
+    };
+    for (members, marked) in [
+        (vec![], false),
+        (vec![member("user-bob")], false),
+        (vec![member(ME)], true),
+    ] {
+        chat.members = members;
+        engine.store().upsert_chats(&[chat.clone()]).unwrap();
+        let found = engine.mention_candidates(CHAT, "adam", 10).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].is_not_in_chat(), marked);
+    }
 
     let engine = channel_engine(&fake).await;
     engine.fetch_newer(CHANNEL).await.unwrap();
