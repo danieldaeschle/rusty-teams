@@ -28,6 +28,9 @@ type Outsiders = HashMap<String, Option<String>>;
 /// Outsiders by the guest tenant (`None` is home) whose lookup met them; another org may know them.
 static EXTERNAL: LazyLock<Mutex<HashMap<Option<String>, Outsiders>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Ids each org's lookups classified this run, by guest tenant (`None` is home).
+static CLASSIFIED: LazyLock<Mutex<HashMap<Option<String>, HashSet<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static TENANTS: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Thread members by chat, keyed by the roster version and any latest membership activity.
@@ -275,18 +278,8 @@ impl<'a> NativeChats<'a> {
 
     async fn learn_profiles(&self, user_ids: &[String]) {
         let stale = take_stale_profiles();
-        let unknown: Vec<String> = {
-            let known = PROFILES.lock().unwrap();
-            let mut unknown: Vec<String> = user_ids
-                .iter()
-                .filter(|user_id| !known.contains_key(*user_id))
-                .chain(&stale)
-                .cloned()
-                .collect();
-            unknown.sort();
-            unknown.dedup();
-            unknown
-        };
+        let scope = self.session.tenant();
+        let unknown = profiles_to_learn(scope, user_ids, &stale);
         if unknown.is_empty() {
             return;
         }
@@ -316,6 +309,17 @@ impl<'a> NativeChats<'a> {
                 Err(_) => federated_failed = true,
             }
         }
+        CLASSIFIED
+            .lock()
+            .unwrap()
+            .entry(scope.map(str::to_owned))
+            .or_default()
+            .extend(
+                unknown
+                    .iter()
+                    .filter(|user_id| !federated_failed || !missing.contains(user_id))
+                    .cloned(),
+            );
         let mut known = PROFILES.lock().unwrap();
         if federated_failed {
             // Treat them as unknown for now (hides bots, stops re-asking every lookup), ask again after the next sync.
@@ -398,6 +402,30 @@ pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Ids to look up for the org of `scope`: new ones, `stale` ones, and ones only another org classified.
+fn profiles_to_learn(scope: Option<&str>, user_ids: &[String], stale: &[String]) -> Vec<String> {
+    let known = PROFILES.lock().unwrap();
+    let classified = CLASSIFIED.lock().unwrap();
+    let here = classified.get(&scope.map(str::to_owned));
+    let elsewhere = |user_id: &String| {
+        classified
+            .iter()
+            .any(|(other, ids)| other.as_deref() != scope && ids.contains(user_id))
+    };
+    let mut unknown: Vec<String> = user_ids
+        .iter()
+        .filter(|user_id| {
+            !known.contains_key(*user_id)
+                || (here.is_none_or(|ids| !ids.contains(*user_id)) && elsewhere(user_id))
+        })
+        .chain(stale)
+        .cloned()
+        .collect();
+    unknown.sort();
+    unknown.dedup();
+    unknown
 }
 
 /// Fills the roster and profile caches from the store, once per process; unreadable data is ignored.
@@ -649,6 +677,29 @@ mod tests {
             Some("guest-org")
         )));
         assert!(!met(super::external_people(None, Some("home"))));
+    }
+
+    #[test]
+    fn a_profile_another_org_classified_is_looked_up_again_for_this_org() {
+        let ids = [
+            "scope-test-shared".to_owned(),
+            "scope-test-saved".to_owned(),
+        ];
+        for id in &ids {
+            super::PROFILES.lock().unwrap().insert(id.clone(), None);
+        }
+        super::CLASSIFIED
+            .lock()
+            .unwrap()
+            .entry(None)
+            .or_default()
+            .insert(ids[0].clone());
+        assert_eq!(
+            super::profiles_to_learn(Some("scope-test-guest"), &ids, &[]),
+            vec![ids[0].clone()],
+            "only the one the home org classified; a saved profile waits for the refresh"
+        );
+        assert!(super::profiles_to_learn(None, &ids, &[]).is_empty());
     }
 
     #[test]

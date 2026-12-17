@@ -342,7 +342,8 @@ impl Composer {
                 content_url: file.web_url.clone(),
                 name: file.name.clone(),
             };
-            self.accept_cloud_file(file, reference, cx);
+            let chat = self.conversation_id.clone();
+            self.accept_cloud_file(chat.as_deref(), file, reference, cx);
             cx.notify();
             return;
         }
@@ -352,6 +353,7 @@ impl Composer {
             return;
         };
         let task_file = file.clone();
+        let chat = conversation_id.clone();
         let receiver =
             runtime::spawn(
                 async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
@@ -360,7 +362,7 @@ impl Composer {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
                 match attached {
-                    Ok(Ok(reference)) => this.accept_cloud_file(file, reference, cx),
+                    Ok(Ok(reference)) => this.accept_cloud_file(Some(&chat), file, reference, cx),
                     _ => this.tray.set_notice(tr_with(
                         "composer.attach.attach_failed",
                         &[("name", file.name.as_str())],
@@ -373,13 +375,17 @@ impl Composer {
         .detach();
     }
 
-    /// The chat may have turned external while the cloud request ran.
+    /// The chat may have changed, or turned external, while the cloud request ran.
     pub(super) fn accept_cloud_file(
         &mut self,
+        chat: Option<&str>,
         file: CloudFile,
         reference: FileReference,
         cx: &mut Context<Self>,
     ) {
+        if self.conversation_id.as_deref() != chat {
+            return;
+        }
         if self.files_refused(cx) {
             self.tray.set_notice(tr(FILES_EXTERNAL));
             return;

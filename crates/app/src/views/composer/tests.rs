@@ -2983,7 +2983,14 @@ two https://c.d"
                     content_url: file.web_url.clone(),
                     name: file.name.clone(),
                 };
-                composer.accept_cloud_file(file, reference, cx);
+                composer.accept_cloud_file(Some("left"), file.clone(), reference.clone(), cx);
+                assert!(composer.tray.items().is_empty());
+                assert_eq!(
+                    composer.tray.notice(),
+                    None,
+                    "a result for a chat left behind is dropped"
+                );
+                composer.accept_cloud_file(Some("mixed"), file, reference, cx);
                 assert!(composer.tray.items().is_empty());
                 assert_eq!(
                     composer.tray.notice(),
