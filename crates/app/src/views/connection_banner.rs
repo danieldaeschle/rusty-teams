@@ -82,6 +82,7 @@ pub fn render_pending_call_banner(
     left: f32,
     caller: String,
     subtitle: &'static str,
+    ends_current_call: Option<String>,
     decline_label: String,
     accept_label: &'static str,
     on_decline: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -114,6 +115,10 @@ pub fn render_pending_call_banner(
                 .flex_none()
                 .text_color(theme::text_muted())
                 .child(subtitle),
+        )
+        .children(
+            ends_current_call
+                .map(|warning| div().flex_none().text_color(theme::amber()).child(warning)),
         )
         .child(
             banner_button(("pending-call-decline", ring_id), decline_label)

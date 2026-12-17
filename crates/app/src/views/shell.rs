@@ -1659,6 +1659,7 @@ impl Render for AppShell {
             });
         // With all notifications off the call card and the ringtone are gone, so the call is
         // still shown here, quietly: every ringing call, each with its own buttons.
+        let ends_current_call = self.notifications.read(cx).answering_ends_call(cx);
         let pending_calls: Vec<_> = self
             .notifications
             .read(cx)
@@ -1671,6 +1672,7 @@ impl Render for AppShell {
                     rail_space(window_width),
                     entry.caller_name().to_owned(),
                     entry.subtitle(),
+                    ends_current_call.then(|| tr("notify.ends_current_call")),
                     tr("notify.decline"),
                     entry.accept_label(),
                     cx.listener(move |this, _, _, cx| {

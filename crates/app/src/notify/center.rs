@@ -1026,6 +1026,11 @@ impl NotificationCenter {
         self.home.read(cx).rings.ringing().cloned().collect()
     }
 
+    /// Whether answering a ring ends the call the home org is in.
+    pub fn answering_ends_call(&self, cx: &App) -> bool {
+        self.home.read(cx).call.is_some()
+    }
+
     fn call_toasts(&self, cx: &App) -> Vec<(CallToast, f32)> {
         if self.settings.all_off {
             return Vec::new();
