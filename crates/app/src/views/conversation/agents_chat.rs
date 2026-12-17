@@ -14,7 +14,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::agents::store::{
     HandoffWrite, PanelSessionWrite, PanelTurnWrite, SavedPanelSession, SavedPanelTurn,
-    SessionIdWrite, find_panel_session, reset_panel_session, upsert_panel_session,
+    SessionIdWrite, commit_panel_handoff, find_panel_session, reset_panel_session,
+    rollback_panel_handoff, upsert_panel_session,
 };
 use state::notice::errors::localize_agent_message;
 
@@ -69,18 +70,53 @@ const STOP_UNCONFIRMED: &str = "The agent's previous process for this chat could
 
 const SESSION_BUSY_ELSEWHERE: &str = "Another window is currently answering on this agent session. Wait for it to finish and try again.";
 
+const SESSION_ALREADY_HANDED_OFF: &str = "This agent session was already opened in a terminal.";
+
+/// Normalizes an API endpoint URL for destination fingerprinting: trims whitespace and trailing
+/// slashes, lowercases only the scheme and host, and preserves path/query case as written so
+/// path-case edits on case-sensitive servers clear saved history.
+fn normalize_endpoint_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, suffix) = rest.split_at(authority_end);
+        let normalized_authority = match authority.rsplit_once('@') {
+            Some((userinfo, host)) => format!("{userinfo}@{}", host.to_ascii_lowercase()),
+            None => authority.to_ascii_lowercase(),
+        };
+        format!(
+            "{}://{}{}",
+            scheme.to_ascii_lowercase(),
+            normalized_authority,
+            suffix
+        )
+    } else {
+        let host_end = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
+        let (host, suffix) = trimmed.split_at(host_end);
+        format!("{}{}", host.to_ascii_lowercase(), suffix)
+    }
+}
+
 /// Stable recipient fingerprint for API-backed profiles (`None` for local CLI profiles).
 /// Editing an API profile's `base_url` or backend in place changes its destination so saved
 /// Teams-derived Q&A history is never silently replayed to a different server.
 fn profile_destination(profile: &agents::AgentProfile) -> Option<String> {
     match &profile.backend {
         agents::AgentBackend::Command => None,
-        agents::AgentBackend::OpenAi { base_url, .. } => Some(format!(
-            "openai:{}",
-            base_url.trim().trim_end_matches('/').to_ascii_lowercase()
-        )),
+        agents::AgentBackend::OpenAi { base_url, .. } => {
+            Some(format!("openai:{}", normalize_endpoint_url(base_url)))
+        }
         agents::AgentBackend::Anthropic { .. } => Some("anthropic".to_owned()),
     }
+}
+
+/// A failed handoff rollback queued for safe conditional retry on reopen or next action.
+#[derive(Clone, Debug)]
+struct PendingHandoffRollback {
+    generation: u64,
+    session_id: String,
+    restore_session: bool,
+    restore_context_sent: bool,
 }
 
 /// Native panel sessions, keyed by `(agent id, session id)` and shared by the main window and
@@ -107,9 +143,13 @@ struct PanelSessionRegistry {
     /// The session each live actor of any pane runs (one entry per actor), so a handoff can stop
     /// every process that holds the session.
     live: Vec<(String, String, agents::PanelInterruptHandle)>,
-    /// Native sessions currently executing an in-flight turn, mapped to the owning pane so a
-    /// sibling window cannot drive the same session concurrently.
-    active_turns: HashMap<(String, String), EntityId>,
+    /// Native sessions currently executing an in-flight turn, mapped to `(owning pane, turn token)`
+    /// so a sibling window cannot drive the same session concurrently and a stale turn finishing
+    /// cannot release a newer turn's reservation on the same pane.
+    active_turns: HashMap<(String, String), (EntityId, u64)>,
+    /// Failed handoff rollbacks keyed by `(chat id, agent id)` so reopening the chat or retrying
+    /// can conditionally clear the stale fence without overwriting any newer session.
+    pending_handoff_rollbacks: HashMap<(String, String), PendingHandoffRollback>,
 }
 
 impl Global for PanelSessionRegistry {}
@@ -254,8 +294,13 @@ impl PanelSessionRegistry {
         others
     }
 
-    fn release_active_turn(&mut self, pane: EntityId) {
-        self.active_turns.retain(|_, owner| *owner != pane);
+    fn release_active_turn(&mut self, pane: EntityId, turn_token: u64) {
+        self.active_turns
+            .retain(|_, owner| *owner != (pane, turn_token));
+    }
+
+    fn release_pane_active_turns(&mut self, pane: EntityId) {
+        self.active_turns.retain(|_, (owner, _)| *owner != pane);
     }
 
     fn live_handles(&self, agent_id: &str, session_id: &str) -> Vec<agents::PanelInterruptHandle> {
@@ -661,6 +706,52 @@ impl ConversationView {
         self.agents_chat.session_id.clone()
     }
 
+    /// Retries any previously failed terminal-handoff rollback for `(chat_id, agent_id)`.
+    /// The underlying store mutation is conditional on generation, matching handoff fence, and
+    /// `session_id.is_none()`, so retrying is idempotent and cannot undo New chat or overwrite a
+    /// newer session.
+    fn retry_pending_handoff_rollback(
+        &mut self,
+        chat_id: &str,
+        agent_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (chat_id.to_owned(), agent_id.to_owned());
+        let Some(pending) = cx
+            .try_global::<PanelSessionRegistry>()
+            .and_then(|registry| registry.pending_handoff_rollbacks.get(&key).cloned())
+        else {
+            return;
+        };
+        let store = self.app.read(cx).store.clone();
+        if let Ok(restored) = rollback_panel_handoff(
+            &store,
+            chat_id,
+            agent_id,
+            pending.generation,
+            &pending.session_id,
+            pending.restore_session,
+            pending.restore_context_sent,
+        ) {
+            cx.default_global::<PanelSessionRegistry>()
+                .pending_handoff_rollbacks
+                .remove(&key);
+            if let Some(saved) = restored {
+                self.agents_chat.session_snapshots.remove(&key);
+                if self.agents_chat.loaded_key.as_ref() == Some(&key)
+                    && self.agents_chat.store_generation == saved.generation
+                    && self.agents_chat.session_id.is_none()
+                    && self.agents_chat.handoff_session_id.as_deref()
+                        == Some(pending.session_id.as_str())
+                {
+                    self.agents_chat.session_id = saved.session_id;
+                    self.agents_chat.handoff_session_id = saved.handoff_session_id;
+                    self.agents_chat.sent_initial_context = saved.context_sent;
+                }
+            }
+        }
+    }
+
     /// Hands the native session to the user's terminal. The panel's own process is shut down and
     /// awaited first (aborted after `RETIRE_GRACE`), so two processes never drive one session.
     fn open_agents_chat_in_terminal(
@@ -672,9 +763,30 @@ impl ConversationView {
         if !agents::can_open_session_id(&session_id) || self.is_agents_chat_busy() {
             return;
         }
+        if let Some((chat_id, loaded_agent)) = self.agents_chat.loaded_key.clone() {
+            self.retry_pending_handoff_rollback(&chat_id, &loaded_agent, cx);
+        }
         // New chat in another pane cleared the session the button still showed.
         self.sync_reset_generation(cx);
         let registry_key = PanelSessionRegistry::key(&agent_id, &session_id);
+        if cx
+            .default_global::<PanelSessionRegistry>()
+            .handed_off
+            .contains(&registry_key)
+        {
+            if self.agents_chat.session_id.as_deref() == Some(session_id.as_str()) {
+                self.agents_chat.session_id = None;
+                self.agents_chat.detached_session = None;
+                self.agents_chat.sent_initial_context = false;
+                self.agents_chat.seen_message_ids.clear();
+                self.agents_chat.handoff_session_id = Some(session_id);
+            }
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(SESSION_ALREADY_HANDED_OFF.to_owned(), None, cx)
+            });
+            cx.notify();
+            return;
+        }
         if self.terminal_session_id().as_deref() != Some(session_id.as_str())
             || cx
                 .default_global::<PanelSessionRegistry>()
@@ -776,7 +888,10 @@ impl ConversationView {
                         .unconfirmed
                         .insert(PanelSessionRegistry::key(&agent_id, session));
                 }
-                if cleared || registry.retired.contains_key(&registry_key) {
+                if cleared
+                    || registry.retired.contains_key(&registry_key)
+                    || registry.handed_off.contains(&registry_key)
+                {
                     registry.handing_off.remove(&registry_key);
                     if this.agents_chat.handoff_pending == Some(epoch) {
                         this.agents_chat.handoff_pending = None;
@@ -828,6 +943,7 @@ impl ConversationView {
                 };
                 let store = this.app.read(cx).store.clone();
                 let pane = &this.agents_chat;
+                let restore_context_sent = pane.sent_initial_context;
                 let write = PanelSessionWrite {
                     conversation_id: chat_id.clone(),
                     agent_id: loaded_agent.clone(),
@@ -850,31 +966,39 @@ impl ConversationView {
                         .collect(),
                 };
                 let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+                let commit_store = store.clone();
+                let expected_sid = session_id.clone();
                 this.enqueue_panel_persist(
                     Box::new(move || {
-                        let _ = result_tx.send(upsert_panel_session(&store, write));
+                        let _ = result_tx.send(commit_panel_handoff(
+                            &commit_store,
+                            write,
+                            &expected_sid,
+                        ));
                     }),
                     cx,
                 );
-                Some((chat_id, loaded_agent, result_rx))
+                Some((store, chat_id, loaded_agent, restore_context_sent, result_rx))
             });
 
-            let Some((chat_id, loaded_agent, result_rx)) = (match detach_rx {
-                Ok(Some(triple)) => Some(triple),
-                Ok(None) => None,
-                Err(_) => {
-                    let _ = cx.update(|cx| {
-                        let registry = cx.default_global::<PanelSessionRegistry>();
-                        registry.handing_off.remove(&registry_key);
-                        for session in &unconfirmed {
-                            registry
-                                .unconfirmed
-                                .insert(PanelSessionRegistry::key(&agent_id, session));
-                        }
-                    });
-                    None
-                }
-            }) else {
+            let Some((store, chat_id, loaded_agent, restore_context_sent, result_rx)) =
+                (match detach_rx {
+                    Ok(Some(tuple)) => Some(tuple),
+                    Ok(None) => None,
+                    Err(_) => {
+                        let _ = cx.update(|cx| {
+                            let registry = cx.default_global::<PanelSessionRegistry>();
+                            registry.handing_off.remove(&registry_key);
+                            for session in &unconfirmed {
+                                registry
+                                    .unconfirmed
+                                    .insert(PanelSessionRegistry::key(&agent_id, session));
+                            }
+                        });
+                        None
+                    }
+                })
+            else {
                 return;
             };
 
@@ -882,21 +1006,16 @@ impl ConversationView {
                 .await
                 .unwrap_or_else(|_| Err("persistence queue closed".to_owned()));
 
-            // Phase 2: launch the terminal only after the durable detach succeeded. If launch
-            // fails immediately, roll back the fence so the panel keeps its session for retry.
-            let finished = this.update(cx, |this, cx| {
-                if this.agents_chat.handoff_pending == Some(epoch) {
-                    this.agents_chat.handoff_pending = None;
-                }
-                this.harvest_closed_sessions(cx);
-                this.sync_reset_generation(cx);
-                let cleared = this.terminal_session_id().as_deref() != Some(session_id.as_str());
-                let reset_pending = this.reset_pending_elsewhere(cx);
-                let registry = cx.default_global::<PanelSessionRegistry>();
-                registry.handing_off.remove(&registry_key);
-                let committed = match commit_outcome {
-                    Ok(committed) => committed,
-                    Err(error) => {
+            let commit = match commit_outcome {
+                Ok(commit) => commit,
+                Err(error) => {
+                    let updated = this.update(cx, |this, cx| {
+                        if this.agents_chat.handoff_pending == Some(epoch) {
+                            this.agents_chat.handoff_pending = None;
+                        }
+                        cx.default_global::<PanelSessionRegistry>()
+                            .handing_off
+                            .remove(&registry_key);
                         this.app.update(cx, |state, cx| {
                             state.raise_notice(
                                 format!("Could not save agent chat handoff: {error}"),
@@ -905,60 +1024,226 @@ impl ConversationView {
                             )
                         });
                         cx.notify();
-                        return;
+                    });
+                    if updated.is_err() {
+                        let _ = cx.update(|cx| {
+                            cx.default_global::<PanelSessionRegistry>()
+                                .handing_off
+                                .remove(&registry_key);
+                        });
                     }
+                    return;
+                }
+            };
+
+            enum HandoffPhase2 {
+                Launched,
+                Rollback {
+                    launch_failed: bool,
+                    rx: Option<tokio::sync::oneshot::Receiver<Result<Option<SavedPanelSession>, String>>>,
+                },
+            }
+
+            // Phase 2: launch the terminal only after the durable detach succeeded. If the
+            // handoff is cancelled before launch (agent/chat switch, pane close, sibling reset)
+            // or launch fails immediately, conditionally roll back only what this commit changed.
+            let rollback_store = store.clone();
+            let rollback_chat = chat_id.clone();
+            let rollback_agent = loaded_agent.clone();
+            let rollback_sid = session_id.clone();
+            let commit_gen = commit.saved.generation;
+            let detached_session = commit.detached_session;
+            let fenced = commit.fenced;
+            let phase2 = this.update(cx, |this, cx| {
+                if this.agents_chat.handoff_pending == Some(epoch) {
+                    this.agents_chat.handoff_pending = None;
+                }
+                this.harvest_closed_sessions(cx);
+                this.sync_reset_generation(cx);
+                let cleared = this.terminal_session_id().as_deref() != Some(session_id.as_str());
+                let reset_pending = this.reset_pending_elsewhere(cx);
+                let already_gone = {
+                    let registry = cx.default_global::<PanelSessionRegistry>();
+                    registry.retired.contains_key(&registry_key)
+                        || registry.handed_off.contains(&registry_key)
                 };
                 if cleared
                     || reset_pending
-                    || registry.retired.contains_key(&registry_key)
+                    || already_gone
                     || this.agents_chat.generation != epoch
                     || this.agents_chat.loaded_key != key
                 {
+                    let rx = fenced.then(|| {
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        this.enqueue_panel_persist(
+                            Box::new(move || {
+                                let _ = tx.send(rollback_panel_handoff(
+                                    &rollback_store,
+                                    &rollback_chat,
+                                    &rollback_agent,
+                                    commit_gen,
+                                    &rollback_sid,
+                                    detached_session,
+                                    restore_context_sent,
+                                ));
+                            }),
+                            cx,
+                        );
+                        rx
+                    });
                     cx.notify();
-                    return;
+                    return HandoffPhase2::Rollback {
+                        launch_failed: false,
+                        rx,
+                    };
                 }
                 if !crate::agents::open_panel_session(&agent_id, &session_id, cx) {
-                    // Launch failed immediately: roll back the durable detach fence so the panel
-                    // can resume or retry the handoff.
-                    let store = this.app.read(cx).store.clone();
-                    let rollback = PanelSessionWrite {
-                        conversation_id: chat_id,
-                        agent_id: loaded_agent,
-                        generation: committed.generation,
-                        session_id: SessionIdWrite::Set(session_id.clone()),
-                        context_sent: this.agents_chat.sent_initial_context,
-                        handoff: HandoffWrite::Clear {
-                            expected: session_id,
-                        },
-                        destination: this.agents_chat.loaded_destination.clone(),
-                        turns: Vec::new(),
-                    };
-                    this.enqueue_panel_persist(
-                        Box::new(move || {
-                            let _ = upsert_panel_session(&store, rollback);
-                        }),
-                        cx,
-                    );
+                    let rx = fenced.then(|| {
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        this.enqueue_panel_persist(
+                            Box::new(move || {
+                                let _ = tx.send(rollback_panel_handoff(
+                                    &rollback_store,
+                                    &rollback_chat,
+                                    &rollback_agent,
+                                    commit_gen,
+                                    &rollback_sid,
+                                    detached_session,
+                                    restore_context_sent,
+                                ));
+                            }),
+                            cx,
+                        );
+                        rx
+                    });
                     cx.notify();
-                    return;
+                    return HandoffPhase2::Rollback {
+                        launch_failed: true,
+                        rx,
+                    };
                 }
-                cx.default_global::<PanelSessionRegistry>()
-                    .handed_off
-                    .insert(registry_key.clone());
+                let registry = cx.default_global::<PanelSessionRegistry>();
+                registry.handing_off.remove(&registry_key);
+                registry.handed_off.insert(registry_key.clone());
+                registry
+                    .pending_handoff_rollbacks
+                    .remove(&(chat_id.clone(), loaded_agent.clone()));
                 this.agents_chat.session_id = None;
                 this.agents_chat.detached_session = None;
                 this.agents_chat.sent_initial_context = false;
                 this.agents_chat.seen_message_ids.clear();
-                this.agents_chat.handoff_session_id = Some(session_id);
-                this.reconcile_with_commit(committed);
+                this.agents_chat.handoff_session_id = Some(session_id.clone());
+                this.reconcile_with_commit(commit.saved);
                 cx.notify();
+                HandoffPhase2::Launched
             });
-            if finished.is_err() {
-                let _ = cx.update(|cx| {
-                    cx.default_global::<PanelSessionRegistry>()
-                        .handing_off
-                        .remove(&registry_key);
-                });
+
+            let (launch_failed, rollback_result) = match phase2 {
+                Ok(HandoffPhase2::Launched) => return,
+                Ok(HandoffPhase2::Rollback { launch_failed, rx }) => {
+                    let res = match rx {
+                        Some(rx) => rx
+                            .await
+                            .unwrap_or_else(|_| Err("persistence queue closed".to_owned())),
+                        None => Ok(None),
+                    };
+                    (launch_failed, res)
+                }
+                Err(_) => {
+                    // The pane closed after the durable detach committed and before launch: run
+                    // conditional rollback independently of the pane's lifetime so the session is
+                    // not left fenced with no terminal launched.
+                    let res = if fenced {
+                        let bg_store = store.clone();
+                        let bg_chat = chat_id.clone();
+                        let bg_agent = loaded_agent.clone();
+                        let bg_sid = session_id.clone();
+                        runtime::spawn(async move {
+                            rollback_panel_handoff(
+                                &bg_store,
+                                &bg_chat,
+                                &bg_agent,
+                                commit_gen,
+                                &bg_sid,
+                                detached_session,
+                                restore_context_sent,
+                            )
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()))
+                    } else {
+                        Ok(None)
+                    };
+                    (false, res)
+                }
+            };
+
+            let persist_key = (chat_id.clone(), loaded_agent.clone());
+            match rollback_result {
+                Ok(restored) => {
+                    let updated = this.update(cx, |this, cx| {
+                        let registry = cx.default_global::<PanelSessionRegistry>();
+                        registry.handing_off.remove(&registry_key);
+                        registry.pending_handoff_rollbacks.remove(&persist_key);
+                        if let Some(saved) = restored {
+                            this.agents_chat.session_snapshots.remove(&persist_key);
+                            if this.agents_chat.loaded_key.as_ref() == Some(&persist_key)
+                                && this.agents_chat.store_generation == saved.generation
+                                && this.agents_chat.session_id.is_none()
+                                && this.agents_chat.handoff_session_id.as_deref()
+                                    == Some(session_id.as_str())
+                            {
+                                this.agents_chat.session_id = saved.session_id;
+                                this.agents_chat.handoff_session_id = saved.handoff_session_id;
+                                this.agents_chat.sent_initial_context = saved.context_sent;
+                                cx.notify();
+                            }
+                        }
+                    });
+                    if updated.is_err() {
+                        let _ = cx.update(|cx| {
+                            let registry = cx.default_global::<PanelSessionRegistry>();
+                            registry.handing_off.remove(&registry_key);
+                            registry.pending_handoff_rollbacks.remove(&persist_key);
+                        });
+                    }
+                }
+                Err(rollback_error) => {
+                    let pending = PendingHandoffRollback {
+                        generation: commit_gen,
+                        session_id: session_id.clone(),
+                        restore_session: detached_session,
+                        restore_context_sent,
+                    };
+                    let notice = if launch_failed {
+                        format!(
+                            "The saved agent session remains detached because rolling back the handoff failed ({rollback_error}). Reopen the chat or click Open in terminal to retry restoring it."
+                        )
+                    } else {
+                        format!(
+                            "The saved agent session remains detached after cancelling handoff ({rollback_error}). Reopen the chat to retry restoring it."
+                        )
+                    };
+                    let updated = this.update(cx, |this, cx| {
+                        let registry = cx.default_global::<PanelSessionRegistry>();
+                        registry.handing_off.remove(&registry_key);
+                        registry
+                            .pending_handoff_rollbacks
+                            .insert(persist_key.clone(), pending.clone());
+                        this.app
+                            .update(cx, |state, cx| state.raise_notice(notice, None, cx));
+                        cx.notify();
+                    });
+                    if updated.is_err() {
+                        let _ = cx.update(|cx| {
+                            let registry = cx.default_global::<PanelSessionRegistry>();
+                            registry.handing_off.remove(&registry_key);
+                            registry
+                                .pending_handoff_rollbacks
+                                .insert(persist_key, pending);
+                        });
+                    }
+                }
             }
         })
         .detach();
@@ -1330,7 +1615,7 @@ impl ConversationView {
         self.shutdown_live_session();
         let pane_id = cx.entity_id();
         cx.default_global::<PanelSessionRegistry>()
-            .release_active_turn(pane_id);
+            .release_pane_active_turns(pane_id);
         let input = self.agents_chat.input.take();
         let events = self.agents_chat._input_events.take();
         let model_cache = std::mem::take(&mut self.agents_chat.model_cache);
@@ -1359,7 +1644,7 @@ impl ConversationView {
         self.shutdown_live_session();
         let pane_id = cx.entity_id();
         cx.default_global::<PanelSessionRegistry>()
-            .release_active_turn(pane_id);
+            .release_pane_active_turns(pane_id);
         self.agents_chat.generation += 1;
         // The reset below stores this fresh generation, so saves queued after it carry the one
         // the store will hold without waiting for its result.
@@ -1542,6 +1827,7 @@ impl ConversationView {
             self.agents_chat.generation += 1;
         }
         self.agents_chat.loaded_key = Some(key.clone());
+        self.retry_pending_handoff_rollback(&chat_id, &profile.id, cx);
         let (saved, pending, snapshot_seq) = match self.agents_chat.session_snapshots.get(&key) {
             Some(snapshot) => (
                 snapshot.session.clone(),
@@ -2045,6 +2331,7 @@ impl ConversationView {
         // Another window cleared this session (New chat) or handed it to a terminal, or its old
         // process could not be confirmed stopped: start a new one instead of resuming it.
         self.harvest_closed_sessions(cx);
+        self.retry_pending_handoff_rollback(&chat_id, &agent_id, cx);
         if let Some(session_id) = self.agents_chat.session_id.clone()
             && cx
                 .default_global::<PanelSessionRegistry>()
@@ -2068,7 +2355,7 @@ impl ConversationView {
                 .default_global::<PanelSessionRegistry>()
                 .active_turns
                 .get(&PanelSessionRegistry::key(&agent_id, &session_id))
-                .is_some_and(|owner| *owner != pane_id)
+                .is_some_and(|(owner, _)| *owner != pane_id)
         {
             self.settle_agents_chat_failed(
                 generation,
@@ -2094,6 +2381,7 @@ impl ConversationView {
         }
         let needs_new_live = self.agents_chat.live_session.as_ref().is_none_or(|live| {
             live.interrupt.is_closed()
+                || live.interrupt.is_shutting_down()
                 || live.chat_id != chat_id
                 || live.agent_id != agent_id
                 || live.profile != profile
@@ -2166,9 +2454,10 @@ impl ConversationView {
         if let Some(session_id) = self.agents_chat.session_id.clone() {
             let registry = cx.default_global::<PanelSessionRegistry>();
             registry.register_live(&agent_id, &session_id, interrupt_handle.clone());
-            registry
-                .active_turns
-                .insert(PanelSessionRegistry::key(&agent_id, &session_id), pane_id);
+            registry.active_turns.insert(
+                PanelSessionRegistry::key(&agent_id, &session_id),
+                (pane_id, turn_token),
+            );
         }
         // A session shut down earlier may still be tearing down its process, or another window may
         // hold an idle live actor for the same native session. Retire and await all of them before
@@ -2304,12 +2593,20 @@ impl ConversationView {
                         match maybe_event {
                             Some(event) => {
                                 let keep_going = this.update(cx, |this, cx| {
-                                    this.apply_panel_event(generation, &turn_id, &chat_id, &agent_id, event, cx);
+                                    this.apply_panel_event(
+                                        generation,
+                                        turn_token,
+                                        &turn_id,
+                                        &chat_id,
+                                        &agent_id,
+                                        event,
+                                        cx,
+                                    );
                                 });
                                 if keep_going.is_err() {
                                     let _ = cx.update(|cx| {
                                         cx.default_global::<PanelSessionRegistry>()
-                                            .release_active_turn(pane_id);
+                                            .release_active_turn(pane_id, turn_token);
                                     });
                                     return;
                                 }
@@ -2334,12 +2631,20 @@ impl ConversationView {
                                     event_rx.close();
                                     while let Ok(event) = event_rx.try_recv() {
                                         let applied = this.update(cx, |this, cx| {
-                                            this.apply_panel_event(generation, &turn_id, &chat_id, &agent_id, event, cx);
+                                            this.apply_panel_event(
+                                                generation,
+                                                turn_token,
+                                                &turn_id,
+                                                &chat_id,
+                                                &agent_id,
+                                                event,
+                                                cx,
+                                            );
                                         });
                                         if applied.is_err() {
                                             let _ = cx.update(|cx| {
                                                 cx.default_global::<PanelSessionRegistry>()
-                                                    .release_active_turn(pane_id);
+                                                    .release_active_turn(pane_id, turn_token);
                                             });
                                             return;
                                         }
@@ -2363,7 +2668,7 @@ impl ConversationView {
                                 if updated.is_err() {
                                     let _ = cx.update(|cx| {
                                         cx.default_global::<PanelSessionRegistry>()
-                                            .release_active_turn(pane_id);
+                                            .release_active_turn(pane_id, turn_token);
                                     });
                                 }
                                 return;
@@ -2396,13 +2701,13 @@ impl ConversationView {
                 if updated.is_err() {
                     let _ = cx.update(|cx| {
                         cx.default_global::<PanelSessionRegistry>()
-                            .release_active_turn(pane_id);
+                            .release_active_turn(pane_id, turn_token);
                     });
                 }
             } else {
                 let _ = cx.update(|cx| {
                     cx.default_global::<PanelSessionRegistry>()
-                        .release_active_turn(pane_id);
+                        .release_active_turn(pane_id, turn_token);
                 });
             }
         })
@@ -2459,6 +2764,7 @@ impl ConversationView {
                                 let _ = this.update(cx, |this, cx| {
                                     this.apply_panel_event(
                                         generation,
+                                        turn_token,
                                         &turn_id,
                                         &chat_id,
                                         &agent_id,
@@ -2541,9 +2847,11 @@ impl ConversationView {
         .detach();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_panel_event(
         &mut self,
         generation: u64,
+        turn_token: u64,
         turn_id: &str,
         chat_id: &str,
         agent_id: &str,
@@ -2565,9 +2873,10 @@ impl ConversationView {
                     let registry = cx.default_global::<PanelSessionRegistry>();
                     registry.register_live(agent_id, &session_id, handle);
                     if is_busy {
-                        registry
-                            .active_turns
-                            .insert(PanelSessionRegistry::key(agent_id, &session_id), pane_id);
+                        registry.active_turns.insert(
+                            PanelSessionRegistry::key(agent_id, &session_id),
+                            (pane_id, turn_token),
+                        );
                     }
                 }
                 let registry = cx.default_global::<PanelSessionRegistry>();
@@ -2660,7 +2969,7 @@ impl ConversationView {
         self.clear_stop_if_matching(turn_token);
         let pane_id = cx.entity_id();
         cx.default_global::<PanelSessionRegistry>()
-            .release_active_turn(pane_id);
+            .release_active_turn(pane_id, turn_token);
         if generation != self.agents_chat.generation {
             return;
         }
@@ -2756,7 +3065,7 @@ impl ConversationView {
         self.clear_stop_if_matching(turn_token);
         let pane_id = cx.entity_id();
         cx.default_global::<PanelSessionRegistry>()
-            .release_active_turn(pane_id);
+            .release_active_turn(pane_id, turn_token);
         if generation != self.agents_chat.generation {
             return;
         }
@@ -2789,11 +3098,15 @@ impl ConversationView {
         let working = tr_with("conversation.agents.reading", &[("name", &name)]);
         let busy = self.is_agents_chat_busy();
         let can_open_terminal = selected_id.as_deref().is_some_and(|agent_id| {
-            crate::agents::can_open_panel_session(
-                agent_id,
-                self.terminal_session_id().as_deref(),
-                cx,
-            )
+            self.terminal_session_id()
+                .as_deref()
+                .is_some_and(|session_id| {
+                    let already_gone = cx
+                        .try_global::<PanelSessionRegistry>()
+                        .is_some_and(|registry| registry.is_retired(agent_id, session_id));
+                    !already_gone
+                        && crate::agents::can_open_panel_session(agent_id, Some(session_id), cx)
+                })
         });
         let input_box = || {
             self.agents_chat.input.as_ref().map(|input| {
@@ -3626,6 +3939,7 @@ mod tests {
             view.update(cx, |this, cx| {
                 this.apply_panel_event(
                     generation_before,
+                    0,
                     "",
                     &chat_id,
                     "mine",
@@ -4037,8 +4351,66 @@ mod tests {
             assert_eq!(view.read(cx).agents_chat.turns.len(), 1);
         });
 
-        // Editing the API base_url in place while the panel is open clears the loaded transcript
-        // so the next question never replays Teams-derived Q&A to the new server.
+        // Editing only the host case keeps the saved history intact.
+        runs.update(cx, |runs, cx| {
+            runs.update_settings(
+                |settings| {
+                    if let Some(agent) = settings
+                        .agents
+                        .iter_mut()
+                        .find(|agent| agent.id == "custom-api")
+                    {
+                        agent.backend = agents::AgentBackend::OpenAi {
+                            base_url: "HTTPS://OLD.Example/v1/".to_owned(),
+                            model: "m1".to_owned(),
+                            api_key: String::new(),
+                        };
+                    }
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let pane = &view.read(cx).agents_chat;
+            assert_eq!(pane.turns.len(), 1);
+            assert_eq!(
+                pane.loaded_destination.as_deref(),
+                Some("openai:https://old.example/v1")
+            );
+        });
+
+        // Editing only the URL path case clears the loaded transcript so a case-sensitive route
+        // change never replays prior Teams-derived Q&A to a different route.
+        runs.update(cx, |runs, cx| {
+            runs.update_settings(
+                |settings| {
+                    if let Some(agent) = settings
+                        .agents
+                        .iter_mut()
+                        .find(|agent| agent.id == "custom-api")
+                    {
+                        agent.backend = agents::AgentBackend::OpenAi {
+                            base_url: "https://old.example/V1".to_owned(),
+                            model: "m1".to_owned(),
+                            api_key: String::new(),
+                        };
+                    }
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let pane = &view.read(cx).agents_chat;
+            assert!(pane.turns.is_empty());
+            assert_eq!(
+                pane.loaded_destination.as_deref(),
+                Some("openai:https://old.example/V1")
+            );
+        });
+
+        // Editing the API base_url host in place also keeps the pane clear on the new destination.
         runs.update(cx, |runs, cx| {
             runs.update_settings(
                 |settings| {
@@ -4214,6 +4586,62 @@ mod tests {
                 let ids: Vec<_> = pane.turns.iter().map(|turn| turn.id.as_str()).collect();
                 assert_eq!(ids, ["unsaved"]);
             })
+        });
+    }
+
+    #[test]
+    fn releasing_a_stale_turn_keeps_a_newer_turns_reservation_on_the_same_pane() {
+        use super::PanelSessionRegistry;
+        use gpui_kit::EntityId;
+        let pane = EntityId::from(1);
+        let other = EntityId::from(2);
+        let mut registry = PanelSessionRegistry::default();
+        let old_key = PanelSessionRegistry::key("agent-a", "sid-1");
+        let new_key = PanelSessionRegistry::key("agent-b", "sid-2");
+        let other_key = PanelSessionRegistry::key("agent-c", "sid-3");
+        registry.active_turns.insert(old_key.clone(), (pane, 10));
+        registry.active_turns.insert(new_key.clone(), (pane, 11));
+        registry.active_turns.insert(other_key.clone(), (other, 10));
+
+        // Stale turn 10 finishing on `pane` must only release its own claim, not turn 11 or `other`.
+        registry.release_active_turn(pane, 10);
+        assert!(!registry.active_turns.contains_key(&old_key));
+        assert_eq!(registry.active_turns.get(&new_key), Some(&(pane, 11)));
+        assert_eq!(registry.active_turns.get(&other_key), Some(&(other, 10)));
+
+        // Pane-wide disposal releases remaining claims for `pane` only.
+        registry.release_pane_active_turns(pane);
+        assert!(!registry.active_turns.contains_key(&new_key));
+        assert_eq!(registry.active_turns.get(&other_key), Some(&(other, 10)));
+    }
+
+    #[gpui_kit::test]
+    fn stale_pane_rejects_second_terminal_handoff_for_already_handed_off_session(
+        cx: &mut TestAppContext,
+    ) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, _store) = agent_mode_view(cx);
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.agents_chat.loaded_key = Some(("chat".to_owned(), "mine".to_owned()));
+                this.agents_chat.session_id = Some("sid-shared".to_owned());
+                // Another pane already opened `sid-shared` in a terminal.
+                cx.default_global::<super::PanelSessionRegistry>()
+                    .handed_off
+                    .insert(super::PanelSessionRegistry::key("mine", "sid-shared"));
+                this.open_agents_chat_in_terminal("mine".to_owned(), "sid-shared".to_owned(), cx);
+                assert_eq!(this.agents_chat.session_id, None);
+                assert_eq!(
+                    this.agents_chat.handoff_session_id.as_deref(),
+                    Some("sid-shared")
+                );
+                assert!(
+                    !cx.default_global::<super::PanelSessionRegistry>()
+                        .handing_off
+                        .contains(&super::PanelSessionRegistry::key("mine", "sid-shared"))
+                );
+            });
         });
     }
 }
