@@ -32,6 +32,10 @@ pub struct AcpActionConfig {
     pub environment: Environment,
     pub working_dir: String,
     pub resume_session_id: Option<String>,
+    /// The session id the rendered prompt names (the app-generated one for a fresh run). An
+    /// adapter that assigns its own id gets that id substituted into the prompt before it is sent,
+    /// so tools such as `schedule_wakeup` are called with the id the run is registered under.
+    pub prompt_session_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,6 +228,7 @@ pub fn build_invocation(
         environment: profile.environment.clone(),
         working_dir: working_dir.clone(),
         resume_session_id: None,
+        prompt_session_id: session_id.to_owned(),
     });
 
     match &profile.environment {
@@ -280,6 +285,41 @@ fn app_stop_invocation(environment: &Environment, session_id: &str) -> Invocatio
 pub fn wsl_stop_invocation(environment: &Environment, session_id: &str) -> Option<Invocation> {
     (matches!(environment, Environment::Wsl { .. }) && is_plain_session_id(session_id))
         .then(|| app_stop_invocation(environment, session_id))
+}
+
+/// An id an ACP adapter assigned: it is only ever sent as a JSON string, so anything printable and
+/// reasonably short is accepted.
+fn is_protocol_session_id(session_id: &str) -> bool {
+    !session_id.trim().is_empty()
+        && session_id.len() <= 256
+        && !session_id.chars().any(char::is_control)
+}
+
+/// A plain (`[A-Za-z0-9-]`) stand-in for a protocol session id, for file names and command
+/// tokens. A plain id is kept as it is; any other id is slugged and suffixed with a stable hash so
+/// two different ids never share a local name.
+fn local_session_id(session_id: &str) -> String {
+    if is_plain_session_id(session_id) {
+        return session_id.to_owned();
+    }
+    let slug: String = session_id
+        .chars()
+        .take(64)
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    // FNV-1a: stable across runs and platforms, unlike the std hasher.
+    let hash = session_id
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    format!("{slug}-{hash:016x}")
 }
 
 fn is_plain_session_id(session_id: &str) -> bool {
@@ -358,22 +398,30 @@ fn resume_with_flag(
     if !supports_resume(profile) {
         return Err(InvocationError::CannotResume);
     }
-    if !is_plain_session_id(session_id) {
-        return Err(InvocationError::InvalidSessionId);
-    }
     if profile.output == OutputFormat::Acp {
+        // An ACP adapter chooses its own session ids (for example `session_42`). That id only
+        // travels inside JSON-RPC, so it is checked as a protocol value; file names and rendered
+        // tokens get a separate local id that always passes the plain-id check.
+        if !is_protocol_session_id(session_id) {
+            return Err(InvocationError::InvalidSessionId);
+        }
+        let local_id = local_session_id(session_id);
         let mut plan = build_invocation(
             profile,
             action,
             prompt,
-            session_id,
+            &local_id,
             mcp,
             mcp_config_directory,
         )?;
         if let Some(acp) = plan.acp.as_mut() {
             acp.resume_session_id = Some(session_id.to_owned());
+            acp.prompt_session_id = session_id.to_owned();
         }
         return Ok(plan);
+    }
+    if !is_plain_session_id(session_id) {
+        return Err(InvocationError::InvalidSessionId);
     }
     let resuming_profile = AgentProfile {
         command: profile.command.replace(SESSION_FLAG, flag),
@@ -858,6 +906,25 @@ mod tests {
                 .ends_with(&["--permission-mode".to_string(), "acceptEdits".to_string()])
         );
         assert_eq!(plan.stop, None);
+    }
+
+    #[test]
+    fn acp_resume_keeps_the_adapter_id_for_the_protocol_and_a_plain_one_locally() {
+        let mut profile = AgentProfile::agy_host();
+        profile.output = OutputFormat::Acp;
+        let action = AgentAction::answer_this(&profile.id);
+        let plan = resume_invocation(&profile, &action, "x", "session_42", None, None).unwrap();
+        let acp = plan.acp.expect("ACP plan");
+        assert_eq!(acp.resume_session_id.as_deref(), Some("session_42"));
+        assert_eq!(acp.prompt_session_id, "session_42");
+        let local = local_session_id("session_42");
+        assert!(is_plain_session_id(&local), "{local}");
+        assert_ne!(local, local_session_id("session-42"));
+        assert_eq!(local_session_id("plain-id-1"), "plain-id-1");
+        assert!(matches!(
+            resume_invocation(&profile, &action, "x", "bad\nid", None, None),
+            Err(InvocationError::InvalidSessionId)
+        ));
     }
 
     #[test]

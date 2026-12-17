@@ -10,7 +10,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::invocation::{Invocation, McpEndpoint, RunPlan};
 use crate::panel_session::jsonrpc::{
-    INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WriteInterrupt, parse_incoming,
+    INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
+    parse_incoming,
 };
 use crate::panel_session::policy::{
     AcpPermissionPolicy, friendly_tool_step, is_allowed_acp_tool_call_for,
@@ -204,14 +205,14 @@ async fn maybe_select_read_only_mode(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
-) {
+) -> Result<(), String> {
     if policy != AcpPermissionPolicy::PanelReadOnly {
-        return;
+        return Ok(());
     }
     let Some(mode_id) = find_read_only_mode(session_result) else {
-        return;
+        return Ok(());
     };
-    if let Ok(req_id) = writer
+    let req_id = writer
         .send_request(
             "session/set_mode",
             json!({
@@ -219,18 +220,24 @@ async fn maybe_select_read_only_mode(
                 "modeId": mode_id,
             }),
         )
-        .await
+        .await?;
+    match wait_for_handshake_response(
+        writer,
+        stdout,
+        line_buf,
+        &req_id,
+        stderr_tail,
+        policy,
+        allowed_root,
+    )
+    .await
     {
-        let _ = wait_for_handshake_response(
-            writer,
-            stdout,
-            line_buf,
-            &req_id,
-            stderr_tail,
-            policy,
-            allowed_root,
-        )
-        .await;
+        // An adapter may decline the mode switch; the permission policy still applies.
+        Ok(_) => Ok(()),
+        Err(error) if error.is_rejection() && !writer.is_poisoned() => Ok(()),
+        // A failed write (including a permission reply sent while waiting) or a dead transport
+        // leaves the session unusable.
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -619,6 +626,11 @@ async fn spawn_and_initialize(
                             .to_owned();
                         (loaded_id, result, false)
                     }
+                    // Only a rejected load falls back to a fresh session. A transport failure
+                    // means this process is unusable, so it is reported instead of reused.
+                    Err(error) if !error.is_rejection() || writer.is_poisoned() => {
+                        return Err(String::from(error));
+                    }
                     Err(_) => {
                         let _ = events.send(PanelSessionEvent::SessionReset);
                         let (created_id, result) = create_new_session(
@@ -663,7 +675,7 @@ async fn spawn_and_initialize(
                 policy,
                 None,
             )
-            .await;
+            .await?;
 
             if let Some(model) = normalized_model_override(config.model_override.as_deref()) {
                 maybe_select_model(
@@ -779,30 +791,35 @@ async fn wait_for_handshake_response(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Value, WaitError> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
         let line = tokio::time::timeout_at(deadline, read_bounded_line(stdout, line_buf))
             .await
-            .map_err(|_| "ACP agent timed out during startup".to_owned())?
-            .map_err(|error| format!("failed reading from ACP agent: {error}"))?;
+            .map_err(|_| WaitError::Transport("ACP agent timed out during startup".to_owned()))?
+            .map_err(|error| {
+                WaitError::Transport(format!("failed reading from ACP agent: {error}"))
+            })?;
         let Some(line) = line else {
             let tail = stderr_tail
                 .lock()
                 .ok()
                 .and_then(|lines| lines.back().cloned());
-            return Err(tail.unwrap_or_else(|| "ACP agent exited during startup".to_owned()));
+            return Err(WaitError::Transport(
+                tail.unwrap_or_else(|| "ACP agent exited during startup".to_owned()),
+            ));
         };
         match parse_incoming(&line) {
             Some(IncomingMessage::Response { id, result, error }) if &id == expected_id => {
                 if let Some(error) = error {
-                    return Err(error.message);
+                    return Err(WaitError::Rejected(error.message));
                 }
                 return Ok(result.unwrap_or(Value::Null));
             }
             Some(IncomingMessage::Request { id, method, params }) => {
                 handle_agent_request(writer, id, &method, &params, policy, allowed_root, false)
-                    .await?;
+                    .await
+                    .map_err(WaitError::Transport)?;
             }
             _ => {}
         }
@@ -947,6 +964,8 @@ pub(crate) async fn run_actor(
                     active_session_id = Some(id.to_owned());
                 }
                 let _ = done.send(outcome);
+                // A poisoned writer may have left a partial frame on stdin: never reuse it.
+                let keep_process = keep_process && !proc.writer.is_poisoned();
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
@@ -1373,6 +1392,14 @@ fn handle_session_update(
 }
 
 /// Runs a single ACP turn for message actions (`runner::run` when `OutputFormat::Acp`).
+/// Replaces the id the prompt was rendered with by the id the adapter actually assigned.
+fn rewrite_prompt_session_id(prompt: &str, rendered_id: &str, session_id: &str) -> String {
+    if rendered_id.trim().is_empty() || rendered_id == session_id {
+        return prompt.to_owned();
+    }
+    prompt.replace(rendered_id, session_id)
+}
+
 pub(crate) async fn run_oneshot_action(
     plan: RunPlan,
     events: mpsc::UnboundedSender<RunUpdate>,
@@ -1577,6 +1604,13 @@ pub(crate) async fn run_oneshot_action(
         }
     };
     let _ = events.send(RunUpdate::Event(RunEvent::SessionId(session_id.clone())));
+    // The run is now registered under the adapter's id. A prompt rendered with the app-generated
+    // id would make the agent call tools such as `schedule_wakeup` with an id nothing knows.
+    let prompt = plan
+        .acp
+        .as_ref()
+        .map(|cfg| rewrite_prompt_session_id(&prompt, &cfg.prompt_session_id, &session_id))
+        .unwrap_or(prompt);
 
     let mut proc = AcpProcess {
         child,
@@ -1668,6 +1702,18 @@ pub(crate) async fn run_oneshot_action(
 mod tests {
     use super::*;
     use crate::profile::AgentProfile;
+
+    #[test]
+    fn build_prompt_names_the_session_id_the_adapter_assigned() {
+        let app_id = "6f1c2a9e-0000-4000-8000-000000000001";
+        let prompt = format!("Session {app_id}. Call schedule_wakeup with session_id {app_id}.");
+        assert_eq!(
+            rewrite_prompt_session_id(&prompt, app_id, "session_42"),
+            "Session session_42. Call schedule_wakeup with session_id session_42."
+        );
+        assert_eq!(rewrite_prompt_session_id(&prompt, app_id, app_id), prompt);
+        assert_eq!(rewrite_prompt_session_id(&prompt, "", "session_42"), prompt);
+    }
 
     #[test]
     fn legacy_agy_command_is_upgraded_to_agy_acp() {

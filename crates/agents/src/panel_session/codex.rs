@@ -10,7 +10,8 @@ use tokio::sync::mpsc;
 
 use crate::invocation::Invocation;
 use crate::panel_session::jsonrpc::{
-    INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WriteInterrupt, parse_incoming,
+    INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
+    parse_incoming,
 };
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
@@ -393,6 +394,11 @@ async fn spawn_and_initialize(
                 .await
                 {
                     Ok(result) => (result, false),
+                    // Only a rejected resume falls back to a fresh thread. A transport failure
+                    // means this process is unusable, so it is reported instead of reused.
+                    Err(error) if !error.is_rejection() || writer.is_poisoned() => {
+                        return Err(String::from(error));
+                    }
                     Err(_) => {
                         let _ = events.send(PanelSessionEvent::SessionReset);
                         let mut start_params = json!({
@@ -503,29 +509,37 @@ async fn wait_for_response(
     line_buf: &mut Vec<u8>,
     expected_id: &Value,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
-) -> Result<Value, String> {
+) -> Result<Value, WaitError> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
         let line = tokio::time::timeout_at(deadline, read_bounded_line(stdout, line_buf))
             .await
-            .map_err(|_| "Codex app-server timed out during startup".to_owned())?
-            .map_err(|error| format!("failed reading from Codex app-server: {error}"))?;
+            .map_err(|_| {
+                WaitError::Transport("Codex app-server timed out during startup".to_owned())
+            })?
+            .map_err(|error| {
+                WaitError::Transport(format!("failed reading from Codex app-server: {error}"))
+            })?;
         let Some(line) = line else {
             let tail = stderr_tail
                 .lock()
                 .ok()
                 .and_then(|lines| lines.back().cloned());
-            return Err(tail.unwrap_or_else(|| "Codex app-server exited during startup".to_owned()));
+            return Err(WaitError::Transport(tail.unwrap_or_else(|| {
+                "Codex app-server exited during startup".to_owned()
+            })));
         };
         match parse_incoming(&line) {
             Some(IncomingMessage::Response { id, result, error }) if &id == expected_id => {
                 if let Some(error) = error {
-                    return Err(error.message);
+                    return Err(WaitError::Rejected(error.message));
                 }
                 return Ok(result.unwrap_or(Value::Null));
             }
             Some(IncomingMessage::Request { id, method, params }) => {
-                handle_server_request(writer, id, &method, &params).await?;
+                handle_server_request(writer, id, &method, &params)
+                    .await
+                    .map_err(WaitError::Transport)?;
             }
             _ => {}
         }
@@ -658,6 +672,8 @@ pub(crate) async fn run_actor(
                     active_thread_id = Some(id.to_owned());
                 }
                 let _ = done.send(outcome);
+                // A poisoned writer may have left a partial frame on stdin: never reuse it.
+                let keep_process = keep_process && !proc.writer.is_poisoned();
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }

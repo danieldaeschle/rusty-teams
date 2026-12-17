@@ -114,6 +114,8 @@ pub(crate) enum SessionCommand {
 #[derive(Clone)]
 pub struct PanelInterruptHandle {
     commands: mpsc::UnboundedSender<SessionCommand>,
+    closed: tokio::sync::watch::Receiver<bool>,
+    abort: tokio::task::AbortHandle,
 }
 
 impl PanelInterruptHandle {
@@ -121,8 +123,37 @@ impl PanelInterruptHandle {
         let _ = self.commands.send(SessionCommand::Interrupt);
     }
 
+    /// Queues an orderly shutdown. It returns at once: use [`Self::shutdown_and_wait`] when the
+    /// caller must know the agent process is gone (before reusing its session elsewhere).
     pub fn shutdown(&self) {
         let _ = self.commands.send(SessionCommand::Shutdown);
+    }
+
+    /// True once the session actor has finished, so its agent process has been reaped.
+    pub fn is_closed(&self) -> bool {
+        *self.closed.borrow() || self.closed.has_changed().is_err()
+    }
+
+    /// Queues a shutdown and waits until the actor has finished its own teardown. If the actor is
+    /// still busy after `grace` (for example stuck on a wedged write), its task is aborted: that
+    /// drops the child process handle, which kills the process, without going through the
+    /// actor's command queue. Must run inside the Tokio runtime.
+    pub async fn shutdown_and_wait(&self, grace: Duration) {
+        self.shutdown();
+        if tokio::time::timeout(grace, self.wait_closed())
+            .await
+            .is_err()
+        {
+            self.abort.abort();
+            let _ = tokio::time::timeout(Duration::from_secs(2), self.wait_closed()).await;
+        }
+    }
+
+    /// Resolves when the actor has finished (or was aborted).
+    pub async fn wait_closed(&self) {
+        let mut closed = self.closed.clone();
+        // An error means the sender was dropped: the actor task ended or was aborted.
+        let _ = closed.wait_for(|closed| *closed).await;
     }
 }
 
@@ -132,6 +163,7 @@ pub struct PanelSession {
     stateful: bool,
     commands: mpsc::UnboundedSender<SessionCommand>,
     session_id: Option<String>,
+    closed: tokio::sync::watch::Receiver<bool>,
     _task: tokio::task::JoinHandle<()>,
 }
 
@@ -147,17 +179,22 @@ impl PanelSession {
         };
         let session_id = config.resume_session_id.clone();
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
-        let task = match protocol {
-            PanelProtocol::ClaudeStreamJson => tokio::spawn(claude::run_actor(config, commands_rx)),
-            PanelProtocol::CodexAppServer => tokio::spawn(codex::run_actor(config, commands_rx)),
-            PanelProtocol::Acp => tokio::spawn(acp::run_actor(config, commands_rx)),
-            PanelProtocol::CliOneShot => tokio::spawn(oneshot::run_actor(config, commands_rx)),
-        };
+        let (closed_tx, closed_rx) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(async move {
+            match protocol {
+                PanelProtocol::ClaudeStreamJson => claude::run_actor(config, commands_rx).await,
+                PanelProtocol::CodexAppServer => codex::run_actor(config, commands_rx).await,
+                PanelProtocol::Acp => acp::run_actor(config, commands_rx).await,
+                PanelProtocol::CliOneShot => oneshot::run_actor(config, commands_rx).await,
+            }
+            let _ = closed_tx.send(true);
+        });
         Self {
             protocol,
             stateful,
             commands: commands_tx,
             session_id,
+            closed: closed_rx,
             _task: task,
         }
     }
@@ -178,6 +215,8 @@ impl PanelSession {
     pub fn interrupt_handle(&self) -> PanelInterruptHandle {
         PanelInterruptHandle {
             commands: self.commands.clone(),
+            closed: self.closed.clone(),
+            abort: self._task.abort_handle(),
         }
     }
 

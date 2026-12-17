@@ -117,10 +117,11 @@ pub fn is_allowed_acp_tool_call_for(
             if kind.is_some_and(|kind| DENIED_BUILD_ACP_KINDS.contains(&kind)) {
                 return false;
             }
-            if extract_teams_mcp_tool(tool_call)
-                .is_some_and(|tool| is_action_teams_tool(tool, allow_wakeups))
-            {
-                return true;
+            // A recognised Teams tool is decided by the Teams allowlist alone. It must never fall
+            // through to the filesystem check, or a denied tool (such as `schedule_wakeup` when the
+            // adapter cannot resume) could be approved because it also carries in-root locations.
+            if let Some(tool) = extract_teams_mcp_tool(tool_call) {
+                return is_action_teams_tool(tool, allow_wakeups);
             }
             if !matches!(kind, Some("edit" | "read" | "search")) {
                 return false;
@@ -507,6 +508,18 @@ mod tests {
             AcpPermissionPolicy::ActionBuild,
             root,
             true,
+        ));
+        // A Teams tool that also carries in-root locations is still judged by the Teams allowlist.
+        let wakeup_with_locations = json!({
+            "kind": "edit",
+            "_meta": { "mcp": { "serverName": "teams", "toolName": "schedule_wakeup" } },
+            "locations": [{ "path": format!("{}/notes.txt", root.unwrap()) }],
+        });
+        assert!(!is_allowed_acp_tool_call_for(
+            &wakeup_with_locations,
+            AcpPermissionPolicy::ActionBuild,
+            root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &edit_inside,

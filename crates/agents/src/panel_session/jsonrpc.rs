@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -13,6 +14,39 @@ pub(crate) const INTERRUPT_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 pub enum WriteInterrupt {
     Interrupted { should_exit: bool },
     Failed(String),
+}
+
+/// Why waiting for a JSON-RPC response failed. Only a `Rejected` answer leaves the transport
+/// usable; anything else (EOF, timeout, read or write failure) means the process must be dropped,
+/// never reused for a fallback request such as starting a fresh session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WaitError {
+    /// The agent answered the request with a JSON-RPC error.
+    Rejected(String),
+    /// The transport failed before an answer arrived.
+    Transport(String),
+}
+
+impl WaitError {
+    pub(crate) fn is_rejection(&self) -> bool {
+        matches!(self, Self::Rejected(_))
+    }
+}
+
+impl std::fmt::Display for WaitError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rejected(message) | Self::Transport(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<WaitError> for String {
+    fn from(error: WaitError) -> Self {
+        match error {
+            WaitError::Rejected(message) | WaitError::Transport(message) => message,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,11 +113,22 @@ pub fn parse_incoming(line: &str) -> Option<IncomingMessage> {
 pub struct JsonRpcWriter {
     stdin: ChildStdin,
     next_id: u64,
+    /// Set after a write failed, timed out or was abandoned mid-frame. The stream may then hold a
+    /// partial line, so every later write fails instead of appending to a corrupt frame.
+    poisoned: Option<String>,
 }
 
 impl JsonRpcWriter {
     pub fn new(stdin: ChildStdin) -> Self {
-        Self { stdin, next_id: 1 }
+        Self {
+            stdin,
+            next_id: 1,
+            poisoned: None,
+        }
+    }
+
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned.is_some()
     }
 
     pub async fn send_request(&mut self, method: &str, params: Value) -> Result<Value, String> {
@@ -114,31 +159,45 @@ impl JsonRpcWriter {
             "method": method,
             "params": params,
         });
-        let write = self.write_line_with_timeout(&payload, WRITE_TIMEOUT);
-        tokio::pin!(write);
-        loop {
-            tokio::select! {
-                biased;
-                command = commands.recv() => match command {
-                    Some(SessionCommand::Interrupt) => {
-                        return Err(WriteInterrupt::Interrupted { should_exit: false });
+        let started = AtomicBool::new(false);
+        let outcome = {
+            let write = async {
+                started.store(true, Ordering::SeqCst);
+                self.write_line_with_timeout(&payload, WRITE_TIMEOUT).await
+            };
+            tokio::pin!(write);
+            loop {
+                tokio::select! {
+                    biased;
+                    command = commands.recv() => match command {
+                        Some(SessionCommand::Interrupt) => {
+                            break Err(WriteInterrupt::Interrupted { should_exit: false });
+                        }
+                        Some(SessionCommand::Shutdown) | None => {
+                            break Err(WriteInterrupt::Interrupted { should_exit: true });
+                        }
+                        Some(SessionCommand::Ask { done, .. }) => {
+                            let _ = done.send(PanelTurnOutcome::Failed {
+                                message: "another question is already running".to_owned(),
+                                session_id: session_id.map(str::to_owned),
+                            });
+                        }
+                    },
+                    result = &mut write => match result {
+                        Ok(()) => break Ok(id),
+                        Err(message) => break Err(WriteInterrupt::Failed(message)),
                     }
-                    Some(SessionCommand::Shutdown) | None => {
-                        return Err(WriteInterrupt::Interrupted { should_exit: true });
-                    }
-                    Some(SessionCommand::Ask { done, .. }) => {
-                        let _ = done.send(PanelTurnOutcome::Failed {
-                            message: "another question is already running".to_owned(),
-                            session_id: session_id.map(str::to_owned),
-                        });
-                    }
-                },
-                result = &mut write => match result {
-                    Ok(()) => return Ok(id),
-                    Err(message) => return Err(WriteInterrupt::Failed(message)),
                 }
             }
+        };
+        if matches!(outcome, Err(WriteInterrupt::Interrupted { .. }))
+            && started.load(Ordering::SeqCst)
+        {
+            // The write was abandoned after it began: part of the frame may already be on the pipe.
+            self.poisoned
+                .get_or_insert_with(|| "a write was cancelled midway".to_owned());
         }
+        outcome
     }
 
     pub async fn send_notification(&mut self, method: &str, params: Value) -> Result<(), String> {
@@ -215,9 +274,14 @@ impl JsonRpcWriter {
         payload: &Value,
         timeout: Duration,
     ) -> Result<(), String> {
+        if let Some(reason) = &self.poisoned {
+            return Err(format!(
+                "the agent connection is unusable after an earlier write failed ({reason})"
+            ));
+        }
         let mut line = serde_json::to_string(payload).map_err(|error| error.to_string())?;
         line.push('\n');
-        tokio::time::timeout(timeout, async {
+        let result = tokio::time::timeout(timeout, async {
             self.stdin
                 .write_all(line.as_bytes())
                 .await
@@ -228,7 +292,12 @@ impl JsonRpcWriter {
                 .map_err(|error| format!("failed to flush agent stdin: {error}"))
         })
         .await
-        .map_err(|_| "timed out writing to agent stdin".to_owned())?
+        .map_err(|_| "timed out writing to agent stdin".to_owned())
+        .and_then(|written| written);
+        if let Err(error) = &result {
+            self.poisoned = Some(error.clone());
+        }
+        result
     }
 }
 

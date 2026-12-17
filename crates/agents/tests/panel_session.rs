@@ -690,6 +690,48 @@ async fn shutdown_during_turn_stops_actor_permanently() {
 }
 
 #[tokio::test]
+async fn shutdown_and_wait_returns_once_the_agent_process_is_gone() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "claude", &python, FAKE_CLAUDE_SCRIPT);
+    let profile = AgentProfile {
+        id: "claude-retire".to_owned(),
+        name: "Claude Retire".to_owned(),
+        command: format!("\"{}\"", shim.display()),
+        output: OutputFormat::ClaudeStreamJson,
+        ..AgentProfile::default()
+    };
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    let handle = session.interrupt_handle();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let outcome = session
+        .ask("hello".to_owned(), "hello".to_owned(), tx)
+        .await;
+    assert!(matches!(outcome, PanelTurnOutcome::Completed { .. }));
+    assert!(!handle.is_closed());
+
+    // The session object stays alive (as the pane's `Arc` would): only the handle shuts it down.
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        handle.shutdown_and_wait(Duration::from_secs(20)),
+    )
+    .await
+    .expect("shutdown_and_wait settles");
+    assert!(handle.is_closed());
+    drop(session);
+}
+
+#[tokio::test]
 async fn codex_app_server_declines_approvals_streams_steps_interrupts_and_falls_back_on_resume() {
     let Some(python) = python_binary() else {
         return;

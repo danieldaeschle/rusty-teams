@@ -13,8 +13,8 @@ use gpui_kit::component::{Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::agents::store::{
-    SavedPanelSession, SavedPanelTurn, delete_panel_session, find_panel_session,
-    upsert_panel_session,
+    PanelSessionWrite, PanelTurnWrite, SavedPanelSession, SavedPanelTurn, SessionIdWrite,
+    find_panel_session, reset_panel_session, upsert_panel_session,
 };
 use state::notice::errors::localize_agent_message;
 
@@ -54,6 +54,9 @@ const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 /// Hard upper bound after sending a graceful interrupt (either via Stop or `ANSWER_TIMEOUT`)
 /// before force-shutting down a wedged transport and settling the pane.
 const INTERRUPT_FALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long a shut-down session may take to finish its own teardown (which, for an agent in WSL,
+/// includes the stop helper) before its task is aborted. Nothing reuses its native session sooner.
+const RETIRE_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
 
 struct ActiveTurnStop {
     token: u64,
@@ -114,8 +117,17 @@ pub(super) struct AgentsChatPane {
     open: bool,
     loaded_key: Option<(String, String)>,
     session_id: Option<String>,
-    session_revision: u64,
+    /// The store generation this view loaded (bumped by New chat in any view).
+    store_generation: u64,
+    /// A native session this view left on purpose, until a save records the detach.
+    detached_session: Option<String>,
+    /// The native session last handed to a terminal, kept so a failed handoff can be retried.
+    handoff_session_id: Option<String>,
     live_session: Option<LivePanelSession>,
+    /// Sessions shut down but maybe still tearing down, with the native session each one ran.
+    retiring_sessions: Vec<(Option<String>, agents::PanelInterruptHandle)>,
+    /// True while Open in terminal waits for the panel's process to exit.
+    handoff_pending: bool,
     model_cache: HashMap<String, CachedAgentModels>,
     next_model_probe_token: u64,
     sent_initial_context: bool,
@@ -136,8 +148,49 @@ pub(super) struct AgentsChatPane {
 }
 
 struct AgentsChatTurn {
+    /// Stable identity, shared with the stored copy, so saves from several views merge by turn.
+    id: String,
+    /// True once the store is known to hold this turn.
+    committed: bool,
     prompt: String,
     answer: AgentsAnswer,
+}
+
+impl AgentsChatTurn {
+    fn asked(prompt: String) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            committed: false,
+            prompt,
+            answer: AgentsAnswer::Streaming {
+                text: String::new(),
+                step: None,
+            },
+        }
+    }
+
+    fn restored(turn: SavedPanelTurn) -> Self {
+        Self {
+            id: turn.id,
+            committed: true,
+            prompt: turn.prompt,
+            answer: AgentsAnswer::ready(turn.answer),
+        }
+    }
+
+    /// The copy a save stores, if the turn has an answer worth keeping.
+    fn saved(&self) -> Option<SavedPanelTurn> {
+        let answer = match &self.answer {
+            AgentsAnswer::Ready { text, .. } => text.clone(),
+            AgentsAnswer::Stopped { partial, .. } if !partial.trim().is_empty() => partial.clone(),
+            _ => return None,
+        };
+        Some(SavedPanelTurn {
+            id: self.id.clone(),
+            prompt: self.prompt.clone(),
+            answer,
+        })
+    }
 }
 
 enum AgentsAnswer {
@@ -260,10 +313,67 @@ fn build_fresh_fallback_prompt(
 
 impl ConversationView {
     fn is_agents_chat_busy(&self) -> bool {
+        self.agents_chat.handoff_pending
+            || self
+                .agents_chat
+                .turns
+                .last()
+                .is_some_and(|turn| turn.answer.is_running())
+    }
+
+    /// The native session Open in terminal hands over: the live one, else the last one handed
+    /// off (the launcher cannot confirm the terminal really opened it, so a retry stays possible).
+    fn terminal_session_id(&self) -> Option<String> {
         self.agents_chat
-            .turns
-            .last()
-            .is_some_and(|turn| turn.answer.is_running())
+            .session_id
+            .clone()
+            .or_else(|| self.agents_chat.handoff_session_id.clone())
+    }
+
+    /// Hands the native session to the user's terminal. The panel's own process is shut down and
+    /// awaited first (aborted after `RETIRE_GRACE`), so two processes never drive one session.
+    fn open_agents_chat_in_terminal(
+        &mut self,
+        agent_id: String,
+        session_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if session_id.is_empty() || self.agents_chat.handoff_pending {
+            return;
+        }
+        self.shutdown_live_session();
+        let retiring = self.retiring_handles_for(Some(&session_id));
+        let epoch = self.agents_chat.generation;
+        self.agents_chat.handoff_pending = true;
+        cx.notify();
+        let closed = runtime::spawn(async move {
+            for handle in retiring {
+                handle.shutdown_and_wait(RETIRE_GRACE).await;
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let _ = closed.await;
+            let _ = this.update(cx, |this, cx| {
+                this.agents_chat.handoff_pending = false;
+                // If launching fails the panel keeps the session, to resume it or retry.
+                if crate::agents::open_panel_session(&agent_id, &session_id, cx)
+                    && this.agents_chat.generation == epoch
+                {
+                    if this.agents_chat.session_id.as_deref() == Some(session_id.as_str()) {
+                        this.agents_chat.session_id = None;
+                        this.agents_chat.detached_session = Some(session_id.clone());
+                        this.agents_chat.sent_initial_context = false;
+                        this.agents_chat.seen_message_ids.clear();
+                    }
+                    this.agents_chat.handoff_session_id = Some(session_id.clone());
+                    if let Some((chat_id, loaded_agent)) = this.agents_chat.loaded_key.clone() {
+                        this.persist_agents_chat_tracked(&chat_id, &loaded_agent, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn ensure_agents_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -451,7 +561,10 @@ impl ConversationView {
             return;
         };
         active.cancelled.store(true, Ordering::SeqCst);
-        active.stop_signal.notify_waiters();
+        // `notify_one` stores a permit when the worker is not waiting yet, so a Stop that lands
+        // between its `cancelled` check and its `notified()` still arms the fallback. Only this
+        // turn's worker waits on this `Notify`.
+        active.stop_signal.notify_one();
         if active.stopping {
             return;
         }
@@ -462,13 +575,36 @@ impl ConversationView {
         }
     }
 
+    /// Queues the live session's shutdown and remembers it until its teardown has finished, so
+    /// nothing reuses its native session while the old process may still hold it.
     fn shutdown_live_session(&mut self) {
+        self.agents_chat
+            .retiring_sessions
+            .retain(|(_, handle)| !handle.is_closed());
         if let Some(live) = self.agents_chat.live_session.take() {
             live.interrupt.shutdown();
+            self.agents_chat
+                .retiring_sessions
+                .push((self.agents_chat.session_id.clone(), live.interrupt));
         }
     }
 
-    fn persist_in_flight_partial(&mut self, cx: &App) {
+    /// Handles of sessions still tearing down that ran `session_id`.
+    fn retiring_handles_for(&self, session_id: Option<&str>) -> Vec<agents::PanelInterruptHandle> {
+        let Some(session_id) = session_id else {
+            return Vec::new();
+        };
+        self.agents_chat
+            .retiring_sessions
+            .iter()
+            .filter(|(retired, handle)| {
+                retired.as_deref() == Some(session_id) && !handle.is_closed()
+            })
+            .map(|(_, handle)| handle.clone())
+            .collect()
+    }
+
+    fn persist_in_flight_partial(&mut self, cx: &mut Context<Self>) {
         let Some((chat_id, agent_id)) = self.agents_chat.loaded_key.clone() else {
             return;
         };
@@ -482,7 +618,7 @@ impl ConversationView {
             converted = true;
         }
         if converted {
-            self.persist_agents_chat(&chat_id, &agent_id, cx);
+            self.persist_agents_chat_tracked(&chat_id, &agent_id, cx);
         }
     }
 
@@ -505,7 +641,7 @@ impl ConversationView {
             .detach();
     }
 
-    pub(super) fn reset_agents_chat(&mut self, cx: &App) {
+    pub(super) fn reset_agents_chat(&mut self, cx: &mut Context<Self>) {
         self.persist_in_flight_partial(cx);
         self.interrupt_agents_chat();
         self.shutdown_live_session();
@@ -514,9 +650,11 @@ impl ConversationView {
         let model_cache = std::mem::take(&mut self.agents_chat.model_cache);
         let persist_tx = self.agents_chat.persist_tx.take();
         let session_snapshots = std::mem::take(&mut self.agents_chat.session_snapshots);
+        let retiring_sessions = std::mem::take(&mut self.agents_chat.retiring_sessions);
         self.agents_chat = AgentsChatPane {
             input,
             model_cache,
+            retiring_sessions,
             next_model_probe_token: self.agents_chat.next_model_probe_token,
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
@@ -531,6 +669,9 @@ impl ConversationView {
     fn new_agents_chat(&mut self, cx: &mut Context<Self>) {
         self.interrupt_agents_chat();
         self.shutdown_live_session();
+        self.agents_chat.generation += 1;
+        // The reset below bumps the stored generation; saves queued after it carry the new one.
+        self.agents_chat.store_generation += 1;
         if let Some((chat_id, agent_id)) = self.agents_chat.loaded_key.clone().or_else(|| {
             Some((
                 self.copilot_chat_id()?,
@@ -539,48 +680,46 @@ impl ConversationView {
         }) {
             self.agents_chat.next_persist_seq += 1;
             let seq = self.agents_chat.next_persist_seq;
+            let epoch = self.agents_chat.generation;
             let key = (chat_id.clone(), agent_id.clone());
+            let cleared = SavedPanelSession {
+                conversation_id: chat_id.clone(),
+                agent_id: agent_id.clone(),
+                session_id: None,
+                context_sent: false,
+                revision: 0,
+                generation: self.agents_chat.store_generation,
+                handoff_session_id: None,
+                turns: Vec::new(),
+                updated_at: Utc::now(),
+            };
             self.agents_chat
                 .session_snapshots
-                .insert(key.clone(), (seq, None));
+                .insert(key.clone(), (seq, Some(cleared)));
             let store = self.app.read(cx).store.clone();
             let (result_tx, result_rx) = tokio::sync::oneshot::channel();
             self.enqueue_panel_persist(
                 Box::new(move || {
-                    let _ = result_tx.send(delete_panel_session(&store, &chat_id, &agent_id));
+                    let _ = result_tx.send(reset_panel_session(&store, &chat_id, &agent_id));
                 }),
                 cx,
             );
             cx.spawn(async move |this, cx| {
-                if let Ok(Err(error)) = result_rx.await {
-                    let _ = this.update(cx, |this, cx| {
-                        // Evict the unconfirmed tombstone so disk stays authoritative and retrying works.
-                        if this
-                            .agents_chat
-                            .session_snapshots
-                            .get(&key)
-                            .is_some_and(|(recorded_seq, _)| *recorded_seq == seq)
-                        {
-                            this.agents_chat.session_snapshots.remove(&key);
-                        }
-                        this.app.update(cx, |state, cx| {
-                            state.raise_notice(
-                                format!("Could not clear saved agent chat: {error}"),
-                                None,
-                                cx,
-                            )
-                        });
-                    });
-                }
+                let Ok(outcome) = result_rx.await else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.apply_panel_commit(&key, seq, epoch, outcome, cx)
+                });
             })
             .detach();
         }
         self.agents_chat.session_id = None;
-        self.agents_chat.session_revision = 0;
+        self.agents_chat.detached_session = None;
+        self.agents_chat.handoff_session_id = None;
         self.agents_chat.sent_initial_context = false;
         self.agents_chat.seen_message_ids.clear();
         self.agents_chat.turns.clear();
-        self.agents_chat.generation += 1;
         cx.notify();
     }
 
@@ -592,14 +731,11 @@ impl ConversationView {
             crate::agents::chat_agent_profile(cx),
         ) else {
             if self.agents_chat.loaded_key.is_some() {
+                self.persist_in_flight_partial(cx);
                 self.interrupt_agents_chat();
                 self.shutdown_live_session();
                 self.agents_chat.loaded_key = None;
-                self.agents_chat.session_id = None;
-                self.agents_chat.session_revision = 0;
-                self.agents_chat.sent_initial_context = false;
-                self.agents_chat.seen_message_ids.clear();
-                self.agents_chat.turns.clear();
+                self.load_saved_panel_session(None);
                 self.agents_chat.generation += 1;
                 return true;
             }
@@ -623,52 +759,41 @@ impl ConversationView {
                 find_panel_session(&store, &chat_id, &profile.id)
             }
         };
-        if let Some(saved) = saved {
-            self.agents_chat.session_id = saved.session_id;
-            self.agents_chat.session_revision = saved.revision;
-            self.agents_chat.sent_initial_context = saved.context_sent
-                || (!saved.turns.is_empty() && self.agents_chat.session_id.is_some());
-            self.agents_chat.seen_message_ids.clear();
-            self.agents_chat.turns = saved
-                .turns
-                .into_iter()
-                .map(|turn| AgentsChatTurn {
-                    prompt: turn.prompt,
-                    answer: AgentsAnswer::ready(turn.answer),
-                })
-                .collect();
-            self.agents_chat.scroll.scroll_to_bottom();
-        } else {
-            self.agents_chat.session_id = None;
-            self.agents_chat.session_revision = 0;
-            self.agents_chat.sent_initial_context = false;
-            self.agents_chat.seen_message_ids.clear();
-            self.agents_chat.turns.clear();
-        }
+        self.load_saved_panel_session(saved);
+        self.agents_chat.scroll.scroll_to_bottom();
         true
     }
 
-    fn persist_agents_chat(&mut self, chat_id: &str, agent_id: &str, cx: &App) {
-        let Some((key, seq, result_rx)) = self.enqueue_upsert_agents_chat(chat_id, agent_id, cx)
-        else {
-            return;
-        };
-        let app = self.app.clone();
-        let _ = (key, seq);
-        cx.spawn(async move |cx| {
-            if let Ok(Err(error)) = result_rx.await {
-                let _ = app.update(cx, |state, cx| {
-                    state.raise_notice(
-                        format!("Could not save agent chat history: {error}"),
-                        None,
-                        cx,
-                    )
-                });
+    /// Replaces the pane's transcript and session state with `saved` (or an empty chat).
+    fn load_saved_panel_session(&mut self, saved: Option<SavedPanelSession>) {
+        let pane = &mut self.agents_chat;
+        pane.detached_session = None;
+        pane.seen_message_ids.clear();
+        match saved {
+            Some(saved) => {
+                pane.sent_initial_context =
+                    saved.context_sent || (!saved.turns.is_empty() && saved.session_id.is_some());
+                pane.session_id = saved.session_id;
+                pane.store_generation = saved.generation;
+                pane.handoff_session_id = saved.handoff_session_id;
+                pane.turns = saved
+                    .turns
+                    .into_iter()
+                    .map(AgentsChatTurn::restored)
+                    .collect();
             }
-        })
-        .detach();
+            None => {
+                pane.session_id = None;
+                pane.store_generation = 0;
+                pane.handoff_session_id = None;
+                pane.sent_initial_context = false;
+                pane.turns.clear();
+            }
+        }
     }
 
+    /// Queues a save of the loaded transcript and reconciles the pane and its snapshot with
+    /// whatever the store commits (which may include turns other views saved).
     fn persist_agents_chat_tracked(
         &mut self,
         chat_id: &str,
@@ -679,46 +804,116 @@ impl ConversationView {
         else {
             return;
         };
+        let epoch = self.agents_chat.generation;
         cx.spawn(async move |this, cx| {
             let Ok(outcome) = result_rx.await else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| match outcome {
-                Ok(committed) => {
-                    if this
-                        .agents_chat
-                        .session_snapshots
-                        .get(&key)
-                        .is_some_and(|(recorded_seq, _)| *recorded_seq == seq)
-                    {
-                        this.agents_chat
-                            .session_snapshots
-                            .insert(key.clone(), (seq, Some(committed.clone())));
-                    }
-                    if this.agents_chat.loaded_key.as_ref() == Some(&key) {
-                        this.agents_chat.session_revision = committed.revision;
-                    }
-                }
-                Err(error) => {
-                    if this
-                        .agents_chat
-                        .session_snapshots
-                        .get(&key)
-                        .is_some_and(|(recorded_seq, _)| *recorded_seq == seq)
-                    {
-                        this.agents_chat.session_snapshots.remove(&key);
-                    }
-                    this.app.update(cx, |state, cx| {
-                        state.raise_notice(
-                            format!("Could not save agent chat history: {error}"),
-                            None,
-                            cx,
-                        )
-                    });
-                }
+            let _ = this.update(cx, |this, cx| {
+                this.apply_panel_commit(&key, seq, epoch, outcome, cx)
             });
         })
         .detach();
+    }
+
+    /// Applies the result of a queued store write. The snapshot for `key` is replaced (success) or
+    /// dropped (failure) only if no newer write has replaced it since. The live pane is reconciled
+    /// only while it still shows `key` in the same epoch (no chat switch or New chat since).
+    fn apply_panel_commit(
+        &mut self,
+        key: &(String, String),
+        seq: u64,
+        epoch: u64,
+        outcome: Result<SavedPanelSession, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let latest_write = self
+            .agents_chat
+            .session_snapshots
+            .get(key)
+            .is_some_and(|(recorded_seq, _)| *recorded_seq == seq);
+        let committed = match outcome {
+            Ok(committed) => committed,
+            Err(error) => {
+                if latest_write {
+                    // Disk stays authoritative: the next restore reads it again.
+                    self.agents_chat.session_snapshots.remove(key);
+                }
+                self.app.update(cx, |state, cx| {
+                    state.raise_notice(
+                        format!("Could not save agent chat history: {error}"),
+                        None,
+                        cx,
+                    )
+                });
+                return;
+            }
+        };
+        if latest_write {
+            self.agents_chat
+                .session_snapshots
+                .insert(key.clone(), (seq, Some(committed.clone())));
+        }
+        if self.agents_chat.loaded_key.as_ref() != Some(key) || self.agents_chat.generation != epoch
+        {
+            return;
+        }
+        self.reconcile_with_commit(committed);
+        cx.notify();
+    }
+
+    fn reconcile_with_commit(&mut self, committed: SavedPanelSession) {
+        let pane = &mut self.agents_chat;
+        if committed.generation > pane.store_generation {
+            // New chat ran in another view: this view's native session and context are gone.
+            pane.store_generation = committed.generation;
+            if pane.session_id.is_some() && pane.session_id != committed.session_id {
+                if let Some(live) = pane.live_session.take() {
+                    live.interrupt.shutdown();
+                    pane.retiring_sessions
+                        .push((pane.session_id.clone(), live.interrupt));
+                }
+                pane.session_id = committed.session_id.clone();
+                pane.sent_initial_context = committed.context_sent;
+                pane.seen_message_ids.clear();
+            }
+        }
+        if pane.session_id.is_none() && pane.detached_session.is_none() {
+            pane.session_id = committed.session_id.clone();
+            if pane.session_id.is_some() {
+                pane.sent_initial_context |= committed.context_sent;
+            }
+        }
+        if pane.detached_session.is_some() && committed.session_id != pane.detached_session {
+            // The store no longer holds the detached session: the detach is done (or moot).
+            pane.detached_session = None;
+        }
+        pane.handoff_session_id = committed.handoff_session_id.clone();
+
+        // Committed turns in the store's order (keeping the live copy, which may carry rendered
+        // blocks), then the turns this view started that the store has not seen yet. A turn the
+        // view knew as committed but the store no longer holds was trimmed or cleared: drop it.
+        let mut local: HashMap<String, AgentsChatTurn> = HashMap::new();
+        let mut pending = Vec::new();
+        for turn in std::mem::take(&mut pane.turns) {
+            if committed.turns.iter().any(|saved| saved.id == turn.id) {
+                local.insert(turn.id.clone(), turn);
+            } else if !turn.committed {
+                pending.push(turn);
+            }
+        }
+        pane.turns = committed
+            .turns
+            .into_iter()
+            .map(|saved| match local.remove(&saved.id) {
+                Some(mut turn) => {
+                    turn.committed = true;
+                    turn
+                }
+                None => AgentsChatTurn::restored(saved),
+            })
+            .chain(pending)
+            .collect();
     }
 
     fn enqueue_upsert_agents_chat(
@@ -731,47 +926,59 @@ impl ConversationView {
         u64,
         tokio::sync::oneshot::Receiver<Result<SavedPanelSession, String>>,
     )> {
-        let turns: Vec<SavedPanelTurn> = self
-            .agents_chat
+        let pane = &self.agents_chat;
+        let turns: Vec<PanelTurnWrite> = pane
             .turns
             .iter()
-            .filter_map(|turn| match &turn.answer {
-                AgentsAnswer::Ready { text, .. } => Some(SavedPanelTurn {
-                    prompt: turn.prompt.clone(),
-                    answer: text.clone(),
-                }),
-                AgentsAnswer::Stopped { partial, .. } if !partial.trim().is_empty() => {
-                    Some(SavedPanelTurn {
-                        prompt: turn.prompt.clone(),
-                        answer: partial.clone(),
-                    })
-                }
-                _ => None,
+            .filter_map(|turn| {
+                Some(PanelTurnWrite {
+                    turn: turn.saved()?,
+                    committed: turn.committed,
+                })
             })
             .collect();
-        if turns.is_empty() && self.agents_chat.session_id.is_none() {
+        let session_id = match (&pane.session_id, &pane.detached_session) {
+            (Some(id), _) => SessionIdWrite::Set(id.clone()),
+            (None, Some(expected)) => SessionIdWrite::Detach {
+                expected: expected.clone(),
+            },
+            (None, None) => SessionIdWrite::Keep,
+        };
+        if turns.is_empty() && session_id == SessionIdWrite::Keep {
             return None;
         }
-        let store = self.app.read(cx).store.clone();
-        let record = SavedPanelSession {
+        let write = PanelSessionWrite {
             conversation_id: chat_id.to_owned(),
             agent_id: agent_id.to_owned(),
-            session_id: self.agents_chat.session_id.clone(),
-            context_sent: self.agents_chat.sent_initial_context,
-            revision: self.agents_chat.session_revision,
+            generation: pane.store_generation,
+            session_id,
+            context_sent: pane.sent_initial_context,
+            handoff_session_id: pane.handoff_session_id.clone(),
             turns,
+        };
+        // What a restore shows until the store answers: this view's own state.
+        let optimistic = SavedPanelSession {
+            conversation_id: chat_id.to_owned(),
+            agent_id: agent_id.to_owned(),
+            session_id: pane.session_id.clone(),
+            context_sent: pane.sent_initial_context,
+            revision: 0,
+            generation: pane.store_generation,
+            handoff_session_id: pane.handoff_session_id.clone(),
+            turns: write.turns.iter().map(|turn| turn.turn.clone()).collect(),
             updated_at: Utc::now(),
         };
+        let store = self.app.read(cx).store.clone();
         self.agents_chat.next_persist_seq += 1;
         let seq = self.agents_chat.next_persist_seq;
         let key = (chat_id.to_owned(), agent_id.to_owned());
         self.agents_chat
             .session_snapshots
-            .insert(key.clone(), (seq, Some(record.clone())));
+            .insert(key.clone(), (seq, Some(optimistic)));
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         self.enqueue_panel_persist(
             Box::new(move || {
-                let _ = result_tx.send(upsert_panel_session(&store, record));
+                let _ = result_tx.send(upsert_panel_session(&store, write));
             }),
             cx,
         );
@@ -817,13 +1024,9 @@ impl ConversationView {
         let generation = self.agents_chat.generation;
         self.agents_chat.next_turn_token += 1;
         let turn_token = self.agents_chat.next_turn_token;
-        self.agents_chat.turns.push(AgentsChatTurn {
-            prompt: prompt.clone(),
-            answer: AgentsAnswer::Streaming {
-                text: String::new(),
-                step: None,
-            },
-        });
+        self.agents_chat
+            .turns
+            .push(AgentsChatTurn::asked(prompt.clone()));
         self.agents_chat.scroll.scroll_to_bottom();
         cx.notify();
 
@@ -926,6 +1129,9 @@ impl ConversationView {
 
         let session_arc = Arc::clone(&live.session);
         let interrupt_handle = live.interrupt.clone();
+        // A session shut down earlier may still be tearing down its process; the native session
+        // it ran is not resumed again until that has finished.
+        let retiring = self.retiring_handles_for(self.agents_chat.session_id.as_deref());
         let cancelled = Arc::new(AtomicBool::new(false));
         let task_cancelled = Arc::clone(&cancelled);
         let stop_signal = Arc::new(tokio::sync::Notify::new());
@@ -940,6 +1146,9 @@ impl ConversationView {
 
         let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
         let outcome_rx = runtime::spawn(async move {
+            for handle in retiring {
+                handle.shutdown_and_wait(RETIRE_GRACE).await;
+            }
             let mut session = session_arc.lock().await;
             if task_cancelled.load(Ordering::SeqCst) {
                 return (
@@ -1022,7 +1231,22 @@ impl ConversationView {
                             Ok(triple) => {
                                 let hard = triple.2;
                                 outcome_result = Some(triple);
-                                if !events_open || hard {
+                                if hard && events_open {
+                                    // The actor may never drop its sender. Stop new sends and
+                                    // apply what is already buffered (such as a last text delta)
+                                    // before settling.
+                                    event_rx.close();
+                                    while let Ok(event) = event_rx.try_recv() {
+                                        let applied = this.update(cx, |this, cx| {
+                                            this.apply_panel_event(generation, index, &chat_id, &agent_id, event, cx);
+                                        });
+                                        if applied.is_err() {
+                                            return;
+                                        }
+                                    }
+                                    events_open = false;
+                                }
+                                if !events_open {
                                     break;
                                 }
                             }
@@ -1202,11 +1426,16 @@ impl ConversationView {
         match event {
             agents::PanelSessionEvent::SessionReady(session_id) => {
                 self.agents_chat.session_id = Some(session_id);
+                self.agents_chat.detached_session = None;
                 self.persist_agents_chat_tracked(chat_id, agent_id, cx);
                 cx.notify();
             }
             agents::PanelSessionEvent::SessionReset => {
-                self.agents_chat.session_id = None;
+                // The agent could not resume the saved session. Record the detach so a save
+                // clears it, but only while the store still holds that session.
+                if let Some(previous) = self.agents_chat.session_id.take() {
+                    self.agents_chat.detached_session = Some(previous);
+                }
                 self.agents_chat.sent_initial_context = false;
                 self.agents_chat.seen_message_ids.clear();
             }
@@ -1350,7 +1579,7 @@ impl ConversationView {
         let can_open_terminal = selected_id.as_deref().is_some_and(|agent_id| {
             crate::agents::can_open_panel_session(
                 agent_id,
-                self.agents_chat.session_id.as_deref(),
+                self.terminal_session_id().as_deref(),
                 cx,
             )
         });
@@ -1539,7 +1768,7 @@ impl ConversationView {
         };
         let open_session_button = (can_open_terminal && !busy).then(|| {
             let agent_id = selected_id.clone().unwrap_or_default();
-            let session_id = self.agents_chat.session_id.clone().unwrap_or_default();
+            let session_id = self.terminal_session_id().unwrap_or_default();
             Button::new("agents-chat-open-session")
                 .icon(IconName::ExternalLink)
                 .ghost()
@@ -1547,20 +1776,7 @@ impl ConversationView {
                 .rounded(px(8.))
                 .tooltip(tr("conversation.agents.open_session"))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    // Hand the session off cleanly to the interactive terminal: shut down the panel's
-                    // process first, then detach its session_id only if launching the terminal
-                    // actually succeeds. If launch fails, keep session_id so the panel can resume
-                    // or the user can retry the handoff.
-                    this.shutdown_live_session();
-                    if crate::agents::open_panel_session(&agent_id, &session_id, cx) {
-                        this.agents_chat.session_id = None;
-                        this.agents_chat.sent_initial_context = false;
-                        this.agents_chat.seen_message_ids.clear();
-                        if let Some(chat_id) = this.copilot_chat_id() {
-                            this.persist_agents_chat_tracked(&chat_id, &agent_id, cx);
-                        }
-                    }
-                    cx.notify();
+                    this.open_agents_chat_in_terminal(agent_id.clone(), session_id.clone(), cx);
                 }))
         });
         let new_chat_button = (!self.agents_chat.turns.is_empty()).then(|| {
@@ -1928,7 +2144,10 @@ mod tests {
 
     use chrono::Utc;
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
-    use state::agents::store::{SavedPanelSession, SavedPanelTurn, upsert_panel_session};
+    use state::agents::store::{
+        PanelSessionWrite, PanelTurnWrite, SavedPanelSession, SavedPanelTurn, SessionIdWrite,
+        upsert_panel_session,
+    };
     use store::Store;
 
     use super::{
@@ -1940,8 +2159,18 @@ mod tests {
 
     fn turn(question: &str, answer: AgentsAnswer) -> AgentsChatTurn {
         AgentsChatTurn {
+            id: question.to_owned(),
+            committed: false,
             prompt: question.to_owned(),
             answer,
+        }
+    }
+
+    fn saved_turn(id: &str, prompt: &str) -> SavedPanelTurn {
+        SavedPanelTurn {
+            id: id.to_owned(),
+            prompt: prompt.to_owned(),
+            answer: "answer".to_owned(),
         }
     }
 
@@ -2125,29 +2354,29 @@ mod tests {
         // `sent_initial_context = true` on restore.
         let _ = upsert_panel_session(
             &store,
-            SavedPanelSession {
+            PanelSessionWrite {
                 conversation_id: chat_id.clone(),
                 agent_id: "other".to_owned(),
-                session_id: Some("sid-empty".to_owned()),
+                generation: 0,
+                session_id: SessionIdWrite::Set("sid-empty".to_owned()),
                 context_sent: false,
-                revision: 0,
+                handoff_session_id: None,
                 turns: Vec::new(),
-                updated_at: Utc::now(),
             },
         );
         let _ = upsert_panel_session(
             &store,
-            SavedPanelSession {
+            PanelSessionWrite {
                 conversation_id: chat_id.clone(),
                 agent_id: "mine".to_owned(),
-                session_id: Some("sid-mine".to_owned()),
+                generation: 0,
+                session_id: SessionIdWrite::Set("sid-mine".to_owned()),
                 context_sent: true,
-                revision: 0,
-                turns: vec![SavedPanelTurn {
-                    prompt: "earlier".to_owned(),
-                    answer: "answer".to_owned(),
+                handoff_session_id: None,
+                turns: vec![PanelTurnWrite {
+                    turn: saved_turn("t-earlier", "earlier"),
+                    committed: false,
                 }],
-                updated_at: Utc::now(),
             },
         );
 
@@ -2219,7 +2448,27 @@ mod tests {
             assert!(pane.turns.is_empty());
             assert!(pane.session_id.is_none());
             assert!(!pane.sent_initial_context);
+            assert_eq!(pane.store_generation, 1);
         });
+        // A pop-out that still shows the old transcript cannot save it back after New chat.
+        let stale = upsert_panel_session(
+            &store,
+            PanelSessionWrite {
+                conversation_id: chat_id.clone(),
+                agent_id: "mine".to_owned(),
+                generation: 0,
+                session_id: SessionIdWrite::Set("sid-mine".to_owned()),
+                context_sent: true,
+                handoff_session_id: None,
+                turns: vec![PanelTurnWrite {
+                    turn: saved_turn("t-earlier", "earlier"),
+                    committed: true,
+                }],
+            },
+        )
+        .unwrap();
+        assert!(stale.turns.is_empty());
+        assert_eq!(stale.session_id, None);
 
         // Switching the setting off returns the header to Copilot and closes the panel.
         runs.update(cx, |runs, cx| {
@@ -2233,6 +2482,73 @@ mod tests {
             let view = view.read(cx);
             assert!(!view.agents_chat.open);
             assert!(view.copilot_label(cx).contains("Copilot"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_commit_reconciles_the_pane_with_turns_other_windows_saved(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, _store) = agent_mode_view(cx);
+        let committed_turn = |id: &str| AgentsChatTurn {
+            committed: true,
+            ..turn(id, AgentsAnswer::ready("answer".to_owned()))
+        };
+        let record = |generation: u64, session_id: Option<&str>, ids: &[&str]| SavedPanelSession {
+            conversation_id: "chat".to_owned(),
+            agent_id: "mine".to_owned(),
+            session_id: session_id.map(str::to_owned),
+            context_sent: true,
+            revision: 3,
+            generation,
+            handoff_session_id: None,
+            turns: ids.iter().map(|id| saved_turn(id, id)).collect(),
+            updated_at: Utc::now(),
+        };
+        let ids = |this: &ConversationView| {
+            this.agents_chat
+                .turns
+                .iter()
+                .map(|turn| (turn.id.clone(), turn.committed))
+                .collect::<Vec<_>>()
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, _| {
+                this.agents_chat.session_id = Some("sid".to_owned());
+                this.agents_chat.turns = vec![
+                    committed_turn("trimmed"),
+                    committed_turn("t0"),
+                    turn("mine", AgentsAnswer::ready("mine".to_owned())),
+                    turn(
+                        "streaming",
+                        AgentsAnswer::Streaming {
+                            text: String::new(),
+                            step: None,
+                        },
+                    ),
+                ];
+                // The store kept another window's turn and trimmed the oldest one.
+                this.reconcile_with_commit(record(0, Some("sid"), &["t0", "other", "mine"]));
+                let own = |id: &str| (id.to_owned(), true);
+                assert_eq!(
+                    ids(this),
+                    [
+                        own("t0"),
+                        own("other"),
+                        own("mine"),
+                        ("streaming".to_owned(), false)
+                    ]
+                );
+
+                // New chat in another view: the old native session is dropped with its turns.
+                this.reconcile_with_commit(record(1, None, &["mine"]));
+                assert_eq!(this.agents_chat.store_generation, 1);
+                assert_eq!(this.agents_chat.session_id, None);
+                assert_eq!(
+                    ids(this),
+                    [("mine".to_owned(), true), ("streaming".to_owned(), false)]
+                );
+            })
         });
     }
 }
