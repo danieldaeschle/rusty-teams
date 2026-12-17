@@ -39,6 +39,7 @@ pub struct MeetingCode {
     pub url: String,
 }
 
+/// How a meeting chat can be joined. Both fields may be set: `url` takes precedence, `target` is the fallback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMeeting {
     pub url: Option<String>,
@@ -57,8 +58,8 @@ impl ChatMeeting {
             Some(ThreadMeeting {
                 thread_id: chat.id,
                 message_id: None,
-                tenant_id: info.tenant_id?,
-                organizer_id: info.organizer_id?,
+                tenant_id: info.tenant_id.filter(|id| !id.is_empty())?,
+                organizer_id: info.organizer_id.filter(|id| !id.is_empty())?,
             })
         });
         (url.is_some() || target.is_some()).then_some(Self { url, target })
@@ -244,6 +245,8 @@ mod tests {
             Some(json!({})),
             Some(json!({"tenantId": "tenant-1"})),
             Some(json!({"organizerId": "organizer-1"})),
+            Some(json!({"tenantId": "", "organizerId": "organizer-1"})),
+            Some(json!({"tenantId": "tenant-1", "organizerId": ""})),
         ] {
             assert_eq!(ChatMeeting::from_chat(meeting_chat(info)), None);
         }
