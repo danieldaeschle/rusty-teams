@@ -75,3 +75,49 @@ pub(crate) fn banner_button(id: &'static str, label: String) -> Stateful<Div> {
         .hover(|button| button.bg(theme::row_hover()))
         .child(label)
 }
+
+/// A call that is ringing while all notifications are off: shown in the window, without sound.
+pub fn render_pending_call_banner(
+    left: f32,
+    caller: String,
+    subtitle: &'static str,
+    decline_label: String,
+    accept_label: &'static str,
+    on_decline: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_accept: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .debug_selector(|| "shell/pending-call-banner".into())
+        .flex_none()
+        .h(px(BANNER_HEIGHT))
+        .ml(px(left))
+        .mr(px(ISLAND_GAP))
+        .mb(px(ISLAND_GAP))
+        .px(px(12.))
+        .gap(px(8.))
+        .items_center()
+        .rounded(px(8.))
+        .bg(theme::green().opacity(0.16))
+        .text_size(px(BANNER_TEXT_SIZE))
+        .text_color(theme::text())
+        .child(icon(IconName::Phone, BANNER_ICON_SIZE, theme::green()))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(caller),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme::text_muted())
+                .child(subtitle),
+        )
+        .child(
+            banner_button("pending-call-decline", decline_label)
+                .ml_auto()
+                .on_click(on_decline),
+        )
+        .child(banner_button("pending-call-accept", accept_label.to_owned()).on_click(on_accept))
+}
