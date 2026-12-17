@@ -5,7 +5,7 @@ checks out or runs code from a pull request.
 
 Type, area, platform and kind are set once, when the item is opened, so a later
 edit never undoes a maintainer's correction. An edit of an issue only updates its
-version label and the "needs info" request this script made itself. Only labels
+version label (`version: <major>.<minor>`, one per minor release) and the "needs info" request this script made itself. Only labels
 that already exist in the repository are added.
 
 Locally: `python3 .github/scripts/triage.py --dry-run <number>`.
