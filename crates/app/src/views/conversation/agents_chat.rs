@@ -288,11 +288,19 @@ async fn retire_unless_stopped(
 /// Starts an actor's orderly shutdown with an abort deadline of its own, so a wedged actor is torn
 /// down even when nothing later waits for it.
 fn retire_in_background(handle: &agents::PanelInterruptHandle) {
+    retire_with(handle, |wait| drop(runtime::spawn(wait)));
+}
+
+/// [`retire_in_background`] with the task spawner given, so a test can hold the wait back.
+fn retire_with(
+    handle: &agents::PanelInterruptHandle,
+    spawn: impl FnOnce(std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>),
+) {
     // Queued now, not in the task: another pane that checks the session before the task runs
     // already sees the actor going away and waits for it.
     handle.shutdown();
     let handle = handle.clone();
-    drop(runtime::spawn(async move {
+    spawn(Box::pin(async move {
         handle.shutdown_and_wait(RETIRE_GRACE).await;
     }));
 }
@@ -3611,7 +3619,7 @@ mod tests {
 
     #[test]
     fn a_pane_resuming_a_session_waits_for_an_actor_another_pane_retires() {
-        use super::{PanelSessionRegistry, retire_in_background};
+        use super::{PanelSessionRegistry, retire_with};
         let _runtime = app_base::runtime::handle().enter();
         // One-shot actors start no process until they are asked.
         let start = || {
@@ -3639,8 +3647,10 @@ mod tests {
         assert!(registry.retiring_elsewhere("agent", "sid", &own).is_empty());
 
         // The other pane retires its actor while a running turn still holds the session object.
-        retire_in_background(&other_pane.interrupt_handle());
-        // Seen at once, before the background wait has run; never this pane's own actor.
+        // Its background wait is held back until after the check, so only what retiring does at
+        // once can make the other pane wait; never this pane's own actor.
+        let mut held = None;
+        retire_with(&other_pane.interrupt_handle(), |wait| held = Some(wait));
         let waited = registry.retiring_elsewhere("agent", "sid", &own);
         assert_eq!(waited.len(), 1);
         assert!(waited[0].same_session(&other_pane.interrupt_handle()));
@@ -3649,6 +3659,9 @@ mod tests {
                 .retiring_elsewhere("agent", "other", &own)
                 .is_empty()
         );
+        // Now the wait runs, and the actor goes away within its grace.
+        app_base::runtime::handle().block_on(held.expect("the wait was spawned"));
+        assert!(other_pane.interrupt_handle().is_closed());
         drop((other_pane, this_pane));
     }
 
