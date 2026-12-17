@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  tools:
+    # Never finishes in CodeRabbit's sandbox: a cold build of this workspace exceeds its
+    # 180 s budget, and webrtc-sys needs clang 21 plus the libwebrtc artifact (setup-linux).
+    clippy:
+      enabled: false
