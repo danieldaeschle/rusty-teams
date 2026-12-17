@@ -39,7 +39,9 @@ impl<R: Remote> SyncEngine<R> {
                         )?;
                     }
                 }
-                Err(error) => return Err(error),
+                // Keep the link for the next sync, but still refresh the first page now so a
+                // delta that keeps failing (5xx, 429) does not freeze the channel.
+                Err(_) => {}
             }
         }
         self.refresh_channel_first_page(team_id, channel_id).await

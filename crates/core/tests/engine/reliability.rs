@@ -222,11 +222,21 @@ async fn transient_channel_delta_errors_preserve_delta_link_while_rejected_token
         Some("delta:1")
     );
 
-    // Transient failures (network status 0, throttling 429, server 503) must NOT wipe `delta_link`.
-    for status in [0, 429, 503] {
+    // Transient failures (network status 0, throttling 429, server 503) must NOT wipe
+    // `delta_link`, but the first page is still refreshed so the channel does not freeze.
+    // The bootstrap delta also fails, so the stored link can only be the preserved one.
+    *fake.delta_fails.lock().unwrap() = true;
+    for (fresh, status) in [(60, 0), (61, 429), (62, 503)] {
         *fake.delta_error_status.lock().unwrap() = Some(status);
-        let result = engine.fetch_newer(CHANNEL).await;
-        assert!(result.is_err(), "status {status} should return Err");
+        *fake.channel_pages.lock().unwrap() = vec![vec![thread(fresh, i64::from(fresh), 0)]];
+        let delta = engine.fetch_newer(CHANNEL).await.unwrap();
+        assert!(
+            delta
+                .added
+                .iter()
+                .any(|m| m.message_id == format!("m{fresh:04}")),
+            "status {status} must still refresh the first page"
+        );
         assert_eq!(
             engine
                 .store()
