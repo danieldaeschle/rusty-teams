@@ -626,13 +626,49 @@ class VppReadbackContext {
     }
     if (img_status != VA_STATUS_SUCCESS) {
       derived = false;
-      VAImageFormat fmt = {};
-      fmt.fourcc = VA_FOURCC_NV12;
-      fmt.byte_order = VA_LSB_FIRST;
-      fmt.bits_per_pixel = 12;
-      if (vaCreateImage(va_dpy, &fmt, dst_w, dst_h, &image) !=
-          VA_STATUS_SUCCESS) {
-        return nullptr;
+      bool created = false;
+      const int max_formats = vaMaxNumImageFormats(va_dpy);
+      if (max_formats > 0) {
+        std::vector<VAImageFormat> formats(static_cast<size_t>(max_formats));
+        int num_formats = max_formats;
+        if (vaQueryImageFormats(va_dpy, formats.data(), &num_formats) ==
+                VA_STATUS_SUCCESS &&
+            num_formats > 0) {
+          num_formats = std::min(num_formats, max_formats);
+          constexpr uint32_t kPreferredFourccs[] = {
+              VA_FOURCC_NV12,
+              VA_FOURCC_I420,
+              VA_FOURCC_IYUV,
+          };
+          for (uint32_t preferred : kPreferredFourccs) {
+            for (int i = 0; i < num_formats; ++i) {
+              if (formats[i].fourcc != preferred) {
+                continue;
+              }
+              VAImageFormat fmt = formats[i];
+              image = {};
+              if (vaCreateImage(va_dpy, &fmt, dst_w, dst_h, &image) ==
+                  VA_STATUS_SUCCESS) {
+                created = true;
+                break;
+              }
+            }
+            if (created) {
+              break;
+            }
+          }
+        }
+      }
+      if (!created) {
+        VAImageFormat fmt = {};
+        fmt.fourcc = VA_FOURCC_NV12;
+        fmt.byte_order = VA_LSB_FIRST;
+        fmt.bits_per_pixel = 12;
+        image = {};
+        if (vaCreateImage(va_dpy, &fmt, dst_w, dst_h, &image) !=
+            VA_STATUS_SUCCESS) {
+          return nullptr;
+        }
       }
       if (vaGetImage(va_dpy, dst_surface_, 0, 0,
                      static_cast<unsigned int>(dst_w),
@@ -642,6 +678,20 @@ class VppReadbackContext {
         return nullptr;
       }
     }
+
+    auto plane_within_image = [&](uint32_t plane_idx, uint32_t row_bytes,
+                                  int rows) -> bool {
+      if (plane_idx >= image.num_planes || rows <= 0 ||
+          image.pitches[plane_idx] < row_bytes) {
+        return false;
+      }
+      const uint64_t end =
+          static_cast<uint64_t>(image.offsets[plane_idx]) +
+          static_cast<uint64_t>(rows - 1) *
+              static_cast<uint64_t>(image.pitches[plane_idx]) +
+          static_cast<uint64_t>(row_bytes);
+      return image.data_size == 0 || end <= image.data_size;
+    };
 
     void* mapped = nullptr;
     if (vaMapBuffer(va_dpy, image.buf, &mapped) != VA_STATUS_SUCCESS ||
@@ -653,8 +703,13 @@ class VppReadbackContext {
     auto i420 = webrtc::I420Buffer::Create(dst_w, dst_h);
     int conv_ret = -1;
     const auto* base = static_cast<const uint8_t*>(mapped);
+    const int chroma_w = (dst_w + 1) / 2;
+    const int chroma_h = (dst_h + 1) / 2;
     if (i420) {
-      if (image.format.fourcc == VA_FOURCC_NV12 && image.num_planes >= 2) {
+      if (image.format.fourcc == VA_FOURCC_NV12 && image.num_planes >= 2 &&
+          plane_within_image(0, static_cast<uint32_t>(dst_w), dst_h) &&
+          plane_within_image(1, static_cast<uint32_t>(chroma_w * 2),
+                             chroma_h)) {
         conv_ret = libyuv::NV12ToI420(
             base + image.offsets[0], static_cast<int>(image.pitches[0]),
             base + image.offsets[1], static_cast<int>(image.pitches[1]),
@@ -663,7 +718,12 @@ class VppReadbackContext {
             dst_h);
       } else if ((image.format.fourcc == VA_FOURCC_I420 ||
                   image.format.fourcc == VA_FOURCC_IYUV) &&
-                 image.num_planes >= 3) {
+                 image.num_planes >= 3 &&
+                 plane_within_image(0, static_cast<uint32_t>(dst_w), dst_h) &&
+                 plane_within_image(1, static_cast<uint32_t>(chroma_w),
+                                    chroma_h) &&
+                 plane_within_image(2, static_cast<uint32_t>(chroma_w),
+                                    chroma_h)) {
         conv_ret = libyuv::I420Copy(
             base + image.offsets[0], static_cast<int>(image.pitches[0]),
             base + image.offsets[1], static_cast<int>(image.pitches[1]),

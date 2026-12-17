@@ -345,7 +345,14 @@ async fn negotiate_portal_stream(kind: ShareKind, stop: &AtomicBool) -> PortalNe
     let Ok(connection) = Connection::session().await else {
         return PortalNegotiation::Failed;
     };
+    negotiate_portal_stream_on(connection, kind, stop).await
+}
 
+async fn negotiate_portal_stream_on(
+    connection: Connection,
+    kind: ShareKind,
+    stop: &AtomicBool,
+) -> PortalNegotiation {
     // 1. CreateSession
     let create_token = next_token("create");
     let session_token = next_token("session");
@@ -703,9 +710,17 @@ pub(crate) fn run_dmabuf_portal_capture(
         if let Some(closed) = closed_stream.as_mut() {
             let received = runtime
                 .block_on(async { tokio::time::timeout(POLL_INTERVAL, closed.next()).await });
-            if matches!(received, Ok(Some(Ok(_)))) {
-                session_closed = true;
-                break;
+            match received {
+                Ok(Some(Ok(_))) => {
+                    session_closed = true;
+                    break;
+                }
+                Ok(None) | Ok(Some(Err(_))) => {
+                    // Avoid busy-spinning at 100% CPU if the D-Bus signal stream closes.
+                    closed_stream = None;
+                    std::thread::sleep(POLL_INTERVAL);
+                }
+                Err(_) => {}
             }
         } else {
             std::thread::sleep(POLL_INTERVAL);
@@ -858,5 +873,249 @@ mod tests {
             select_preferred_modifier(&probed, &[MOD_MTL_RC_CCS], &[]),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn dbus_portal_wire_end_to_end_probe() {
+        use std::io::{BufRead, BufReader};
+        use std::os::fd::{AsFd, AsRawFd};
+        use std::process::{Command, Stdio};
+
+        let mut daemon = match Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--print-address=1"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(_) => return,
+        };
+        let mut addr = String::new();
+        let mut reader = BufReader::new(daemon.stdout.take().unwrap());
+        reader.read_line(&mut addr).unwrap();
+        let addr = addr.trim().to_owned();
+
+        // Spawn mock org.freedesktop.portal.Desktop service on the private bus.
+        struct MockScreenCast {
+            cursor_modes: u32,
+            start_response: Arc<AtomicU32>,
+            stream_node_id: u32,
+        }
+
+        #[zbus::interface(name = "org.freedesktop.portal.ScreenCast")]
+        impl MockScreenCast {
+            #[zbus(property)]
+            fn available_cursor_modes(&self) -> u32 {
+                self.cursor_modes
+            }
+
+            async fn create_session(
+                &self,
+                options: HashMap<String, OwnedValue>,
+                #[zbus(header)] hdr: zbus::message::Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> zbus::fdo::Result<OwnedObjectPath> {
+                let sender = hdr
+                    .sender()
+                    .unwrap()
+                    .as_str()
+                    .trim_start_matches(':')
+                    .replace('.', "_");
+                let token = <&str>::try_from(options.get("handle_token").unwrap()).unwrap();
+                let session_token =
+                    <&str>::try_from(options.get("session_handle_token").unwrap()).unwrap();
+                let req_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+                let sess_path =
+                    format!("/org/freedesktop/portal/desktop/session/{sender}/{session_token}");
+                let conn_clone = conn.clone();
+                let req_clone = req_path.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    let mut results: HashMap<&str, Value<'_>> = HashMap::new();
+                    results.insert("session_handle", Value::from(sess_path.as_str()));
+                    let _ = conn_clone
+                        .emit_signal(
+                            Option::<&str>::None,
+                            req_clone.as_str(),
+                            REQUEST_INTERFACE,
+                            "Response",
+                            &(0u32, results),
+                        )
+                        .await;
+                });
+                Ok(OwnedObjectPath::try_from(req_path).unwrap())
+            }
+
+            async fn select_sources(
+                &self,
+                _session_handle: OwnedObjectPath,
+                options: HashMap<String, OwnedValue>,
+                #[zbus(header)] hdr: zbus::message::Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> zbus::fdo::Result<OwnedObjectPath> {
+                // Verify portal option types match the XDG ScreenCast spec.
+                assert!(u32::try_from(options.get("types").unwrap()).is_ok());
+                assert!(bool::try_from(options.get("multiple").unwrap()).is_ok());
+                assert_eq!(
+                    u32::try_from(options.get("cursor_mode").unwrap()).unwrap(),
+                    CURSOR_MODE_EMBEDDED
+                );
+                let sender = hdr
+                    .sender()
+                    .unwrap()
+                    .as_str()
+                    .trim_start_matches(':')
+                    .replace('.', "_");
+                let token = <&str>::try_from(options.get("handle_token").unwrap()).unwrap();
+                let req_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+                let conn_clone = conn.clone();
+                let req_clone = req_path.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    let results: HashMap<&str, Value<'_>> = HashMap::new();
+                    let _ = conn_clone
+                        .emit_signal(
+                            Option::<&str>::None,
+                            req_clone.as_str(),
+                            REQUEST_INTERFACE,
+                            "Response",
+                            &(0u32, results),
+                        )
+                        .await;
+                });
+                Ok(OwnedObjectPath::try_from(req_path).unwrap())
+            }
+
+            async fn start(
+                &self,
+                _session_handle: OwnedObjectPath,
+                _parent_window: &str,
+                options: HashMap<String, OwnedValue>,
+                #[zbus(header)] hdr: zbus::message::Header<'_>,
+                #[zbus(connection)] conn: &Connection,
+            ) -> zbus::fdo::Result<OwnedObjectPath> {
+                let sender = hdr
+                    .sender()
+                    .unwrap()
+                    .as_str()
+                    .trim_start_matches(':')
+                    .replace('.', "_");
+                let token = <&str>::try_from(options.get("handle_token").unwrap()).unwrap();
+                let req_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+                let conn_clone = conn.clone();
+                let req_clone = req_path.clone();
+                let start_response = self.start_response.load(Ordering::SeqCst);
+                let node_id = self.stream_node_id;
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    let mut results: HashMap<&str, Value<'_>> = HashMap::new();
+                    if start_response == 0 {
+                        let props: HashMap<&str, Value<'_>> = HashMap::from([
+                            ("source_type", Value::from(1u32)),
+                            ("size", Value::from((1920i32, 1080i32))),
+                        ]);
+                        let streams: Vec<(u32, HashMap<&str, Value<'_>>)> = vec![(node_id, props)];
+                        results.insert("streams", Value::from(streams));
+                    }
+                    let _ = conn_clone
+                        .emit_signal(
+                            Option::<&str>::None,
+                            req_clone.as_str(),
+                            REQUEST_INTERFACE,
+                            "Response",
+                            &(start_response, results),
+                        )
+                        .await;
+                });
+                Ok(OwnedObjectPath::try_from(req_path).unwrap())
+            }
+
+            async fn open_pipe_wire_remote(
+                &self,
+                _session_handle: OwnedObjectPath,
+                _options: HashMap<String, OwnedValue>,
+            ) -> zbus::fdo::Result<zbus::zvariant::OwnedFd> {
+                let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+                Ok(zbus::zvariant::OwnedFd::from(OwnedFd::from(a)))
+            }
+        }
+
+        let start_response = Arc::new(AtomicU32::new(0));
+        let server = zbus::connection::Builder::address(addr.as_str())
+            .unwrap()
+            .name(PORTAL_SERVICE)
+            .unwrap()
+            .serve_at(
+                PORTAL_PATH,
+                MockScreenCast {
+                    cursor_modes: 1 | CURSOR_MODE_EMBEDDED | 4,
+                    start_response: start_response.clone(),
+                    stream_node_id: 77,
+                },
+            )
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+
+        let client = zbus::connection::Builder::address(addr.as_str())
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+
+        let modes = query_available_cursor_modes(&client).await;
+        assert_eq!(modes, Some(1 | CURSOR_MODE_EMBEDDED | 4));
+
+        // 1. Full CreateSession -> SelectSources -> Start -> OpenPipeWireRemote -> Session.Closed.
+        let stop = AtomicBool::new(false);
+        match negotiate_portal_stream_on(client.clone(), ShareKind::Screen, &stop).await {
+            PortalNegotiation::Ready {
+                session_path,
+                closed_stream,
+                pw_fd,
+                node_id,
+                ..
+            } => {
+                assert_eq!(node_id, 77);
+                assert!(pw_fd.as_fd().as_raw_fd() >= 0);
+                let mut closed = closed_stream.expect("subscribed to Session.Closed");
+                let empty_details: HashMap<&str, Value<'_>> = HashMap::new();
+                server
+                    .emit_signal(
+                        Option::<&str>::None,
+                        session_path.as_str(),
+                        SESSION_INTERFACE,
+                        "Closed",
+                        &(empty_details,),
+                    )
+                    .await
+                    .unwrap();
+                let msg = tokio::time::timeout(Duration::from_secs(2), closed.next())
+                    .await
+                    .expect("Session.Closed signal timeout")
+                    .expect("Session.Closed stream open")
+                    .expect("Session.Closed message ok");
+                assert_eq!(msg.header().member().map(|m| m.as_str()), Some("Closed"));
+            }
+            _ => panic!("expected PortalNegotiation::Ready"),
+        }
+
+        // 2. User cancel (response = 1).
+        start_response.store(1, Ordering::SeqCst);
+        assert!(matches!(
+            negotiate_portal_stream_on(client.clone(), ShareKind::Window, &stop).await,
+            PortalNegotiation::Cancelled
+        ));
+
+        // 3. Portal error (response = 2).
+        start_response.store(2, Ordering::SeqCst);
+        assert!(matches!(
+            negotiate_portal_stream_on(client, ShareKind::Screen, &stop).await,
+            PortalNegotiation::Failed
+        ));
+
+        let _ = daemon.kill();
+        let _ = daemon.wait();
     }
 }

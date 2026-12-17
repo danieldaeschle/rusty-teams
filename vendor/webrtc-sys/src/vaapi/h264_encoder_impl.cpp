@@ -218,6 +218,7 @@ int32_t VAAPIH264EncoderWrapper::Encode(
 
   std::vector<uint8_t> output;
   bool encoded_from_dmabuf = false;
+  bool dmabuf_vpp_failed = false;
 
 #if defined(__linux__)
   if (auto* dmabuf = livekit::LinuxDmaBufVideoFrameBuffer::FromNative(
@@ -244,6 +245,7 @@ int32_t VAAPIH264EncoderWrapper::Encode(
     } else if (dmabuf_res ==
                livekit_ffi::VaapiH264EncoderWrapper::DmaBufEncodeResult::
                    kImportOrVppFailed) {
+      dmabuf_vpp_failed = true;
       dmabuf->NotifyVppFailure();
       if (dmabuf->drm_modifier() != livekit::kDrmFormatModLinear) {
         // Non-linear tiled DMA-BUF cannot be linearly mmap'd; drop this single
@@ -268,6 +270,15 @@ int32_t VAAPIH264EncoderWrapper::Encode(
     webrtc::scoped_refptr<I420BufferInterface> frame_buffer =
         input_frame.video_frame_buffer()->ToI420();
     if (!frame_buffer) {
+      if (dmabuf_vpp_failed) {
+        // PipeWire was already notified to blacklist this modifier and switch
+        // to MemFd; drop this single frame without triggering permanent
+        // software fallback.
+        if (send_key_frame) {
+          configuration_.key_frame_request = true;
+        }
+        return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
+      }
       RTC_LOG(LS_ERROR) << "Failed to convert "
                         << VideoFrameBufferTypeToString(
                                input_frame.video_frame_buffer()->type())

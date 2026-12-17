@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -64,6 +65,7 @@ struct PipeWireApi {
   void (*pw_thread_loop_lock)(struct pw_thread_loop* loop) = nullptr;
   void (*pw_thread_loop_unlock)(struct pw_thread_loop* loop) = nullptr;
   void (*pw_thread_loop_destroy)(struct pw_thread_loop* loop) = nullptr;
+  bool (*pw_thread_loop_in_thread)(struct pw_thread_loop* loop) = nullptr;
   struct pw_loop* (*pw_thread_loop_get_loop)(
       struct pw_thread_loop* loop) = nullptr;
   struct pw_context* (*pw_context_new)(struct pw_loop* main_loop,
@@ -127,6 +129,8 @@ const PipeWireApi* GetPipeWireApi() {
                 &loaded->pw_thread_loop_unlock) &&
         LoadSym(handle, "pw_thread_loop_destroy",
                 &loaded->pw_thread_loop_destroy) &&
+        LoadSym(handle, "pw_thread_loop_in_thread",
+                &loaded->pw_thread_loop_in_thread) &&
         LoadSym(handle, "pw_thread_loop_get_loop",
                 &loaded->pw_thread_loop_get_loop) &&
         LoadSym(handle, "pw_context_new", &loaded->pw_context_new) &&
@@ -279,9 +283,17 @@ const struct spa_pod* BuildVideoFormatPod(
     spa_pod_builder_pop(builder, &size_choice);
   }
 
-  // Variable framerate (0/1) with maxFramerate bound.
+  // Prefer variable framerate (0/1) while still negotiating cleanly with
+  // fixed-rate producers (e.g., 60/1) via SPA_CHOICE_Range.
   spa_pod_builder_prop(builder, SPA_FORMAT_VIDEO_framerate, 0);
-  spa_pod_builder_fraction(builder, 0, 1);
+  {
+    struct spa_pod_frame rate_choice;
+    spa_pod_builder_push_choice(builder, &rate_choice, SPA_CHOICE_Range, 0);
+    spa_pod_builder_fraction(builder, 0, 1);
+    spa_pod_builder_fraction(builder, 0, 1);
+    spa_pod_builder_fraction(builder, 1000, 1);
+    spa_pod_builder_pop(builder, &rate_choice);
+  }
 
   const uint32_t clamped_fps = std::max<uint32_t>(max_fps, 1u);
   spa_pod_builder_prop(builder, SPA_FORMAT_VIDEO_maxFramerate, 0);
@@ -289,7 +301,7 @@ const struct spa_pod* BuildVideoFormatPod(
     struct spa_pod_frame fps_choice;
     spa_pod_builder_push_choice(builder, &fps_choice, SPA_CHOICE_Range, 0);
     spa_pod_builder_fraction(builder, clamped_fps, 1);
-    spa_pod_builder_fraction(builder, 1, 1);
+    spa_pod_builder_fraction(builder, 0, 1);
     spa_pod_builder_fraction(builder, clamped_fps, 1);
     spa_pod_builder_pop(builder, &fps_choice);
   }
@@ -429,11 +441,14 @@ struct PipeWireDmaBufStream::Impl
   struct pw_thread_loop* thread_loop = nullptr;
   struct pw_context* context = nullptr;
   struct pw_core* core = nullptr;
+  struct spa_hook core_listener = {};
+  bool core_listener_attached = false;
   struct pw_stream* stream = nullptr;
   struct spa_hook stream_listener = {};
 
   // Protected by pw_thread_loop lock (only touched from PW callbacks or while
   // holding pw_thread_loop_lock).
+  bool ever_connecting = false;
   bool ever_connected = false;
   uint32_t negotiated_spa_format = SPA_VIDEO_FORMAT_UNKNOWN;
   uint32_t negotiated_drm_fourcc = 0;
@@ -564,11 +579,17 @@ struct PipeWireDmaBufStream::Impl
       int32_t data_types =
           (1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr);
       if (!force_memfd && negotiated_has_modifier &&
+          negotiated_modifier != livekit::kDrmFormatModInvalid &&
           blacklisted_modifiers.count(negotiated_modifier) == 0) {
         data_types |= (1 << SPA_DATA_DmaBuf);
       }
       spa_pod_builder_prop(&builder, SPA_PARAM_BUFFERS_dataType, 0);
-      spa_pod_builder_int(&builder, data_types);
+      {
+        struct spa_pod_frame dt_choice;
+        spa_pod_builder_push_choice(&builder, &dt_choice, SPA_CHOICE_Flags, 0);
+        spa_pod_builder_int(&builder, data_types);
+        spa_pod_builder_pop(&builder, &dt_choice);
+      }
       params[n_params++] = static_cast<const struct spa_pod*>(
           spa_pod_builder_pop(&builder, &obj));
     }
@@ -721,10 +742,15 @@ struct PipeWireDmaBufStream::Impl
         api->pw_stream_destroy(stream);
         stream = nullptr;
       }
+      if (core_listener_attached) {
+        spa_hook_remove(&core_listener);
+        core_listener_attached = false;
+      }
       api->pw_thread_loop_unlock(thread_loop);
 
       // Step 3: Join PW thread and tear down core/context/loop.
       api->pw_thread_loop_stop(thread_loop);
+      pw_thread_id.store(std::thread::id{}, std::memory_order_release);
     }
     if (core) {
       api->pw_core_disconnect(core);
@@ -740,28 +766,59 @@ struct PipeWireDmaBufStream::Impl
     }
   }
 
+  void RecordPwThreadIfInside() {
+    if (thread_loop && api->pw_thread_loop_in_thread(thread_loop)) {
+      pw_thread_id.store(std::this_thread::get_id(), std::memory_order_release);
+    }
+  }
+
   // --- PipeWire stream callbacks (always invoked on the PW thread loop with
-  // Lock B held) ---
+  // Lock B held, except OnRemoveBuffer which may also run on the caller thread
+  // during pw_stream_destroy in Stop()) ---
+
+  static void OnCoreError(void* userdata,
+                          uint32_t id,
+                          int seq,
+                          int res,
+                          const char* message) {
+    auto* self = static_cast<Impl*>(userdata);
+    self->RecordPwThreadIfInside();
+    (void)seq;
+    if (self->stopped.load(std::memory_order_acquire)) {
+      return;
+    }
+    if (id == PW_ID_CORE || res == -EPIPE || res == -ECONNRESET) {
+      self->NotifyEnded(true, message ? message : "PipeWire core error");
+    }
+  }
 
   static void OnStateChanged(void* userdata,
                              enum pw_stream_state old_state,
                              enum pw_stream_state state,
                              const char* error) {
     auto* self = static_cast<Impl*>(userdata);
-    self->pw_thread_id.store(std::this_thread::get_id(),
-                             std::memory_order_release);
+    self->RecordPwThreadIfInside();
     (void)old_state;
-    if (state == PW_STREAM_STATE_CONNECTING ||
-        state == PW_STREAM_STATE_PAUSED ||
+    if (state == PW_STREAM_STATE_CONNECTING) {
+      self->ever_connecting = true;
+      return;
+    }
+    if (state == PW_STREAM_STATE_PAUSED ||
         state == PW_STREAM_STATE_STREAMING) {
+      self->ever_connecting = true;
       self->ever_connected = true;
       return;
     }
     if (state == PW_STREAM_STATE_ERROR) {
       self->NotifyEnded(true, error ? error : "PipeWire stream error");
-    } else if (state == PW_STREAM_STATE_UNCONNECTED && self->ever_connected &&
+    } else if (state == PW_STREAM_STATE_UNCONNECTED &&
                !self->stopped.load(std::memory_order_acquire)) {
-      self->NotifyEnded(false, "");
+      if (self->ever_connected) {
+        self->NotifyEnded(false, "");
+      } else if (self->ever_connecting) {
+        self->NotifyEnded(
+            true, "PipeWire stream disconnected before reaching ready state");
+      }
     }
   }
 
@@ -769,8 +826,7 @@ struct PipeWireDmaBufStream::Impl
                              uint32_t id,
                              const struct spa_pod* param) {
     auto* self = static_cast<Impl*>(userdata);
-    self->pw_thread_id.store(std::this_thread::get_id(),
-                             std::memory_order_release);
+    self->RecordPwThreadIfInside();
     if (!param || id != SPA_PARAM_Format) {
       return;
     }
@@ -794,6 +850,11 @@ struct PipeWireDmaBufStream::Impl
          (info.flags & SPA_VIDEO_FLAG_MODIFIER_FIXATION_REQUIRED) != 0);
 
     if (needs_fixation) {
+      if (self->force_memfd) {
+        self->UpdateFormatParamsLocked(SPA_VIDEO_FORMAT_UNKNOWN,
+                                       livekit::kDrmFormatModInvalid);
+        return;
+      }
       std::vector<uint64_t> offered = ExtractModifiersFromProp(mod_prop);
       uint64_t chosen = livekit::kDrmFormatModInvalid;
 
@@ -844,21 +905,35 @@ struct PipeWireDmaBufStream::Impl
       return;
     }
 
+    const bool has_valid_modifier =
+        !self->force_memfd && has_modifier &&
+        info.modifier != livekit::kDrmFormatModInvalid;
+    if (has_valid_modifier &&
+        self->blacklisted_modifiers.count(info.modifier) != 0) {
+      if (!self->HasRemainingDmaBufModifiersLocked()) {
+        self->SwitchToMemFdFallbackLocked(
+            "negotiated modifier already blacklisted");
+      } else {
+        self->UpdateFormatParamsLocked(SPA_VIDEO_FORMAT_UNKNOWN,
+                                       livekit::kDrmFormatModInvalid);
+      }
+      return;
+    }
+
     self->negotiated_spa_format = info.format;
     self->negotiated_drm_fourcc = drm_fourcc;
     self->negotiated_width = info.size.width;
     self->negotiated_height = info.size.height;
-    self->negotiated_has_modifier = has_modifier;
+    self->negotiated_has_modifier = has_valid_modifier;
     self->negotiated_modifier =
-        has_modifier ? info.modifier : livekit::kDrmFormatModInvalid;
+        has_valid_modifier ? info.modifier : livekit::kDrmFormatModInvalid;
 
     self->UpdateBufferAndMetaParamsLocked();
   }
 
   static void OnAddBuffer(void* userdata, struct pw_buffer* buffer) {
     auto* self = static_cast<Impl*>(userdata);
-    self->pw_thread_id.store(std::this_thread::get_id(),
-                             std::memory_order_release);
+    self->RecordPwThreadIfInside();
     auto token = std::make_shared<BufferToken>();
     token->buf = buffer;
     buffer->user_data = new std::shared_ptr<BufferToken>(std::move(token));
@@ -867,8 +942,7 @@ struct PipeWireDmaBufStream::Impl
 
   static void OnRemoveBuffer(void* userdata, struct pw_buffer* buffer) {
     auto* self = static_cast<Impl*>(userdata);
-    self->pw_thread_id.store(std::this_thread::get_id(),
-                             std::memory_order_release);
+    self->RecordPwThreadIfInside();
     if (auto* holder =
             static_cast<std::shared_ptr<BufferToken>*>(buffer->user_data)) {
       if (auto& token = *holder) {
@@ -886,8 +960,7 @@ struct PipeWireDmaBufStream::Impl
 
   static void OnProcess(void* userdata) {
     auto* self = static_cast<Impl*>(userdata);
-    self->pw_thread_id.store(std::this_thread::get_id(),
-                             std::memory_order_release);
+    self->RecordPwThreadIfInside();
     if (!self->stream) {
       return;
     }
@@ -936,17 +1009,25 @@ struct PipeWireDmaBufStream::Impl
             spa_buffer_find_meta_data(spa_buf, SPA_META_VideoCrop,
                                       sizeof(struct spa_meta_region)))) {
       if (spa_meta_region_is_valid(crop)) {
-        const int rx = std::max(0, crop->region.position.x);
-        const int ry = std::max(0, crop->region.position.y);
-        const int rw = std::min(static_cast<int>(crop->region.size.width),
-                                static_cast<int>(self->negotiated_width) - rx);
-        const int rh = std::min(static_cast<int>(crop->region.size.height),
-                                static_cast<int>(self->negotiated_height) - ry);
-        if (rw >= 2 && rh >= 2) {
-          crop_x = rx;
-          crop_y = ry;
-          crop_w = rw;
-          crop_h = rh;
+        const uint32_t rx =
+            crop->region.position.x > 0
+                ? static_cast<uint32_t>(crop->region.position.x)
+                : 0u;
+        const uint32_t ry =
+            crop->region.position.y > 0
+                ? static_cast<uint32_t>(crop->region.position.y)
+                : 0u;
+        if (rx < self->negotiated_width && ry < self->negotiated_height) {
+          const uint32_t rw = std::min(crop->region.size.width,
+                                       self->negotiated_width - rx);
+          const uint32_t rh = std::min(crop->region.size.height,
+                                       self->negotiated_height - ry);
+          if (rw >= 2 && rh >= 2) {
+            crop_x = static_cast<int>(rx);
+            crop_y = static_cast<int>(ry);
+            crop_w = static_cast<int>(rw);
+            crop_h = static_cast<int>(rh);
+          }
         }
       }
     }
@@ -967,7 +1048,8 @@ struct PipeWireDmaBufStream::Impl
     }
 
     const struct spa_data& d0 = spa_buf->datas[0];
-    if (!d0.chunk || d0.chunk->size == 0 || d0.chunk->stride <= 0) {
+    if (!d0.chunk || d0.chunk->size == 0 || d0.chunk->stride <= 0 ||
+        (d0.chunk->flags & SPA_CHUNK_FLAG_CORRUPTED) != 0) {
       requeue_immediately();
       return;
     }
@@ -1055,6 +1137,13 @@ struct PipeWireDmaBufStream::Impl
     const uint8_t* pixels = nullptr;
     void* temporary_map = nullptr;
     size_t temporary_map_len = 0;
+
+    const uint64_t min_row_bytes =
+        static_cast<uint64_t>(crop_x + crop_w) * 4u;
+    if (static_cast<uint64_t>(d0.chunk->stride) < min_row_bytes) {
+      requeue_immediately();
+      return;
+    }
 
     if (d0.data != nullptr) {
       const uint32_t offset = d0.chunk->offset;
@@ -1151,10 +1240,10 @@ std::unique_ptr<PipeWireDmaBufStream> PipeWireDmaBufStream::Start(
     return nullptr;
   }
 
-  // pw_context_connect_fd takes ownership of pw_fd on success.
+  // Per pipewire/core.h, pw_context_connect_fd closes pw_fd automatically on
+  // both disconnect and error, so we must NOT close(pw_fd) on failure.
   impl->core = api->pw_context_connect_fd(impl->context, pw_fd, nullptr, 0);
   if (!impl->core) {
-    close(pw_fd);
     api->pw_context_destroy(impl->context);
     impl->context = nullptr;
     api->pw_thread_loop_destroy(impl->thread_loop);
@@ -1177,6 +1266,19 @@ std::unique_ptr<PipeWireDmaBufStream> PipeWireDmaBufStream::Start(
     impl->loop_running = true;
   }
 
+  static const struct pw_core_events kCoreEvents = {
+      .version = PW_VERSION_CORE_EVENTS,
+      .info = nullptr,
+      .done = nullptr,
+      .ping = nullptr,
+      .error = &Impl::OnCoreError,
+      .remove_id = nullptr,
+      .bound_id = nullptr,
+      .add_mem = nullptr,
+      .remove_mem = nullptr,
+      .bound_props = nullptr,
+  };
+
   static const struct pw_stream_events kStreamEvents = {
       .version = PW_VERSION_STREAM_EVENTS,
       .destroy = nullptr,
@@ -1193,6 +1295,9 @@ std::unique_ptr<PipeWireDmaBufStream> PipeWireDmaBufStream::Start(
   };
 
   api->pw_thread_loop_lock(impl->thread_loop);
+  pw_core_add_listener(impl->core, &impl->core_listener, &kCoreEvents,
+                       impl.get());
+  impl->core_listener_attached = true;
   struct pw_properties* props = api->pw_properties_new(
       PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture",
       PW_KEY_MEDIA_ROLE, "Screen", nullptr);
@@ -1212,10 +1317,11 @@ std::unique_ptr<PipeWireDmaBufStream> PipeWireDmaBufStream::Start(
                                     SPA_VIDEO_FORMAT_UNKNOWN,
                                     livekit::kDrmFormatModInvalid);
 
+  // Omit PW_STREAM_FLAG_MAP_BUFFERS so PipeWire never attempts to mmap()
+  // SPA_DATA_DmaBuf buffers; OnProcess maps SPA_DATA_MemFd explicitly.
   const int connect_res = api->pw_stream_connect(
       impl->stream, PW_DIRECTION_INPUT, node_id,
       static_cast<enum pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT |
-                                        PW_STREAM_FLAG_MAP_BUFFERS |
                                         PW_STREAM_FLAG_DONT_RECONNECT),
       param_pods.data(), static_cast<uint32_t>(param_pods.size()));
   api->pw_thread_loop_unlock(impl->thread_loop);
@@ -1253,6 +1359,10 @@ void PipeWireDmaBufStream::Stop() {
 
 #else  // !(defined(__linux__) && defined(USE_PIPEWIRE_DMABUF))
 
+#if defined(__linux__)
+#include <unistd.h>
+#endif
+
 namespace livekit_ffi {
 
 struct PipeWireDmaBufStream::Impl {};
@@ -1262,13 +1372,20 @@ bool IsPipeWireRuntimeAvailable() {
 }
 
 std::unique_ptr<PipeWireDmaBufStream> PipeWireDmaBufStream::Start(
-    int /*pw_fd*/,
+    int pw_fd,
     uint32_t /*node_id*/,
     uint32_t /*initial_fps*/,
     uint32_t /*max_macroblocks*/,
     std::vector<PipeWireFormatModifiers> /*formats*/,
     FrameCallback /*on_frame*/,
     EndedCallback /*on_ended*/) {
+#if defined(__linux__)
+  if (pw_fd >= 0) {
+    close(pw_fd);
+  }
+#else
+  (void)pw_fd;
+#endif
   return nullptr;
 }
 
