@@ -720,7 +720,6 @@ calls:
     audio_off_meeting: 此會議已關閉音訊
     no_camera: 找不到攝影機
     sharing_when_connected: 連線後即會開始分享
-    no_share_sources: 沒有可分享的螢幕或視窗
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
@@ -2482,7 +2481,6 @@ chat_menu:
   manage_notifications: "管理通知"
   mark_read: "標示為已讀"
   mark_unread: "標示為未讀"
-  move_failed: "無法變更區段。"
   move_to_section: "移至區段"
   mute: "靜音"
   notification_mode: "聊天通知模式"

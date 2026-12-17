@@ -2470,7 +2470,6 @@ chat_menu:
   manage_notifications: Bildirimleri yönet
   mark_read: Okundu olarak işaretle
   mark_unread: Okunmadı olarak işaretle
-  move_failed: "Bölüm değiştirilemedi."
   move_to_section: Bölüme taşı
   mute: Sessize al
   notification_mode: Sohbet bildirim modu
