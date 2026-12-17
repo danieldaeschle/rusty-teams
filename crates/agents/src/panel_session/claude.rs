@@ -15,9 +15,10 @@ use crate::panel_session::policy::{
     is_allowed_claude_tool,
 };
 use crate::panel_session::{
-    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel,
-    SessionCommand, drain_queued_cancel, kill_child_process, normalized_model_override,
-    read_bounded_line, spawn_stderr_collector, wrap_environment,
+    CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
+    PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
+    normalized_model_override, race_callback_write, read_bounded_line, spawn_stderr_collector,
+    wrap_environment,
 };
 use crate::profile::{AgentProfile, Environment};
 use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
@@ -38,6 +39,27 @@ const ALLOWED_USER_VALUE_FLAGS: [&str; 5] = [
     "--max-budget-usd",
 ];
 
+/// Files written for one agent process: its MCP config, which holds a bearer token. They are
+/// removed when this is dropped, so they go after an orderly stop, a failed start and an aborted
+/// actor alike.
+pub(crate) struct ProcessFiles(Vec<PathBuf>);
+
+impl std::ops::Deref for ProcessFiles {
+    type Target = [PathBuf];
+
+    fn deref(&self) -> &[PathBuf] {
+        &self.0
+    }
+}
+
+impl Drop for ProcessFiles {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 struct ClaudeProcess {
     child: Child,
     stdin: ChildStdin,
@@ -50,7 +72,11 @@ struct ClaudeProcess {
     session_id: String,
     resumed: bool,
     has_initialized: bool,
-    cleanup_paths: Vec<PathBuf>,
+    /// True until a question is written to a process that started a fresh session: that first
+    /// question must carry the full context (`fresh_prompt`), even when an earlier one was
+    /// stopped before it was sent.
+    awaiting_first_question: bool,
+    files: ProcessFiles,
     environment: Environment,
 }
 
@@ -74,9 +100,7 @@ impl ClaudeProcess {
             }
         }
         self.stderr_task.abort();
-        for path in self.cleanup_paths {
-            let _ = std::fs::remove_file(path);
-        }
+        drop(self.files);
     }
 }
 
@@ -84,7 +108,7 @@ pub(crate) fn build_claude_panel_invocation(
     config: &PanelSessionConfig,
     session_id: &str,
     resume: bool,
-) -> Result<(Invocation, Vec<PathBuf>), String> {
+) -> Result<(Invocation, ProcessFiles), String> {
     let raw_tokens = split_command(&config.profile.command);
     let program = raw_tokens
         .first()
@@ -158,7 +182,7 @@ pub(crate) fn build_claude_panel_invocation(
         args.push(model.to_owned());
     }
 
-    let mut cleanup = Vec::new();
+    let mut cleanup = ProcessFiles(Vec::new());
     if let (Some(endpoint), Some(directory)) = (&config.mcp, &config.mcp_config_directory) {
         let path =
             write_mcp_config(directory, session_id, endpoint).map_err(|error| error.to_string())?;
@@ -173,7 +197,7 @@ pub(crate) fn build_claude_panel_invocation(
             &path,
             &config.profile.environment,
         ));
-        cleanup.push(path);
+        cleanup.0.push(path);
     }
 
     let invocation = wrap_environment(
@@ -321,25 +345,20 @@ fn spawn_claude(
     session_id: String,
     resume: bool,
 ) -> Result<ClaudeProcess, String> {
-    let (invocation, cleanup_paths) = build_claude_panel_invocation(config, &session_id, resume)?;
+    // Dropping `files` on any early return below removes the config again.
+    let (invocation, files) = build_claude_panel_invocation(config, &session_id, resume)?;
     let mut command = command_for(&invocation);
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|error| {
-        for path in &cleanup_paths {
-            let _ = std::fs::remove_file(path);
-        }
-        format!("cannot start {}: {error}", invocation.program)
-    })?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
 
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
-        for path in &cleanup_paths {
-            let _ = std::fs::remove_file(path);
-        }
         return Err("cannot attach to Claude Code pipes".to_owned());
     };
 
@@ -356,7 +375,8 @@ fn spawn_claude(
         session_id,
         resumed: resume,
         has_initialized: false,
-        cleanup_paths,
+        awaiting_first_question: !resume,
+        files,
         environment: config.profile.environment.clone(),
     })
 }
@@ -450,9 +470,8 @@ async fn execute_turn(
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
 ) -> (PanelTurnOutcome, bool) {
-    let mut retried_fresh = false;
     loop {
-        let started_fresh = if process.is_none() {
+        if process.is_none() {
             if active_session_id
                 .as_deref()
                 .is_some_and(super::stop_unconfirmed)
@@ -467,10 +486,7 @@ async fn execute_turn(
                 None => (crate::new_session_id(), false),
             };
             match spawn_claude(config, session_id, resume) {
-                Ok(spawned) => {
-                    *process = Some(spawned);
-                    !resume
-                }
+                Ok(spawned) => *process = Some(spawned),
                 Err(message) => {
                     return (
                         PanelTurnOutcome::Failed {
@@ -481,12 +497,10 @@ async fn execute_turn(
                     );
                 }
             }
-        } else {
-            false
-        };
+        }
 
         let proc = process.as_mut().expect("process initialized above");
-        let turn_prompt = if started_fresh || retried_fresh {
+        let turn_prompt = if proc.awaiting_first_question {
             fresh_prompt
         } else {
             prompt
@@ -550,9 +564,9 @@ async fn execute_turn(
                     dead.shutdown().await;
                 }
                 // Only fall back to a fresh session when `--resume` itself failed before init
-                // (never on an API error on an already-initialized session).
-                if resumed_before_init && !had_output && !keep_process && !retried_fresh {
-                    retried_fresh = true;
+                // (never on an API error on an already-initialized session). The fresh process
+                // does not resume, so this happens at most once per question.
+                if resumed_before_init && !had_output && !keep_process {
                     *active_session_id = None;
                     let _ = events.send(PanelSessionEvent::SessionReset);
                     if let Some(dead) = process.take() {
@@ -695,7 +709,10 @@ async fn run_single_turn(
                     }
                 },
                 result = &mut write => match result {
-                    Ok(()) => break,
+                    Ok(()) => {
+                        proc.awaiting_first_question = false;
+                        break;
+                    }
                     Err(message) => {
                         return SingleTurn::Failed {
                             message,
@@ -714,9 +731,32 @@ async fn run_single_turn(
     let mut last_step: Option<String> = None;
     let mut had_output = false;
     let mut interrupt_requested = false;
+    let mut interrupt_sent = false;
     let mut interrupt_deadline: Option<tokio::time::Instant> = None;
 
     loop {
+        // Stop was asked (now, or while a reply was being written): tell the agent once.
+        if interrupt_requested && !interrupt_sent {
+            interrupt_sent = true;
+            let request_id = format!("interrupt-{}", *control_seq);
+            *control_seq += 1;
+            let payload = build_interrupt_request(&request_id);
+            if write_json_line_with_timeout(&mut proc.stdin, &payload, INTERRUPT_WRITE_TIMEOUT)
+                .await
+                .is_err()
+            {
+                return SingleTurn::Interrupted {
+                    partial_text: if !streamed_text.is_empty() {
+                        streamed_text
+                    } else {
+                        assistant_text
+                    },
+                    session_id: proc.session_id.clone(),
+                    keep_process: false,
+                };
+            }
+        }
+
         let sleep_until = async {
             match interrupt_deadline {
                 Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -737,27 +777,6 @@ async fn run_single_turn(
                     Some(SessionCommand::Interrupt) => {
                         if !interrupt_requested {
                             interrupt_requested = true;
-                            let request_id = format!("interrupt-{}", *control_seq);
-                            *control_seq += 1;
-                            let payload = build_interrupt_request(&request_id);
-                            if write_json_line_with_timeout(
-                                &mut proc.stdin,
-                                &payload,
-                                INTERRUPT_WRITE_TIMEOUT,
-                            )
-                            .await
-                            .is_err()
-                            {
-                                return SingleTurn::Interrupted {
-                                    partial_text: if !streamed_text.is_empty() {
-                                        streamed_text
-                                    } else {
-                                        assistant_text
-                                    },
-                                    session_id: proc.session_id.clone(),
-                                    keep_process: false,
-                                };
-                            }
                             interrupt_deadline = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
                         }
                     }
@@ -784,13 +803,52 @@ async fn run_single_turn(
                         match value.get("type").and_then(Value::as_str) {
                             Some("control_request") => {
                                 let response = handle_control_request(&value);
-                                if let Err(message) = write_json_line(&mut proc.stdin, &response).await {
-                                    return SingleTurn::Failed {
-                                        message,
-                                        had_output,
-                                        keep_process: false,
-                                        resumed_before_init: proc.resumed && !proc.has_initialized,
-                                    };
+                                let reply = write_json_line(&mut proc.stdin, &response);
+                                let partial = |streamed: String, assistant: String| {
+                                    if !streamed.is_empty() { streamed } else { assistant }
+                                };
+                                match race_callback_write(
+                                    reply,
+                                    commands,
+                                    &proc.session_id,
+                                    &mut interrupt_requested,
+                                    &mut interrupt_deadline,
+                                    INTERRUPT_GRACE,
+                                )
+                                .await
+                                {
+                                    CallbackWrite::Written => {}
+                                    // Stop was asked: the turn ends as stopped, not as failed.
+                                    CallbackWrite::Failed(_) if interrupt_requested => {
+                                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                                        return SingleTurn::Interrupted {
+                                            partial_text: partial(streamed_text, assistant_text),
+                                            session_id: proc.session_id.clone(),
+                                            keep_process: false,
+                                        };
+                                    }
+                                    CallbackWrite::Failed(message) => {
+                                        return SingleTurn::Failed {
+                                            message,
+                                            had_output,
+                                            keep_process: false,
+                                            resumed_before_init: proc.resumed && !proc.has_initialized,
+                                        };
+                                    }
+                                    // The write was abandoned midway: the process is discarded.
+                                    CallbackWrite::Abandoned { should_exit: true } => {
+                                        return SingleTurn::Shutdown {
+                                            partial_text: partial(streamed_text, assistant_text),
+                                            session_id: proc.session_id.clone(),
+                                        };
+                                    }
+                                    CallbackWrite::Abandoned { should_exit: false } => {
+                                        return SingleTurn::Interrupted {
+                                            partial_text: partial(streamed_text, assistant_text),
+                                            session_id: proc.session_id.clone(),
+                                            keep_process: false,
+                                        };
+                                    }
                                 }
                             }
                             Some("system") => {

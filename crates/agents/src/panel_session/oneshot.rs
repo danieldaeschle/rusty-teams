@@ -130,33 +130,17 @@ async fn execute_turn(
         let run_future = run(plan, config.profile.output, update_tx, stop_rx);
         tokio::pin!(run_future);
 
-        let mut observed_session_id = session_id.clone();
-        let mut partial_text = String::new();
-        let mut had_output = false;
+        let mut observed = ObservedRun {
+            session_id: session_id.clone(),
+            partial_text: String::new(),
+            had_output: false,
+        };
         let mut shutdown_requested = false;
 
         let outcome = loop {
             tokio::select! {
                 outcome = &mut run_future => break outcome,
-                Some(update) = update_rx.recv() => {
-                    if let RunUpdate::Event(event) = update {
-                        match event {
-                            RunEvent::SessionId(id) => {
-                                observed_session_id = id.clone();
-                                let _ = events.send(PanelSessionEvent::SessionReady(id));
-                            }
-                            RunEvent::Step(step) => {
-                                let _ = events.send(PanelSessionEvent::Step(step));
-                            }
-                            RunEvent::Text(text) => {
-                                had_output = true;
-                                partial_text.push_str(&text);
-                                let _ = events.send(PanelSessionEvent::TextDelta(text));
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+                Some(update) = update_rx.recv() => observed.apply(update, events),
                 command = commands.recv(), if !shutdown_requested => {
                     match command {
                         Some(SessionCommand::Interrupt) => {
@@ -181,12 +165,15 @@ async fn execute_turn(
             }
         };
 
+        // The run can end before its last updates were taken: they count the same.
         while let Ok(update) = update_rx.try_recv() {
-            if let RunUpdate::Event(RunEvent::SessionId(id)) = update {
-                observed_session_id = id.clone();
-                let _ = events.send(PanelSessionEvent::SessionReady(id));
-            }
+            observed.apply(update, events);
         }
+        let ObservedRun {
+            session_id: observed_session_id,
+            partial_text,
+            had_output,
+        } = observed;
 
         match outcome.status {
             RunStatus::Completed { final_text } => {
@@ -242,5 +229,67 @@ async fn execute_turn(
                 );
             }
         }
+    }
+}
+
+/// What the panel has seen of one CLI run so far.
+struct ObservedRun {
+    session_id: String,
+    partial_text: String,
+    had_output: bool,
+}
+
+impl ObservedRun {
+    /// Passes one run update on to the panel and keeps what the turn's outcome needs.
+    fn apply(&mut self, update: RunUpdate, events: &mpsc::UnboundedSender<PanelSessionEvent>) {
+        let RunUpdate::Event(event) = update else {
+            return;
+        };
+        match event {
+            RunEvent::SessionId(id) => {
+                self.session_id = id.clone();
+                let _ = events.send(PanelSessionEvent::SessionReady(id));
+            }
+            RunEvent::Step(step) => {
+                let _ = events.send(PanelSessionEvent::Step(step));
+            }
+            RunEvent::Text(text) => {
+                self.had_output = true;
+                self.partial_text.push_str(&text);
+                let _ = events.send(PanelSessionEvent::TextDelta(text));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_taken_after_the_run_ended_is_kept_like_live_text() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut observed = ObservedRun {
+            session_id: "sid-1".to_owned(),
+            partial_text: String::new(),
+            had_output: false,
+        };
+        observed.apply(
+            RunUpdate::Event(RunEvent::Text("early ".to_owned())),
+            &events,
+        );
+        observed.apply(RunUpdate::Event(RunEvent::Text("late".to_owned())), &events);
+        observed.apply(
+            RunUpdate::Event(RunEvent::SessionId("sid-2".to_owned())),
+            &events,
+        );
+        assert_eq!(observed.partial_text, "early late");
+        assert!(observed.had_output);
+        assert_eq!(observed.session_id, "sid-2");
+        assert_eq!(
+            received.try_recv().ok(),
+            Some(PanelSessionEvent::TextDelta("early ".to_owned()))
+        );
     }
 }

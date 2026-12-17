@@ -71,6 +71,11 @@ pub enum IncomingMessage {
         method: String,
         params: Value,
     },
+    /// An answer to request `id` that carries both or neither of `result` and `error`. It is a
+    /// protocol violation, never a usable result: the request it answers has failed.
+    MalformedResponse {
+        id: Value,
+    },
 }
 
 pub fn parse_incoming(line: &str) -> Option<IncomingMessage> {
@@ -92,6 +97,12 @@ pub fn parse_incoming(line: &str) -> Option<IncomingMessage> {
             params: value.get("params").cloned().unwrap_or(Value::Null),
         }),
         (Some(id), None) => {
+            // JSON-RPC 2.0 requires exactly one of `result` (which may be null) and `error`.
+            let has_result = value.get("result").is_some();
+            let has_error = value.get("error").is_some();
+            if has_result == has_error {
+                return Some(IncomingMessage::MalformedResponse { id });
+            }
             let error = value.get("error").map(|err| JsonRpcError {
                 code: err.get("code").and_then(Value::as_i64).unwrap_or(-1),
                 message: err
@@ -129,6 +140,13 @@ impl JsonRpcWriter {
 
     pub fn is_poisoned(&self) -> bool {
         self.poisoned.is_some()
+    }
+
+    /// Marks the connection unusable after a write was abandoned before it finished: part of the
+    /// frame may already be on the pipe.
+    pub(crate) fn mark_abandoned(&mut self) {
+        self.poisoned
+            .get_or_insert_with(|| "a write was abandoned midway".to_owned());
     }
 
     pub async fn send_request(&mut self, method: &str, params: Value) -> Result<Value, String> {
@@ -386,5 +404,28 @@ mod tests {
             })
         );
         assert_eq!(parse_incoming("not json at all"), None);
+        // A null result is still a result.
+        assert_eq!(
+            parse_incoming(r#"{"jsonrpc":"2.0","id":3,"result":null}"#),
+            Some(IncomingMessage::Response {
+                id: json!(3),
+                result: Some(Value::Null),
+                error: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_response_without_exactly_one_of_result_and_error_is_malformed() {
+        assert_eq!(
+            parse_incoming(r#"{"jsonrpc":"2.0","id":4}"#),
+            Some(IncomingMessage::MalformedResponse { id: json!(4) })
+        );
+        assert_eq!(
+            parse_incoming(
+                r#"{"jsonrpc":"2.0","id":5,"result":{},"error":{"code":1,"message":"x"}}"#
+            ),
+            Some(IncomingMessage::MalformedResponse { id: json!(5) })
+        );
     }
 }

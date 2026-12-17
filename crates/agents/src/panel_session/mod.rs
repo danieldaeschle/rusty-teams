@@ -351,9 +351,13 @@ impl PanelSession {
             Ok(outcome) => {
                 match outcome.session_id() {
                     Some(id) => self.session_id = Some(id.to_owned()),
-                    // A failure without a session means the actor forgot a session it could not
-                    // reopen: do not hand that id out again.
-                    None if matches!(outcome, PanelTurnOutcome::Failed { .. }) => {
+                    // A failed or stopped turn without a session means the actor forgot a session
+                    // it could not reopen: do not hand that id out again.
+                    None if matches!(
+                        outcome,
+                        PanelTurnOutcome::Failed { .. } | PanelTurnOutcome::Interrupted { .. }
+                    ) =>
+                    {
                         self.session_id = None;
                     }
                     None => {}
@@ -391,13 +395,18 @@ pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
         .map(|token| normalized_program(token))
         .unwrap_or_default();
     // Recognized ACP command forms only: an `acp` subcommand right after the program
-    // (`goose acp`) or an `--acp` flag. An `acp` token elsewhere is an argument value
-    // (`python -m acp` runs a module) and leaves a one-shot command one-shot; a custom adapter
-    // can always be chosen explicitly with `OutputFormat::Acp`.
+    // (`goose acp`) or an `--acp` flag among the program's own options. An `acp` token elsewhere
+    // is an argument value (`python -m acp` runs a module), and an `--acp` after `--` or after the
+    // prompt is text the program receives, so the command stays one-shot; a custom adapter can
+    // always be chosen explicitly with `OutputFormat::Acp`.
     if program == "agy"
         || program == "copilot"
         || tokens.get(1).is_some_and(|token| token == "acp")
-        || tokens.iter().skip(1).any(|token| token == "--acp")
+        || tokens
+            .iter()
+            .skip(1)
+            .take_while(|token| *token != "--" && !token.contains("{prompt}"))
+            .any(|token| token == "--acp")
     {
         return PanelProtocol::Acp;
     }
@@ -482,6 +491,71 @@ pub(crate) fn normalized_model_override(model: Option<&str>) -> Option<&str> {
         None
     } else {
         Some(trimmed)
+    }
+}
+
+/// How the reply to an agent's own request (a permission or server request) ended during a turn.
+pub(crate) enum CallbackWrite {
+    Written,
+    Failed(String),
+    /// Shutdown, or the end of the grace after Stop, came first: the write was abandoned midway,
+    /// so the connection must not be used again.
+    Abandoned {
+        should_exit: bool,
+    },
+}
+
+/// Writes a reply the agent waits for while still answering Stop and Shutdown, so neither waits
+/// behind a stalled pipe. Shutdown, or the end of the interrupt grace, abandons the write. An
+/// Interrupt that arrives meanwhile sets `interrupt_requested` and starts the grace: the caller
+/// sends the agent's cancel once the reply is written.
+pub(crate) async fn race_callback_write<F>(
+    write: F,
+    commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
+    session_id: &str,
+    interrupt_requested: &mut bool,
+    interrupt_deadline: &mut Option<tokio::time::Instant>,
+    grace: Duration,
+) -> CallbackWrite
+where
+    F: std::future::Future<Output = Result<(), String>>,
+{
+    tokio::pin!(write);
+    loop {
+        let deadline = *interrupt_deadline;
+        let expired = async move {
+            match deadline {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            command = commands.recv() => match command {
+                Some(SessionCommand::Interrupt) => {
+                    *interrupt_requested = true;
+                    if interrupt_deadline.is_none() {
+                        *interrupt_deadline = Some(tokio::time::Instant::now() + grace);
+                    }
+                }
+                Some(SessionCommand::Shutdown) | None => {
+                    return CallbackWrite::Abandoned { should_exit: true };
+                }
+                Some(SessionCommand::Ask { done, .. }) => {
+                    let _ = done.send(PanelTurnOutcome::Failed {
+                        message: "another question is already running".to_owned(),
+                        session_id: Some(session_id.to_owned()),
+                    });
+                }
+            },
+            () = expired => return CallbackWrite::Abandoned { should_exit: false },
+            result = &mut write => {
+                return match result {
+                    Ok(()) => CallbackWrite::Written,
+                    Err(message) => CallbackWrite::Failed(message),
+                };
+            }
+        }
     }
 }
 
@@ -855,6 +929,33 @@ mod tests {
             ..AgentProfile::default()
         };
         assert_eq!(detect_panel_protocol(&acp_flag), PanelProtocol::Acp);
+
+        // `--acp` the program receives as text (after `--` or after the prompt) is not opt-in.
+        for command in [
+            "my-cli {prompt} --acp",
+            "my-cli -- --acp",
+            "my-cli --quiet -- {prompt} --acp",
+        ] {
+            let text_cli = AgentProfile {
+                command: command.to_owned(),
+                output: OutputFormat::Text,
+                ..AgentProfile::default()
+            };
+            assert_eq!(
+                detect_panel_protocol(&text_cli),
+                PanelProtocol::CliOneShot,
+                "{command}"
+            );
+        }
+        let flag_before_prompt = AgentProfile {
+            command: "my-agent --stdio --acp {prompt}".to_owned(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(
+            detect_panel_protocol(&flag_before_prompt),
+            PanelProtocol::Acp
+        );
 
         // `acp` as an argument value (a Python module) is not an ACP command form.
         let module_named_acp = AgentProfile {

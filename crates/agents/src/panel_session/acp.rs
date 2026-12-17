@@ -18,10 +18,10 @@ use crate::panel_session::policy::{
     AcpPermissionPolicy, friendly_tool_step, is_allowed_acp_tool_call_for,
 };
 use crate::panel_session::{
-    MAX_STDERR_LINE_BYTES, PanelModelOption, PanelSessionConfig, PanelSessionEvent,
+    CallbackWrite, MAX_STDERR_LINE_BYTES, PanelModelOption, PanelSessionConfig, PanelSessionEvent,
     PanelTurnOutcome, PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
-    normalized_model_override, normalized_program, read_bounded_line, read_bounded_line_with_limit,
-    resolve_session_cwd, spawn_stderr_collector, wrap_environment,
+    normalized_model_override, normalized_program, race_callback_write, read_bounded_line,
+    read_bounded_line_with_limit, resolve_session_cwd, spawn_stderr_collector, wrap_environment,
 };
 use crate::parse::RunEvent;
 use crate::profile::AgentProfile;
@@ -31,7 +31,7 @@ use crate::template::split_command;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Best-effort `session/close` after model discovery, bounded apart from discovery itself.
+/// Best-effort `session/close` before an agent process goes away, bounded on its own.
 const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The only ACP protocol version this client speaks.
 const ACP_PROTOCOL_VERSION: u64 = 1;
@@ -62,10 +62,21 @@ struct AcpProcess {
     session_id: String,
     started_fresh: bool,
     system_prompt_sent: bool,
+    /// The agent advertised `session/close`: its session is closed before the process goes.
+    close_supported: bool,
 }
 
 impl AcpProcess {
     async fn shutdown(mut self) {
+        if self.close_supported && !self.writer.is_poisoned() {
+            close_session(
+                &mut self.writer,
+                &mut self.stdout,
+                &mut self.line_buf,
+                &self.session_id,
+            )
+            .await;
+        }
         drop(self.writer);
         if tokio::time::timeout(Duration::from_secs(2), self.child.wait())
             .await
@@ -75,6 +86,56 @@ impl AcpProcess {
         }
         self.stderr_task.abort();
     }
+}
+
+/// True when the agent advertised `session/close` in its `initialize` answer.
+fn supports_close(init_result: &Value) -> bool {
+    init_result
+        .pointer("/agentCapabilities/sessionCapabilities/close")
+        .is_some_and(|close| !close.is_null() && close != &Value::Bool(false))
+}
+
+/// Asks the agent to close `session_id` so it frees the session's resources, and waits for its
+/// answer within [`SESSION_CLOSE_TIMEOUT`]. Requests the agent sends meanwhile are refused: the
+/// session is going away. Used only right before the process is stopped, which happens anyway
+/// when the agent is slow or the close fails.
+async fn close_session(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    session_id: &str,
+) {
+    let _ = tokio::time::timeout(SESSION_CLOSE_TIMEOUT, async {
+        let close_id = writer
+            .send_request("session/close", json!({ "sessionId": session_id }))
+            .await?;
+        loop {
+            let Some(line) = read_bounded_line(stdout, line_buf)
+                .await
+                .map_err(|error| error.to_string())?
+            else {
+                return Ok(());
+            };
+            match parse_incoming(&line) {
+                Some(
+                    IncomingMessage::Response { id, .. }
+                    | IncomingMessage::MalformedResponse { id },
+                ) if id == close_id => return Ok(()),
+                Some(IncomingMessage::Request { id, method, .. }) => {
+                    if method == "session/request_permission" {
+                        writer.send_response(id, cancelled_permission()).await?;
+                    } else {
+                        writer
+                            .send_error(id, -32601, "the session is closing")
+                            .await?;
+                    }
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or(Ok::<(), String>(()));
 }
 
 enum StartupResult {
@@ -192,22 +253,82 @@ fn build_mcp_servers(init_result: &Value, mcp: Option<&McpEndpoint>) -> Value {
     }
 }
 
-/// Finds a read-only or plan mode advertised by the ACP agent in `session/new` or `session/load`.
-fn find_read_only_mode(session_result: &Value) -> Option<String> {
-    let modes = session_result
-        .pointer("/modes/availableModes")
-        .and_then(Value::as_array)?;
-    for wanted in ["read_only", "read-only", "readonly", "plan", "ask"] {
-        if let Some(id) = modes.iter().find_map(|mode| {
-            let id = mode.get("id").and_then(Value::as_str)?;
-            let name = mode.get("name").and_then(Value::as_str).unwrap_or("");
-            (id.eq_ignore_ascii_case(wanted) || name.eq_ignore_ascii_case(wanted))
-                .then(|| id.to_owned())
-        }) {
-            return Some(id);
+/// How the agent lets the client switch its session to a read-only or plan mode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReadOnlyMode {
+    /// A value of a session config option of category `mode` (`session/set_config_option`).
+    ConfigOption { config_id: String, value: String },
+    /// A legacy session mode (`session/set_mode`).
+    Mode(String),
+}
+
+/// Picks the read-only choice among `(id, name)` pairs, most specific name first.
+fn pick_read_only(choices: &[(&str, &str)]) -> Option<String> {
+    ["read_only", "read-only", "readonly", "plan", "ask"]
+        .iter()
+        .find_map(|wanted| {
+            choices.iter().find_map(|(id, name)| {
+                (id.eq_ignore_ascii_case(wanted) || name.eq_ignore_ascii_case(wanted))
+                    .then(|| (*id).to_owned())
+            })
+        })
+}
+
+/// Finds a read-only or plan mode advertised by the ACP agent in `session/new` or `session/load`:
+/// a value of the `mode` session config option first (ACP v1 asks clients to prefer config
+/// options), else a legacy session mode.
+fn find_read_only_mode(session_result: &Value) -> Option<ReadOnlyMode> {
+    let mode_option = session_result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .and_then(|entries| {
+            entries.iter().find(|entry| {
+                entry.get("category").and_then(Value::as_str) == Some("mode")
+                    && entry
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("select")
+                        == "select"
+            })
+        });
+    if let Some(option) = mode_option
+        && let Some(config_id) = option.get("id").and_then(Value::as_str)
+    {
+        let values: Vec<(&str, &str)> = option
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(
+                |entry| match entry.get("options").and_then(Value::as_array) {
+                    Some(group) => group.iter().collect::<Vec<_>>(),
+                    None => vec![entry],
+                },
+            )
+            .filter_map(|entry| {
+                let value = entry.get("value").and_then(Value::as_str)?;
+                let name = entry.get("name").and_then(Value::as_str).unwrap_or("");
+                Some((value, name))
+            })
+            .collect();
+        if let Some(value) = pick_read_only(&values) {
+            return Some(ReadOnlyMode::ConfigOption {
+                config_id: config_id.to_owned(),
+                value,
+            });
         }
     }
-    None
+    let modes: Vec<(&str, &str)> = session_result
+        .pointer("/modes/availableModes")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(|mode| {
+            let id = mode.get("id").and_then(Value::as_str)?;
+            let name = mode.get("name").and_then(Value::as_str).unwrap_or("");
+            Some((id, name))
+        })
+        .collect();
+    pick_read_only(&modes).map(ReadOnlyMode::Mode)
 }
 
 async fn maybe_select_read_only_mode(
@@ -223,18 +344,27 @@ async fn maybe_select_read_only_mode(
     if policy != AcpPermissionPolicy::PanelReadOnly {
         return Ok(());
     }
-    let Some(mode_id) = find_read_only_mode(session_result) else {
+    let Some(mode) = find_read_only_mode(session_result) else {
         return Ok(());
     };
-    let req_id = writer
-        .send_request(
+    let (method, params) = match mode {
+        ReadOnlyMode::ConfigOption { config_id, value } => (
+            "session/set_config_option",
+            json!({
+                "sessionId": session_id,
+                "configId": config_id,
+                "value": value,
+            }),
+        ),
+        ReadOnlyMode::Mode(mode_id) => (
             "session/set_mode",
             json!({
                 "sessionId": session_id,
                 "modeId": mode_id,
             }),
-        )
-        .await?;
+        ),
+    };
+    let req_id = writer.send_request(method, params).await?;
     match wait_for_handshake_response(
         writer,
         stdout,
@@ -293,44 +423,32 @@ async fn maybe_select_model(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), WaitError> {
     if current_session_model(session_result) == Some(model_id) {
         return Ok(());
     }
-    if let Some(config_id) = find_model_config_option_id(session_result) {
-        let req_id = writer
-            .send_request(
-                "session/set_config_option",
-                json!({
-                    "sessionId": session_id,
-                    "configId": config_id,
-                    "value": model_id,
-                }),
-            )
-            .await?;
-        wait_for_handshake_response(
-            writer,
-            stdout,
-            line_buf,
-            &req_id,
-            stderr_tail,
-            policy,
-            allowed_root,
-        )
-        .await
-        .map_err(|error| format!("failed to select model {model_id}: {error}"))?;
-        return Ok(());
-    }
-    let req_id = writer
-        .send_request(
+    let (method, params) = match find_model_config_option_id(session_result) {
+        Some(config_id) => (
+            "session/set_config_option",
+            json!({
+                "sessionId": session_id,
+                "configId": config_id,
+                "value": model_id,
+            }),
+        ),
+        None => (
             "session/set_model",
             json!({
                 "sessionId": session_id,
                 "modelId": model_id,
             }),
-        )
-        .await?;
-    wait_for_handshake_response(
+        ),
+    };
+    let req_id = writer
+        .send_request(method, params)
+        .await
+        .map_err(WaitError::Transport)?;
+    let selected = wait_for_handshake_response(
         writer,
         stdout,
         line_buf,
@@ -339,9 +457,23 @@ async fn maybe_select_model(
         policy,
         allowed_root,
     )
-    .await
-    .map_err(|error| format!("failed to select model {model_id}: {error}"))?;
-    Ok(())
+    .await;
+    match selected {
+        // A reply to a request the agent sent meanwhile may have failed: then the answer does not
+        // count as a mere refusal.
+        Err(WaitError::Rejected(message)) if writer.is_poisoned() => {
+            Err(WaitError::Transport(message))
+        }
+        Err(error) => Err(match error {
+            WaitError::Rejected(message) => {
+                WaitError::Rejected(format!("failed to select model {model_id}: {message}"))
+            }
+            WaitError::Transport(message) => {
+                WaitError::Transport(format!("failed to select model {model_id}: {message}"))
+            }
+        }),
+        Ok(_) => Ok(()),
+    }
 }
 
 /// Sends `initialize` and checks the agent agreed to ACP v1 before any session request.
@@ -395,9 +527,10 @@ fn check_protocol_version(init_result: &Value) -> Result<(), String> {
 }
 
 /// The model a fresh session of each ACP command starts with (its default), learned from the
-/// sessions this app run created. A resumed session may restore the model it last used, so when
-/// the user picks Default the actor sets this one again.
-static DEFAULT_MODELS: LazyLock<Mutex<HashMap<String, String>>> =
+/// sessions this app run created; `None` when a fresh session reports no model. A resumed session
+/// may restore the model it last used, so when the user picks Default the actor sets this one
+/// again.
+static DEFAULT_MODELS: LazyLock<Mutex<HashMap<String, Option<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn default_model_key(profile: &AgentProfile) -> String {
@@ -405,25 +538,22 @@ fn default_model_key(profile: &AgentProfile) -> String {
 }
 
 fn remember_default_model(profile: &AgentProfile, fresh_session_result: &Value) {
-    if let Some(model) = current_session_model(fresh_session_result)
-        && let Ok(mut models) = DEFAULT_MODELS.lock()
-    {
-        models.insert(default_model_key(profile), model.to_owned());
+    if let Ok(mut models) = DEFAULT_MODELS.lock() {
+        models.insert(
+            default_model_key(profile),
+            current_session_model(fresh_session_result).map(str::to_owned),
+        );
     }
 }
 
-fn known_default_model(profile: &AgentProfile) -> Option<String> {
+/// `None` while this app run has not seen a fresh session of the command; `Some(None)` when its
+/// fresh sessions report no model.
+fn known_default_model(profile: &AgentProfile) -> Option<Option<String>> {
     DEFAULT_MODELS
         .lock()
         .ok()?
         .get(&default_model_key(profile))
         .cloned()
-}
-
-/// True when the session advertises models the client can choose between.
-fn advertises_models(session_result: &Value) -> bool {
-    session_result.pointer("/models/availableModels").is_some()
-        || find_model_config_option_id(session_result).is_some()
 }
 
 /// Queries an ACP agent's `session/new` response for its advertised `models.availableModels`.
@@ -489,27 +619,9 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     // leave empty sessions in the adapter's history. The list is already settled: a slow or
     // failed close, bounded on its own, cannot turn it into an error.
     if let Ok((_, session_id, init_result)) = &discovered
-        && init_result
-            .pointer("/agentCapabilities/sessionCapabilities/close")
-            .is_some()
+        && supports_close(init_result)
     {
-        let _ = tokio::time::timeout(SESSION_CLOSE_TIMEOUT, async {
-            let close_id = writer
-                .send_request("session/close", json!({ "sessionId": session_id }))
-                .await?;
-            wait_for_handshake_response(
-                &mut writer,
-                &mut stdout_reader,
-                &mut line_buf,
-                &close_id,
-                &stderr_tail,
-                policy,
-                None,
-            )
-            .await
-            .map_err(String::from)
-        })
-        .await;
+        close_session(&mut writer, &mut stdout_reader, &mut line_buf, session_id).await;
     }
     let result = discovered.map(|(models, ..)| models);
 
@@ -743,16 +855,44 @@ async fn spawn_and_initialize(
                 .pointer("/agentCapabilities/loadSession")
                 .and_then(Value::as_bool)
                 == Some(true);
+            let close_supported = supports_close(&init_result);
             let mcp_servers = build_mcp_servers(&init_result, config.mcp.as_ref());
+            let model_override = normalized_model_override(config.model_override.as_deref());
+            let reopen_id = resume_session_id.filter(|_| supports_load);
+
+            // Default is picked for a session about to be reopened, and this app run has not
+            // learned the command's default model yet. A throwaway fresh session starts on it, so
+            // the reopened session can be set back to it. It gets no Teams tools.
+            if model_override.is_none()
+                && reopen_id.is_some()
+                && known_default_model(&config.profile).is_none()
+            {
+                let (probe_id, probe_result) = create_new_session(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &cwd,
+                    &json!([]),
+                    &stderr_tail,
+                    policy,
+                    None,
+                )
+                .await?;
+                remember_default_model(&config.profile, &probe_result);
+                if close_supported {
+                    // Not waited for: its answer, when it comes, is skipped like any other.
+                    writer
+                        .send_request("session/close", json!({ "sessionId": probe_id }))
+                        .await?;
+                }
+            }
 
             // Whether a prompt was ever accepted in the session: the agent replays a loaded
             // session's conversation before answering `session/load`. A session that was only
             // allocated (its first question stopped before it was sent) replays nothing.
             let mut replayed_history = false;
-            let (session_id, session_result, started_fresh) = if let Some(existing_id) =
-                resume_session_id
-                && supports_load
-            {
+            let mut loaded: Option<(String, Value)> = None;
+            if let Some(existing_id) = reopen_id {
                 // A failed write is a transport failure like a failed read: the process is
                 // unusable and the saved session is not retried on the next question.
                 let load_id = writer
@@ -774,6 +914,7 @@ async fn spawn_and_initialize(
                     &stderr_tail,
                     policy,
                     None,
+                    existing_id,
                     &mut replayed_history,
                 )
                 .await
@@ -784,7 +925,7 @@ async fn spawn_and_initialize(
                             .and_then(Value::as_str)
                             .unwrap_or(existing_id)
                             .to_owned();
-                        (loaded_id, result, false)
+                        loaded = Some((loaded_id, result));
                     }
                     // Only a rejected load falls back to a fresh session. A transport failure
                     // means this process is unusable, so it is reported instead of reused.
@@ -792,39 +933,60 @@ async fn spawn_and_initialize(
                         resume_transport_failed.store(true, Ordering::SeqCst);
                         return Err(String::from(error));
                     }
-                    Err(_) => {
-                        resume_rejected.store(true, Ordering::SeqCst);
-                        let _ = events.send(PanelSessionEvent::SessionReset);
-                        let (created_id, result) = create_new_session(
-                            &mut writer,
-                            &mut stdout_reader,
-                            &mut line_buf,
-                            &cwd,
-                            &mcp_servers,
-                            &stderr_tail,
-                            policy,
-                            None,
-                        )
-                        .await?;
-                        (created_id, result, true)
-                    }
+                    Err(_) => {}
                 }
-            } else {
-                if resume_session_id.is_some() {
-                    let _ = events.send(PanelSessionEvent::SessionReset);
-                }
-                let (created_id, result) = create_new_session(
+            }
+
+            // A reopened session restores the model it last used. With Default picked, it is set
+            // back to the command's default; an agent that refuses gets a fresh session instead,
+            // which starts on the default, rather than silently keeping another model.
+            let mut keep_loaded = loaded.is_some();
+            if let Some((loaded_id, loaded_result)) = &loaded
+                && model_override.is_none()
+                && let Some(Some(default)) = known_default_model(&config.profile)
+            {
+                match maybe_select_model(
                     &mut writer,
                     &mut stdout_reader,
                     &mut line_buf,
-                    &cwd,
-                    &mcp_servers,
+                    loaded_id,
+                    loaded_result,
+                    &default,
                     &stderr_tail,
                     policy,
                     None,
                 )
-                .await?;
-                (created_id, result, true)
+                .await
+                {
+                    Ok(()) => {}
+                    Err(error) if error.is_rejection() => keep_loaded = false,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+
+            let (session_id, session_result, started_fresh) = match loaded {
+                Some((loaded_id, result)) if keep_loaded => (loaded_id, result, false),
+                _ => {
+                    if resume_session_id.is_some() {
+                        // Startup committed to a fresh session (the agent cannot reopen sessions,
+                        // rejected this one, or would keep another model): from then on the old
+                        // id is never reported back, whatever happens to the fresh setup.
+                        resume_rejected.store(true, Ordering::SeqCst);
+                        let _ = events.send(PanelSessionEvent::SessionReset);
+                    }
+                    let (created_id, result) = create_new_session(
+                        &mut writer,
+                        &mut stdout_reader,
+                        &mut line_buf,
+                        &cwd,
+                        &mcp_servers,
+                        &stderr_tail,
+                        policy,
+                        None,
+                    )
+                    .await?;
+                    (created_id, result, true)
+                }
             };
 
             maybe_select_read_only_mode(
@@ -839,7 +1001,7 @@ async fn spawn_and_initialize(
             )
             .await?;
 
-            if let Some(model) = normalized_model_override(config.model_override.as_deref()) {
+            if let Some(model) = model_override {
                 maybe_select_model(
                     &mut writer,
                     &mut stdout_reader,
@@ -854,31 +1016,15 @@ async fn spawn_and_initialize(
                 .await?;
             } else if started_fresh {
                 remember_default_model(&config.profile, &session_result);
-            } else if advertises_models(&session_result)
-                && let Some(default) = known_default_model(&config.profile)
-            {
-                // Default was picked: a reopened session may have restored the model it last
-                // used, so set the command's default again. An adapter that refuses keeps going.
-                if let Err(error) = maybe_select_model(
-                    &mut writer,
-                    &mut stdout_reader,
-                    &mut line_buf,
-                    &session_id,
-                    &session_result,
-                    &default,
-                    &stderr_tail,
-                    policy,
-                    None,
-                )
-                .await
-                    && writer.is_poisoned()
-                {
-                    return Err(error);
-                }
             }
 
             let prompt_accepted = !started_fresh && replayed_history;
-            Ok::<(String, bool, bool), String>((session_id, started_fresh, prompt_accepted))
+            Ok::<(String, bool, bool, bool), String>((
+                session_id,
+                started_fresh,
+                prompt_accepted,
+                close_supported,
+            ))
         };
 
         tokio::pin!(handshake);
@@ -905,7 +1051,7 @@ async fn spawn_and_initialize(
         }
     };
 
-    let (session_id, started_fresh, prompt_accepted) = match handshake_result {
+    let (session_id, started_fresh, prompt_accepted, close_supported) = match handshake_result {
         Ok(started) => started,
         Err((cancelled, should_exit, message)) => {
             drop(writer);
@@ -938,6 +1084,7 @@ async fn spawn_and_initialize(
         session_id,
         started_fresh,
         system_prompt_sent: prompt_accepted,
+        close_supported,
     })
 }
 
@@ -996,13 +1143,19 @@ async fn wait_for_handshake_response(
         stderr_tail,
         policy,
         allowed_root,
+        "",
         &mut replayed_history,
     )
     .await
 }
 
+/// True when a `session/update` notification belongs to `session_id`.
+fn is_update_for(params: &Value, session_id: &str) -> bool {
+    params.get("sessionId").and_then(Value::as_str) == Some(session_id)
+}
+
 /// Like [`wait_for_handshake_response`], and sets `replayed_history` when the agent replays a
-/// message of the conversation (as it does for `session/load`).
+/// message of the conversation of `replay_session` (as it does for `session/load`).
 #[allow(clippy::too_many_arguments)]
 async fn wait_for_handshake_response_observing(
     writer: &mut JsonRpcWriter,
@@ -1012,6 +1165,7 @@ async fn wait_for_handshake_response_observing(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
+    replay_session: &str,
     replayed_history: &mut bool,
 ) -> Result<Value, WaitError> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
@@ -1038,6 +1192,11 @@ async fn wait_for_handshake_response_observing(
                 }
                 return Ok(result.unwrap_or(Value::Null));
             }
+            Some(IncomingMessage::MalformedResponse { id }) if &id == expected_id => {
+                return Err(WaitError::Transport(
+                    "the ACP agent sent a malformed response".to_owned(),
+                ));
+            }
             Some(IncomingMessage::Request { id, method, params }) => {
                 handle_agent_request(writer, id, &method, &params, policy, allowed_root, false)
                     .await
@@ -1045,6 +1204,8 @@ async fn wait_for_handshake_response_observing(
             }
             Some(IncomingMessage::Notification { method, params })
                 if method == "session/update"
+                    && !replay_session.is_empty()
+                    && is_update_for(&params, replay_session)
                     && matches!(
                         params
                             .pointer("/update/sessionUpdate")
@@ -1244,6 +1405,42 @@ pub(crate) async fn run_actor(
     }
 }
 
+/// The outcome of a turn the user stopped, with `TurnInterrupted` sent to the panel.
+fn stopped_turn(
+    partial_text: String,
+    session_id: &str,
+    events: &mpsc::UnboundedSender<PanelSessionEvent>,
+    keep_process: bool,
+) -> (PanelTurnOutcome, bool, bool) {
+    let _ = events.send(PanelSessionEvent::TurnInterrupted);
+    (
+        PanelTurnOutcome::Interrupted {
+            partial_text,
+            session_id: Some(session_id.to_owned()),
+        },
+        keep_process,
+        false,
+    )
+}
+
+/// The outcome of a failed turn, with `TurnFailed` sent to the panel.
+fn failed_turn(
+    message: String,
+    session_id: &str,
+    events: &mpsc::UnboundedSender<PanelSessionEvent>,
+    keep_process: bool,
+) -> (PanelTurnOutcome, bool, bool) {
+    let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
+    (
+        PanelTurnOutcome::Failed {
+            message,
+            session_id: Some(session_id.to_owned()),
+        },
+        keep_process,
+        false,
+    )
+}
+
 async fn run_single_turn(
     proc: &mut AcpProcess,
     prompt: &str,
@@ -1298,9 +1495,27 @@ async fn run_single_turn(
     let mut saw_tool_since_text = false;
     let mut saw_update = false;
     let mut interrupt_requested = false;
+    let mut cancel_sent = false;
     let mut interrupt_deadline: Option<tokio::time::Instant> = None;
 
     loop {
+        // Stop was asked (now, or while a reply was being written): tell the agent once.
+        if interrupt_requested && !cancel_sent {
+            cancel_sent = true;
+            if proc
+                .writer
+                .send_notification_with_timeout(
+                    "session/cancel",
+                    json!({ "sessionId": proc.session_id }),
+                    INTERRUPT_WRITE_TIMEOUT,
+                )
+                .await
+                .is_err()
+            {
+                return stopped_turn(streamed_text, &proc.session_id, events, false);
+            }
+        }
+
         let sleep_until = async {
             match interrupt_deadline {
                 Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -1310,41 +1525,13 @@ async fn run_single_turn(
 
         tokio::select! {
             _ = sleep_until => {
-                let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                return (
-                    PanelTurnOutcome::Interrupted {
-                        partial_text: streamed_text,
-                        session_id: Some(proc.session_id.clone()),
-                    },
-                    false,
-                    false,
-                );
+                return stopped_turn(streamed_text, &proc.session_id, events, false);
             }
             command = commands.recv() => {
                 match command {
                     Some(SessionCommand::Interrupt) => {
                         if !interrupt_requested {
                             interrupt_requested = true;
-                            if proc
-                                .writer
-                                .send_notification_with_timeout(
-                                    "session/cancel",
-                                    json!({ "sessionId": proc.session_id }),
-                                    INTERRUPT_WRITE_TIMEOUT,
-                                )
-                                .await
-                                .is_err()
-                            {
-                                let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                                return (
-                                    PanelTurnOutcome::Interrupted {
-                                        partial_text: streamed_text,
-                                        session_id: Some(proc.session_id.clone()),
-                                    },
-                                    false,
-                                    false,
-                                );
-                            }
                             interrupt_deadline = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
                         }
                     }
@@ -1373,118 +1560,148 @@ async fn run_single_turn(
                             continue;
                         };
                         match message {
+                            IncomingMessage::MalformedResponse { id } if id == prompt_id => {
+                                if interrupt_requested {
+                                    return stopped_turn(streamed_text, &proc.session_id, events, false);
+                                }
+                                return failed_turn(
+                                    "The agent sent a malformed answer to the question.".to_owned(),
+                                    &proc.session_id,
+                                    events,
+                                    false,
+                                );
+                            }
                             IncomingMessage::Response { id, result, error } if id == prompt_id => {
                                 if let Some(error) = error {
                                     if interrupt_requested {
-                                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                                        return stopped_turn(streamed_text, &proc.session_id, events, true);
+                                    }
+                                    // If updates were already streamed before the error, discard
+                                    // the process so we never guess whether initial context stuck.
+                                    let keep_process = !saw_update;
+                                    return failed_turn(error.message, &proc.session_id, events, keep_process);
+                                }
+                                let stop_reason = result
+                                    .as_ref()
+                                    .and_then(|val| val.get("stopReason"))
+                                    .and_then(Value::as_str);
+                                match stop_reason {
+                                    Some("cancelled") => {
+                                        return stopped_turn(streamed_text, &proc.session_id, events, true);
+                                    }
+                                    Some("refusal") => {
+                                        return failed_turn(
+                                            "The agent refused the request.".to_owned(),
+                                            &proc.session_id,
+                                            events,
+                                            true,
+                                        );
+                                    }
+                                    Some(reason @ ("max_tokens" | "max_turn_requests"))
+                                        if streamed_text.trim().is_empty() =>
+                                    {
+                                        return failed_turn(
+                                            format!("The agent stopped early ({reason})."),
+                                            &proc.session_id,
+                                            events,
+                                            true,
+                                        );
+                                    }
+                                    Some("end_turn" | "max_tokens" | "max_turn_requests") => {
+                                        let _ = events.send(PanelSessionEvent::TurnCompleted {
+                                            final_text: streamed_text.clone(),
+                                        });
                                         return (
-                                            PanelTurnOutcome::Interrupted {
-                                                partial_text: streamed_text,
+                                            PanelTurnOutcome::Completed {
+                                                final_text: streamed_text,
                                                 session_id: Some(proc.session_id.clone()),
                                             },
                                             true,
                                             false,
                                         );
                                     }
-                                    let _ = events.send(PanelSessionEvent::TurnFailed(error.message.clone()));
-                                    // If updates were already streamed before the error, discard
-                                    // the process so we never guess whether initial context stuck.
-                                    let keep_process = !saw_update;
-                                    return (
-                                        PanelTurnOutcome::Failed {
-                                            message: error.message,
-                                            session_id: Some(proc.session_id.clone()),
-                                        },
-                                        keep_process,
-                                        false,
-                                    );
+                                    // Not an answer ACP defines: the turn did not end as the
+                                    // protocol says, so neither it nor the process is trusted.
+                                    other => {
+                                        if interrupt_requested {
+                                            return stopped_turn(streamed_text, &proc.session_id, events, false);
+                                        }
+                                        let message = match other {
+                                            Some(reason) => format!(
+                                                "The agent ended the turn with an unknown stop reason ({reason})."
+                                            ),
+                                            None => "The agent ended the turn without a stop reason.".to_owned(),
+                                        };
+                                        return failed_turn(message, &proc.session_id, events, false);
+                                    }
                                 }
-                                let stop_reason = result
-                                    .as_ref()
-                                    .and_then(|val| val.get("stopReason"))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("end_turn");
-                                if stop_reason == "cancelled" {
-                                    let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                                    return (
-                                        PanelTurnOutcome::Interrupted {
-                                            partial_text: streamed_text,
-                                            session_id: Some(proc.session_id.clone()),
-                                        },
-                                        true,
-                                        false,
-                                    );
-                                }
-                                if stop_reason == "refusal" {
-                                    let message = "The agent refused the request.".to_owned();
-                                    let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
-                                    return (
-                                        PanelTurnOutcome::Failed {
-                                            message,
-                                            session_id: Some(proc.session_id.clone()),
-                                        },
-                                        true,
-                                        false,
-                                    );
-                                }
-                                if matches!(stop_reason, "max_tokens" | "max_turn_requests")
-                                    && streamed_text.trim().is_empty()
-                                {
-                                    let message = format!("The agent stopped early ({stop_reason}).");
-                                    let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
-                                    return (
-                                        PanelTurnOutcome::Failed {
-                                            message,
-                                            session_id: Some(proc.session_id.clone()),
-                                        },
-                                        true,
-                                        false,
-                                    );
-                                }
-                                let _ = events.send(PanelSessionEvent::TurnCompleted {
-                                    final_text: streamed_text.clone(),
-                                });
-                                return (
-                                    PanelTurnOutcome::Completed {
-                                        final_text: streamed_text,
-                                        session_id: Some(proc.session_id.clone()),
-                                    },
-                                    true,
-                                    false,
-                                );
                             }
                             IncomingMessage::Request { id, method, params } => {
                                 // After `session/cancel`, ACP requires every pending permission
                                 // request to be answered `cancelled`, never with a grant.
-                                let replied = if interrupt_requested
-                                    && method == "session/request_permission"
-                                {
-                                    proc.writer.send_response(id, cancelled_permission()).await
-                                } else {
-                                    handle_agent_request(
-                                        &mut proc.writer,
-                                        id,
-                                        &method,
-                                        &params,
-                                        policy,
-                                        allowed_root,
-                                        allow_wakeups,
-                                    )
-                                    .await
+                                let cancel_permission =
+                                    interrupt_requested && method == "session/request_permission";
+                                let writer = &mut proc.writer;
+                                let reply = async move {
+                                    if cancel_permission {
+                                        writer.send_response(id, cancelled_permission()).await
+                                    } else {
+                                        handle_agent_request(
+                                            writer,
+                                            id,
+                                            &method,
+                                            &params,
+                                            policy,
+                                            allowed_root,
+                                            allow_wakeups,
+                                        )
+                                        .await
+                                    }
                                 };
-                                if let Err(message) = replied {
-                                    return (
-                                        PanelTurnOutcome::Failed {
-                                            message,
-                                            session_id: Some(proc.session_id.clone()),
-                                        },
-                                        false,
-                                        false,
-                                    );
+                                match race_callback_write(
+                                    reply,
+                                    commands,
+                                    &proc.session_id,
+                                    &mut interrupt_requested,
+                                    &mut interrupt_deadline,
+                                    INTERRUPT_GRACE,
+                                )
+                                .await
+                                {
+                                    CallbackWrite::Written => {}
+                                    CallbackWrite::Failed(_) if interrupt_requested => {
+                                        return stopped_turn(streamed_text, &proc.session_id, events, false);
+                                    }
+                                    CallbackWrite::Failed(message) => {
+                                        return (
+                                            PanelTurnOutcome::Failed {
+                                                message,
+                                                session_id: Some(proc.session_id.clone()),
+                                            },
+                                            false,
+                                            false,
+                                        );
+                                    }
+                                    CallbackWrite::Abandoned { should_exit } => {
+                                        proc.writer.mark_abandoned();
+                                        if should_exit {
+                                            return (
+                                                PanelTurnOutcome::Interrupted {
+                                                    partial_text: streamed_text,
+                                                    session_id: Some(proc.session_id.clone()),
+                                                },
+                                                false,
+                                                true,
+                                            );
+                                        }
+                                        return stopped_turn(streamed_text, &proc.session_id, events, false);
+                                    }
                                 }
                             }
                             IncomingMessage::Notification { method, params } => {
-                                if method == "session/update" {
+                                // Only updates of this session count: an agent may also report on
+                                // others it holds.
+                                if method == "session/update" && is_update_for(&params, &proc.session_id) {
                                     saw_update = true;
                                     handle_session_update(
                                         &params,
@@ -1495,7 +1712,7 @@ async fn run_single_turn(
                                     );
                                 }
                             }
-                            IncomingMessage::Response { .. } => {}
+                            IncomingMessage::Response { .. } | IncomingMessage::MalformedResponse { .. } => {}
                         }
                     }
                     _ => {
@@ -1505,15 +1722,7 @@ async fn run_single_turn(
                             .ok()
                             .and_then(|lines| lines.back().cloned());
                         if interrupt_requested {
-                            let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                            return (
-                                PanelTurnOutcome::Interrupted {
-                                    partial_text: streamed_text,
-                                    session_id: Some(proc.session_id.clone()),
-                                },
-                                false,
-                                false,
-                            );
+                            return stopped_turn(streamed_text, &proc.session_id, events, false);
                         }
                         let message = tail.unwrap_or_else(|| {
                             "ACP agent exited before answering".to_owned()
@@ -1757,7 +1966,7 @@ pub(crate) async fn run_oneshot_action(
         .as_ref()
         .and_then(|cfg| cfg.resume_session_id.clone());
 
-    let ((session_id, supports_load), stop_armed) = {
+    let ((session_id, supports_load, close_supported), stop_armed) = {
         let handshake = async {
             let init_result = initialize_agent(
                 &mut writer,
@@ -1772,6 +1981,7 @@ pub(crate) async fn run_oneshot_action(
                 .pointer("/agentCapabilities/loadSession")
                 .and_then(Value::as_bool)
                 == Some(true);
+            let close_supported = supports_close(&init_result);
             let mcp_servers = build_mcp_servers(&init_result, mcp.as_ref());
             let session_id = if let Some(target_id) = resume_session_id.as_deref() {
                 if !supports_load {
@@ -1819,7 +2029,7 @@ pub(crate) async fn run_oneshot_action(
                 .await?;
                 created_id
             };
-            Ok::<(String, bool), String>((session_id, supports_load))
+            Ok::<(String, bool, bool), String>((session_id, supports_load, close_supported))
         };
 
         tokio::pin!(handshake);
@@ -1838,7 +2048,7 @@ pub(crate) async fn run_oneshot_action(
                     stop_armed = false;
                 }
                 result = &mut handshake => match result {
-                    Ok(pair) => break (pair, stop_armed),
+                    Ok(started) => break (started, stop_armed),
                     Err(message) => {
                         kill_child_process(&mut child).await;
                         stderr_task.abort();
@@ -1880,6 +2090,7 @@ pub(crate) async fn run_oneshot_action(
         session_id,
         started_fresh: false,
         system_prompt_sent: true,
+        close_supported,
     };
 
     let (panel_tx, mut panel_rx) = mpsc::unbounded_channel();
@@ -2147,9 +2358,72 @@ mod tests {
                     ]
                 }
             })),
-            Some("plan".to_owned())
+            Some(ReadOnlyMode::Mode("plan".to_owned()))
         );
         assert_eq!(find_read_only_mode(&json!({})), None);
+    }
+
+    #[test]
+    fn a_read_only_mode_offered_as_a_config_option_is_preferred() {
+        let session = json!({
+            "configOptions": [
+                {
+                    "id": "model",
+                    "category": "model",
+                    "type": "select",
+                    "currentValue": "fast",
+                    "options": [{ "value": "fast", "name": "Fast" }]
+                },
+                {
+                    "id": "session_mode",
+                    "category": "mode",
+                    "type": "select",
+                    "currentValue": "code",
+                    "options": [
+                        { "group": "work", "name": "Work", "options": [
+                            { "value": "code", "name": "Code" },
+                            { "value": "architect", "name": "Plan" }
+                        ]}
+                    ]
+                }
+            ],
+            "modes": {
+                "availableModes": [{ "id": "ask", "name": "Ask" }]
+            }
+        });
+        assert_eq!(
+            find_read_only_mode(&session),
+            Some(ReadOnlyMode::ConfigOption {
+                config_id: "session_mode".to_owned(),
+                value: "architect".to_owned(),
+            })
+        );
+        // A mode option without a read-only value leaves the legacy modes.
+        let no_read_only = json!({
+            "configOptions": [{
+                "id": "mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": "code",
+                "options": [{ "value": "code", "name": "Code" }]
+            }],
+            "modes": { "availableModes": [{ "id": "ask", "name": "Ask" }] }
+        });
+        assert_eq!(
+            find_read_only_mode(&no_read_only),
+            Some(ReadOnlyMode::Mode("ask".to_owned()))
+        );
+    }
+
+    #[test]
+    fn session_close_is_used_only_when_advertised() {
+        assert!(supports_close(&json!({
+            "agentCapabilities": { "sessionCapabilities": { "close": {} } }
+        })));
+        assert!(!supports_close(&json!({ "agentCapabilities": {} })));
+        assert!(!supports_close(&json!({
+            "agentCapabilities": { "sessionCapabilities": { "close": null } }
+        })));
     }
 
     #[test]

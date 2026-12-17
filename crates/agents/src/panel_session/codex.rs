@@ -16,9 +16,10 @@ use crate::panel_session::jsonrpc::{
 };
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
-    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel,
-    SessionCommand, drain_queued_cancel, kill_child_process, normalized_model_override,
-    read_bounded_line, resolve_session_cwd, spawn_stderr_collector, wrap_environment,
+    CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
+    PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
+    normalized_model_override, race_callback_write, read_bounded_line, resolve_session_cwd,
+    spawn_stderr_collector, wrap_environment,
 };
 use crate::profile::{AgentProfile, Environment};
 use crate::runner::command_for;
@@ -300,10 +301,13 @@ enum StartupResult {
     Ready(CodexProcess),
     Interrupted {
         should_exit: bool,
+        /// The agent rejected the saved thread, so it is not reported back as resumable.
+        forget_session: bool,
     },
     Failed(String),
-    /// The saved session could not be reopened because the transport failed (not because the
-    /// agent rejected it). The process is gone; the next question starts a fresh session.
+    /// The saved thread can no longer be used: the transport failed while reopening it, or the
+    /// agent rejected it and starting the fresh replacement then failed. The process is gone;
+    /// the next question starts a fresh thread.
     ResumeFailed(String),
 }
 
@@ -349,6 +353,9 @@ async fn spawn_and_initialize(
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
     let resume_transport_failed = AtomicBool::new(false);
+    // Set once the agent rejected the saved thread and startup committed to a fresh one: from
+    // then on the old id is never reported back, whatever happens to the fresh setup.
+    let resume_rejected = AtomicBool::new(false);
 
     let handshake_result = {
         let handshake = async {
@@ -390,7 +397,12 @@ async fn spawn_and_initialize(
                 if let Some(model) = model_override {
                     resume_params["model"] = json!(model);
                 }
-                let resume_id = writer.send_request("thread/resume", resume_params).await?;
+                // A failed write is a transport failure like a failed read: the process is
+                // unusable and the saved thread is not retried on the next question.
+                let resume_id = writer
+                    .send_request("thread/resume", resume_params)
+                    .await
+                    .inspect_err(|_| resume_transport_failed.store(true, Ordering::SeqCst))?;
                 match wait_for_response(
                     &mut writer,
                     &mut stdout_reader,
@@ -408,6 +420,7 @@ async fn spawn_and_initialize(
                         return Err(String::from(error));
                     }
                     Err(_) => {
+                        resume_rejected.store(true, Ordering::SeqCst);
                         let _ = events.send(PanelSessionEvent::SessionReset);
                         let mut start_params = json!({
                             "cwd": cwd,
@@ -471,7 +484,9 @@ async fn spawn_and_initialize(
                     Some(SessionCommand::Ask { done, .. }) => {
                         let _ = done.send(PanelTurnOutcome::Failed {
                             message: "another question is already running".to_owned(),
-                            session_id: resume_thread_id.map(str::to_owned),
+                            session_id: resume_thread_id
+                                .filter(|_| !resume_rejected.load(Ordering::SeqCst))
+                                .map(str::to_owned),
                         });
                     }
                 },
@@ -489,11 +504,15 @@ async fn spawn_and_initialize(
             drop(writer);
             kill_child_process(&mut child).await;
             stderr_task.abort();
+            let forget_session = resume_rejected.load(Ordering::SeqCst);
             if cancelled {
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                return StartupResult::Interrupted { should_exit };
+                return StartupResult::Interrupted {
+                    should_exit,
+                    forget_session,
+                };
             }
-            if resume_transport_failed.load(Ordering::SeqCst) {
+            if forget_session || resume_transport_failed.load(Ordering::SeqCst) {
                 return StartupResult::ResumeFailed(message);
             }
             return StartupResult::Failed(message);
@@ -546,6 +565,11 @@ async fn wait_for_response(
                     return Err(WaitError::Rejected(error.message));
                 }
                 return Ok(result.unwrap_or(Value::Null));
+            }
+            Some(IncomingMessage::MalformedResponse { id }) if &id == expected_id => {
+                return Err(WaitError::Transport(
+                    "Codex app-server sent a malformed response".to_owned(),
+                ));
             }
             Some(IncomingMessage::Request { id, method, params }) => {
                 handle_server_request(writer, id, &method, &params)
@@ -617,7 +641,13 @@ pub(crate) async fn run_actor(
                             active_thread_id = Some(spawned.thread_id.clone());
                             process = Some(spawned);
                         }
-                        StartupResult::Interrupted { should_exit } => {
+                        StartupResult::Interrupted {
+                            should_exit,
+                            forget_session,
+                        } => {
+                            if forget_session {
+                                active_thread_id = None;
+                            }
                             let _ = done.send(PanelTurnOutcome::Interrupted {
                                 partial_text: String::new(),
                                 session_id: active_thread_id.clone(),
@@ -724,6 +754,61 @@ pub(crate) async fn run_actor(
     }
 }
 
+/// The answer text a Codex turn has produced so far.
+#[derive(Default)]
+struct AnswerText {
+    /// Answer deltas as they streamed (commentary left out).
+    streamed: String,
+    /// Completed agent messages without a phase, joined as paragraphs.
+    completed_items: String,
+    /// The completed `final_answer` message.
+    final_answer: Option<String>,
+}
+
+impl AnswerText {
+    /// What a completed turn answers: the final answer, else the completed messages, else what
+    /// streamed.
+    fn completed(self) -> String {
+        if let Some(answer) = self.final_answer {
+            answer
+        } else if !self.completed_items.is_empty() {
+            self.completed_items
+        } else {
+            self.streamed
+        }
+    }
+
+    /// What the user keeps of a stopped or broken turn: the final answer if it completed, else
+    /// what streamed, else the completed messages.
+    fn partial(self) -> String {
+        if let Some(answer) = self.final_answer {
+            answer
+        } else if !self.streamed.is_empty() {
+            self.streamed
+        } else {
+            self.completed_items
+        }
+    }
+}
+
+/// The outcome of a turn the user stopped, with `TurnInterrupted` sent to the panel.
+fn stopped_turn(
+    text: AnswerText,
+    thread_id: &str,
+    events: &mpsc::UnboundedSender<PanelSessionEvent>,
+    keep_process: bool,
+) -> (PanelTurnOutcome, bool, bool) {
+    let _ = events.send(PanelSessionEvent::TurnInterrupted);
+    (
+        PanelTurnOutcome::Interrupted {
+            partial_text: text.partial(),
+            session_id: Some(thread_id.to_owned()),
+        },
+        keep_process,
+        false,
+    )
+}
+
 async fn run_single_turn(
     proc: &mut CodexProcess,
     prompt: &str,
@@ -776,9 +861,7 @@ async fn run_single_turn(
     };
 
     let mut turn_id: Option<String> = None;
-    let mut streamed_text = String::new();
-    let mut completed_item_text = String::new();
-    let mut final_answer_text: Option<String> = None;
+    let mut text = AnswerText::default();
     let mut commentary_items: HashSet<String> = HashSet::new();
     let mut active_answer_item_id: Option<String> = None;
     let mut interrupt_requested = false;
@@ -786,6 +869,30 @@ async fn run_single_turn(
     let mut interrupt_deadline: Option<tokio::time::Instant> = None;
 
     loop {
+        // Stop was asked (now, or while a reply was being written) and the turn is known: tell
+        // the agent once.
+        if interrupt_requested
+            && !interrupt_sent
+            && let Some(active_turn) = turn_id.as_deref()
+        {
+            interrupt_sent = true;
+            if proc
+                .writer
+                .send_request_with_timeout(
+                    "turn/interrupt",
+                    json!({
+                        "threadId": proc.thread_id,
+                        "turnId": active_turn,
+                    }),
+                    INTERRUPT_WRITE_TIMEOUT,
+                )
+                .await
+                .is_err()
+            {
+                return stopped_turn(text, &proc.thread_id, events, false);
+            }
+        }
+
         let sleep_until = async {
             match interrupt_deadline {
                 Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -795,63 +902,20 @@ async fn run_single_turn(
 
         tokio::select! {
             _ = sleep_until => {
-                let partial = if !streamed_text.is_empty() { streamed_text } else { completed_item_text };
-                let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                return (
-                    PanelTurnOutcome::Interrupted {
-                        partial_text: partial,
-                        session_id: Some(proc.thread_id.clone()),
-                    },
-                    false,
-                    false,
-                );
+                return stopped_turn(text, &proc.thread_id, events, false);
             }
             command = commands.recv() => {
                 match command {
                     Some(SessionCommand::Interrupt) => {
                         interrupt_requested = true;
-                        if let Some(active_turn) = turn_id.as_deref()
-                            && !interrupt_sent
-                        {
-                            interrupt_sent = true;
-                            if proc
-                                .writer
-                                .send_request_with_timeout(
-                                    "turn/interrupt",
-                                    json!({
-                                        "threadId": proc.thread_id,
-                                        "turnId": active_turn,
-                                    }),
-                                    INTERRUPT_WRITE_TIMEOUT,
-                                )
-                                .await
-                                .is_err()
-                            {
-                                let partial = if !streamed_text.is_empty() {
-                                    streamed_text
-                                } else {
-                                    completed_item_text
-                                };
-                                let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                                return (
-                                    PanelTurnOutcome::Interrupted {
-                                        partial_text: partial,
-                                        session_id: Some(proc.thread_id.clone()),
-                                    },
-                                    false,
-                                    false,
-                                );
-                            }
-                        }
                         if interrupt_deadline.is_none() {
                             interrupt_deadline = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
                         }
                     }
                     Some(SessionCommand::Shutdown) | None => {
-                        let partial = if !streamed_text.is_empty() { streamed_text } else { completed_item_text };
                         return (
                             PanelTurnOutcome::Interrupted {
-                                partial_text: partial,
+                                partial_text: text.partial(),
                                 session_id: Some(proc.thread_id.clone()),
                             },
                             false,
@@ -873,6 +937,24 @@ async fn run_single_turn(
                             continue;
                         };
                         match message {
+                            IncomingMessage::MalformedResponse { id } => {
+                                if id == start_id {
+                                    if interrupt_requested {
+                                        return stopped_turn(text, &proc.thread_id, events, false);
+                                    }
+                                    let message =
+                                        "Codex app-server sent a malformed answer to the question.".to_owned();
+                                    let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
+                                    return (
+                                        PanelTurnOutcome::Failed {
+                                            message,
+                                            session_id: Some(proc.thread_id.clone()),
+                                        },
+                                        false,
+                                        false,
+                                    );
+                                }
+                            }
                             IncomingMessage::Response { id, result, error } => {
                                 if id == start_id {
                                     if let Some(error) = error {
@@ -892,53 +974,49 @@ async fn run_single_turn(
                                         .and_then(Value::as_str)
                                     {
                                         turn_id = Some(id.to_owned());
-                                        if interrupt_requested && !interrupt_sent {
-                                            interrupt_sent = true;
-                                            if proc
-                                                .writer
-                                                .send_request_with_timeout(
-                                                    "turn/interrupt",
-                                                    json!({
-                                                        "threadId": proc.thread_id,
-                                                        "turnId": id,
-                                                    }),
-                                                    INTERRUPT_WRITE_TIMEOUT,
-                                                )
-                                                .await
-                                                .is_err()
-                                            {
-                                                let partial = if !streamed_text.is_empty() {
-                                                    streamed_text
-                                                } else {
-                                                    completed_item_text
-                                                };
-                                                let _ = events
-                                                    .send(PanelSessionEvent::TurnInterrupted);
-                                                return (
-                                                    PanelTurnOutcome::Interrupted {
-                                                        partial_text: partial,
-                                                        session_id: Some(proc.thread_id.clone()),
-                                                    },
-                                                    false,
-                                                    false,
-                                                );
-                                            }
-                                        }
                                     }
                                 }
                             }
                             IncomingMessage::Request { id, method, params } => {
-                                if let Err(message) =
-                                    handle_server_request(&mut proc.writer, id, &method, &params).await
+                                let reply = handle_server_request(&mut proc.writer, id, &method, &params);
+                                match race_callback_write(
+                                    reply,
+                                    commands,
+                                    &proc.thread_id,
+                                    &mut interrupt_requested,
+                                    &mut interrupt_deadline,
+                                    INTERRUPT_GRACE,
+                                )
+                                .await
                                 {
-                                    return (
-                                        PanelTurnOutcome::Failed {
-                                            message,
-                                            session_id: Some(proc.thread_id.clone()),
-                                        },
-                                        false,
-                                        false,
-                                    );
+                                    CallbackWrite::Written => {}
+                                    CallbackWrite::Failed(_) if interrupt_requested => {
+                                        return stopped_turn(text, &proc.thread_id, events, false);
+                                    }
+                                    CallbackWrite::Failed(message) => {
+                                        return (
+                                            PanelTurnOutcome::Failed {
+                                                message,
+                                                session_id: Some(proc.thread_id.clone()),
+                                            },
+                                            false,
+                                            false,
+                                        );
+                                    }
+                                    CallbackWrite::Abandoned { should_exit } => {
+                                        proc.writer.mark_abandoned();
+                                        if should_exit {
+                                            return (
+                                                PanelTurnOutcome::Interrupted {
+                                                    partial_text: text.partial(),
+                                                    session_id: Some(proc.thread_id.clone()),
+                                                },
+                                                false,
+                                                true,
+                                            );
+                                        }
+                                        return stopped_turn(text, &proc.thread_id, events, false);
+                                    }
                                 }
                             }
                             IncomingMessage::Notification { method, params } => {
@@ -966,18 +1044,18 @@ async fn run_single_turn(
                                                     .as_deref()
                                                     .is_some_and(|prev| prev != id);
                                                 if changed_item
-                                                    && !streamed_text.is_empty()
-                                                    && !streamed_text.ends_with('\n')
+                                                    && !text.streamed.is_empty()
+                                                    && !text.streamed.ends_with('\n')
                                                     && !delta.starts_with('\n')
                                                 {
-                                                    streamed_text.push_str("\n\n");
+                                                    text.streamed.push_str("\n\n");
                                                     let _ = events.send(PanelSessionEvent::TextDelta(
                                                         "\n\n".to_owned(),
                                                     ));
                                                 }
                                                 active_answer_item_id = Some(id.to_owned());
                                             }
-                                            streamed_text.push_str(delta);
+                                            text.streamed.push_str(delta);
                                             let _ = events.send(PanelSessionEvent::TextDelta(delta.to_owned()));
                                         }
                                     }
@@ -998,8 +1076,8 @@ async fn run_single_turn(
                                         let item = &params["item"];
                                         if item.get("type").and_then(Value::as_str)
                                             == Some("agentMessage")
-                                            && let Some(text) = item.get("text").and_then(Value::as_str)
-                                            && !text.is_empty()
+                                            && let Some(item_text) = item.get("text").and_then(Value::as_str)
+                                            && !item_text.is_empty()
                                         {
                                             let is_commentary = item
                                                 .get("phase")
@@ -1013,15 +1091,16 @@ async fn run_single_turn(
                                                 if item.get("phase").and_then(Value::as_str)
                                                     == Some("final_answer")
                                                 {
-                                                    final_answer_text = Some(text.to_owned());
-                                                } else if final_answer_text.is_none() {
-                                                    if !completed_item_text.is_empty()
-                                                        && !completed_item_text.ends_with("\n\n")
-                                                        && !text.starts_with('\n')
+                                                    text.final_answer = Some(item_text.to_owned());
+                                                } else if text.final_answer.is_none() {
+                                                    let completed = &mut text.completed_items;
+                                                    if !completed.is_empty()
+                                                        && !completed.ends_with("\n\n")
+                                                        && !item_text.starts_with('\n')
                                                     {
-                                                        completed_item_text.push_str("\n\n");
+                                                        completed.push_str("\n\n");
                                                     }
-                                                    completed_item_text.push_str(text);
+                                                    completed.push_str(item_text);
                                                 }
                                             }
                                         }
@@ -1032,20 +1111,7 @@ async fn run_single_turn(
                                             .and_then(Value::as_str)
                                             .unwrap_or("completed");
                                         if status == "interrupted" || (interrupt_requested && status != "completed") {
-                                            let partial = if !streamed_text.is_empty() {
-                                                streamed_text
-                                            } else {
-                                                completed_item_text
-                                            };
-                                            let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                                            return (
-                                                PanelTurnOutcome::Interrupted {
-                                                    partial_text: partial,
-                                                    session_id: Some(proc.thread_id.clone()),
-                                                },
-                                                true,
-                                                false,
-                                            );
+                                            return stopped_turn(text, &proc.thread_id, events, true);
                                         }
                                         if status == "failed" {
                                             let message = params
@@ -1063,13 +1129,7 @@ async fn run_single_turn(
                                                 false,
                                             );
                                         }
-                                        let final_text = if let Some(answer) = final_answer_text {
-                                            answer
-                                        } else if !completed_item_text.is_empty() {
-                                            completed_item_text
-                                        } else {
-                                            streamed_text
-                                        };
+                                        let final_text = text.completed();
                                         let _ = events.send(PanelSessionEvent::TurnCompleted {
                                             final_text: final_text.clone(),
                                         });
@@ -1094,20 +1154,7 @@ async fn run_single_turn(
                             .ok()
                             .and_then(|lines| lines.back().cloned());
                         if interrupt_requested {
-                            let partial = if !streamed_text.is_empty() {
-                                streamed_text
-                            } else {
-                                completed_item_text
-                            };
-                            let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                            return (
-                                PanelTurnOutcome::Interrupted {
-                                    partial_text: partial,
-                                    session_id: Some(proc.thread_id.clone()),
-                                },
-                                false,
-                                false,
-                            );
+                            return stopped_turn(text, &proc.thread_id, events, false);
                         }
                         let message = tail.unwrap_or_else(|| {
                             "Codex app-server exited before answering".to_owned()
