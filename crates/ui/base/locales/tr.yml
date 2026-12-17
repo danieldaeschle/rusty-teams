@@ -2460,6 +2460,7 @@ channel_dialog:
   private: "Özel: Belirli ekip arkadaşlarının erişimi var"
   standard: "Standart: Ekipteki herkesin erişimi var"
 chat_menu:
+  move_failed: "Bölüm değiştirilemedi."
   all_new_messages: Tüm yeni iletiler
   desktop_match: Tüm sohbetler için kullanılan ayarlarla eşleştir
   desktop_off: Masaüstü bildirimleri alma
