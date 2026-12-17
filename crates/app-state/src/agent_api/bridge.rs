@@ -164,7 +164,8 @@ pub fn apply(
         }
         UiEvent::MeetingProposalsChanged
         | UiEvent::WakeupScheduled(_)
-        | UiEvent::RevisionRequested(_) => {}
+        | UiEvent::RevisionRequested(_)
+        | UiEvent::AgentListening { .. } => {}
     }
 }
 
