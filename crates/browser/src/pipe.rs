@@ -632,21 +632,61 @@ mod tests {
         soon(pipe.closed()).await;
     }
 
+    /// Looks only at the descriptors of the two pipes, not at how many the child has: tests run
+    /// in parallel, and the child also inherits whatever the test process holds open without
+    /// close-on-exec at the moment of the fork.
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn the_child_gets_only_the_two_pipe_ends_besides_stdio() {
-        let mut command = stand_in("ls /proc/$$/fd");
+    async fn only_descriptors_3_and_4_of_the_child_are_ends_of_the_pipes() {
+        let mut command =
+            stand_in(r#"for fd in /proc/$$/fd/*; do echo "${fd##*/} $(readlink "$fd")"; done"#);
         command.stdout(std::process::Stdio::piped());
         let (child, _pipe) = spawn_with_pipe(&mut command).unwrap();
         let listing = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
-        let mut descriptors: Vec<u32> = listing
-            .split_whitespace()
-            .filter_map(|fd| fd.parse().ok())
+        assert_eq!(pipe_holders(&listing), [3, 4], "{listing}");
+    }
+
+    /// The descriptors in a `<number> <target>` listing that are an end of the pipes on 3 and 4;
+    /// none when 3 and 4 are not two different pipes.
+    #[cfg(target_os = "linux")]
+    fn pipe_holders(listing: &str) -> Vec<u32> {
+        let descriptors: Vec<(u32, &str)> = listing
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter_map(|(fd, target)| Some((fd.parse().ok()?, target)))
             .collect();
-        descriptors.sort_unstable();
-        // 0-2 stdio, 3-4 the pipe, and at most the one handle `ls` opens for the listing.
-        assert!(descriptors.starts_with(&[0, 1, 2, 3, 4]), "{descriptors:?}");
-        assert!(descriptors.len() <= 6, "{descriptors:?}");
+        let pipes: Vec<&str> = descriptors
+            .iter()
+            .filter(|(fd, target)| matches!(fd, 3 | 4) && target.starts_with("pipe:"))
+            .map(|(_, target)| *target)
+            .collect();
+        if pipes.len() != 2 || pipes[0] == pipes[1] {
+            return Vec::new();
+        }
+        let mut holders: Vec<u32> = descriptors
+            .iter()
+            .filter(|(_, target)| pipes.contains(target))
+            .map(|(fd, _)| *fd)
+            .collect();
+        holders.sort_unstable();
+        holders
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_leaked_pipe_end_is_found_and_an_unrelated_descriptor_is_not() {
+        let clean = "0 /dev/null\n1 pipe:[7]\n2 /dev/pts/0\n3 pipe:[11]\n4 pipe:[12]\n";
+        assert_eq!(pipe_holders(clean), [3, 4]);
+        let unrelated = format!("{clean}142 socket:[90]\n145 pipe:[13]\n");
+        assert_eq!(pipe_holders(&unrelated), [3, 4]);
+        let leaked = format!("10 pipe:[11]\n{clean}57 pipe:[12]\n");
+        assert_eq!(pipe_holders(&leaked), [3, 4, 10, 57]);
+        let nothing: [u32; 0] = [];
+        assert_eq!(
+            pipe_holders("0 /dev/null\n3 /dev/null\n4 pipe:[12]\n"),
+            nothing
+        );
+        assert_eq!(pipe_holders("3 pipe:[11]\n4 pipe:[11]\n"), nothing);
     }
 
     /// Against a real Chromium: `TEAMS_TEST_CHROME=/path/to/chrome cargo test -p browser
