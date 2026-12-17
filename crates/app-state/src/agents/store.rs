@@ -54,6 +54,10 @@ pub struct SavedPanelSession {
     /// for CLI agents. Editing an API profile's destination in place does not inherit prior turns.
     #[serde(default)]
     pub destination: Option<String>,
+    /// Monotonic version advanced whenever a record's destination changes so a stale queued save
+    /// carrying an older destination cannot overwrite a newer destination's saved record.
+    #[serde(default)]
+    pub destination_version: u64,
     pub turns: Vec<SavedPanelTurn>,
     pub updated_at: DateTime<Utc>,
 }
@@ -102,6 +106,7 @@ pub struct PanelSessionWrite {
     pub context_sent: bool,
     pub handoff: HandoffWrite,
     pub destination: Option<String>,
+    pub destination_version: u64,
     pub turns: Vec<PanelTurnWrite>,
 }
 
@@ -267,6 +272,7 @@ pub fn find_panel_session(
         generation,
         handoff_session_id: None,
         destination: None,
+        destination_version: 0,
         turns: Vec::new(),
         updated_at: Utc::now(),
     })
@@ -452,6 +458,7 @@ fn merge_panel_write(
             generation,
             handoff_session_id,
             destination: write.destination,
+            destination_version: write.destination_version,
             turns,
             updated_at: Utc::now(),
         };
@@ -459,13 +466,19 @@ fn merge_panel_write(
     let destination_changed = existing.destination != write.destination
         && (existing.destination.is_some() || write.destination.is_some());
     if destination_changed {
-        if write.generation != existing.generation {
-            // A stale write from an older generation (before New chat) must never replace a
-            // newer destination's record, transcript, or native-session state.
+        if write.generation != existing.generation
+            || write.destination_version < existing.destination_version
+        {
+            // A stale write from an older generation or older destination version must never
+            // replace a newer destination's record, transcript, or native-session state.
             return existing;
         }
         // The API profile's destination changed in place: never merge or replay old turns from the
-        // previous recipient into the new one.
+        // previous recipient into the new one. Advance destination_version so any earlier queued
+        // write from a sibling pane is rejected.
+        let next_destination_version = write
+            .destination_version
+            .max(existing.destination_version.saturating_add(1));
         let mut turns: Vec<SavedPanelTurn> = write
             .turns
             .into_iter()
@@ -491,6 +504,7 @@ fn merge_panel_write(
             generation: existing.generation,
             handoff_session_id,
             destination: write.destination,
+            destination_version: next_destination_version,
             turns,
             updated_at: Utc::now(),
         };
@@ -566,6 +580,7 @@ fn merge_panel_write(
         generation: existing.generation,
         handoff_session_id,
         destination: write.destination,
+        destination_version: existing.destination_version.max(write.destination_version),
         turns,
         updated_at: Utc::now(),
     }
@@ -595,7 +610,9 @@ pub fn reset_panel_session(
             session.conversation_id == conversation_id && session.agent_id == agent_id
         })
         .map(|index| sessions.remove(index));
-    let revision = existing.map_or(1, |session| session.revision + 1);
+    let (revision, destination_version) = existing.map_or((1, 0), |session| {
+        (session.revision + 1, session.destination_version)
+    });
     let cleared = SavedPanelSession {
         conversation_id: conversation_id.to_owned(),
         agent_id: agent_id.to_owned(),
@@ -605,6 +622,7 @@ pub fn reset_panel_session(
         generation,
         handoff_session_id: None,
         destination: None,
+        destination_version,
         turns: Vec::new(),
         updated_at: Utc::now(),
     };
@@ -736,6 +754,7 @@ mod tests {
             context_sent: true,
             handoff: HandoffWrite::Keep,
             destination: None,
+            destination_version: 0,
             turns: committed
                 .iter()
                 .map(|turn| PanelTurnWrite {
@@ -1079,6 +1098,7 @@ mod tests {
                 generation: 0,
                 handoff_session_id: None,
                 destination: None,
+                destination_version: 0,
                 turns: Vec::new(),
                 updated_at: future,
             })
@@ -1431,5 +1451,36 @@ mod tests {
         .unwrap();
         assert_eq!(restored_evicted.session_id.as_deref(), Some("sid-evicted"));
         assert_eq!(restored_evicted.handoff_session_id, None);
+    }
+
+    #[test]
+    fn stale_destination_version_cannot_replace_a_newer_destination_record() {
+        let store = Store::open_in_memory().unwrap();
+        // Initial save at destination X (version 0).
+        let mut x_initial = write(0, SessionIdWrite::Keep, &[], &[turn("t1", "X1", "A1")]);
+        x_initial.destination = Some("openai:https://x.example/v1".to_owned());
+        let saved_x = upsert_panel_session(&store, x_initial).unwrap();
+        assert_eq!(saved_x.destination_version, 0);
+
+        // User switches endpoint to Y: Pane B saves for Y (bumps version to 1).
+        let mut y_write = write(0, SessionIdWrite::Keep, &[], &[turn("t2", "Y1", "B1")]);
+        y_write.destination = Some("openai:https://y.example/v1".to_owned());
+        y_write.destination_version = 1;
+        let saved_y = upsert_panel_session(&store, y_write).unwrap();
+        assert_eq!(saved_y.destination_version, 1);
+        assert_eq!(prompts(&saved_y), ["Y1"]);
+
+        // Pane A's stale queued save for X (same generation 0, older version 0) arrives late and
+        // must NOT replace Y's saved record.
+        let mut stale_x = write(0, SessionIdWrite::Keep, &[], &[turn("t3", "X2", "A2")]);
+        stale_x.destination = Some("openai:https://x.example/v1".to_owned());
+        stale_x.destination_version = 0;
+        let after_stale = upsert_panel_session(&store, stale_x).unwrap();
+        assert_eq!(
+            after_stale.destination.as_deref(),
+            Some("openai:https://y.example/v1")
+        );
+        assert_eq!(after_stale.destination_version, 1);
+        assert_eq!(prompts(&after_stale), ["Y1"]);
     }
 }

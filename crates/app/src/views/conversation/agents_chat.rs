@@ -61,16 +61,11 @@ const INTERRUPT_FALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::fro
 /// reuses the native session sooner.
 const RETIRE_GRACE: std::time::Duration = std::time::Duration::from_secs(45);
 
-const HANDOFF_IN_PROGRESS: &str =
-    "This chat's agent session is being opened in a terminal. Ask again once that has finished.";
-
-const RESET_IN_PROGRESS: &str = "New chat is still being saved. Try again in a moment.";
-
-const STOP_UNCONFIRMED: &str = "The agent's previous process for this chat could not be confirmed stopped, so its session was not reopened. Ask again to start a new session.";
-
-const SESSION_BUSY_ELSEWHERE: &str = "Another window is currently answering on this agent session. Wait for it to finish and try again.";
-
-const SESSION_ALREADY_HANDED_OFF: &str = "This agent session was already opened in a terminal.";
+const HANDOFF_IN_PROGRESS_KEY: &str = "conversation.agents.handoff_in_progress";
+const RESET_IN_PROGRESS_KEY: &str = "conversation.agents.reset_in_progress";
+const STOP_UNCONFIRMED_KEY: &str = "conversation.agents.stop_unconfirmed";
+const SESSION_BUSY_ELSEWHERE_KEY: &str = "conversation.agents.session_busy_elsewhere";
+const SESSION_ALREADY_HANDED_OFF_KEY: &str = "conversation.agents.session_already_handed_off";
 
 /// Normalizes an API endpoint URL for destination fingerprinting: trims whitespace and trailing
 /// slashes, lowercases only the scheme and host, and preserves path/query case as written so
@@ -153,6 +148,9 @@ struct PanelSessionRegistry {
     /// Recently rolled-back handoffs keyed by `(chat id, agent id)` -> `(generation, session_id)`
     /// so sibling panes that loaded the temporary detach refresh their session before asking.
     rolled_back_handoffs: HashMap<(String, String), (u64, String)>,
+    /// Monotonic destination version per `agent_id` so editing an API profile's endpoint in place
+    /// advances the version across all panes and prevents stale sibling saves from replacing it.
+    destination_versions: HashMap<String, u64>,
 }
 
 impl Global for PanelSessionRegistry {}
@@ -471,6 +469,7 @@ pub(super) struct AgentsChatPane {
     open: bool,
     loaded_key: Option<(String, String)>,
     loaded_destination: Option<String>,
+    destination_version: u64,
     session_id: Option<String>,
     /// The store generation this view loaded (bumped by New chat in any view).
     store_generation: u64,
@@ -851,7 +850,7 @@ impl ConversationView {
                 self.agents_chat.handoff_session_id = Some(session_id);
             }
             self.app.update(cx, |state, cx| {
-                state.raise_notice(SESSION_ALREADY_HANDED_OFF.to_owned(), None, cx)
+                state.raise_notice(tr(SESSION_ALREADY_HANDED_OFF_KEY), None, cx)
             });
             cx.notify();
             return;
@@ -869,7 +868,7 @@ impl ConversationView {
         // session this pane shows.
         if self.reset_pending_elsewhere(cx) {
             self.app.update(cx, |state, cx| {
-                state.raise_notice(RESET_IN_PROGRESS.to_owned(), None, cx)
+                state.raise_notice(tr(RESET_IN_PROGRESS_KEY), None, cx)
             });
             return;
         }
@@ -880,7 +879,7 @@ impl ConversationView {
             .contains(&registry_key)
         {
             self.app.update(cx, |state, cx| {
-                state.raise_notice(STOP_UNCONFIRMED.to_owned(), None, cx)
+                state.raise_notice(tr(STOP_UNCONFIRMED_KEY), None, cx)
             });
             return;
         }
@@ -892,7 +891,7 @@ impl ConversationView {
             .insert(registry_key.clone())
         {
             self.app.update(cx, |state, cx| {
-                state.raise_notice(HANDOFF_IN_PROGRESS.to_owned(), None, cx)
+                state.raise_notice(tr(HANDOFF_IN_PROGRESS_KEY), None, cx)
             });
             return;
         }
@@ -974,7 +973,7 @@ impl ConversationView {
                         this.agents_chat.handoff_pending = None;
                     }
                     this.app.update(cx, |state, cx| {
-                        state.raise_notice(RESET_IN_PROGRESS.to_owned(), None, cx)
+                        state.raise_notice(tr(RESET_IN_PROGRESS_KEY), None, cx)
                     });
                     cx.notify();
                     return None;
@@ -990,7 +989,7 @@ impl ConversationView {
                         this.forget_unconfirmed_session(&chat_id, &loaded_agent, &session_id, cx);
                     }
                     this.app.update(cx, |state, cx| {
-                        state.raise_notice(STOP_UNCONFIRMED.to_owned(), None, cx)
+                        state.raise_notice(tr(STOP_UNCONFIRMED_KEY), None, cx)
                     });
                     cx.notify();
                     return None;
@@ -1023,6 +1022,7 @@ impl ConversationView {
                     context_sent: false,
                     handoff: HandoffWrite::Set(session_id.clone()),
                     destination: pane.loaded_destination.clone(),
+                    destination_version: pane.destination_version,
                     turns: pane
                         .turns
                         .iter()
@@ -1047,7 +1047,13 @@ impl ConversationView {
                     }),
                     cx,
                 );
-                Some((store, chat_id, loaded_agent, restore_context_sent, result_rx))
+                Some((
+                    store,
+                    chat_id,
+                    loaded_agent,
+                    restore_context_sent,
+                    result_rx,
+                ))
             });
 
             let Some((store, chat_id, loaded_agent, restore_context_sent, result_rx)) =
@@ -1087,7 +1093,10 @@ impl ConversationView {
                             .remove(&registry_key);
                         this.app.update(cx, |state, cx| {
                             state.raise_notice(
-                                format!("Could not save agent chat handoff: {error}"),
+                                tr_with(
+                                    "conversation.agents.handoff_save_failed",
+                                    &[("error", error.as_str())],
+                                ),
                                 None,
                                 cx,
                             )
@@ -1109,7 +1118,9 @@ impl ConversationView {
                 Launched,
                 Rollback {
                     launch_failed: bool,
-                    rx: Option<tokio::sync::oneshot::Receiver<Result<Option<SavedPanelSession>, String>>>,
+                    rx: Option<
+                        tokio::sync::oneshot::Receiver<Result<Option<SavedPanelSession>, String>>,
+                    >,
                 },
             }
 
@@ -1304,12 +1315,14 @@ impl ConversationView {
                         restore_context_sent,
                     };
                     let notice = if launch_failed {
-                        format!(
-                            "The saved agent session remains detached because rolling back the handoff failed ({rollback_error}). Reopen the chat or click Open in terminal to retry restoring it."
+                        tr_with(
+                            "conversation.agents.handoff_rollback_failed",
+                            &[("error", rollback_error.as_str())],
                         )
                     } else {
-                        format!(
-                            "The saved agent session remains detached after cancelling handoff ({rollback_error}). Reopen the chat to retry restoring it."
+                        tr_with(
+                            "conversation.agents.handoff_cancel_rollback_failed",
+                            &[("error", rollback_error.as_str())],
                         )
                     };
                     let updated = this.update(cx, |this, cx| {
@@ -1632,6 +1645,7 @@ impl ConversationView {
             generation,
             handoff_session_id: None,
             destination: self.agents_chat.loaded_destination.clone(),
+            destination_version: self.agents_chat.destination_version,
             turns: Vec::new(),
             updated_at: Utc::now(),
         });
@@ -1781,6 +1795,7 @@ impl ConversationView {
                 generation: self.agents_chat.store_generation,
                 handoff_session_id: None,
                 destination: self.agents_chat.loaded_destination.clone(),
+                destination_version: self.agents_chat.destination_version,
                 turns: Vec::new(),
                 updated_at: Utc::now(),
             };
@@ -1856,6 +1871,21 @@ impl ConversationView {
                         && this.agents_chat.loaded_key.as_ref() == Some(&key)
                     {
                         this.agents_chat.store_generation = previous_generation;
+                        if this.agents_chat.generation == epoch {
+                            let store = this.app.read(cx).store.clone();
+                            let expected_dest = this.agents_chat.loaded_destination.clone();
+                            let restored =
+                                find_panel_session(&store, &key.0, &key.1).filter(|record| {
+                                    record.generation == previous_generation
+                                        && (record.destination == expected_dest
+                                            || (record.destination.is_none()
+                                                && expected_dest.is_none()))
+                                });
+                            if let Some(saved) = restored {
+                                this.load_saved_panel_session(Some(saved));
+                                cx.notify();
+                            }
+                        }
                     }
                     this.apply_panel_commit(&key, seq, epoch, outcome, cx)
                 });
@@ -1900,13 +1930,30 @@ impl ConversationView {
                 return false;
             }
             // The API profile's destination (`base_url` / backend) changed in place in Settings:
-            // clear in-memory history so prior Teams-derived Q&A is never replayed to the new URL.
+            // clear in-memory history and advance the shared destination version so prior
+            // Teams-derived Q&A is never replayed to the new URL and stale sibling saves cannot
+            // overwrite the new destination's record.
             self.interrupt_agents_chat();
             self.shutdown_live_session();
             let store_gen = self.agents_chat.store_generation;
+            let next_ver = {
+                let registry = cx.default_global::<PanelSessionRegistry>();
+                let current = registry
+                    .destination_versions
+                    .get(&profile.id)
+                    .copied()
+                    .unwrap_or(0)
+                    .max(self.agents_chat.destination_version);
+                let next = current.saturating_add(1);
+                registry
+                    .destination_versions
+                    .insert(profile.id.clone(), next);
+                next
+            };
             self.load_saved_panel_session(None);
             self.agents_chat.store_generation = store_gen;
             self.agents_chat.loaded_destination = expected_destination;
+            self.agents_chat.destination_version = next_ver;
             self.agents_chat.generation += 1;
             return true;
         }
@@ -1937,12 +1984,27 @@ impl ConversationView {
                 if record.destination != expected_destination
                     && (record.destination.is_some() || expected_destination.is_some()) =>
             {
+                let next_ver = {
+                    let registry = cx.default_global::<PanelSessionRegistry>();
+                    let current = registry
+                        .destination_versions
+                        .get(&profile.id)
+                        .copied()
+                        .unwrap_or(0)
+                        .max(record.destination_version);
+                    let next = current.saturating_add(1);
+                    registry
+                        .destination_versions
+                        .insert(profile.id.clone(), next);
+                    next
+                };
                 (
                     Some(SavedPanelSession {
                         session_id: None,
                         context_sent: false,
                         handoff_session_id: None,
                         destination: expected_destination.clone(),
+                        destination_version: next_ver,
                         turns: Vec::new(),
                         ..record
                     }),
@@ -1952,6 +2014,11 @@ impl ConversationView {
             other => (other, false),
         };
         self.load_saved_panel_session(saved);
+        let shared_ver = cx
+            .try_global::<PanelSessionRegistry>()
+            .and_then(|registry| registry.destination_versions.get(&profile.id).copied())
+            .unwrap_or(0);
+        self.agents_chat.destination_version = self.agents_chat.destination_version.max(shared_ver);
         self.agents_chat.loaded_destination = expected_destination;
         self.agents_chat.loaded_snapshot_seq = if mismatched_destination {
             None
@@ -1983,6 +2050,7 @@ impl ConversationView {
                 pane.session_id = saved.session_id;
                 pane.store_generation = saved.generation;
                 pane.handoff_session_id = saved.handoff_session_id;
+                pane.destination_version = saved.destination_version;
                 pane.turns = saved
                     .turns
                     .into_iter()
@@ -1993,6 +2061,7 @@ impl ConversationView {
                 pane.session_id = None;
                 pane.store_generation = 0;
                 pane.handoff_session_id = None;
+                pane.destination_version = 0;
                 pane.sent_initial_context = false;
                 pane.turns.clear();
             }
@@ -2056,7 +2125,10 @@ impl ConversationView {
                 }
                 self.app.update(cx, |state, cx| {
                     state.raise_notice(
-                        format!("Could not save agent chat history: {error}"),
+                        tr_with(
+                            "conversation.agents.history_save_failed",
+                            &[("error", error.as_str())],
+                        ),
                         None,
                         cx,
                     )
@@ -2109,6 +2181,7 @@ impl ConversationView {
         if cleared_elsewhere {
             pane.store_generation = committed.generation;
         }
+        pane.destination_version = pane.destination_version.max(committed.destination_version);
         if cleared_elsewhere || handed_off {
             if pane.session_id.is_some() && (handed_off || pane.session_id != committed.session_id)
             {
@@ -2259,6 +2332,7 @@ impl ConversationView {
                 None => HandoffWrite::Keep,
             },
             destination: pane.loaded_destination.clone(),
+            destination_version: pane.destination_version,
             turns,
         };
         // What a restore shows until the store answers: this view's own state.
@@ -2271,6 +2345,7 @@ impl ConversationView {
             generation: pane.store_generation,
             handoff_session_id: pane.handoff_session_id.clone(),
             destination: pane.loaded_destination.clone(),
+            destination_version: pane.destination_version,
             turns: write.turns.iter().map(|turn| turn.turn.clone()).collect(),
             updated_at: Utc::now(),
         };
@@ -2394,7 +2469,7 @@ impl ConversationView {
                 generation,
                 turn_token,
                 &turn_id,
-                RESET_IN_PROGRESS.to_owned(),
+                tr(RESET_IN_PROGRESS_KEY),
                 cx,
             );
             return;
@@ -2422,7 +2497,12 @@ impl ConversationView {
         self.harvest_closed_sessions(cx);
         self.retry_pending_handoff_rollback(&chat_id, &agent_id, cx);
         self.sync_rolled_back_handoff(cx);
-        if let Some(session_id) = self.agents_chat.session_id.clone()
+        let pending_handoff_sid = self
+            .agents_chat
+            .session_id
+            .clone()
+            .or_else(|| self.agents_chat.handoff_session_id.clone());
+        if let Some(session_id) = pending_handoff_sid
             && cx
                 .default_global::<PanelSessionRegistry>()
                 .handing_off
@@ -2434,7 +2514,7 @@ impl ConversationView {
                 generation,
                 turn_token,
                 &turn_id,
-                HANDOFF_IN_PROGRESS.to_owned(),
+                tr(HANDOFF_IN_PROGRESS_KEY),
                 cx,
             );
             return;
@@ -2451,7 +2531,7 @@ impl ConversationView {
                 generation,
                 turn_token,
                 &turn_id,
-                SESSION_BUSY_ELSEWHERE.to_owned(),
+                tr(SESSION_BUSY_ELSEWHERE_KEY),
                 cx,
             );
             return;
@@ -2485,9 +2565,12 @@ impl ConversationView {
             if let Some(ignored) = agents::ignored_panel_profile(&profile)
                 && self.agents_chat.profile_notices.insert(agent_id.clone())
             {
-                let message = format!(
-                    "The Agents panel runs {} without its Codex profile \"{ignored}\": codex app-server does not accept profiles. Pick the model in the panel's model menu.",
-                    profile.name
+                let message = tr_with(
+                    "conversation.agents.codex_profile_ignored",
+                    &[
+                        ("name", profile.name.as_str()),
+                        ("profile", ignored.as_str()),
+                    ],
                 );
                 self.app
                     .update(cx, |state, cx| state.raise_notice(message, None, cx));
@@ -2578,6 +2661,7 @@ impl ConversationView {
         });
 
         let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+        let stop_unconfirmed_msg = tr(STOP_UNCONFIRMED_KEY);
         let outcome_rx = runtime::spawn(async move {
             // Wait for an older process of this session to exit. Stop ends the wait (the handles
             // stay registered, so nothing else resumes the session before it is gone).
@@ -2610,7 +2694,7 @@ impl ConversationView {
             {
                 return (
                     agents::PanelTurnOutcome::Failed {
-                        message: STOP_UNCONFIRMED.to_owned(),
+                        message: stop_unconfirmed_msg,
                         session_id: None,
                     },
                     false,
@@ -3303,7 +3387,7 @@ impl ConversationView {
                         .px(px(PANE_PADDING))
                         .pb(px(PANE_PADDING))
                         .gap(px(8.))
-                        .when(busy, |footer| {
+                        .when(self.agents_chat.stop.is_some(), |footer| {
                             footer.child(
                                 h_flex().w_full().justify_end().child(
                                     Button::new("agents-chat-stop")
@@ -3394,7 +3478,9 @@ impl ConversationView {
                     this.open_agents_chat_in_terminal(agent_id.clone(), session_id.clone(), cx);
                 }))
         });
-        let new_chat_button = (!self.agents_chat.turns.is_empty()).then(|| {
+        let new_chat_button = (!self.agents_chat.turns.is_empty()
+            || self.agents_chat.session_id.is_some())
+        .then(|| {
             Button::new("agents-chat-new")
                 .icon(IconName::Plus)
                 .ghost()
@@ -3977,6 +4063,7 @@ mod tests {
                 context_sent: false,
                 handoff: HandoffWrite::Keep,
                 destination: None,
+                destination_version: 0,
                 turns: Vec::new(),
             },
         );
@@ -3990,6 +4077,7 @@ mod tests {
                 context_sent: true,
                 handoff: HandoffWrite::Keep,
                 destination: None,
+                destination_version: 0,
                 turns: vec![PanelTurnWrite {
                     turn: saved_turn("t-earlier", "earlier"),
                     committed: false,
@@ -4080,6 +4168,7 @@ mod tests {
                 context_sent: true,
                 handoff: HandoffWrite::Keep,
                 destination: None,
+                destination_version: 0,
                 turns: vec![PanelTurnWrite {
                     turn: saved_turn("t-earlier", "earlier"),
                     committed: true,
@@ -4123,6 +4212,7 @@ mod tests {
             generation,
             handoff_session_id: None,
             destination: None,
+            destination_version: 0,
             turns: ids.iter().map(|id| saved_turn(id, id)).collect(),
             updated_at: Utc::now(),
         };
@@ -4427,6 +4517,7 @@ mod tests {
                 context_sent: false,
                 handoff: HandoffWrite::Keep,
                 destination: Some("openai:https://old.example/v1".to_owned()),
+                destination_version: 0,
                 turns: vec![PanelTurnWrite {
                     turn: saved_turn("t-secret", "Confidential question"),
                     committed: false,
@@ -4756,6 +4847,7 @@ mod tests {
                 context_sent: true,
                 handoff: HandoffWrite::Keep,
                 destination: None,
+                destination_version: 0,
                 turns: Vec::new(),
             },
         );

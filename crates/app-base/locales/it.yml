@@ -1631,6 +1631,16 @@ conversation:
     suggest_summary: "Riepiloga questa chat"
     timed_out: "L'agente ha impiegato troppo tempo ed è stato interrotto."
     title: "Agenti"
+    handoff_in_progress: "La sessione agente di questa chat si sta aprendo in un terminale. Chiedi di nuovo al termine dell'operazione."
+    reset_in_progress: "La nuova chat è ancora in fase di salvataggio. Riprova tra un momento."
+    stop_unconfirmed: "Non è stato possibile confermare l'arresto del processo precedente dell'agente per questa chat, quindi la sessione non è stata riaperta. Chiedi di nuovo per avviare una nuova sessione."
+    session_busy_elsewhere: "Un'altra finestra sta già rispondendo in questa sessione agente. Attendi che termini e riprova."
+    session_already_handed_off: "Questa sessione agente è già stata aperta in un terminale."
+    handoff_save_failed: "Impossibile salvare il trasferimento della chat agente: %{error}"
+    handoff_rollback_failed: "La sessione agente salvata rimane scollegata perché il ripristino del trasferimento non è riuscito (%{error}). Riapri la chat o fai clic su Apri sessione nel terminale per riprovare."
+    handoff_cancel_rollback_failed: "La sessione agente salvata rimane scollegata dopo l'annullamento del trasferimento (%{error}). Riapri la chat per riprovare a ripristinarla."
+    history_save_failed: "Impossibile salvare la cronologia della chat agente: %{error}"
+    codex_profile_ignored: "Il pannello Agenti esegue %{name} senza il suo profilo Codex \"%{profile}\": codex app-server non accetta profili. Scegli il modello dal menu dei modelli del pannello."
   notes:
     text: "Questa chat è solo per te... con te. Usala per le bozze, per inviarti file o per scoprire meglio le funzionalità della chat."
     title: Questo è il tuo spazio

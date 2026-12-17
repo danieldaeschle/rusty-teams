@@ -8,6 +8,7 @@ use gpui_kit::component::{
     h_flex,
     input::Textarea,
     menu::{DropdownMenu as _, PopupMenuItem},
+    switch::Switch,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -629,6 +630,7 @@ impl AgentsSettings {
 }
 
 pub(super) fn agents_chat_toggle(shown: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {
+    let switch_settings = settings.clone();
     h_flex()
         .id("show-agents-instead-of-copilot")
         .w_full()
@@ -653,7 +655,21 @@ pub(super) fn agents_chat_toggle(shown: bool, settings: Entity<AgentsSettings>) 
                         .child(tr("agents.settings.show_agents_detail")),
                 ),
         )
-        .child(switch(shown))
+        .child(
+            div()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Switch::new("show-agents-instead-of-copilot-switch")
+                        .checked(shown)
+                        .accessibility_label(tr("agents.settings.show_agents"))
+                        .on_click(move |checked, _, cx| {
+                            let checked = *checked;
+                            switch_settings.update(cx, |this, cx| {
+                                this.set_show_agents_instead_of_copilot(checked, cx)
+                            })
+                        }),
+                ),
+        )
         .on_click(move |_, _, cx| {
             settings.update(cx, |this, cx| {
                 this.set_show_agents_instead_of_copilot(!shown, cx)
