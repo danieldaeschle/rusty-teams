@@ -201,11 +201,11 @@ pub fn build_incoming(
     };
     let chat = chat_signals(store, sidebar, &record.conversation_id, my_user_id);
     let muted = is_muted_chat(sidebar, &record.conversation_id);
-    // A muted chat notifies for personal mentions only, not for @Everyone, as in Teams (MC793965).
-    let mentions_everyone = !muted
-        && !matches!(kind, ChatKind::Channel { .. })
-        && teams_core::mentions_whole_chat(record);
-    let mentions_me = mentions_me(record, my_user_id) || mentions_everyone;
+    // A muted chat notifies for personal mentions only, not for @everyone, as in Teams (MC793965).
+    let mentions_me = mentions_me(record, my_user_id)
+        || (!muted
+            && !matches!(kind, ChatKind::Channel { .. })
+            && teams_core::mentions_whole_chat(record));
     Some(Incoming {
         conversation_id: record.conversation_id.clone(),
         message_id: record.message_id.clone(),
