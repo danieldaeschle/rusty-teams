@@ -794,7 +794,7 @@ impl Render for Composer {
                 } else if this.popup_is_open() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
-                } else if this.break_line(action.shift, window, cx) {
+                } else if !action.secondary && this.break_line(action.shift, window, cx) {
                     cx.stop_propagation();
                 } else if enter_starts_line(
                     enter_behavior(
