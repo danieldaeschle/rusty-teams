@@ -6,6 +6,7 @@ pub mod source;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use app_base::agent_api::{extras, image_scale};
 use app_base::ui_locale::tr_with;
@@ -527,6 +528,10 @@ pub fn revision(conversation_id: &str, cx: &App) -> Option<mcp::Revision> {
     handle(cx)?.read(cx).hub.revision(conversation_id)
 }
 
+pub fn revision_reaches_agent(revision: &mcp::Revision, cx: &App) -> bool {
+    handle(cx).is_none_or(|api| api.read(cx).hub.revision_reaches_agent(revision))
+}
+
 pub fn mark_revision_delivered(conversation_id: &str, proposal_id: &str, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx)
@@ -617,6 +622,27 @@ fn forward_revision(revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
 }
 
 impl AgentApi {
+    /// Redraws the revision bar once the agent may have stopped calling in, and again while it still does.
+    fn watch_listening(&self, conversation_id: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(mcp::LISTEN_WINDOW + Duration::from_secs(1))
+                .await;
+            this.update(cx, |api, cx| {
+                cx.notify();
+                let still_heard = api
+                    .hub
+                    .revision(&conversation_id)
+                    .is_some_and(|revision| api.hub.revision_reaches_agent(&revision));
+                if still_heard {
+                    api.watch_listening(conversation_id, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn end_free_writing_at(
         &self,
         conversation_id: String,
@@ -737,6 +763,10 @@ impl AgentApi {
     ) {
         if let mcp::UiEvent::RevisionRequested(revision) = &event {
             forward_revision(revision, cx);
+            self.watch_listening(revision.conversation_id.clone(), cx);
+        }
+        if let mcp::UiEvent::AgentListening { conversation_id } = &event {
+            self.watch_listening(conversation_id.clone(), cx);
         }
         if let mcp::UiEvent::WakeupScheduled(wakeup) = event {
             if let Some(runs) = crate::agents::runs_handle(cx) {

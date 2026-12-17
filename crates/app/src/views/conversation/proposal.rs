@@ -115,6 +115,13 @@ impl ConversationView {
     ) -> Option<AnyElement> {
         let revision = agent_api::revision(conversation_id, cx)?;
         let agent = agent_api::agent_label(revision.agent.as_deref());
+        let take_over = (!agent_api::revision_reaches_agent(&revision, cx)).then(|| {
+            let view = cx.entity();
+            let action: CardAction = Rc::new(move |window, cx| {
+                view.update(cx, |this, cx| this.write_revision_myself(window, cx));
+            });
+            action
+        });
         let conversation_id = conversation_id.to_owned();
         let dismiss: CardAction =
             Rc::new(move |_, cx| agent_api::dismiss_revision(&conversation_id, cx));
@@ -123,10 +130,25 @@ impl ConversationView {
                 agent,
                 &revision.original_text,
                 &revision.feedback,
+                take_over,
                 dismiss,
             )
             .into_any_element(),
         )
+    }
+
+    fn write_revision_myself(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let Some(revision) = agent_api::revision(&conversation_id, cx) else {
+            return;
+        };
+        self.composer.update(cx, |composer, cx| {
+            composer.load_proposal(&revision.original_text, &[], Vec::new(), window, cx);
+            composer.focus(window, cx);
+        });
+        agent_api::dismiss_revision(&conversation_id, cx);
     }
 
     fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
