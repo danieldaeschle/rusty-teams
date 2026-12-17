@@ -1800,6 +1800,7 @@ composer:
     style_heading_3: "Überschrift 3"
   mention:
     channel: "Kanal"
+    not_in_chat: "Nicht in diesem Chat"
     tag: "Tag"
     team: "Team"
   plus:

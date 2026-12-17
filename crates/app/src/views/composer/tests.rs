@@ -1877,6 +1877,25 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn picking_someone_who_is_not_in_the_chat_types_their_name(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".into())
+            })
+        });
+        typist.type_text("ask @tobias");
+        typist.press("enter");
+        let text = typist.value();
+        assert!(
+            text.starts_with("ask Tobias") && text.ends_with(' '),
+            "{text}"
+        );
+        assert!(typist.outgoing().mentions.is_empty());
+    }
+
+    #[gpui_kit::test]
     fn a_closed_mention_picker_stays_closed_while_an_ime_composes(cx: &mut TestAppContext) {
         use gpui_kit::EntityInputHandler as _;
 

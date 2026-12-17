@@ -1800,6 +1800,7 @@ composer:
     style_heading_3: "제목 3"
   mention:
     channel: "채널"
+    not_in_chat: "이 채팅에 없음"
     tag: "태그"
     team: "팀"
   plus:

@@ -1800,6 +1800,7 @@ composer:
     style_heading_3: "Titre 3"
   mention:
     channel: "Canal"
+    not_in_chat: "Pas dans cette conversation"
     tag: "Balise"
     team: "Équipe"
   plus:
