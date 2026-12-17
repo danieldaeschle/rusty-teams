@@ -271,6 +271,8 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    /// A meeting link opened from another app before calls were ready, and since when.
+    pub link_waiting_for_calls: Option<(String, std::time::Instant)>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -537,6 +539,7 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            link_waiting_for_calls: None,
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
@@ -2028,6 +2031,7 @@ impl AppState {
                 if let Some(selection) = self.selection.clone() {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
                 }
+                self.open_link_waiting_for_calls(cx);
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);
@@ -2255,6 +2259,7 @@ impl AppState {
     pub fn switch_account(&mut self, cx: &mut Context<Self>) {
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
         app_base::account_context::clear_and_skip_profile_detection(&self.account);
+        self.link_waiting_for_calls = None;
         self.relaunch_process(cx, "switch account");
     }
 
@@ -2270,7 +2275,10 @@ impl AppState {
             browser.stop();
         }
         let mut command = std::process::Command::new(executable);
-        command.args(store::account::process().arguments()).env(
+        command.args(store::account::process().arguments());
+        // A meeting link that waits for calls opens in the next process.
+        command.args(self.waiting_link());
+        command.env(
             app_base::updater::RELAUNCH_ENV,
             std::process::id().to_string(),
         );
