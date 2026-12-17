@@ -1594,6 +1594,7 @@ conversation:
     mcp_unavailable: "無法使用 Teams 工具，因此此回答僅使用聊天訊息：%{error}"
     reset_in_progress: "新聊天仍在儲存中。請稍後再試。"
     session_already_handed_off: "此代理程式工作階段已在終端機中開啟。"
+    session_replaced_elsewhere: "另一個視窗已為此聊天啟動新的代理程式工作階段。請再按一下 [在終端機中開啟] 以開啟該工作階段。"
     session_busy_elsewhere: "另一個視窗正在此代理程式工作階段上回答。請等待它完成後再試一次。"
     stop_unconfirmed: "無法確認此聊天的代理程式先前的處理程序已停止，因此未重新開啟其工作階段。請再詢問一次以開始新的工作階段。"
   tab:

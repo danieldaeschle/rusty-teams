@@ -137,6 +137,9 @@ pub(crate) enum SessionCommand {
         fresh_prompt: String,
         events: mpsc::UnboundedSender<PanelSessionEvent>,
         done: tokio_oneshot::Sender<PanelTurnOutcome>,
+        /// Set by a Stop the caller saw before the actor took the question. An `Interrupt` sent
+        /// while the actor was still idle is dropped, so the actor checks this before sending.
+        cancel: Arc<AtomicBool>,
     },
     Interrupt,
     Shutdown,
@@ -309,6 +312,24 @@ impl PanelSession {
         fresh_prompt: String,
         events: mpsc::UnboundedSender<PanelSessionEvent>,
     ) -> PanelTurnOutcome {
+        self.ask_cancellable(
+            prompt,
+            fresh_prompt,
+            events,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+    }
+
+    /// Like [`Self::ask`], and a Stop that sets `cancel` before the actor sends the question
+    /// interrupts it even when the `Interrupt` reached the actor first (while it was idle).
+    pub async fn ask_cancellable(
+        &mut self,
+        prompt: String,
+        fresh_prompt: String,
+        events: mpsc::UnboundedSender<PanelSessionEvent>,
+        cancel: Arc<AtomicBool>,
+    ) -> PanelTurnOutcome {
         let (done_tx, done_rx) = tokio_oneshot::channel();
         if self
             .commands
@@ -317,6 +338,7 @@ impl PanelSession {
                 fresh_prompt,
                 events,
                 done: done_tx,
+                cancel,
             })
             .is_err()
         {

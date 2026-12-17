@@ -61,8 +61,9 @@ pub struct AgentProfile {
     pub open_session_command: String,
     pub mcp_config_flag: String,
     pub backend: AgentBackend,
-    /// Advanced by Settings each time the API endpoint is edited, so a later edit back to an
-    /// earlier URL is still a new destination: history saved for the old one is not restored.
+    /// Advanced by Settings each time the API endpoint (or a CLI agent's command or WSL distro) is
+    /// edited, so a later edit back to an earlier value is still a new destination: history and
+    /// native sessions saved for the old one are not restored.
     pub destination_revision: u64,
 }
 
@@ -106,7 +107,11 @@ impl AgentProfile {
     /// earlier URL), so saved Teams-derived Q&A history is never replayed to another server.
     pub fn destination(&self) -> Option<String> {
         match &self.backend {
-            AgentBackend::Command => None,
+            // Revision 0 keeps transcripts saved before revisions existed.
+            AgentBackend::Command => match self.destination_revision {
+                0 => None,
+                revision => Some(format!("cli#{revision}")),
+            },
             AgentBackend::OpenAi { base_url, .. } => {
                 let url = normalize_endpoint_url(base_url);
                 Some(match self.destination_revision {
@@ -341,5 +346,10 @@ mod tests {
         assert_ne!(back, first);
         assert_eq!(back.as_deref(), Some("openai#2:https://x.example/v1"));
         assert_eq!(AgentProfile::default().destination(), None);
+        let edited_cli = AgentProfile {
+            destination_revision: 1,
+            ..AgentProfile::default()
+        };
+        assert_eq!(edited_cli.destination().as_deref(), Some("cli#1"));
     }
 }

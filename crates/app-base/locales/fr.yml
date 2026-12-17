@@ -1638,6 +1638,7 @@ conversation:
     stop_unconfirmed: "L'arrêt du processus précédent de l'agent pour cette conversation n'a pas pu être confirmé ; la session n'a donc pas été rouverte. Posez une nouvelle question pour démarrer une nouvelle session."
     session_busy_elsewhere: "Une autre fenêtre répond actuellement dans cette session d'agent. Attendez qu'elle termine puis réessayez."
     session_already_handed_off: "Cette session d'agent a déjà été ouverte dans un terminal."
+    session_replaced_elsewhere: "Une autre fenêtre a démarré une nouvelle session d'agent pour cette conversation. Cliquez de nouveau sur Ouvrir dans le terminal pour l'ouvrir."
     handoff_save_failed: "Impossible d'enregistrer le transfert de la conversation d'agent : %{error}"
     handoff_rollback_failed: "La session d'agent enregistrée reste détachée car l'annulation du transfert a échoué (%{error}). Rouvrez la conversation ou cliquez sur Ouvrir dans le terminal pour réessayer de la restaurer."
     handoff_cancel_rollback_failed: "La session d'agent enregistrée reste détachée après l'annulation du transfert (%{error}). Rouvrez la conversation pour réessayer de la restaurer."

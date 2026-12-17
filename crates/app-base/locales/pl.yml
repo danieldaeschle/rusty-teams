@@ -1638,6 +1638,7 @@ conversation:
     stop_unconfirmed: "Nie udało się potwierdzić zatrzymania poprzedniego procesu agenta dla tego czatu, więc sesja nie została ponownie otwarta. Zapytaj ponownie, aby rozpocząć nową sesję."
     session_busy_elsewhere: "Inne okno odpowiada obecnie w tej sesji agenta. Poczekaj, aż skończy, i spróbuj ponownie."
     session_already_handed_off: "Ta sesja agenta została już otwarta w terminalu."
+    session_replaced_elsewhere: "Inne okno rozpoczęło nową sesję agenta dla tego czatu. Kliknij ponownie Otwórz w terminalu, aby ją otworzyć."
     handoff_save_failed: "Nie udało się zapisać przekazania czatu agenta: %{error}"
     handoff_rollback_failed: "Zapisana sesja agenta pozostaje odłączona, ponieważ wycofanie przekazania nie powiodło się (%{error}). Otwórz czat ponownie lub kliknij Otwórz sesję w terminalu, aby spróbować przywrócić ją ponownie."
     handoff_cancel_rollback_failed: "Zapisana sesja agenta pozostaje odłączona po anulowaniu przekazania (%{error}). Otwórz czat ponownie, aby spróbować ją przywrócić."

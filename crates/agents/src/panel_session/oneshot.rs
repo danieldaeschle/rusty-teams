@@ -27,7 +27,16 @@ pub(crate) async fn run_actor(
                 fresh_prompt,
                 events,
                 done,
+                cancel,
             } => {
+                if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                    let _ = done.send(PanelTurnOutcome::Interrupted {
+                        partial_text: String::new(),
+                        session_id: active_session_id.clone(),
+                    });
+                    continue;
+                }
                 let (outcome, should_exit) = execute_turn(
                     &config,
                     resumable,

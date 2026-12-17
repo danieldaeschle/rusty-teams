@@ -14,8 +14,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::agents::store::{
     HandoffWrite, PanelSessionWrite, PanelTurnWrite, SavedPanelSession, SavedPanelTurn,
-    SessionIdWrite, commit_panel_handoff, find_panel_session, reset_panel_session,
-    rollback_panel_handoff, upsert_panel_session,
+    SessionIdWrite, commit_panel_handoff, find_panel_session, finish_panel_handoff,
+    recover_panel_handoff, reset_panel_session, rollback_panel_handoff, upsert_panel_session,
 };
 use state::notice::errors::localize_agent_message;
 
@@ -66,6 +66,7 @@ const RESET_IN_PROGRESS_KEY: &str = "conversation.agents.reset_in_progress";
 const STOP_UNCONFIRMED_KEY: &str = "conversation.agents.stop_unconfirmed";
 const SESSION_BUSY_ELSEWHERE_KEY: &str = "conversation.agents.session_busy_elsewhere";
 const SESSION_ALREADY_HANDED_OFF_KEY: &str = "conversation.agents.session_already_handed_off";
+const SESSION_REPLACED_ELSEWHERE_KEY: &str = "conversation.agents.session_replaced_elsewhere";
 
 fn profile_destination(profile: &agents::AgentProfile) -> Option<String> {
     profile.destination()
@@ -225,7 +226,9 @@ impl PanelSessionRegistry {
     }
 
     /// Actors that ran the session and are going away (or are gone and not harvested yet), other
-    /// than `own`: a pane that resumes the session waits for them first.
+    /// than `own`. Only the tests read it: panes go through `claim_other_handles`, which also
+    /// retires idle siblings.
+    #[cfg(test)]
     fn retiring_elsewhere(
         &self,
         agent_id: &str,
@@ -260,6 +263,15 @@ impl PanelSessionRegistry {
             }
         }
         others
+    }
+
+    /// The `active_turns` key of a question starting the first native session of a chat's
+    /// generation (no session id exists yet). Session ids never contain NUL.
+    fn start_key(chat_id: &str, agent_id: &str, generation: u64) -> (String, String) {
+        (
+            agent_id.to_owned(),
+            format!("\u{0}start\u{0}{chat_id}\u{0}{generation}"),
+        )
     }
 
     fn release_active_turn(&mut self, pane: EntityId, turn_token: u64) {
@@ -502,12 +514,16 @@ struct PanelSnapshot {
     /// Turns in `session` the store has not confirmed yet. A restore marks them uncommitted, so a
     /// later save still adds them if this write fails.
     pending: HashSet<String>,
+    /// The native session the store confirmed holding. An optimistic snapshot can name a session
+    /// whose save is still queued (and may fail): a restore must not treat that one as stored.
+    confirmed_session_id: Option<String>,
 }
 
 impl PanelSnapshot {
     fn committed(seq: u64, session: SavedPanelSession) -> Self {
         Self {
             seq,
+            confirmed_session_id: session.session_id.clone(),
             session: Some(session),
             pending: HashSet::new(),
         }
@@ -1115,6 +1131,31 @@ impl ConversationView {
                 }
             };
 
+            if commit.superseded {
+                // Another pane replaced the session after this click: the store kept its session
+                // and wrote no fence. Nothing launches; the pane follows the store.
+                let saved = commit.saved;
+                let _ = this.update(cx, |this, cx| {
+                    if this.agents_chat.handoff_pending == Some(epoch) {
+                        this.agents_chat.handoff_pending = None;
+                    }
+                    cx.default_global::<PanelSessionRegistry>()
+                        .handing_off
+                        .remove(&registry_key);
+                    if this.agents_chat.loaded_key.as_ref()
+                        == Some(&(saved.conversation_id.clone(), saved.agent_id.clone()))
+                        && this.agents_chat.store_generation == saved.generation
+                    {
+                        this.reconcile_with_commit(saved);
+                    }
+                    this.app.update(cx, |state, cx| {
+                        state.raise_notice(tr(SESSION_REPLACED_ELSEWHERE_KEY), None, cx)
+                    });
+                    cx.notify();
+                });
+                return;
+            }
+
             enum HandoffPhase2 {
                 Launched,
                 Rollback {
@@ -1129,6 +1170,7 @@ impl ConversationView {
             // handoff is cancelled before launch (agent/chat switch, pane close, sibling reset)
             // or launch fails immediately, conditionally roll back only what this commit changed.
             let rollback_store = store.clone();
+            let finish_store = store.clone();
             let rollback_chat = chat_id.clone();
             let rollback_agent = loaded_agent.clone();
             let rollback_sid = session_id.clone();
@@ -1231,6 +1273,24 @@ impl ConversationView {
                 this.agents_chat.seen_message_ids.clear();
                 this.agents_chat.handoff_session_id = Some(session_id.clone());
                 this.reconcile_with_commit(commit.saved);
+                // The terminal launched: the next load must not roll this handoff back.
+                let (finish_chat, finish_agent, finish_sid) =
+                    (chat_id.clone(), loaded_agent.clone(), session_id.clone());
+                this.enqueue_panel_persist(
+                    Box::new(move || {
+                        if let Err(error) = finish_panel_handoff(
+                            &finish_store,
+                            &finish_chat,
+                            &finish_agent,
+                            &finish_sid,
+                        ) {
+                            log::warn!(
+                                "agents panel: could not record the finished handoff: {error}"
+                            );
+                        }
+                    }),
+                    cx,
+                );
                 cx.notify();
                 HandoffPhase2::Launched
             });
@@ -1451,6 +1511,28 @@ impl ConversationView {
         self.cancel_pending_handoff();
     }
 
+    /// The pane's window is closing. What streamed so far is saved as a stopped answer, the turn
+    /// is interrupted, its actor retired, and the pane's claims on native sessions released.
+    /// The actors still tearing down are handed to the shared registry, so the other panes wait
+    /// for them before they reuse a session and record the ones that could not be stopped.
+    pub(crate) fn dispose_agents_chat(&mut self, cx: &mut Context<Self>) {
+        self.persist_in_flight_partial(cx);
+        self.agents_chat.open = false;
+        self.interrupt_agents_chat();
+        self.cancel_pending_handoff();
+        self.shutdown_live_session();
+        self.harvest_closed_sessions(cx);
+        let retiring = std::mem::take(&mut self.agents_chat.retiring_sessions);
+        let pane = cx.entity_id();
+        let registry = cx.default_global::<PanelSessionRegistry>();
+        registry.release_pane_active_turns(pane);
+        for (session, agent, handle) in retiring {
+            if let Some(session) = session {
+                registry.register_live(&agent, &session, handle);
+            }
+        }
+    }
+
     /// Closing the panel cancels an Open in terminal that has not launched yet. Its next phase sees
     /// the new sequence and stops; if its detach was already stored, it is rolled back.
     fn cancel_pending_handoff(&mut self) {
@@ -1606,11 +1688,13 @@ impl ConversationView {
         // sessions they could not confirm stopped.
         if let Some(live) = self.agents_chat.live_session.take() {
             retire_in_background(&live.interrupt);
-            // A session New chat cleared mid-answer is still the one the process holds.
-            let ran = self
-                .agents_chat
-                .session_id
+            // The session the process holds: the one it was started on or reported, which can
+            // differ from the pane's after it followed the store to another one. A session New
+            // chat cleared mid-answer is still the one the process holds.
+            let ran = live
+                .native_session
                 .clone()
+                .or_else(|| self.agents_chat.session_id.clone())
                 .or_else(|| self.agents_chat.retire_after_turn.clone());
             self.agents_chat
                 .retiring_sessions
@@ -1696,6 +1780,7 @@ impl ConversationView {
             handoff_session_id: None,
             destination: self.agents_chat.loaded_destination.clone(),
             destination_version: self.agents_chat.destination_version,
+            pending_handoff: None,
             turns: Vec::new(),
             updated_at: Utc::now(),
         });
@@ -1848,6 +1933,7 @@ impl ConversationView {
                 handoff_session_id: None,
                 destination: self.agents_chat.loaded_destination.clone(),
                 destination_version: self.agents_chat.destination_version,
+                pending_handoff: None,
                 turns: Vec::new(),
                 updated_at: Utc::now(),
             };
@@ -2019,21 +2105,26 @@ impl ConversationView {
             self.agents_chat.generation += 1;
         }
         self.agents_chat.loaded_key = Some(key.clone());
-        let (saved, pending, snapshot_seq) = match self.agents_chat.session_snapshots.get(&key) {
-            Some(snapshot) => (
-                snapshot.session.clone(),
-                snapshot.pending.clone(),
-                Some(snapshot.seq),
-            ),
-            None => {
-                let store = self.app.read(cx).store.clone();
-                (
-                    find_panel_session(&store, &chat_id, &profile.id),
-                    HashSet::new(),
-                    None,
-                )
-            }
-        };
+        let (saved, pending, snapshot_seq, confirmed_session) =
+            match self.agents_chat.session_snapshots.get(&key) {
+                Some(snapshot) => (
+                    snapshot.session.clone(),
+                    snapshot.pending.clone(),
+                    Some(snapshot.seq),
+                    Some(snapshot.confirmed_session_id.clone()),
+                ),
+                None => {
+                    let store = self.app.read(cx).store.clone();
+                    let saved = self.recover_interrupted_handoff(
+                        &store,
+                        &chat_id,
+                        &profile.id,
+                        find_panel_session(&store, &chat_id, &profile.id),
+                        cx,
+                    );
+                    (saved, HashSet::new(), None, None)
+                }
+            };
         let (saved, mismatched_destination) = match saved {
             Some(record)
                 if record.destination != expected_destination
@@ -2069,6 +2160,9 @@ impl ConversationView {
             other => (other, false),
         };
         self.load_saved_panel_session(saved);
+        if let Some(confirmed) = confirmed_session.filter(|_| !mismatched_destination) {
+            self.agents_chat.stored_session_id = confirmed;
+        }
         let shared_ver = cx
             .try_global::<PanelSessionRegistry>()
             .and_then(|registry| registry.destination_versions.get(&profile.id).copied())
@@ -2235,6 +2329,60 @@ impl ConversationView {
         cx.notify();
     }
 
+    /// A stored handoff whose terminal launch was never confirmed, and that no pane of this run is
+    /// handling (the app quit between the detach and the launch, or its rollback write failed and
+    /// the app quit before the retry): roll it back so the session is not lost.
+    fn recover_interrupted_handoff(
+        &mut self,
+        store: &Arc<store::Store>,
+        chat_id: &str,
+        agent_id: &str,
+        saved: Option<SavedPanelSession>,
+        cx: &mut Context<Self>,
+    ) -> Option<SavedPanelSession> {
+        let pending = saved.as_ref()?.pending_handoff.clone();
+        let Some(pending) = pending else {
+            return saved;
+        };
+        let registry = cx.default_global::<PanelSessionRegistry>();
+        let key = PanelSessionRegistry::key(agent_id, &pending.session_id);
+        if registry.handing_off.contains(&key)
+            || registry.handed_off.contains(&key)
+            || registry
+                .pending_handoff_rollbacks
+                .contains_key(&(chat_id.to_owned(), agent_id.to_owned()))
+        {
+            return saved;
+        }
+        match recover_panel_handoff(store, chat_id, agent_id) {
+            Ok(Some(recovered)) => Some(recovered),
+            Ok(None) => saved,
+            Err(error) => {
+                log::warn!("agents panel: could not roll back an unfinished handoff: {error}");
+                saved
+            }
+        }
+    }
+
+    /// Reconciles the loaded transcript with what the store holds now, when it is still the same
+    /// chat, agent, generation and destination.
+    fn refresh_agents_chat_from_store(&mut self, cx: &mut Context<Self>) {
+        let Some((chat_id, agent_id)) = self.agents_chat.loaded_key.clone() else {
+            return;
+        };
+        let store = self.app.read(cx).store.clone();
+        let Some(saved) = find_panel_session(&store, &chat_id, &agent_id) else {
+            return;
+        };
+        if saved.generation != self.agents_chat.store_generation
+            || saved.destination != self.agents_chat.loaded_destination
+            || saved.destination_version < self.agents_chat.destination_version
+        {
+            return;
+        }
+        self.reconcile_with_commit(saved);
+    }
+
     fn reconcile_with_commit(&mut self, committed: SavedPanelSession) {
         let pane = &mut self.agents_chat;
         // New chat ran in another view (this view's native session and context are gone), or
@@ -2265,18 +2413,28 @@ impl ConversationView {
         // This view still runs the session it last saw stored, and another view has replaced or
         // detached it since: follow the store (a new actor loads its session on the next question).
         // A running answer keeps its session until it settles.
+        let running = pane.turns.iter().any(|turn| turn.answer.is_running());
         if !cleared_elsewhere
             && !handed_off
             && pane.session_id.is_some()
             && pane.session_id == pane.stored_session_id
             && committed.session_id != pane.session_id
-            && !pane.turns.iter().any(|turn| turn.answer.is_running())
+            && !running
         {
             pane.session_id = committed.session_id.clone();
             pane.sent_initial_context = committed.context_sent;
             pane.seen_message_ids.clear();
         }
-        pane.stored_session_id = committed.session_id.clone();
+        // While an answer still runs on the session this view last saw stored, that session stays
+        // the one it reports: its settling save must stay an observation, not replace the newer
+        // session another view stored meanwhile. The view follows the store once it settles.
+        let observing_while_running = running
+            && pane.session_id.is_some()
+            && pane.session_id == pane.stored_session_id
+            && committed.session_id != pane.session_id;
+        if !observing_while_running {
+            pane.stored_session_id = committed.session_id.clone();
+        }
         if pane.detached_session.is_some() && committed.session_id != pane.detached_session {
             // The store no longer holds the detached session: the detach is done (or moot).
             pane.detached_session = None;
@@ -2428,6 +2586,7 @@ impl ConversationView {
             handoff_session_id: pane.handoff_session_id.clone(),
             destination: pane.loaded_destination.clone(),
             destination_version: pane.destination_version,
+            pending_handoff: None,
             turns: write.turns.iter().map(|turn| turn.turn.clone()).collect(),
             updated_at: Utc::now(),
         };
@@ -2447,6 +2606,7 @@ impl ConversationView {
                 seq,
                 session: Some(optimistic),
                 pending,
+                confirmed_session_id: self.agents_chat.stored_session_id.clone(),
             },
         );
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
@@ -2499,6 +2659,9 @@ impl ConversationView {
         self.restore_agents_chat_if_needed(cx);
         // Turns New chat cleared in another pane must not reach the prompt.
         self.sync_reset_generation(cx);
+        // Answers another pane saved since are part of the history this question builds on, and
+        // a session another pane stored since replaces one this pane only observed.
+        self.refresh_agents_chat_from_store(cx);
         let history = chat_history(&self.agents_chat.turns);
         self.interrupt_agents_chat();
         let generation = self.agents_chat.generation;
@@ -2662,12 +2825,28 @@ impl ConversationView {
             return;
         }
         let pane_id = cx.entity_id();
-        if let Some(session_id) = self.agents_chat.session_id.clone()
+        // A question that starts the chat's first native session reserves the start, so a sibling
+        // pane asking before this one's session is stored waits instead of starting a second
+        // session whose answers the stored one would never see.
+        let start_key =
+            PanelSessionRegistry::start_key(&chat_id, &agent_id, self.agents_chat.store_generation);
+        let start_busy_elsewhere = self.agents_chat.session_id.is_none()
             && cx
                 .default_global::<PanelSessionRegistry>()
                 .active_turns
-                .get(&PanelSessionRegistry::key(&agent_id, &session_id))
-                .is_some_and(|(owner, _)| *owner != pane_id)
+                .get(&start_key)
+                .is_some_and(|(owner, _)| *owner != pane_id);
+        if start_busy_elsewhere
+            || self
+                .agents_chat
+                .session_id
+                .clone()
+                .is_some_and(|session_id| {
+                    cx.default_global::<PanelSessionRegistry>()
+                        .active_turns
+                        .get(&PanelSessionRegistry::key(&agent_id, &session_id))
+                        .is_some_and(|(owner, _)| *owner != pane_id)
+                })
         {
             self.settle_agents_chat_failed(
                 generation,
@@ -2777,6 +2956,11 @@ impl ConversationView {
                 PanelSessionRegistry::key(&agent_id, &session_id),
                 (pane_id, turn_token),
             );
+        } else {
+            // Held until this turn settles: by then its session is stored for siblings to adopt.
+            cx.default_global::<PanelSessionRegistry>()
+                .active_turns
+                .insert(start_key, (pane_id, turn_token));
         }
         // A session shut down earlier may still be tearing down its process, or another window may
         // hold an idle live actor for the same native session. Retire and await all of them before
@@ -2860,7 +3044,12 @@ impl ConversationView {
                     unconfirmed,
                 );
             }
-            let ask = session.ask(turn_prompt, fresh_prompt, event_tx);
+            let ask = session.ask_cancellable(
+                turn_prompt,
+                fresh_prompt,
+                event_tx,
+                Arc::clone(&task_cancelled),
+            );
             tokio::pin!(ask);
             let timeout = tokio::time::sleep(ANSWER_TIMEOUT);
             tokio::pin!(timeout);
@@ -3218,10 +3407,14 @@ impl ConversationView {
                     self.agents_chat.live_session.as_ref().is_some_and(|live| {
                         live.store_generation != self.agents_chat.store_generation
                     });
-                if predates_reset && self.agents_chat.retire_after_turn.is_none() {
-                    // A New chat in another pane ran after this actor started: the session holds
-                    // the old context. The answer settles; the session is retired, not adopted.
-                    self.agents_chat.retire_after_turn = Some(session_id.clone());
+                if predates_reset {
+                    // A New chat in another pane ran after this actor started: whatever session it
+                    // reports (a resumed one, or the fresh one it fell back to) holds pre-reset
+                    // context. The answer settles; the actor is retired and no id is adopted.
+                    if self.agents_chat.retire_after_turn.is_none() {
+                        self.agents_chat.retire_after_turn = Some(session_id);
+                    }
+                    return;
                 }
                 let registry = cx.default_global::<PanelSessionRegistry>();
                 if self.agents_chat.retire_after_turn.as_deref() == Some(session_id.as_str())
@@ -3354,6 +3547,10 @@ impl ConversationView {
                 live.native_session = Some(session_id.to_owned());
             }
         }
+        // The chat context reached a session this pane keeps only when the turn ran on it: a
+        // session retired after the turn (New chat elsewhere, or a pre-reset actor) took it along,
+        // and the next session must get the context again.
+        let context_kept = !predates_reset && retired.is_none();
         let Some(turn) = self
             .agents_chat
             .turns
@@ -3365,8 +3562,10 @@ impl ConversationView {
         match outcome {
             agents::PanelTurnOutcome::Completed { final_text, .. } => {
                 turn.answer = AgentsAnswer::ready(final_text);
-                self.agents_chat.sent_initial_context = true;
-                self.agents_chat.seen_message_ids.extend(thread_ids);
+                if context_kept {
+                    self.agents_chat.sent_initial_context = true;
+                    self.agents_chat.seen_message_ids.extend(thread_ids);
+                }
                 self.persist_agents_chat_tracked(chat_id, agent_id, cx);
             }
             agents::PanelTurnOutcome::Interrupted { partial_text, .. } => {
@@ -3380,10 +3579,10 @@ impl ConversationView {
                 };
                 let had_partial = !effective_partial.trim().is_empty();
                 turn.answer = AgentsAnswer::stopped(effective_partial, timed_out);
-                if had_partial {
+                if context_kept && had_partial {
                     self.agents_chat.sent_initial_context = true;
                     self.agents_chat.seen_message_ids.extend(thread_ids);
-                } else if timed_out {
+                } else if context_kept && timed_out {
                     // On an unacknowledged timeout before any output, keep `seen_message_ids`
                     // unchanged so messages stay eligible for resend with the overlap wording.
                     self.agents_chat.sent_initial_context = true;
@@ -4409,6 +4608,7 @@ mod tests {
             handoff_session_id: None,
             destination: None,
             destination_version: 0,
+            pending_handoff: None,
             turns: ids.iter().map(|id| saved_turn(id, id)).collect(),
             updated_at: Utc::now(),
         };
@@ -5062,6 +5262,7 @@ mod tests {
                         seq: 9,
                         session: None,
                         pending: HashSet::new(),
+                        confirmed_session_id: None,
                     },
                 );
                 cx.default_global::<super::PanelSessionRegistry>()

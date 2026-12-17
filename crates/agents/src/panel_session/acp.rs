@@ -1076,8 +1076,14 @@ pub(crate) async fn run_actor(
                 fresh_prompt,
                 events,
                 done,
+                cancel,
             } => {
-                match drain_queued_cancel(&mut commands, active_session_id.as_deref()) {
+                let pending = if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    PendingCancel::Interrupt
+                } else {
+                    drain_queued_cancel(&mut commands, active_session_id.as_deref())
+                };
+                match pending {
                     PendingCancel::None => {}
                     PendingCancel::Interrupt => {
                         let _ = events.send(PanelSessionEvent::TurnInterrupted);

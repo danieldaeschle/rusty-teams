@@ -1638,6 +1638,7 @@ conversation:
     stop_unconfirmed: "Der vorherige Agentenprozess für diesen Chat konnte nicht sicher beendet werden, daher wurde die Sitzung nicht erneut geöffnet. Fragen Sie erneut, um eine neue Sitzung zu starten."
     session_busy_elsewhere: "Ein anderes Fenster antwortet gerade in dieser Agenten-Sitzung. Warten Sie, bis es fertig ist, und versuchen Sie es erneut."
     session_already_handed_off: "Diese Agenten-Sitzung wurde bereits in einem Terminal geöffnet."
+    session_replaced_elsewhere: "Ein anderes Fenster hat eine neue Agentensitzung für diesen Chat gestartet. Klicke erneut auf „Im Terminal öffnen“, um diese zu öffnen."
     handoff_save_failed: "Die Übergabe des Agenten-Chats konnte nicht gespeichert werden: %{error}"
     handoff_rollback_failed: "Die gespeicherte Agenten-Sitzung bleibt getrennt, da das Zurücksetzen der Übergabe fehlgeschlagen ist (%{error}). Öffnen Sie den Chat erneut oder klicken Sie auf Im Terminal öffnen, um die Wiederherstellung erneut zu versuchen."
     handoff_cancel_rollback_failed: "Die gespeicherte Agenten-Sitzung bleibt nach dem Abbrechen der Übergabe getrennt (%{error}). Öffnen Sie den Chat erneut, um die Wiederherstellung erneut zu versuchen."

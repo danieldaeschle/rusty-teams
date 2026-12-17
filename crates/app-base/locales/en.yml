@@ -1638,6 +1638,7 @@ conversation:
     stop_unconfirmed: "The agent's previous process for this chat could not be confirmed stopped, so its session was not reopened. Ask again to start a new session."
     session_busy_elsewhere: "Another window is currently answering on this agent session. Wait for it to finish and try again."
     session_already_handed_off: "This agent session was already opened in a terminal."
+    session_replaced_elsewhere: "Another window started a new agent session for this chat. Click Open in terminal again to open that one."
     handoff_save_failed: "Could not save agent chat handoff: %{error}"
     handoff_rollback_failed: "The saved agent session remains detached because rolling back the handoff failed (%{error}). Reopen the chat or click Open in terminal to retry restoring it."
     handoff_cancel_rollback_failed: "The saved agent session remains detached after cancelling handoff (%{error}). Reopen the chat to retry restoring it."

@@ -1638,6 +1638,7 @@ conversation:
     stop_unconfirmed: "Bu sohbet için agent'ın önceki işleminin durduğu doğrulanamadığından oturum yeniden açılmadı. Yeni bir oturum başlatmak için yeniden sorun."
     session_busy_elsewhere: "Başka bir pencere şu anda bu agent oturumunda yanıt veriyor. Bitmesini bekleyip tekrar deneyin."
     session_already_handed_off: "Bu agent oturumu zaten bir terminalde açıldı."
+    session_replaced_elsewhere: "Başka bir pencere bu sohbet için yeni bir ajan oturumu başlattı. Onu açmak için Terminalde aç'a yeniden tıklayın."
     handoff_save_failed: "Agent sohbet aktarımı kaydedilemedi: %{error}"
     handoff_rollback_failed: "Aktarım geri alınamadığı için kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın veya Terminalde aç'a tıklayın."
     handoff_cancel_rollback_failed: "Aktarım iptal edildikten sonra kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın."

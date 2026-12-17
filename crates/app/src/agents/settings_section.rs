@@ -316,6 +316,16 @@ impl AgentsSettings {
                                 agent.destination_revision.saturating_add(1);
                         }
                     } else {
+                        // Another command or distro is another agent: its saved transcript and
+                        // native session must not be resumed or replayed by the new one.
+                        let distro_changed = matches!(
+                            &agent.environment,
+                            Environment::Wsl { distro: Some(current) } if *current != distro
+                        );
+                        if agent.command.trim() != command.trim() || distro_changed {
+                            agent.destination_revision =
+                                agent.destination_revision.saturating_add(1);
+                        }
                         agent.command = command;
                         agent.open_session_command = open_session;
                         agent.mcp_config_flag = mcp_flag;
