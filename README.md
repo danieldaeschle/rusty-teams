@@ -23,7 +23,13 @@
 
 ## Install
 
-Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
+On Linux and macOS, run:
+
+```sh
+curl -fsSL https://danieldaeschle.github.io/rusty-teams/install | sh
+```
+
+On Linux it installs the package for your distro; on a Mac it installs the app to /Applications. Add `-s -- --nightly` after `sh` for the newest nightly. On Windows, run the installer from [Releases](https://github.com/danieldaeschle/rusty-teams/releases). Every other build is on the Releases page too. Then sign in with your work account.
 
 On macOS you can also install it with Homebrew. `brew upgrade` then picks up new releases:
 
