@@ -401,6 +401,9 @@ settings:
     all_chats: "所有聊天"
     calendar: "行事曆與會議"
     calendar_detail: "時間、標題、主辦人、加入連結"
+    calendar_details: "行事曆詳細資料"
+    calendar_details_detail: "描述、出席者、位置與 iCal UID；他人撰寫的文字不受信任"
+    calendar_details_needs_calendar: "請先開啟行事曆和會議"
     channels: "頻道"
     channels_selected: "已選取 %{count} 個"
     chats: "聊天"
@@ -691,6 +694,7 @@ calls:
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
   chrome:
+    no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
     audio_call: 語音通話
     call_options: 通話選項
@@ -2457,6 +2461,7 @@ channel_dialog:
   private: "私人：僅限特定團隊成員存取"
   standard: "標準：團隊中的所有人皆可存取"
 chat_menu:
+  move_failed: "無法變更區段。"
   all_new_messages: "所有新訊息"
   desktop_match: "符合所有聊天的設定"
   desktop_off: "不要接收桌面通知"
