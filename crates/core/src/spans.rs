@@ -73,6 +73,9 @@ pub enum Span {
     CustomEmoji {
         name: String,
         url: String,
+        /// A standard Teams emoji's glyph, for text-only places such as previews. The chat still
+        /// draws its picture.
+        glyph: Option<String>,
     },
     Quote {
         message_id: Option<String>,
@@ -772,10 +775,12 @@ fn graph_emoji_image(id: &str, name: &str) -> Option<String> {
     Some(chatsvc::custom_emoji(&format!("{name};{object}"))?.image_url())
 }
 
-/// The glyph of a standard Teams emoji, by id, as its reactions show it: an org emoji may share its
-/// name with one. `None` for a Teams code like `(oreo)`, which has no glyph.
+/// The glyph of a standard Teams emoji, by id. `None` when the glyph only stands in for it
+/// (`stingray` is listed as 🙂) or is a Teams code like `(oreo)`.
 fn standard_glyph(id: &str) -> Option<String> {
-    chatsvc::reaction_glyph_for_key(id).filter(|glyph| !glyph.is_ascii())
+    chatsvc::reaction_glyph_for_key(id)
+        .filter(|glyph| !glyph.is_ascii())
+        .filter(|glyph| chatsvc::reaction_key(glyph).as_deref() == Some(id))
 }
 
 fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
@@ -787,11 +792,8 @@ fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         spans.push(Span::CustomEmoji {
             name: emoji.name.to_owned(),
             url: emoji.image_url(),
+            glyph: None,
         });
-        return;
-    }
-    if let Some(glyph) = id.and_then(standard_glyph) {
-        push_text(spans, &glyph);
         return;
     }
     let name = value.attr("alt").unwrap_or_default().to_owned();
@@ -810,7 +812,11 @@ fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         })
         .and_then(|id| graph_emoji_image(id, &name));
     match fallback.or_else(|| source.map(str::to_owned)) {
-        Some(url) => spans.push(Span::CustomEmoji { name, url }),
+        Some(url) => spans.push(Span::CustomEmoji {
+            name,
+            url,
+            glyph: id.and_then(standard_glyph),
+        }),
         None if !name.is_empty() => push_text(spans, &format!(":{name}:")),
         None => {}
     }

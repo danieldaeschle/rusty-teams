@@ -184,6 +184,11 @@ impl Directory {
         self.images_requested.remove(key);
     }
 
+    /// Lets the next request of `key` go out at once, as after a fetch nobody waited for.
+    pub fn forget_image_request(&mut self, key: &str) {
+        self.images_requested.remove(key);
+    }
+
     pub fn set_image(&mut self, key: &str, path: &Path) {
         let size = image::image_dimensions(path).ok();
         self.images.insert(

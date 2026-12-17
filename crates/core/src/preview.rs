@@ -77,13 +77,21 @@ pub fn preview_text(html: &str) -> Option<String> {
 pub fn preview_with_emoji(html: &str) -> Option<TextPreview> {
     let mut parts = BodyParts::default();
     collect(&html_to_spans(html), &mut parts);
-    let text = collapse(&parts.text)?;
+    let edges: Vec<usize> = parts
+        .org_emoji
+        .iter()
+        .flat_map(|emoji| [emoji.range.start, emoji.range.end])
+        .collect();
+    let (text, moved) = collapse_at(&parts.text, &edges);
+    if text.is_empty() {
+        return None;
+    }
     let emoji = parts
         .org_emoji
         .into_iter()
-        .map(|emoji| PreviewEmoji {
-            range: collapsed_offset(&parts.text, emoji.range.start)
-                ..collapsed_offset(&parts.text, emoji.range.end),
+        .zip(moved.chunks_exact(2))
+        .map(|(emoji, edges)| PreviewEmoji {
+            range: edges[0]..edges[1],
             url: emoji.url,
         })
         .filter(|emoji| emoji.range.end <= text.len())
@@ -173,7 +181,10 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
                 parts.text.push(' ');
             }
             Span::Mention { name, .. } => parts.text.push_str(name),
-            Span::CustomEmoji { name, url } => {
+            Span::CustomEmoji {
+                glyph: Some(glyph), ..
+            } => parts.text.push_str(glyph),
+            Span::CustomEmoji { name, url, .. } => {
                 let start = parts.text.len();
                 parts.text.push(':');
                 parts.text.push_str(name);
@@ -223,23 +234,44 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
 }
 
 fn collapse(text: &str) -> Option<String> {
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.is_empty() {
-        return None;
-    }
-    Some(collapsed.chars().take(MAX_PREVIEW_CHARS).collect())
+    let (collapsed, _) = collapse_at(text, &[]);
+    (!collapsed.is_empty()).then_some(collapsed)
 }
 
-/// Where `offset` of `text`, at the edge of a visible character, lands once [`collapse`] ran.
-fn collapsed_offset(text: &str, offset: usize) -> usize {
-    let before = &text[..offset];
-    let words = before
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .len();
-    let follows_space = words > 0 && before.ends_with(char::is_whitespace);
-    words + usize::from(follows_space)
+/// `text` with each run of white space as one space, cut at the preview length, and where each of
+/// `edges` (ascending, at character edges) lands in it. Edges past the cut are left out.
+fn collapse_at(text: &str, edges: &[usize]) -> (String, Vec<usize>) {
+    let mut collapsed = String::new();
+    let mut characters = 0;
+    let mut after_space = false;
+    let mut moved = Vec::with_capacity(edges.len());
+    let mut pending = edges.iter().copied().peekable();
+    let space_before =
+        |collapsed: &String, after_space: bool| usize::from(after_space && !collapsed.is_empty());
+    for (index, character) in text.char_indices() {
+        while pending.next_if(|edge| *edge <= index).is_some() {
+            moved.push(collapsed.len() + space_before(&collapsed, after_space));
+        }
+        if character.is_whitespace() {
+            after_space = true;
+            continue;
+        }
+        let needed = 1 + space_before(&collapsed, after_space);
+        if characters + needed > MAX_PREVIEW_CHARS {
+            if characters < MAX_PREVIEW_CHARS {
+                collapsed.push(' ');
+            }
+            return (collapsed, moved);
+        }
+        if after_space && !collapsed.is_empty() {
+            collapsed.push(' ');
+        }
+        collapsed.push(character);
+        characters += needed;
+        after_space = false;
+    }
+    moved.extend(pending.map(|_| collapsed.len() + space_before(&collapsed, after_space)));
+    (collapsed, moved)
 }
 
 fn system_event_preview(detail: &Value) -> Option<&'static str> {
@@ -462,15 +494,26 @@ mod tests {
     }
 
     #[test]
-    fn a_second_name_of_a_standard_emoji_reads_as_its_glyph() {
-        let teams = r#"<p>ok <img itemtype="http://schema.skype.com/CustomEmoji" itemid="yes" alt="Yes" src="https://example.com/yes.png"></p>"#;
-        assert_eq!(preview_text(teams).as_deref(), Some("ok 👍"));
+    fn standard_emoji_without_a_glyph_of_their_own_keep_their_name() {
+        // `stingray` is a second name of 🙂 in the table, but Teams draws a stingray.
+        for id in ["stingray", "oreo"] {
+            let html = format!(
+                r#"<p>ok <customemoji id="{id}" alt="{id}" source="https://example.com/a.png"></customemoji></p>"#
+            );
+            assert_eq!(preview_text(&html), Some(format!("ok :{id}:")));
+        }
     }
 
     #[test]
-    fn a_standard_emoji_without_a_glyph_keeps_its_name() {
-        let html = r#"<p>ok <customemoji id="oreo" alt="oreo" source="https://example.com/a.png"></customemoji></p>"#;
-        assert_eq!(preview_text(html).as_deref(), Some("ok :oreo:"));
+    fn a_standard_emoji_keeps_its_picture_in_the_chat() {
+        let html = r#"<p>ok <customemoji id="tortoise" alt="Tortoise" source="https://example.com/tortoise.png"></customemoji></p>"#;
+        let spans = html_to_spans(html);
+        assert!(spans.iter().any(|span| matches!(
+            span,
+            Span::CustomEmoji { url, glyph: Some(glyph), .. }
+                if url == "https://example.com/tortoise.png" && glyph == "🐢"
+        )));
+        assert!(preview_with_emoji(html).unwrap().emoji.is_empty());
     }
 
     #[test]
@@ -504,6 +547,27 @@ mod tests {
                 (":ship:".into(), "https://example.com/ship.png".into()),
             ]
         );
+    }
+
+    #[test]
+    fn collapsing_cuts_at_the_preview_length_counting_spaces() {
+        let long = "a".repeat(MAX_PREVIEW_CHARS - 1);
+        for text in [
+            format!("  x \n\t y  "),
+            format!("{long}  b"),
+            format!("{long}b c"),
+            format!("{long}ü  ö"),
+            "\u{a0} ".to_owned(),
+        ] {
+            let expected: String = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(MAX_PREVIEW_CHARS)
+                .collect();
+            assert_eq!(collapse_at(&text, &[]).0, expected, "{text:?}");
+        }
     }
 
     #[test]

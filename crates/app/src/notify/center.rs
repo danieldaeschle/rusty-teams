@@ -803,7 +803,7 @@ impl NotificationCenter {
         if shows_preview(&self.settings) && self.draws_own_cards() {
             let pictures = incoming.preview.arrival_pictures();
             if !pictures.is_empty() {
-                source.update(cx, |state, cx| state.request_images(pictures, cx));
+                source.update(cx, |state, cx| state.prefetch_images_quietly(pictures, cx));
             }
         }
         self.sync_windows(cx);
