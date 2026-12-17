@@ -31,7 +31,8 @@ use crate::effects::CameraEffects;
 use crate::error::{Error, Result};
 use crate::notices::{CAMERA_STOPPED_NOTICE, SCREEN_SHARE_STOPPED_NOTICE, notice_with_detail};
 use crate::screen::{
-    PortalFollowUp, ShareKind, ShareSource, start_portal_capture, start_screen_capture,
+    PortalFollowUp, ScreenFrame, ShareKind, ShareSource, start_portal_capture_frames,
+    start_screen_capture_frames,
 };
 use crate::send_control::{
     EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, plan_layers,
@@ -154,6 +155,36 @@ impl LocalSink {
                 self.camera_generation
                     .is_none_or(|generation| generation == hub.camera_generation())
             });
+        }
+    }
+
+    pub fn push_screen(&mut self, frame: ScreenFrame) {
+        match frame {
+            ScreenFrame::I420(buffer) => self.push(buffer),
+            #[cfg(target_os = "linux")]
+            ScreenFrame::Native(native) => {
+                if self
+                    .standout
+                    .as_ref()
+                    .is_some_and(StandoutOverlay::is_active)
+                {
+                    if let Some(i420) = native.try_to_i420() {
+                        self.push(i420);
+                    }
+                    return;
+                }
+                if let Some(frame_size) = &self.frame_size {
+                    frame_size.store(
+                        pack_size(native.width(), native.height()),
+                        Ordering::Relaxed,
+                    );
+                }
+                let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, native);
+                frame.timestamp_us = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_micros() as i64);
+                self.source.capture_frame(&frame);
+            }
         }
     }
 }
@@ -983,14 +1014,15 @@ impl LocalVideo {
         .reporting_size(self.camera.frame_size.clone())
     }
 
-    /// Local share frames go to the encoder and to the window in the chat.
+    /// Local share frames go to the encoder; only pattern/test mode publishes
+    /// unused `VideoKey::LocalScreen` self-view pictures so real sharing avoids
+    /// 1080p `I420ToARGB` churn and preserves zero-copy DMA-BUF delivery.
     fn screen_sink(&self) -> LocalSink {
-        LocalSink::new(
-            self.screen.source.clone(),
-            Some((self.hub.clone(), VideoKey::LocalScreen)),
-        )
-        .with_standout(self.blur.clone())
-        .reporting_size(self.screen.frame_size.clone())
+        let self_view =
+            (self.mode == VideoMode::Pattern).then(|| (self.hub.clone(), VideoKey::LocalScreen));
+        LocalSink::new(self.screen.source.clone(), self_view)
+            .with_standout(self.blur.clone())
+            .reporting_size(self.screen.frame_size.clone())
     }
 
     /// A capture thread that was replaced meanwhile must not switch off its successor.
@@ -1307,10 +1339,10 @@ impl LocalVideo {
             &self.share_generation,
             CallCommand::StopShare,
         );
-        let capture = start_portal_capture(
+        let capture = start_portal_capture_frames(
             kind,
             self.share_fps.clone(),
-            move |buffer| sink.push(buffer),
+            move |frame| sink.push_screen(frame),
             move |follow| match follow {
                 PortalFollowUp::Share(source) => {
                     let _ = commands.send(CallCommand::FinishPortalShare { source, generation });
@@ -1350,10 +1382,10 @@ impl LocalVideo {
             let mut sink = self.screen_sink();
             let capture = match self.mode {
                 VideoMode::Pattern => Capture::Task(spawn_pattern(sink, PatternKind::Screen, None)),
-                _ => start_screen_capture(
+                _ => start_screen_capture_frames(
                     source.clone(),
                     self.share_fps.clone(),
-                    move |buffer| sink.push(buffer),
+                    move |frame| sink.push_screen(frame),
                     self.report_end(
                         SCREEN_SHARE_STOPPED_NOTICE,
                         &self.share_generation,

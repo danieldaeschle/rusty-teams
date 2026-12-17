@@ -13,6 +13,7 @@
 #include "vaapi_display_win32.h"
 using VaapiDisplay = livekit_ffi::VaapiDisplayWin32;
 #elif defined(__linux__)
+#include "livekit/linux_dmabuf_video_frame_buffer.h"
 #include "vaapi_display_drm.h"
 using VaapiDisplay = livekit_ffi::VaapiDisplayDrm ;
 #endif
@@ -47,6 +48,8 @@ typedef struct {
   VASurfaceID ref_surface[SURFACE_NUM];
   VAConfigID config_id;
   VAContextID context_id;
+  VAConfigID vpp_config_id;
+  VAContextID vpp_context_id;
   VAEncSequenceParameterBufferH264 seq_param;
   VAEncPictureParameterBufferH264 pic_param;
   VAEncSliceParameterBufferH264 slice_param;
@@ -80,6 +83,12 @@ namespace livekit_ffi {
 
 class VaapiH264EncoderWrapper {
  public:
+  enum class DmaBufEncodeResult {
+    kOk = 0,
+    kImportOrVppFailed = 1,
+    kEncodeFailed = 2,
+  };
+
   VaapiH264EncoderWrapper();
   ~VaapiH264EncoderWrapper();
 
@@ -109,6 +118,15 @@ class VaapiH264EncoderWrapper {
               bool forceIDR,
               std::vector<uint8_t>& output);
 
+#if defined(__linux__)
+  // Zero-copy import + VPP RGB/NV12->NV12 CSC/scale + H.264 encode for a
+  // Linux DMA-BUF frame buffer.
+  DmaBufEncodeResult EncodeDmaBuf(
+      const livekit::LinuxDmaBufVideoFrameBuffer& dmabuf,
+      bool forceIDR,
+      std::vector<uint8_t>& output);
+#endif
+
   void UpdateRates(int frame_rate, int bitrate) {
     if (context_) {
       context_->config.frame_rate = frame_rate;
@@ -124,6 +142,13 @@ class VaapiH264EncoderWrapper {
   void Destroy();
 
  private:
+#if defined(__linux__)
+  bool EnsureVppContext();
+#endif
+  bool EncodePreparedSurface(bool forceIDR,
+                             std::vector<uint8_t>& encoded,
+                             VASurfaceID imported_to_release);
+
   std::unique_ptr<VA264Context> context_;
   std::unique_ptr<VaapiDisplay> va_display_;
   bool initialized_ = false;
