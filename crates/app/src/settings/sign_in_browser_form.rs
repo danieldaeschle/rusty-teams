@@ -121,6 +121,7 @@ impl Render for SignInBrowserForm {
             ),
             None => tr("settings.general.sign_in_browser_automatic"),
         };
+        let saved_is_automatic = saved == SignInBrowser::Automatic;
         let saved_custom = custom_program(&saved).filter(|_| saved_usable);
         let mut current_label = None;
         let mut choices = Vec::new();
@@ -133,7 +134,7 @@ impl Render for SignInBrowserForm {
             automatic_label.clone(),
             automatic_selected,
             move |cx| {
-                if automatic_selected {
+                if saved_is_automatic {
                     return;
                 }
                 save_and_restart(SignInBrowser::Automatic, cx);
