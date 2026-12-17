@@ -255,7 +255,7 @@ impl AgentRuns {
                     .iter()
                     .find(|agent| agent.id == run.agent_id)
             })
-            .is_some_and(|agent| !agent.mcp_config_flag.is_empty())
+            .is_some_and(|agent| agent.uses_teams_mcp())
     }
 
     fn latest_run_of(&self, session_id: &str) -> Option<u64> {

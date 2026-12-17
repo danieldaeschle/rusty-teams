@@ -8,6 +8,7 @@ pub mod policy;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -96,6 +97,24 @@ impl PanelTurnOutcome {
     }
 }
 
+tokio::task_local! {
+    /// Set inside a session actor when one of its agent processes could not be confirmed stopped
+    /// (the WSL stop helper failed or timed out), so the native session must not be reopened.
+    static STOP_UNCONFIRMED: Arc<AtomicBool>;
+}
+
+/// Records, for the actor running this task, that an agent process may still be running.
+pub(crate) fn note_stop_unconfirmed() {
+    let _ = STOP_UNCONFIRMED.try_with(|flag| flag.store(true, Ordering::SeqCst));
+}
+
+/// True when this actor could not confirm that one of its agent processes stopped.
+pub(crate) fn stop_unconfirmed() -> bool {
+    STOP_UNCONFIRMED
+        .try_with(|flag| flag.load(Ordering::SeqCst))
+        .unwrap_or(false)
+}
+
 pub(crate) enum SessionCommand {
     Ask {
         /// Prompt to send when continuing an established or resumed session.
@@ -116,6 +135,7 @@ pub struct PanelInterruptHandle {
     commands: mpsc::UnboundedSender<SessionCommand>,
     closed: tokio::sync::watch::Receiver<bool>,
     abort: tokio::task::AbortHandle,
+    stop_unconfirmed: Arc<AtomicBool>,
 }
 
 impl PanelInterruptHandle {
@@ -138,7 +158,11 @@ impl PanelInterruptHandle {
     /// still busy after `grace` (for example stuck on a wedged write), its task is aborted: that
     /// drops the child process handle, which kills the process, without going through the
     /// actor's command queue. Must run inside the Tokio runtime.
-    pub async fn shutdown_and_wait(&self, grace: Duration) {
+    ///
+    /// Returns true only when every agent process the actor ran is known to have stopped. False
+    /// after an abort (which skips the process-tree kill and the WSL stop helper) or when the WSL
+    /// stop helper failed: the native session may still be open in a process nobody owns.
+    pub async fn shutdown_and_wait(&self, grace: Duration) -> bool {
         self.shutdown();
         if tokio::time::timeout(grace, self.wait_closed())
             .await
@@ -146,7 +170,9 @@ impl PanelInterruptHandle {
         {
             self.abort.abort();
             let _ = tokio::time::timeout(Duration::from_secs(2), self.wait_closed()).await;
+            return false;
         }
+        !self.stop_unconfirmed.load(Ordering::SeqCst)
     }
 
     /// Resolves when the actor has finished (or was aborted).
@@ -164,6 +190,7 @@ pub struct PanelSession {
     commands: mpsc::UnboundedSender<SessionCommand>,
     session_id: Option<String>,
     closed: tokio::sync::watch::Receiver<bool>,
+    stop_unconfirmed: Arc<AtomicBool>,
     _task: tokio::task::JoinHandle<()>,
 }
 
@@ -180,13 +207,23 @@ impl PanelSession {
         let session_id = config.resume_session_id.clone();
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
         let (closed_tx, closed_rx) = tokio::sync::watch::channel(false);
+        let stop_unconfirmed = Arc::new(AtomicBool::new(false));
+        let actor_flag = Arc::clone(&stop_unconfirmed);
         let task = tokio::spawn(async move {
-            match protocol {
-                PanelProtocol::ClaudeStreamJson => claude::run_actor(config, commands_rx).await,
-                PanelProtocol::CodexAppServer => codex::run_actor(config, commands_rx).await,
-                PanelProtocol::Acp => acp::run_actor(config, commands_rx).await,
-                PanelProtocol::CliOneShot => oneshot::run_actor(config, commands_rx).await,
-            }
+            STOP_UNCONFIRMED
+                .scope(actor_flag, async move {
+                    match protocol {
+                        PanelProtocol::ClaudeStreamJson => {
+                            claude::run_actor(config, commands_rx).await
+                        }
+                        PanelProtocol::CodexAppServer => {
+                            codex::run_actor(config, commands_rx).await
+                        }
+                        PanelProtocol::Acp => acp::run_actor(config, commands_rx).await,
+                        PanelProtocol::CliOneShot => oneshot::run_actor(config, commands_rx).await,
+                    }
+                })
+                .await;
             let _ = closed_tx.send(true);
         });
         Self {
@@ -195,6 +232,7 @@ impl PanelSession {
             commands: commands_tx,
             session_id,
             closed: closed_rx,
+            stop_unconfirmed,
             _task: task,
         }
     }
@@ -217,6 +255,7 @@ impl PanelSession {
             commands: self.commands.clone(),
             closed: self.closed.clone(),
             abort: self._task.abort_handle(),
+            stop_unconfirmed: Arc::clone(&self.stop_unconfirmed),
         }
     }
 
@@ -576,6 +615,33 @@ pub(crate) async fn kill_child_process(child: &mut Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_stop_helper_that_cannot_run_is_not_a_confirmed_stop() {
+        let missing = Invocation {
+            program: "rusty-teams-no-such-stop-helper".to_owned(),
+            args: Vec::new(),
+            cwd: None,
+            stdin: None,
+        };
+        assert!(!run_stop_invocation(&missing).await);
+    }
+
+    #[test]
+    fn acp_agents_count_as_teams_mcp_users_without_a_config_flag() {
+        let acp = AgentProfile {
+            output: OutputFormat::Acp,
+            mcp_config_flag: String::new(),
+            ..AgentProfile::default()
+        };
+        assert!(acp.uses_teams_mcp());
+        assert!(AgentProfile::claude_host().uses_teams_mcp());
+        let plain = AgentProfile {
+            mcp_config_flag: String::new(),
+            ..AgentProfile::default()
+        };
+        assert!(!plain.uses_teams_mcp());
+    }
 
     #[test]
     fn a_codex_profile_the_panel_cannot_apply_is_named() {

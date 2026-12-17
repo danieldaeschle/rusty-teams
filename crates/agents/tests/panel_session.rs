@@ -721,12 +721,13 @@ async fn shutdown_and_wait_returns_once_the_agent_process_is_gone() {
     assert!(!handle.is_closed());
 
     // The session object stays alive (as the pane's `Arc` would): only the handle shuts it down.
-    tokio::time::timeout(
+    let confirmed = tokio::time::timeout(
         Duration::from_secs(30),
         handle.shutdown_and_wait(Duration::from_secs(20)),
     )
     .await
     .expect("shutdown_and_wait settles");
+    assert!(confirmed, "a host agent that exits is confirmed stopped");
     assert!(handle.is_closed());
     drop(session);
 }

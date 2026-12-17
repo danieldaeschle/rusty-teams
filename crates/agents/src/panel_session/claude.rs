@@ -63,7 +63,11 @@ impl ClaudeProcess {
         {
             kill_child_process(&mut self.child).await;
             if let Some(stop) = wsl_stop_invocation(&self.environment, &self.launch_session_id) {
-                run_stop_invocation(&stop).await;
+                // Killing the Windows launcher does not stop the agent inside WSL: only the helper
+                // does. Try it twice; if it still fails, the session is not reopened.
+                if !run_stop_invocation(&stop).await && !run_stop_invocation(&stop).await {
+                    super::note_stop_unconfirmed();
+                }
             }
         }
         self.stderr_task.abort();
@@ -440,6 +444,12 @@ async fn execute_turn(
     let mut retried_fresh = false;
     loop {
         let started_fresh = if process.is_none() {
+            if super::stop_unconfirmed() && active_session_id.is_some() {
+                // An earlier process of this session may still run inside WSL: never resume it
+                // in a second process. Start a fresh session instead.
+                *active_session_id = None;
+                let _ = events.send(PanelSessionEvent::SessionReset);
+            }
             let (session_id, resume) = match active_session_id.clone() {
                 Some(existing) => (existing, true),
                 None => (crate::new_session_id(), false),

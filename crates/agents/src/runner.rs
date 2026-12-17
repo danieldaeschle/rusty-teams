@@ -107,20 +107,30 @@ fn failed(message: String, stderr_tail: Vec<String>, exit_code: Option<i32>) -> 
     }
 }
 
-pub async fn run_stop_invocation(invocation: &Invocation) {
-    run_stop_invocation_within(invocation, STOP_TIMEOUT).await;
+/// Runs a stop helper. True when it started and exited successfully within the time limit.
+pub async fn run_stop_invocation(invocation: &Invocation) -> bool {
+    run_stop_invocation_within(invocation, STOP_TIMEOUT).await
 }
 
-pub async fn run_stop_invocation_within(invocation: &Invocation, limit: std::time::Duration) {
+pub async fn run_stop_invocation_within(
+    invocation: &Invocation,
+    limit: std::time::Duration,
+) -> bool {
     let mut command = command_for(invocation);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Ok(mut child) = command.spawn()
-        && tokio::time::timeout(limit, child.wait()).await.is_err()
-    {
-        let _ = child.kill().await;
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    match tokio::time::timeout(limit, child.wait()).await {
+        Ok(Ok(status)) => status.success(),
+        Ok(Err(_)) => false,
+        Err(_) => {
+            let _ = child.kill().await;
+            false
+        }
     }
 }
 

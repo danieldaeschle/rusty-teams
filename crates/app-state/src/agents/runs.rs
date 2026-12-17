@@ -404,7 +404,7 @@ impl AgentRuns {
                     .agents
                     .iter()
                     .find(|agent| agent.id == run.agent_id)
-                    .is_some_and(|agent| !agent.mcp_config_flag.is_empty())
+                    .is_some_and(|agent| agent.uses_teams_mcp())
         });
         cx.spawn(async move |this, cx| {
             let mut waited = Duration::ZERO;

@@ -73,6 +73,12 @@ fn windows_terminal(command: &str) -> String {
 }
 
 impl AgentProfile {
+    /// True when runs of this agent reach the Teams MCP server: through a config flag, or (for
+    /// ACP agents) through the MCP servers the session is opened with.
+    pub fn uses_teams_mcp(&self) -> bool {
+        !self.mcp_config_flag.is_empty() || self.output == OutputFormat::Acp
+    }
+
     pub fn is_command(&self) -> bool {
         matches!(self.backend, AgentBackend::Command)
     }
