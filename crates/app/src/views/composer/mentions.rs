@@ -192,11 +192,9 @@ impl Composer {
         } else {
             (!candidates.is_empty()).then_some(0)
         };
-        if let Some(row) = popup.highlighted {
-            popup.scroll.scroll_to_item(row);
-        }
         popup.candidates = candidates;
         popup.add_someone = add_someone;
+        popup.scroll_to_highlighted();
         cx.notify();
     }
     /// Group chats only, for their members, like "Add people" in the member list.
@@ -215,6 +213,9 @@ impl Composer {
         })
     }
     pub(super) fn accept_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mention_is_pending() {
+            return;
+        }
         let Some(popup) = self.popup.take() else {
             return;
         };
@@ -351,12 +352,19 @@ impl Composer {
             )
             .when(!rows.is_empty(), |panel| {
                 panel.child(
-                    v_flex()
-                        .id("mention-rows")
-                        .max_h(px(visible_rows * POPUP_ROW_HEIGHT))
-                        .overflow_y_scrollbar()
-                        .track_scroll(&popup.scroll)
-                        .children(rows),
+                    // `overflow_y_scrollbar` wraps the rows in one child, which
+                    // `scroll_to_item` cannot tell apart.
+                    div()
+                        .relative()
+                        .child(
+                            v_flex()
+                                .id("mention-rows")
+                                .max_h(px(visible_rows * POPUP_ROW_HEIGHT))
+                                .overflow_y_scroll()
+                                .track_scroll(&popup.scroll)
+                                .children(rows),
+                        )
+                        .vertical_scrollbar(&popup.scroll),
                 )
             })
             .children(add_row);

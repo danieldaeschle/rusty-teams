@@ -2009,6 +2009,33 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn enter_does_not_send_a_mention_whose_lookup_is_still_running(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("demo-chat-release".into());
+                composer.app.update(cx, |state, _| state.mode.demo = false);
+            })
+        });
+        typist.type_text("@ada");
+        let takes_enter =
+            |typist: &mut Typist<'_>| typist.cx.update(|cx| composer.read(cx).popup_takes_enter());
+        assert!(!takes_enter(&mut typist), "no lookup runs");
+
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.lookup = Some(cx.spawn(async |_, _| std::future::pending().await))
+            })
+        });
+        assert!(takes_enter(&mut typist));
+        typist.press("enter");
+        assert_eq!(typist.value(), "@ada");
+        let open = typist.cx.update(|cx| composer.read(cx).popup.is_some());
+        assert!(open, "the answer can still arrive");
+    }
+
+    #[gpui_kit::test]
     fn a_closed_mention_picker_stays_closed_while_an_ime_composes(cx: &mut TestAppContext) {
         use gpui_kit::EntityInputHandler as _;
 

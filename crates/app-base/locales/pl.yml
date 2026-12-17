@@ -1798,7 +1798,10 @@ composer:
     style_heading_2: "Nagłówek 2"
     style_heading_3: "Nagłówek 3"
   mention:
+    add_someone: "Dodaj kogoś do czatu"
     channel: "Kanał"
+    everyone: "Powiadom wszystkich na czacie"
+    suggestions: "Sugestie"
     tag: "Tag"
     team: "Zespół"
   plus:

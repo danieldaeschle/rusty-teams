@@ -162,6 +162,13 @@ impl MentionPopup {
     fn row_count(&self) -> usize {
         self.candidates.len() + usize::from(self.add_someone)
     }
+
+    /// The "Add someone" row is outside the list and always in view.
+    fn scroll_to_highlighted(&self) {
+        if let Some(row) = self.highlighted.filter(|row| *row < self.candidates.len()) {
+            self.scroll.scroll_to_item(row);
+        }
+    }
 }
 
 /// An automatic edit Backspace takes back while nothing changed since.
@@ -1043,14 +1050,27 @@ impl Composer {
                 .is_some_and(|popup| popup.row_count() > 0)
     }
 
+    /// Nobody matches yet, but the lookup for the typed name is still running.
+    fn mention_is_pending(&self) -> bool {
+        self.popup
+            .as_ref()
+            .is_some_and(|popup| popup.highlighted.is_none())
+            && self
+                .lookup
+                .as_ref()
+                .is_some_and(|lookup| !lookup.is_ready())
+    }
+
+    /// Enter during a running lookup would send a half-typed mention as plain text.
     fn popup_takes_enter(&self) -> bool {
-        self.popup_is_open()
-            && (self.slash_popup.is_some()
-                || self.emoji_popup.is_some()
-                || self
-                    .popup
-                    .as_ref()
-                    .is_some_and(|popup| popup.highlighted.is_some()))
+        self.mention_is_pending()
+            || self.popup_is_open()
+                && (self.slash_popup.is_some()
+                    || self.emoji_popup.is_some()
+                    || self
+                        .popup
+                        .as_ref()
+                        .is_some_and(|popup| popup.highlighted.is_some()))
     }
 
     /// Page Up, Page Down, Home and End scroll the messages only from the message
@@ -1093,9 +1113,7 @@ impl Composer {
                     .highlighted
                     .map_or(0, |row| row.saturating_add_signed(delta).min(last)),
             );
-            if let Some(row) = popup.highlighted {
-                popup.scroll.scroll_to_item(row);
-            }
+            popup.scroll_to_highlighted();
             cx.notify();
         }
     }
