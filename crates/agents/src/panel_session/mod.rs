@@ -412,6 +412,16 @@ impl Drop for PanelSession {
     }
 }
 
+/// Agents whose `acp` subcommand starts them as an ACP server.
+const ACP_SUBCOMMAND_PROGRAMS: [&str; 6] = [
+    "cursor-agent",
+    "goose",
+    "kimi",
+    "kiro-cli",
+    "opencode",
+    "openhands",
+];
+
 /// Detects the native app-interface protocol for a CLI profile.
 pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
     if profile.output == OutputFormat::Acp {
@@ -422,14 +432,15 @@ pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
         .first()
         .map(|token| normalized_program(token))
         .unwrap_or_default();
-    // Recognized ACP command forms only: an `acp` subcommand right after the program
-    // (`goose acp`) or an `--acp` flag among the program's own options. An `acp` token elsewhere
-    // is an argument value (`python -m acp` runs a module), and an `--acp` after `--` or after the
-    // prompt is text the program receives, so the command stays one-shot; a custom adapter can
-    // always be chosen explicitly with `OutputFormat::Acp`.
+    // Recognized ACP command forms only: the `acp` subcommand of an agent known to have one
+    // (`goose acp`) or an `--acp` flag among the program's own options. Any other `acp` token is
+    // an argument value (`python acp` runs a script, `python -m acp` a module), and an `--acp`
+    // after `--` or after the prompt is text the program receives, so the command stays one-shot.
+    // A custom adapter is chosen explicitly with `OutputFormat::Acp`.
     if program == "agy"
         || program == "copilot"
-        || tokens.get(1).is_some_and(|token| token == "acp")
+        || (ACP_SUBCOMMAND_PROGRAMS.contains(&program.as_str())
+            && tokens.get(1).is_some_and(|token| token == "acp"))
         || tokens
             .iter()
             .skip(1)
@@ -1074,16 +1085,22 @@ mod tests {
             PanelProtocol::Acp
         );
 
-        // `acp` as an argument value (a Python module) is not an ACP command form.
-        let module_named_acp = AgentProfile {
-            command: "python -m acp {prompt}".to_owned(),
-            output: OutputFormat::Text,
-            ..AgentProfile::default()
-        };
-        assert_eq!(
-            detect_panel_protocol(&module_named_acp),
-            PanelProtocol::CliOneShot
-        );
+        // `acp` as an argument value (a Python module or script) is not an ACP command form.
+        for command in ["python -m acp {prompt}", "python acp {prompt}"] {
+            let mut profile = AgentProfile {
+                command: command.to_owned(),
+                output: OutputFormat::Text,
+                ..AgentProfile::default()
+            };
+            assert_eq!(
+                detect_panel_protocol(&profile),
+                PanelProtocol::CliOneShot,
+                "{command}"
+            );
+            // It can still be chosen as a custom adapter.
+            profile.output = OutputFormat::Acp;
+            assert_eq!(detect_panel_protocol(&profile), PanelProtocol::Acp);
+        }
     }
 
     #[test]
