@@ -1578,15 +1578,17 @@ impl AppState {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        if self.mode.read_only {
+        // Demo moves stay local; a real account needs the engine, or the move would only
+        // live in memory until the next reload.
+        let Some(engine) = self.chat_action_engine(cx) else {
             return;
-        }
+        };
         let previous_folder = self
             .directory
             .folder_of(conversation_id)
             .map(|folder| folder.id.clone());
         self.directory.place(conversation_id, folder_id, index);
-        if let Some(engine) = self.engine.clone() {
+        if let Some(engine) = engine {
             let previous = previous_folder.clone();
             let done = match (folder_id, previous.as_deref()) {
                 (Some(folder_id), _) => Some(data::move_to_folder(
