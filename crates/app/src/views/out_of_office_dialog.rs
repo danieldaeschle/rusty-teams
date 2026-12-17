@@ -42,6 +42,8 @@ struct OutOfOfficeForm {
     end_time: Entity<TimeFieldState>,
     loaded_start: DateTime<Utc>,
     loaded_end: DateTime<Utc>,
+    raw_internal_html: Option<String>,
+    raw_external_html: Option<String>,
     loading: bool,
     load_failed: bool,
     dirty: bool,
@@ -178,6 +180,8 @@ impl OutOfOfficeForm {
             end_time,
             loaded_start: initial.start,
             loaded_end: initial.end,
+            raw_internal_html: initial.raw_internal_html,
+            raw_external_html: initial.raw_external_html,
             loading: false,
             load_failed: false,
             dirty: false,
@@ -240,6 +244,8 @@ impl OutOfOfficeForm {
         self.send_outside_org = settings.send_outside_org;
         self.external_audience = settings.external_audience;
         self.scheduled = settings.scheduled;
+        self.raw_internal_html = settings.raw_internal_html.clone();
+        self.raw_external_html = settings.raw_external_html.clone();
         self.internal_input.update(cx, |input, cx| {
             input.set_value(settings.internal_message.clone(), window, cx)
         });
@@ -302,9 +308,11 @@ impl OutOfOfficeForm {
         let settings = OutOfOfficeSettings {
             enabled: self.enabled,
             internal_message: self.internal_input.read(cx).value().to_string(),
+            raw_internal_html: self.raw_internal_html.clone(),
             send_outside_org: self.send_outside_org,
             external_audience: self.external_audience,
             external_message: self.external_input.read(cx).value().to_string(),
+            raw_external_html: self.raw_external_html.clone(),
             scheduled: self.scheduled,
             start,
             end,

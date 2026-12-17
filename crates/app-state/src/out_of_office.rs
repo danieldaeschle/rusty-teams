@@ -14,9 +14,11 @@ use crate::runtime;
 pub struct OutOfOfficeSettings {
     pub enabled: bool,
     pub internal_message: String,
+    pub raw_internal_html: Option<String>,
     pub send_outside_org: bool,
     pub external_audience: ExternalAudience,
     pub external_message: String,
+    pub raw_external_html: Option<String>,
     pub scheduled: bool,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
@@ -28,9 +30,11 @@ impl OutOfOfficeSettings {
         Self {
             enabled: false,
             internal_message: String::new(),
+            raw_internal_html: None,
             send_outside_org: false,
             external_audience: ExternalAudience::ContactsOnly,
             external_message: String::new(),
+            raw_external_html: None,
             scheduled: false,
             start,
             end,
@@ -82,18 +86,28 @@ pub fn from_mailbox(
     OutOfOfficeSettings {
         enabled: setting.status != AutomaticRepliesStatus::Disabled,
         internal_message: reply_html_to_plain(&setting.internal_reply_message),
+        raw_internal_html: Some(setting.internal_reply_message.clone()),
         send_outside_org,
         external_audience,
         external_message: reply_html_to_plain(&setting.external_reply_message),
+        raw_external_html: Some(setting.external_reply_message.clone()),
         scheduled: setting.status == AutomaticRepliesStatus::Scheduled,
         start,
         end,
     }
 }
 
+fn keep_raw_html_if_unchanged(raw_html: Option<String>, plain: &str) -> Option<String> {
+    raw_html.filter(|raw| reply_html_to_plain(raw).trim() == plain.trim())
+}
+
 fn normalize_out_of_office(mut settings: OutOfOfficeSettings) -> OutOfOfficeSettings {
     settings.internal_message = settings.internal_message.trim().to_owned();
+    settings.raw_internal_html =
+        keep_raw_html_if_unchanged(settings.raw_internal_html, &settings.internal_message);
     settings.external_message = settings.external_message.trim().to_owned();
+    settings.raw_external_html =
+        keep_raw_html_if_unchanged(settings.raw_external_html, &settings.external_message);
     settings
 }
 
@@ -112,6 +126,12 @@ pub fn to_mailbox(settings: &OutOfOfficeSettings) -> AutomaticRepliesSetting {
     };
     let internal_plain = settings.internal_message.trim();
     let external_plain = settings.external_message.trim();
+    let internal_reply_message =
+        keep_raw_html_if_unchanged(settings.raw_internal_html.clone(), internal_plain)
+            .unwrap_or_else(|| plain_to_reply_html(internal_plain));
+    let external_reply_message =
+        keep_raw_html_if_unchanged(settings.raw_external_html.clone(), external_plain)
+            .unwrap_or_else(|| plain_to_reply_html(external_plain));
     let (scheduled_start, scheduled_end) = if status == AutomaticRepliesStatus::Scheduled {
         (
             Some(utc_to_mailbox(settings.start)),
@@ -125,8 +145,8 @@ pub fn to_mailbox(settings: &OutOfOfficeSettings) -> AutomaticRepliesSetting {
         external_audience,
         scheduled_start,
         scheduled_end,
-        internal_reply_message: plain_to_reply_html(internal_plain),
-        external_reply_message: plain_to_reply_html(external_plain),
+        internal_reply_message,
+        external_reply_message,
     }
 }
 
@@ -589,6 +609,7 @@ impl AppState {
         if let Some(current) = self.out_of_office.clone() {
             self.schedule_out_of_office_boundary(&current, Utc::now(), cx);
         }
+        drop(self.refresh_out_of_office(cx));
         self.changed(cx);
     }
 
@@ -722,9 +743,11 @@ mod tests {
         let settings = OutOfOfficeSettings {
             enabled: true,
             internal_message: "On leave".to_owned(),
+            raw_internal_html: None,
             send_outside_org: true,
             external_audience: ExternalAudience::All,
             external_message: "External reply".to_owned(),
+            raw_external_html: None,
             scheduled: true,
             start,
             end,
@@ -812,6 +835,38 @@ mod tests {
         ));
         assert!(status.out_of_office);
         assert_eq!(status.out_of_office_note.as_deref(), Some("From calendar"));
+    }
+
+    #[test]
+    fn untouched_outlook_markup_survives_schedule_only_save() {
+        let start = Utc.with_ymd_and_hms(2026, 7, 1, 8, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2026, 7, 3, 15, 30, 0).unwrap();
+        let raw_internal = "<html><body><p>See <a href=\"https://escalate.example\">escalation</a>.</p></body></html>";
+        let raw_external = "<html><body><p>Visit <a href=\"https://status.example\">status page</a>.</p></body></html>";
+        let incoming = AutomaticRepliesSetting {
+            status: AutomaticRepliesStatus::AlwaysEnabled,
+            external_audience: ExternalAudience::ContactsOnly,
+            scheduled_start: None,
+            scheduled_end: None,
+            internal_reply_message: raw_internal.to_owned(),
+            external_reply_message: raw_external.to_owned(),
+        };
+        let mut settings = from_mailbox(&incoming, None, start);
+        assert_eq!(settings.internal_message, "See escalation.");
+        settings.scheduled = true;
+        settings.start = start;
+        settings.end = end;
+        let saved = to_mailbox(&normalize_out_of_office(settings.clone()));
+        assert_eq!(saved.internal_reply_message, raw_internal);
+        assert_eq!(saved.external_reply_message, raw_external);
+
+        settings.internal_message = "Edited text".to_owned();
+        let edited = to_mailbox(&normalize_out_of_office(settings));
+        assert_eq!(
+            edited.internal_reply_message,
+            "<html><body><p>Edited text</p></body></html>"
+        );
+        assert_eq!(edited.external_reply_message, raw_external);
     }
 
     #[test]
