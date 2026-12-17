@@ -243,9 +243,10 @@ const JOIN_PATHS: [&str; 3] = ["meetup-join", "/meet/", "%2fmeet%2f"];
 
 /// The Teams join links in `html` in order, each from its host on, with the host's position.
 fn join_links(html: &str) -> Vec<(usize, &str)> {
+    let lowercase = html.to_ascii_lowercase();
     let mut links: Vec<_> = TEAMS_HOSTS
         .iter()
-        .flat_map(|host| html.match_indices(host))
+        .flat_map(|host| lowercase.match_indices(host))
         .map(|(at, _)| {
             let rest = &html[at..];
             let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>');
@@ -277,15 +278,33 @@ fn keeps_all_join_links(html: &str, tail: &str) -> bool {
 /// bare link [`new_event_body_with_join`] ends the body with, or Teams' join block.
 pub fn split_event_body(html: &str) -> (String, Option<String>) {
     let text = html_to_text(html);
-    if let Some((own, tail)) = split_bare_join_link(&text)
-        && keeps_all_join_links(html, &tail)
+    let block = join_block_start(html);
+    if let Some((own, link)) = split_bare_join_link(&text)
+        && ends_with_only(html, block, link)
     {
-        return (own, Some(tail));
+        let tail = format!("<br>{}", text_to_html(link));
+        return (own.to_owned(), Some(tail));
     }
-    match join_block_start(html) {
+    match block {
         Some(start) => (html_to_text(&html[..start]), Some(html[start..].to_owned())),
         None => (text, None),
     }
+}
+
+/// Whether the body's first join link is the bare `link` it ends with, and no other link follows
+/// the line of underscores at `block`. Otherwise that line opens a real join block.
+fn ends_with_only(html: &str, block: Option<usize>, link: &str) -> bool {
+    let Some((host, _)) = join_links(html).first().copied() else {
+        return false;
+    };
+    let before = &html[..host];
+    let start = match before.rfind('<') {
+        Some(tag) if !before[tag..].contains('>') => tag,
+        _ => before.rfind("https://").unwrap_or(host),
+    };
+    let other_link =
+        block.is_some_and(|block| html[block..start].to_ascii_lowercase().contains("</a"));
+    !other_link && html_to_text(&html[start..]).trim() == link
 }
 
 /// The last line of underscores before the first join link that has one. Earlier lines are
@@ -302,18 +321,13 @@ fn join_block_start(html: &str) -> Option<usize> {
     Some(own_element.unwrap_or(marker))
 }
 
-fn split_bare_join_link(text: &str) -> Option<(String, String)> {
+fn split_bare_join_link(text: &str) -> Option<(&str, &str)> {
     let (own, last) = text.rsplit_once('\n').unwrap_or(("", text));
     let link = last.trim();
     let is_join_link = link.starts_with("https://")
         && !link.contains(char::is_whitespace)
         && !join_links(link).is_empty();
-    is_join_link.then(|| {
-        (
-            own.trim_end().to_owned(),
-            format!("<br>{}", text_to_html(link)),
-        )
-    })
+    is_join_link.then(|| (own.trim_end(), link))
 }
 
 fn html_to_text(html: &str) -> String {
@@ -1510,6 +1524,30 @@ mod tests {
     }
 
     #[test]
+    fn a_join_block_that_ends_with_a_bare_link_stays_whole() {
+        let link = "https://teams.microsoft.com/meet/1";
+        for block in [
+            format!(
+                "<div>________________</div><div><a href=\"tel:+12025550123\">Dial in</a></div><div>{link}</div>"
+            ),
+            format!(
+                "<div>________________</div><div><a href=\"{link}\">Join</a><br>Meeting ID: 1</div><div>{link}</div>"
+            ),
+        ] {
+            assert_eq!(
+                split_event_body(&format!("<div>Agenda</div>{block}")),
+                ("Agenda".to_owned(), Some(block))
+            );
+        }
+        let linked =
+            format!("<div>Agenda<br>________________<br>Notes</div><a href=\"{link}\">{link}</a>");
+        assert_eq!(
+            split_event_body(&linked).0,
+            "Agenda\n________________\nNotes"
+        );
+    }
+
+    #[test]
     fn details_are_not_replaced_when_a_join_link_would_be_lost() {
         let link = "https://teams.microsoft.com/meet/1";
         let block = format!("<div>________________</div><a href=\"{link}\">Join</a>");
@@ -1533,6 +1571,10 @@ mod tests {
             for lost in [
                 format!("<p>Agenda</p><a href=\"{link}\">Join here</a>"),
                 format!("<p>Join at {link} please</p>"),
+                format!(
+                    "<p>See https://teams.microsoft.com/other</p><a href=\"{link}\">Join here</a>"
+                ),
+                format!("<a href=\"https://Teams.Microsoft.com/meet/2\">Other</a>{block}"),
                 format!("<p>See https://teams.microsoft.com/meet/2</p>{block}"),
                 format!("<p>See {link}</p>{}", block.replace("/meet/1", "/meet/12")),
             ] {

@@ -268,9 +268,8 @@ impl AppState {
             let outcome = written
                 .await
                 .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")));
-            if outcome.is_ok() {
-                this.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
-            }
+            // Also after an error: a write can go through although its answer got lost.
+            this.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
             let _ = sender.send(outcome);
         })
         .detach();
