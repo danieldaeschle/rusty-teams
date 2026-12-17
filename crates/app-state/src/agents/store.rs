@@ -351,7 +351,7 @@ pub fn commit_panel_handoff(
             session.generation == write.generation
                 && session.session_id.as_deref() == Some(expected_session_id)
         }
-        None => fence.is_none(),
+        None => fence.is_none_or(|fenced_gen| fenced_gen == write.generation),
     };
     let committed = merge_panel_write(existing, fence, write);
     let fenced = committed.handoff_session_id.as_deref() == Some(expected_session_id);
@@ -1401,5 +1401,35 @@ mod tests {
             .unwrap();
         assert_eq!(kept_reset.generation, 9);
         assert_eq!(kept_reset.session_id, None);
+
+        // Case 5: Evicted transcript with a matching reset fence (generation 9) still marks
+        // `detached_session = true` so a failed launch restores the session, while a mismatched
+        // fence keeps `detached_session = false`.
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        let mut detach_evicted = write(
+            9,
+            SessionIdWrite::Detach {
+                expected: "sid-evicted".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach_evicted.handoff = HandoffWrite::Set("sid-evicted".to_owned());
+        let commit_evicted = commit_panel_handoff(&store, detach_evicted, "sid-evicted").unwrap();
+        assert!(commit_evicted.fenced);
+        assert!(commit_evicted.detached_session);
+        let restored_evicted = rollback_panel_handoff(
+            &store,
+            "chat-1",
+            "claude",
+            9,
+            "sid-evicted",
+            commit_evicted.detached_session,
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(restored_evicted.session_id.as_deref(), Some("sid-evicted"));
+        assert_eq!(restored_evicted.handoff_session_id, None);
     }
 }

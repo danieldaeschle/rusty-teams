@@ -150,6 +150,9 @@ struct PanelSessionRegistry {
     /// Failed handoff rollbacks keyed by `(chat id, agent id)` so reopening the chat or retrying
     /// can conditionally clear the stale fence without overwriting any newer session.
     pending_handoff_rollbacks: HashMap<(String, String), PendingHandoffRollback>,
+    /// Recently rolled-back handoffs keyed by `(chat id, agent id)` -> `(generation, session_id)`
+    /// so sibling panes that loaded the temporary detach refresh their session before asking.
+    rolled_back_handoffs: HashMap<(String, String), (u64, String)>,
 }
 
 impl Global for PanelSessionRegistry {}
@@ -706,6 +709,67 @@ impl ConversationView {
         self.agents_chat.session_id.clone()
     }
 
+    /// Removes a cached snapshot only when it still represents the temporary detached handoff
+    /// `(generation, session_id)` so a newer snapshot (e.g. a queued New chat or turn) is never
+    /// discarded.
+    fn clear_detached_handoff_snapshot(
+        &mut self,
+        key: &(String, String),
+        generation: u64,
+        session_id: &str,
+    ) {
+        let matches_detach = self
+            .agents_chat
+            .session_snapshots
+            .get(key)
+            .is_some_and(|snapshot| {
+                snapshot.session.as_ref().is_some_and(|session| {
+                    session.generation == generation
+                        && session.session_id.is_none()
+                        && session.handoff_session_id.as_deref() == Some(session_id)
+                })
+            });
+        if matches_detach {
+            self.agents_chat.session_snapshots.remove(key);
+        }
+    }
+
+    /// Refreshes this pane if it loaded a temporary handoff detach that another pane (or a
+    /// completed retry) subsequently rolled back in SQLite, without overwriting a newer session
+    /// or undoing New chat.
+    fn sync_rolled_back_handoff(&mut self, cx: &mut Context<Self>) {
+        if self.agents_chat.session_id.is_some() {
+            return;
+        }
+        let Some((chat_id, agent_id)) = self.agents_chat.loaded_key.clone() else {
+            return;
+        };
+        let Some(detached_sid) = self.agents_chat.handoff_session_id.clone() else {
+            return;
+        };
+        let key = (chat_id.clone(), agent_id.clone());
+        let matches_rollback = cx
+            .try_global::<PanelSessionRegistry>()
+            .and_then(|registry| registry.rolled_back_handoffs.get(&key))
+            .is_some_and(|(generation, sid)| {
+                *generation == self.agents_chat.store_generation && sid == &detached_sid
+            });
+        if !matches_rollback {
+            return;
+        }
+        let store = self.app.read(cx).store.clone();
+        if let Some(saved) = find_panel_session(&store, &chat_id, &agent_id)
+            && saved.generation == self.agents_chat.store_generation
+            && saved.handoff_session_id.is_none()
+        {
+            self.clear_detached_handoff_snapshot(&key, saved.generation, &detached_sid);
+            self.agents_chat.session_id = saved.session_id;
+            self.agents_chat.handoff_session_id = None;
+            self.agents_chat.sent_initial_context =
+                self.agents_chat.sent_initial_context || saved.context_sent;
+        }
+    }
+
     /// Retries any previously failed terminal-handoff rollback for `(chat_id, agent_id)`.
     /// The underlying store mutation is conditional on generation, matching handoff fence, and
     /// `session_id.is_none()`, so retrying is idempotent and cannot undo New chat or overwrite a
@@ -733,11 +797,15 @@ impl ConversationView {
             pending.restore_session,
             pending.restore_context_sent,
         ) {
-            cx.default_global::<PanelSessionRegistry>()
-                .pending_handoff_rollbacks
-                .remove(&key);
+            let registry = cx.default_global::<PanelSessionRegistry>();
+            registry.pending_handoff_rollbacks.remove(&key);
             if let Some(saved) = restored {
-                self.agents_chat.session_snapshots.remove(&key);
+                if saved.handoff_session_id.is_none() {
+                    registry
+                        .rolled_back_handoffs
+                        .insert(key.clone(), (saved.generation, pending.session_id.clone()));
+                }
+                self.clear_detached_handoff_snapshot(&key, saved.generation, &pending.session_id);
                 if self.agents_chat.loaded_key.as_ref() == Some(&key)
                     && self.agents_chat.store_generation == saved.generation
                     && self.agents_chat.session_id.is_none()
@@ -765,6 +833,7 @@ impl ConversationView {
         }
         if let Some((chat_id, loaded_agent)) = self.agents_chat.loaded_key.clone() {
             self.retry_pending_handoff_rollback(&chat_id, &loaded_agent, cx);
+            self.sync_rolled_back_handoff(cx);
         }
         // New chat in another pane cleared the session the button still showed.
         self.sync_reset_generation(cx);
@@ -1128,6 +1197,9 @@ impl ConversationView {
                 registry
                     .pending_handoff_rollbacks
                     .remove(&(chat_id.clone(), loaded_agent.clone()));
+                registry
+                    .rolled_back_handoffs
+                    .remove(&(chat_id.clone(), loaded_agent.clone()));
                 this.agents_chat.session_id = None;
                 this.agents_chat.detached_session = None;
                 this.agents_chat.sent_initial_context = false;
@@ -1181,12 +1253,25 @@ impl ConversationView {
             let persist_key = (chat_id.clone(), loaded_agent.clone());
             match rollback_result {
                 Ok(restored) => {
+                    let rolled_back_entry = restored
+                        .as_ref()
+                        .filter(|saved| saved.handoff_session_id.is_none())
+                        .map(|saved| (saved.generation, session_id.clone()));
                     let updated = this.update(cx, |this, cx| {
                         let registry = cx.default_global::<PanelSessionRegistry>();
                         registry.handing_off.remove(&registry_key);
                         registry.pending_handoff_rollbacks.remove(&persist_key);
+                        if let Some(entry) = rolled_back_entry.clone() {
+                            registry
+                                .rolled_back_handoffs
+                                .insert(persist_key.clone(), entry);
+                        }
                         if let Some(saved) = restored {
-                            this.agents_chat.session_snapshots.remove(&persist_key);
+                            this.clear_detached_handoff_snapshot(
+                                &persist_key,
+                                saved.generation,
+                                &session_id,
+                            );
                             if this.agents_chat.loaded_key.as_ref() == Some(&persist_key)
                                 && this.agents_chat.store_generation == saved.generation
                                 && this.agents_chat.session_id.is_none()
@@ -1205,6 +1290,9 @@ impl ConversationView {
                             let registry = cx.default_global::<PanelSessionRegistry>();
                             registry.handing_off.remove(&registry_key);
                             registry.pending_handoff_rollbacks.remove(&persist_key);
+                            if let Some(entry) = rolled_back_entry {
+                                registry.rolled_back_handoffs.insert(persist_key, entry);
+                            }
                         });
                     }
                 }
@@ -1805,6 +1893,8 @@ impl ConversationView {
         };
         let key = (chat_id.clone(), profile.id.clone());
         let expected_destination = profile_destination(&profile);
+        self.retry_pending_handoff_rollback(&chat_id, &profile.id, cx);
+        self.sync_rolled_back_handoff(cx);
         if self.agents_chat.loaded_key.as_ref() == Some(&key) {
             if self.agents_chat.loaded_destination == expected_destination {
                 return false;
@@ -1827,7 +1917,6 @@ impl ConversationView {
             self.agents_chat.generation += 1;
         }
         self.agents_chat.loaded_key = Some(key.clone());
-        self.retry_pending_handoff_rollback(&chat_id, &profile.id, cx);
         let (saved, pending, snapshot_seq) = match self.agents_chat.session_snapshots.get(&key) {
             Some(snapshot) => (
                 snapshot.session.clone(),
@@ -2332,6 +2421,7 @@ impl ConversationView {
         // process could not be confirmed stopped: start a new one instead of resuming it.
         self.harvest_closed_sessions(cx);
         self.retry_pending_handoff_rollback(&chat_id, &agent_id, cx);
+        self.sync_rolled_back_handoff(cx);
         if let Some(session_id) = self.agents_chat.session_id.clone()
             && cx
                 .default_global::<PanelSessionRegistry>()
@@ -4641,6 +4731,60 @@ mod tests {
                         .handing_off
                         .contains(&super::PanelSessionRegistry::key("mine", "sid-shared"))
                 );
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn sibling_pane_refreshes_after_handoff_rollback_and_keeps_newer_snapshots(
+        cx: &mut TestAppContext,
+    ) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        let key = (chat_id.clone(), "mine".to_owned());
+
+        // SQLite now holds the restored session `sid-1` after Pane A rolled back its detach.
+        let _ = upsert_panel_session(
+            &store,
+            PanelSessionWrite {
+                conversation_id: chat_id.clone(),
+                agent_id: "mine".to_owned(),
+                generation: 0,
+                session_id: SessionIdWrite::Set("sid-1".to_owned()),
+                context_sent: true,
+                handoff: HandoffWrite::Keep,
+                destination: None,
+                turns: Vec::new(),
+            },
+        );
+
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                // Pane B loaded the temporary detach while Pane A was handing off `sid-1`.
+                this.agents_chat.loaded_key = Some(key.clone());
+                this.agents_chat.store_generation = 0;
+                this.agents_chat.session_id = None;
+                this.agents_chat.handoff_session_id = Some("sid-1".to_owned());
+                // A newer snapshot (from a queued New chat with generation 5) must NOT be deleted.
+                this.agents_chat.session_snapshots.insert(
+                    key.clone(),
+                    super::PanelSnapshot {
+                        seq: 9,
+                        session: None,
+                        pending: HashSet::new(),
+                    },
+                );
+                cx.default_global::<super::PanelSessionRegistry>()
+                    .rolled_back_handoffs
+                    .insert(key.clone(), (0, "sid-1".to_owned()));
+
+                this.sync_rolled_back_handoff(cx);
+                assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid-1"));
+                assert_eq!(this.agents_chat.handoff_session_id, None);
+                assert!(this.agents_chat.sent_initial_context);
+                assert!(this.agents_chat.session_snapshots.contains_key(&key));
             });
         });
     }
