@@ -215,6 +215,21 @@ impl Composer {
         true
     }
 
+    /// A sync can make the open chat external; its file pickers then close.
+    pub(super) fn follow_files_refusal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let refused = self.files_refused(cx);
+        if refused == self.rendered_files_refused {
+            return;
+        }
+        if refused {
+            self.close_attach_menu(window, cx);
+            if self.cloud_picker.take().is_some() {
+                self.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     fn attach_search_input(
         &mut self,
         window: &mut Window,

@@ -2906,6 +2906,54 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_chat_that_turns_external_closes_the_open_attach_menu(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        kind: "meeting".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                });
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual
+            .debug_bounds(ATTACH_BUTTON_TAG)
+            .expect("the attach button");
+        visual.simulate_click(button.center(), Default::default());
+        visual.run_until_parked();
+        assert!(composer.read_with(&visual, |composer, _| composer.attach_menu.open));
+        composer.update(&mut visual, |composer, cx| {
+            composer.app.update(cx, |app, cx| {
+                app.directory.external.insert("ann".into(), None);
+                cx.emit(crate::app_state::AppEvent::Sidebar);
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let composer = composer.read(cx);
+            assert!(!composer.attach_menu.open);
+            assert!(
+                composer.has_focus(window, cx),
+                "the composer input gets the focus back"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let mut html = String::from("<p><b>Header</b>");

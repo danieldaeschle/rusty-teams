@@ -280,6 +280,7 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
+    rendered_files_refused: bool,
     _subscriptions: [Subscription; 6],
 }
 
@@ -439,6 +440,7 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
+            rendered_files_refused: false,
             _subscriptions: [
                 subscription,
                 observer,
