@@ -1191,6 +1191,7 @@ agents:
     extra_args_hint: "Added after the agent command."
     found: "Found: %{line}"
     host: "This computer"
+    insecure_http_blocked: "Models not loaded: %{url} uses unencrypted http://, which would expose the API key on the network. Use https://, or http:// only to this computer (localhost)."
     installed_models: "Installed models"
     installed_models_hint: "Loaded from the endpoint. The choice fills Model."
     label: "Label"
@@ -1643,8 +1644,8 @@ conversation:
     handoff_rollback_failed: "The saved agent session remains detached because rolling back the handoff failed (%{error}). Reopen the chat or click Open in terminal to retry restoring it."
     handoff_cancel_rollback_failed: "The saved agent session remains detached after cancelling handoff (%{error}). Reopen the chat to retry restoring it."
     history_save_failed: "Could not save agent chat history: %{error}"
-    codex_profile_ignored: "The Agents panel runs %{name} without its Codex profile \"%{profile}\": codex app-server does not accept profiles. Pick the model in the panel's model menu."
-    insecure_http_warning: "%{name} uses unencrypted http:// (%{url}). Credentials and Teams chat context may be visible on the network."
+    codex_profile_unsupported: "Not sent: the Agents panel cannot apply the Codex profile \"%{profile}\" of %{name} (codex app-server does not accept profiles), so the question could reach another model or provider. Use a Codex agent whose command names no profile, and pick the model in the panel's model menu."
+    insecure_http_blocked: "Not sent: %{name} uses unencrypted http:// (%{url}), which would expose the API key and the Teams chat on the network. Use https://, or http:// only to this computer (localhost)."
   notes:
     text: "This chat is just for you...with you. Use it for drafts, send files to yourself, or get to know chat features a little better."
     title: "This is your space"

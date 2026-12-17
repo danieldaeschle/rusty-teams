@@ -1191,6 +1191,7 @@ agents:
     extra_args_hint: "Aggiunti dopo il comando dell'agente."
     found: "Trovato: %{line}"
     host: Questo computer
+    insecure_http_blocked: "Modelli non caricati: %{url} usa http:// non crittografato, che esporrebbe in rete la chiave API. Usa https://, oppure http:// solo verso questo computer (localhost)."
     installed_models: Modelli installati
     installed_models_hint: "Caricati dall'endpoint. La scelta compila il campo Modello."
     label: Etichetta
@@ -1643,8 +1644,8 @@ conversation:
     handoff_rollback_failed: "La sessione agente salvata rimane scollegata perché il ripristino del trasferimento non è riuscito (%{error}). Riapri la chat o fai clic su Apri sessione nel terminale per riprovare."
     handoff_cancel_rollback_failed: "La sessione agente salvata rimane scollegata dopo l'annullamento del trasferimento (%{error}). Riapri la chat per riprovare a ripristinarla."
     history_save_failed: "Impossibile salvare la cronologia della chat agente: %{error}"
-    codex_profile_ignored: "Il pannello Agenti esegue %{name} senza il suo profilo Codex \"%{profile}\": codex app-server non accetta profili. Scegli il modello dal menu dei modelli del pannello."
-    insecure_http_warning: "%{name} usa http:// non crittografato (%{url}). Credenziali e contesto della chat Teams potrebbero essere visibili in rete."
+    codex_profile_unsupported: "Non inviato: il pannello Agenti non può applicare il profilo Codex \"%{profile}\" di %{name} (codex app-server non accetta profili), quindi la domanda potrebbe arrivare a un altro modello o fornitore. Usa un agente Codex il cui comando non indica alcun profilo e scegli il modello dal menu dei modelli del pannello."
+    insecure_http_blocked: "Non inviato: %{name} usa http:// non crittografato (%{url}), che esporrebbe in rete la chiave API e la chat Teams. Usa https://, oppure http:// solo verso questo computer (localhost)."
   notes:
     text: "Questa chat è solo per te... con te. Usala per le bozze, per inviarti file o per scoprire meglio le funzionalità della chat."
     title: Questo è il tuo spazio
