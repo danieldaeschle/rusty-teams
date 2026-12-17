@@ -460,7 +460,7 @@ fn sound_row(
         h_flex()
             .gap(px(8.))
             .items_center()
-            .child(select(id, current.label(), !enabled, choices))
+            .child(select(id, alert_sound_label(current), !enabled, choices))
             .child(
                 text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {
                     preview_center.update(cx, |center, cx| {
