@@ -1191,6 +1191,7 @@ agents:
     extra_args_hint: "Werden nach dem Agentenbefehl angefügt."
     found: "Gefunden: %{line}"
     host: "Dieser Computer"
+    insecure_http_blocked: "Modelle nicht geladen: %{url} verwendet unverschlüsseltes http://, wodurch der API-Schlüssel im Netzwerk sichtbar wäre. Verwenden Sie https:// oder http:// nur zu diesem Computer (localhost)."
     installed_models: "Installierte Modelle"
     installed_models_hint: "Vom Endpunkt geladen. Die Auswahl füllt das Feld Modell."
     label: "Bezeichnung"
@@ -1643,8 +1644,8 @@ conversation:
     handoff_rollback_failed: "Die gespeicherte Agenten-Sitzung bleibt getrennt, da das Zurücksetzen der Übergabe fehlgeschlagen ist (%{error}). Öffnen Sie den Chat erneut oder klicken Sie auf Im Terminal öffnen, um die Wiederherstellung erneut zu versuchen."
     handoff_cancel_rollback_failed: "Die gespeicherte Agenten-Sitzung bleibt nach dem Abbrechen der Übergabe getrennt (%{error}). Öffnen Sie den Chat erneut, um die Wiederherstellung erneut zu versuchen."
     history_save_failed: "Der Verlauf des Agenten-Chats konnte nicht gespeichert werden: %{error}"
-    codex_profile_ignored: "Das Agenten-Panel führt %{name} ohne das Codex-Profil \"%{profile}\" aus: codex app-server akzeptiert keine Profile. Wählen Sie das Modell im Modellmenü des Panels."
-    insecure_http_warning: "%{name} verwendet unverschlüsseltes http:// (%{url}). Zugangsdaten und Teams-Chat-Kontext können im Netzwerk sichtbar sein."
+    codex_profile_unsupported: "Nicht gesendet: Das Agenten-Panel kann das Codex-Profil \"%{profile}\" von %{name} nicht anwenden (codex app-server akzeptiert keine Profile), daher könnte die Frage an ein anderes Modell oder einen anderen Anbieter gehen. Verwenden Sie einen Codex-Agenten, dessen Befehl kein Profil nennt, und wählen Sie das Modell im Modellmenü des Panels."
+    insecure_http_blocked: "Nicht gesendet: %{name} verwendet unverschlüsseltes http:// (%{url}), wodurch API-Schlüssel und Teams-Chat im Netzwerk sichtbar wären. Verwenden Sie https:// oder http:// nur zu diesem Computer (localhost)."
   notes:
     text: "Dieser Chat ist nur für Sie ... mit Ihnen. Nutzen Sie ihn für Entwürfe, senden Sie sich Dateien oder lernen Sie die Chatfunktionen besser kennen."
     title: "Das ist Ihr Bereich"

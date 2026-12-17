@@ -69,7 +69,26 @@ const SESSION_ALREADY_HANDED_OFF_KEY: &str = "conversation.agents.session_alread
 const SESSION_REPLACED_ELSEWHERE_KEY: &str = "conversation.agents.session_replaced_elsewhere";
 
 fn profile_destination(profile: &agents::AgentProfile) -> Option<String> {
-    profile.destination()
+    match &profile.backend {
+        // `destination()` names every Anthropic profile the same, but Settings advances the
+        // revision when the key is replaced: another account must not get the old Q&A. Revision 0
+        // keeps transcripts saved before that.
+        agents::AgentBackend::Anthropic { .. } if profile.destination_revision > 0 => {
+            Some(format!("anthropic#{}", profile.destination_revision))
+        }
+        _ => profile.destination(),
+    }
+}
+
+/// Whether the panel hands the read-only Teams MCP endpoint to this agent. An API agent calls the
+/// tools from inside the app, so the token never leaves it. A CLI agent's own process gets the
+/// token only when its profile opted in: an MCP config flag, or ACP output chosen in Settings,
+/// whose sessions are opened with the MCP servers the app names. A command that is merely
+/// recognized as Codex or ACP (`codex`, `agy`) does not count.
+fn panel_gets_mcp(profile: &agents::AgentProfile) -> bool {
+    profile.is_chat()
+        || !profile.mcp_config_flag.trim().is_empty()
+        || profile.output == agents::OutputFormat::Acp
 }
 
 /// A failed handoff rollback queued for safe conditional retry on reopen or next action.
@@ -484,10 +503,6 @@ pub(super) struct AgentsChatPane {
     placeholder_stale: bool,
     /// The epoch in which Open in terminal waits for the panel's process to exit.
     handoff_pending: Option<u64>,
-    /// Agents already told that the panel runs them without their Codex profile.
-    profile_notices: HashSet<String>,
-    /// API destinations already warned about sending credentials/context over non-loopback HTTP.
-    insecure_http_notices: HashSet<String>,
     model_cache: HashMap<String, CachedAgentModels>,
     next_model_probe_token: u64,
     sent_initial_context: bool,
@@ -1594,6 +1609,20 @@ impl ConversationView {
                 ModelLoadPolicy::RetryFailed | ModelLoadPolicy::Force => {}
             }
         }
+        // Listing models sends the key: never in cleartext to another computer.
+        if crate::agents::cleartext_endpoint(&profile).is_some() {
+            self.agents_chat.next_model_probe_token += 1;
+            self.agents_chat.model_cache.insert(
+                profile.id.clone(),
+                CachedAgentModels {
+                    token: self.agents_chat.next_model_probe_token,
+                    profile,
+                    state: AgentModelsState::Failed,
+                },
+            );
+            cx.notify();
+            return;
+        }
         let agent_id = profile.id.clone();
         let expected_profile = profile.clone();
         self.agents_chat.next_model_probe_token += 1;
@@ -1859,14 +1888,10 @@ impl ConversationView {
         let persist_tx = self.agents_chat.persist_tx.take();
         let session_snapshots = std::mem::take(&mut self.agents_chat.session_snapshots);
         let retiring_sessions = std::mem::take(&mut self.agents_chat.retiring_sessions);
-        let profile_notices = std::mem::take(&mut self.agents_chat.profile_notices);
-        let insecure_http_notices = std::mem::take(&mut self.agents_chat.insecure_http_notices);
         self.agents_chat = AgentsChatPane {
             input,
             model_cache,
             retiring_sessions,
-            profile_notices,
-            insecure_http_notices,
             next_model_probe_token: self.agents_chat.next_model_probe_token,
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
@@ -2700,7 +2725,8 @@ impl ConversationView {
             .collect();
         let thread_ids: Vec<String> = thread_with_ids.iter().map(|(id, _)| id.clone()).collect();
         let store = self.app.read(cx).store.clone();
-        let endpoint = crate::agents::mcp_bridge::read_only_endpoint_for(&store, cx);
+        let endpoint = crate::agents::mcp_bridge::read_only_endpoint_for(&store, cx)
+            .filter(|_| panel_gets_mcp(&profile));
 
         // A New chat for this chat and agent is not settled yet. Another pane's save could land
         // before it and be erased; and until this pane's own reset is settled, its place among
@@ -2720,24 +2746,37 @@ impl ConversationView {
             return;
         }
 
+        // `codex app-server` takes no profile: the question would go to whatever model and
+        // provider Codex uses without it, not the one the profile names.
+        if let Some(ignored) = agents::ignored_panel_profile(&profile) {
+            self.settle_agents_chat_failed(
+                generation,
+                turn_token,
+                &turn_id,
+                tr_with(
+                    "conversation.agents.codex_profile_unsupported",
+                    &[
+                        ("name", profile.name.as_str()),
+                        ("profile", ignored.as_str()),
+                    ],
+                ),
+                cx,
+            );
+            return;
+        }
+
         if profile.is_chat() {
             let effective_profile = apply_api_model_override(profile, model_override.as_deref());
-            if let agents::AgentBackend::OpenAi { base_url, .. } = &effective_profile.backend
-                && agents::is_non_loopback_http(base_url)
-                && self
-                    .agents_chat
-                    .insecure_http_notices
-                    .insert(agents::normalize_endpoint_url(base_url))
-            {
-                let warning = tr_with(
-                    "conversation.agents.insecure_http_warning",
-                    &[
-                        ("name", effective_profile.name.as_str()),
-                        ("url", base_url.trim()),
-                    ],
+            // Plain http:// to another computer would carry the key and the chat in cleartext.
+            if let Some(url) = crate::agents::cleartext_endpoint(&effective_profile) {
+                self.settle_agents_chat_failed(
+                    generation,
+                    turn_token,
+                    &turn_id,
+                    crate::agents::cleartext_blocked_message(&effective_profile, &url),
+                    cx,
                 );
-                self.app
-                    .update(cx, |state, cx| state.raise_notice(warning, None, cx));
+                return;
             }
             self.ask_api_agent(
                 effective_profile,
@@ -2883,20 +2922,9 @@ impl ConversationView {
         });
         if needs_new_live {
             self.shutdown_live_session();
-            // `codex app-server` takes no profile. Say so once instead of silently answering with
-            // a different model or provider than the profile names.
-            if let Some(ignored) = agents::ignored_panel_profile(&profile)
-                && self.agents_chat.profile_notices.insert(agent_id.clone())
-            {
-                let message = tr_with(
-                    "conversation.agents.codex_profile_ignored",
-                    &[
-                        ("name", profile.name.as_str()),
-                        ("profile", ignored.as_str()),
-                    ],
-                );
-                self.app
-                    .update(cx, |state, cx| state.raise_notice(message, None, cx));
+            // Deleting this agent later must revoke what its process was handed.
+            if endpoint.is_some() {
+                state::agent_api::note_read_only_holder(&agent_id, cx);
             }
             let config = agents::PanelSessionConfig {
                 profile: profile.clone(),
@@ -4279,6 +4307,36 @@ mod tests {
                 text: text.to_owned(),
             },
         )
+    }
+
+    #[test]
+    fn only_profiles_that_opted_in_get_the_read_only_teams_tools() {
+        use agents::{AgentProfile, OutputFormat};
+        assert!(super::panel_gets_mcp(&AgentProfile::claude_host()));
+        assert!(super::panel_gets_mcp(&AgentProfile::openai()));
+        assert!(!super::panel_gets_mcp(&AgentProfile::codex_host()));
+        assert!(!super::panel_gets_mcp(&AgentProfile::agy_host()));
+        let acp = AgentProfile {
+            output: OutputFormat::Acp,
+            ..AgentProfile::agy_host()
+        };
+        assert!(super::panel_gets_mcp(&acp));
+    }
+
+    #[test]
+    fn a_replaced_anthropic_key_is_another_destination() {
+        let mut profile = agents::AgentProfile::anthropic();
+        assert_eq!(
+            super::profile_destination(&profile).as_deref(),
+            Some("anthropic")
+        );
+        profile.destination_revision = 2;
+        assert_eq!(
+            super::profile_destination(&profile).as_deref(),
+            Some("anthropic#2")
+        );
+        let api = agents::AgentProfile::openai();
+        assert_eq!(super::profile_destination(&api), api.destination());
     }
 
     #[test]

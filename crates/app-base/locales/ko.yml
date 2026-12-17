@@ -1191,6 +1191,7 @@ agents:
     extra_args_hint: "에이전트 명령 뒤에 추가됩니다."
     found: "찾음: %{line}"
     host: "이 컴퓨터"
+    insecure_http_blocked: "모델을 불러오지 않음: %{url}은(는) 암호화되지 않은 http://를 사용하므로 API 키가 네트워크에 노출됩니다. https://를 사용하거나 http://는 이 컴퓨터(localhost)에만 사용하세요."
     installed_models: "설치된 모델"
     installed_models_hint: "엔드포인트에서 불러왔습니다. 선택하면 모델 필드가 채워집니다."
     label: "레이블"
@@ -1643,8 +1644,8 @@ conversation:
     handoff_rollback_failed: "전환 롤백에 실패하여 저장된 에이전트 세션이 분리된 상태로 남아 있습니다(%{error}). 채팅을 다시 열거나 터미널에서 열기를 클릭하여 복원을 다시 시도하세요."
     handoff_cancel_rollback_failed: "전환 취소 후 저장된 에이전트 세션이 분리된 상태로 남아 있습니다(%{error}). 채팅을 다시 열어 복원을 다시 시도하세요."
     history_save_failed: "에이전트 채팅 기록을 저장하지 못했습니다: %{error}"
-    codex_profile_ignored: "에이전트 패널은 Codex 프로필 \"%{profile}\" 없이 %{name}을(를) 실행합니다. codex app-server는 프로필을 지원하지 않습니다. 패널의 모델 메뉴에서 모델을 선택하세요."
-    insecure_http_warning: "%{name}이(가) 암호화되지 않은 http://(%{url})를 사용합니다. 자격 증명과 Teams 채팅 내용이 네트워크에 노출될 수 있습니다."
+    codex_profile_unsupported: "보내지 않음: 에이전트 패널은 %{name}의 Codex 프로필 \"%{profile}\"을(를) 적용할 수 없으므로(codex app-server는 프로필을 지원하지 않음) 질문이 다른 모델이나 공급자로 갈 수 있습니다. 명령에 프로필이 없는 Codex 에이전트를 사용하고 패널의 모델 메뉴에서 모델을 선택하세요."
+    insecure_http_blocked: "보내지 않음: %{name}이(가) 암호화되지 않은 http://(%{url})를 사용하므로 API 키와 Teams 채팅이 네트워크에 노출됩니다. https://를 사용하거나 http://는 이 컴퓨터(localhost)에만 사용하세요."
   notes:
     text: "이 채팅은 사용자 혼자만을 위한 채팅입니다. 이 초안을 사용하여 자신에게 파일을 보내거나 채팅 기능에 익숙해져 보세요."
     title: "사용자의 공간입니다."

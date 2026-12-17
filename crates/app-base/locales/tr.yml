@@ -1191,6 +1191,7 @@ agents:
     extra_args_hint: Agent komutundan sonra eklenir.
     found: "Bulundu: %{line}"
     host: Bu bilgisayar
+    insecure_http_blocked: "Modeller yüklenmedi: %{url} şifrelenmemiş http:// kullanıyor; bu, API anahtarını ağda görünür kılar. https:// kullanın veya http:// adresini yalnızca bu bilgisayar (localhost) için kullanın."
     installed_models: Yüklü modeller
     installed_models_hint: Uç noktadan yüklendi. Seçim Model alanını doldurur.
     label: Etiket
@@ -1643,8 +1644,8 @@ conversation:
     handoff_rollback_failed: "Aktarım geri alınamadığı için kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın veya Terminalde aç'a tıklayın."
     handoff_cancel_rollback_failed: "Aktarım iptal edildikten sonra kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın."
     history_save_failed: "Agent sohbet geçmişi kaydedilemedi: %{error}"
-    codex_profile_ignored: "Agent'lar paneli %{name} agent'ını Codex profili \"%{profile}\" olmadan çalıştırır: codex app-server profilleri kabul etmez. Modeli panelin model menüsünden seçin."
-    insecure_http_warning: "%{name} şifrelenmemiş http:// (%{url}) kullanıyor. Kimlik bilgileri ve Teams sohbet bağlamı ağda görünür olabilir."
+    codex_profile_unsupported: "Gönderilmedi: Agent'lar paneli %{name} agent'ının Codex profili \"%{profile}\" ayarını uygulayamaz (codex app-server profilleri kabul etmez), bu yüzden soru başka bir modele veya sağlayıcıya gidebilir. Komutunda profil olmayan bir Codex agent'ı kullanın ve modeli panelin model menüsünden seçin."
+    insecure_http_blocked: "Gönderilmedi: %{name} şifrelenmemiş http:// (%{url}) kullanıyor; bu, API anahtarını ve Teams sohbetini ağda görünür kılar. https:// kullanın veya http:// adresini yalnızca bu bilgisayar (localhost) için kullanın."
   notes:
     text: Bu sohbet yalnızca sizin için...sizinle. Taslaklar için kullanın, kendinize dosya gönderin veya sohbet özelliklerini biraz daha yakından tanıyın.
     title: Burası sizin alanınız
