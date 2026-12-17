@@ -11,11 +11,14 @@ use gpui_kit::component::time_field::{HourCycle, TimeField, TimeFieldEvent, Time
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use graph::ExternalAudience;
+use graph::{ExternalAudience, MailboxDateTime};
 
 use crate::app_state::AppState;
 use crate::i18n::tr;
-use crate::out_of_office::{OutOfOfficeSettings, build_schedule_window, validate_out_of_office};
+use crate::out_of_office::{
+    LoadedOutOfOffice, OutOfOfficeSettings, SaveOutOfOfficeError, build_schedule_window,
+    validate_out_of_office,
+};
 use crate::theme;
 
 const DIALOG_WIDTH: f32 = 520.;
@@ -42,6 +45,9 @@ struct OutOfOfficeForm {
     end_time: Entity<TimeFieldState>,
     loaded_start: DateTime<Utc>,
     loaded_end: DateTime<Utc>,
+    raw_start: Option<MailboxDateTime>,
+    raw_end: Option<MailboxDateTime>,
+    loaded_scheduled_from_server: bool,
     raw_internal_html: Option<String>,
     raw_external_html: Option<String>,
     expected_snapshot: Option<graph::AutomaticRepliesSetting>,
@@ -70,11 +76,16 @@ fn schedule_unchanged(
 
 impl OutOfOfficeForm {
     fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let initial = app
-            .read(cx)
-            .out_of_office
-            .clone()
-            .unwrap_or_else(|| OutOfOfficeSettings::default_at(Utc::now()));
+        let (initial, initial_snapshot) = {
+            let state = app.read(cx);
+            (
+                state
+                    .out_of_office
+                    .clone()
+                    .unwrap_or_else(|| OutOfOfficeSettings::default_at(Utc::now())),
+                state.out_of_office_snapshot.clone(),
+            )
+        };
         let internal_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
@@ -167,7 +178,7 @@ impl OutOfOfficeForm {
             }),
             cx.observe(&app, |_, _, cx| cx.notify()),
         ];
-        let initial_snapshot = app.read(cx).out_of_office_snapshot.clone();
+        let loaded_scheduled_from_server = initial.scheduled && initial_snapshot.is_some();
         let mut form = Self {
             app,
             enabled: initial.enabled,
@@ -182,6 +193,9 @@ impl OutOfOfficeForm {
             end_time,
             loaded_start: initial.start,
             loaded_end: initial.end,
+            raw_start: initial.raw_start,
+            raw_end: initial.raw_end,
+            loaded_scheduled_from_server,
             raw_internal_html: initial.raw_internal_html,
             raw_external_html: initial.raw_external_html,
             expected_snapshot: initial_snapshot,
@@ -210,10 +224,10 @@ impl OutOfOfficeForm {
             this.update_in(cx, |form, window, cx| {
                 form.loading = false;
                 match result {
-                    Ok(Ok(settings)) => {
+                    Ok(Ok(loaded)) => {
                         form.load_failed = false;
                         if !form.dirty {
-                            form.apply_loaded(&settings, window, cx);
+                            form.apply_loaded(&loaded, window, cx);
                             if form.enabled {
                                 form.internal_input
                                     .update(cx, |input, cx| input.focus(window, cx));
@@ -239,17 +253,21 @@ impl OutOfOfficeForm {
 
     fn apply_loaded(
         &mut self,
-        settings: &OutOfOfficeSettings,
+        loaded: &LoadedOutOfOffice,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let settings = &loaded.settings;
         self.enabled = settings.enabled;
         self.send_outside_org = settings.send_outside_org;
         self.external_audience = settings.external_audience;
         self.scheduled = settings.scheduled;
         self.raw_internal_html = settings.raw_internal_html.clone();
         self.raw_external_html = settings.raw_external_html.clone();
-        self.expected_snapshot = self.app.read(cx).out_of_office_snapshot.clone();
+        self.raw_start = settings.raw_start.clone();
+        self.raw_end = settings.raw_end.clone();
+        self.loaded_scheduled_from_server = settings.scheduled && loaded.snapshot.is_some();
+        self.expected_snapshot = loaded.snapshot.clone();
         self.internal_input.update(cx, |input, cx| {
             input.set_value(settings.internal_message.clone(), window, cx)
         });
@@ -284,12 +302,21 @@ impl OutOfOfficeForm {
     }
 
     fn collect_settings(&self, cx: &App) -> Result<OutOfOfficeSettings, String> {
-        let (start, end) = if self.enabled && self.scheduled {
-            match (
-                schedule_unchanged(&self.start_date, &self.start_time, self.loaded_start, cx),
-                schedule_unchanged(&self.end_date, &self.end_time, self.loaded_end, cx),
-            ) {
-                (Some(start), Some(end)) if end > start => (start, end),
+        let ((start, end), raw_start, raw_end) = if self.enabled && self.scheduled {
+            let preserved_start =
+                schedule_unchanged(&self.start_date, &self.start_time, self.loaded_start, cx);
+            let preserved_end =
+                schedule_unchanged(&self.end_date, &self.end_time, self.loaded_end, cx);
+            if self.loaded_scheduled_from_server
+                && ((preserved_start.is_some() && self.raw_start.is_none())
+                    || (preserved_end.is_some() && self.raw_end.is_none()))
+            {
+                return Err(tr("out_of_office.err_time"));
+            }
+            let raw_start = preserved_start.and_then(|_| self.raw_start.clone());
+            let raw_end = preserved_end.and_then(|_| self.raw_end.clone());
+            match (preserved_start, preserved_end) {
+                (Some(start), Some(end)) if end > start => ((start, end), raw_start, raw_end),
                 (preserved_start, preserved_end) => {
                     let (built_start, built_end) = build_schedule_window(
                         self.start_date.read(cx).date().start(),
@@ -303,11 +330,11 @@ impl OutOfOfficeForm {
                     if end <= start {
                         return Err(tr("out_of_office.err_order"));
                     }
-                    (start, end)
+                    ((start, end), raw_start, raw_end)
                 }
             }
         } else {
-            (self.loaded_start, self.loaded_end)
+            ((self.loaded_start, self.loaded_end), None, None)
         };
         let settings = OutOfOfficeSettings {
             enabled: self.enabled,
@@ -320,14 +347,24 @@ impl OutOfOfficeForm {
             scheduled: self.scheduled,
             start,
             end,
+            raw_start,
+            raw_end,
         };
         validate_out_of_office(&settings)?;
         Ok(settings)
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.loading || self.load_failed || self.saving || self.app.read(cx).out_of_office_saving
-        {
+        let (mode_demo, app_saving) = {
+            let state = self.app.read(cx);
+            (state.mode.demo, state.out_of_office_saving)
+        };
+        if self.loading || self.load_failed || self.saving || app_saving {
+            return;
+        }
+        if !mode_demo && self.expected_snapshot.is_none() {
+            self.error = Some(tr("out_of_office.load_failed"));
+            cx.notify();
             return;
         }
         let settings = match self.collect_settings(cx) {
@@ -347,19 +384,23 @@ impl OutOfOfficeForm {
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let outcome = saved
-                .await
-                .unwrap_or_else(|_| Err(tr("out_of_office.save_failed")));
+            let outcome = saved.await.unwrap_or_else(|_| {
+                Err(SaveOutOfOfficeError::Failed(tr(
+                    "out_of_office.save_failed",
+                )))
+            });
             this.update_in(cx, |form, window, cx| match outcome {
                 Ok(()) => window.close_dialog(cx),
-                Err(message) => {
+                Err(SaveOutOfOfficeError::Conflict(latest)) => {
                     form.saving = false;
-                    if message == tr("out_of_office.conflict")
-                        && let Some(latest) = form.app.read(cx).out_of_office.clone()
-                    {
-                        form.apply_loaded(&latest, window, cx);
-                        form.dirty = false;
-                    }
+                    form.apply_loaded(&latest, window, cx);
+                    form.dirty = false;
+                    form.error = Some(tr("out_of_office.conflict"));
+                    window.refresh();
+                    cx.notify();
+                }
+                Err(SaveOutOfOfficeError::Failed(message)) => {
+                    form.saving = false;
                     form.error = Some(message);
                     window.refresh();
                     cx.notify();
@@ -417,10 +458,13 @@ impl OutOfOfficeForm {
 
 impl Render for OutOfOfficeForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.app.read(cx);
+        let missing_snapshot = !state.mode.demo && self.expected_snapshot.is_none();
         let busy = self.loading
             || self.load_failed
             || self.saving
-            || self.app.read(cx).out_of_office_saving;
+            || missing_snapshot
+            || state.out_of_office_saving;
         let selected_audience = match self.external_audience {
             ExternalAudience::All => 1,
             ExternalAudience::ContactsOnly | ExternalAudience::None => 0,
@@ -583,8 +627,10 @@ pub fn open_out_of_office_dialog(app: Entity<AppState>, window: &mut Window, cx:
         let submit_form = form.clone();
         let confirm_form = form.clone();
         let state = form.read(cx);
-        let saving = state.saving || state.app.read(cx).out_of_office_saving;
-        let blocked = state.loading || state.load_failed || saving;
+        let app_state = state.app.read(cx);
+        let saving = state.saving || app_state.out_of_office_saving;
+        let missing_snapshot = !app_state.mode.demo && state.expected_snapshot.is_none();
+        let blocked = state.loading || state.load_failed || missing_snapshot || saving;
         let footer = DialogFooter::new()
             .child(
                 div()
