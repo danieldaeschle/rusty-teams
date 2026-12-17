@@ -224,6 +224,110 @@ fn demo_consult_target() -> TransferCandidate {
     }
 }
 
+struct CallPresenceState {
+    sender: tokio::sync::watch::Sender<chatsvc::EndpointPresence>,
+    by_org: std::collections::HashMap<u64, chatsvc::EndpointPresence>,
+    next_id: u64,
+}
+
+impl CallPresenceState {
+    fn publish(&self) {
+        let wanted = self.by_org.values().copied().fold(
+            chatsvc::EndpointPresence::Available,
+            merge_endpoint_presence,
+        );
+        self.sender.send_if_modified(|current| {
+            if *current == wanted {
+                false
+            } else {
+                *current = wanted;
+                true
+            }
+        });
+    }
+}
+
+/// Account-wide call presence aggregator shared across the home org and open guest orgs.
+///
+/// Each org owns a [`CallPresenceSlot`] and writes only its local call presence; the hub folds
+/// every active slot through [`merge_endpoint_presence`] before publishing to the shared watch so
+/// one org can never overwrite another org's higher live-call presence.
+#[derive(Clone)]
+pub struct CallPresenceHub(std::sync::Arc<std::sync::Mutex<CallPresenceState>>);
+
+impl CallPresenceHub {
+    pub fn new() -> (
+        Self,
+        tokio::sync::watch::Receiver<chatsvc::EndpointPresence>,
+    ) {
+        let (sender, receiver) = tokio::sync::watch::channel(chatsvc::EndpointPresence::Available);
+        (
+            Self(std::sync::Arc::new(std::sync::Mutex::new(
+                CallPresenceState {
+                    sender,
+                    by_org: std::collections::HashMap::new(),
+                    next_id: 0,
+                },
+            ))),
+            receiver,
+        )
+    }
+
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<chatsvc::EndpointPresence> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .sender
+            .subscribe()
+    }
+
+    pub fn slot(&self) -> CallPresenceSlot {
+        let mut state = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        let id = state.next_id;
+        state.next_id += 1;
+        CallPresenceSlot {
+            hub: self.clone(),
+            id,
+        }
+    }
+}
+
+/// One org's contribution handle into [`CallPresenceHub`]. Dropping the slot withdraws that org's
+/// contribution and immediately republishes the aggregate of the surviving orgs.
+pub struct CallPresenceSlot {
+    hub: CallPresenceHub,
+    id: u64,
+}
+
+impl CallPresenceSlot {
+    pub fn set(&self, presence: chatsvc::EndpointPresence) {
+        let mut state = self
+            .hub
+            .0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if presence == chatsvc::EndpointPresence::Available {
+            state.by_org.remove(&self.id);
+        } else {
+            state.by_org.insert(self.id, presence);
+        }
+        state.publish();
+    }
+}
+
+impl Drop for CallPresenceSlot {
+    fn drop(&mut self) {
+        let mut state = self
+            .hub
+            .0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if state.by_org.remove(&self.id).is_some() {
+            state.publish();
+        }
+    }
+}
+
 pub fn merge_endpoint_presence(
     a: chatsvc::EndpointPresence,
     b: chatsvc::EndpointPresence,
@@ -937,25 +1041,20 @@ impl AppState {
         call_endpoint_presence(self.call.as_ref(), self.held_call.as_ref())
     }
 
-    pub fn publish_call_presence(&self, wanted: chatsvc::EndpointPresence) {
-        let Some(sender) = &self.call_presence else {
-            return;
-        };
-        sender.send_if_modified(|current| {
-            if *current == wanted {
-                false
-            } else {
-                *current = wanted;
-                true
-            }
-        });
+    pub fn set_call_presence(&mut self, slot: CallPresenceSlot) {
+        let previous = self.call_presence.replace(slot);
+        self.sync_call_presence();
+        drop(previous);
     }
 
-    pub(crate) fn sync_call_presence(&self) {
-        if self.call_elsewhere && self.call.is_none() && self.held_call.is_none() {
-            return;
+    pub fn clear_call_presence(&mut self) {
+        self.call_presence = None;
+    }
+
+    pub fn sync_call_presence(&self) {
+        if let Some(slot) = &self.call_presence {
+            slot.set(self.current_call_presence());
         }
-        self.publish_call_presence(self.current_call_presence());
     }
 
     pub(super) fn send_call_command(&self, command: CallCommand) {
@@ -1718,14 +1817,7 @@ impl AppState {
             let _ = held.commands.send(CallCommand::Hangup);
         }
         self.signal_ring(ring_id, RingSignal::Accept, cx);
-        let conversation_id = self.conversation_of_ring(&entry.ring);
-        let title = conversation_id
-            .as_deref()
-            .and_then(|id| self.sidebar.chats.iter().find(|chat| chat.id == id))
-            .filter(|_| entry.ring.is_group)
-            .map(chat_title)
-            .unwrap_or_else(|| entry.caller_name().to_owned());
-        let model = CallModel::incoming(&title, &entry.ring.caller.mri, entry.caller_name());
+        let (conversation_id, model) = self.incoming_call_model(&entry);
         if entry.demo {
             let handle = start_demo_call(DemoCall::Incoming(demo_caller()));
             self.begin_call(handle, model, conversation_id, cx);
@@ -1779,6 +1871,21 @@ impl AppState {
             return Some(thread_id.clone());
         }
         self.one_on_one_chat_with_mri(&missed.caller_mri)
+    }
+
+    fn incoming_call_model(&self, entry: &super::ring::RingEntry) -> (Option<String>, CallModel) {
+        let conversation_id = self.conversation_of_ring(&entry.ring);
+        let title = conversation_id
+            .as_deref()
+            .and_then(|id| self.sidebar.chats.iter().find(|chat| chat.id == id))
+            .filter(|_| entry.ring.is_group)
+            .map(chat_title)
+            .unwrap_or_else(|| entry.caller_name().to_owned());
+        let mut model = CallModel::incoming(&title, &entry.ring.caller.mri, entry.caller_name());
+        if entry.ring.is_group {
+            model.kind = CallKind::Group;
+        }
+        (conversation_id, model)
     }
 
     fn conversation_of_ring(&self, ring: &calling::IncomingRing) -> Option<String> {
@@ -3813,8 +3920,7 @@ mod tests {
     #[gpui_kit::test]
     fn call_lifecycle_updates_endpoint_presence(cx: &mut TestAppContext) {
         let app = app_with_chats(cx);
-        let (presence_tx, presence_rx) =
-            tokio::sync::watch::channel(chatsvc::EndpointPresence::Available);
+        let (hub, presence_rx) = super::CallPresenceHub::new();
         let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
         let (upd_tx, _upd_rx) = tokio::sync::mpsc::unbounded_channel();
         let share = calling::ShareSource {
@@ -3824,7 +3930,7 @@ mod tests {
         };
         cx.update(|cx| {
             app.update(cx, |state, cx| {
-                state.call_presence = Some(presence_tx);
+                state.set_call_presence(hub.slot());
 
                 // Starting a 1:1 call (Connecting) does not mark busy yet.
                 state.call = Some(ActiveCall::new(
@@ -3926,6 +4032,149 @@ mod tests {
                 );
                 assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
             })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn accept_ring_preserves_group_classification_for_endpoint_presence(cx: &mut TestAppContext) {
+        let app = app_with_chats(cx);
+        let (hub, presence_rx) = super::CallPresenceHub::new();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_presence(hub.slot());
+
+                let group_ring = calling::IncomingRing {
+                    ring_id: 10,
+                    is_group: true,
+                    ..demo_ring()
+                };
+                state.push_ring(group_ring, false, cx);
+                let entry = state.rings.get(10).cloned().unwrap();
+                let (conversation_id, model) = state.incoming_call_model(&entry);
+                let (handle, _control) = calling::call_channel();
+                state.begin_call(handle, model, conversation_id, cx);
+                let call = state.call.as_ref().expect("group call started");
+                assert_eq!(call.model.kind, super::CallKind::Group);
+                let call_id = call.id;
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::State(CallState::Connected {
+                        since: Instant::now(),
+                    }),
+                    cx,
+                );
+                assert_eq!(
+                    *presence_rx.borrow(),
+                    chatsvc::EndpointPresence::InAConferenceCall
+                );
+
+                let direct_ring = calling::IncomingRing {
+                    ring_id: 11,
+                    is_group: false,
+                    ..demo_ring()
+                };
+                state.push_ring(direct_ring, false, cx);
+                let entry = state.rings.get(11).cloned().unwrap();
+                let (conversation_id, model) = state.incoming_call_model(&entry);
+                let (handle, _control) = calling::call_channel();
+                state.begin_call(handle, model, conversation_id, cx);
+                let call = state.call.as_ref().expect("direct call started");
+                assert_eq!(call.model.kind, super::CallKind::Direct);
+                let call_id = call.id;
+                state.apply_call_update(
+                    call_id,
+                    CallUpdate::State(CallState::Connected {
+                        since: Instant::now(),
+                    }),
+                    cx,
+                );
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn cross_org_presence_hub_never_downgrades_live_call_during_handoff(cx: &mut TestAppContext) {
+        let home = app_with_chats(cx);
+        let guest = app_with_chats(cx);
+        let (hub, mut presence_rx) = super::CallPresenceHub::new();
+        let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (upd_tx, _upd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let share = calling::ShareSource {
+            id: 1,
+            title: "Main display".into(),
+            kind: calling::ShareKind::Screen,
+        };
+        cx.update(|cx| {
+            home.update(cx, |state, cx| {
+                state.set_call_presence(hub.slot());
+                state.call = Some(ActiveCall::new(
+                    1,
+                    CallModel::people("Bea", &[("8:orgid:bea".into(), "Bea".into())]),
+                    cmd_tx.clone(),
+                    None,
+                    calling::VideoHub::new(upd_tx.clone()),
+                ));
+                state.apply_call_update(
+                    1,
+                    CallUpdate::State(CallState::Connected {
+                        since: Instant::now(),
+                    }),
+                    cx,
+                );
+                state.apply_call_update(1, CallUpdate::LocalShare(Some(share)), cx);
+            });
+            assert_eq!(
+                *presence_rx.borrow_and_update(),
+                chatsvc::EndpointPresence::Presenting
+            );
+
+            // Guest installs a Connecting call while home is still live & presenting:
+            // the shared watch must never transiently drop to Available.
+            guest.update(cx, |state, cx| {
+                state.set_call_presence(hub.slot());
+                let (handle, _control) = calling::call_channel();
+                state.begin_call(
+                    handle,
+                    CallModel::people("Carl", &[("8:orgid:carl".into(), "Carl".into())]),
+                    None,
+                    cx,
+                );
+            });
+            assert!(!presence_rx.has_changed().unwrap());
+            assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Presenting);
+
+            // Guest connects, then home finishes hanging up: transitions directly to InACall.
+            guest.update(cx, |state, cx| {
+                let id = state.call.as_ref().unwrap().id;
+                state.apply_call_update(
+                    id,
+                    CallUpdate::State(CallState::Connected {
+                        since: Instant::now(),
+                    }),
+                    cx,
+                );
+            });
+            home.update(cx, |state, cx| {
+                state.apply_call_update(
+                    1,
+                    CallUpdate::State(CallState::Ended {
+                        reason: EndReason::LocalHangup,
+                    }),
+                    cx,
+                );
+            });
+            assert_eq!(
+                *presence_rx.borrow_and_update(),
+                chatsvc::EndpointPresence::InACall
+            );
+
+            // Withdrawing guest's slot immediately restores Available.
+            guest.update(cx, |state, _| state.clear_call_presence());
+            assert_eq!(
+                *presence_rx.borrow_and_update(),
+                chatsvc::EndpointPresence::Available
+            );
         });
     }
 }

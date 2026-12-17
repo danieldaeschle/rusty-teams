@@ -279,16 +279,9 @@ impl LoadedOrgs {
             state.update(cx, |state, _| state.call_elsewhere = elsewhere);
         }
         let target = holder.unwrap_or_else(|| self.home.clone());
-        let combined_presence =
-            states
-                .iter()
-                .fold(chatsvc::EndpointPresence::Available, |combined, state| {
-                    state::call::actions::merge_endpoint_presence(
-                        combined,
-                        state.read(cx).current_call_presence(),
-                    )
-                });
-        target.read(cx).publish_call_presence(combined_presence);
+        for state in &states {
+            state.read(cx).sync_call_presence();
+        }
         if let Some(center) = crate::views::shell::notification_center(cx) {
             center.update(cx, |center, cx| center.follow_call(&target, cx));
         }
@@ -310,6 +303,9 @@ impl LoadedOrgs {
             return;
         };
         let guest = self.guests.remove(index);
+        guest
+            .state
+            .update(cx, |state, _| state.clear_call_presence());
         if guest.state == self.shown {
             self.show_state(self.home.clone(), None, cx);
         }
@@ -326,6 +322,7 @@ impl LoadedOrgs {
         self.home
             .update(cx, |state, cx| state.announce_refused_org(tenant_id, cx));
         self.share_account_orgs(cx);
+        self.follow_call(cx);
     }
 
     /// The org list, the sign-in marks and the watched orgs' new chats reach the home org only.
@@ -549,6 +546,86 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states().len(), 2);
             assert!(!home.read(cx).org_needs_sign_in(&guest));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn refused_guest_waits_for_held_call_and_removal_withdraws_presence(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let guest = org("00000000-0000-4000-8000-00000000fab2", "Fabrikam", true);
+        let (hub, presence_rx) = state::call::actions::CallPresenceHub::new();
+        let home = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(Arc::new(Store::open_in_memory().unwrap()), mode);
+                state.orgs.list = vec![org("home", "Contoso", false), guest.clone()];
+                state.set_call_presence(hub.slot());
+                state
+            })
+        });
+        let setup = GuestSetup {
+            account: Account::named("loaded-orgs-presence-test").unwrap(),
+            mode,
+            database: None,
+            start_org: Some(guest.clone()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            browser: None,
+            #[cfg(windows)]
+            task_dialog_host: None,
+        };
+        let orgs = cx.update(|cx| install(home.clone(), setup, cx));
+        cx.run_until_parked();
+
+        let (cmd_tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (upd_tx, _upd_rx) = tokio::sync::mpsc::unbounded_channel();
+        cx.update(|cx| {
+            let guest_state = orgs.read(cx).states()[1].clone();
+            guest_state.update(cx, |state, cx| {
+                state.set_call_presence(hub.slot());
+                let mut model =
+                    crate::call::CallModel::people("Bea", &[("8:orgid:bea".into(), "Bea".into())]);
+                model.apply(calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }));
+                model.apply(calling::CallUpdate::Hold(calling::HoldState::Local));
+                state.held_call = Some(crate::call::ActiveCall::new(
+                    1,
+                    model,
+                    cmd_tx,
+                    None,
+                    calling::VideoHub::new(upd_tx),
+                ));
+                state.sync_call_presence();
+                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+
+                // Refusal while only a held call remains must wait for the held call to finish.
+                state.apply(
+                    crate::backend::BackendEvent::GuestOrgRefused(guest.id.clone()),
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states().len(), 2);
+            assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+
+            // Even if a guest is removed directly while contributing presence, removal must
+            // withdraw its contribution and recompute from the surviving orgs.
+            let guest_state = orgs.read(cx).states()[1].clone();
+            guest_state.update(cx, |_, cx| {
+                cx.emit(crate::app_state::AppEvent::Org(
+                    crate::org_actions::OrgRequest::Refused(guest.id.clone()),
+                ));
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
+            assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
         });
     }
 }

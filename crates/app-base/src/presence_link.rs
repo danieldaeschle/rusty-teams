@@ -132,18 +132,22 @@ impl RetryState {
     }
 }
 
+const MAX_RETIRED_ENDPOINTS: usize = 8;
+
 struct Link<T: CardTransport> {
     service: PresenceService<T>,
     activity: watch::Receiver<bool>,
     call_presence: watch::Receiver<EndpointPresence>,
     resend: Arc<Notify>,
     endpoint_id: Option<String>,
+    retired_endpoints: Vec<String>,
     registered: bool,
     applied: ActivityReporting,
-    applied_presence: EndpointPresence,
+    applied_presence: Option<EndpointPresence>,
     down_since: Option<Instant>,
     last_report: Option<Instant>,
     retry: RetryState,
+    retire_retry: RetryState,
     endpoint_logged: bool,
 }
 
@@ -160,12 +164,14 @@ impl<T: CardTransport> Link<T> {
             call_presence,
             resend,
             endpoint_id: None,
+            retired_endpoints: Vec::new(),
             registered: false,
             applied: ActivityReporting::Transport,
-            applied_presence: EndpointPresence::Available,
+            applied_presence: None,
             down_since: None,
             last_report: None,
             retry: RetryState::default(),
+            retire_retry: RetryState::default(),
             endpoint_logged: false,
         }
     }
@@ -190,6 +196,7 @@ impl<T: CardTransport> Link<T> {
                 Ok(()) = self.call_presence.changed() => {
                     self.call_presence.borrow_and_update();
                     self.retry.clear_transient();
+                    self.retire_retry.clear_transient();
                     self.reconcile(false).await;
                 }
                 _ = check.tick() => self.reconcile(false).await,
@@ -197,7 +204,51 @@ impl<T: CardTransport> Link<T> {
                     if let Some(endpoint_id) = &self.endpoint_id {
                         let _ = self.service.unregister_endpoint(endpoint_id).await;
                     }
+                    self.retire_retry.clear_transient();
+                    self.retire_endpoints(Instant::now()).await;
                     let _ = done.send(());
+                }
+            }
+        }
+    }
+
+    fn queue_retired(&mut self, endpoint_id: String) {
+        if self.retired_endpoints.iter().any(|id| id == &endpoint_id) {
+            return;
+        }
+        if self.retired_endpoints.len() >= MAX_RETIRED_ENDPOINTS {
+            self.retired_endpoints.remove(0);
+        }
+        self.retired_endpoints.push(endpoint_id);
+    }
+
+    async fn retire_endpoints(&mut self, now: Instant) {
+        if self.retired_endpoints.is_empty() || !self.retire_retry.may_attempt(now) {
+            return;
+        }
+        while let Some(previous) = self.retired_endpoints.first().cloned() {
+            match self.service.unregister_endpoint(&previous).await {
+                Ok(()) => {
+                    self.retired_endpoints.remove(0);
+                    self.retire_retry.succeeded();
+                }
+                Err(error) if is_endpoint_missing(&error) => {
+                    self.retired_endpoints.remove(0);
+                    self.retire_retry.succeeded();
+                }
+                Err(error) if is_permanent_failure(error_status(&error)) => {
+                    self.retired_endpoints.remove(0);
+                    crate::diagnostics::record(format!(
+                        "presence: retired endpoint not removed: {error}"
+                    ));
+                }
+                Err(error) => {
+                    if let Some(message) = self.retire_retry.failed(now, &error) {
+                        crate::diagnostics::record(format!(
+                            "presence: retired endpoint not removed: {message}"
+                        ));
+                    }
+                    break;
                 }
             }
         }
@@ -209,12 +260,15 @@ impl<T: CardTransport> Link<T> {
                 if self.endpoint_id.as_deref() == Some(endpoint_id.as_str()) {
                     return;
                 }
+                self.retired_endpoints.retain(|old| old != &endpoint_id);
                 if let Some(previous) = self.endpoint_id.replace(endpoint_id) {
-                    let _ = self.service.unregister_endpoint(&previous).await;
+                    self.queue_retired(previous);
+                    self.retire_retry.succeeded();
+                    self.retire_endpoints(Instant::now()).await;
                 }
                 self.registered = false;
                 self.applied = ActivityReporting::Transport;
-                self.applied_presence = EndpointPresence::Available;
+                self.applied_presence = None;
                 self.down_since = None;
                 self.last_report = None;
                 self.retry.succeeded();
@@ -223,6 +277,7 @@ impl<T: CardTransport> Link<T> {
                 if self.down_since.take().is_some() {
                     self.last_report = None;
                     self.retry.succeeded();
+                    self.retire_retry.succeeded();
                 }
             }
             LinkSignal::Disconnected => {
@@ -233,17 +288,20 @@ impl<T: CardTransport> Link<T> {
     }
 
     async fn reconcile(&mut self, activity_changed: bool) {
+        let now = Instant::now();
+        self.retire_endpoints(now).await;
         let Some(endpoint_id) = self.endpoint_id.clone() else {
             return;
         };
-        let now = Instant::now();
         let down_for = self.down_since.map(|since| now.duration_since(since));
         let wanted = match down_for {
             Some(down_for) if down_for >= FALLBACK_AFTER => ActivityReporting::Direct,
             _ => ActivityReporting::Transport,
         };
         let wanted_presence = *self.call_presence.borrow();
-        if (!self.registered || self.applied != wanted || self.applied_presence != wanted_presence)
+        if (!self.registered
+            || self.applied != wanted
+            || self.applied_presence != Some(wanted_presence))
             && self.retry.may_attempt(now)
         {
             self.register(&endpoint_id, wanted, wanted_presence, now)
@@ -286,18 +344,21 @@ impl<T: CardTransport> Link<T> {
             Ok(()) => {
                 self.registered = true;
                 self.applied = reporting;
-                self.applied_presence = presence;
+                self.applied_presence = Some(presence);
                 self.retry.succeeded();
                 if reporting == ActivityReporting::Transport
                     && (!was_registered
                         || previous_reporting != ActivityReporting::Transport
-                        || (previous_presence != EndpointPresence::Available
+                        || (previous_presence != Some(EndpointPresence::Available)
                             && presence == EndpointPresence::Available))
                 {
                     self.resend.notify_one();
                 }
             }
             Err(error) => {
+                // The server may have applied the write before the response was lost,
+                // so treat the remote presence as unknown until a later PUT succeeds.
+                self.applied_presence = None;
                 if let Some(message) = self.retry.failed(now, &error) {
                     crate::diagnostics::record(format!(
                         "presence: endpoint not registered: {message}"
@@ -312,24 +373,30 @@ impl<T: CardTransport> Link<T> {
             return;
         };
         let presence = *self.call_presence.borrow();
-        if is_endpoint_missing(&error)
-            && self
+        if is_endpoint_missing(&error) {
+            match self
                 .service
                 .register_endpoint_with_presence(endpoint_id, ActivityReporting::Direct, presence)
                 .await
-                .is_ok()
-        {
-            self.registered = true;
-            self.applied = ActivityReporting::Direct;
-            self.applied_presence = presence;
-            self.retry.succeeded();
-            if self
-                .service
-                .report_activity(endpoint_id, active)
-                .await
-                .is_ok()
             {
-                return;
+                Ok(()) => {
+                    self.registered = true;
+                    self.applied = ActivityReporting::Direct;
+                    self.applied_presence = Some(presence);
+                    self.retry.succeeded();
+                    if self
+                        .service
+                        .report_activity(endpoint_id, active)
+                        .await
+                        .is_ok()
+                    {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    self.registered = false;
+                    self.applied_presence = None;
+                }
             }
         }
         crate::diagnostics::record(format!("presence: activity not reported: {error}"));
@@ -570,7 +637,7 @@ mod tests {
         call_presence.send_replace(EndpointPresence::InACall);
         link.report_with_recovery("epid-1", true).await;
         assert!(link.registered);
-        assert_eq!(link.applied_presence, EndpointPresence::InACall);
+        assert_eq!(link.applied_presence, Some(EndpointPresence::InACall));
         assert_eq!(
             calls_with_activity(&sent),
             [
@@ -616,6 +683,70 @@ mod tests {
                 "PUT /endpoints/ Transport InAConferenceCall",
                 "DELETE /endpoints/a - -",
                 "PUT /endpoints/ Transport InAConferenceCall",
+                "PUT /endpoints/ Transport Available",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_presence_put_still_reconciles_back_to_available() {
+        // Initial Available succeeds; Presenting PUT fails (e.g. response lost after server
+        // applied it); returning to Available must still send a corrective PUT and resend.
+        let (mut link, call_presence, sent, resend) = link_with_presence(vec![200, 500, 200]);
+        link.apply(LinkSignal::Endpoint("a".into())).await;
+        tokio::time::timeout(Duration::from_millis(500), resend.notified())
+            .await
+            .expect("initial resend");
+
+        call_presence.send_replace(EndpointPresence::Presenting);
+        link.reconcile(false).await;
+        assert_eq!(link.applied_presence, None);
+
+        call_presence.send_replace(EndpointPresence::Available);
+        link.retry.clear_transient();
+        link.reconcile(false).await;
+        assert_eq!(link.applied_presence, Some(EndpointPresence::Available));
+        tokio::time::timeout(Duration::from_millis(500), resend.notified())
+            .await
+            .expect("resend on corrective available");
+
+        assert_eq!(
+            calls_with_activity(&sent),
+            [
+                "PUT /endpoints/ Transport Available",
+                "PUT /endpoints/ Transport Presenting",
+                "PUT /endpoints/ Transport Available",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_predecessor_delete_is_retried_until_removed() {
+        // Endpoint "a" registers Presenting; switching to "b" fails DELETE /endpoints/a (500),
+        // registers "b", and then retries DELETE /endpoints/a when retiring is cleared.
+        let (mut link, call_presence, sent, _) =
+            link_with_presence(vec![200, 200, 500, 200, 200, 200]);
+        link.apply(LinkSignal::Endpoint("a".into())).await;
+        call_presence.send_replace(EndpointPresence::Presenting);
+        link.reconcile(false).await;
+
+        link.apply(LinkSignal::Endpoint("b".into())).await;
+        assert_eq!(link.retired_endpoints, vec!["a".to_owned()]);
+
+        call_presence.send_replace(EndpointPresence::Available);
+        link.retry.clear_transient();
+        link.retire_retry.clear_transient();
+        link.reconcile(false).await;
+        assert!(link.retired_endpoints.is_empty());
+
+        assert_eq!(
+            calls_with_activity(&sent),
+            [
+                "PUT /endpoints/ Transport Available",
+                "PUT /endpoints/ Transport Presenting",
+                "DELETE /endpoints/a - -",
+                "PUT /endpoints/ Transport Presenting",
+                "DELETE /endpoints/a - -",
                 "PUT /endpoints/ Transport Available",
             ]
         );

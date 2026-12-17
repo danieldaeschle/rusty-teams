@@ -100,7 +100,7 @@ pub enum BackendEvent {
     SignInHost(Option<String>),
     Engine(Arc<Engine>),
     Calls(Arc<CallLauncher>),
-    CallPresence(watch::Sender<chatsvc::EndpointPresence>),
+    CallPresence(crate::call::actions::CallPresenceSlot),
     Calendar(Vec<CalendarEvent>),
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
@@ -398,9 +398,9 @@ async fn supervise(
     let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
         let _ = ring_events.send(BackendEvent::Ring(event));
     });
-    let (call_presence, call_presence_rx) = watch::channel(chatsvc::EndpointPresence::Available);
+    let (call_presence, call_presence_rx) = crate::call::actions::CallPresenceHub::new();
     let _ = events.send(BackendEvent::Calls(launcher.clone()));
-    let _ = events.send(BackendEvent::CallPresence(call_presence.clone()));
+    let _ = events.send(BackendEvent::CallPresence(call_presence.slot()));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
         home: home.clone(),
         launcher,
@@ -419,7 +419,7 @@ pub struct OrgOpener {
     home: Home,
     launcher: Arc<CallLauncher>,
     activity: watch::Receiver<bool>,
-    call_presence: watch::Sender<chatsvc::EndpointPresence>,
+    call_presence: crate::call::actions::CallPresenceHub,
     presence: presence_link::Unregister,
     watches: OrgWatches,
 }
@@ -430,7 +430,7 @@ impl OrgOpener {
         let (events, receiver) = mpsc::unbounded_channel();
         let org = OrgBackend::open(&self.home, Some(tenant.to_owned()), store, &events);
         let _ = events.send(BackendEvent::Calls(self.launcher.clone()));
-        let _ = events.send(BackendEvent::CallPresence(self.call_presence.clone()));
+        let _ = events.send(BackendEvent::CallPresence(self.call_presence.slot()));
         let task = crate::runtime::handle().spawn(org.run(
             self.activity.clone(),
             self.call_presence.subscribe(),
