@@ -114,7 +114,9 @@ fn build_copilot_acp_args(raw_args: &[String], model_override: Option<&str>) -> 
     while index < raw_args.len() {
         let token = &raw_args[index];
         if ALLOWED_COPILOT_USER_FLAGS.contains(&token.as_str()) {
-            if let Some(value) = raw_args.get(index + 1) {
+            if let Some(value) = raw_args.get(index + 1)
+                && !value.starts_with('-')
+            {
                 if !(model_override.is_some() && token == "--model") {
                     args.push(token.clone());
                     args.push(value.clone());
@@ -125,6 +127,9 @@ fn build_copilot_acp_args(raw_args: &[String], model_override: Option<&str>) -> 
         } else if ALLOWED_COPILOT_USER_FLAGS
             .iter()
             .any(|flag| token.starts_with(&format!("{flag}=")))
+            && !token
+                .split_once('=')
+                .is_some_and(|(_, value)| value.is_empty() || value.starts_with('-'))
             && !(model_override.is_some() && token.starts_with("--model="))
         {
             args.push(token.clone());
@@ -1552,7 +1557,7 @@ mod tests {
     #[test]
     fn copilot_preset_upgrades_to_hardened_acp_invocation_and_replaces_model() {
         let mut profile = AgentProfile::copilot_host();
-        profile.command = "copilot -p {prompt} --allow-all --yolo --add-dir / --model gpt-4.1 --reasoning-effort=high --output-format json --session-id {session_id}".to_owned();
+        profile.command = "copilot -p {prompt} --effort --allow-all --yolo --add-dir / --model gpt-4.1 --reasoning-effort=high --output-format json --session-id {session_id}".to_owned();
         let config = PanelSessionConfig {
             profile,
             working_dir: "~/.rusty-teams/answer".to_owned(),

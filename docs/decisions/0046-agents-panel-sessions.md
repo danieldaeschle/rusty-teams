@@ -4,7 +4,7 @@ date: 2026-12-16
 superseded-by:
 ---
 
-# ADR 0043: Protocol-native persistent sessions for the chat Agents panel
+# ADR 0046: Protocol-native persistent sessions for the chat Agents panel
 
 ## Context
 
