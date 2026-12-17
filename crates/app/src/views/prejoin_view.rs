@@ -154,6 +154,7 @@ impl PrejoinView {
         let release = cx.on_release(|view, cx| view.preview.stop(cx));
         let (preview, mut updates) = CameraPreview::new();
         let state = app.read(cx);
+        state.register_preview_camera(&preview);
         preview.set_effects(state.call_effects);
         let demo = state.mode.demo;
         let mut options = state.join_options.clone();
@@ -276,6 +277,8 @@ impl PrejoinView {
         };
         let source = if pending.is_none() || !self.options.camera_on {
             PreviewSource::Off
+        } else if state.live_camera_starting() {
+            PreviewSource::InUse
         } else {
             preview_source(
                 state.call.as_ref().map(|call| &call.model),
@@ -290,7 +293,13 @@ impl PrejoinView {
         {
             cx.notify();
         }
-        if self.source == source {
+        // The live call can revoke capture between two view updates, even
+        // when the next source is the same (a failed start or another device).
+        let revoked = !self.demo
+            && matches!(source, PreviewSource::Capture(..))
+            && !self.preview.capturing()
+            && self.preview.failure().is_none();
+        if self.source == source && !revoked {
             return;
         }
         match &source {

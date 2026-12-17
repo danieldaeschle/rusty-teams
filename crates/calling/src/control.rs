@@ -115,6 +115,7 @@ pub enum CallCommand {
     SetCaptionLanguage(String),
     ConsentToRecording,
     Hold(bool),
+    HoldForSwitch,
     Transfer {
         target: Callee,
         replaces: Option<Replacement>,
@@ -200,6 +201,8 @@ pub enum CallUpdate {
     Transcribing(bool),
     ConsentRequired(bool),
     Hold(HoldState),
+    /// Sent after the local hold update, only in response to HoldForSwitch.
+    HeldForSwitch,
     Whiteboard(Option<ContentShare>),
     WhiteboardUrl(String),
     BreakoutMove(BreakoutMove),
@@ -329,12 +332,22 @@ impl CallControl {
                 CallCommand::Mute(mute) => muted = mute.target(muted),
                 CallCommand::DisableAudio
                 | CallCommand::Hold(true)
+                | CallCommand::HoldForSwitch
                 | CallCommand::Hangup
                 | CallCommand::EndMeeting => return true,
                 _ => {}
             }
         }
         muted
+    }
+
+    /// A Resume answer can win the select against an already queued switch.
+    pub(crate) fn switch_hold_waits(&mut self) -> bool {
+        while let Ok(command) = self.commands.try_recv() {
+            self.seen.push(command);
+        }
+        self.deferred.contains(&CallCommand::HoldForSwitch)
+            || self.seen.contains(&CallCommand::HoldForSwitch)
     }
 
     pub fn try_recv_command(&mut self) -> Option<CallCommand> {
@@ -521,6 +534,19 @@ mod tests {
         // Looking at the hangup must not hide it from a step that a hangup cancels.
         let step = control.until_hangup(std::future::pending::<()>()).await;
         assert!(matches!(step, Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn a_switch_blocks_resume_even_before_its_command_runs() {
+        let (handle, mut control) = call_channel();
+        handle.commands.send(CallCommand::Hold(false)).unwrap();
+        handle.commands.send(CallCommand::HoldForSwitch).unwrap();
+        assert!(control.switch_hold_waits());
+        assert!(control.silence_waits(false));
+        assert_eq!(control.try_recv_command(), Some(CallCommand::Hold(false)));
+        assert!(control.switch_hold_waits());
+        assert_eq!(control.try_recv_command(), Some(CallCommand::HoldForSwitch));
+        assert!(!control.switch_hold_waits());
     }
 
     #[tokio::test]

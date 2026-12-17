@@ -583,6 +583,7 @@ impl CallModel {
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
             CallUpdate::BlurTiming(_)
+            | CallUpdate::HeldForSwitch
             | CallUpdate::Diagnostics(_)
             | CallUpdate::Organizer { .. }
             | CallUpdate::MeetingOptions(_)

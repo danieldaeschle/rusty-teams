@@ -623,7 +623,8 @@ pub(super) async fn on_glare(
             &s.media_leg_id,
             &s.media_links,
             &mut s.negotiator,
-            s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume),
+            (s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume))
+                .then_some(&mut *control),
         )
         .await
         {
@@ -640,6 +641,9 @@ pub(super) async fn on_glare(
                 });
                 s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
                 s.same_peer_grace_until = None;
+            }
+            Err(Error::Cancelled) => {
+                return Ok(commands::hangup(s, live, control, timeline, state).await);
             }
             Err(error) => {
                 timeline.record("offer after glare failed", error.to_string());
@@ -772,7 +776,7 @@ async fn send_restart_offer(
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-        false,
+        None,
     )
     .await?;
     s.same_peer = Some(SamePeerOffer {

@@ -18,6 +18,8 @@ fn switchable(call: &ActiveCall) -> bool {
     call.model.kind == CallKind::Meeting
         && call.model.is_live()
         && !call.model.lobby
+        // A closed room needs the active call's return-to-main handler.
+        && call.model.breakout.is_none()
         && call.pending_move.is_none()
         && call.consult.is_none()
 }
@@ -80,7 +82,7 @@ impl AppState {
         self.release_push_to_talk(cx);
         self.meeting_switch = Some(destination);
         // Even a displayed hold may already have a Resume in the command queue.
-        self.send_call_command(CallCommand::Hold(true));
+        self.send_call_command(CallCommand::HoldForSwitch);
         cx.notify();
     }
 
@@ -237,6 +239,7 @@ mod tests {
             state.save_call_input(device("mic-a"));
             state.save_call_output(device("speaker-a"));
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             let commands: Vec<_> = std::iter::from_fn(|| second.try_recv_command()).collect();
             assert!(commands.contains(&CallCommand::SelectCamera(device("camera-b"))));
             assert!(commands.contains(&CallCommand::SelectInput(device("mic-b"))));
@@ -261,8 +264,9 @@ mod tests {
             state.pick_camera_quality(Some(id), VideoQuality::P1080, cx);
             join_preview(state, cx);
             assert_eq!(state.call_background, BackgroundPick::Blur);
-            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(true)));
+            assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             assert_eq!(first.try_recv_command(), None);
             let commands: Vec<_> = std::iter::from_fn(|| second.try_recv_command()).collect();
             assert!(commands.contains(&CallCommand::SetBackground(BackgroundChoice::None)));
@@ -270,6 +274,7 @@ mod tests {
             state.apply_call_update(2, connected(), cx);
             state.resume_meeting(1, cx);
             state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(2, CallUpdate::HeldForSwitch, cx);
             assert_eq!(state.call_background, BackgroundPick::Blur);
             assert_eq!(state.call_video_quality, VideoQuality::Auto);
             assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
@@ -284,11 +289,12 @@ mod tests {
             state.join_chat_meeting("demo-chat-meeting-retro", cx);
             join_preview(state, cx);
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             state.apply_call_update(2, connected(), cx);
             state.apply_call_update(2, CallUpdate::Hold(prior), cx);
             while second.try_recv_command().is_some() {}
             state.resume_meeting(1, cx);
-            assert_eq!(second.try_recv_command(), Some(CallCommand::Hold(true)));
+            assert_eq!(second.try_recv_command(), Some(CallCommand::HoldForSwitch));
             state.apply_call_update(
                 1,
                 CallUpdate::State(CallState::Ended {
@@ -298,6 +304,7 @@ mod tests {
             );
             assert_eq!(second.try_recv_command(), None);
             state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(2, CallUpdate::HeldForSwitch, cx);
             assert_eq!(state.call.as_ref().unwrap().id, 2);
             assert!(state.meeting_switch.is_none());
             assert_eq!(
@@ -318,6 +325,26 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn stale_local_hold_cannot_finish_a_switch(cx: &mut TestAppContext) {
+        let (app, mut first) = in_meeting(cx);
+        let (handle, mut second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.toggle_call_hold(cx);
+            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            join_preview(state, cx);
+            assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            assert_eq!(state.call.as_ref().unwrap().id, 1);
+            assert_eq!(second.try_recv_command(), None);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
+            assert_eq!(state.call.as_ref().unwrap().id, 2);
+        });
+    }
+
+    #[gpui_kit::test]
     fn join_and_resume_wait_for_media_and_leave_targets_only_the_held_meeting(
         cx: &mut TestAppContext,
     ) {
@@ -327,10 +354,11 @@ mod tests {
             state.next_demo_call = Some(handle);
             state.join_chat_meeting("demo-chat-meeting-retro", cx);
             join_preview(state, cx);
-            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(true)));
+            assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
             assert_eq!(second.try_recv_command(), None);
             assert_eq!(state.call.as_ref().unwrap().id, 1);
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             assert_eq!(state.call.as_ref().unwrap().id, 2);
             assert_eq!(state.held_call.as_ref().unwrap().id, 1);
             state.apply_call_update(2, connected(), cx);
@@ -340,18 +368,20 @@ mod tests {
             state.resume_meeting(1, cx);
             state.resume_meeting(1, cx);
             state.run_remote_command("resume", cx);
-            assert_eq!(second.try_recv_command(), Some(CallCommand::Hold(true)));
+            assert_eq!(second.try_recv_command(), Some(CallCommand::HoldForSwitch));
             assert_eq!(second.try_recv_command(), None);
             assert_eq!(first.try_recv_command(), None);
             state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(2, CallUpdate::HeldForSwitch, cx);
             assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
             assert_eq!(state.call.as_ref().unwrap().id, 1);
             assert_eq!(state.held_call.as_ref().unwrap().id, 2);
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Active), cx);
             state.resume_meeting(2, cx);
-            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(true)));
+            assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
             assert_eq!(second.try_recv_command(), None);
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             assert_eq!(second.try_recv_command(), Some(CallCommand::Hold(false)));
             state.apply_call_update(2, CallUpdate::Hold(HoldState::Active), cx);
             assert_eq!(state.call.as_ref().unwrap().id, 2);
@@ -381,8 +411,9 @@ mod tests {
             state.show_call(false, cx);
             state.start_meet_now(cx);
             join_preview(state, cx);
-            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(true)));
+            assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
             state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             state.apply_call_update(
                 2,
                 CallUpdate::State(CallState::Ended {

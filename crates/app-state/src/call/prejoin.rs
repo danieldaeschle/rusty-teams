@@ -118,6 +118,18 @@ pub struct PendingJoin {
 }
 
 impl AppState {
+    pub fn register_preview_camera(&self, preview: &super::CameraPreview) {
+        self.preview_capture
+            .replace(preview.capture_handle())
+            .release();
+    }
+
+    pub fn live_camera_starting(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|call| self.camera_starting.get() == Some(call.id))
+    }
+
     pub(super) fn stage_meeting_join(&mut self, join: MeetingJoin, cx: &mut Context<Self>) {
         if self.call_elsewhere {
             self.raise_notice(
@@ -261,6 +273,88 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+
+    fn live_meeting(cx: &mut TestAppContext) -> (Entity<AppState>, calling::CallControl) {
+        cx.update(gpui_kit::init);
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                AppState::new(
+                    std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
+                    crate::app_state::Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            })
+        });
+        let (handle, mut control) = calling::call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.demo_live_meetings();
+            state.join_meeting_call("demo-chat-meeting-standup", cx);
+            let id = state.prejoin.as_ref().unwrap().id;
+            state.confirm_prejoin(id, JoinOptions::default(), cx);
+            state.apply_call_update(
+                1,
+                calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }),
+                cx,
+            );
+            while control.try_recv_command().is_some() {}
+        });
+        (app, control)
+    }
+
+    #[gpui_kit::test]
+    fn preview_yields_until_the_live_camera_reports_its_state(cx: &mut TestAppContext) {
+        let (app, mut control) = live_meeting(cx);
+        app.update(cx, |state, cx| {
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            assert!(state.prejoin.as_ref().unwrap().separate_window);
+            state
+                .call
+                .as_mut()
+                .unwrap()
+                .model
+                .cameras
+                .push(calling::CameraDevice {
+                    key: "camera".into(),
+                    name: "Camera".into(),
+                });
+            state.toggle_call_camera(cx);
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::SetCamera(true))
+            );
+            assert!(state.live_camera_starting());
+            assert!(!state.call.as_ref().unwrap().model.camera_on);
+            state.apply_call_update(1, calling::CallUpdate::Camera(false), cx);
+            assert!(!state.live_camera_starting());
+            state.toggle_call_camera(cx);
+            state.apply_call_update(1, calling::CallUpdate::Camera(true), cx);
+            assert!(!state.live_camera_starting());
+            assert!(state.call.as_ref().unwrap().model.camera_on);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn breakout_room_stays_active_to_handle_room_closure(cx: &mut TestAppContext) {
+        let (app, mut control) = live_meeting(cx);
+        app.update(cx, |state, cx| {
+            let call = state.call.as_mut().unwrap();
+            call.model.breakout = Some(crate::call::model::BreakoutState {
+                main: call.meeting_target.clone(),
+                main_title: "Standup".into(),
+                room_name: "Room".into(),
+            });
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            assert!(state.prejoin.is_none());
+            assert!(!state.can_join_another_meeting());
+            assert_eq!(control.try_recv_command(), None);
+        });
+    }
 
     #[test]
     fn options_survive_a_round_trip_through_the_store_text() {

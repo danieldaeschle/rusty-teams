@@ -89,22 +89,21 @@ pub(super) fn set_meeting_media_hold(
     if hold {
         s.share_pending = None;
         s.portal_pending = None;
-        s.start_camera_pending = false;
+        s.meeting_hold
+            .park_camera(s.local_video.camera_on(), &mut s.start_camera_pending);
         if s.local_video.sharing() || s.local_video.portal_awaiting_start() {
             stop_mixer_share(s, options, live, control, timeline);
         }
         if s.local_video.camera_on() {
-            s.resume_camera = true;
             stop_mixer_camera(s, control, timeline);
         } else {
             drop_camera_preview(&mut s.local_video, control);
         }
-    } else if std::mem::take(&mut s.resume_camera) {
+    } else if std::mem::take(&mut s.meeting_hold.resume_camera) {
         control.defer(CallCommand::SetCamera(true));
     }
     s.video.set_meeting_held(hold);
     send_receive_change(control, s.video.reselect(&s.roster));
-    // The application starts the other meeting only after this acknowledgement.
     control.send(CallUpdate::Hold(HoldState::from_flags(hold, false)));
 }
 
@@ -114,17 +113,26 @@ pub(super) async fn sync_meeting_hold(
     live: &mut Live,
     control: &mut CallControl,
     timeline: &Timeline,
-) {
+    state: &mut CallState,
+) -> DriveStep {
     let requested = s.meeting_hold.requested;
     if let Some(hold) = s.meeting_hold.take_offer() {
-        offer_hold(s, hold, control, timeline).await;
-    } else if requested == Some(false) && s.local_hold {
+        return offer_hold(s, hold, live, control, timeline, state).await;
+    } else if requested == Some(false) && s.local_hold && !control.switch_hold_waits() {
         // A rejected or superseded hold only silenced local tracks.
         set_meeting_media_hold(s, false, options, live, control, timeline);
     }
+    DriveStep::Stay
 }
 
-async fn offer_hold(s: &mut DriveState, hold: bool, control: &CallControl, timeline: &Timeline) {
+async fn offer_hold(
+    s: &mut DriveState,
+    hold: bool,
+    live: &mut Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+    state: &mut CallState,
+) -> DriveStep {
     match offer_same_peer(
         &s.current,
         s.local_video.share_mid(),
@@ -139,7 +147,7 @@ async fn offer_hold(s: &mut DriveState, hold: bool, control: &CallControl, timel
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-        s.is_meeting,
+        s.is_meeting.then_some(&mut *control),
     )
     .await
     {
@@ -154,6 +162,7 @@ async fn offer_hold(s: &mut DriveState, hold: bool, control: &CallControl, timel
             s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
             s.same_peer_grace_until = None;
         }
+        Err(Error::Cancelled) => return hangup(s, live, control, timeline, state).await,
         Err(error) => {
             timeline.record("hold failed", error.to_string());
             control.send(CallUpdate::Notice(if hold {
@@ -163,6 +172,7 @@ async fn offer_hold(s: &mut DriveState, hold: bool, control: &CallControl, timel
             }));
         }
     }
+    DriveStep::Stay
 }
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
@@ -180,7 +190,7 @@ pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-        false,
+        None,
     )
     .await
     {
@@ -486,7 +496,7 @@ pub(super) async fn on_command(
                             &s.media_leg_id,
                             &s.media_links,
                             &mut s.negotiator,
-                            false,
+                            None,
                         )
                         .await
                         {
@@ -549,7 +559,7 @@ pub(super) async fn on_command(
                     &s.media_leg_id,
                     &s.media_links,
                     &mut s.negotiator,
-                    false,
+                    None,
                 )
                 .await
                 {
@@ -789,7 +799,7 @@ pub(super) async fn on_command(
                             &s.media_leg_id,
                             &s.media_links,
                             &mut s.negotiator,
-                            false,
+                            None,
                         )
                         .await
                         {
@@ -1460,6 +1470,13 @@ pub(super) async fn on_command(
                 }
             }
         }
+        Some(CallCommand::HoldForSwitch) => {
+            if s.is_meeting {
+                s.meeting_hold.requested = Some(true);
+                set_meeting_media_hold(s, true, options, live, control, timeline);
+                control.send(CallUpdate::HeldForSwitch);
+            }
+        }
         Some(CallCommand::Hold(hold)) if s.is_meeting => {
             s.meeting_hold.requested = Some(hold);
             if hold {
@@ -1490,7 +1507,7 @@ pub(super) async fn on_command(
                 s.local_video.stop_camera();
                 control.send(CallUpdate::Camera(false));
             }
-            offer_hold(s, hold, control, timeline).await;
+            return Ok(offer_hold(s, hold, live, control, timeline, state).await);
         }
         Some(CallCommand::Transfer { target, replaces }) => {
             let Some(url) = s.media_links.get("transfer").cloned() else {
@@ -1600,32 +1617,42 @@ pub(super) async fn on_command(
             return Ok(DriveStep::Stop);
         }
         Some(CallCommand::Hangup) | None => {
-            // The window closes now, so nobody may hear the user during the steps below.
-            silence_for_hold(
-                true,
-                s.muted,
-                live.audio.as_ref(),
-                s.software_audio.as_ref(),
-            );
-            // Stop publishing before leave so remotes do not keep a frozen camera tile.
-            let control = &*control;
-            leave_then(
-                state,
-                control,
-                timeline,
-                stop_local_publish(
-                    &mut s.local_video,
-                    &s.remote,
-                    &s.media_links,
-                    &mut s.media_description_request,
-                    control,
-                    timeline,
-                ),
-            )
-            .await;
-            return Ok(DriveStep::Stop);
+            return Ok(hangup(s, live, control, timeline, state).await);
         }
     }
 
     Ok(DriveStep::Stay)
+}
+
+pub(super) async fn hangup(
+    s: &mut DriveState,
+    live: &mut Live,
+    control: &mut CallControl,
+    timeline: &Timeline,
+    state: &mut CallState,
+) -> DriveStep {
+    // The window closes now, so nobody may hear the user during the steps below.
+    silence_for_hold(
+        true,
+        s.muted,
+        live.audio.as_ref(),
+        s.software_audio.as_ref(),
+    );
+    // Stop publishing before leave so remotes do not keep a frozen camera tile.
+    let control = &*control;
+    leave_then(
+        state,
+        control,
+        timeline,
+        stop_local_publish(
+            &mut s.local_video,
+            &s.remote,
+            &s.media_links,
+            &mut s.media_description_request,
+            control,
+            timeline,
+        ),
+    )
+    .await;
+    DriveStep::Stop
 }

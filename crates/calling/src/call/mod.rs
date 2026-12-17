@@ -627,8 +627,11 @@ async fn drive(
             && session.glare_resend.is_none()
             && session.next.is_none()
             && !session.restart_requested
+            && let setup::DriveStep::Stop =
+                commands::sync_meeting_hold(&mut session, options, live, control, timeline, state)
+                    .await
         {
-            commands::sync_meeting_hold(&mut session, options, live, control, timeline).await;
+            break;
         }
         let next_peer_deadline = session.next.as_ref().and_then(|pending| pending.deadline);
         let glare_at = session.glare_resend.as_ref().map(|resend| resend.at);

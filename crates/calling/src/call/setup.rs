@@ -101,7 +101,6 @@ pub(super) struct DriveState {
     pub(super) main_meeting_sent: bool,
     pub(super) local_hold: bool,
     pub(super) meeting_hold: MeetingHold,
-    pub(super) resume_camera: bool,
     pub(super) remote_hold: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
     pub(super) send_requests: RequestFilter,
@@ -129,11 +128,31 @@ pub(super) struct DriveState {
 #[derive(Default)]
 pub(super) struct MeetingHold {
     mixer_held: bool,
+    pub(super) resume_camera: bool,
     uncertain: bool,
     pub(super) requested: Option<bool>,
 }
 
 impl MeetingHold {
+    pub(super) fn park_camera(&mut self, sending: bool, pending: &mut bool) {
+        // During replacement an enabled camera may still be preview-only.
+        let queued = std::mem::take(pending);
+        self.resume_camera |= sending || queued;
+    }
+
+    pub(super) fn superseded(&mut self, change: &Change) -> bool {
+        let held = match change {
+            Change::Hold { .. } => true,
+            Change::Resume => false,
+            _ => return false,
+        };
+        // Requeue now, not at promotion: a failed replacement leaves the old
+        // peer alive, and the mixer may already have acted on its offer.
+        self.uncertain = true;
+        self.requested.get_or_insert(held);
+        true
+    }
+
     pub(super) fn on_new_peer(&mut self) {
         // A follow-up answer on the replacement may already have set its
         // streams inactive. Renegotiate even when Resume was queued first.
@@ -917,7 +936,6 @@ pub(super) async fn prepare(
         main_meeting_sent,
         local_hold,
         meeting_hold: MeetingHold::default(),
-        resume_camera: false,
         remote_hold,
         same_peer,
         send_requests,
@@ -980,6 +998,50 @@ mod meeting_hold_tests {
         assert_eq!(hold.take_offer(), Some(false));
         assert!(hold.answered(false));
         assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn repeated_holds_preserve_a_queued_camera_start_but_not_an_off_camera() {
+        for (sending, queued) in [(false, true), (true, false), (false, false)] {
+            let mut hold = MeetingHold::default();
+            let mut pending = queued;
+            hold.park_camera(sending, &mut pending);
+            assert!(!pending);
+            hold.park_camera(false, &mut pending);
+            assert_eq!(hold.resume_camera, sending || queued);
+        }
+    }
+
+    #[test]
+    fn failed_replacement_retries_the_latest_request_on_the_surviving_peer() {
+        for held in [true, false] {
+            for newer in [None, Some(!held)] {
+                let mut hold = MeetingHold::default();
+                hold.answered(!held);
+                hold.requested = Some(held);
+                assert_eq!(hold.take_offer(), Some(held));
+                hold.requested = newer;
+                let change = if held { Change::hold() } else { Change::Resume };
+                assert!(hold.superseded(&change));
+                // No on_new_peer() on timeout. Even a reversal matching the last
+                // confirmed state needs a new offer to settle uncertain delivery.
+                assert_eq!(hold.take_offer(), Some(newer.unwrap_or(held)));
+            }
+        }
+    }
+
+    #[test]
+    fn superseded_resume_survives_replacement_unless_a_newer_hold_wins() {
+        for newer in [None, Some(true)] {
+            let mut hold = MeetingHold::default();
+            hold.answered(true);
+            hold.requested = Some(false);
+            assert_eq!(hold.take_offer(), Some(false));
+            hold.requested = newer;
+            assert!(hold.superseded(&Change::Resume));
+            hold.on_new_peer();
+            assert_eq!(hold.take_offer(), Some(newer.unwrap_or(false)));
+        }
     }
 
     #[test]

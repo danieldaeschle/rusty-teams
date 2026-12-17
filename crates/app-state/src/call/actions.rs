@@ -732,6 +732,7 @@ impl AppState {
             return;
         };
         match update {
+            CallUpdate::Camera(_) => self.camera_starting.set(None),
             CallUpdate::VideoReady => {
                 call.pictures.apply(&call.video, cx);
                 CallMedia::changed(&media, cx);
@@ -757,6 +758,16 @@ impl AppState {
                 return;
             }
             CallUpdate::Notice(text) => {
+                // An immediate camera-open failure can report only a notice.
+                if text.starts_with(calling::notices::CAMERA_START_NOTICE)
+                    || (text == calling::notices::ON_HOLD_NOTICE
+                        && call.model.hold == calling::HoldState::Local)
+                    || (text == calling::notices::CONSENT_FIRST_NOTICE
+                        && call.model.consent_required)
+                {
+                    self.camera_starting.set(None);
+                    cx.notify();
+                }
                 self.raise_notice(localize_call_notice(&text), None, cx);
                 return;
             }
@@ -806,7 +817,7 @@ impl AppState {
         let sharer_before = call.model.screen_sharer.clone();
         let local_share_before = call.model.local_share_source.is_some();
         let lobby_before = call.model.lobby_mris();
-        let held = matches!(update, CallUpdate::Hold(calling::HoldState::Local));
+        let switch_ack = matches!(update, CallUpdate::HeldForSwitch);
         call.model.apply(update);
         if call.model.someone_entered_the_lobby(&lobby_before)
             && call
@@ -842,7 +853,7 @@ impl AppState {
         }
         drop_stopped_media(call, cx);
         let Some(reason) = call.model.ended_reason().cloned() else {
-            if held && self.meeting_switch.is_some() {
+            if switch_ack && call.model.hold == calling::HoldState::Local {
                 self.finish_meeting_switch(cx);
             }
             cx.emit(AppEvent::Call);
@@ -933,7 +944,19 @@ impl AppState {
             if let Some(report) = &call.report {
                 report.borrow_mut().command(&command);
             }
-            let _ = call.commands.send(command);
+            // The media loop opens the device before it reports Camera(true).
+            // Stop any preview first, including for remote camera commands.
+            let starting = matches!(command, CallCommand::SetCamera(true)) && !call.model.camera_on;
+            if starting || (matches!(command, CallCommand::SelectCamera(_)) && call.model.camera_on)
+            {
+                self.preview_capture.borrow().release();
+            }
+            if starting {
+                self.camera_starting.set(Some(call.id));
+            }
+            if call.commands.send(command).is_err() && starting {
+                self.camera_starting.set(None);
+            }
         }
     }
 
@@ -947,7 +970,7 @@ impl AppState {
         }
     }
 
-    pub fn toggle_call_camera(&mut self, _cx: &mut Context<Self>) {
+    pub fn toggle_call_camera(&mut self, cx: &mut Context<Self>) {
         let Some(call) = self
             .call
             .as_ref()
@@ -957,6 +980,7 @@ impl AppState {
         };
         let on = !call.model.camera_on;
         self.send_call_command(CallCommand::SetCamera(on));
+        cx.notify();
     }
 
     pub fn set_call_mic(&mut self, settings: MicSettings, cx: &mut Context<Self>) {
@@ -1031,12 +1055,13 @@ impl AppState {
         }
     }
 
-    pub fn select_call_camera(&mut self, choice: DeviceChoice, _cx: &mut Context<Self>) {
+    pub fn select_call_camera(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.save_call_camera(choice.clone());
         if let Some(call) = self.call.as_mut() {
             call.model.camera = choice.clone();
         }
         self.send_call_command(CallCommand::SelectCamera(choice));
+        cx.notify();
     }
 
     /// A camera saved as a list index ("1") is saved again as the stable key
@@ -3393,6 +3418,23 @@ mod tests {
             organizer_id: "o".into(),
             meeting_data: None,
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_breakout_move_cannot_take_over_a_confirmed_switch(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.meeting_switch = Some(crate::call::meeting_switch::MeetingSwitch::Resume {
+                    id: 8,
+                    was_active: true,
+                });
+                state.apply_call_update(7, CallUpdate::BreakoutMove(room_move(false)), cx);
+                assert!(state.call.as_ref().unwrap().pending_move.is_none());
+                assert!(state.meeting_switch.is_some());
+            })
+        });
+        assert_eq!(control.try_recv_command(), None);
     }
 
     #[gpui_kit::test]

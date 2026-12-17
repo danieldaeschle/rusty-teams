@@ -684,10 +684,14 @@ pub(super) fn start_camera_line(
 
 pub(super) fn defer_to_new_peer(
     change: Change,
+    meeting_hold: Option<&mut super::setup::MeetingHold>,
     deferred: &mut Vec<Change>,
     local_video: &mut LocalVideo,
     control: &CallControl,
 ) {
+    if meeting_hold.is_some_and(|hold| hold.superseded(&change)) {
+        return;
+    }
     match change {
         Change::Camera(true) => {
             control.send(CallUpdate::Camera(true));

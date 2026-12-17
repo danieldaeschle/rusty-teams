@@ -21,6 +21,11 @@ meeting. Silence the meeting's tracks, pause its camera and stop sharing.
 Renegotiate inactive media on the existing connection so the mixer can
 publish the hold to other participants.
 Keep both connections and use one call window to switch between them.
+Only the acknowledgement for this switch can release the destination.
+The first transition wins: a pending breakout move blocks a switch, and
+after Join or Resume is confirmed the source ignores new room moves as
+it would while parked. Keep breakout rooms active so RoomClosed can
+return the participant to the main meeting.
 
 ## Consequences
 

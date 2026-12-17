@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,12 +38,25 @@ struct BackgroundRequest {
     status: BackgroundStatus,
 }
 
+/// The live call can stop the preview before queuing a camera command,
+/// without keeping the preview or its capture alive after the window closes.
+#[derive(Clone, Debug, Default)]
+pub struct PreviewCapture(Weak<RefCell<Option<Capture>>>);
+
+impl PreviewCapture {
+    pub fn release(&self) {
+        if let Some(capture) = self.0.upgrade() {
+            capture.take();
+        }
+    }
+}
+
 pub struct CameraPreview {
     hub: Arc<VideoHub>,
     pictures: CallPictures,
     blur: Arc<BlurSettings>,
     background_request: Arc<Mutex<BackgroundRequest>>,
-    capture: Option<Capture>,
+    capture: Rc<RefCell<Option<Capture>>>,
     frames: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<String>>>,
     counted: (Instant, u64),
@@ -56,7 +71,7 @@ impl CameraPreview {
             pictures: CallPictures::default(),
             blur: Arc::new(BlurSettings::default()),
             background_request: Arc::new(Mutex::new(BackgroundRequest::default())),
-            capture: None,
+            capture: Rc::default(),
             frames: Arc::new(AtomicU64::new(0)),
             failure: Arc::new(Mutex::new(None)),
             counted: (Instant::now(), 0),
@@ -65,8 +80,16 @@ impl CameraPreview {
         (preview, receiver)
     }
 
+    pub fn capture_handle(&self) -> PreviewCapture {
+        PreviewCapture(Rc::downgrade(&self.capture))
+    }
+
+    pub fn capturing(&self) -> bool {
+        self.capture.borrow().is_some()
+    }
+
     pub fn start(&mut self, choice: &DeviceChoice, quality: calling::VideoQuality) {
-        self.release_capture();
+        self.capture.take();
         *self.failure.lock().expect("preview failure lock") = None;
         self.frames.store(0, Ordering::Relaxed);
         self.counted = (Instant::now(), 0);
@@ -94,7 +117,7 @@ impl CameraPreview {
             |_| {},
         );
         match started {
-            Ok(capture) => self.capture = Some(capture),
+            Ok(capture) => *self.capture.borrow_mut() = Some(capture),
             Err(error) => {
                 *self.failure.lock().expect("preview failure lock") = Some(error.to_string())
             }
@@ -207,22 +230,17 @@ impl CameraPreview {
             return;
         }
         self.fps = self
-            .capture
-            .is_some()
+            .capturing()
             .then(|| frames_per_second(total.saturating_sub(previous), elapsed));
         self.counted = (now, total);
     }
 
     pub fn stop(&mut self, cx: &mut App) {
-        self.release_capture();
+        // Drop registers the stopping thread before the next capture starts.
+        // The new capture thread waits for it, not the UI thread.
+        self.capture.take();
         self.pictures.clear(cx);
         self.fps = None;
-    }
-
-    fn release_capture(&mut self) {
-        if let Some(capture) = self.capture.take() {
-            std::thread::spawn(move || drop(capture));
-        }
     }
 }
 
@@ -239,6 +257,20 @@ mod tests {
 
     use super::{BackgroundStatus, CameraPreview, frames_per_second};
     use crate::background::{BackgroundLibrary, BackgroundPick};
+
+    #[test]
+    fn live_camera_handoff_stops_capture_before_returning() {
+        let (preview, _updates) = CameraPreview::new();
+        let handle = preview.capture_handle();
+        let (stopped, signal) = std::sync::mpsc::channel();
+        let capture = calling::capture::Capture::spawn_thread("preview-test", |_| {})
+            .unwrap()
+            .on_stop(move || stopped.send(()).unwrap());
+        *preview.capture.borrow_mut() = Some(capture);
+        handle.release();
+        assert_eq!(signal.try_recv(), Ok(()));
+        assert!(!preview.capturing());
+    }
 
     fn wait_for_decode(preview: &CameraPreview) {
         let deadline = Instant::now() + Duration::from_secs(5);

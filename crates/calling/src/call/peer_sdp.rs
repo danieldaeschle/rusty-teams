@@ -695,7 +695,7 @@ pub(super) async fn offer_same_peer(
     media_leg_id: &str,
     media_links: &BTreeMap<String, String>,
     negotiator: &mut MediaNegotiator,
-    meeting_hold_change: bool,
+    meeting_hold_control: Option<&mut CallControl>,
 ) -> Result<(String, SignaledOffer, Vec<String>)> {
     let direct = layout == Layout::OneToOne && negotiator.path() == MediaPath::Direct;
     let url = media_links
@@ -738,20 +738,38 @@ pub(super) async fn offer_same_peer(
         direct,
     );
     let reply_tags = offer_reply_tags(&body);
-    let posted = if meeting_hold_change {
-        remote.signaling.post_meeting_offer(&url, body).await
-    } else {
-        remote
-            .signaling
-            .post_json("POST mediaRenegotiation (same peer)", &url, body)
-            .await
+    let meeting_hold = meeting_hold_control.is_some();
+    let post = async {
+        if meeting_hold {
+            remote.signaling.post_meeting_offer(&url, body).await
+        } else {
+            remote
+                .signaling
+                .post_json("POST mediaRenegotiation (same peer)", &url, body)
+                .await
+        }
     };
-    if let Err(error) = posted {
-        negotiator.same_peer_offer_failed();
-        rollback_offer(&session.peer).await;
-        return Err(error);
-    }
+    dispatch_offer(&session.peer, negotiator, meeting_hold_control, post).await?;
     Ok((text, signaled, reply_tags))
+}
+
+async fn dispatch_offer(
+    peer: &PeerConnection,
+    negotiator: &mut MediaNegotiator,
+    meeting_hold_control: Option<&mut CallControl>,
+    post: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    // The answer deadline only starts after the POST. A Hangup during the
+    // request must go through the same rollback as a failed dispatch.
+    let posted = match meeting_hold_control {
+        Some(control) => control.until_hangup(post).await.and_then(|result| result),
+        None => post.await,
+    };
+    if posted.is_err() {
+        negotiator.same_peer_offer_failed();
+        rollback_offer(peer).await;
+    }
+    posted
 }
 
 fn renegotiation_modalities(layout: Layout, hold: bool, camera: bool, share: bool) -> Vec<String> {
@@ -1626,6 +1644,32 @@ mod re_offer_tests {
             .await
             .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn hangup_rolls_back_a_stalled_meeting_hold_post() {
+        let call = IncomingDirectCall::answered().await;
+        let mut negotiator = MediaNegotiator::default();
+        assert!(negotiator.begin_same_peer_offer());
+        let _offer = call.hold_offer(true, false).await;
+        assert_eq!(call.peer.signaling_state(), SignalingState::HaveLocalOffer);
+        let (handle, mut control) = crate::control::call_channel();
+        let stalled = async {
+            handle.commands.send(CallCommand::HoldForSwitch).unwrap();
+            handle.commands.send(CallCommand::Hangup).unwrap();
+            std::future::pending().await
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatch_offer(&call.peer, &mut negotiator, Some(&mut control), stalled),
+        )
+        .await
+        .expect("hangup must interrupt the POST");
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert_eq!(control.try_recv_command(), Some(CallCommand::HoldForSwitch));
+        assert_eq!(call.peer.signaling_state(), SignalingState::Stable);
+        assert!(negotiator.begin_same_peer_offer());
+        call.peer.close();
     }
 
     #[tokio::test]

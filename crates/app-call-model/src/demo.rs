@@ -808,7 +808,8 @@ async fn speak_until_hangup(
                 }
                 Some(CallCommand::SetCaptionLanguage(_)) => {}
                 Some(CallCommand::ConsentToRecording) => control.send(CallUpdate::ConsentRequired(false)),
-                Some(CallCommand::Hold(hold)) => {
+                Some(command @ (CallCommand::Hold(_) | CallCommand::HoldForSwitch)) => {
+                    let hold = command != CallCommand::Hold(false);
                     held = hold;
                     if hold {
                         control.send(CallUpdate::LocalShare(None));
@@ -819,6 +820,9 @@ async fn speak_until_hangup(
                     }
                     control.send(CallUpdate::Camera(camera_on && !hold));
                     control.send(CallUpdate::Hold(if hold { HoldState::Local } else { HoldState::Active }));
+                    if command == CallCommand::HoldForSwitch {
+                        control.send(CallUpdate::HeldForSwitch);
+                    }
                 }
                 Some(CallCommand::Transfer { .. }) => {
                     control.send(CallUpdate::TransferResult { succeeded: true });

@@ -600,7 +600,7 @@ pub(super) async fn on_callback(
                         match pending.change {
                             Change::Hold { .. } | Change::Resume if s.is_meeting => {
                                 let held = matches!(pending.change, Change::Hold { .. });
-                                if s.meeting_hold.answered(held) {
+                                if s.meeting_hold.answered(held) && !control.switch_hold_waits() {
                                     commands::set_meeting_media_hold(
                                         s, false, options, live, control, timeline,
                                     );
@@ -796,6 +796,7 @@ pub(super) async fn on_callback(
                         rollback_offer(&s.current.peer).await;
                         defer_to_new_peer(
                             pending.change,
+                            s.is_meeting.then_some(&mut s.meeting_hold),
                             &mut s.deferred_changes,
                             &mut s.local_video,
                             control,
@@ -804,6 +805,7 @@ pub(super) async fn on_callback(
                     if let Some(resend) = s.glare_resend.take() {
                         defer_to_new_peer(
                             resend.change,
+                            s.is_meeting.then_some(&mut s.meeting_hold),
                             &mut s.deferred_changes,
                             &mut s.local_video,
                             control,
