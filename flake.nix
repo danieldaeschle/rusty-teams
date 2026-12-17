@@ -151,9 +151,10 @@
                 "$app" teams "$version" "$MACOSX_DEPLOYMENT_TARGET"
             '';
 
-          postFixup = lib.optionalString isLinux ''
-            patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/teams
-          ''
+          postFixup = 
+            lib.optionalString isLinux ''
+              patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/teams
+            ''
             + lib.optionalString isDarwin ''
               rcodesign sign \
                 --code-requirements-file scripts/macos/rusty-teams-identifier.csreq \
