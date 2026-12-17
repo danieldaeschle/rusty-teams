@@ -359,6 +359,7 @@ mod tests {
     use store::{
         ChannelNotificationLevel, ChannelRecord, ChatRecord, MemberRecord, SidebarTeam, TeamRecord,
     };
+    use teams_core::DesktopNotifications;
 
     use super::*;
     use crate::notify::rules::{Decision, Environment, Settings, decide};
@@ -777,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn a_muted_chat_sounds_for_my_name_but_not_for_everyone() {
+    fn a_muted_chat_notifies_for_my_name_but_not_for_everyone() {
         let store = Store::open_in_memory().unwrap();
         let message = |mentions: &str| {
             let mut message = record("group", "u1", Utc::now(), "hi");
@@ -791,9 +792,14 @@ mod tests {
         let both = message(
             r#"[{"user_id":"me","name":"Me"},{"user_id":null,"name":"Everyone","target_id":"group","group":true}]"#,
         );
+        let decision_with =
+            |message: &MessageRecord, sidebar: &Sidebar, desktop: DesktopNotifications| {
+                let mut incoming = build_incoming(message, &store, sidebar, Some("me")).unwrap();
+                incoming.chat.desktop = desktop;
+                decide(&Settings::default(), &incoming, Environment::default())
+            };
         let decision = |message: &MessageRecord, sidebar: &Sidebar| {
-            let incoming = build_incoming(message, &store, sidebar, Some("me")).unwrap();
-            decide(&Settings::default(), &incoming, Environment::default())
+            decision_with(message, sidebar, DesktopNotifications::MatchAllChats)
         };
         let silent = Decision {
             toast: false,
@@ -812,6 +818,17 @@ mod tests {
         assert_eq!(decision(&personal, &muted), audible);
         assert_eq!(decision(&both, &muted), audible);
         assert_eq!(decision(&everyone, &sidebar()), audible);
+        // The tray mention dot follows mentions_me, so a muted @everyone must not set it.
+        let incoming = build_incoming(&everyone, &store, &muted, Some("me")).unwrap();
+        assert!(incoming.muted && !incoming.mentions_me);
+        assert_eq!(
+            decision_with(&everyone, &muted, DesktopNotifications::On),
+            silent
+        );
+        assert_eq!(
+            decision_with(&personal, &muted, DesktopNotifications::Off),
+            silent
+        );
     }
 
     #[test]
