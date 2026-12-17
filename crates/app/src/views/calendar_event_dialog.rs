@@ -23,6 +23,7 @@ use crate::call::week_grid::{all_day_dates, is_effective_all_day};
 use crate::i18n::{tr, tr_args};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::person_avatar;
+use crate::views::new_meeting_dialog::open_edit_meeting;
 use crate::window_corners::WindowCorners as _;
 
 const CARD_WIDTH: f32 = 440.;
@@ -493,6 +494,7 @@ impl EventPeek {
                 .gap(px(8.))
                 .flex_wrap()
                 .items_center()
+                .children(self.edit_button(cx))
                 .children(self.join_chat_buttons(cx))
                 .children(self.rsvp_menu(cx))
                 .children(self.google_action_buttons()),
@@ -669,6 +671,45 @@ impl EventPeek {
         buttons
     }
 
+    fn edit_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.state.read(cx).mode.read_only || !crate::call::can_edit(&self.event, &chrono::Local)
+        {
+            return None;
+        }
+        let state = self.state.clone();
+        let event = self.event.clone();
+        Some(
+            Button::new("calendar-peek-edit")
+                .outline()
+                .label(tr("calendar.peek.edit"))
+                .icon(IconName::Pencil)
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    let loaded = state.update(cx, |state, cx| {
+                        state.load_meeting_for_edit(event.clone(), cx)
+                    });
+                    let state = state.clone();
+                    cx.spawn_in(window, async move |this, cx| {
+                        let outcome = loaded.await.unwrap_or_else(|_| {
+                            Err(app_base::ui_locale::tr("calls.meeting.err_cancelled"))
+                        });
+                        this.update_in(cx, |peek, window, cx| match outcome {
+                            Ok(event) => {
+                                // First, because closing gives the focus back to the shell.
+                                peek.close(cx);
+                                open_edit_meeting(state.clone(), &event, window, cx);
+                            }
+                            Err(message) => {
+                                state.update(cx, |state, cx| state.raise_notice(message, None, cx))
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }))
+                .into_any_element(),
+        )
+    }
+
     fn join_chat_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let event = &self.event;
         let can_join = event.online && !event.cancelled && event.join_url.is_some();
@@ -752,6 +793,7 @@ impl EventPeek {
             .children((!self.event.source.is_read_only()).then(|| self.more_button(cx)))
             .child(div().flex_1())
             .children(self.google_action_buttons())
+            .children(self.edit_button(cx))
             .children(self.join_chat_buttons(cx))
             .child(self.expand_button(cx))
             .child(

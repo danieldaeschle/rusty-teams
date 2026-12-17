@@ -1,4 +1,4 @@
-use chatsvc::{Repeat, ShowAs};
+use chatsvc::{CalendarEvent, Repeat, ShowAs};
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -8,14 +8,14 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::time_field::{TimeField, TimeFieldState};
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::new_chat::{NewChatDraft, Pick};
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::call::{FormValues, Invitee, default_window, draft_from_form};
+use crate::call::{FormValues, Invitee, MeetingEdit, default_window, draft_from_form, edit_for};
 use crate::i18n::tr;
 use crate::theme;
 
@@ -39,6 +39,7 @@ struct MeetingForm {
     details: Entity<TextareaState>,
     repeat: Repeat,
     show_as: ShowAs,
+    edit: Option<MeetingEdit>,
     error: Option<String>,
     sending: bool,
 }
@@ -86,6 +87,7 @@ impl MeetingForm {
             details,
             repeat: Repeat::Never,
             show_as: ShowAs::Busy,
+            edit: None,
             error: None,
             sending: false,
         }
@@ -94,6 +96,10 @@ impl MeetingForm {
     fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
         self.repeat = repeat;
         cx.notify();
+    }
+
+    fn edits_an_occurrence(&self) -> bool {
+        self.edit.as_ref().is_some_and(|edit| edit.occurrence)
     }
 
     fn set_show_as(&mut self, show_as: ShowAs, cx: &mut Context<Self>) {
@@ -127,7 +133,11 @@ impl MeetingForm {
             people,
         };
         let time_zone_name = self.state.read(cx).own_time_zone.clone();
-        let draft = match draft_from_form(values, &Local, time_zone_name) {
+        let draft = match &self.edit {
+            Some(edit) => edit.draft_from_form(values, &Local, time_zone_name),
+            None => draft_from_form(values, &Local, time_zone_name),
+        };
+        let draft = match draft {
             Ok(draft) => draft,
             Err(message) => {
                 self.error = Some(message);
@@ -137,9 +147,11 @@ impl MeetingForm {
         };
         self.error = None;
         self.sending = true;
-        let created = self
-            .state
-            .update(cx, |state, cx| state.create_meeting(draft, cx));
+        let edit = self.edit.clone();
+        let created = self.state.update(cx, |state, cx| match edit {
+            Some(edit) => state.update_meeting(edit, draft, cx),
+            None => state.create_meeting(draft, cx),
+        });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let outcome = created
@@ -271,7 +283,9 @@ impl Render for MeetingForm {
                 h_flex()
                     .debug_selector(|| "new-meeting/options".into())
                     .gap(px(8.))
-                    .child(labeled(&tr("calls.meeting.repeat"), repeat_button))
+                    .when(!self.edits_an_occurrence(), |row| {
+                        row.child(labeled(&tr("calls.meeting.repeat"), repeat_button))
+                    })
                     .child(labeled(&tr("calls.meeting.show_as"), show_as_button)),
             )
             .child(labeled(
@@ -312,7 +326,32 @@ pub fn open_new_meeting_at(
     cx: &mut App,
 ) {
     let when = (date.and_time(start), date.and_time(end));
-    open_meeting_form(state, Vec::new(), Some(when), window, cx);
+    open_meeting_form(state, Vec::new(), Some(when), None, window, cx);
+}
+
+pub fn open_edit_meeting(
+    state: Entity<AppState>,
+    event: &CalendarEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let edit = edit_for(event, &Local);
+    let values = edit.original.clone();
+    let date = values
+        .date
+        .unwrap_or_else(|| edit.original_start.with_timezone(&Local).date_naive());
+    let when = (date.and_time(values.start), date.and_time(values.end));
+    let people = values
+        .people
+        .iter()
+        .map(|invitee| Pick {
+            user_id: invitee.user_id.clone(),
+            name: invitee.name.clone(),
+            mail: invitee.mail.clone(),
+            organization: None,
+        })
+        .collect();
+    open_meeting_form(state, people, Some(when), Some(edit), window, cx);
 }
 
 pub fn open_new_meeting_with(
@@ -321,17 +360,34 @@ pub fn open_new_meeting_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    open_meeting_form(state, people, None, window, cx);
+    open_meeting_form(state, people, None, None, window, cx);
 }
 
 fn open_meeting_form(
     state: Entity<AppState>,
     people: Vec<Pick>,
     when: Option<(NaiveDateTime, NaiveDateTime)>,
+    edit: Option<MeetingEdit>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = cx.new(|cx| MeetingForm::new(state, when, window, cx));
+    let editing = edit.is_some();
+    let form = cx.new(|cx| {
+        let mut form = MeetingForm::new(state, when, window, cx);
+        if let Some(edit) = edit {
+            let values = &edit.original;
+            form.title.update(cx, |input, cx| {
+                input.set_value(values.subject.clone(), window, cx)
+            });
+            form.details.update(cx, |input, cx| {
+                input.set_value(values.details.clone(), window, cx)
+            });
+            form.show_as = values.show_as;
+            form.repeat = values.repeat;
+            form.edit = Some(edit);
+        }
+        form
+    });
     if !people.is_empty() {
         let draft = form.read(cx).people.clone();
         draft.update(cx, |draft, cx| draft.set_chips(people, cx));
@@ -340,27 +396,45 @@ fn open_meeting_form(
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit_form = form.clone();
         let sending = form.read(cx).sending;
+        // Closing would not stop the update, and its error would have no place to show.
+        let updating = sending && editing;
+        let has_people = !form.read(cx).people.read(cx).chips().is_empty()
+            || form
+                .read(cx)
+                .edit
+                .as_ref()
+                .is_some_and(|edit| !edit.original.people.is_empty());
+        let send_label = match (sending, editing, has_people) {
+            (true, _, _) => tr("common.sending"),
+            (false, true, true) => tr("calls.meeting.send_update"),
+            (false, true, false) => tr("common.save"),
+            (false, false, _) => tr("common.send"),
+        };
         let footer = DialogFooter::new()
             .child(
                 Button::new("meeting-cancel")
                     .label(tr("common.cancel"))
+                    .disabled(updating)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 Button::new("meeting-send")
                     .primary()
-                    .label(if sending {
-                        tr("common.sending")
-                    } else {
-                        tr("common.send")
-                    })
+                    .label(send_label)
                     .on_click(move |_, window, cx| {
                         submit_form.update(cx, |form, cx| form.submit(window, cx));
                     }),
             );
         dialog
-            .title(tr("calls.meeting.new_title"))
+            .title(if editing {
+                tr("calls.meeting.edit_title")
+            } else {
+                tr("calls.meeting.new_title")
+            })
             .w(px(DIALOG_WIDTH))
+            .keyboard(!updating)
+            .overlay_closable(!updating)
+            .close_button(!updating)
             .child(form.clone())
             .footer(footer)
     });
