@@ -1332,7 +1332,7 @@ sidebar:
   move_up: Posunúť nahor
   move_down: Posunúť nadol
   delete_section: Odstrániť sekciu
-  delete_section_title: "Delete section \"%{name}\"?"
+  delete_section_title: "Odstrániť sekciu \"%{name}\"?"
   delete_section_detail: Chaty v nej sa presunú späť do sekcie Chaty.
   new_channel: Nový kanál
   new_message: Nová správa
@@ -1906,12 +1906,12 @@ fun_picker:
   search_stickers: Hľadať nálepky
   results: Výsledky
   no_emoji_found: Nenašli sa žiadne emoji
-  no_emoji_results: "No emojis for \"%{query}\""
+  no_emoji_results: "Nenašli sa žiadne emoji pre \"%{query}\""
   no_gifs: Nenašli sa žiadne GIF-y
-  no_gifs_results: "No GIFs for \"%{query}\""
+  no_gifs_results: "Nenašli sa žiadne GIFy pre \"%{query}\""
   gifs_failed: GIF-y sa nepodarilo načítať.
   gifs_disabled: GIF-y sú vo vašej organizácii vypnuté.
-  no_stickers_results: "No stickers for \"%{query}\""
+  no_stickers_results: "Nenašli sa žiadne nálepky pre \"%{query}\""
   powered_by_giphy: "Používa technológiu GIPHY"
   tab_emoji: "Emoji"
   tab_gif: "GIF"
@@ -2353,7 +2353,7 @@ chat_menu:
   leave_many: "Ostatní členovia uvidia, že ste odišli. Vrátiť sa môžete iba vtedy, ak vás niekto znova pridá."
   leave_n: "Zvyšní %{count} členovia uvidia, že ste odišli. Vrátiť sa môžete iba vtedy, ak vás niekto znova pridá."
   leave_one: "Druhý člen uvidí, že ste odišli. Vrátiť sa môžete iba vtedy, ak vás niekto znova pridá."
-  leave_title: "Leave \"%{title}\"?"
+  leave_title: "Opustiť \"%{title}\"?"
   let_agents_write: Povoliť agentovi písať sem
   let_agents_write_hint: Bez kontroly na dobu
   until_end_of_day: Do konca dňa
@@ -2451,7 +2451,7 @@ new_chat:
   name: "Názov"
   new_group: "Nový skupinový chat s vami a ďalšími %{count} ľuďmi"
   no_messages: "Zatiaľ žiadne správy. Pozdravte ostatných."
-  no_people: "No people found for \"%{query}\""
+  no_people: "Nenašli sa žiadny ľudia pre \"%{query}\""
   people: "Ľudia"
   search_failed: "Vyhľadávanie zlyhalo"
   searching: "Vyhľadáva sa ..."
@@ -2697,7 +2697,7 @@ errors:
   invocation:
     empty_command: "príkaz je prázdny"
     mcp_config: "nemožno zapísať konfiguráciu MCP: %{error}"
-    cannot_resume: "the agent command has no \"--session-id {session_id}\" to resume with"
+    cannot_resume: "agent nemá žiadny príkaz \"--session-id {session_id}\" s ktorým môže pokračovať"
     invalid_session_id: "ID relácie nie je platné"
   delivery:
     session_gone: "relácia už nie je spustená"
