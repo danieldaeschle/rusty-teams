@@ -21,14 +21,23 @@ impl AppShell {
         div()
             .debug_selector(|| SHOW_APPS_TAG.into())
             .flex_none()
+            // Capture runs from back to front, so this sees the flyout before the press outside
+            // the overlay closes it.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.rail_flyout_at_press = this.rail_flyout;
+            }))
             .child(
                 Button::new("title-show-apps")
                     .ghost()
                     .icon(IconName::Menu)
                     .selected(self.rail_flyout)
                     .tooltip(tr("shell.show_apps"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.rail_flyout = !this.rail_flyout;
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        let was_open = match event {
+                            ClickEvent::Mouse(_) => this.rail_flyout_at_press,
+                            _ => this.rail_flyout,
+                        };
+                        this.rail_flyout = !was_open;
                         cx.notify();
                     })),
             )
@@ -36,7 +45,9 @@ impl AppShell {
     }
 
     /// The rail over the islands while the menu button has it open. A click on an app opens it
-    /// and closes the flyout; a click anywhere else only closes the flyout.
+    /// and closes the flyout; a click anywhere else below the title bar only closes the flyout.
+    /// The backdrop leaves the title bar free so the window can still be moved and closed, and a
+    /// press there closes the flyout and still reaches what it is on, such as the search.
     pub(super) fn rail_flyout_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.rail_flyout {
             return None;
@@ -74,6 +85,11 @@ impl AppShell {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.close_rail_flyout(cx)),
                 )
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if event.button == MouseButton::Left {
+                        this.close_rail_flyout(cx);
+                    }
+                }))
                 .child(panel)
                 .into_any_element(),
         )

@@ -131,6 +131,20 @@ class GateTests(unittest.TestCase):
         self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux", "nightly on macOS"))), [])
         self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", "Not run: Windows."))))
 
+    def gate_on(self, where):
+        return check(make(body=GOOD_BODY.replace("0.6.1 on Linux", f"0.6.1 on {where}")))
+
+    def test_tested_line_accepts_a_distribution_name(self):
+        for system in ("Ubuntu 24.04", "Fedora 41", "Arch Linux", "Manjaro", "openSUSE Tumbleweed", "mac  OS 15"):
+            self.assertEqual(self.gate_on(system), [], system)
+        self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on("my laptop")))
+
+    def test_tested_line_does_not_read_an_architecture_as_a_system(self):
+        # Without a distribution name, "arch" on its own is the CPU architecture.
+        for excuse in ("arch arm64 only; I have no Linux machine", "arch-specific paths by reading"):
+            complaints = [item for item in self.gate_on(excuse) if item.startswith("**Tests**")]
+            self.assertEqual(len(complaints), 1, f"{excuse}: {self.gate_on(excuse)}")
+
     def test_docs_and_ci_skip_the_tested_line(self):
         body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
         for path in ("docs/macos-smoke.md", ".github/scripts/pr_gate.py", "CONTRIBUTING.md"):
@@ -209,6 +223,9 @@ class FakeGitHub:
         self.calls.append((method, path, payload))
         return self.responses.get(path)
 
+    def paged(self, url):
+        return self.responses.get(url, [])
+
 
 class LabelTests(unittest.TestCase):
     def test_a_failing_gate_replaces_needs_review_with_needs_info(self):
@@ -232,6 +249,30 @@ class LabelTests(unittest.TestCase):
                 ("POST", "/issues/5/labels", {"labels": [pr_gate.LABEL_NEEDS_REVIEW]}),
             ],
         )
+
+
+class AuthorTests(unittest.TestCase):
+    COMMENTS = "/issues/7/comments"
+
+    def comments(self, *comments):
+        return FakeGitHub({self.COMMENTS: list(comments)})
+
+    def test_a_comment_with_no_author_does_not_stop_the_search(self):
+        github = self.comments({"id": 1, "body": f"> {pr_gate.COMMENT_MARKER}\nquoting the gate", "user": None})
+        pr_gate.upsert_comment(github, 7, "fresh")
+        self.assertEqual(github.calls, [("POST", self.COMMENTS, {"body": "fresh"})])
+
+    def test_the_gate_still_edits_its_own_comment(self):
+        github = self.comments({"id": 1, "body": f"{pr_gate.COMMENT_MARKER}\nold", "user": {"type": "Bot"}})
+        pr_gate.upsert_comment(github, 7, "new")
+        self.assertEqual(github.calls, [("PATCH", "/issues/comments/1", {"body": "new"})])
+
+    def test_an_author_that_is_not_sent_is_not_exempt(self):
+        self.assertFalse(pr_gate.is_exempt({"user": None, "author_association": "CONTRIBUTOR"}, []))
+
+    def test_a_bot_author_is_still_exempt(self):
+        self.assertTrue(pr_gate.is_exempt({"user": {"type": "Bot"}}, []))
+        self.assertFalse(pr_gate.is_exempt({"user": {"type": "User"}}, []))
 
 
 class RerunTests(unittest.TestCase):

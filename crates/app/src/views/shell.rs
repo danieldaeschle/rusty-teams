@@ -266,6 +266,9 @@ pub struct AppShell {
     rail: Entity<RailView>,
     /// The rail opened from the menu button while a narrow window has folded it away.
     rail_flyout: bool,
+    /// Whether the flyout was open when the menu button was pressed, so the click closes it
+    /// rather than opening it again after the press outside the flyout has closed it.
+    rail_flyout_at_press: bool,
     sidebar: Entity<SidebarView>,
     calendar: Entity<CalendarView>,
     quick_pane: Entity<QuickViewPane>,
@@ -346,6 +349,11 @@ fn shell_event(event: &AppEvent) -> bool {
 
 impl AppShell {
     #[cfg(test)]
+    #[cfg(test)]
+    pub(crate) fn switcher_open(&self) -> bool {
+        self.switcher.is_some()
+    }
+
     pub(crate) fn set_update_status(&mut self, update: UpdateStatus, cx: &mut Context<Self>) {
         self.update = update;
         cx.notify();
@@ -625,6 +633,7 @@ impl AppShell {
             state,
             rail,
             rail_flyout: false,
+            rail_flyout_at_press: false,
             sidebar,
             calendar,
             quick_pane,

@@ -31,8 +31,31 @@ WINDOWS_CODE_PATTERN = re.compile(r"^\+.*(cfg\((all\()?windows|target_os\s*=\s*\
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
+# The three families, and the distributions the `distro:` issue labels use, because a Linux report
+# usually names its distribution rather than "Linux". Spelled "arch linux" rather than "arch": on
+# its own that word also means the CPU architecture, and "on arch arm64 only" would then pass.
+TESTED_SYSTEMS = (
+    "mac os",
+    "macos",
+    "linux",
+    "windows",
+    "arch linux",
+    "archlinux",
+    "cachyos",
+    "debian",
+    "fedora",
+    "manjaro",
+    "mint",
+    "nixos",
+    "omarchy",
+    "opensuse",
+    "ubuntu",
+    "zorin",
+)
+# Spaced names are matched across any run of whitespace, so "mac  os" counts.
+TESTED_NAMES = "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in TESTED_SYSTEMS)
 TESTED_ON_PATTERN = re.compile(
-    r"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:mac os|macos|linux|windows)\b"
+    rf"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:{TESTED_NAMES})\b"
 )
 # Open pull requests from before this instant keep the old Tests rule.
 TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)
@@ -183,7 +206,8 @@ def check(pull_request: PullRequest) -> list[str]:
     tests = find_section(sections, "Tests") or ""
     if tests and needs_tested_line(pull_request) and not TESTED_ON_PATTERN.search(tests):
         missing.append(
-            f"**Tests**: name the app version and the OS where you tested, for example `{TESTED_EXAMPLE}`."
+            f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
+            "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
         )
     touches_windows = any(WINDOWS_CODE_PATTERN.search(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
@@ -271,12 +295,13 @@ def load_pull_request(github: GitHub, number: int) -> tuple[dict, PullRequest]:
 
 
 def is_exempt(raw: dict, labels: list[str]) -> bool:
-    return LABEL_SKIP in labels or raw["user"]["type"] == "Bot" or raw.get("author_association") in EXEMPT_ASSOCIATIONS
+    # Read through a default, as in upsert_comment: an author is not always sent.
+    return LABEL_SKIP in labels or (raw.get("user") or {}).get("type") == "Bot" or raw.get("author_association") in EXEMPT_ASSOCIATIONS
 
 
 def upsert_comment(github: GitHub, number: int, text: str) -> None:
     for comment in github.paged(f"/issues/{number}/comments"):
-        if COMMENT_MARKER in (comment.get("body") or "") and comment["user"]["type"] == "Bot":
+        if COMMENT_MARKER in (comment.get("body") or "") and (comment.get("user") or {}).get("type") == "Bot":
             if comment["body"] != text:
                 github.request("PATCH", f"/issues/comments/{comment['id']}", {"body": text})
             return

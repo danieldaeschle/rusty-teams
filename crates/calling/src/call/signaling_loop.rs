@@ -5,6 +5,10 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+/// A peer whose route went away, as when a VPN drops, keeps sending on the dead route and stays
+/// disconnected without ever failing. After this long it gets the ICE restart a failure gets.
+const DISCONNECTED_RESTART_AFTER: Duration = Duration::from_secs(5);
+
 pub(super) fn report_stopped_share(
     s: &mut DriveState,
     options: &CallOptions,
@@ -122,6 +126,7 @@ pub(super) async fn promote_escalation(
         old.peer.close();
         s.restart_requested = false;
         s.restart_attempted = false;
+        s.restart_at = None;
         s.reconnect_deadline = None;
         if s.callee_gate.media_connected() {
             advance(state, CallSignal::MediaConnected, control);
@@ -1585,6 +1590,7 @@ pub(super) async fn on_peer_event(
                     ) {
                         timeline.record("ICE restart", "peer reconnected");
                     }
+                    s.restart_at = None;
                     if s.callee_gate.media_connected() {
                         advance(state, CallSignal::MediaConnected, control);
                     }
@@ -1606,9 +1612,17 @@ pub(super) async fn on_peer_event(
                 PeerConnectionState::Disconnected => {
                     if advance(state, CallSignal::MediaDisconnected, control) {
                         s.reconnect_deadline = Some(Instant::now() + options.reconnect_window);
+                        inner.probe_callback_socket();
+                    }
+                    if s.reconnect_deadline.is_some() && !s.restart_attempted {
+                        s.restart_at
+                            .get_or_insert(Instant::now() + DISCONNECTED_RESTART_AFTER);
                     }
                 }
                 PeerConnectionState::Failed => {
+                    if state.started_at().is_some() {
+                        inner.probe_callback_socket();
+                    }
                     return Ok(on_peer_failed(
                         &mut s.restart_requested,
                         s.restart_attempted,
@@ -1695,7 +1709,7 @@ fn on_peer_failed(
     if state.started_at().is_some() {
         advance(state, CallSignal::MediaDisconnected, control);
         reconnect_deadline.get_or_insert(now + reconnect_window);
-        *restart_requested = !restart_attempted;
+        *restart_requested |= !restart_attempted;
         DriveStep::Stay
     } else {
         advance(state, CallSignal::MediaFailed, control);
@@ -1750,7 +1764,7 @@ mod tests {
         let first_deadline = reconnect_deadline.expect("first failure starts reconnect window");
         assert_eq!(first_deadline, first_failure + reconnect_window);
 
-        // restart_ice consumes the request and marks its one attempt before a later failure.
+        // restart_ice consumes the request and marks the attempt before a later failure.
         restart_requested = false;
         restart_attempted = true;
         let second_failure = first_failure + Duration::from_secs(5);

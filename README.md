@@ -25,6 +25,15 @@
 
 Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
 
+On macOS you can also install it with Homebrew. `brew upgrade` then picks up new releases:
+
+```sh
+brew tap danieldaeschle/rusty-teams https://github.com/danieldaeschle/rusty-teams
+brew install --cask danieldaeschle/rusty-teams/rusty-teams
+```
+
+The macOS app is not notarized yet ([#876](https://github.com/danieldaeschle/rusty-teams/issues/876)), so on the first start macOS blocks it. Allow it under System Settings > Privacy & Security > Open Anyway.
+
 - Works in company tenants: just sign in with your work account. Nothing to register, it uses the Teams web app your account may already use.
 - Starts from a local cache, then syncs live over the Teams realtime socket.
 - Never sees your password. The Microsoft session stays in the sign-in browser profile; Google Calendar refresh tokens go to the OS keyring.
@@ -164,7 +173,7 @@ Rusty Teams signs you in through a hidden Teams web page and borrows that page's
 ┌─ Hidden browser page on teams.cloud.microsoft, own profile ──────┐
 │                                                                  │
 │  Windows        embedded WebView2 (crate webview)                │
-│  Linux, macOS   your browser, headless (crate browser)           │
+│  Linux, macOS   your browser, headless, over a pipe (browser)    │
 │                                                                  │
 └─────────────────────────────────┬────────────────────────────────┘
                                   │
@@ -255,6 +264,7 @@ Building a macOS `.app` requires the Xcode Command Line Tools and [rustup](https
 | macOS `.app` for Intel Macs | `MACOS_TARGET=x86_64-apple-darwin scripts/build-macos.sh crates/app teams` |
 | Linux packages in `dist/release` (deb and rpm need [nfpm](https://nfpm.goreleaser.com)) | `packaging/linux/package.sh` |
 | Against Chrome on a debug port | `cargo run -p app -- --endpoint http://127.0.0.1:9222` |
+| Sign-in Chrome with its debug port, for `scripts/*.mjs` (any program on the computer can then drive the session) | `TEAMS_DEBUG_PORT=1 cargo run -p app` |
 
 </details>
 
