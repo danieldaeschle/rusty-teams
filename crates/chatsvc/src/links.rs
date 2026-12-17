@@ -20,6 +20,9 @@ const AMS_HOSTS: [HostRule; 1] = [HostRule::Domain("asm.skype.com")];
 const AMS_OBJECT_HOSTS: [HostRule; 2] = [AMS_HOSTS[0], LINK_PROXY_HOSTS[0]];
 const OBJECTS_PATH: &str = "/v1/objects/";
 const VIEWS_SEGMENT: &str = "/views/";
+/// The views an org emoji's picture comes in: its animated thumbnail, or the compressed copy that
+/// inline images already fetch on arrival.
+const ARRIVAL_EMOJI_VIEWS: [&str; 2] = ["imgt2_anim", "imgo"];
 const FULL_SIZE_VIEW_PREFIX: &str = "imgpsh_fullsize";
 /// The view Teams opens in its image viewer; `_anim` keeps animated GIFs moving.
 const FULL_SIZE_VIEW: &str = "imgpsh_fullsize_anim";
@@ -96,20 +99,32 @@ pub fn is_inline_image_preview(source: &str) -> bool {
     })
 }
 
-/// An org emoji's picture that can be fetched on arrival: a Teams media object or Graph's hosted
-/// copy, never a link proxy or another site a sender could name to learn of the delivery.
+/// An org emoji's picture that can be fetched on arrival: one view of a Teams media object, given
+/// directly or inside the id of Graph's hosted copy. Only that media object is ever requested
+/// then: Graph itself, a link proxy or another site a sender could name stay out until the chat
+/// is opened. An opaque hosted content id keeps the emoji's name.
 pub fn is_org_emoji_image(source: &str) -> bool {
-    match source.strip_prefix("https://graph.microsoft.com/") {
-        Some(path) => {
-            path.contains(HOSTED_CONTENTS_SEGMENT)
-                && hosted_content_image_url(path).is_none_or(|url| is_media_object_view(&url))
-        }
-        None => is_media_object_view(source),
+    if is_graph_hosted_content_value(source) {
+        return hosted_content_image_url(source).is_some_and(|url| is_media_object_view(&url));
     }
+    is_media_object_view(source)
 }
 
-/// Exactly one view of one media object (`/v1/objects/{id}/views/{view}`), nothing after it. The
-/// downloader fetches every URL on the link proxy host as it stands, so this is all it may send.
+/// A Graph `.../hostedContents/{id}/$value` link, nothing after it.
+fn is_graph_hosted_content_value(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|parsed| {
+        parsed.scheme() == "https"
+            && parsed.host_str() == Some("graph.microsoft.com")
+            && parsed.query().is_none()
+            && parsed.fragment().is_none()
+            && parsed.path().contains(HOSTED_CONTENTS_SEGMENT)
+            && parsed.path().ends_with("/$value")
+    })
+}
+
+/// Exactly one small view of one media object (`/v1/objects/{id}/views/{view}`), nothing after
+/// it. The downloader fetches every URL on the link proxy host as it stands, so this is all it may
+/// send, and never a full-size view the sender picked.
 fn is_media_object_view(url: &str) -> bool {
     trusted_https_url(url, &AMS_OBJECT_HOSTS).is_some_and(|parsed| {
         let view = parsed
@@ -119,9 +134,7 @@ fn is_media_object_view(url: &str) -> bool {
         parsed.query().is_none()
             && parsed.fragment().is_none()
             && view.is_some_and(|(id, view)| {
-                [id, view]
-                    .iter()
-                    .all(|part| !part.is_empty() && !part.contains('/'))
+                !id.is_empty() && !id.contains('/') && ARRIVAL_EMOJI_VIEWS.contains(&view)
             })
     })
 }
@@ -307,7 +320,14 @@ mod tests {
         assert!(is_org_emoji_image(object));
         assert!(is_org_emoji_image(&hosted(object)));
         assert!(is_org_emoji_image(
-            "https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/opaque/$value"
+            "https://eu.asm.skype.com/v1/objects/0-demo-d2-abc/views/imgo"
+        ));
+        let opaque =
+            "https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/opaque/$value";
+        assert!(!is_org_emoji_image(opaque));
+        assert!(!is_org_emoji_image(&format!("{}?a=b", hosted(object))));
+        assert!(!is_org_emoji_image(
+            &hosted(object).replace("/$value", "/$value/more")
         ));
         assert!(!is_org_emoji_image(proxy));
         assert!(!is_org_emoji_image(&hosted(proxy)));
@@ -323,6 +343,8 @@ mod tests {
             "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/b/views/imgo",
             "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/views/imgo?url=https%3A%2F%2Fexample.com",
             "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/x/../../../urlp/v1/url/image/original/views/imgo",
+            "https://eu.asm.skype.com/v1/objects/a/views/imgpsh_fullsize",
+            "https://eu.asm.skype.com/v1/objects/a/views/original",
         ] {
             assert!(!is_org_emoji_image(beyond_the_view), "{beyond_the_view}");
             assert!(
