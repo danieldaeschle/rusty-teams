@@ -39,6 +39,11 @@ impl Error {
         }
     }
 
+    /// The browser waits on the Microsoft sign-in page for the user.
+    pub fn sign_in_pending(&self) -> bool {
+        matches!(self, Error::LoginRequired(detail) if detail == SIGN_IN_PENDING)
+    }
+
     /// Microsoft refused the refresh token, e.g. a tenant that wants MFA: only a sign-in page can help.
     pub fn refresh_refused(&self) -> bool {
         matches!(self, Error::NoFreshToken { detail, .. } if is_refusal(detail))
@@ -71,6 +76,9 @@ impl Error {
 /// The reasons `fetch.js` gives when every refresh token in Teams web has expired.
 const TEAMS_ASKS_TO_SIGN_IN: &str = "Teams web asks to sign in again";
 const ALL_REFRESH_TOKENS_EXPIRED: &str = "all refresh tokens expired";
+
+/// Detail of `LoginRequired` while a tab shows the sign-in page.
+pub(crate) const SIGN_IN_PENDING: &str = "sign in in the browser window";
 
 pub(crate) fn is_refusal(reason: &str) -> bool {
     reason.contains("invalid_grant") || reason.contains("interaction_required")
@@ -127,6 +135,8 @@ mod tests {
             .account_removed()
         );
         assert!(!Error::LoginRequired("x".into()).refresh_refused());
+        assert!(!Error::LoginRequired("x".into()).sign_in_pending());
+        assert!(Error::LoginRequired(SIGN_IN_PENDING.into()).sign_in_pending());
     }
 
     #[test]

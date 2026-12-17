@@ -122,6 +122,16 @@ impl App {
             .iter()
             .any(|origin| origin.strip_prefix("https://") == Some(host))
     }
+
+    /// True when the app's own window left the app for another https page. In that window this
+    /// is always some step of the sign-in: Microsoft, the login page of the company itself or
+    /// the proxy in between. `is_login_url` knows only the Microsoft ones.
+    pub fn is_away_for_sign_in(self, url: &str) -> bool {
+        is_login_url(url)
+            || (!self.is_app_url(url)
+                && url::Url::parse(url)
+                    .is_ok_and(|parsed| parsed.scheme() == "https" && parsed.has_host()))
+    }
 }
 
 /// True when `url` is an https page on a host behind the MCAS proxy.
@@ -259,6 +269,26 @@ mod tests {
         assert!(App::Teams.is_park_url("https://teams.cloud.microsoft.mcas.ms/robots.txt"));
         assert!(App::Teams.is_park_url("https://teams.cloud.microsoft/robots.txt"));
         assert!(!App::Teams.is_park_url("https://teams.cloud.microsoft.mcas.ms/v2/"));
+    }
+
+    #[test]
+    fn every_page_outside_the_app_is_a_step_of_the_sign_in() {
+        for url in [
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            "https://adfs.company.example/adfs/ls/",
+            "https://tenant.access.mcas.ms/aad_login",
+        ] {
+            assert!(App::Teams.is_away_for_sign_in(url), "{url}");
+        }
+        for url in [
+            "https://teams.cloud.microsoft/v2/",
+            "https://teams.cloud.microsoft.mcas.ms/",
+            "https://teams.cloud.microsoft/robots.txt",
+            "about:blank",
+            "",
+        ] {
+            assert!(!App::Teams.is_away_for_sign_in(url), "{url}");
+        }
     }
 
     #[test]

@@ -314,6 +314,17 @@ mod tests {
     }
 
     #[test]
+    fn the_dummy_user_never_counts_as_a_dead_login() {
+        let script = crate::session::FETCH_SCRIPT.as_str();
+        let checks = script.matches(r"/^tmp\.auth\.v1\.").count();
+        assert!(checks > 0);
+        assert_eq!(
+            checks,
+            script.matches(r"/^tmp\.auth\.v1\.(?!dummy-user)").count()
+        );
+    }
+
+    #[test]
     fn acquirer_script_returns_the_acquire_function_before_any_request_runs() {
         let script = token_acquirer_script();
         assert!(script.starts_with("(async ({"));

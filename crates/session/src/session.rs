@@ -117,6 +117,8 @@ pub struct Session {
     /// Set when a personal account mismatch withdraws this session. Clones share the flag.
     revoked: Arc<AtomicBool>,
     browser_id: usize,
+    /// How many calls hold the tab, over all clones.
+    holds: Arc<AtomicUsize>,
 }
 
 static NEXT_BROWSER_ID: AtomicUsize = AtomicUsize::new(1);
@@ -146,6 +148,7 @@ impl Session {
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
             revoked: Arc::new(AtomicBool::new(false)),
+            holds: Arc::default(),
         })
     }
 
@@ -313,6 +316,11 @@ impl Session {
             let unauthorized_first_try =
                 attempt == 0 && answers.iter().any(|answer| answer.status == 401);
             if unauthorized_first_try {
+                log::info!(
+                    "session: 401 from {} ({}), reloading the tabs",
+                    unauthorized_places(&batch, &answers),
+                    if path == Path::Page { "page" } else { "native" }
+                );
                 // A CAE-revoked token stays unexpired in the app cache, so only a refresh-token grant replaces it.
                 forced.arm();
                 if let Some(trace) = trace {
@@ -398,10 +406,12 @@ impl Session {
 
     /// Keeps the app tab where it is until the guard drops, e.g. for the length of a call.
     pub fn hold_tab(&self, app: App) -> TabHold {
+        self.holds.fetch_add(1, Ordering::SeqCst);
         self.transport.hold(app, true);
         TabHold {
             transport: self.transport.clone(),
             app,
+            holds: self.holds.clone(),
         }
     }
 
@@ -585,7 +595,7 @@ impl Session {
         }
         let diagnosis = self.transport.diagnose().await?;
         if diagnosis.login_pending {
-            return Err(Error::LoginRequired("sign in in the browser window".into()));
+            return Err(Error::LoginRequired(crate::error::SIGN_IN_PENDING.into()));
         }
         if !diagnosis.app_tab_open {
             return Err(Error::NoAppTab);
@@ -733,6 +743,23 @@ impl Session {
         Ok(true)
     }
 
+    /// Removes a login that Teams web says is dead and loads Teams again, so the page itself
+    /// goes to the Microsoft sign-in. For a browser without a sign-in window of its own to open.
+    pub async fn forget_dead_sign_in(&self) -> Result<bool> {
+        // the page goes away with it, and a call still needs it
+        if self.holds.load(Ordering::SeqCst) > 0 {
+            return Ok(false);
+        }
+        let script = crate::forget_sign_in_script(crate::AfterForget::Teams);
+        let answer = self.evaluate_in(App::Teams, &script).await?;
+        Ok(answer == Some(Value::Bool(true)))
+    }
+
+    pub(crate) async fn evaluate_in(&self, app: App, expression: &str) -> Result<Option<Value>> {
+        self.evaluate_in_allowing(app, expression, Duration::ZERO)
+            .await
+    }
+
     pub(crate) async fn evaluate_in_allowing(
         &self,
         app: App,
@@ -788,6 +815,27 @@ impl Session {
     }
 }
 
+/// Host and first two path parts of the requests that got a 401, for the log. Not the
+/// rest: ids of chats and people stay out of the diagnostics.
+fn unauthorized_places(batch: &[&Request], answers: &[ApiResponse]) -> String {
+    let mut places: Vec<String> = batch
+        .iter()
+        .zip(answers)
+        .filter(|(_, answer)| answer.status == 401)
+        .map(|(request, _)| {
+            let rest = request
+                .url
+                .split_once("://")
+                .map_or(request.url.as_str(), |(_, rest)| rest);
+            let rest = rest.split(['?', '#']).next().unwrap_or_default();
+            rest.split('/').take(3).collect::<Vec<_>>().join("/")
+        })
+        .collect();
+    places.sort();
+    places.dedup();
+    places.join(", ")
+}
+
 /// Which way an attempt went out: from Rust or through the app page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Path {
@@ -831,10 +879,12 @@ impl Drop for ForcedRefresh<'_> {
 pub struct TabHold {
     transport: Arc<dyn Transport>,
     app: App,
+    holds: Arc<AtomicUsize>,
 }
 
 impl Drop for TabHold {
     fn drop(&mut self) {
+        self.holds.fetch_sub(1, Ordering::SeqCst);
         self.transport.hold(self.app, false);
     }
 }
