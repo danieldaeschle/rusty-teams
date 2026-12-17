@@ -542,6 +542,9 @@ impl AppShell {
                     this.leave_calendar_on_selection(cx);
                     this.reopen_restored_thread(window, cx);
                 }
+                if matches!(event, AppEvent::Jump) {
+                    this.leave_calendar_on_selection(cx);
+                }
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);
                 }
