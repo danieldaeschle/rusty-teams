@@ -1480,10 +1480,14 @@ impl NotificationCenter {
             popup_options(slot, area),
             cx,
             move |center, window, cx| cx.new(|cx| ToastView::new(center, id, window, cx)),
-            move |this, window| {
+            move |this, window, cx| {
                 this.opening.remove(&id);
                 if let Some(window) = window {
                     this.windows.insert(id, window);
+                    // The switch can have been turned on while the toast was opening.
+                    if this.settings.all_off {
+                        this.close_window(id, cx);
+                    }
                 }
             },
         );
@@ -1504,7 +1508,7 @@ impl NotificationCenter {
                 popup_options(slot, area),
                 cx,
                 |center, _, cx| cx.new(|cx| PillView::new(center, cx)),
-                |this, window| {
+                |this, window, _| {
                     this.pill_opening = false;
                     this.pill = window;
                 },
@@ -2608,11 +2612,10 @@ fn open_popup<V: Into<AnyView>>(
     options: WindowOptions,
     cx: &mut Context<NotificationCenter>,
     build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
-    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>) + 'static,
+    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>, &mut Context<NotificationCenter>)
+    + 'static,
 ) {
-    open_popup_or(options, None, cx, build, move |this, window, _| {
-        opened(this, window)
-    });
+    open_popup_or(options, None, cx, build, opened);
 }
 
 /// Like [`open_popup`]; when the platform refuses `options`, `fallback` is tried once.
