@@ -27,8 +27,9 @@ ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rus
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
-WINDOWS_CODE_PATTERN = re.compile(r"^\+.*(cfg\((all\()?windows|target_os\s*=\s*\"windows\")", re.MULTILINE)
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
+CFG_CALL_PATTERN = re.compile(r"(?<![\w.:])(cfg_attr|cfg)\s*!?\s*\(")
+CFG_TOKEN_PATTERN = re.compile(r'"[^"]*"|[A-Za-z_][A-Za-z0-9_]*|[(),=]')
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
 # The three families, and the distributions the `distro:` issue labels use, because a Linux report
@@ -165,6 +166,287 @@ def needs_tested_line(pull_request: PullRequest) -> bool:
     return opened >= TESTED_ON_SINCE
 
 
+def patch_hunks(patch: str) -> list[tuple[str, list[bool]]]:
+    """New-file lines of each hunk, with a flag per line marking added lines."""
+    hunks: list[tuple[str, list[bool]]] = []
+    lines: list[str] = []
+    added_flags: list[bool] = []
+
+    def flush() -> None:
+        if lines:
+            hunks.append(("\n".join(lines), list(added_flags)))
+            lines.clear()
+            added_flags.clear()
+
+    in_hunk = False
+    for line in patch.splitlines():
+        if line.startswith("@@"):
+            flush()
+            in_hunk = True
+            continue
+        if not in_hunk:
+            continue
+        if line.startswith("\\"):
+            continue
+        if line.startswith("+"):
+            lines.append(line[1:])
+            added_flags.append(True)
+        elif line.startswith("-"):
+            continue
+        elif line.startswith(" ") or line == "":
+            lines.append(line[1:] if line.startswith(" ") else "")
+            added_flags.append(False)
+        else:
+            flush()
+            in_hunk = False
+    flush()
+    return hunks
+
+
+def raw_string_end(code: str, start: int) -> int | None:
+    if start > 0 and (code[start - 1].isalnum() or code[start - 1] == "_"):
+        return None
+    position = start
+    if position < len(code) and code[position] in "bc":
+        position += 1
+    if position >= len(code) or code[position] != "r":
+        return None
+    position += 1
+    hashes = 0
+    while position < len(code) and code[position] == "#":
+        hashes += 1
+        position += 1
+    if position >= len(code) or code[position] != '"':
+        return None
+    terminator = '"' + "#" * hashes
+    end = code.find(terminator, position + 1)
+    return len(code) if end == -1 else end + len(terminator)
+
+
+def char_literal_end(code: str, start: int) -> int | None:
+    position = start + 1
+    if position >= len(code):
+        return None
+    if code[position] == "\\":
+        position += 1
+        if position >= len(code):
+            return None
+        if code[position] == "u" and position + 1 < len(code) and code[position + 1] == "{":
+            close = code.find("}", position + 2)
+            if close == -1:
+                return None
+            position = close + 1
+        else:
+            position += 1
+    elif code[position] in ("\n", "'"):
+        return None
+    else:
+        position += 1
+    if position < len(code) and code[position] == "'":
+        return position + 1
+    return None
+
+
+def mask_rust(code: str, mask_strings: bool = True) -> str:
+    """Blanks comments, and optionally strings and char literals, keeping newlines."""
+    chars = list(code)
+    length = len(code)
+
+    def blank(start: int, end: int) -> None:
+        for position in range(start, min(end, length)):
+            if chars[position] != "\n":
+                chars[position] = " "
+
+    index = 0
+    while index < length:
+        if code.startswith("//", index):
+            end = code.find("\n", index)
+            end = length if end == -1 else end
+            blank(index, end)
+            index = end
+        elif code.startswith("/*", index):
+            depth = 1
+            end = index + 2
+            while end < length and depth:
+                if code.startswith("/*", end):
+                    depth += 1
+                    end += 2
+                elif code.startswith("*/", end):
+                    depth -= 1
+                    end += 2
+                else:
+                    end += 1
+            blank(index, end)
+            index = end
+        else:
+            raw_end = raw_string_end(code, index)
+            if raw_end is not None:
+                if mask_strings:
+                    blank(index, raw_end)
+                index = raw_end
+            elif code[index] == '"':
+                end = index + 1
+                while end < length and code[end] != '"':
+                    end += 2 if code[end] == "\\" else 1
+                end = min(end + 1, length)
+                if mask_strings:
+                    blank(index, end)
+                index = end
+            elif code[index] == "'":
+                end = char_literal_end(code, index)
+                if end is None:
+                    index += 1
+                else:
+                    if mask_strings:
+                        blank(index, end)
+                    index = end
+            else:
+                index += 1
+    return "".join(chars)
+
+
+def parse_cfg_node(tokens: list[str], index: int = 0):
+    if index >= len(tokens):
+        return None, index
+    name = tokens[index]
+    if not (name[0].isalpha() or name[0] == "_"):
+        return None, index
+    index += 1
+    if index < len(tokens) and tokens[index] == "=":
+        value = tokens[index + 1] if index + 1 < len(tokens) else None
+        index += 2
+        if value and value.startswith('"'):
+            value = value[1:-1]
+        return (name, value), index
+    if index >= len(tokens) or tokens[index] != "(":
+        return (name, None), index
+    index += 1
+    children = []
+    while index < len(tokens) and tokens[index] != ")":
+        if tokens[index] == ",":
+            index += 1
+            continue
+        child, next_index = parse_cfg_node(tokens, index)
+        if child is None or next_index == index:
+            return None, index
+        children.append(child)
+        index = next_index
+    if index >= len(tokens):
+        return None, index
+    return (name, children), index + 1
+
+
+def mentions_windows(node) -> bool:
+    if node is None:
+        return False
+    kind, value = node
+    if kind == "windows":
+        return value is None
+    if kind == "target_os":
+        return value == "windows"
+    if not isinstance(value, list):
+        return False
+    return any(mentions_windows(child) for child in value)
+
+
+def has_target_os(node) -> bool:
+    if node is None:
+        return False
+    kind, value = node
+    if kind == "target_os":
+        return True
+    if kind == "not" or not isinstance(value, list):
+        return False
+    return any(has_target_os(child) for child in value)
+
+
+def is_windows_cfg(node) -> bool:
+    if node is None:
+        return False
+    kind, value = node
+    if kind == "windows":
+        return value is None
+    if kind == "target_os":
+        return value == "windows"
+    if kind == "not" or not isinstance(value, list):
+        return False
+    if kind == "all":
+        return any(is_windows_cfg(child) for child in value)
+    if kind == "any":
+        # cfg(any(windows, test)) also builds in the Linux test job; a Windows arm
+        # next to another target_os arm is platform code the Linux job cannot test.
+        if any(child[0] == "test" or (child[0] == "not" and mentions_windows(child)) for child in value):
+            return False
+        if len(value) == 1:
+            return is_windows_cfg(value[0])
+        return any(is_windows_cfg(child) for child in value) and any(has_target_os(child) for child in value)
+    return False
+
+
+def matching_paren(code: str, open_index: int) -> int | None:
+    depth = 0
+    for index in range(open_index, len(code)):
+        if code[index] == "(":
+            depth += 1
+        elif code[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def top_level_comma(text: str) -> int | None:
+    depth = 0
+    for index, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index
+    return None
+
+
+def line_ranges(code: str, added_flags: list[bool]) -> list[tuple[int, int, bool]]:
+    ranges = []
+    offset = 0
+    for line, added in zip(code.split("\n"), added_flags):
+        end = offset + len(line)
+        ranges.append((offset, end, added))
+        offset = end + 1
+    return ranges
+
+
+def patch_touches_windows_code(patch: str) -> bool:
+    """True when an added Rust line has a Windows-only cfg condition.
+
+    Context lines around changed lines are scanned, so a cfg spanning them is
+    seen. A hunk that starts inside a block comment whose opener is not in the
+    hunk has no context to see the comment and is parsed as code.
+    """
+    for code, added_flags in patch_hunks(patch):
+        masked = mask_rust(code)
+        comments_only = mask_rust(code, mask_strings=False)
+        ranges = line_ranges(code, added_flags)
+        for match in CFG_CALL_PATTERN.finditer(masked):
+            open_paren = match.end() - 1
+            close_paren = matching_paren(masked, open_paren)
+            if close_paren is None:
+                continue
+            call_start, call_end = match.start(), close_paren + 1
+            if not any(added and start < call_end and end > call_start for start, end, added in ranges):
+                continue
+            content = comments_only[open_paren + 1 : close_paren]
+            if match.group(1) == "cfg_attr":
+                comma = top_level_comma(masked[open_paren + 1 : close_paren])
+                if comma is not None:
+                    content = content[:comma]
+            node, _ = parse_cfg_node(CFG_TOKEN_PATTERN.findall(content))
+            if is_windows_cfg(node):
+                return True
+    return False
+
+
 def check(pull_request: PullRequest) -> list[str]:
     """Returns one line per missing item, empty when the PR is ready for review."""
     missing: list[str] = []
@@ -209,7 +491,11 @@ def check(pull_request: PullRequest) -> list[str]:
             f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
             "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
         )
-    touches_windows = any(WINDOWS_CODE_PATTERN.search(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
+    touches_windows = any(
+        (changed.path.endswith(".rs") and patch_touches_windows_code(changed.patch))
+        or WINDOWS_PATH_PATTERN.search(changed.path)
+        for changed in pull_request.files
+    )
     if tests and touches_windows and "windows" not in tests.lower():
         missing.append("**Tests**: the change touches Windows-only code. Say whether you built and ran it on Windows.")
 

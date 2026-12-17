@@ -189,6 +189,91 @@ class GateTests(unittest.TestCase):
         self.assertIn("Tests", missing_keys(make(body=body, files=[windows_file])))
         self.assertEqual(check(make(files=[windows_file])), [])
 
+    def test_windows_cfg_lines(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        flagged = (
+            "#[cfg(windows)]",
+            "#[cfg(all(windows, feature = \"x\"))]",
+            "#[cfg(all(feature = \"x\", windows))]",
+            "#[cfg(target_os = \"windows\")]",
+            "#[cfg(all(feature = \"input-msmf\", target_os = \"windows\"))]",
+            "#[cfg(any(windows, target_os = \"macos\"))]",
+            "#[cfg(any(windows, target_os = \"linux\"))]",
+            "#[cfg(any(target_os = \"macos\", windows))]",
+            "#[cfg(any(all(windows, feature = \"x\"), target_os = \"macos\"))]",
+            "#[cfg(any(target_os = \"macos\", all(windows, feature = \"x\")))]",
+            "#[cfg(all(any(windows, target_os = \"linux\"), feature = \"x\"))]",
+            "#[cfg(any(target_os = \"macos\", target_os = \"windows\"))]",
+            "#[cfg(any(windows))]",
+            "#[cfg_attr(windows, allow(dead_code))]",
+            "#[cfg_attr(target_os = \"windows\", allow(dead_code))]",
+            "#[cfg(feature = \"x\")] #[cfg(windows)]",
+            "let enabled = cfg!(target_os = \"windows\");",
+            "#[cfg(any(\n    windows,\n    target_os = \"macos\",\n))]",
+            "#[cfg(any(windows, all(unix, target_os = \"linux\")))]",
+            "#[cfg(any(windows, all(target_os = \"linux\", feature = \"x\")))]",
+            "#[cfg(any(all(windows, feature = \"x\"), any(target_os = \"macos\", target_os = \"ios\")))]",
+            "#[cfg(any(windows, target_os = \"linux\", not(feature = \"foo\")))]",
+            "#[cfg(any(windows, // not test\n    target_os = \"macos\"))]",
+            "#[cfg(any(/* test */ windows, target_os = \"macos\"))]",
+            "#[cfg_attr(\n    target_os = \"windows\",\n    allow(dead_code),\n)]",
+            "let quote = '\"';\n#[cfg(windows)]",
+            "let path = r\"C:\\\";\n#[cfg(windows)]",
+        )
+        ignored = (
+            "#[cfg(any(windows, test))]",
+            "#[cfg(any(test, windows))]",
+            "#[cfg(any(test, target_os = \"windows\"))]",
+            "#[cfg(any(target_os = \"macos\", target_os = \"windows\", test))]",
+            "#[cfg(any(windows, feature = \"x\"))]",
+            "#[cfg(any(windows, unix))]",
+            "#[cfg(any(feature = \"windows\", target_os = \"linux\"))]",
+            "#[cfg(any(target_os = \"linux\", target_os = \"macos\"))]",
+            "#[cfg(any(not(windows), test))]",
+            "#[cfg(any(not(windows), target_os = \"linux\"))]",
+            "#[cfg(any(target_os = \"linux\", not(windows)))]",
+            "#[cfg(not(windows))]",
+            "#[cfg(not(target_os = \"windows\"))]",
+            "#[cfg(not(any(windows, target_os = \"linux\")))]",
+            "#[cfg(feature = \"windows-manifest\")]",
+            "#[cfg(/* windows only */ feature = \"x\")]",
+            "#[cfg(any(/* windows */ target_os = \"linux\", target_os = \"macos\"))]",
+            "#[cfg_attr(/* windows */ feature = \"x\", allow(dead_code))]",
+            "// #[cfg(windows)]",
+            "let text = \"#[cfg(windows)]\";",
+            "let text = r#\"a \"cfg(windows)\"\"#;",
+        )
+
+        def windows_file(line):
+            patch = "@@\n" + "\n".join(f"+{part}" for part in line.splitlines()) + "\n+fn open() {}"
+            return ChangedFile("crates/calling/src/camera.rs", 1, 0, patch)
+
+        for line in flagged:
+            with self.subTest(line=line):
+                self.assertIn("Tests", missing_keys(make(body=body, files=[windows_file(line)])))
+        for line in ignored:
+            with self.subTest(line=line):
+                self.assertEqual(check(make(body=body, files=[windows_file(line)])), [])
+
+    def test_windows_cfg_spanning_context_lines(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        flagged = (
+            "@@\n #[cfg(any(\n+    windows,\n     target_os = \"linux\",\n ))]\n",
+            "@@\n #[cfg(any(\n+    target_os = \"macos\",\n     windows,\n ))]\n",
+        )
+        for patch in flagged:
+            with self.subTest(patch=patch):
+                file = ChangedFile("crates/calling/src/camera.rs", 1, 0, patch)
+                self.assertIn("Tests", missing_keys(make(body=body, files=[file])))
+        commented = "@@\n /*\n+ * #[cfg(windows)]\n */\n"
+        file = ChangedFile("crates/calling/src/camera.rs", 1, 0, commented)
+        self.assertEqual(check(make(body=body, files=[file])), [])
+
+    def test_windows_cfg_text_outside_rust_files_is_ignored(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        script = ChangedFile(".github/scripts/pr_gate.py", 1, 0, "@@\n+# Windows-only code: cfg(windows)\n")
+        self.assertEqual(check(make(body=body, files=[script])), [])
+
     def test_gpui_window_file_is_not_windows_code(self):
         body = GOOD_BODY.replace("Not run: Windows.", "")
         self.assertEqual(check(make(body=body, files=[ChangedFile("crates/chatsvc/src/window.rs", 1, 1)])), [])
