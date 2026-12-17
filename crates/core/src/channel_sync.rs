@@ -270,12 +270,13 @@ fn is_refused(error: &Error) -> bool {
 
 /// The stored delta link can no longer be used (rejected/expired token, foreign link, or
 /// unsupported delta endpoint), so clearing it and falling back to a first-page refresh is safe.
-/// Transient network errors (status 0), throttling (429), 5xx, and auth errors keep `delta_link`.
+/// Transient network errors (status 0), an expired token (401), throttling (429) and 5xx keep
+/// `delta_link`. A 403 falls back too: the delta can be refused while the message list is readable.
 fn is_invalid_delta(error: &Error) -> bool {
     matches!(
         error,
         Error::Unsupported(_) | Error::Graph(graph::Error::ForeignNextLink)
-    ) || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
+    ) || error_status(error).is_some_and(|status| matches!(status, 400 | 403 | 404 | 410))
 }
 
 fn bootstrap_start(newest_seen: Option<DateTime<Utc>>, started_at: DateTime<Utc>) -> DateTime<Utc> {
