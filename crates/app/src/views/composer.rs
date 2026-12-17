@@ -280,7 +280,6 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
-    rendered_files_refused: bool,
     _subscriptions: [Subscription; 6],
 }
 
@@ -440,7 +439,6 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
-            rendered_files_refused: false,
             _subscriptions: [
                 subscription,
                 observer,
@@ -1341,6 +1339,10 @@ impl Composer {
 
     pub fn submit_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.scheduling.is_some() && self.scheduling_for == self.conversation_id {
+            return;
+        }
+        if self.files_refused(cx) && self.drop_refused_files(cx) {
+            cx.notify();
             return;
         }
         let was_editing = self.editing.is_some();

@@ -3042,6 +3042,73 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_file_chip_goes_when_the_chat_turns_external_and_send_refuses_one_put_back(
+        cx: &mut TestAppContext,
+    ) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use super::super::ComposerEvent;
+        use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
+
+        let (handle, composer) = demo_composer(cx);
+        let submitted = Rc::new(Cell::new(false));
+        let add_file = |composer: &mut super::super::Composer| {
+            let id = composer.tray.add_pending(&["plan.pdf".to_owned()])[0];
+            composer.tray.finish_reading(
+                id,
+                LoadedFile::new(b"%PDF-1.7".to_vec()),
+                Destination::Chat,
+            );
+            composer.tray.finish_upload(id, UploadResult::Failed);
+        };
+        cx.update_window(handle, |_, _, cx| {
+            let seen = submitted.clone();
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if matches!(event, ComposerEvent::Submit(_)) {
+                    seen.set(true);
+                }
+            })
+            .detach();
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                });
+                add_file(composer);
+                composer.app.update(cx, |app, cx| {
+                    app.directory.external.insert("ann".into(), None);
+                    cx.emit(crate::app_state::AppEvent::Directory);
+                });
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                assert!(composer.tray.items().is_empty(), "the chip is gone");
+                assert_eq!(
+                    composer.tray.notice(),
+                    Some(crate::i18n::tr("attachments.files_external").as_str())
+                );
+                add_file(composer);
+                composer.submit_current(window, cx);
+                assert!(composer.tray.items().is_empty());
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!submitted.get(), "nothing is sent while a file was refused");
+    }
+
+    #[gpui_kit::test]
     fn retrying_a_failed_file_in_a_chat_with_outsiders_removes_it(cx: &mut TestAppContext) {
         use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
         use gpui_kit::VisualTestContext;

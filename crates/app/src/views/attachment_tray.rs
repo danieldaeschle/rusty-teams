@@ -562,6 +562,24 @@ impl AttachmentTray {
             .collect()
     }
 
+    /// Takes the file chips out, keeping images; returns their ids and what already uploaded.
+    pub fn take_files(&mut self) -> (Vec<u64>, Vec<UploadedFile>) {
+        let (files, kept): (Vec<_>, Vec<_>) = self
+            .items
+            .drain(..)
+            .partition(|item| matches!(item.kind, ItemKind::File { .. }));
+        self.items = kept;
+        let ids = files.iter().map(|item| item.id).collect();
+        let uploaded = files
+            .into_iter()
+            .filter_map(|item| match item.kind {
+                ItemKind::File { upload, .. } => upload.uploaded(),
+                _ => None,
+            })
+            .collect();
+        (ids, uploaded)
+    }
+
     fn inline_bytes(&self) -> u64 {
         self.items
             .iter()

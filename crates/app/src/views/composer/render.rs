@@ -316,7 +316,6 @@ impl Render for Composer {
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         let can_send = self.can_send(cx);
         let can_attach = self.editing.is_none();
-        self.rendered_files_refused = self.files_refused(cx);
         let send = div()
             .id("composer-send")
             .debug_selector(|| COMPOSER_SEND_TAG.into())
@@ -370,8 +369,7 @@ impl Render for Composer {
                     picker.clone()
                 })
         });
-        let attach =
-            (can_attach && !self.rendered_files_refused).then(|| self.render_attach_button(cx));
+        let attach = (can_attach && !self.files_refused(cx)).then(|| self.render_attach_button(cx));
         let markdown_mode = self.app.read(cx).markdown_mode;
         let post_layout = self.post_layout();
         let format_open = (self.format_bar_open() || post_layout) && !markdown_mode;

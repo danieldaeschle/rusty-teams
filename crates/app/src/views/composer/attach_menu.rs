@@ -182,19 +182,36 @@ impl Composer {
         true
     }
 
-    /// A sync can make the open chat external; its file pickers then close.
+    /// A sync can make the open chat external; its file pickers and file chips then go.
     pub(super) fn follow_files_refusal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let refused = self.files_refused(cx);
-        if refused == self.rendered_files_refused {
+        if !self.files_refused(cx) {
             return;
         }
-        if refused {
-            self.close_attach_menu(window, cx);
-            if self.cloud_picker.take().is_some() {
-                self.focus(window, cx);
+        let mut changed = self.close_attach_menu(window, cx);
+        if self.cloud_picker.take().is_some() {
+            self.focus(window, cx);
+            changed = true;
+        }
+        if self.drop_refused_files(cx) || changed {
+            cx.notify();
+        }
+    }
+
+    /// Removes file chips, which this chat cannot take, and says why.
+    pub(super) fn drop_refused_files(&mut self, cx: &mut Context<Self>) -> bool {
+        let (ids, uploaded) = self.tray.take_files();
+        if ids.is_empty() {
+            return false;
+        }
+        for id in ids {
+            if let Some(upload) = self.uploads.remove(&id) {
+                upload.cancel();
             }
         }
-        cx.notify();
+        self.discard_uploaded(uploaded, cx);
+        self.tray.set_notice(tr(FILES_EXTERNAL));
+        self.schedule_draft_save(cx);
+        true
     }
 
     fn attach_search_input(
