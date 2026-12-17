@@ -158,6 +158,7 @@ pub(super) async fn prepare(
         .map_or(AcceptMode::Audio, |incoming| incoming.accept);
     let (mut links, participant, mut callbacks, incoming_media) = match incoming {
         Some(IncomingCall {
+            callback_changes: _,
             accept: _,
             notification,
             attached,

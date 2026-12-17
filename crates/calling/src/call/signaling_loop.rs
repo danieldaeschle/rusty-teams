@@ -75,6 +75,12 @@ pub(super) async fn promote_escalation(
         pending.connected && (pending.offered.is_some() || pending.retargeted)
     }) && let Some(pending) = s.next.take()
     {
+        // Both event queues can be ready in the same select! turn. The original's
+        // Connected notification may still be queued when the replacement wins.
+        if pending.recovery && s.current.peer.connection_state() == PeerConnectionState::Connected {
+            cancel_replacement(pending, &mut s.negotiator, timeline);
+            return Ok(DriveStep::Next);
+        }
         timeline.record(
             "escalation",
             "new peer connection connected, old one dropped",
@@ -701,6 +707,10 @@ pub(super) async fn on_callback(
                         s.negotiator.escalation_failed();
                         if let Some(pending) = s.next.take() {
                             media_ticks::close_failed_peer(s, &pending);
+                            if pending.recovery {
+                                timeline.record("replacement answer rejected", error.to_string());
+                                return Ok(DriveStep::Next);
+                            }
                         }
                         share_carry_failed(s, options, live, control, timeline);
                         if s.layout == Layout::OneToOne {
@@ -1350,6 +1360,10 @@ pub(super) async fn on_callback(
             RejectedOffer::NewPeer => {
                 if let Some(pending) = s.next.take() {
                     media_ticks::close_failed_peer(s, &pending);
+                    if pending.recovery {
+                        timeline.record("ICE restart", "replacement offer rejected");
+                        return Ok(DriveStep::Next);
+                    }
                 }
                 share_carry_failed(s, options, live, control, timeline);
                 if s.layout == Layout::OneToOne {
@@ -1447,6 +1461,10 @@ pub(super) async fn on_callback(
             {
                 media_ticks::close_failed_peer(s, &pending);
                 s.negotiator.escalation_failed();
+                if pending.recovery {
+                    timeline.record("ICE restart", "replacement retarget rejected");
+                    return Ok(DriveStep::Next);
+                }
                 if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
                     sync_software_audio(
                         &s.factory,
@@ -1614,12 +1632,7 @@ pub(super) async fn on_peer_event(
                     // A natural reconnect wins over our speculative replacement. A
                     // planned mixer switch is independent of the route change.
                     if let Some(pending) = s.next.take_if(|pending| pending.recovery) {
-                        pending.session.peer.close();
-                        s.negotiator.escalation_failed();
-                        timeline.record(
-                            "ICE restart",
-                            "original peer recovered, replacement cancelled",
-                        );
+                        cancel_replacement(pending, &mut s.negotiator, timeline);
                     }
                     if clear_restart_after_connected(
                         &mut s.restart_requested,
@@ -1903,6 +1916,10 @@ pub(super) async fn on_next_peer(
             s.negotiator.escalation_failed();
             if let Some(pending) = s.next.take() {
                 media_ticks::close_failed_peer(s, &pending);
+                if pending.recovery {
+                    timeline.record("ICE restart", "replacement connection failed");
+                    return Ok(DriveStep::Next);
+                }
                 if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
                     sync_software_audio(
                         &s.factory,
@@ -1944,4 +1961,13 @@ pub(super) async fn on_next_peer(
     }
 
     Ok(DriveStep::Stay)
+}
+
+fn cancel_replacement(pending: NextPeer, negotiator: &mut MediaNegotiator, timeline: &Timeline) {
+    pending.session.peer.close();
+    negotiator.escalation_failed();
+    timeline.record(
+        "ICE restart",
+        "original peer recovered, replacement cancelled",
+    );
 }

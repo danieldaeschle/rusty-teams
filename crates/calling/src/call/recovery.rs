@@ -83,6 +83,9 @@ pub(super) struct Recovery {
     due: Option<Instant>,
     request: Option<BoxFuture<'static, Refresh>>,
     retries: usize,
+    periodic: bool,
+    // None until the first refresh; it may have run before a leg existed.
+    attempted_leg: Option<Option<String>>,
 }
 
 pub(super) struct Refresh {
@@ -91,10 +94,32 @@ pub(super) struct Refresh {
 }
 
 impl Recovery {
+    pub(super) fn observe_leg(&mut self, leg: Option<&str>) {
+        if self
+            .attempted_leg
+            .as_ref()
+            .is_some_and(|old| old.as_deref() != leg)
+        {
+            self.attempted_leg = None;
+            self.schedule();
+        }
+    }
+
     pub(super) fn schedule(&mut self) {
         // The endpoint announcement and message-loss notice often arrive together.
         self.due = Some(Instant::now() + Duration::from_millis(250));
         self.retries = 0;
+        self.periodic = false;
+    }
+
+    pub(super) fn keep_alive(&mut self) {
+        // Bring a delayed repair forward instead of replacing it with a
+        // weaker heartbeat. A repair in flight renews both subscriptions.
+        if self.request.is_none() {
+            self.periodic = self.due.is_none();
+            self.due = Some(Instant::now());
+            self.retries = 0;
+        }
     }
 
     // Keep the request across select! turns, but drop it when the call ends.
@@ -119,6 +144,10 @@ impl Recovery {
         leg: Option<String>,
     ) {
         self.due = None;
+        let periodic = std::mem::take(&mut self.periodic);
+        if !periodic {
+            self.attempted_leg = Some(leg.clone());
+        }
         let remote = remote.clone();
         let links = links.clone();
         self.request = Some(Box::pin(async move {
@@ -133,7 +162,11 @@ impl Recovery {
             };
             let media = async {
                 if let Some(url) = leg {
-                    remote.signaling.refresh_call_links(&url, &links).await?;
+                    if periodic {
+                        remote.signaling.keep_call_alive(&url).await?;
+                    } else {
+                        remote.signaling.refresh_call_links(&url, &links).await?;
+                    }
                 }
                 Ok::<_, Error>(())
             };
@@ -234,6 +267,47 @@ mod tests {
         );
         assert_eq!(probe.restart_at(false, true, later), None);
         assert_eq!(probe.restart_at(true, true, later), Some(later));
+    }
+
+    #[tokio::test]
+    async fn a_leg_adopted_during_a_refresh_supersedes_even_a_successful_skip() {
+        for leg in [None, Some("previous".to_owned())] {
+            let mut recovery = Recovery {
+                attempted_leg: Some(leg),
+                request: Some(Box::pin(async {
+                    Refresh {
+                        snapshot: Some(json!({"participants":{}})),
+                        failed: false,
+                    }
+                })),
+                ..Default::default()
+            };
+            recovery.observe_leg(Some("active"));
+            let old = recovery.next().await.unwrap();
+            assert!(recovery.finish(old, |_| panic!("obsolete leg")).is_none());
+            let due = recovery.due.unwrap();
+            recovery.observe_leg(Some("active"));
+            assert_eq!(recovery.due, Some(due));
+        }
+    }
+
+    #[tokio::test]
+    async fn periodic_renewal_still_runs_after_the_last_callback_retry_failed() {
+        let mut recovery = Recovery {
+            retries: 4,
+            ..Default::default()
+        };
+        recovery.finish(
+            Refresh {
+                snapshot: None,
+                failed: true,
+            },
+            |_| {},
+        );
+        assert!(recovery.due.is_none());
+        recovery.keep_alive();
+        assert!(recovery.next().await.is_none());
+        assert!(recovery.periodic);
     }
 
     #[tokio::test]

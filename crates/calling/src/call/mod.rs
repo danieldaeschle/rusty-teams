@@ -6,6 +6,8 @@ mod media_ticks;
 mod mic_start;
 mod peer_sdp;
 mod recovery;
+#[cfg(test)]
+mod recovery_drive;
 mod setup;
 mod share_carry;
 mod signaling_loop;
@@ -298,6 +300,7 @@ impl CallSpec {
 }
 
 pub(crate) struct IncomingCall {
+    pub callback_changes: tokio::sync::watch::Receiver<()>,
     pub accept: AcceptMode,
     pub notification: CallNotification,
     pub attached: Attached,
@@ -464,6 +467,8 @@ impl CallEngine {
             &mut control,
             &mut state,
             &mut report,
+            #[cfg(test)]
+            |_, _| {},
         )
         .await;
         let failure = match outcome {
@@ -569,17 +574,21 @@ async fn drive(
     control: &mut CallControl,
     state: &mut CallState,
     report: &mut CallReport,
+    #[cfg(test)] mut before_tick: impl FnMut(&mut setup::DriveState, &CallState) + Send,
 ) -> Result<()> {
     let mut resolved = options.clone();
-    let mut endpoints = inner.callback_changes();
-    let attached_links = match &plan {
-        Plan::Incoming(incoming) => Some(incoming.links.clone()),
-        Plan::Outgoing(_) => None,
+    // A cloned watch receiver retains unread changes, including message loss
+    // while ringing even when the callback address stayed the same.
+    let (mut endpoints, attached_links) = match &plan {
+        Plan::Incoming(incoming) => (
+            incoming.callback_changes.clone(),
+            Some(incoming.links.clone()),
+        ),
+        Plan::Outgoing(_) => (inner.callback_changes(), None),
     };
     let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
     let mut recovery = recovery::Recovery::default();
-    // A reconnect while ringing predates our subscription. Acceptance uses the
-    // current address, but attach registered the conversation at the old one.
+    // Acceptance may already use a newer address than attach.
     if attached_links.is_some_and(|links| links != session.links) {
         recovery.schedule();
     }
@@ -590,6 +599,8 @@ async fn drive(
     };
     let options = &resolved;
     loop {
+        #[cfg(test)]
+        before_tick(&mut session, state);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
         match signaling_loop::promote_escalation(
             &mut session,
@@ -608,6 +619,7 @@ async fn drive(
             setup::DriveStep::Next => continue,
             setup::DriveStep::Stay => {}
         }
+        recovery.observe_leg(session.keep_alive_link.as_deref());
         let next_peer_deadline = session.next.as_ref().and_then(|pending| pending.deadline);
         let glare_at = session.glare_resend.as_ref().map(|resend| resend.at);
         let remote_set = session.remote_set;
@@ -968,18 +980,12 @@ async fn drive(
                 .await?
             }
             DriveWake::KeepAlive => {
-                media_ticks::on_keep_alive(
-                    &mut session,
-                    inner,
-                    options,
-                    timeline,
-                    recording,
-                    live,
-                    control,
-                    state,
-                    report,
-                )
-                .await?
+                // Serialize the full notificationLinks body with endpoint repairs.
+                // Resolve the current route when the request actually starts.
+                session.keep_alive_at =
+                    Some(Instant::now() + keep_alive_period(session.keep_alive_seconds));
+                recovery.keep_alive();
+                setup::DriveStep::Stay
             }
             DriveWake::ShareCarry => {
                 carry_share_to_own_line(&mut session, options, live, control, timeline).await;

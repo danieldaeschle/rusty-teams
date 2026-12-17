@@ -187,7 +187,6 @@ pub(crate) struct Inner {
     pub(crate) poll_session: Session,
     pub(crate) config: EngineConfig,
     pub(crate) identity: SelfIdentity,
-    pub(crate) replier: CallbackReplier,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
     endpoint: CallbackEndpoint,
@@ -211,6 +210,10 @@ impl Inner {
 
     pub(crate) fn callback_changes(&self) -> watch::Receiver<()> {
         self.endpoint.recovery.subscribe()
+    }
+
+    pub(crate) fn announce_endpoint(&self, endpoint: TrouterEndpoint) {
+        self.endpoint.announce(endpoint);
     }
 
     /// A half-open socket would swallow the media answer, both on join and on ICE restart.
@@ -309,9 +312,9 @@ impl Inner {
         }
     }
 
-    fn route(&self, callback: TrouterCallback) {
+    fn route(&self, callback: TrouterCallback, replier: &CallbackReplier) {
         let Some(call_id) = callback_call_id(&callback.path) else {
-            self.replier.reply(callback.request_id, 200, "");
+            replier.reply(callback.request_id, 200, "");
             return;
         };
         let route = self
@@ -329,10 +332,10 @@ impl Inner {
             });
         match route {
             Some((sender, reply)) => {
-                self.replier.reply(callback.request_id, 200, reply);
+                replier.reply(callback.request_id, 200, reply);
                 let _ = sender.send(callback);
             }
-            None => self.replier.reply(callback.request_id, 200, ""),
+            None => replier.reply(callback.request_id, 200, ""),
         }
     }
 
@@ -401,6 +404,38 @@ impl CallEngine {
                 return Err(error);
             }
         };
+        let (engine, event_receiver, stop_receiver) = Self::with_endpoint(
+            session,
+            poll_session,
+            config,
+            identity,
+            endpoint,
+            realtime.liveness(),
+        );
+        let inner = &engine.inner;
+        let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
+        let router = tokio::spawn(route_callbacks(callbacks, engine.clone(), replier));
+        let relay = prefetch_relay(inner.clone());
+        inner
+            .tasks
+            .lock()
+            .expect("tasks lock")
+            .extend([pump, router, relay]);
+        Ok((engine, event_receiver))
+    }
+
+    pub(crate) fn with_endpoint(
+        session: Session,
+        poll_session: Session,
+        config: EngineConfig,
+        identity: SelfIdentity,
+        endpoint: TrouterEndpoint,
+        liveness: Liveness,
+    ) -> (
+        Self,
+        mpsc::UnboundedReceiver<EngineEvent>,
+        oneshot::Receiver<()>,
+    ) {
         let (events, event_receiver) = mpsc::unbounded_channel();
         let (stop, stop_receiver) = oneshot::channel();
         let inner = Arc::new(Inner {
@@ -408,10 +443,9 @@ impl CallEngine {
             poll_session,
             config,
             identity,
-            replier,
             gate: Arc::new(tokio::sync::Mutex::new(())),
             endpoint: CallbackEndpoint::new(endpoint),
-            liveness: realtime.liveness(),
+            liveness,
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
@@ -424,18 +458,7 @@ impl CallEngine {
             stop: Mutex::new(Some(stop)),
             tasks: Mutex::default(),
         });
-        let engine = CallEngine {
-            inner: inner.clone(),
-        };
-        let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
-        let router = tokio::spawn(route_callbacks(callbacks, engine.clone()));
-        let relay = prefetch_relay(inner.clone());
-        inner
-            .tasks
-            .lock()
-            .expect("tasks lock")
-            .extend([pump, router, relay]);
-        Ok((engine, event_receiver))
+        (Self { inner }, event_receiver, stop_receiver)
     }
 
     pub fn session(&self) -> Session {
@@ -558,7 +581,7 @@ async fn pump_realtime(mut realtime: Realtime, inner: Arc<Inner>, mut stop: ones
             event = realtime.recv() => match event {
                 Some(RealtimeEvent::Endpoint(endpoint)) => {
                     // Each connected socket announces its endpoint, even if the URL was reused.
-                    inner.endpoint.announce(endpoint);
+                    inner.announce_endpoint(endpoint);
                 }
                 Some(RealtimeEvent::Status(status)) => {
                     if status.kind == chatsvc::StatusKind::MessageLoss {
@@ -583,19 +606,20 @@ async fn pump_realtime(mut realtime: Realtime, inner: Arc<Inner>, mut stop: ones
 async fn route_callbacks(
     mut callbacks: mpsc::UnboundedReceiver<TrouterCallback>,
     engine: CallEngine,
+    replier: CallbackReplier,
 ) {
     while let Some(callback) = callbacks.recv().await {
         if callback.path.is_empty() {
+            replier.reply(callback.request_id, 200, "");
             engine.handle_push(callback);
         } else {
-            engine.inner.route(callback);
+            engine.inner.route(callback, &replier);
         }
     }
 }
 
 impl CallEngine {
     fn handle_push(&self, callback: TrouterCallback) {
-        self.inner.replier.reply(callback.request_id, 200, "");
         if !self.inner.config.ringable {
             return;
         }
@@ -634,6 +658,7 @@ async fn ring_task(
 ) {
     let inner = engine.inner.clone();
     prefetch_relay(inner.clone());
+    let callback_changes = inner.callback_changes();
     let links = inner.callback_links();
     let route_id = links.call_id().to_owned();
     let mut callbacks = inner.register_route(&links);
@@ -709,6 +734,7 @@ async fn ring_task(
                 Some(RingCommand::Accept(accept, answer)) => {
                     let (handle, control) = call_channel();
                     let incoming = IncomingCall {
+                        callback_changes,
                         accept,
                         notification,
                         attached,
@@ -756,7 +782,8 @@ mod tests {
         let announcements = socket.announced.subscribe();
         let mut changes = socket.recovery.subscribe();
         socket.message_loss();
-        assert!(changes.has_changed().unwrap());
+        // drive clones the receiver that ring_task subscribed before attach.
+        assert!(changes.clone().has_changed().unwrap());
         assert!(!announcements.has_changed().unwrap());
         changes.borrow_and_update();
 

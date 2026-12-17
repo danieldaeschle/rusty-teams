@@ -148,7 +148,9 @@ pub(super) async fn start_escalation(
         session,
         offered: Some(media),
         answered: None,
-        leg_links: acceptance_links.clone(),
+        // Promotion overlays only links assigned to this peer. The live leg
+        // may receive newer controls while the replacement negotiates.
+        leg_links: BTreeMap::new(),
         remote_audio: None,
         reply_tags,
         deadline: Some(Instant::now() + NEXT_PEER_LIMIT),

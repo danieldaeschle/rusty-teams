@@ -1,0 +1,358 @@
+//! Exercise the real drive loop and SDP stack. Only the Teams tab and transport
+//! state notifications are scripted; no account, camera or microphone is used.
+use super::*;
+use chatsvc::{Liveness, TrouterEndpoint};
+use serde_json::json;
+use session::{App, BoxFuture, Diagnosis, OpenedTab, SessionConfig, TabChannel, Transport};
+
+const LEG: &str = "https://teams.microsoft.com/original";
+const NEXT_LEG: &str = "https://teams.microsoft.com/successor";
+const NEW_CONTROL: &str = "https://teams.microsoft.com/new-control";
+
+#[derive(Default)]
+struct MeetingTab {
+    requests: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Transport for MeetingTab {
+    fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn open(&self, _: App, _: bool) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+        let requests = self.requests.clone();
+        Box::pin(async move {
+            let TabChannel {
+                control,
+                mut commands,
+                ..
+            } = TabChannel::new(false);
+            tokio::spawn(async move {
+                let mut snapshots = 0;
+                while let Some(command) = commands.recv().await {
+                    let script = command.params["expression"].as_str().unwrap_or_default();
+                    let body = if script.contains("/trap/tokens") {
+                        json!({"tokens":[{"username":"demo","password":"demo"}],"expires":3600})
+                    } else if script.contains("/epconv") {
+                        json!({
+                            "conversationController":"https://teams.microsoft.com/join",
+                            "links":{"notificationLinks":"https://teams.microsoft.com/notify"},
+                            "roster":{"sequenceNumber":1,"participants":{"gone":{"state":"active"}}}
+                        })
+                    } else if script.contains("teams.microsoft.com/notify") {
+                        snapshots += 1;
+                        json!({"roster":{"type":"Delta","sequenceNumber":snapshots+1,
+                            "participants":{format!("joined-{snapshots}"):{"state":"active"}}}})
+                    } else {
+                        json!({})
+                    };
+                    requests.lock().unwrap().push(script.to_owned());
+                    command.respond(Ok(
+                        json!({"result":{"value":{"results":[{"status":200,"body":body}]}}}),
+                    ));
+                }
+            });
+            Ok(Some((control, None)))
+        })
+    }
+
+    fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
+        unreachable!()
+    }
+
+    fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+        unreachable!()
+    }
+}
+
+fn endpoint(route: &str) -> TrouterEndpoint {
+    TrouterEndpoint {
+        endpoint_id: "demo".into(),
+        trouter_uri: format!("https://example.test/{route}/unifiedPresenceService"),
+    }
+}
+
+fn queue_connection(peer: &mut PeerSession, state: PeerConnectionState) {
+    let (sender, receiver) = mpsc::unbounded_channel();
+    peer.events = receiver;
+    sender.send(PeerEvent::Connection(state)).unwrap();
+}
+
+fn queue_answer(
+    callbacks: &mut mpsc::UnboundedReceiver<TrouterCallback>,
+    call_id: &str,
+    next: &NextPeer,
+) -> String {
+    // Echo the negotiated codecs without the sender's own stream IDs or
+    // candidates. The test controls which peer connects first.
+    let answer = next
+        .offered
+        .as_ref()
+        .unwrap()
+        .signaled
+        .sdp
+        .lines()
+        .filter(|line| {
+            !line.starts_with("a=msid:")
+                && !line.starts_with("a=ssrc")
+                && !line.starts_with("a=x-ssrc-range:")
+        })
+        .map(|line| format!("{line}\r\n"))
+        .collect::<String>()
+        .replace("setup:actpass", "setup:active")
+        .replace("a=recvonly", "a=inactive");
+    let (tx, rx) = mpsc::unbounded_channel();
+    *callbacks = rx;
+    tx.send(TrouterCallback {
+        request_id: 1,
+        content_encoding: None,
+        path: format!(
+            "callAgent/{call_id}/{}/call/mediaAnswer/",
+            next.reply_tags[0]
+        ),
+        body: json!({"mediaAnswer":{"mediaContent":{"blob":answer,"fromMixer":true},
+            "links":{"callLeg":NEXT_LEG}}})
+        .to_string(),
+    })
+    .unwrap();
+    answer
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome {
+    Promote,
+    OriginalRecovered,
+    Timeout,
+}
+
+async fn run_meeting(outcome: Outcome) {
+    let tab = Arc::new(MeetingTab::default());
+    let session = Session::with_transport(
+        tab.clone(),
+        SessionConfig {
+            native_http: false,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (engine, _events, _stop) = CallEngine::with_endpoint(
+        session.clone(),
+        session,
+        EngineConfig::default(),
+        crate::signaling::SelfIdentity {
+            object_id: "local".into(),
+            display_name: "Demo".into(),
+        },
+        endpoint("before"),
+        Liveness::default(),
+    );
+    let options = CallOptions {
+        audio: AudioMode::Silence,
+        video: VideoMode::Off,
+        relay_host: "127.0.0.1".into(),
+        // The parallel SDP tests use the same native WebRTC thread. A slow
+        // offer can time out there; leave room for drive's real retry.
+        reconnect_window: Duration::from_secs(120),
+        data_channel: false,
+        trace: false,
+        ..Default::default()
+    };
+    let plan = Plan::Outgoing(CallSpec::Meeting(MeetingTarget {
+        thread_id: "demo".into(),
+        message_id: None,
+        tenant_id: "tenant".into(),
+        organizer_id: "organizer".into(),
+        meeting_data: None,
+    }));
+    let (mut handle, mut control) = crate::control::call_channel();
+    let mut live = Live::default();
+    let mut state = CallState::Connecting;
+    let timeline = Timeline::new(false);
+    let mut started = false;
+    let mut sent_answer = None;
+    let mut connected = false;
+    let mut periodic = false;
+    let mut finished = false;
+    let mut deadline = None;
+    let before_tick = |s: &mut setup::DriveState, state: &CallState| {
+        if finished {
+            return;
+        }
+        if !started {
+            // Start at an accepted mixer meeting and interrupt the active peer.
+            started = true;
+            s.remote_set = true;
+            s.negotiator.answered_incoming(true);
+            s.keep_alive_link = Some(LEG.into());
+            s.media_links.insert("callLeg".into(), LEG.into());
+            s.media_links.insert(
+                "mediaRenegotiation".into(),
+                "https://teams.microsoft.com/offer".into(),
+            );
+            let (tx, rx) = mpsc::unbounded_channel();
+            s.current.events = rx;
+            for event in [PeerConnectionState::Connected, PeerConnectionState::Failed] {
+                tx.send(PeerEvent::Connection(event)).unwrap();
+            }
+            engine.inner.announce_endpoint(endpoint("after"));
+            return;
+        }
+        if let Some(next) = &mut s.next {
+            assert!(next.recovery);
+            assert!(matches!(state, CallState::Reconnecting { .. }));
+            deadline.get_or_insert(s.reconnect_deadline.unwrap());
+            if outcome == Outcome::Timeout {
+                s.portal_pending = Some(ShareKind::Window);
+                s.share_pending = Some(ShareSource {
+                    id: 7,
+                    kind: ShareKind::Screen,
+                    title: "demo".into(),
+                });
+                next.deadline = Some(Instant::now());
+                return;
+            }
+            if sent_answer.is_none() {
+                next.deadline = deadline;
+                sent_answer = Some(queue_answer(&mut s.callbacks, s.links.call_id(), next));
+                s.media_links
+                    .insert("mediaRenegotiation".into(), NEW_CONTROL.into());
+            }
+            if next.recovery_answer.is_some()
+                && !connected
+                && s.roster.members().iter().any(|m| m.mri == "joined-1")
+            {
+                assert_eq!(next.recovery_answer, sent_answer);
+                assert_eq!(s.media_links["callLeg"], LEG);
+                assert_eq!(s.roster.members().len(), 1);
+                connected = true;
+                let peer = if outcome == Outcome::Promote {
+                    &mut next.session
+                } else {
+                    &mut s.current
+                };
+                queue_connection(peer, PeerConnectionState::Connected);
+            }
+            return;
+        }
+        if outcome == Outcome::Timeout && deadline.is_some() {
+            assert_eq!(s.reconnect_deadline, deadline);
+            assert!(s.restart_at.is_some_and(|t| t < deadline.unwrap()));
+            assert_eq!(s.share_pending.take().unwrap().id, 7);
+            assert_eq!(s.portal_pending.take(), Some(ShareKind::Window));
+        } else if connected {
+            assert!(matches!(state, CallState::Connected { .. }));
+            assert!(s.reconnect_deadline.is_none());
+            assert_eq!(s.media_links["mediaRenegotiation"], NEW_CONTROL);
+            if outcome == Outcome::Promote {
+                assert_eq!(s.keep_alive_link.as_deref(), Some(NEXT_LEG));
+                // Leg adoption must repair the new leg before a periodic
+                // keep-alive renews the same conversation again.
+                if !periodic && s.roster.members().iter().any(|m| m.mri == "joined-2") {
+                    periodic = true;
+                    s.keep_alive_at = Some(Instant::now());
+                }
+                if !s.roster.members().iter().any(|m| m.mri == "joined-3") {
+                    return;
+                }
+            } else {
+                assert_eq!(s.keep_alive_link.as_deref(), Some(LEG));
+            }
+        } else {
+            return;
+        }
+        finished = true;
+        handle.commands.send(CallCommand::Hangup).unwrap();
+    };
+    let result = timeout(
+        Duration::from_secs(150),
+        drive(
+            &engine.inner,
+            &options,
+            &timeline,
+            &Arc::default(),
+            plan,
+            &mut live,
+            &mut control,
+            &mut state,
+            &mut CallReport::default(),
+            before_tick,
+        ),
+    )
+    .await;
+    if finished {
+        assert_eq!(live.peers.len(), 2);
+        let closed = usize::from(outcome != Outcome::Promote);
+        assert_eq!(
+            live.peers[closed].connection_state(),
+            PeerConnectionState::Closed
+        );
+        assert_ne!(
+            live.peers[1 - closed].connection_state(),
+            PeerConnectionState::Closed
+        );
+    }
+    for peer in &live.peers {
+        peer.close();
+    }
+    if let Some(broker) = live.broker {
+        broker.abort();
+    }
+    let recovery_events: Vec<_> = timeline
+        .entries()
+        .into_iter()
+        .filter(|e| e.label.contains("recovery") || e.label.contains("replacement"))
+        .collect();
+    assert!(
+        matches!(result, Ok(Ok(()))) && finished,
+        "{result:?}: {recovery_events:?}"
+    );
+    let mut roster = Vec::new();
+    while let Ok(update) = handle.updates.try_recv() {
+        match update {
+            CallUpdate::Notice(text) => assert_ne!(text, VIDEO_FAILED_NOTICE),
+            CallUpdate::Roster(entries) => roster = entries,
+            _ => {}
+        }
+    }
+    if outcome == Outcome::Promote {
+        assert_eq!(roster.len(), 1);
+        assert_eq!(roster[0].mri, "joined-3");
+        let requests = tab.requests.lock().unwrap();
+        let notifications: Vec<_> = requests
+            .iter()
+            .filter(|r| r.contains("teams.microsoft.com/notify"))
+            .collect();
+        assert_eq!(notifications.len(), 3);
+        for request in notifications {
+            for field in [
+                "participants",
+                "rosterUpdate",
+                "conversationUpdate",
+                "example.test/after/callAgent/",
+            ] {
+                assert!(request.contains(field), "missing {field}");
+            }
+        }
+        for leg in [LEG, NEXT_LEG] {
+            assert!(requests.iter().any(|r| r.contains(leg)
+                && r.contains("mediaAnswer")
+                && r.contains("example.test/after/callAgent/")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn drive_promotes_answered_replacement_repairs_its_leg_and_renews_roster() {
+    run_meeting(Outcome::Promote).await;
+}
+
+#[tokio::test]
+async fn drive_cancels_answered_replacement_when_original_recovers() {
+    run_meeting(Outcome::OriginalRecovered).await;
+}
+
+#[tokio::test]
+async fn drive_retries_lost_answer_without_consuming_queued_sharing_or_failing_video() {
+    run_meeting(Outcome::Timeout).await;
+}

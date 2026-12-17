@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-16
 ---
 
-# ADR 0043: Recover meeting media within the existing call
+# ADR 0047: Recover meeting media within the existing call
 
 An accepted ICE restart on the original peer can leave media disconnected
 after a route change. A full meeting rejoin changes the participant roster.

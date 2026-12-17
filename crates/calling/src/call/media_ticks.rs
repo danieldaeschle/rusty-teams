@@ -449,6 +449,13 @@ pub(super) async fn on_next_peer_timeout(
     } else if let Some(pending) = s.next.take() {
         close_failed_peer(s, &pending);
         s.negotiator.escalation_failed();
+        if pending.recovery {
+            timeline.record(
+                "ICE restart",
+                "replacement timed out, keeping the original peer",
+            );
+            return Ok(DriveStep::Stay);
+        }
         s.start_camera_pending = false;
         if s.local_video.camera_previewing() {
             s.local_video.stop_camera();
@@ -664,37 +671,6 @@ pub(super) async fn on_outgoing_timeout(
     live.cancel_leave = true;
     advance(state, CallSignal::RemoteEnd(EndKind::NoAnswer), control);
     return Ok(DriveStep::Stop);
-
-    Ok(DriveStep::Stay)
-}
-
-#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
-pub(super) async fn on_keep_alive(
-    s: &mut DriveState,
-    inner: &Inner,
-    options: &CallOptions,
-    timeline: &Timeline,
-    recording: &Arc<Mutex<Recording>>,
-    live: &mut Live,
-    control: &mut CallControl,
-    state: &mut CallState,
-    report: &mut CallReport,
-) -> Result<DriveStep> {
-    s.keep_alive_at = Some(Instant::now() + keep_alive_period(s.keep_alive_seconds));
-    let remote = s.remote.clone();
-    let call_leg = s.keep_alive_link.clone();
-    tokio::spawn(async move {
-        if let Some(url) = call_leg {
-            let _ = remote.signaling.keep_call_alive(&url).await;
-        }
-        // A periodic keep-alive must not overwrite a concurrent callback refresh.
-        if let Ok(url) = remote.conversation.link("notificationLinks") {
-            let _ = remote
-                .signaling
-                .post_empty("POST notificationLinks", url)
-                .await;
-        }
-    });
 
     Ok(DriveStep::Stay)
 }
