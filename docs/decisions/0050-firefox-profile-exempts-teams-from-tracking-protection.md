@@ -19,12 +19,13 @@ The options were:
 
 ## Decision
 
-Before it starts Firefox, the app adds a `trackingprotection` allow row that never expires to `permissions.sqlite` for each Teams site it opens (`teams.cloud.microsoft`, `teams.microsoft.com`, `teams.live.com`, and the MCAS proxy hosts). Rows already there stay as they are. A new profile gets Firefox's own `moz_perms` and `moz_hosts` tables at schema version 12, which Firefox upgrades on start. A database Firefox made in another shape is left alone.
+Before it starts Firefox, the app adds a `trackingprotection` allow row that never expires to `permissions.sqlite` for the sites of the apps that launch opens: `teams.cloud.microsoft` and `teams.microsoft.com` with their MCAS proxy hosts for a work session, `teams.live.com` for a personal one. Rows already there stay as they are. A new profile gets Firefox's own `moz_perms` and `moz_hosts` tables at schema version 12, which Firefox upgrades on start. A database Firefox made in another shape is left alone.
 
 ## Consequences
 
 - The exception holds whatever tracking protection category the profile has, so it does not depend on prefs that Zen or LibreWolf set differently.
 - Tracking protection is off for the Teams pages in the app's profile only, as with the manual exception. Other sites keep it.
 - If the user removes the exception by hand, the next start adds it again. The profile belongs to the app.
+- The rows look like exceptions the user added by hand, so the app never removes them, and going back to an older app version keeps them. Removing them in Firefox's Manage Exceptions dialog undoes it.
 - The app writes the rows right before it starts Firefox on its profile. On Linux and macOS a Firefox still running there keeps the database locked: the app logs a warning and adds the rows at the next launch.
 - If the narrower skip list is confirmed to fix the renewal, it can replace this with one `user.js` line.

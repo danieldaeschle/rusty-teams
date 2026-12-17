@@ -34,25 +34,28 @@ CREATE TABLE moz_hosts (
     expireType INTEGER, expireTime INTEGER, modificationTime INTEGER,
     isInBrowserElement INTEGER);";
 
-/// The top-level sites of the app's tabs, directly and through the MCAS proxy. Firefox looks the
-/// exception up under `https://` and the page's host, whatever the page's scheme.
-fn app_origins() -> Vec<String> {
+/// The sites of the apps this launch opens, the work ones also through the MCAS proxy. Firefox
+/// looks the exception up under `https://` and the page's host, whatever the page's scheme.
+fn app_origins(start_urls: &[String]) -> Vec<String> {
     let mut origins = Vec::new();
     for app in [App::Teams, App::Personal] {
+        if !start_urls.iter().any(|url| app.is_app_url(url)) {
+            continue;
+        }
         for origin in app.origins() {
             origins.push((*origin).to_owned());
+            if app == App::Teams {
+                origins.push(format!("{origin}{MCAS_SUFFIX}"));
+            }
         }
-    }
-    for origin in App::Teams.origins() {
-        origins.push(format!("{origin}{MCAS_SUFFIX}"));
     }
     origins
 }
 
-/// Adds the missing exceptions. Called right before the app starts Firefox on its own profile.
+/// Adds the missing exceptions for the apps in `start_urls`. Called right before the app starts Firefox on its own profile.
 /// On Linux and macOS a Firefox still running on the profile keeps the database locked, so this
 /// fails and the next launch adds them.
-pub(crate) fn allow_app_sites(profile: &Path) -> rusqlite::Result<()> {
+pub(crate) fn allow_app_sites(profile: &Path, start_urls: &[String]) -> rusqlite::Result<()> {
     let mut connection = Connection::open_with_flags(
         profile.join("permissions.sqlite"),
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
@@ -76,7 +79,7 @@ pub(crate) fn allow_app_sites(profile: &Path) -> rusqlite::Result<()> {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
-    for origin in app_origins() {
+    for origin in app_origins(start_urls) {
         transaction.execute(
             "INSERT INTO moz_perms
                  (origin, type, permission, expireType, expireTime, modificationTime)
@@ -91,6 +94,10 @@ pub(crate) fn allow_app_sites(profile: &Path) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn work() -> Vec<String> {
+        vec!["https://teams.cloud.microsoft/?login_hint=user%40example.com".to_owned()]
+    }
 
     fn exceptions(profile: &Path) -> Vec<(String, i64, i64)> {
         let connection = Connection::open(profile.join("permissions.sqlite")).unwrap();
@@ -110,7 +117,7 @@ mod tests {
     #[test]
     fn a_new_profile_gets_a_database_firefox_upgrades() {
         let profile = tempfile::tempdir().unwrap();
-        allow_app_sites(profile.path()).unwrap();
+        allow_app_sites(profile.path(), &work()).unwrap();
         let connection = Connection::open(profile.path().join("permissions.sqlite")).unwrap();
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -120,7 +127,7 @@ mod tests {
             .prepare("SELECT host, isInBrowserElement FROM moz_hosts")
             .unwrap();
         let stored = exceptions(profile.path());
-        assert_eq!(stored.len(), app_origins().len());
+        assert_eq!(stored.len(), app_origins(&work()).len());
         assert!(
             stored
                 .iter()
@@ -130,19 +137,20 @@ mod tests {
     }
 
     #[test]
-    fn every_teams_site_is_an_exception_once() {
+    fn every_work_site_is_an_exception_once() {
         let profile = tempfile::tempdir().unwrap();
-        allow_app_sites(profile.path()).unwrap();
-        allow_app_sites(profile.path()).unwrap();
+        allow_app_sites(profile.path(), &work()).unwrap();
+        allow_app_sites(profile.path(), &work()).unwrap();
         let origins: Vec<String> = exceptions(profile.path())
             .into_iter()
             .map(|(origin, _, _)| origin)
             .collect();
+        assert!(!origins.contains(&"https://teams.live.com".to_owned()));
         for origin in [
             "https://teams.cloud.microsoft",
             "https://teams.cloud.microsoft.mcas.ms",
             "https://teams.microsoft.com",
-            "https://teams.live.com",
+            "https://teams.microsoft.com.mcas.ms",
         ] {
             assert_eq!(
                 origins.iter().filter(|stored| *stored == origin).count(),
@@ -150,6 +158,19 @@ mod tests {
                 "{origin} in {origins:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_personal_session_gets_only_its_own_site() {
+        assert_eq!(
+            app_origins(&["https://teams.live.com/".to_owned()]),
+            ["https://teams.live.com"]
+        );
+        assert_eq!(
+            app_origins(&["https://teams.cloud.microsoft.mcas.ms/".to_owned()]).len(),
+            4
+        );
+        assert!(app_origins(&["https://outlook.cloud.microsoft/mail/".to_owned()]).is_empty());
     }
 
     #[test]
@@ -175,7 +196,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        allow_app_sites(profile.path()).unwrap();
+        allow_app_sites(profile.path(), &work()).unwrap();
         let connection = Connection::open(&path).unwrap();
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -189,7 +210,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(kept, 2);
-        assert_eq!(exceptions(profile.path()).len(), app_origins().len());
+        assert_eq!(exceptions(profile.path()).len(), app_origins(&work()).len());
     }
 
     #[test]
@@ -203,7 +224,7 @@ mod tests {
                 .unwrap();
             connection.pragma_update(None, "user_version", 4).unwrap();
         }
-        allow_app_sites(profile.path()).unwrap();
+        allow_app_sites(profile.path(), &work()).unwrap();
         let connection = Connection::open(&path).unwrap();
         let has_perms: bool = connection
             .query_row(
