@@ -401,6 +401,9 @@ settings:
     all_chats: Tüm sohbetler
     calendar: Takvim ve toplantılar
     calendar_detail: Saatler, başlıklar, düzenleyenler, katılma bağlantıları
+    calendar_details: "Takvim ayrıntıları"
+    calendar_details_detail: "Açıklamalar, katılımcılar, konumlar ve iCal UID'leri; başkalarının yazdığı metin güvenilmezdir"
+    calendar_details_needs_calendar: "Önce Takvim ve toplantıları açın"
     channels: Kanallar
     channels_selected: "%{count} seçili"
     chats: Sohbetler
