@@ -418,14 +418,19 @@ pub(crate) async fn resolve_session_cwd(environment: &Environment, working_dir: 
     }
 }
 
+pub(crate) const MAX_STDERR_LINE_BYTES: usize = 8 * 1024;
+
 pub(crate) fn spawn_stderr_collector(
     stderr: ChildStderr,
 ) -> (Arc<Mutex<VecDeque<String>>>, tokio::task::JoinHandle<()>) {
     let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
     let task_tail = Arc::clone(&stderr_tail);
     let task = tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut reader = BufReader::new(stderr);
+        let mut line_buf = Vec::new();
+        while let Ok(Some(line)) =
+            read_bounded_line_with_limit(&mut reader, &mut line_buf, MAX_STDERR_LINE_BYTES).await
+        {
             if let Ok(mut tail) = task_tail.lock() {
                 if tail.len() == STDERR_TAIL_LINES {
                     tail.pop_front();
@@ -443,6 +448,14 @@ pub(crate) async fn read_bounded_line(
     reader: &mut BufReader<ChildStdout>,
     buffer: &mut Vec<u8>,
 ) -> std::io::Result<Option<String>> {
+    read_bounded_line_with_limit(reader, buffer, MAX_LINE_BYTES).await
+}
+
+pub(crate) async fn read_bounded_line_with_limit<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buffer: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
     loop {
         let available = reader.fill_buf().await?;
         if available.is_empty() {
@@ -457,8 +470,8 @@ pub(crate) async fn read_bounded_line(
         }
         if let Some(newline_pos) = available.iter().position(|byte| *byte == b'\n') {
             let take = newline_pos + 1;
-            if buffer.len() < MAX_LINE_BYTES {
-                let remaining = MAX_LINE_BYTES - buffer.len();
+            if buffer.len() < max_bytes {
+                let remaining = max_bytes - buffer.len();
                 buffer.extend_from_slice(&available[..newline_pos.min(remaining)]);
             }
             reader.consume(take);
@@ -469,8 +482,8 @@ pub(crate) async fn read_bounded_line(
             return Ok(Some(String::from_utf8_lossy(&completed).into_owned()));
         }
         let len = available.len();
-        if buffer.len() < MAX_LINE_BYTES {
-            let remaining = MAX_LINE_BYTES - buffer.len();
+        if buffer.len() < max_bytes {
+            let remaining = max_bytes - buffer.len();
             buffer.extend_from_slice(&available[..len.min(remaining)]);
         }
         reader.consume(len);
@@ -497,6 +510,31 @@ pub(crate) async fn kill_child_process(child: &mut Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn bounded_line_reader_caps_unterminated_and_oversized_lines() {
+        let mut payload = "é".repeat(5_000).into_bytes();
+        payload.push(b'\n');
+        payload.extend_from_slice(b"after");
+        let mut reader = BufReader::new(std::io::Cursor::new(payload));
+        let mut buf = Vec::new();
+        let first = read_bounded_line_with_limit(&mut reader, &mut buf, 128)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(first.len() <= 130);
+        let second = read_bounded_line_with_limit(&mut reader, &mut buf, 128)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second, "after");
+        assert_eq!(
+            read_bounded_line_with_limit(&mut reader, &mut buf, 128)
+                .await
+                .unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn protocol_detection_maps_known_agents_to_their_native_interfaces() {

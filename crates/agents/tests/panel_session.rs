@@ -4,7 +4,8 @@ use std::time::Duration;
 use agents::{
     AgentAction, AgentProfile, McpEndpoint, OutputFormat, PanelModelOption, PanelProtocol,
     PanelSession, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, RunStatus,
-    build_invocation, detect_panel_protocol, list_panel_models, resolve_program, run,
+    build_invocation, detect_panel_protocol, list_panel_models, resolve_program, resume_invocation,
+    run,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -283,6 +284,11 @@ while True:
                 },
             },
         })
+    elif method == "session/load":
+        session_id = params.get("sessionId") or session_id
+        session_cwd = params.get("cwd") or os.getcwd()
+        mcp_urls = [s.get("url") for s in params.get("mcpServers", [])]
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": session_id}})
     elif method == "session/new":
         session_cwd = params.get("cwd") or os.getcwd()
         mcp_urls = [s.get("url") for s in params.get("mcpServers", [])]
@@ -325,6 +331,14 @@ while True:
         if prompt_log:
             with open(prompt_log, "a", encoding="utf-8") as fh:
                 fh.write(text + "\n")
+        if "REJECT_FIRST" in text and len(memory) == 0:
+            emit({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "temporary rate limit"}})
+            continue
+        if "ECHO_PROMPT" in text:
+            memory.append(text)
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"sid={session_id}|prompt={text}"}}}})
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            continue
         if "GLUE_TEST" in text:
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Checking messages."}}}})
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "tool_call", "title": "mcp__teams__read_messages"}}})
@@ -995,6 +1009,40 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         other => panic!("expected completed build action, got {other:?}"),
     }
 
+    // Dropping the stop sender without sending a stop request must NOT abort a healthy ACP action.
+    let (tx_drop, _rx_drop) = mpsc::unbounded_channel();
+    let (stop_tx_drop, stop_rx_drop) = oneshot::channel();
+    drop(stop_tx_drop);
+    let drop_plan =
+        build_invocation(&profile, &answer_action, "ECHO_PROMPT", "sid-d", None, None).unwrap();
+    let drop_out = run(drop_plan, OutputFormat::Acp, tx_drop, stop_rx_drop).await;
+    match drop_out.status {
+        RunStatus::Completed { final_text } => {
+            assert!(final_text.contains("prompt=ECHO_PROMPT"), "{final_text}");
+        }
+        other => panic!("dropping stop_tx must not abort ACP action, got {other:?}"),
+    }
+
+    // Resuming an ACP Build action uses `session/load` with the target session ID.
+    let resume_plan = resume_invocation(
+        &profile,
+        &build_action,
+        "ECHO_PROMPT",
+        "acp-resumed-77",
+        Some(&endpoint),
+        None,
+    )
+    .unwrap();
+    let (tx_r, _rx_r) = mpsc::unbounded_channel();
+    let (_stop_r, stop_rx_r) = oneshot::channel();
+    let resume_out = run(resume_plan, OutputFormat::Acp, tx_r, stop_rx_r).await;
+    match resume_out.status {
+        RunStatus::Completed { final_text } => {
+            assert!(final_text.contains("sid=acp-resumed-77"), "{final_text}");
+        }
+        other => panic!("expected ACP session/load resume to complete, got {other:?}"),
+    }
+
     // Stop during a stalled ACP handshake returns Stopped promptly instead of waiting 30s.
     let hanging_profile = AgentProfile {
         command: format!("\"{}\" acp --hang-init", shim.display()),
@@ -1121,7 +1169,7 @@ async fn cancelling_during_codex_and_acp_handshake_never_submits_prompt() {
     let codex_profile = AgentProfile {
         id: "codex-hang".to_owned(),
         name: "Codex Hang".to_owned(),
-        command: format!("\"{}\" --profile hang-init", codex_shim.display()),
+        command: format!("\"{}\" -m hang-init", codex_shim.display()),
         output: OutputFormat::Text,
         ..AgentProfile::default()
     };
@@ -1182,4 +1230,80 @@ async fn cancelling_during_codex_and_acp_handshake_never_submits_prompt() {
     let _ = stopper.await;
     assert!(matches!(acp_out, PanelTurnOutcome::Interrupted { .. }));
     acp_session.shutdown();
+}
+
+#[tokio::test]
+async fn acp_rejected_first_prompt_keeps_initial_context_and_system_prompt_pending() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let profile = AgentProfile {
+        id: "agy-retry".to_owned(),
+        name: "ACP Retry".to_owned(),
+        command: format!("\"{}\" acp", shim.display()),
+        output: OutputFormat::Acp,
+        ..AgentProfile::default()
+    };
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: "SYSTEM_RULE_READ_ONLY".to_owned(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+
+    // First turn rejected by RPC error before acceptance.
+    let (tx1, _rx1) = mpsc::unbounded_channel();
+    let out1 = session
+        .ask("REJECT_FIRST".to_owned(), "REJECT_FIRST".to_owned(), tx1)
+        .await;
+    assert!(matches!(out1, PanelTurnOutcome::Failed { .. }));
+
+    // Next ask must STILL receive both the configured system prompt AND fresh_prompt!
+    let (tx2, _rx2) = mpsc::unbounded_channel();
+    let out2 = session
+        .ask(
+            "SHORT_FOLLOWUP".to_owned(),
+            "FULL_INITIAL_CONTEXT ECHO_PROMPT".to_owned(),
+            tx2,
+        )
+        .await;
+    match out2 {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(
+                final_text.contains("SYSTEM_RULE_READ_ONLY"),
+                "system prompt must stay pending after rejected first turn: {final_text}"
+            );
+            assert!(
+                final_text.contains("FULL_INITIAL_CONTEXT"),
+                "fresh context must stay pending after rejected first turn: {final_text}"
+            );
+        }
+        other => panic!("expected retry completion, got {other:?}"),
+    }
+
+    // Subsequent accepted turn gets only the short continuing prompt without repeating system prompt.
+    let (tx3, _rx3) = mpsc::unbounded_channel();
+    let out3 = session
+        .ask(
+            "SHORT_CONTINUING ECHO_PROMPT".to_owned(),
+            "FRESH".to_owned(),
+            tx3,
+        )
+        .await;
+    match out3 {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(final_text.contains("SHORT_CONTINUING"), "{final_text}");
+            assert!(
+                !final_text.contains("SYSTEM_RULE_READ_ONLY"),
+                "{final_text}"
+            );
+        }
+        other => panic!("expected continuing completion, got {other:?}"),
+    }
+    session.shutdown();
 }

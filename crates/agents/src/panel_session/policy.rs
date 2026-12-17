@@ -12,12 +12,8 @@ pub const READ_ONLY_TEAMS_TOOLS: [&str; 9] = [
     "get_transcript",
 ];
 
-const ACTION_EXTRA_TEAMS_TOOLS: [&str; 4] = [
-    "write_message",
-    "add_reaction",
-    "wait_for_event",
-    "schedule_wakeup",
-];
+const ACTION_BASE_TEAMS_TOOLS: [&str; 2] = ["write_message", "add_reaction"];
+const ACTION_WAKEUP_TEAMS_TOOLS: [&str; 2] = ["wait_for_event", "schedule_wakeup"];
 
 const DISALLOWED_CLAUDE_TOOLS: [&str; 26] = [
     "Write",
@@ -65,8 +61,10 @@ pub fn is_read_only_teams_tool(name: &str) -> bool {
     READ_ONLY_TEAMS_TOOLS.contains(&name)
 }
 
-fn is_action_teams_tool(name: &str) -> bool {
-    is_read_only_teams_tool(name) || ACTION_EXTRA_TEAMS_TOOLS.contains(&name)
+fn is_action_teams_tool(name: &str, allow_wakeups: bool) -> bool {
+    is_read_only_teams_tool(name)
+        || ACTION_BASE_TEAMS_TOOLS.contains(&name)
+        || (allow_wakeups && ACTION_WAKEUP_TEAMS_TOOLS.contains(&name))
 }
 
 pub fn allowed_claude_tools_csv() -> String {
@@ -92,10 +90,13 @@ pub fn is_allowed_claude_tool(tool_name: &str) -> bool {
 /// Default-deny: only calls explicitly permitted by the policy are allowed.
 /// For `ActionBuild`, filesystem `edit`/`read`/`search` calls must carry non-empty `locations`
 /// whose paths all stay strictly inside `allowed_root`.
+/// Wakeup tools (`wait_for_event`, `schedule_wakeup`) are only permitted when `allow_wakeups` is
+/// true (i.e. the ACP adapter advertised `loadSession: true` so scheduled wakeups can resume).
 pub fn is_allowed_acp_tool_call_for(
     tool_call: &Value,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
+    allow_wakeups: bool,
 ) -> bool {
     let kind = tool_call.get("kind").and_then(Value::as_str);
     match policy {
@@ -109,13 +110,16 @@ pub fn is_allowed_acp_tool_call_for(
             if kind.is_some_and(|kind| DENIED_PANEL_ACP_KINDS.contains(&kind)) {
                 return false;
             }
-            extract_teams_mcp_tool(tool_call).is_some_and(is_action_teams_tool)
+            extract_teams_mcp_tool(tool_call)
+                .is_some_and(|tool| is_action_teams_tool(tool, allow_wakeups))
         }
         AcpPermissionPolicy::ActionBuild => {
             if kind.is_some_and(|kind| DENIED_BUILD_ACP_KINDS.contains(&kind)) {
                 return false;
             }
-            if extract_teams_mcp_tool(tool_call).is_some_and(is_action_teams_tool) {
+            if extract_teams_mcp_tool(tool_call)
+                .is_some_and(|tool| is_action_teams_tool(tool, allow_wakeups))
+            {
                 return true;
             }
             if !matches!(kind, Some("edit" | "read" | "search")) {
@@ -292,7 +296,7 @@ fn resolve_lexical_parts(raw: &str, base: &[String]) -> Option<Vec<String>> {
 
 #[cfg(test)]
 pub fn is_allowed_acp_tool_call(tool_call: &Value) -> bool {
-    is_allowed_acp_tool_call_for(tool_call, AcpPermissionPolicy::PanelReadOnly, None)
+    is_allowed_acp_tool_call_for(tool_call, AcpPermissionPolicy::PanelReadOnly, None, false)
 }
 
 fn extract_teams_mcp_tool(tool_call: &Value) -> Option<&str> {
@@ -482,71 +486,100 @@ mod tests {
         let delete_file = json!({ "kind": "delete", "title": "Delete file" });
         let web_fetch = json!({ "kind": "fetch", "title": "Fetch url" });
 
+        let wakeup_tool = json!({
+            "_meta": { "mcp": { "serverName": "teams", "toolName": "schedule_wakeup" } }
+        });
+
         assert!(is_allowed_acp_tool_call_for(
             &write_msg,
             AcpPermissionPolicy::ActionAnswer,
             root,
+            false,
+        ));
+        assert!(!is_allowed_acp_tool_call_for(
+            &wakeup_tool,
+            AcpPermissionPolicy::ActionBuild,
+            root,
+            false,
+        ));
+        assert!(is_allowed_acp_tool_call_for(
+            &wakeup_tool,
+            AcpPermissionPolicy::ActionBuild,
+            root,
+            true,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &edit_inside,
             AcpPermissionPolicy::ActionAnswer,
             root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &shell_cmd,
             AcpPermissionPolicy::ActionAnswer,
             root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &web_fetch,
             AcpPermissionPolicy::ActionAnswer,
             root,
+            false,
         ));
 
         assert!(is_allowed_acp_tool_call_for(
             &write_msg,
             AcpPermissionPolicy::ActionBuild,
             root,
+            false,
         ));
         assert!(is_allowed_acp_tool_call_for(
             &edit_inside,
             AcpPermissionPolicy::ActionBuild,
             root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &edit_outside,
             AcpPermissionPolicy::ActionBuild,
             root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &edit_traversal,
             AcpPermissionPolicy::ActionBuild,
             root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &edit_missing_locations,
             AcpPermissionPolicy::ActionBuild,
             root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &edit_inside,
             AcpPermissionPolicy::ActionBuild,
             None,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &shell_cmd,
             AcpPermissionPolicy::ActionBuild,
             root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &delete_file,
             AcpPermissionPolicy::ActionBuild,
             root,
+            false,
         ));
         assert!(!is_allowed_acp_tool_call_for(
             &web_fetch,
             AcpPermissionPolicy::ActionBuild,
             root,
+            false,
         ));
         assert!(!is_path_inside_root("~/.bashrc", "/workspace/app"));
         assert!(!is_path_inside_root("~\\.bashrc", "C:\\workspace\\app"));

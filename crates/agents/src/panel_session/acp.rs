@@ -9,15 +9,17 @@ use tokio::process::{Child, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::invocation::{Invocation, McpEndpoint, RunPlan};
-use crate::panel_session::jsonrpc::{IncomingMessage, JsonRpcWriter, parse_incoming};
+use crate::panel_session::jsonrpc::{
+    INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WriteInterrupt, parse_incoming,
+};
 use crate::panel_session::policy::{
     AcpPermissionPolicy, friendly_tool_step, is_allowed_acp_tool_call_for,
 };
 use crate::panel_session::{
-    PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel,
-    SessionCommand, drain_queued_cancel, kill_child_process, normalized_model_override,
-    normalized_program, read_bounded_line, resolve_session_cwd, spawn_stderr_collector,
-    wrap_environment,
+    MAX_STDERR_LINE_BYTES, PanelModelOption, PanelSessionConfig, PanelSessionEvent,
+    PanelTurnOutcome, PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
+    normalized_model_override, normalized_program, read_bounded_line, read_bounded_line_with_limit,
+    resolve_session_cwd, spawn_stderr_collector, wrap_environment,
 };
 use crate::parse::RunEvent;
 use crate::profile::AgentProfile;
@@ -799,7 +801,8 @@ async fn wait_for_handshake_response(
                 return Ok(result.unwrap_or(Value::Null));
             }
             Some(IncomingMessage::Request { id, method, params }) => {
-                handle_agent_request(writer, id, &method, &params, policy, allowed_root).await?;
+                handle_agent_request(writer, id, &method, &params, policy, allowed_root, false)
+                    .await?;
             }
             _ => {}
         }
@@ -906,16 +909,15 @@ pub(crate) async fn run_actor(
 
                 let proc = process.as_mut().expect("process initialized above");
                 let base_prompt = if proc.started_fresh {
-                    proc.started_fresh = false;
-                    fresh_prompt
+                    &fresh_prompt
                 } else {
-                    prompt
+                    &prompt
                 };
-                let turn_prompt = if !proc.system_prompt_sent && !config.system_prompt.is_empty() {
-                    proc.system_prompt_sent = true;
+                let will_send_system = !proc.system_prompt_sent && !config.system_prompt.is_empty();
+                let turn_prompt = if will_send_system {
                     format!("{}\n\n{base_prompt}", config.system_prompt)
                 } else {
-                    base_prompt
+                    base_prompt.clone()
                 };
                 let (outcome, keep_process, should_exit) = run_single_turn(
                     proc,
@@ -924,8 +926,23 @@ pub(crate) async fn run_actor(
                     &mut commands,
                     AcpPermissionPolicy::PanelReadOnly,
                     None,
+                    false,
                 )
                 .await;
+                let turn_accepted = matches!(outcome, PanelTurnOutcome::Completed { .. })
+                    || matches!(
+                        outcome,
+                        PanelTurnOutcome::Interrupted {
+                            ref partial_text,
+                            ..
+                        } if !partial_text.is_empty()
+                    );
+                if turn_accepted {
+                    proc.started_fresh = false;
+                    if will_send_system {
+                        proc.system_prompt_sent = true;
+                    }
+                }
                 if let Some(id) = outcome.session_id() {
                     active_session_id = Some(id.to_owned());
                 }
@@ -959,10 +976,11 @@ async fn run_single_turn(
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
+    allow_wakeups: bool,
 ) -> (PanelTurnOutcome, bool, bool) {
     let prompt_id = match proc
         .writer
-        .send_request(
+        .send_request_cancellable(
             "session/prompt",
             json!({
                 "sessionId": proc.session_id,
@@ -971,11 +989,24 @@ async fn run_single_turn(
                     "text": prompt,
                 }],
             }),
+            commands,
+            Some(&proc.session_id),
         )
         .await
     {
         Ok(id) => id,
-        Err(message) => {
+        Err(WriteInterrupt::Interrupted { should_exit }) => {
+            let _ = events.send(PanelSessionEvent::TurnInterrupted);
+            return (
+                PanelTurnOutcome::Interrupted {
+                    partial_text: String::new(),
+                    session_id: Some(proc.session_id.clone()),
+                },
+                false,
+                should_exit,
+            );
+        }
+        Err(WriteInterrupt::Failed(message)) => {
             return (
                 PanelTurnOutcome::Failed {
                     message,
@@ -990,6 +1021,7 @@ async fn run_single_turn(
     let mut streamed_text = String::new();
     let mut emitted_thinking = false;
     let mut saw_tool_since_text = false;
+    let mut saw_update = false;
     let mut interrupt_requested = false;
     let mut interrupt_deadline: Option<tokio::time::Instant> = None;
 
@@ -1018,13 +1050,26 @@ async fn run_single_turn(
                     Some(SessionCommand::Interrupt) => {
                         if !interrupt_requested {
                             interrupt_requested = true;
-                            let _ = proc
+                            if proc
                                 .writer
-                                .send_notification(
+                                .send_notification_with_timeout(
                                     "session/cancel",
                                     json!({ "sessionId": proc.session_id }),
+                                    INTERRUPT_WRITE_TIMEOUT,
                                 )
-                                .await;
+                                .await
+                                .is_err()
+                            {
+                                let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                                return (
+                                    PanelTurnOutcome::Interrupted {
+                                        partial_text: streamed_text,
+                                        session_id: Some(proc.session_id.clone()),
+                                    },
+                                    false,
+                                    false,
+                                );
+                            }
                             interrupt_deadline = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
                         }
                     }
@@ -1067,12 +1112,15 @@ async fn run_single_turn(
                                         );
                                     }
                                     let _ = events.send(PanelSessionEvent::TurnFailed(error.message.clone()));
+                                    // If updates were already streamed before the error, discard
+                                    // the process so we never guess whether initial context stuck.
+                                    let keep_process = !saw_update;
                                     return (
                                         PanelTurnOutcome::Failed {
                                             message: error.message,
                                             session_id: Some(proc.session_id.clone()),
                                         },
-                                        true,
+                                        keep_process,
                                         false,
                                     );
                                 }
@@ -1138,6 +1186,7 @@ async fn run_single_turn(
                                     &params,
                                     policy,
                                     allowed_root,
+                                    allow_wakeups,
                                 )
                                 .await
                                 {
@@ -1153,6 +1202,7 @@ async fn run_single_turn(
                             }
                             IncomingMessage::Notification { method, params } => {
                                 if method == "session/update" {
+                                    saw_update = true;
                                     handle_session_update(
                                         &params,
                                         &mut streamed_text,
@@ -1206,15 +1256,16 @@ pub(crate) fn permission_response(
     params: &Value,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
+    allow_wakeups: bool,
 ) -> Value {
     let options = params
         .get("options")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let allowed = params
-        .get("toolCall")
-        .is_some_and(|tool_call| is_allowed_acp_tool_call_for(tool_call, policy, allowed_root));
+    let allowed = params.get("toolCall").is_some_and(|tool_call| {
+        is_allowed_acp_tool_call_for(tool_call, policy, allowed_root, allow_wakeups)
+    });
     let preferred_kinds: &[&str] = if allowed {
         &["allow_once"]
     } else {
@@ -1248,10 +1299,14 @@ async fn handle_agent_request(
     params: &Value,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
+    allow_wakeups: bool,
 ) -> Result<(), String> {
     if method == "session/request_permission" {
         writer
-            .send_response(id, permission_response(params, policy, allowed_root))
+            .send_response(
+                id,
+                permission_response(params, policy, allowed_root, allow_wakeups),
+            )
             .await
     } else {
         writer
@@ -1381,9 +1436,11 @@ pub(crate) async fn run_oneshot_action(
         let task_tail = Arc::clone(&stderr_tail);
         let events = events.clone();
         let task = tokio::spawn(async move {
-            use tokio::io::AsyncBufReadExt;
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut reader = BufReader::new(stderr);
+            let mut err_buf = Vec::new();
+            while let Ok(Some(line)) =
+                read_bounded_line_with_limit(&mut reader, &mut err_buf, MAX_STDERR_LINE_BYTES).await
+            {
                 if let Ok(mut tail) = task_tail.lock() {
                     if tail.len() == crate::panel_session::STDERR_TAIL_LINES {
                         tail.pop_front();
@@ -1399,8 +1456,12 @@ pub(crate) async fn run_oneshot_action(
     let mut writer = JsonRpcWriter::new(stdin);
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
+    let resume_session_id = plan
+        .acp
+        .as_ref()
+        .and_then(|cfg| cfg.resume_session_id.clone());
 
-    let (session_id, stop_armed) = {
+    let ((session_id, supports_load), stop_armed) = {
         let handshake = async {
             let init_id = writer
                 .send_request(
@@ -1425,19 +1486,58 @@ pub(crate) async fn run_oneshot_action(
                 Some(cwd.as_str()),
             )
             .await?;
+            let supports_load = init_result
+                .pointer("/agentCapabilities/loadSession")
+                .and_then(Value::as_bool)
+                == Some(true);
             let mcp_servers = build_mcp_servers(&init_result, mcp.as_ref());
-            let (session_id, _) = create_new_session(
-                &mut writer,
-                &mut stdout_reader,
-                &mut line_buf,
-                &cwd,
-                &mcp_servers,
-                &stderr_tail,
-                policy,
-                Some(cwd.as_str()),
-            )
-            .await?;
-            Ok::<String, String>(session_id)
+            let session_id = if let Some(target_id) = resume_session_id.as_deref() {
+                if !supports_load {
+                    return Err(
+                        "this ACP agent does not advertise session/load and cannot resume a session"
+                            .to_owned(),
+                    );
+                }
+                let load_id = writer
+                    .send_request(
+                        "session/load",
+                        json!({
+                            "sessionId": target_id,
+                            "cwd": cwd,
+                            "mcpServers": mcp_servers,
+                        }),
+                    )
+                    .await?;
+                let loaded = wait_for_handshake_response(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &load_id,
+                    &stderr_tail,
+                    policy,
+                    Some(cwd.as_str()),
+                )
+                .await?;
+                loaded
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or(target_id)
+                    .to_owned()
+            } else {
+                let (created_id, _) = create_new_session(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &cwd,
+                    &mcp_servers,
+                    &stderr_tail,
+                    policy,
+                    Some(cwd.as_str()),
+                )
+                .await?;
+                created_id
+            };
+            Ok::<(String, bool), String>((session_id, supports_load))
         };
 
         tokio::pin!(handshake);
@@ -1456,7 +1556,7 @@ pub(crate) async fn run_oneshot_action(
                     stop_armed = false;
                 }
                 result = &mut handshake => match result {
-                    Ok(id) => break (id, stop_armed),
+                    Ok(pair) => break (pair, stop_armed),
                     Err(message) => {
                         kill_child_process(&mut child).await;
                         stderr_task.abort();
@@ -1511,10 +1611,14 @@ pub(crate) async fn run_oneshot_action(
             }
         }
     });
+    // Retain `cmd_tx` in `run_oneshot_action` until `run_single_turn` returns so dropping the
+    // caller's stop sender (or completing the bridge after queueing `Interrupt`) never closes
+    // `cmd_rx` prematurely and aborts the turn or skips `INTERRUPT_GRACE`.
+    let bridge_tx = cmd_tx.clone();
     let stop_bridge = stop_armed.then(|| {
         tokio::spawn(async move {
             if (&mut stop).await.is_ok() {
-                let _ = cmd_tx.send(SessionCommand::Interrupt);
+                let _ = bridge_tx.send(SessionCommand::Interrupt);
             }
         })
     });
@@ -1526,8 +1630,10 @@ pub(crate) async fn run_oneshot_action(
         &mut cmd_rx,
         policy,
         Some(cwd.as_str()),
+        supports_load,
     )
     .await;
+    drop(cmd_tx);
     drop(panel_tx);
     if let Some(bridge) = stop_bridge {
         bridge.abort();
@@ -1623,6 +1729,7 @@ mod tests {
             }),
             AcpPermissionPolicy::PanelReadOnly,
             None,
+            false,
         );
         assert_eq!(
             allow,
@@ -1640,6 +1747,7 @@ mod tests {
             }),
             AcpPermissionPolicy::PanelReadOnly,
             None,
+            false,
         );
         assert_eq!(
             only_always,
@@ -1654,6 +1762,7 @@ mod tests {
             }),
             AcpPermissionPolicy::ActionAnswer,
             Some("/workspace/app"),
+            false,
         );
         assert_eq!(
             answer_shell,
@@ -1672,6 +1781,7 @@ mod tests {
             }),
             AcpPermissionPolicy::ActionBuild,
             Some("/workspace/app"),
+            false,
         );
         assert_eq!(
             build_edit,
@@ -1688,6 +1798,7 @@ mod tests {
             }),
             AcpPermissionPolicy::ActionBuild,
             Some("/workspace/app"),
+            false,
         );
         assert_eq!(
             build_dotfile,
@@ -1700,6 +1811,7 @@ mod tests {
             }),
             AcpPermissionPolicy::ActionBuild,
             Some("/workspace/app"),
+            false,
         );
         assert_eq!(
             build_no_loc,
@@ -1712,6 +1824,7 @@ mod tests {
             }),
             AcpPermissionPolicy::ActionBuild,
             Some("/workspace/app"),
+            false,
         );
         assert_eq!(
             build_shell,

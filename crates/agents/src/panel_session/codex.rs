@@ -9,7 +9,9 @@ use tokio::process::{Child, ChildStdout};
 use tokio::sync::mpsc;
 
 use crate::invocation::Invocation;
-use crate::panel_session::jsonrpc::{IncomingMessage, JsonRpcWriter, parse_incoming};
+use crate::panel_session::jsonrpc::{
+    INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WriteInterrupt, parse_incoming,
+};
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
     PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel,
@@ -75,7 +77,8 @@ pub(crate) fn build_codex_app_server_invocation(
 
     let model_override = normalized_model_override(config.model_override.as_deref());
 
-    // Codex requires global flags such as `-m`/`--model` and `-p`/`--profile` BEFORE `app-server`.
+    // Codex accepts `-m`/`--model` BEFORE `app-server`, while `-p`/`--profile` is rejected by
+    // Codex's `app-server` subcommand validator (only runtime commands like `exec` accept it).
     let mut args = Vec::new();
     let mut index = 1;
     while index < raw_tokens.len() {
@@ -83,7 +86,7 @@ pub(crate) fn build_codex_app_server_invocation(
         match token.as_str() {
             "-m" | "--model" => {
                 if let Some(value) = raw_tokens.get(index + 1) {
-                    if model_override.is_none() {
+                    if model_override.is_none() && !value.starts_with('-') {
                         args.push(token.clone());
                         args.push(value.clone());
                     }
@@ -93,22 +96,20 @@ pub(crate) fn build_codex_app_server_invocation(
                 }
             }
             "-p" | "--profile" => {
-                if let Some(value) = raw_tokens.get(index + 1) {
-                    args.push(token.clone());
-                    args.push(value.clone());
+                if raw_tokens.get(index + 1).is_some() {
                     index += 2;
                 } else {
                     index += 1;
                 }
             }
             _ if token.starts_with("--model=") => {
-                if model_override.is_none() {
+                if model_override.is_none()
+                    && token
+                        .split_once('=')
+                        .is_some_and(|(_, value)| !value.is_empty() && !value.starts_with('-'))
+                {
                     args.push(token.clone());
                 }
-                index += 1;
-            }
-            _ if token.starts_with("--profile=") => {
-                args.push(token.clone());
                 index += 1;
             }
             _ => {
@@ -630,7 +631,6 @@ pub(crate) async fn run_actor(
 
                 let proc = process.as_mut().expect("process initialized above");
                 let turn_prompt = if proc.started_fresh {
-                    proc.started_fresh = false;
                     &fresh_prompt
                 } else {
                     &prompt
@@ -643,6 +643,17 @@ pub(crate) async fn run_actor(
                     &mut commands,
                 )
                 .await;
+                let turn_accepted = matches!(outcome, PanelTurnOutcome::Completed { .. })
+                    || matches!(
+                        outcome,
+                        PanelTurnOutcome::Interrupted {
+                            ref partial_text,
+                            ..
+                        } if !partial_text.is_empty()
+                    );
+                if turn_accepted {
+                    proc.started_fresh = false;
+                }
                 if let Some(id) = outcome.session_id() {
                     active_thread_id = Some(id.to_owned());
                 }
@@ -691,9 +702,24 @@ async fn run_single_turn(
     if let Some(model) = model_override {
         turn_params["model"] = json!(model);
     }
-    let start_id = match proc.writer.send_request("turn/start", turn_params).await {
+    let start_id = match proc
+        .writer
+        .send_request_cancellable("turn/start", turn_params, commands, Some(&proc.thread_id))
+        .await
+    {
         Ok(id) => id,
-        Err(message) => {
+        Err(WriteInterrupt::Interrupted { should_exit }) => {
+            let _ = events.send(PanelSessionEvent::TurnInterrupted);
+            return (
+                PanelTurnOutcome::Interrupted {
+                    partial_text: String::new(),
+                    session_id: Some(proc.thread_id.clone()),
+                },
+                false,
+                should_exit,
+            );
+        }
+        Err(WriteInterrupt::Failed(message)) => {
             return (
                 PanelTurnOutcome::Failed {
                     message,
@@ -744,16 +770,34 @@ async fn run_single_turn(
                             && !interrupt_sent
                         {
                             interrupt_sent = true;
-                            let _ = proc
+                            if proc
                                 .writer
-                                .send_request(
+                                .send_request_with_timeout(
                                     "turn/interrupt",
                                     json!({
                                         "threadId": proc.thread_id,
                                         "turnId": active_turn,
                                     }),
+                                    INTERRUPT_WRITE_TIMEOUT,
                                 )
-                                .await;
+                                .await
+                                .is_err()
+                            {
+                                let partial = if !streamed_text.is_empty() {
+                                    streamed_text
+                                } else {
+                                    completed_item_text
+                                };
+                                let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                                return (
+                                    PanelTurnOutcome::Interrupted {
+                                        partial_text: partial,
+                                        session_id: Some(proc.thread_id.clone()),
+                                    },
+                                    false,
+                                    false,
+                                );
+                            }
                         }
                         if interrupt_deadline.is_none() {
                             interrupt_deadline = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
@@ -806,16 +850,35 @@ async fn run_single_turn(
                                         turn_id = Some(id.to_owned());
                                         if interrupt_requested && !interrupt_sent {
                                             interrupt_sent = true;
-                                            let _ = proc
+                                            if proc
                                                 .writer
-                                                .send_request(
+                                                .send_request_with_timeout(
                                                     "turn/interrupt",
                                                     json!({
                                                         "threadId": proc.thread_id,
                                                         "turnId": id,
                                                     }),
+                                                    INTERRUPT_WRITE_TIMEOUT,
                                                 )
-                                                .await;
+                                                .await
+                                                .is_err()
+                                            {
+                                                let partial = if !streamed_text.is_empty() {
+                                                    streamed_text
+                                                } else {
+                                                    completed_item_text
+                                                };
+                                                let _ = events
+                                                    .send(PanelSessionEvent::TurnInterrupted);
+                                                return (
+                                                    PanelTurnOutcome::Interrupted {
+                                                        partial_text: partial,
+                                                        session_id: Some(proc.thread_id.clone()),
+                                                    },
+                                                    false,
+                                                    false,
+                                                );
+                                            }
                                         }
                                     }
                                 }
@@ -1099,8 +1162,6 @@ mod tests {
         assert!(invocation.args.starts_with(&[
             "-m".to_owned(),
             "gpt-5".to_owned(),
-            "--profile".to_owned(),
-            "work".to_owned(),
             "app-server".to_owned(),
             "--stdio".to_owned(),
             "-c".to_owned(),
@@ -1131,10 +1192,10 @@ mod tests {
                 .any(|pair| pair == ["-m", "gpt-5"])
         );
         assert!(
-            invocation
+            !invocation
                 .args
-                .windows(2)
-                .any(|pair| pair == ["--profile", "work"])
+                .iter()
+                .any(|arg| arg == "--profile" || arg == "-p" || arg == "work")
         );
         assert!(
             !invocation
@@ -1228,12 +1289,16 @@ mod tests {
         };
         let (invocation, _) = build_codex_app_server_invocation(&config);
         assert!(invocation.args.starts_with(&[
-            "--profile".to_owned(),
-            "work".to_owned(),
             "-m".to_owned(),
             "gpt-6.3-astra".to_owned(),
             "app-server".to_owned(),
         ]));
+        assert!(
+            !invocation
+                .args
+                .iter()
+                .any(|arg| arg == "--profile" || arg == "work")
+        );
         assert!(!invocation.args.iter().any(|arg| arg == "old-model"));
 
         let mut models = Vec::new();

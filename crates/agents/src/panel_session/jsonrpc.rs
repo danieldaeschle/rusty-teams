@@ -1,6 +1,19 @@
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
+use tokio::sync::mpsc;
+
+use crate::panel_session::{PanelTurnOutcome, SessionCommand};
+
+pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const INTERRUPT_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+
+pub enum WriteInterrupt {
+    Interrupted { should_exit: bool },
+    Failed(String),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JsonRpcError {
@@ -86,7 +99,59 @@ impl JsonRpcWriter {
         Ok(id)
     }
 
+    pub async fn send_request_cancellable(
+        &mut self,
+        method: &str,
+        params: Value,
+        commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
+        session_id: Option<&str>,
+    ) -> Result<Value, WriteInterrupt> {
+        let id = Value::from(self.next_id);
+        self.next_id += 1;
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        let write = self.write_line_with_timeout(&payload, WRITE_TIMEOUT);
+        tokio::pin!(write);
+        loop {
+            tokio::select! {
+                biased;
+                command = commands.recv() => match command {
+                    Some(SessionCommand::Interrupt) => {
+                        return Err(WriteInterrupt::Interrupted { should_exit: false });
+                    }
+                    Some(SessionCommand::Shutdown) | None => {
+                        return Err(WriteInterrupt::Interrupted { should_exit: true });
+                    }
+                    Some(SessionCommand::Ask { done, .. }) => {
+                        let _ = done.send(PanelTurnOutcome::Failed {
+                            message: "another question is already running".to_owned(),
+                            session_id: session_id.map(str::to_owned),
+                        });
+                    }
+                },
+                result = &mut write => match result {
+                    Ok(()) => return Ok(id),
+                    Err(message) => return Err(WriteInterrupt::Failed(message)),
+                }
+            }
+        }
+    }
+
     pub async fn send_notification(&mut self, method: &str, params: Value) -> Result<(), String> {
+        self.send_notification_with_timeout(method, params, WRITE_TIMEOUT)
+            .await
+    }
+
+    pub async fn send_notification_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<(), String> {
         let payload = if params.is_null() {
             json!({
                 "jsonrpc": "2.0",
@@ -99,7 +164,25 @@ impl JsonRpcWriter {
                 "params": params,
             })
         };
-        self.write_line(&payload).await
+        self.write_line_with_timeout(&payload, timeout).await
+    }
+
+    pub async fn send_request_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let id = Value::from(self.next_id);
+        self.next_id += 1;
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        self.write_line_with_timeout(&payload, timeout).await?;
+        Ok(id)
     }
 
     pub async fn send_response(&mut self, id: Value, result: Value) -> Result<(), String> {
@@ -124,16 +207,28 @@ impl JsonRpcWriter {
     }
 
     async fn write_line(&mut self, payload: &Value) -> Result<(), String> {
+        self.write_line_with_timeout(payload, WRITE_TIMEOUT).await
+    }
+
+    async fn write_line_with_timeout(
+        &mut self,
+        payload: &Value,
+        timeout: Duration,
+    ) -> Result<(), String> {
         let mut line = serde_json::to_string(payload).map_err(|error| error.to_string())?;
         line.push('\n');
-        self.stdin
-            .write_all(line.as_bytes())
-            .await
-            .map_err(|error| format!("failed to write to agent stdin: {error}"))?;
-        self.stdin
-            .flush()
-            .await
-            .map_err(|error| format!("failed to flush agent stdin: {error}"))
+        tokio::time::timeout(timeout, async {
+            self.stdin
+                .write_all(line.as_bytes())
+                .await
+                .map_err(|error| format!("failed to write to agent stdin: {error}"))?;
+            self.stdin
+                .flush()
+                .await
+                .map_err(|error| format!("failed to flush agent stdin: {error}"))
+        })
+        .await
+        .map_err(|_| "timed out writing to agent stdin".to_owned())?
     }
 }
 

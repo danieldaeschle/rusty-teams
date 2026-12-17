@@ -51,10 +51,14 @@ const BUBBLE_RADIUS: f32 = 8.;
 const AT_BOTTOM_SLACK: f32 = 24.;
 const MODEL_MENU_MAX_HEIGHT: f32 = 320.;
 const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+/// Hard upper bound after sending a graceful interrupt (either via Stop or `ANSWER_TIMEOUT`)
+/// before force-shutting down a wedged transport and settling the pane.
+const INTERRUPT_FALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 struct ActiveTurnStop {
     token: u64,
     cancelled: Arc<AtomicBool>,
+    stop_signal: Arc<tokio::sync::Notify>,
     stopping: bool,
     kind: AgentsStop,
 }
@@ -110,6 +114,7 @@ pub(super) struct AgentsChatPane {
     open: bool,
     loaded_key: Option<(String, String)>,
     session_id: Option<String>,
+    session_revision: u64,
     live_session: Option<LivePanelSession>,
     model_cache: HashMap<String, CachedAgentModels>,
     next_model_probe_token: u64,
@@ -120,11 +125,13 @@ pub(super) struct AgentsChatPane {
     scroll: ScrollHandle,
     generation: u64,
     next_turn_token: u64,
+    next_persist_seq: u64,
     stop: Option<ActiveTurnStop>,
     persist_tx: Option<tokio::sync::mpsc::UnboundedSender<PanelPersistJob>>,
-    /// In-memory latest snapshot per `(chat_id, agent_id)` so synchronous restores never observe
-    /// stale SQLite state while queued background writes/deletes are still draining.
-    session_snapshots: HashMap<(String, String), Option<SavedPanelSession>>,
+    /// In-memory latest snapshot per `(chat_id, agent_id)` tagged with its monotonic `persist_seq`
+    /// so synchronous restores never observe stale SQLite state while queued writes/deletes drain,
+    /// and failed writes can evict only their own unconfirmed entry.
+    session_snapshots: HashMap<(String, String), (u64, Option<SavedPanelSession>)>,
     _input_events: Option<Subscription>,
 }
 
@@ -444,6 +451,7 @@ impl ConversationView {
             return;
         };
         active.cancelled.store(true, Ordering::SeqCst);
+        active.stop_signal.notify_waiters();
         if active.stopping {
             return;
         }
@@ -512,6 +520,7 @@ impl ConversationView {
             next_model_probe_token: self.agents_chat.next_model_probe_token,
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
+            next_persist_seq: self.agents_chat.next_persist_seq,
             persist_tx,
             session_snapshots,
             _input_events: events,
@@ -528,16 +537,46 @@ impl ConversationView {
                 crate::agents::chat_agent_profile(cx)?.id,
             ))
         }) {
+            self.agents_chat.next_persist_seq += 1;
+            let seq = self.agents_chat.next_persist_seq;
+            let key = (chat_id.clone(), agent_id.clone());
             self.agents_chat
                 .session_snapshots
-                .insert((chat_id.clone(), agent_id.clone()), None);
+                .insert(key.clone(), (seq, None));
             let store = self.app.read(cx).store.clone();
+            let (result_tx, result_rx) = tokio::sync::oneshot::channel();
             self.enqueue_panel_persist(
-                Box::new(move || delete_panel_session(&store, &chat_id, &agent_id)),
+                Box::new(move || {
+                    let _ = result_tx.send(delete_panel_session(&store, &chat_id, &agent_id));
+                }),
                 cx,
             );
+            cx.spawn(async move |this, cx| {
+                if let Ok(Err(error)) = result_rx.await {
+                    let _ = this.update(cx, |this, cx| {
+                        // Evict the unconfirmed tombstone so disk stays authoritative and retrying works.
+                        if this
+                            .agents_chat
+                            .session_snapshots
+                            .get(&key)
+                            .is_some_and(|(recorded_seq, _)| *recorded_seq == seq)
+                        {
+                            this.agents_chat.session_snapshots.remove(&key);
+                        }
+                        this.app.update(cx, |state, cx| {
+                            state.raise_notice(
+                                format!("Could not clear saved agent chat: {error}"),
+                                None,
+                                cx,
+                            )
+                        });
+                    });
+                }
+            })
+            .detach();
         }
         self.agents_chat.session_id = None;
+        self.agents_chat.session_revision = 0;
         self.agents_chat.sent_initial_context = false;
         self.agents_chat.seen_message_ids.clear();
         self.agents_chat.turns.clear();
@@ -557,6 +596,7 @@ impl ConversationView {
                 self.shutdown_live_session();
                 self.agents_chat.loaded_key = None;
                 self.agents_chat.session_id = None;
+                self.agents_chat.session_revision = 0;
                 self.agents_chat.sent_initial_context = false;
                 self.agents_chat.seen_message_ids.clear();
                 self.agents_chat.turns.clear();
@@ -577,7 +617,7 @@ impl ConversationView {
         }
         self.agents_chat.loaded_key = Some(key.clone());
         let saved = match self.agents_chat.session_snapshots.get(&key) {
-            Some(snapshot) => snapshot.clone(),
+            Some((_, snapshot)) => snapshot.clone(),
             None => {
                 let store = self.app.read(cx).store.clone();
                 find_panel_session(&store, &chat_id, &profile.id)
@@ -585,6 +625,7 @@ impl ConversationView {
         };
         if let Some(saved) = saved {
             self.agents_chat.session_id = saved.session_id;
+            self.agents_chat.session_revision = saved.revision;
             self.agents_chat.sent_initial_context = saved.context_sent
                 || (!saved.turns.is_empty() && self.agents_chat.session_id.is_some());
             self.agents_chat.seen_message_ids.clear();
@@ -599,6 +640,7 @@ impl ConversationView {
             self.agents_chat.scroll.scroll_to_bottom();
         } else {
             self.agents_chat.session_id = None;
+            self.agents_chat.session_revision = 0;
             self.agents_chat.sent_initial_context = false;
             self.agents_chat.seen_message_ids.clear();
             self.agents_chat.turns.clear();
@@ -607,6 +649,88 @@ impl ConversationView {
     }
 
     fn persist_agents_chat(&mut self, chat_id: &str, agent_id: &str, cx: &App) {
+        let Some((key, seq, result_rx)) = self.enqueue_upsert_agents_chat(chat_id, agent_id, cx)
+        else {
+            return;
+        };
+        let app = self.app.clone();
+        let _ = (key, seq);
+        cx.spawn(async move |cx| {
+            if let Ok(Err(error)) = result_rx.await {
+                let _ = app.update(cx, |state, cx| {
+                    state.raise_notice(
+                        format!("Could not save agent chat history: {error}"),
+                        None,
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn persist_agents_chat_tracked(
+        &mut self,
+        chat_id: &str,
+        agent_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, seq, result_rx)) = self.enqueue_upsert_agents_chat(chat_id, agent_id, cx)
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Ok(outcome) = result_rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| match outcome {
+                Ok(committed) => {
+                    if this
+                        .agents_chat
+                        .session_snapshots
+                        .get(&key)
+                        .is_some_and(|(recorded_seq, _)| *recorded_seq == seq)
+                    {
+                        this.agents_chat
+                            .session_snapshots
+                            .insert(key.clone(), (seq, Some(committed.clone())));
+                    }
+                    if this.agents_chat.loaded_key.as_ref() == Some(&key) {
+                        this.agents_chat.session_revision = committed.revision;
+                    }
+                }
+                Err(error) => {
+                    if this
+                        .agents_chat
+                        .session_snapshots
+                        .get(&key)
+                        .is_some_and(|(recorded_seq, _)| *recorded_seq == seq)
+                    {
+                        this.agents_chat.session_snapshots.remove(&key);
+                    }
+                    this.app.update(cx, |state, cx| {
+                        state.raise_notice(
+                            format!("Could not save agent chat history: {error}"),
+                            None,
+                            cx,
+                        )
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn enqueue_upsert_agents_chat(
+        &mut self,
+        chat_id: &str,
+        agent_id: &str,
+        cx: &App,
+    ) -> Option<(
+        (String, String),
+        u64,
+        tokio::sync::oneshot::Receiver<Result<SavedPanelSession, String>>,
+    )> {
         let turns: Vec<SavedPanelTurn> = self
             .agents_chat
             .turns
@@ -626,7 +750,7 @@ impl ConversationView {
             })
             .collect();
         if turns.is_empty() && self.agents_chat.session_id.is_none() {
-            return;
+            return None;
         }
         let store = self.app.read(cx).store.clone();
         let record = SavedPanelSession {
@@ -634,14 +758,24 @@ impl ConversationView {
             agent_id: agent_id.to_owned(),
             session_id: self.agents_chat.session_id.clone(),
             context_sent: self.agents_chat.sent_initial_context,
+            revision: self.agents_chat.session_revision,
             turns,
             updated_at: Utc::now(),
         };
-        self.agents_chat.session_snapshots.insert(
-            (chat_id.to_owned(), agent_id.to_owned()),
-            Some(record.clone()),
+        self.agents_chat.next_persist_seq += 1;
+        let seq = self.agents_chat.next_persist_seq;
+        let key = (chat_id.to_owned(), agent_id.to_owned());
+        self.agents_chat
+            .session_snapshots
+            .insert(key.clone(), (seq, Some(record.clone())));
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        self.enqueue_panel_persist(
+            Box::new(move || {
+                let _ = result_tx.send(upsert_panel_session(&store, record));
+            }),
+            cx,
         );
-        self.enqueue_panel_persist(Box::new(move || upsert_panel_session(&store, record)), cx);
+        Some((key, seq, result_rx))
     }
 
     fn select_agents_chat_agent(
@@ -794,9 +928,12 @@ impl ConversationView {
         let interrupt_handle = live.interrupt.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let task_cancelled = Arc::clone(&cancelled);
+        let stop_signal = Arc::new(tokio::sync::Notify::new());
+        let task_stop_signal = Arc::clone(&stop_signal);
         self.agents_chat.stop = Some(ActiveTurnStop {
             token: turn_token,
             cancelled,
+            stop_signal,
             stopping: false,
             kind: AgentsStop::Panel(interrupt_handle.clone()),
         });
@@ -811,6 +948,7 @@ impl ConversationView {
                         session_id: session.session_id().map(str::to_owned),
                     },
                     false,
+                    false,
                 );
             }
             let ask = session.ask(turn_prompt, fresh_prompt, event_tx);
@@ -818,22 +956,46 @@ impl ConversationView {
             let timeout = tokio::time::sleep(ANSWER_TIMEOUT);
             tokio::pin!(timeout);
             let mut timed_out = false;
+            let mut fallback_deadline: Option<tokio::time::Instant> = None;
+            let mut hard_timed_out = false;
             let outcome = loop {
+                let fallback_sleep = async {
+                    match fallback_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                };
                 tokio::select! {
                     outcome = &mut ask => break outcome,
                     _ = &mut timeout, if !timed_out => {
                         timed_out = true;
                         interrupt_handle.interrupt();
+                        if fallback_deadline.is_none() {
+                            fallback_deadline = Some(tokio::time::Instant::now() + INTERRUPT_FALLBACK_TIMEOUT);
+                        }
+                    }
+                    _ = task_stop_signal.notified(), if fallback_deadline.is_none() => {
+                        fallback_deadline = Some(tokio::time::Instant::now() + INTERRUPT_FALLBACK_TIMEOUT);
+                    }
+                    _ = fallback_sleep => {
+                        // A wedged CLI that stops reading stdin or ignores graceful cancellation
+                        // is force-terminated so the pane settles and the next question reconnects.
+                        hard_timed_out = true;
+                        interrupt_handle.shutdown();
+                        break agents::PanelTurnOutcome::Interrupted {
+                            partial_text: String::new(),
+                            session_id: None,
+                        };
                     }
                 }
             };
-            (outcome, timed_out)
+            (outcome, timed_out, hard_timed_out)
         });
 
         cx.spawn(async move |this, cx| {
             let mut outcome_rx = outcome_rx;
             let mut events_open = true;
-            let mut outcome_result: Option<(agents::PanelTurnOutcome, bool)> = None;
+            let mut outcome_result: Option<(agents::PanelTurnOutcome, bool, bool)> = None;
 
             loop {
                 tokio::select! {
@@ -857,9 +1019,10 @@ impl ConversationView {
                     }
                     result = &mut outcome_rx, if outcome_result.is_none() => {
                         match result {
-                            Ok(pair) => {
-                                outcome_result = Some(pair);
-                                if !events_open {
+                            Ok(triple) => {
+                                let hard = triple.2;
+                                outcome_result = Some(triple);
+                                if !events_open || hard {
                                     break;
                                 }
                             }
@@ -880,7 +1043,7 @@ impl ConversationView {
                 }
             }
 
-            if let Some((outcome, timed_out)) = outcome_result {
+            if let Some((outcome, timed_out, hard_timed_out)) = outcome_result {
                 let _ = this.update(cx, |this, cx| {
                     this.finish_panel_turn(
                         generation,
@@ -892,6 +1055,7 @@ impl ConversationView {
                         thread_ids,
                         outcome,
                         timed_out,
+                        hard_timed_out,
                         cx,
                     );
                 });
@@ -932,6 +1096,7 @@ impl ConversationView {
         self.agents_chat.stop = Some(ActiveTurnStop {
             token: turn_token,
             cancelled,
+            stop_signal: Arc::new(tokio::sync::Notify::new()),
             stopping: false,
             kind: AgentsStop::Api(abort),
         });
@@ -993,7 +1158,7 @@ impl ConversationView {
                                 && let Some(turn) = this.agents_chat.turns.get_mut(index)
                             {
                                 turn.answer = AgentsAnswer::ready(text);
-                                this.persist_agents_chat(&chat_id, &agent_id, cx);
+                                this.persist_agents_chat_tracked(&chat_id, &agent_id, cx);
                                 scroll_to_bottom_if_at_bottom(&this.agents_chat.scroll);
                                 cx.notify();
                             }
@@ -1037,7 +1202,7 @@ impl ConversationView {
         match event {
             agents::PanelSessionEvent::SessionReady(session_id) => {
                 self.agents_chat.session_id = Some(session_id);
-                self.persist_agents_chat(chat_id, agent_id, cx);
+                self.persist_agents_chat_tracked(chat_id, agent_id, cx);
                 cx.notify();
             }
             agents::PanelSessionEvent::SessionReset => {
@@ -1083,11 +1248,16 @@ impl ConversationView {
         thread_ids: Vec<String>,
         outcome: agents::PanelTurnOutcome,
         timed_out: bool,
+        hard_timed_out: bool,
         cx: &mut Context<Self>,
     ) {
         self.clear_stop_if_matching(turn_token);
         if generation != self.agents_chat.generation {
             return;
+        }
+        if hard_timed_out {
+            // Detach the wedged transport so the next question reconnects cleanly.
+            self.shutdown_live_session();
         }
         if let Some(session_id) = outcome.session_id() {
             self.agents_chat.session_id = Some(session_id.to_owned());
@@ -1100,16 +1270,24 @@ impl ConversationView {
                 turn.answer = AgentsAnswer::ready(final_text);
                 self.agents_chat.sent_initial_context = true;
                 self.agents_chat.seen_message_ids.extend(thread_ids);
-                self.persist_agents_chat(chat_id, agent_id, cx);
+                self.persist_agents_chat_tracked(chat_id, agent_id, cx);
             }
             agents::PanelTurnOutcome::Interrupted { partial_text, .. } => {
-                let had_partial = !partial_text.trim().is_empty();
-                turn.answer = AgentsAnswer::stopped(partial_text, timed_out);
+                let effective_partial = if partial_text.is_empty()
+                    && let AgentsAnswer::Streaming { text, .. } = &turn.answer
+                    && !text.is_empty()
+                {
+                    text.clone()
+                } else {
+                    partial_text
+                };
+                let had_partial = !effective_partial.trim().is_empty();
+                turn.answer = AgentsAnswer::stopped(effective_partial, timed_out);
                 if had_partial || timed_out {
                     self.agents_chat.sent_initial_context = true;
                     self.agents_chat.seen_message_ids.extend(thread_ids);
                 }
-                self.persist_agents_chat(chat_id, agent_id, cx);
+                self.persist_agents_chat_tracked(chat_id, agent_id, cx);
             }
             agents::PanelTurnOutcome::Failed { message, .. } => {
                 let text = if timed_out {
@@ -1370,17 +1548,18 @@ impl ConversationView {
                 .tooltip(tr("conversation.agents.open_session"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     // Hand the session off cleanly to the interactive terminal: shut down the panel's
-                    // process and detach its session_id so any later panel question starts a fresh
-                    // session (carrying transcript history via `fresh_prompt`) instead of re-attaching
-                    // as a second writer on the terminal's session.
+                    // process first, then detach its session_id only if launching the terminal
+                    // actually succeeds. If launch fails, keep session_id so the panel can resume
+                    // or the user can retry the handoff.
                     this.shutdown_live_session();
-                    this.agents_chat.session_id = None;
-                    this.agents_chat.sent_initial_context = false;
-                    this.agents_chat.seen_message_ids.clear();
-                    if let Some(chat_id) = this.copilot_chat_id() {
-                        this.persist_agents_chat(&chat_id, &agent_id, cx);
+                    if crate::agents::open_panel_session(&agent_id, &session_id, cx) {
+                        this.agents_chat.session_id = None;
+                        this.agents_chat.sent_initial_context = false;
+                        this.agents_chat.seen_message_ids.clear();
+                        if let Some(chat_id) = this.copilot_chat_id() {
+                            this.persist_agents_chat_tracked(&chat_id, &agent_id, cx);
+                        }
                     }
-                    crate::agents::open_panel_session(&agent_id, &session_id, cx);
                     cx.notify();
                 }))
         });
@@ -1944,24 +2123,26 @@ mod tests {
         let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
         // A saved session with a session_id but `context_sent: false` and no turns must NOT mark
         // `sent_initial_context = true` on restore.
-        upsert_panel_session(
+        let _ = upsert_panel_session(
             &store,
             SavedPanelSession {
                 conversation_id: chat_id.clone(),
                 agent_id: "other".to_owned(),
                 session_id: Some("sid-empty".to_owned()),
                 context_sent: false,
+                revision: 0,
                 turns: Vec::new(),
                 updated_at: Utc::now(),
             },
         );
-        upsert_panel_session(
+        let _ = upsert_panel_session(
             &store,
             SavedPanelSession {
                 conversation_id: chat_id.clone(),
                 agent_id: "mine".to_owned(),
                 session_id: Some("sid-mine".to_owned()),
                 context_sent: true,
+                revision: 0,
                 turns: vec![SavedPanelTurn {
                     prompt: "earlier".to_owned(),
                     answer: "answer".to_owned(),

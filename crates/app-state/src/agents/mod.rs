@@ -250,9 +250,9 @@ pub fn can_open_panel_session(agent_id: &str, session_id: Option<&str>, cx: &App
         && runs_handle(cx).is_some_and(|runs| runs.read(cx).settings().can_open_session(agent_id))
 }
 
-pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) {
+pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) -> bool {
     let Some(settings) = runs_handle(cx).map(|runs| runs.read(cx).settings().clone()) else {
-        return;
+        return false;
     };
     spawn_open_session(
         agent_id,
@@ -260,13 +260,13 @@ pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) {
         session_id,
         &settings,
         cx,
-    );
+    )
 }
 
 /// `settings` are the ones `AgentRuns` holds, as `can_open_session` reads them, so the button
 /// and the click agree. They are passed in: `AgentRuns` may be updating when this runs.
 fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
-    spawn_open_session(
+    let _ = spawn_open_session(
         &run.agent_id,
         &run.working_dir,
         &run.session_id,
@@ -281,14 +281,14 @@ fn spawn_open_session(
     session_id: &str,
     settings: &AgentSettings,
     cx: &mut App,
-) {
+) -> bool {
     let Some(profile) = settings
         .agents
         .iter()
         .find(|profile| profile.id == agent_id)
     else {
         raise_notice(tr("agent_run.agent_gone"), cx);
-        return;
+        return false;
     };
     let action = AgentAction {
         working_dir: working_dir.to_owned(),
@@ -303,11 +303,15 @@ fn spawn_open_session(
             app_base::linux_gpu::keep_from(&mut command);
             command.spawn().map(drop).map_err(|error| error.to_string())
         });
-    if let Err(error) = spawned {
-        raise_notice(
-            tr_with("agent_run.could_not_open", &[("error", error.as_str())]),
-            cx,
-        );
+    match spawned {
+        Ok(()) => true,
+        Err(error) => {
+            raise_notice(
+                tr_with("agent_run.could_not_open", &[("error", error.as_str())]),
+                cx,
+            );
+            false
+        }
     }
 }
 

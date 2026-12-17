@@ -24,6 +24,8 @@ use crate::runner::{command_for, run_stop_invocation};
 use crate::template::split_command;
 
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const INTERRUPT_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Strict allowlist of user-configured Claude flags forwarded into read-only panel sessions.
 /// Dangerous flags such as `--dangerously-skip-permissions`, `--settings`, and `--add-dir`
@@ -570,16 +572,28 @@ enum SingleTurn {
 }
 
 async fn write_json_line(stdin: &mut ChildStdin, payload: &Value) -> Result<(), String> {
+    write_json_line_with_timeout(stdin, payload, WRITE_TIMEOUT).await
+}
+
+async fn write_json_line_with_timeout(
+    stdin: &mut ChildStdin,
+    payload: &Value,
+    timeout: Duration,
+) -> Result<(), String> {
     let mut line = serde_json::to_string(payload).map_err(|error| error.to_string())?;
     line.push('\n');
-    stdin
-        .write_all(line.as_bytes())
-        .await
-        .map_err(|error| format!("failed to write to Claude Code: {error}"))?;
-    stdin
-        .flush()
-        .await
-        .map_err(|error| format!("failed to flush Claude Code stdin: {error}"))
+    tokio::time::timeout(timeout, async {
+        stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|error| format!("failed to write to Claude Code: {error}"))?;
+        stdin
+            .flush()
+            .await
+            .map_err(|error| format!("failed to flush Claude Code stdin: {error}"))
+    })
+    .await
+    .map_err(|_| "timed out writing to Claude Code stdin".to_owned())?
 }
 
 async fn run_single_turn(
@@ -613,13 +627,46 @@ async fn run_single_turn(
             "content": prompt,
         }
     });
-    if let Err(message) = write_json_line(&mut proc.stdin, &user_message).await {
-        return SingleTurn::Failed {
-            message,
-            had_output: false,
-            keep_process: false,
-            resumed_before_init: proc.resumed && !proc.has_initialized,
-        };
+    {
+        let write = write_json_line(&mut proc.stdin, &user_message);
+        tokio::pin!(write);
+        loop {
+            tokio::select! {
+                biased;
+                command = commands.recv() => match command {
+                    Some(SessionCommand::Interrupt) => {
+                        return SingleTurn::Interrupted {
+                            partial_text: String::new(),
+                            session_id: proc.session_id.clone(),
+                            keep_process: false,
+                        };
+                    }
+                    Some(SessionCommand::Shutdown) | None => {
+                        return SingleTurn::Shutdown {
+                            partial_text: String::new(),
+                            session_id: proc.session_id.clone(),
+                        };
+                    }
+                    Some(SessionCommand::Ask { done, .. }) => {
+                        let _ = done.send(PanelTurnOutcome::Failed {
+                            message: "another question is already running".to_owned(),
+                            session_id: Some(proc.session_id.clone()),
+                        });
+                    }
+                },
+                result = &mut write => match result {
+                    Ok(()) => break,
+                    Err(message) => {
+                        return SingleTurn::Failed {
+                            message,
+                            had_output: false,
+                            keep_process: false,
+                            resumed_before_init: proc.resumed && !proc.has_initialized,
+                        };
+                    }
+                }
+            }
+        }
     }
 
     let mut streamed_text = String::new();
@@ -653,7 +700,24 @@ async fn run_single_turn(
                             let request_id = format!("interrupt-{}", *control_seq);
                             *control_seq += 1;
                             let payload = build_interrupt_request(&request_id);
-                            let _ = write_json_line(&mut proc.stdin, &payload).await;
+                            if write_json_line_with_timeout(
+                                &mut proc.stdin,
+                                &payload,
+                                INTERRUPT_WRITE_TIMEOUT,
+                            )
+                            .await
+                            .is_err()
+                            {
+                                return SingleTurn::Interrupted {
+                                    partial_text: if !streamed_text.is_empty() {
+                                        streamed_text
+                                    } else {
+                                        assistant_text
+                                    },
+                                    session_id: proc.session_id.clone(),
+                                    keep_process: false,
+                                };
+                            }
                             interrupt_deadline = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
                         }
                     }

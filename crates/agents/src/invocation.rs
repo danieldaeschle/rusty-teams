@@ -31,6 +31,7 @@ pub struct AcpActionConfig {
     pub policy: AcpPermissionPolicy,
     pub environment: Environment,
     pub working_dir: String,
+    pub resume_session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +223,7 @@ pub fn build_invocation(
         },
         environment: profile.environment.clone(),
         working_dir: working_dir.clone(),
+        resume_session_id: None,
     });
 
     match &profile.environment {
@@ -321,7 +323,8 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
 }
 
 pub fn supports_resume(profile: &AgentProfile) -> bool {
-    profile.is_command() && profile.command.contains(SESSION_FLAG)
+    profile.is_command()
+        && (profile.command.contains(SESSION_FLAG) || profile.output == OutputFormat::Acp)
 }
 
 pub fn resume_invocation(
@@ -357,6 +360,20 @@ fn resume_with_flag(
     }
     if !is_plain_session_id(session_id) {
         return Err(InvocationError::InvalidSessionId);
+    }
+    if profile.output == OutputFormat::Acp {
+        let mut plan = build_invocation(
+            profile,
+            action,
+            prompt,
+            session_id,
+            mcp,
+            mcp_config_directory,
+        )?;
+        if let Some(acp) = plan.acp.as_mut() {
+            acp.resume_session_id = Some(session_id.to_owned());
+        }
+        return Ok(plan);
     }
     let resuming_profile = AgentProfile {
         command: profile.command.replace(SESSION_FLAG, flag),
