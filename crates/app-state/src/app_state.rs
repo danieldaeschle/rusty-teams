@@ -1578,38 +1578,46 @@ impl AppState {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        if self.mode.read_only {
+        // Demo moves stay local; a real account waits for the sync engine.
+        let Some(engine) = self.chat_action_engine(cx) else {
             return;
-        }
+        };
         let previous_folder = self
             .directory
             .folder_of(conversation_id)
             .map(|folder| folder.id.clone());
         self.directory.place(conversation_id, folder_id, index);
-        if let Some(engine) = self.engine.clone() {
-            let previous = previous_folder.clone();
-            let done = match (folder_id, previous.as_deref()) {
-                (Some(folder_id), _) => Some(data::move_to_folder(
-                    &engine,
-                    conversation_id,
-                    folder_id,
-                    index,
-                )),
-                (None, Some(previous)) => {
-                    Some(data::remove_from_folder(&engine, conversation_id, previous))
-                }
-                (None, None) => None,
-            };
-            if let Some(done) = done {
-                self.on_done(done, cx, |state, cx| {
-                    state.reload_directory();
-                    cx.emit(AppEvent::Sidebar);
-                    cx.notify();
-                });
-            }
+        let saved = engine.and_then(|engine| {
+            save_section_change(
+                &engine,
+                conversation_id,
+                folder_id,
+                previous_folder.as_deref(),
+                index,
+            )
+        });
+        if let Some(saved) = saved {
+            Self::reload_after_section_change(saved, cx);
         }
         cx.emit(AppEvent::Sidebar);
         cx.notify();
+    }
+
+    /// Reloads the sidebar; after a failure the store still has the old section.
+    fn reload_after_section_change(saved: data::Done, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let failed = section_change_failed(saved.await);
+            this.update(cx, |state, cx| {
+                state.reload_directory();
+                if failed {
+                    state.raise_notice(app_base::ui_locale::tr("chat_menu.move_failed"), None, cx);
+                }
+                cx.emit(AppEvent::Sidebar);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// A read receipt only needs sending for a chat the sidebar still shows as unread;
@@ -2289,6 +2297,41 @@ const NO_PERSONAL_PICTURE: &str = "no-picture";
 const NO_PICTURE_LIFETIME: chrono::TimeDelta = chrono::TimeDelta::days(3);
 const MAX_PERSONAL_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
+/// A move into the new section, or a removal from the old one.
+fn save_section_change(
+    engine: &Arc<Engine>,
+    conversation_id: &str,
+    folder_id: Option<&str>,
+    previous_folder: Option<&str>,
+    index: Option<usize>,
+) -> Option<data::Done> {
+    match (folder_id, previous_folder) {
+        (Some(folder_id), _) => Some(data::move_to_folder(
+            engine,
+            conversation_id,
+            folder_id,
+            index,
+        )),
+        (None, Some(previous)) => Some(data::remove_from_folder(engine, conversation_id, previous)),
+        (None, None) => None,
+    }
+}
+
+/// Whether the save failed; the error text can hold folder ids, so it isn't logged.
+fn section_change_failed(
+    saved: Result<Result<(), String>, tokio::sync::oneshot::error::RecvError>,
+) -> bool {
+    match saved {
+        Ok(Ok(())) => false,
+        Ok(Err(_)) => {
+            log::warn!("section change failed");
+            crate::diagnostics::record("section change: not saved");
+            true
+        }
+        Err(_) => true,
+    }
+}
+
 fn personal_public_http_client() -> Result<&'static reqwest::Client, String> {
     static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
         std::sync::OnceLock::new();
@@ -2397,6 +2440,22 @@ mod tests {
     use crate::backend::BackendEvent;
     use crate::data::Person;
     use store::Sidebar;
+
+    #[tokio::test]
+    async fn a_section_change_fails_when_teams_refuses_it_or_the_save_is_dropped() {
+        let (accepted, refused, dropped) = (
+            tokio::sync::oneshot::channel(),
+            tokio::sync::oneshot::channel(),
+            tokio::sync::oneshot::channel::<Result<(), String>>(),
+        );
+        accepted.0.send(Ok(())).unwrap();
+        refused.0.send(Err("403".to_owned())).unwrap();
+        drop(dropped.0);
+
+        assert!(!super::section_change_failed(accepted.1.await));
+        assert!(super::section_change_failed(refused.1.await));
+        assert!(super::section_change_failed(dropped.1.await));
+    }
 
     /// Rows saved by a lookup that could not find pictures must not hide them for good.
     #[gpui_kit::test]

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use session::{
     App, BoxFuture, Diagnosis, Error, OpenedTab, Result, TabChannel, TabCommand, TabEvent,
-    Transport, is_login_url,
+    Transport, is_login_url, is_personal_terms_page,
 };
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -57,6 +57,7 @@ pub struct WebViewTransport {
     waker: Arc<dyn Fn() + Send + Sync>,
     state: watch::Receiver<HostState>,
     ready_wait: Duration,
+    os_sso: bool,
     next_dialog: AtomicU64,
 }
 
@@ -65,12 +66,14 @@ impl WebViewTransport {
         requests: mpsc::Sender<UiRequest>,
         waker: Arc<dyn Fn() + Send + Sync>,
         state: watch::Receiver<HostState>,
+        os_sso: bool,
     ) -> Self {
         WebViewTransport {
             requests,
             waker,
             state,
             ready_wait: READY_WAIT,
+            os_sso,
             next_dialog: AtomicU64::new(1),
         }
     }
@@ -164,6 +167,16 @@ impl Transport for WebViewTransport {
             })
         })
     }
+
+    fn os_sso_took_personal_account(&self) -> bool {
+        self.os_sso
+            && self
+                .state
+                .borrow()
+                .urls
+                .get(&App::Teams)
+                .is_some_and(|url| is_personal_terms_page(url))
+    }
 }
 
 #[cfg(test)]
@@ -179,10 +192,14 @@ mod tests {
     }
 
     fn fake_ui() -> FakeUi {
+        fake_ui_with_os_sso(true)
+    }
+
+    fn fake_ui_with_os_sso(os_sso: bool) -> FakeUi {
         let (sender, requests) = mpsc::channel();
         let (state, receiver) = watch::channel(HostState::default());
         FakeUi {
-            transport: WebViewTransport::new(sender, Arc::new(|| {}), receiver),
+            transport: WebViewTransport::new(sender, Arc::new(|| {}), receiver, os_sso),
             state,
             requests,
         }
@@ -282,5 +299,24 @@ mod tests {
         let diagnosis = ui.transport.diagnose().await.unwrap();
         assert!(diagnosis.login_pending);
         assert!(diagnosis.app_tab_open);
+    }
+
+    #[test]
+    fn only_os_sso_in_the_work_tab_can_take_a_personal_account() {
+        let took_personal = |os_sso: bool, app: App, url: &str| {
+            let ui = fake_ui_with_os_sso(os_sso);
+            ui.state.send_replace(ready(&[(app, url)]));
+            ui.transport.os_sso_took_personal_account()
+        };
+        let terms = "https://account.live.com/tou/accrue";
+        assert!(took_personal(true, App::Teams, terms));
+        // Without OS single sign-on the user chose the account.
+        assert!(!took_personal(false, App::Teams, terms));
+        assert!(!took_personal(true, App::Personal, terms));
+        assert!(!took_personal(
+            true,
+            App::Teams,
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+        ));
     }
 }

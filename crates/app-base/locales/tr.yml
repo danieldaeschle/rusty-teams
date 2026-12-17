@@ -683,6 +683,7 @@ calls:
     audio_off_meeting: Bu toplantı için ses kapalı
     no_camera: Kamera bulunamadı
     sharing_when_connected: Paylaşım, arama bağlandığında başlar
+    no_share_sources: Paylaşılabilecek ekran veya pencere yok
     no_windows: Pencere bulunamadı
     lobby_waiting: Lobide bekleniyor...
     include_computer_sound: Bilgisayar sesini dahil et

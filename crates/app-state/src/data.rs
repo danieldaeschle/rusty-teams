@@ -455,6 +455,17 @@ impl Directory {
         }
     }
 
+    /// The `move_targets` a conversation can go to: all but the folder that holds it now.
+    pub fn move_targets_for(&self, conversation_id: &str) -> Vec<(String, String)> {
+        let current = self
+            .folder_of(conversation_id)
+            .map(|folder| folder.id.clone());
+        self.move_targets()
+            .into_iter()
+            .filter(|(folder_id, _)| current.as_ref() != Some(folder_id))
+            .collect()
+    }
+
     pub fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
         self.folders
             .iter()
@@ -1154,6 +1165,27 @@ mod tests {
                 ("work".to_owned(), "work".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn move_targets_for_skip_the_folder_that_holds_the_conversation() {
+        let directory = Directory {
+            folders: vec![
+                folder("fav", FolderKind::Favorites, &["channel"]),
+                folder("work", FolderKind::UserCreated, &[]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            directory.move_targets_for("channel"),
+            [("work".to_owned(), "work".to_owned())]
+        );
+        assert_eq!(directory.move_targets_for("other").len(), 2);
+        let only_favorites = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["channel"])],
+            ..Default::default()
+        };
+        assert!(only_favorites.move_targets_for("channel").is_empty());
     }
 
     #[test]

@@ -78,6 +78,16 @@ fn at_sign_opens_a_mention_query() {
 }
 
 #[test]
+fn at_sign_right_after_an_image_opens_a_mention_query() {
+    let text = format!("{}@Ma", teams_core::OBJECT_MARK);
+    let image = 0..teams_core::OBJECT_MARK.len_utf8();
+    assert_eq!(
+        active_mention(&text, text.len(), std::slice::from_ref(&image)),
+        Some((image.end..text.len(), "Ma".into()))
+    );
+}
+
+#[test]
 fn names_with_a_space_keep_the_query_open() {
     assert_eq!(
         active_mention("@Mara Lin", 9, &[]),
@@ -425,6 +435,57 @@ mod keys {
         );
         let composer = typist.composer.clone();
         assert!(!typist.cx.update(|cx| composer.read(cx).tray.has_chips()));
+    }
+
+    #[gpui_kit::test]
+    fn a_mention_picked_right_after_an_image_is_sent_and_restored(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        typist.type_text("hello");
+        paste_image(&mut typist, 2);
+        typist.type_text("@Mara");
+        typist.press("tab");
+        assert_eq!(typist.value(), "hello\u{FFFC} @Mara Lindqvist ");
+
+        let outgoing = typist.outgoing();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx))
+        });
+        let restored = typist.outgoing();
+        assert_eq!(restored.mentions, outgoing.mentions);
+        let (html, _) = teams_core::apply_mentions(&restored.html(), &restored.mentions);
+        assert_eq!(
+            html,
+            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara Lindqvist</at>"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn picking_a_mention_after_the_text_was_replaced_changes_nothing(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        typist.type_text("a long text for @Mara");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                // A rewrite replaces the text like this, without a change event.
+                composer
+                    .input
+                    .update(cx, |state, cx| state.set_value("short", window, cx));
+                assert!(composer.popup.is_some());
+                composer.accept_mention(window, cx);
+            })
+        });
+        assert_eq!(typist.value(), "short");
     }
 
     fn wide_png_bytes() -> Vec<u8> {
@@ -1233,6 +1294,39 @@ two https://c.d"
         typist.type_text("after");
         typist.press("enter");
         assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
+    fn send_shortcut_submits_lists_in_the_expanded_composer(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        use super::super::ComposerEvent;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let submitted = Rc::new(RefCell::new(Vec::new()));
+        let seen = submitted.clone();
+        typist.act(|_, cx| {
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if let ComposerEvent::Submit(outgoing) = event {
+                    seen.borrow_mut().push(outgoing.html());
+                }
+            })
+            .detach();
+        });
+        typist.press("secondary-shift-x");
+        assert!(format_bar_open(&mut typist));
+        for (first_item, tag) in [("- one", "ul"), ("1. one", "ol")] {
+            typist.type_text(first_item);
+            typist.press("enter");
+            typist.type_text("two");
+            typist.press("secondary-enter");
+            assert_eq!(
+                submitted.borrow_mut().pop(),
+                Some(format!("<{tag}><li>one</li><li>two</li></{tag}>"))
+            );
+            assert_eq!(typist.value(), "");
+        }
     }
 
     #[gpui_kit::test]

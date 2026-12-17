@@ -1572,8 +1572,11 @@ impl NotificationCenter {
                     .stop_conversation(&incoming.conversation_id);
                 continue;
             }
-            self.stack.remove_conversation(&incoming.conversation_id);
             let decision = decide(&self.settings, &incoming, environment);
+            // Only a repeat that shows replaces the chat's toasts; a held-back one leaves them.
+            if decision.toast {
+                self.stack.remove_conversation(&incoming.conversation_id);
+            }
             let source = self.org_of_conversation(&incoming.conversation_id, cx);
             self.present(&source, &incoming, decision, cx);
             if should_flash(&self.settings, decision.toast, self.main_window_active(cx))

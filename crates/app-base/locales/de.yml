@@ -683,6 +683,7 @@ calls:
     audio_off_meeting: Audio ist für diese Besprechung aus
     no_camera: Keine Kamera gefunden
     sharing_when_connected: "Freigabe startet, sobald der Anruf verbunden ist"
+    no_share_sources: Keine Bildschirme oder Fenster zum Teilen verfügbar
     no_windows: Keine Fenster gefunden
     lobby_waiting: Warten in der Lobby...
     include_computer_sound: Computerton einbeziehen
@@ -2399,6 +2400,7 @@ chat_menu:
   manage_notifications: "Benachrichtigungen verwalten"
   mark_read: "Als gelesen markieren"
   mark_unread: "Als ungelesen markieren"
+  move_failed: "Der Abschnitt konnte nicht geändert werden."
   move_to_section: "In Abschnitt verschieben"
   mute: "Stummschalten"
   notification_mode: "Benachrichtigungsmodus des Chats"
