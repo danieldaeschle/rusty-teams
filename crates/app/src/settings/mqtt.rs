@@ -181,16 +181,17 @@ impl MqttView {
     }
 
     fn status_detail(settings: &MqttSettings, status: &PublisherStatus) -> String {
+        // A refusal (a switch topic the broker rejected) keeps the connection, and a
+        // settings write that failed keeps the old document; both must stay visible, so
+        // the error wins over every state line, including the off one.
+        if let Some(error) = &status.last_error {
+            return tr_with("settings.mqtt.last_error", &[("error", error.as_str())]);
+        }
         if !settings.enabled {
             return tr("settings.mqtt.off");
         }
         if !settings.has_server() {
             return tr("settings.mqtt.no_server");
-        }
-        // A refusal (a switch topic the broker rejected) keeps the connection but must
-        // stay visible, so the error wins over the plain connected line.
-        if let Some(error) = &status.last_error {
-            return tr_with("settings.mqtt.last_error", &[("error", error.as_str())]);
         }
         if status.connected {
             return tr_with(

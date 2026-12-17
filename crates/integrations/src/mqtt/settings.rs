@@ -80,18 +80,20 @@ impl MqttSettings {
         settings
     }
 
-    pub fn save(&self, store: &Store) {
+    /// Returns whether the document was stored, so the page can say when a change such as
+    /// turning publishing off did not reach the database.
+    pub fn save(&self, store: &Store) -> bool {
         let Ok(text) = serde_json::to_string(self) else {
-            return;
+            return false;
         };
-        let _ = store.set_meta(SETTINGS_KEY, &text);
+        store.set_meta(SETTINGS_KEY, &text).is_ok()
     }
 
     /// Writes the document with an empty password, for when the keyring took it.
-    pub fn save_without_password(&self, store: &Store) {
+    pub fn save_without_password(&self, store: &Store) -> bool {
         let mut document = self.clone();
         document.password.clear();
-        document.save(store);
+        document.save(store)
     }
 
     /// A host is all a connection needs besides the defaults. `enabled` is checked by the

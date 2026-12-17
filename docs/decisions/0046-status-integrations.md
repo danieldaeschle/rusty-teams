@@ -59,7 +59,8 @@ an older keyring entry can never bring back a password the user replaced or dele
 move to the keyring is retried on the next save, and the document password is only cleared
 when that marker was recorded. A keyring that cannot be read leaves the password unknown
 rather than empty: an unrelated settings save keeps the entry, and only an explicit edit
-touches it. The page masks the password, it is never written to a log, and
+touches it. A settings write that fails is reported on the page instead of showing the
+change as recorded. The page masks the password, it is never written to a log, and
 `MqttSettings` masks it in `Debug`, so `{:?}` on the whole document cannot leak it.
 
 One retained document holds every value:

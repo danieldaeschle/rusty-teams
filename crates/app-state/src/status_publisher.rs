@@ -195,6 +195,8 @@ pub struct StatusBridge {
     /// An unrelated settings save must leave the keyring entry alone until the user
     /// types a password, which is an explicit choice.
     password_unread: bool,
+    /// The last settings write failed, so the page does not claim the choice persisted.
+    save_error: Option<String>,
     publisher: Option<Box<dyn StatusPublisher>>,
     last: Option<StatusSnapshot>,
     status: PublisherStatus,
@@ -209,6 +211,7 @@ impl StatusBridge {
             settings,
             password_in_keyring,
             password_unread,
+            save_error: None,
             publisher: None,
             last: None,
             status: PublisherStatus::default(),
@@ -226,9 +229,14 @@ impl StatusBridge {
         self.publisher.is_some()
     }
 
-    /// The connection state the settings page shows.
+    /// The connection state the settings page shows. A failed settings write is carried
+    /// as the error line, so it stays visible next to the connection state.
     pub fn status(&self) -> PublisherStatus {
-        self.status.clone()
+        let mut status = self.status.clone();
+        if let Some(error) = &self.save_error {
+            status.last_error = Some(error.clone());
+        }
+        status
     }
 
     /// The camera and microphone switches that arrived since the last look.
@@ -275,10 +283,18 @@ impl StatusBridge {
             // unrecorded clear would delete the entry on the next launch.
             clear_document = self.password_in_keyring && recorded;
         }
-        if clear_document {
-            self.settings.save_without_password(store);
+        let stored = if clear_document {
+            self.settings.save_without_password(store)
         } else {
-            self.settings.save(store);
+            self.settings.save(store)
+        };
+        // A failed write leaves the page showing Off while the database still says On;
+        // say so instead of pretending the choice was recorded.
+        self.save_error = (!stored).then(|| {
+            "the settings could not be saved; they may return on the next launch".to_owned()
+        });
+        if !stored {
+            log::warn!("MQTT settings could not be saved");
         }
         if changed && self.started {
             self.reconnect(account, runtime);
@@ -537,6 +553,7 @@ mod tests {
             settings: MqttSettings::default(),
             password_in_keyring: false,
             password_unread: false,
+            save_error: None,
             publisher: Some(Box::new(publisher)),
             last: None,
             status: PublisherStatus::default(),
