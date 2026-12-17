@@ -341,8 +341,8 @@ impl ConversationView {
             || self
                 .agents_chat
                 .turns
-                .last()
-                .is_some_and(|turn| turn.answer.is_running())
+                .iter()
+                .any(|turn| turn.answer.is_running())
     }
 
     /// The native session Open in terminal hands over: the live one, else the last one handed
@@ -614,9 +614,15 @@ impl ConversationView {
             .retain(|(_, handle)| !handle.is_closed());
         if let Some(live) = self.agents_chat.live_session.take() {
             live.interrupt.shutdown();
+            // A session New chat cleared mid-answer is still the one the process holds.
+            let ran = self
+                .agents_chat
+                .session_id
+                .clone()
+                .or_else(|| self.agents_chat.retire_after_turn.clone());
             self.agents_chat
                 .retiring_sessions
-                .push((self.agents_chat.session_id.clone(), live.interrupt));
+                .push((ran, live.interrupt));
         }
     }
 
@@ -640,13 +646,14 @@ impl ConversationView {
             return;
         };
         let mut converted = false;
-        if let Some(last) = self.agents_chat.turns.last_mut()
-            && let AgentsAnswer::Streaming { text, .. } = &last.answer
-            && !text.trim().is_empty()
-        {
-            let partial = text.clone();
-            last.answer = AgentsAnswer::stopped(partial, false);
-            converted = true;
+        for turn in &mut self.agents_chat.turns {
+            if let AgentsAnswer::Streaming { text, .. } = &turn.answer
+                && !text.trim().is_empty()
+            {
+                let partial = text.clone();
+                turn.answer = AgentsAnswer::stopped(partial, false);
+                converted = true;
+            }
         }
         if converted {
             self.persist_agents_chat_tracked(&chat_id, &agent_id, cx);
@@ -943,11 +950,15 @@ impl ConversationView {
         let mut local: HashMap<String, AgentsChatTurn> = HashMap::new();
         let mut leading = Vec::new();
         let mut after: HashMap<String, Vec<AgentsChatTurn>> = HashMap::new();
+        let mut running = Vec::new();
         let mut anchor: Option<String> = None;
         for turn in std::mem::take(&mut pane.turns) {
             if committed.turns.iter().any(|saved| saved.id == turn.id) {
                 anchor = Some(turn.id.clone());
                 local.insert(turn.id.clone(), turn);
+            } else if turn.answer.is_running() {
+                // The question being answered stays last, below anything another view saved.
+                running.push(turn);
             } else if !turn.committed {
                 match &anchor {
                     Some(anchor) => after.entry(anchor.clone()).or_default().push(turn),
@@ -967,18 +978,21 @@ impl ConversationView {
             });
             turns.extend(after.remove(&id).unwrap_or_default());
         }
+        turns.extend(running);
         pane.turns = turns;
     }
 
     /// Retires a session New chat cleared while this view's answer was still streaming from it.
     /// Returns its id so the settling turn does not adopt it again.
-    fn retire_session_after_turn(&mut self) -> Option<String> {
+    /// `ran` is the session the settling turn reports, which is the one its process holds.
+    fn retire_session_after_turn(&mut self, ran: Option<&str>) -> Option<String> {
         let retired = self.agents_chat.retire_after_turn.take()?;
         if let Some(live) = self.agents_chat.live_session.take() {
             live.interrupt.shutdown();
+            let label = ran.map(str::to_owned).unwrap_or_else(|| retired.clone());
             self.agents_chat
                 .retiring_sessions
-                .push((Some(retired.clone()), live.interrupt));
+                .push((Some(label), live.interrupt));
         }
         Some(retired)
     }
@@ -1583,7 +1597,7 @@ impl ConversationView {
         if generation != self.agents_chat.generation {
             return;
         }
-        let retired = self.retire_session_after_turn();
+        let retired = self.retire_session_after_turn(outcome.session_id());
         if hard_timed_out {
             // Detach the wedged transport so the next question reconnects cleanly.
             self.shutdown_live_session();
@@ -1661,7 +1675,7 @@ impl ConversationView {
         if generation != self.agents_chat.generation {
             return;
         }
-        self.retire_session_after_turn();
+        self.retire_session_after_turn(None);
         let Some(turn) = self
             .agents_chat
             .turns
@@ -2680,7 +2694,84 @@ mod tests {
                         ("b".to_owned(), true)
                     ]
                 );
+
+                // The question being answered stays last even when another view saved a turn
+                // after the one it followed, so the pane stays busy and Stop keeps working.
+                this.agents_chat.retire_after_turn = None;
+                this.agents_chat.turns = vec![
+                    committed_turn("a"),
+                    turn(
+                        "asking",
+                        AgentsAnswer::Streaming {
+                            text: String::new(),
+                            step: None,
+                        },
+                    ),
+                ];
+                this.reconcile_with_commit(record(1, None, &["a", "from-popout"]));
+                assert_eq!(
+                    ids(this),
+                    [
+                        ("a".to_owned(), true),
+                        ("from-popout".to_owned(), true),
+                        ("asking".to_owned(), false)
+                    ]
+                );
+                assert!(this.is_agents_chat_busy());
             })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_partial_save_on_a_chat_switch_leaves_no_unsaved_snapshot(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (handle, view, runs, store) = agent_mode_view(cx);
+        cx.run_until_parked();
+        let chat_id = cx.update(|cx| view.read(cx).copilot_chat_id().unwrap());
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| this.toggle_agents_chat(window, cx));
+        })
+        .unwrap();
+        cx.update(|cx| {
+            view.update(cx, |this, _| {
+                this.agents_chat.turns.push(turn(
+                    "half",
+                    AgentsAnswer::Streaming {
+                        text: "partial answer".to_owned(),
+                        step: None,
+                    },
+                ));
+            })
+        });
+        // The saved transcripts cannot be read, so the partial save on the switch fails.
+        store
+            .set_meta("agents.panel_sessions", "{not json")
+            .unwrap();
+        runs.update(cx, |runs, cx| {
+            runs.update_settings(|settings| settings.chat_agent_id = "other".to_owned(), cx)
+        });
+        cx.run_until_parked();
+        let key = (chat_id.clone(), "mine".to_owned());
+        cx.update(|cx| {
+            assert!(
+                !view
+                    .read(cx)
+                    .agents_chat
+                    .session_snapshots
+                    .contains_key(&key)
+            );
+        });
+
+        // Back on the first agent, the restore reads the store, not the unsaved partial answer.
+        runs.update(cx, |runs, cx| {
+            runs.update_settings(|settings| settings.chat_agent_id = "mine".to_owned(), cx)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let pane = &view.read(cx).agents_chat;
+            assert_eq!(pane.loaded_key.as_ref(), Some(&key));
+            assert!(pane.turns.is_empty());
         });
     }
 }

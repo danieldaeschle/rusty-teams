@@ -244,8 +244,14 @@ impl PanelSession {
         }
         match done_rx.await {
             Ok(outcome) => {
-                if let Some(id) = outcome.session_id() {
-                    self.session_id = Some(id.to_owned());
+                match outcome.session_id() {
+                    Some(id) => self.session_id = Some(id.to_owned()),
+                    // A failure without a session means the actor forgot a session it could not
+                    // reopen: do not hand that id out again.
+                    None if matches!(outcome, PanelTurnOutcome::Failed { .. }) => {
+                        self.session_id = None;
+                    }
+                    None => {}
                 }
                 outcome
             }
