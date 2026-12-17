@@ -320,15 +320,22 @@ impl ConversationView {
         };
         let failed = failed_answer(&profile.name);
         self.agents_chat.active_agent = Some(profile.clone());
-        let (chat, thread) = {
+        let (chat, thread, guest) = {
             let state = self.app.read(cx);
             (
                 message_context::chat_title(state, &chat_id),
                 message_context::recent_thread(state, &chat_id),
+                state.orgs.active_guest().is_some(),
             )
         };
         let user_prompt = agents::build_chat_prompt(&chat_id, &chat, &thread, &history, &prompt);
-        let endpoint = crate::agents::mcp_bridge::endpoint(cx);
+        // The MCP server reads the startup organization's store; do not let a guest-org
+        // question pull data from another organization through its tools.
+        let endpoint = if guest {
+            None
+        } else {
+            crate::agents::mcp_bridge::endpoint(cx)
+        };
         if profile.is_chat() {
             let (receiver, abort) = runtime::spawn_abortable(async move {
                 match tokio::time::timeout(
