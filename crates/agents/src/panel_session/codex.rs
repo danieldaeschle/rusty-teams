@@ -908,7 +908,13 @@ async fn run_single_turn(
                                                 {
                                                     final_answer_text = Some(text.to_owned());
                                                 } else if final_answer_text.is_none() {
-                                                    completed_item_text = text.to_owned();
+                                                    if !completed_item_text.is_empty()
+                                                        && !completed_item_text.ends_with("\n\n")
+                                                        && !text.starts_with('\n')
+                                                    {
+                                                        completed_item_text.push_str("\n\n");
+                                                    }
+                                                    completed_item_text.push_str(text);
                                                 }
                                             }
                                         }
@@ -952,10 +958,10 @@ async fn run_single_turn(
                                         }
                                         let final_text = if let Some(answer) = final_answer_text {
                                             answer
-                                        } else if !completed_item_text.is_empty() {
-                                            completed_item_text
-                                        } else {
+                                        } else if !streamed_text.is_empty() {
                                             streamed_text
+                                        } else {
+                                            completed_item_text
                                         };
                                         let _ = events.send(PanelSessionEvent::TurnCompleted {
                                             final_text: final_text.clone(),

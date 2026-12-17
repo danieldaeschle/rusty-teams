@@ -1300,9 +1300,9 @@ fn handle_session_update(
                 let _ = events.send(PanelSessionEvent::Step("Thinking...".to_owned()));
             }
         }
-        Some("tool_call" | "tool_call_update") => {
+        Some(kind @ ("tool_call" | "tool_call_update")) => {
             *emitted_thinking = false;
-            if !streamed_text.is_empty() {
+            if kind == "tool_call" && !streamed_text.is_empty() {
                 *saw_tool_since_text = true;
             }
             let raw_title = update

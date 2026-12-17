@@ -589,6 +589,23 @@ async fn run_single_turn(
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
 ) -> SingleTurn {
+    match drain_queued_cancel(commands, Some(&proc.session_id)) {
+        PendingCancel::None => {}
+        PendingCancel::Interrupt => {
+            return SingleTurn::Interrupted {
+                partial_text: String::new(),
+                session_id: proc.session_id.clone(),
+                keep_process: true,
+            };
+        }
+        PendingCancel::Shutdown => {
+            return SingleTurn::Shutdown {
+                partial_text: String::new(),
+                session_id: proc.session_id.clone(),
+            };
+        }
+    }
+
     let user_message = json!({
         "type": "user",
         "message": {

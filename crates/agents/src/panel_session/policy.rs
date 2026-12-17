@@ -161,7 +161,14 @@ fn acp_locations_within_root(tool_call: &Value, root: &str) -> bool {
 pub fn is_path_inside_root(candidate: &str, root: &str) -> bool {
     let candidate = candidate.trim();
     let root = root.trim();
-    if candidate.is_empty() || root.is_empty() || candidate.contains('\0') || root.contains('\0') {
+    if candidate.is_empty()
+        || root.is_empty()
+        || candidate.contains('\0')
+        || root.contains('\0')
+        || candidate == "~"
+        || candidate.starts_with("~/")
+        || candidate.starts_with("~\\")
+    {
         return false;
     }
     let Some((root_prefix, root_parts, case_insensitive)) = split_normalized_root(root) else {
@@ -198,29 +205,30 @@ pub fn is_path_inside_root(candidate: &str, root: &str) -> bool {
         } else {
             std::path::PathBuf::from(root).join(joined)
         };
-        if let Some(existing) = nearest_existing_ancestor(&full) {
-            match std::fs::canonicalize(existing) {
-                Ok(canon_existing) => {
-                    if !canon_existing.starts_with(&canon_root) {
-                        return false;
-                    }
-                }
-                Err(_) => return false,
-            }
+        if !verify_host_symlinks(&full, &canon_root) {
+            return false;
         }
     }
     true
 }
 
-fn nearest_existing_ancestor(path: &std::path::Path) -> Option<std::path::PathBuf> {
+/// Walks upward from `path` using `symlink_metadata` (which does not follow symlinks) so a
+/// dangling symlink inside `canon_root` that points outside `canon_root` is detected and rejected
+/// rather than skipped over to its parent directory.
+fn verify_host_symlinks(path: &std::path::Path, canon_root: &std::path::Path) -> bool {
     let mut current = Some(path);
     while let Some(p) = current {
-        if p.exists() {
-            return Some(p.to_path_buf());
+        match std::fs::symlink_metadata(p) {
+            Ok(_) => {
+                return std::fs::canonicalize(p).is_ok_and(|canon| canon.starts_with(canon_root));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                current = p.parent();
+            }
+            Err(_) => return false,
         }
-        current = p.parent();
     }
-    None
+    false
 }
 
 fn extract_windows_drive(path: &str) -> Option<(String, &str)> {
@@ -542,6 +550,8 @@ mod tests {
             AcpPermissionPolicy::ActionBuild,
             root,
         ));
+        assert!(!is_path_inside_root("~/.bashrc", "/workspace/app"));
+        assert!(!is_path_inside_root("~\\.bashrc", "C:\\workspace\\app"));
     }
 
     #[test]

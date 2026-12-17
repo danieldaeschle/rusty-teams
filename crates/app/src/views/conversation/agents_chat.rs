@@ -122,6 +122,9 @@ pub(super) struct AgentsChatPane {
     next_turn_token: u64,
     stop: Option<ActiveTurnStop>,
     persist_tx: Option<tokio::sync::mpsc::UnboundedSender<PanelPersistJob>>,
+    /// In-memory latest snapshot per `(chat_id, agent_id)` so synchronous restores never observe
+    /// stale SQLite state while queued background writes/deletes are still draining.
+    session_snapshots: HashMap<(String, String), Option<SavedPanelSession>>,
     _input_events: Option<Subscription>,
 }
 
@@ -502,6 +505,7 @@ impl ConversationView {
         let events = self.agents_chat._input_events.take();
         let model_cache = std::mem::take(&mut self.agents_chat.model_cache);
         let persist_tx = self.agents_chat.persist_tx.take();
+        let session_snapshots = std::mem::take(&mut self.agents_chat.session_snapshots);
         self.agents_chat = AgentsChatPane {
             input,
             model_cache,
@@ -509,6 +513,7 @@ impl ConversationView {
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
             persist_tx,
+            session_snapshots,
             _input_events: events,
             ..AgentsChatPane::default()
         };
@@ -523,6 +528,9 @@ impl ConversationView {
                 crate::agents::chat_agent_profile(cx)?.id,
             ))
         }) {
+            self.agents_chat
+                .session_snapshots
+                .insert((chat_id.clone(), agent_id.clone()), None);
             let store = self.app.read(cx).store.clone();
             self.enqueue_panel_persist(
                 Box::new(move || delete_panel_session(&store, &chat_id, &agent_id)),
@@ -567,9 +575,15 @@ impl ConversationView {
             self.shutdown_live_session();
             self.agents_chat.generation += 1;
         }
-        self.agents_chat.loaded_key = Some(key);
-        let store = self.app.read(cx).store.clone();
-        if let Some(saved) = find_panel_session(&store, &chat_id, &profile.id) {
+        self.agents_chat.loaded_key = Some(key.clone());
+        let saved = match self.agents_chat.session_snapshots.get(&key) {
+            Some(snapshot) => snapshot.clone(),
+            None => {
+                let store = self.app.read(cx).store.clone();
+                find_panel_session(&store, &chat_id, &profile.id)
+            }
+        };
+        if let Some(saved) = saved {
             self.agents_chat.session_id = saved.session_id;
             self.agents_chat.sent_initial_context = saved.context_sent
                 || (!saved.turns.is_empty() && self.agents_chat.session_id.is_some());
@@ -623,6 +637,10 @@ impl ConversationView {
             turns,
             updated_at: Utc::now(),
         };
+        self.agents_chat.session_snapshots.insert(
+            (chat_id.to_owned(), agent_id.to_owned()),
+            Some(record.clone()),
+        );
         self.enqueue_panel_persist(Box::new(move || upsert_panel_session(&store, record)), cx);
     }
 

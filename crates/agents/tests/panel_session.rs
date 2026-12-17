@@ -193,6 +193,14 @@ while True:
                 fh.write(text + "\n")
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
 
+        if "UNPHASED_MULTI" in text:
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "u1", "delta": "First paragraph."}})
+            emit({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "u1", "text": "First paragraph."}}})
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "u2", "delta": "Second paragraph."}})
+            emit({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "u2", "text": "Second paragraph."}}})
+            emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
+            continue
+
         if "COMMENTARY_AND_FINAL" in text:
             emit({"jsonrpc": "2.0", "method": "item/started", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "agentMessage", "id": "c1", "phase": "commentary"}}})
             emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "c1", "delta": "Checking recent messages..."}})
@@ -787,6 +795,17 @@ async fn codex_app_server_declines_approvals_streams_steps_interrupts_and_falls_
         )),
         "commentary delta must not stream as answer text: {events4:?}"
     );
+    // Turn 5: multiple unphased messages keep all paragraphs separated by \n\n
+    let (tx5, _rx5) = mpsc::unbounded_channel();
+    let outcome5 = session
+        .ask("UNPHASED_MULTI".to_owned(), "FRESH".to_owned(), tx5)
+        .await;
+    match outcome5 {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert_eq!(final_text, "First paragraph.\n\nSecond paragraph.");
+        }
+        other => panic!("expected codex turn 5 completion, got {other:?}"),
+    }
     session.shutdown();
 }
 
