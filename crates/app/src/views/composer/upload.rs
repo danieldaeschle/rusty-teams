@@ -213,6 +213,18 @@ impl Composer {
         }
         cx.notify();
     }
+    pub fn add_proposal_files(&mut self, files: &[mcp::ProposalFile], cx: &mut Context<Self>) {
+        self.make_room(files.len(), cx);
+        for file in files {
+            if let Some(job) = self
+                .tray
+                .add_document(file.name.clone(), file.bytes.clone())
+            {
+                self.start_upload(job, cx);
+            }
+        }
+    }
+
     pub(super) fn make_room(&mut self, needed: usize, cx: &App) {
         if self.tray.items().len() + needed > MAX_ATTACHMENTS {
             let referenced: Vec<u64> = self

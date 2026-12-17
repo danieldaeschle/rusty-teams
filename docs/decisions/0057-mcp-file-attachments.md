@@ -1,0 +1,30 @@
+---
+status: proposed
+date: 2026-12-17
+---
+
+# ADR 0057: MCP drafts keep a snapshot of each attached file
+
+## Context
+
+An agent has to write base64 data token by token. A PDF of a few hundred kilobytes is already too long for that, so an agent on the same computer needs to name the file by its path. But a path can point to different contents by the time the user sends the draft, the app may read files the agent may not, and an agent on another machine has no path to give.
+
+## Decision
+
+Each entry in `write_message.files` is either `{path}`, a file on the app's computer, or `{name, data_base64}`. The app reads a path when the message is written and saves the bytes with the draft either way, using the existing attachment rows with format `application/octet-stream`. The review card shows names and sizes, and the folder of a file the app read itself.
+
+A message with a path always waits for the user, also when review is off or a write window is open. Otherwise an agent misled by a message could send a private file nobody looked at. The agent cannot rename such a file, and the app follows links before it reads: the card shows the name and folder of the file that is really sent. Only absolute paths to a local drive are accepted, so no mapped network drives either. On Windows, opening a network path would sign in to a server the agent picked.
+
+Sending uses the same upload destination and sharing operations as the composer. Editing hands the bytes to the composer, which starts its usual uploads.
+
+## Consequences
+
+An agent in WSL sees other paths than the Windows app, and one on another machine has none in common. Both get an error that points to `data_base64`.
+
+A hard link looks like any other file, so the card shows the name the agent gave. A program on the same computer could also swap a folder for a link in the moment between following links and reading. A symbolic link to a network share is opened to find out where it leads.
+
+Up to four files and four inline images share a 16 MiB decoded budget within the 24 MiB request limit. A restart restores the draft for review. Once uploads succeed, one transaction replaces the pending draft with an outbox message containing the file references. Delivery retries reuse those references.
+
+While files upload, the draft holds its conversation: the agent's next message there is refused until the upload ends, so it can neither replace the files nor arrive before them. When an upload fails or a message that goes out without review cannot be sent, the draft waits for the user and the agent gets a `proposal_held` event. From then on a new message replaces it like any other draft. Write access is checked around every upload only for messages that go out without review. A draft the user sends or edits is the user's own action.
+
+The composer does not save attached files with a draft, whoever attached them. A draft moved there with Edit loses its files when the user changes the conversation or closes the app before sending, and the agent has to write it again.
