@@ -18,6 +18,8 @@ use crate::source::{MeetingDraft, ReactionInfo};
 const EVENT_CAPACITY: usize = 1000;
 const CAPTION_CAPACITY: usize = 2000;
 const PENDING_STATE: &str = "pending";
+/// Written, but not accepted yet: a restart does not bring it back.
+const STORED_STATE: &str = "stored";
 const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
@@ -766,7 +768,12 @@ impl AgentHub {
         if is_uploading(&self.lock(), &proposal.conversation_id) {
             return Err(UPLOAD_RUNNING.to_owned());
         }
-        // Without the lock, so that large files do not block the window while they are stored.
+        self.store_proposal(&proposal)?;
+        self.accept_stored(proposal)
+    }
+
+    /// Without the hub's lock, so that large files do not block the window while they are stored.
+    fn store_proposal(&self, proposal: &Proposal) -> Result<(), String> {
         self.store
             .insert_agent_proposal(&AgentProposalRecord {
                 id: proposal.id.clone(),
@@ -804,23 +811,27 @@ impl AgentHub {
                 session_id: proposal.session_id.clone(),
                 writer: proposal.writer.clone(),
                 created_at: proposal.created_at,
-                state: PENDING_STATE.to_owned(),
+                state: STORED_STATE.to_owned(),
                 resolved_at: None,
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())
+    }
+
+    fn accept_stored(&self, proposal: Proposal) -> Result<Proposal, String> {
         let mut state = self.lock();
         if is_uploading(&state, &proposal.conversation_id) {
             drop(state);
-            // The upload began meanwhile. A restart would bring the stored message back.
-            self.store
-                .set_agent_proposal_state(
-                    &proposal.id,
-                    Outcome::Superseded.state(),
-                    Some(now_millis()),
-                )
-                .map_err(|error| error.to_string())?;
+            // Only frees the space of its files. The next start does it when this fails.
+            let _ = self.store.set_agent_proposal_state(
+                &proposal.id,
+                Outcome::Superseded.state(),
+                Some(now_millis()),
+            );
             return Err(UPLOAD_RUNNING.to_owned());
         }
+        self.store
+            .set_agent_proposal_state(&proposal.id, PENDING_STATE, None)
+            .map_err(|error| error.to_string())?;
         let new_writer = scoped_writer(
             &state,
             proposal.writer.as_deref(),
@@ -2752,7 +2763,7 @@ mod tests {
         propose(&hub, "c2", "another conversation goes on");
     }
 
-    /// Once stored, only a second write keeps a restart from showing it instead of the upload.
+    /// An agent that tries again would write up to 16 MiB each time.
     #[test]
     fn a_message_refused_during_an_upload_is_never_stored() {
         let folder = tempfile::tempdir().unwrap();
@@ -2775,6 +2786,33 @@ mod tests {
         });
         assert!(refused.unwrap_err().contains("uploading"));
         assert_eq!(written(), before);
+    }
+
+    /// The app can close, or a write can fail, at any point after the message is stored.
+    #[test]
+    fn a_restart_keeps_the_upload_when_it_began_while_a_message_was_stored() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let report = propose_file(&hub, false);
+        let next = Proposal {
+            id: "next".into(),
+            text: "next".into(),
+            ..report.clone()
+        };
+        let restored = || {
+            let pending = store.pending_agent_proposals().unwrap();
+            pending
+                .into_iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>()
+        };
+        hub.store_proposal(&next).unwrap();
+        assert!(hub.begin_upload(&report));
+        assert_eq!(restored(), [report.id.clone()]);
+
+        let refused = hub.accept_stored(next);
+        assert!(refused.unwrap_err().contains("uploading"));
+        assert_eq!(restored(), [report.id]);
+        assert_eq!(store.agent_proposal_image_count("next").unwrap(), 0);
     }
 
     #[test]
