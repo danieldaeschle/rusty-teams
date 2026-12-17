@@ -10,14 +10,14 @@ use mcp::{
     MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo, ServerHandle, SourceError,
     SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
-use rmcp::ServiceExt;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
-    ReadResourceRequestParams, ServerResult,
+    ProtocolVersion, ReadResourceRequestParams, ServerResult,
 };
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{Value, json};
 use store::{
     ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, Store, TeamRecord,
@@ -297,10 +297,27 @@ impl Harness {
     }
 
     async fn client(&self) -> RunningService<rmcp::RoleClient, ClientConfig> {
-        let transport = StreamableHttpClientTransport::from_config(
-            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(TOKEN),
-        );
+        let transport = self.transport();
         ClientConfig::default().serve(transport).await.unwrap()
+    }
+
+    async fn discovery_client(&self) -> RunningService<rmcp::RoleClient, ClientConfig> {
+        let transport = self.transport();
+        ClientConfig::default()
+            .serve_with_lifecycle(
+                transport,
+                ClientLifecycleMode::Discover {
+                    preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    fn transport(&self) -> StreamableHttpClientTransport<reqwest::Client> {
+        StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(TOKEN),
+        )
     }
 }
 
@@ -586,6 +603,31 @@ async fn serves_skills_over_the_skills_extension_and_resources() {
     hasher.update(text.as_bytes());
     assert_eq!(digest, format!("sha256:{:x}", hasher.finalize()));
 
+    for params in [None, Some(json!({})), Some(json!({"uri": ""}))] {
+        let error = client
+            .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+                "skills/get",
+                params,
+            )))
+            .await
+            .unwrap_err();
+        let rmcp::ServiceError::McpError(error) = error else {
+            panic!("expected MCP error");
+        };
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+    }
+    let unknown_method = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/unknown",
+            None,
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = unknown_method else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::METHOD_NOT_FOUND);
+
     let missing = client
         .read_resource(ReadResourceRequestParams::new("skill://missing/SKILL.md"))
         .await
@@ -594,6 +636,53 @@ async fn serves_skills_over_the_skills_extension_and_resources() {
         panic!("expected MCP error");
     };
     assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn skills_extension_is_declared_in_discover_with_cacheable_results() {
+    let harness = Harness::start(false).await;
+    let client = harness.discovery_client().await;
+
+    let info = client.peer_info().unwrap();
+    assert_eq!(info.protocol_version, ProtocolVersion::V_2026_07_28);
+    assert!(info.capabilities.resources.is_some());
+    assert_eq!(
+        info.capabilities
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("io.modelcontextprotocol/skills"),
+        Some(&serde_json::Map::new())
+    );
+
+    let listed = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/list",
+            Some(json!({})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(listed) = listed else {
+        panic!("expected custom result");
+    };
+    assert_eq!(listed.0["resultType"], "complete");
+    assert_eq!(listed.0["ttlMs"], 300_000);
+    assert_eq!(listed.0["cacheScope"], "public");
+
+    let resources = client.list_resources(None).await.unwrap();
+    assert_eq!(resources.ttl_ms, Some(300_000));
+    assert_eq!(resources.cache_scope, Some(rmcp::model::CacheScope::Public));
+    assert_eq!(resources.resources[0].name, "teams-catch-up");
+
+    let read = client
+        .read_resource(ReadResourceRequestParams::new(
+            "skill://teams-catch-up/SKILL.md",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(read.ttl_ms, Some(300_000));
+    assert_eq!(read.cache_scope, Some(rmcp::model::CacheScope::Public));
+    assert_eq!(read.contents.len(), 1);
 }
 
 #[tokio::test]
