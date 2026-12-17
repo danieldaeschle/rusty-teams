@@ -478,6 +478,22 @@ pub fn check_mailbox_conflict(
 }
 
 impl AppState {
+    pub fn apply_automatic_replies_if_current(
+        &mut self,
+        replies: &AutomaticRepliesSetting,
+        generation: u64,
+        read_seq: u64,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.out_of_office_generation != generation || read_seq <= self.out_of_office_applied_seq
+        {
+            return false;
+        }
+        self.out_of_office_applied_seq = read_seq;
+        self.apply_automatic_replies(replies, cx);
+        true
+    }
+
     pub fn apply_automatic_replies(
         &mut self,
         replies: &AutomaticRepliesSetting,
@@ -536,12 +552,12 @@ impl AppState {
                         state.mailbox_time_zone = hours.time_zone.clone();
                     }
                     if state.out_of_office_generation == generation
-                        && state.out_of_office_read_seq == read_seq
+                        && read_seq > state.out_of_office_applied_seq
                     {
                         let Some(replies) = &mailbox.automatic_replies else {
                             return Err(tr("out_of_office.load_failed"));
                         };
-                        state.apply_automatic_replies(replies, cx);
+                        state.apply_automatic_replies_if_current(replies, generation, read_seq, cx);
                     }
                     Ok(state
                         .out_of_office
@@ -646,6 +662,7 @@ impl AppState {
                         state.out_of_office_saving = false;
                         state.out_of_office_generation += 1;
                         state.out_of_office_read_seq += 1;
+                        state.out_of_office_applied_seq = state.out_of_office_read_seq;
                         state.out_of_office_snapshot = Some(body);
                         state.apply_saved_out_of_office(settings, cx);
                     });
@@ -656,6 +673,7 @@ impl AppState {
                         state.out_of_office_saving = false;
                         state.out_of_office_generation += 1;
                         state.out_of_office_read_seq += 1;
+                        state.out_of_office_applied_seq = state.out_of_office_read_seq;
                         if let Some(hours) = &mailbox.working_hours
                             && hours.time_zone.is_some()
                         {

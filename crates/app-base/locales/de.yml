@@ -2781,4 +2781,4 @@ out_of_office:
   load_failed: "Abwesenheitseinstellungen konnten nicht geladen werden"
   saving: "Wird gespeichert..."
   save_failed: "Abwesenheitseinstellungen konnten nicht gespeichert werden"
-  conflict: "Die Abwesenheitseinstellungen wurden in Outlook geändert. Prüfen Sie Ihre Eingaben oder speichern Sie erneut zum Überschreiben."
+  conflict: "Die Abwesenheitseinstellungen wurden in Outlook geändert. Die aktuellen Einstellungen wurden neu geladen."

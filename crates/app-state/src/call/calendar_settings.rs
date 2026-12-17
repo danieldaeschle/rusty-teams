@@ -120,11 +120,8 @@ impl AppState {
                             );
                         }
                     }
-                    if state.out_of_office_generation == generation
-                        && state.out_of_office_read_seq == read_seq
-                        && let Some(replies) = &mailbox.automatic_replies
-                    {
-                        state.apply_automatic_replies(replies, cx);
+                    if let Some(replies) = &mailbox.automatic_replies {
+                        state.apply_automatic_replies_if_current(replies, generation, read_seq, cx);
                     }
                 }
                 Err(error) => crate::diagnostics::record(format!(

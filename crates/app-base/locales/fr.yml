@@ -2781,4 +2781,4 @@ out_of_office:
   load_failed: "Impossible de charger les paramètres d'absence"
   saving: "Enregistrement…"
   save_failed: "Impossible d'enregistrer les paramètres d'absence"
-  conflict: "Les paramètres d'absence ont été modifiés dans Outlook. Vérifiez vos modifications ou enregistrez à nouveau pour remplacer."
+  conflict: "Les paramètres d'absence ont été modifiés dans Outlook. Les derniers paramètres ont été rechargés."

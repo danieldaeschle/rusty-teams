@@ -354,7 +354,12 @@ impl OutOfOfficeForm {
                 Ok(()) => window.close_dialog(cx),
                 Err(message) => {
                     form.saving = false;
-                    form.expected_snapshot = form.app.read(cx).out_of_office_snapshot.clone();
+                    if message == tr("out_of_office.conflict")
+                        && let Some(latest) = form.app.read(cx).out_of_office.clone()
+                    {
+                        form.apply_loaded(&latest, window, cx);
+                        form.dirty = false;
+                    }
                     form.error = Some(message);
                     window.refresh();
                     cx.notify();
