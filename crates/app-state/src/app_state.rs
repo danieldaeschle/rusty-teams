@@ -318,6 +318,8 @@ pub struct AppState {
     pub calendar_expanded_groups: Vec<String>,
     /// Mailbox time zone name, written back unchanged with the work hours.
     pub mailbox_time_zone: Option<String>,
+    /// Outlook's "Shorten duration for all events", applied to meetings made from the grid.
+    pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
@@ -583,6 +585,7 @@ impl AppState {
             calendar_mini_month: None,
             calendar_expanded_groups: Vec::new(),
             mailbox_time_zone: None,
+            shorten_events: Default::default(),
             category_presets: if mode.demo {
                 crate::call::week::demo_category_presets()
             } else {
@@ -2071,6 +2074,7 @@ impl AppState {
                 }
                 self.run_pending_calendar_load(cx);
                 self.load_work_hours(cx);
+                self.load_shorten_events(cx);
                 self.load_categories(cx);
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
