@@ -516,29 +516,46 @@ fn check_protocol_version(init_result: &Value) -> Result<(), String> {
     }
 }
 
-/// The model a fresh session of each ACP command starts with (its default), learned from the
-/// sessions this app run created; `None` when a fresh session reports no model. A resumed session
-/// may restore the model it last used, so when the user picks Default the actor sets this one
-/// again.
-static DEFAULT_MODELS: LazyLock<Mutex<HashMap<String, Option<String>>>> =
+/// What a fresh session of an ACP command says about the model it starts with.
+#[derive(Clone)]
+enum DefaultModel {
+    Named(String),
+    /// The agent offers models without saying which one it starts with.
+    Unstated,
+    /// The agent offers no models, so nobody can have picked another one.
+    NoChoice,
+}
+
+/// The default model of each ACP command, learned from the fresh sessions this app run created. A
+/// resumed session may restore the model it last used, so when the user picks Default the actor
+/// sets this one again.
+static DEFAULT_MODELS: LazyLock<Mutex<HashMap<String, DefaultModel>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn default_model_key(profile: &AgentProfile) -> String {
     format!("{:?}\n{}", profile.environment, profile.command)
 }
 
+/// True when a session's setup answer names a model or a way to choose one.
+fn has_models(session_result: &Value) -> bool {
+    current_session_model(session_result).is_some()
+        || find_model_config_option_id(session_result).is_some()
+        || !parse_acp_models(session_result).is_empty()
+}
+
 fn remember_default_model(profile: &AgentProfile, fresh_session_result: &Value) {
+    let default = match current_session_model(fresh_session_result) {
+        Some(model) => DefaultModel::Named(model.to_owned()),
+        None if has_models(fresh_session_result) => DefaultModel::Unstated,
+        None => DefaultModel::NoChoice,
+    };
     if let Ok(mut models) = DEFAULT_MODELS.lock() {
-        models.insert(
-            default_model_key(profile),
-            current_session_model(fresh_session_result).map(str::to_owned),
-        );
+        models.insert(default_model_key(profile), default);
     }
 }
 
-/// `None` while this app run has not seen a fresh session of the command; `Some(None)` when its
-/// fresh sessions report no model.
-fn known_default_model(profile: &AgentProfile) -> Option<Option<String>> {
+/// `None` while this app run has not seen a fresh session of the command.
+fn known_default_model(profile: &AgentProfile) -> Option<DefaultModel> {
     DEFAULT_MODELS
         .lock()
         .ok()?
@@ -874,29 +891,32 @@ async fn spawn_and_initialize(
             }
 
             // A reopened session restores the model it last used. With Default picked, it is set
-            // back to the command's default; an agent that refuses gets a fresh session instead,
-            // which starts on the default, rather than silently keeping another model.
+            // back to the command's default. When the agent refuses, or never said what its
+            // default is, a fresh session starts on it instead of silently keeping another model.
             let mut keep_loaded = loaded.is_some();
             if let Some((loaded_id, loaded_result)) = &loaded
                 && model_override.is_none()
-                && let Some(Some(default)) = known_default_model(&config.profile)
             {
-                match maybe_select_model(
-                    &mut writer,
-                    &mut stdout_reader,
-                    &mut line_buf,
-                    loaded_id,
-                    loaded_result,
-                    &default,
-                    &stderr_tail,
-                    policy,
-                    None,
-                )
-                .await
-                {
-                    Ok(()) => {}
-                    Err(error) if error.is_rejection() => keep_loaded = false,
-                    Err(error) => return Err(error),
+                match known_default_model(&config.profile) {
+                    Some(DefaultModel::Named(default)) => match maybe_select_model(
+                        &mut writer,
+                        &mut stdout_reader,
+                        &mut line_buf,
+                        loaded_id,
+                        loaded_result,
+                        &default,
+                        &stderr_tail,
+                        policy,
+                        None,
+                    )
+                    .await
+                    {
+                        Ok(()) => {}
+                        Err(error) if error.is_rejection() => keep_loaded = false,
+                        Err(error) => return Err(error),
+                    },
+                    Some(DefaultModel::NoChoice) if !has_models(loaded_result) => {}
+                    _ => keep_loaded = false,
                 }
             }
 

@@ -355,7 +355,8 @@ async fn spawn_and_initialize(
         let mut reopened = None;
         if let Some(existing_id) = resume_thread_id {
             // Codex reopens a thread on the model it last used unless the request names one: with
-            // Default picked, the default is named.
+            // Default picked, the default is named. A Codex that does not say what its default is
+            // gets a fresh thread, which starts on it.
             let model = match &requested {
                 Some(model) => Some(model.clone()),
                 None => {
@@ -369,26 +370,30 @@ async fn spawn_and_initialize(
                     .await?
                 }
             };
-            let mut params = thread_params(model.as_deref());
-            params["threadId"] = json!(existing_id);
-            progress.mark_requested();
-            let resume_id = writer.send_request("thread/resume", params).await?;
-            match wait_for_response(
-                &mut writer,
-                &mut stdout_reader,
-                &mut line_buf,
-                &resume_id,
-                &stderr_tail,
-            )
-            .await
-            {
-                Ok(result) => reopened = Some((result, model)),
-                // Only a rejected resume falls back to a fresh thread. A transport failure
-                // means this process is unusable, so it is reported instead of reused.
-                Err(error) if !error.is_rejection() || writer.is_poisoned() => {
-                    return Err(WaitError::Transport(error.into()));
+            if let Some(model) = model {
+                let mut params = thread_params(Some(&model));
+                params["threadId"] = json!(existing_id);
+                progress.mark_requested();
+                let resume_id = writer.send_request("thread/resume", params).await?;
+                match wait_for_response(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &resume_id,
+                    &stderr_tail,
+                )
+                .await
+                {
+                    Ok(result) => reopened = Some((result, Some(model))),
+                    // Only a rejected resume falls back to a fresh thread. A transport failure
+                    // means this process is unusable, so it is reported instead of reused.
+                    Err(error) if !error.is_rejection() || writer.is_poisoned() => {
+                        return Err(WaitError::Transport(error.into()));
+                    }
+                    Err(_) => progress.mark_replaced(events),
                 }
-                Err(_) => progress.mark_replaced(events),
+            } else {
+                progress.mark_replaced(events);
             }
         }
         let (response, model, started_fresh) = match reopened {

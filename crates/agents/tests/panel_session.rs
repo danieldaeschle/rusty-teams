@@ -400,6 +400,10 @@ while True:
                 cli_model = sys.argv[idx + 1]
         current_model = cli_model or "gpt-5-mini"
         result = {"sessionId": session_id, "configOptions": [model_option(current_model)]}
+        if "--no-models" in sys.argv:
+            result["configOptions"] = []
+        elif "--unstated-model" in sys.argv:
+            del result["configOptions"][0]["currentValue"]
         if "--config-modes" in sys.argv:
             # ACP v1: the mode selector is a session config option, without legacy modes.
             result["configOptions"].insert(0, {
@@ -2116,6 +2120,39 @@ async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_s
         }
         other => panic!("expected a fresh completion, got {other:?}"),
     }
+
+    // The agent never says which model a fresh session starts with, or only a reopened one names
+    // its model: what Default means is unknown, so a fresh session is started too.
+    for flags in ["--unstated-model", "--no-models --restores-model"] {
+        let (unknown, events) = ask_reopened(flags, "acp-with-history-4").await;
+        assert!(
+            events.contains(&PanelSessionEvent::SessionReset),
+            "{flags}: {events:?}"
+        );
+        match unknown {
+            PanelTurnOutcome::Completed { final_text, .. } => {
+                assert!(final_text.contains("FRESH"), "{flags}: {final_text}");
+            }
+            other => panic!("{flags}: expected a fresh completion, got {other:?}"),
+        }
+    }
+
+    // An agent without models has no other model to keep: its session is reopened.
+    let (kept, events) = ask_reopened("--no-models", "acp-with-history-5").await;
+    assert!(
+        !events.contains(&PanelSessionEvent::SessionReset),
+        "{events:?}"
+    );
+    match kept {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(
+                final_text.contains("sid=acp-with-history-5"),
+                "{final_text}"
+            );
+            assert!(final_text.contains("SHORT"), "{final_text}");
+        }
+        other => panic!("expected completion, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -2214,8 +2251,8 @@ async fn codex_default_model_is_restored_on_a_reopened_thread() {
         ("-m from-profile", "configured", saved, "from-profile"),
         ("", "configured", saved, "configured-default"),
         ("", "unconfigured", saved, "listed-default"),
-        // A Codex that cannot say what its default is: the thread is still reopened as it was.
-        ("", "no-config-read", saved, "last-used"),
+        // A Codex that cannot say what its default is: a fresh thread starts on it.
+        ("", "no-config-read", saved, "codex-own-default"),
         // A fresh thread starts on the default by itself, and on the profile's model when named.
         ("", "configured", None, "codex-own-default"),
         ("--model=from-profile", "configured", None, "from-profile"),
