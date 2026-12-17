@@ -22,58 +22,56 @@ impl<R: Remote> SyncEngine<R> {
         team_id: &str,
         channel_id: &str,
     ) -> Result<Delta> {
-        let mut previous = self.store.sync_state(channel_id)?.unwrap_or_default();
-        if let Some(link) = previous.delta_link.take() {
+        let previous = self.store.sync_state(channel_id)?.unwrap_or_default();
+        if let Some(link) = previous.delta_link.clone() {
             let start = DeltaStart::Link(link);
-            let with_link = SyncState {
-                delta_link: None,
-                ..previous.clone()
-            };
-            if let Ok(delta) = self
-                .fetch_channel_delta(team_id, channel_id, &with_link, start)
-                .await
-            {
-                return Ok(delta);
+            match self.fetch_channel_delta(team_id, channel_id, start).await {
+                Ok(delta) => return Ok(delta),
+                Err(error) if is_invalid_delta(&error) => {
+                    let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
+                    if latest.delta_link == previous.delta_link {
+                        self.store.set_sync_state(
+                            channel_id,
+                            &SyncState {
+                                delta_link: None,
+                                ..latest
+                            },
+                        )?;
+                    }
+                }
+                Err(error) => return Err(error),
             }
-            self.store.set_sync_state(channel_id, &previous)?;
         }
-        self.refresh_channel_first_page(team_id, channel_id, previous)
-            .await
+        self.refresh_channel_first_page(team_id, channel_id).await
     }
 
-    async fn refresh_channel_first_page(
-        &self,
-        team_id: &str,
-        channel_id: &str,
-        previous: SyncState,
-    ) -> Result<Delta> {
+    async fn refresh_channel_first_page(&self, team_id: &str, channel_id: &str) -> Result<Delta> {
         let started_at = Utc::now();
         let page = self
             .remote
             .channel_messages(team_id, channel_id, self.config.page_size)
             .await?;
         let next_link = page.next_link.clone();
-        let records = thread_records(channel_id, &page.items);
+        let mut records = thread_records(channel_id, &page.items);
         let newest_fetched = records.iter().map(|record| record.created_at).max();
-        let state = match previous.newest_seen {
-            None => SyncState {
+        let oldest_fetched = records.iter().map(|record| record.created_at).min();
+        self.apply_chat_emotions(channel_id, &mut records).await;
+        let mut delta = self.ingest(channel_id, records)?;
+        // Re-read after the network calls so concurrent `load_older_channel` updates stay intact.
+        let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
+        let since = bootstrap_start(latest.newest_seen, started_at);
+        if latest.newest_seen.is_none() {
+            let state = SyncState {
                 newest_seen: newest_fetched,
-                oldest_loaded: records.iter().map(|record| record.created_at).min(),
+                oldest_loaded: oldest_fetched,
                 has_more: next_link.is_some(),
                 older_cursor: next_link,
                 delta_link: None,
-            },
-            // The page may not reach back to `newest_seen`: only a complete delta moves it, or a
-            // failed one would leave a gap that no later delta asks for.
-            Some(_) => previous.clone(),
-        };
-        let mut records = records;
-        self.apply_chat_emotions(channel_id, &mut records).await;
-        let mut delta = self.ingest(channel_id, records)?;
-        self.store.set_sync_state(channel_id, &state)?;
-        let since = bootstrap_start(previous.newest_seen, started_at);
+            };
+            self.store.set_sync_state(channel_id, &state)?;
+        }
         if let Ok(extra) = self
-            .fetch_channel_delta(team_id, channel_id, &state, DeltaStart::Since(since))
+            .fetch_channel_delta(team_id, channel_id, DeltaStart::Since(since))
             .await
         {
             delta.merge(extra);
@@ -85,7 +83,6 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         team_id: &str,
         channel_id: &str,
-        state: &SyncState,
         start: DeltaStart,
     ) -> Result<Delta> {
         let run = self.run_delta(team_id, channel_id, start).await?;
@@ -94,7 +91,8 @@ impl<R: Remote> SyncEngine<R> {
         let newest = records.iter().map(|record| record.created_at).max();
         let delta = self.ingest(channel_id, records)?;
         let newest = newest.filter(|_| run.complete);
-        let newest_seen = match (state.newest_seen, newest) {
+        let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
+        let newest_seen = match (latest.newest_seen, newest) {
             (Some(known), Some(found)) => Some(known.max(found)),
             (known, found) => known.or(found),
         };
@@ -103,7 +101,7 @@ impl<R: Remote> SyncEngine<R> {
             &SyncState {
                 newest_seen,
                 delta_link: run.link,
-                ..state.clone()
+                ..latest
             },
         )?;
         Ok(delta)
@@ -268,6 +266,16 @@ enum DeltaStart {
 /// timeout or throttling.
 fn is_refused(error: &Error) -> bool {
     error_status(error).is_some_and(|status| matches!(status, 400 | 403 | 404 | 410))
+}
+
+/// The stored delta link can no longer be used (rejected/expired token, foreign link, or
+/// unsupported delta endpoint), so clearing it and falling back to a first-page refresh is safe.
+/// Transient network errors (status 0), throttling (429), 5xx, and auth errors keep `delta_link`.
+fn is_invalid_delta(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Unsupported(_) | Error::Graph(graph::Error::ForeignNextLink)
+    ) || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }
 
 fn bootstrap_start(newest_seen: Option<DateTime<Utc>>, started_at: DateTime<Utc>) -> DateTime<Utc> {

@@ -236,7 +236,7 @@ impl NativeHttp {
         let margin = session.config.refresh_margin;
         let lookup = move || async move {
             let started = tokio::time::Instant::now();
-            for app in App::ALL {
+            for app in session.config.apps.iter().copied() {
                 let Ok(Value::String(token)) = session
                     .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
                     .await
@@ -303,7 +303,7 @@ impl NativeHttp {
             // Some Teams fronts answer a bodyless DELETE or POST with 411 Length Required.
             builder = builder.header(reqwest::header::CONTENT_LENGTH, 0);
         }
-        let response = builder.send().await?;
+        let mut response = builder.send().await?;
         let status = response.status().as_u16();
         let retry_after = response
             .headers()
@@ -316,19 +316,12 @@ impl NativeHttp {
                 .get("Content-Type")
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
-            let bytes = response.bytes().await?;
-            if bytes.len() as u64 > self.max_bytes {
-                let body = format!(
-                    "download is {} bytes, over the {} limit",
-                    bytes.len(),
-                    self.max_bytes
-                );
-                return Ok(ApiResponse {
-                    status: 413,
-                    body: Value::String(body),
-                    retry_after: None,
-                });
-            }
+            let bytes = match read_bounded(&mut response, self.max_bytes).await? {
+                Ok(bytes) => bytes,
+                Err(size) => {
+                    return Ok(too_large(size, self.max_bytes));
+                }
+            };
             let body = json!({"base64": STANDARD.encode(&bytes), "contentType": content_type});
             return Ok(ApiResponse {
                 status,
@@ -341,7 +334,14 @@ impl NativeHttp {
             .get("Location")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let text = response.text().await?;
+        let bytes = match read_bounded(&mut response, self.max_bytes).await? {
+            Ok(bytes) => bytes,
+            Err(size) => {
+                return Ok(too_large(size, self.max_bytes));
+            }
+        };
+        let text = String::from_utf8(bytes)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
         let mut body = if text.is_empty() {
             Value::Null
         } else {
@@ -361,6 +361,42 @@ impl NativeHttp {
             body,
             retry_after,
         })
+    }
+}
+
+/// Reads the body incrementally, aborting before buffering unbounded memory if `Content-Length`
+/// or the accumulated chunk bytes exceed `max_bytes`.
+async fn read_bounded(
+    response: &mut reqwest::Response,
+    max_bytes: u64,
+) -> reqwest::Result<std::result::Result<Vec<u8>, u64>> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes
+    {
+        return Ok(Err(len));
+    }
+    let initial_cap = response
+        .content_length()
+        .map(|len| (len as usize).min(1024 * 1024))
+        .unwrap_or(0);
+    let mut bytes = Vec::with_capacity(initial_cap);
+    while let Some(chunk) = response.chunk().await? {
+        let total = bytes.len() as u64 + chunk.len() as u64;
+        if total > max_bytes {
+            return Ok(Err(total));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(Ok(bytes))
+}
+
+fn too_large(size: u64, max_bytes: u64) -> ApiResponse {
+    ApiResponse {
+        status: 413,
+        body: Value::String(format!(
+            "download is {size} bytes, over the {max_bytes} limit"
+        )),
+        retry_after: None,
     }
 }
 
@@ -521,5 +557,66 @@ mod tests {
         let spliced = Request::with_body(Method::Post, "https://x.example/", json!({"t": "@@t@@"}))
             .with_body_token("https://r", "s", "@@t@@");
         assert!(!eligible(&spliced));
+    }
+
+    #[tokio::test]
+    async fn exchange_rejects_oversized_content_length_without_reading_body() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/big.bin", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = vec![0; 4096];
+            let _ = socket.read(&mut head).await;
+            // Advertise 100 MB but never send the body: exchange must reject upfront on headers.
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 104857600\r\n\r\n")
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let http = NativeHttp::new(Duration::from_secs(2), 64).unwrap();
+        let answer = http
+            .exchange(&Request::binary_get(&url), None)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 413);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn exchange_aborts_chunked_response_once_max_bytes_is_exceeded() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/stream.bin", listener.local_addr().unwrap());
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = vec![0; 4096];
+            let _ = socket.read(&mut head).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            // Send 32-byte chunks; 3 chunks (96 bytes) already exceed max_bytes=64, so the client
+            // should return 413 without waiting for the terminating 0-length chunk.
+            let chunk = format!("{:x}\r\n{}\r\n", 32, "a".repeat(32));
+            for _ in 0..4 {
+                if socket.write_all(chunk.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+            let _ = done_rx.await;
+        });
+        let http = NativeHttp::new(Duration::from_secs(2), 64).unwrap();
+        let answer = http
+            .exchange(&Request::binary_get(&url), None)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 413);
+        let _ = done_tx.send(());
+        let _ = server.await;
     }
 }

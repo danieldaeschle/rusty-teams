@@ -107,8 +107,39 @@ impl Transport for CdpTransport {
                 login_pending: has_login_tab(&targets),
                 app_tab_open: App::ALL
                     .iter()
+                    .chain(App::PERSONAL.iter())
                     .any(|&app| find_app_tab(&targets, app).is_some()),
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn diagnose_recognizes_personal_tab() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let body = r#"[{"type":"page","url":"https://teams.live.com/v2/","webSocketDebuggerUrl":"ws://127.0.0.1/1"}]"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+        let transport = CdpTransport::new(&endpoint);
+        let diagnosis = transport.diagnose().await.unwrap();
+        assert!(diagnosis.app_tab_open);
+        assert!(!diagnosis.login_pending);
+        server.await.unwrap();
     }
 }

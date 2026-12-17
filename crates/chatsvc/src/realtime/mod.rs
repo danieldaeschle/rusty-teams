@@ -220,11 +220,15 @@ impl Realtime {
     }
 
     /// Deletes the registration and closes the socket.
-    pub async fn stop(mut self) {
+    pub async fn stop(self) {
+        self.stop_within(STOP_TIMEOUT).await;
+    }
+
+    async fn stop_within(mut self, limit: Duration) {
         if let Some(stop) = self.stop.take() {
             let (done, finished) = oneshot::channel();
-            if stop.send(done).is_ok() {
-                let _ = tokio::time::timeout(STOP_TIMEOUT, finished).await;
+            if stop.send(done).is_ok() && tokio::time::timeout(limit, finished).await.is_err() {
+                self.task.abort();
             }
         }
         let _ = self.task.await;
@@ -239,5 +243,58 @@ impl Stream for Realtime {
         context: &mut Context<'_>,
     ) -> Poll<Option<RealtimeEvent>> {
         self.events.poll_recv(context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    struct DropFlag(Arc<AtomicBool>);
+
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_aborts_a_stuck_task_after_timeout() {
+        let (_output, events) = mpsc::unbounded_channel();
+        let (_callback_output, callbacks) = mpsc::unbounded_channel();
+        let (reply_sender, _replies) = mpsc::unbounded_channel();
+        let (activity, _activity_receiver) = watch::channel(false);
+        let resend = Arc::new(Notify::new());
+        let (stop, mut stop_receiver) = oneshot::channel::<oneshot::Sender<()>>();
+        let aborted = Arc::new(AtomicBool::new(false));
+        let flag = aborted.clone();
+        let task = tokio::spawn(async move {
+            let _guard = DropFlag(flag);
+            // Receive the stop request but hang forever without replying on `done`.
+            let _done = (&mut stop_receiver).await;
+            std::future::pending::<()>().await;
+        });
+        let realtime = Realtime {
+            host: String::new(),
+            events,
+            callbacks: Some(callbacks),
+            replier: CallbackReplier {
+                sender: reply_sender,
+            },
+            activity,
+            resend,
+            stop: Some(stop),
+            task,
+            liveness: Liveness::default(),
+        };
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            realtime.stop_within(Duration::from_millis(50)),
+        )
+        .await
+        .expect("stop returned promptly after aborting stuck task");
+        assert!(aborted.load(Ordering::SeqCst));
     }
 }

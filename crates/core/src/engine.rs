@@ -537,6 +537,7 @@ impl<R: Remote> SyncEngine<R> {
         // edit time (`without_islands`), so the boundary does not move back for it.
         let mut covered_fetched: Option<DateTime<Utc>> = None;
         let mut reached_known = false;
+        let mut ends = false;
         let mut cycled = false;
         for _ in 0..self.config.max_catch_up_pages.max(1) {
             let page = self
@@ -555,7 +556,7 @@ impl<R: Remote> SyncEngine<R> {
             covered_fetched = [covered_fetched, page_covered].into_iter().flatten().min();
             // A link back to a page read in this catch-up would be asked for again and again.
             unfollowed = page.older_unfollowed;
-            let ends = page.next_link.is_none() && !unfollowed;
+            ends = page.next_link.is_none() && !unfollowed;
             cycled = page
                 .next_link
                 .as_ref()
@@ -575,28 +576,41 @@ impl<R: Remote> SyncEngine<R> {
         // no link stored, the next older load walks from the newest page.
         let has_next = link.is_some() || unfollowed || cycled;
         let newest_fetched = collected.iter().map(|record| record.created_at).max();
-        let state = match previous.newest_seen {
-            Some(known) if reached_known => SyncState {
-                newest_seen: Some(known.max(newest_fetched.unwrap_or(known))),
-                ..previous
-            },
-            known => SyncState {
-                newest_seen: [known, newest_fetched].into_iter().flatten().max(),
-                // Stored messages before the gap are islands until older pages reach them. With
-                // no boundary read at all, keep the previous one: hiding every stored message
-                // would leave the chat looking empty when no older load can move it.
-                oldest_loaded: covered_fetched.or(previous.oldest_loaded),
-                has_more: has_next,
-                older_cursor: link,
-                delta_link: None,
-            },
-        };
         let mut collected = collected;
         self.apply_chat_emotions(conversation_id, &mut collected)
             .await;
         let covered = covered_fetched.filter(|_| has_next);
         collected.extend(self.meeting_activities(conversation_id, covered).await);
         let delta = self.ingest_with(conversation_id, collected, false, true)?;
+        // Re-read after the network calls so a concurrent `load_older_chat` updating
+        // `oldest_loaded`, `has_more` or `older_cursor` is not clobbered with pre-network state.
+        let latest = self.store.sync_state(conversation_id)?.unwrap_or_default();
+        let overlaps_latest = latest.newest_seen.is_some_and(|latest_known| {
+            (previous.newest_seen.is_some() && reached_known)
+                || ends
+                || covered_fetched.is_some_and(|covered| covered <= latest_known)
+        });
+        let newest_seen = [latest.newest_seen, previous.newest_seen, newest_fetched]
+            .into_iter()
+            .flatten()
+            .max();
+        let state = if overlaps_latest {
+            SyncState {
+                newest_seen,
+                ..latest
+            }
+        } else {
+            SyncState {
+                newest_seen,
+                // Stored messages before the gap are islands until older pages reach them. With
+                // no boundary read at all, keep the previous one: hiding every stored message
+                // would leave the chat looking empty when no older load can move it.
+                oldest_loaded: covered_fetched.or(latest.oldest_loaded),
+                has_more: has_next,
+                older_cursor: link,
+                delta_link: None,
+            }
+        };
         self.store.set_sync_state(conversation_id, &state)?;
         Ok(delta)
     }

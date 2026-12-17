@@ -17,6 +17,9 @@ pub use write::{
     GoogleEventDraft, google_event_body, google_rsvp_query, google_rsvp_status, rrule_for_repeat,
 };
 
+use std::sync::OnceLock;
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 use reqwest::Client;
 use serde_json::Value;
@@ -27,6 +30,22 @@ use crate::error::{Error, Result};
 const CALENDAR_API: &str = "https://www.googleapis.com/calendar/v3";
 const EVENTS_PAGE_SIZE: u32 = 2500;
 const MAX_EVENT_PAGES: usize = 20;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) fn http_client() -> Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            session::ensure_crypto_provider();
+            Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .expect("Google Calendar HTTP client")
+        })
+        .clone()
+}
 
 fn attendees_with_own_reply(event: &Value, status: &str) -> Option<Vec<Value>> {
     let mut attendees = event.get("attendees")?.as_array()?.clone();
@@ -45,7 +64,7 @@ pub struct GoogleCalendar {
 impl GoogleCalendar {
     pub fn new(access_token: impl Into<String>) -> Self {
         GoogleCalendar {
-            client: Client::new(),
+            client: http_client(),
             access_token: access_token.into(),
         }
     }

@@ -595,7 +595,10 @@ impl Session {
         method: &str,
         params: Value,
     ) -> Result<Option<Value>> {
-        let mut slot = self.tabs[&app].lock().await;
+        let Some(tab) = self.tabs.get(&app) else {
+            return Ok(None);
+        };
+        let mut slot = tab.lock().await;
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
                 return Ok(None);
@@ -625,22 +628,22 @@ impl Session {
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs());
-        let Some(cookies) = self
-            .cdp_in(App::Teams, "Storage.getCookies", json!({}))
-            .await?
-        else {
-            return Ok(false);
-        };
-        let Some(params) = crate::msal_key::persisted_key_cookies(&cookies, now_secs) else {
-            return Ok(false);
-        };
-        let Some(_) = self
-            .cdp_in(App::Teams, "Storage.setCookies", params)
-            .await?
-        else {
-            return Ok(false);
-        };
-        Ok(true)
+        for app in self.config.apps.iter().copied() {
+            let Some(cookies) = self.cdp_in(app, "Storage.getCookies", json!({})).await? else {
+                continue;
+            };
+            let Some(params) = crate::msal_key::persisted_key_cookies(&cookies, now_secs) else {
+                continue;
+            };
+            if self
+                .cdp_in(app, "Storage.setCookies", params)
+                .await?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(crate) async fn evaluate_in(&self, app: App, expression: &str) -> Result<Option<Value>> {
@@ -654,7 +657,10 @@ impl Session {
         expression: &str,
         extra: Duration,
     ) -> Result<Option<Value>> {
-        let mut slot = self.tabs[&app].lock().await;
+        let Some(tab) = self.tabs.get(&app) else {
+            return Ok(None);
+        };
+        let mut slot = tab.lock().await;
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
                 return Ok(None);
@@ -672,7 +678,9 @@ impl Session {
     }
 
     async fn drop_connection(&self, app: App) {
-        *self.tabs[&app].lock().await = None;
+        if let Some(tab) = self.tabs.get(&app) {
+            *tab.lock().await = None;
+        }
     }
 
     async fn drop_all(&self) {
@@ -1128,5 +1136,35 @@ mod tests {
         );
         assert_eq!(retry_wait(Some("-3"), default), default);
         assert_eq!(retry_wait(Some("1e20"), default), default);
+    }
+
+    #[tokio::test]
+    async fn personal_session_does_not_panic_on_teams_lookups_or_persist_msal_key() {
+        let session = Session::with_transport(
+            Arc::new(HoldRecorder::default()),
+            SessionConfig::for_personal(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(session.persist_msal_key().await.unwrap(), false);
+        assert_eq!(
+            session
+                .cdp_in(App::Teams, "Storage.getCookies", json!({}))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(session.evaluate_in(App::Teams, "1").await.unwrap(), None);
+        session.drop_connection(App::Teams).await;
+        let token_err = session
+            .run_with_token(
+                App::Teams,
+                &Scope::graph("User.Read"),
+                "return token;",
+                &json!({}),
+                false,
+            )
+            .await;
+        assert!(matches!(token_err, Err(Error::NoAppTab)), "{token_err:?}");
     }
 }
