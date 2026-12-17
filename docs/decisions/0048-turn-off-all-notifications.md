@@ -1,3 +1,9 @@
+---
+status: proposed
+date: 2026-12-17
+superseded-by:
+---
+
 # ADR 0048: A switch to turn off all notifications
 
 ## Context
