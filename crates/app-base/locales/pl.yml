@@ -57,6 +57,7 @@ settings:
     devices: Urządzenia
     agents: Agenci
     mcp: MCP
+    mqtt: MQTT
     help: Pomoc
     about: Informacje
     agent_runs: "Uruchomienia agentów"
@@ -129,11 +130,13 @@ settings:
     chat_list: "LISTA CZATÓW"
     chats: "CZATY"
     diagnostics: "DIAGNOSTYKA"
+    home_assistant: "HOME ASSISTANT"
     install: "INSTALACJA"
     meetings_and_calls: "SPOTKANIA I POŁĄCZENIA"
     people: "OSOBY"
     ringtones: "DZWONKI"
     server: "SERWER"
+    status: "STAN"
     teams_and_channels: "ZESPOŁY I KANAŁY"
   calendar:
     section_google: GOOGLE
@@ -419,6 +422,33 @@ settings:
     write_detail: "Agenci mogą odpowiadać w powyższych czatach i kanałach"
     wsl_warning: "Agenci w WSL nie mają dostępu do 127.0.0.1 w Windows. Dodaj networkingMode=mirrored do .wslconfig i uruchom wsl --shutdown."
   search_placeholder: "Szukaj w Ustawieniach"
+  mqtt:
+    connected: "Połączono z %{host}:%{port}"
+    connecting: "Oczekiwanie na brokera"
+    connection: "Połączenie"
+    control_warning: "Każdy, kto może publikować na brokerze, może przełączyć kamerę, mikrofon i podniesienie ręki."
+    enabled: "Publikuj mój stan"
+    enabled_detail: "Stan obecności i połączenia trafia do brokera"
+    home_assistant: "Wykrywanie Home Assistant"
+    home_assistant_detail: "Tworzy czujniki stanu oraz przełączniki kamery, mikrofonu i podniesienia ręki; wyłączenie usuwa je przy następnym połączeniu"
+    host: "Broker"
+    host_detail: "Nazwa hosta lub adres IP"
+    last_error: "Nie można połączyć: %{error}"
+    no_server: "Dodaj brokera powyżej, aby rozpocząć publikowanie"
+    off: "Wyłączone - nic nie jest wysyłane"
+    password: "Hasło"
+    password_detail: "Przechowywane w pęku kluczy systemu, jeśli jest dostępny; nigdy nie trafia do logów"
+    port: "Port"
+    port_detail: "Zwykle 1883 lub 8883 z TLS"
+    port_invalid: "Wpisz port od 1 do 65535. Nic nie zostało zapisane."
+    tls: "TLS"
+    tls_detail: "Szyfrowane połączenie z brokerem"
+    topic_prefix: "Prefiks tematów"
+    topic_prefix_detail: "Tematy są pod <prefix>/<node>; przełączniki piszą do /camera/set, /microphone/set i /raise_hand/set"
+    topic_prefix_invalid: "Prefiks tematu nie może zawierać +, # ani znaku null. Nic nie zostało zapisane."
+    topics: "Tematy"
+    username: "Nazwa użytkownika"
+    username_detail: "Pozostaw puste dla anonimowego brokera"
   sound_choice:
     default: "Domyślny"
   ringtone_type:
