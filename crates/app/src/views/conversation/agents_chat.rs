@@ -62,38 +62,90 @@ const RETIRE_GRACE: std::time::Duration = std::time::Duration::from_secs(45);
 
 const STOP_UNCONFIRMED: &str = "The agent's previous process for this chat could not be confirmed stopped, so its session was not reopened. Ask again to start a new session.";
 
-/// Native panel sessions, shared by the main window and every pop-out (all panes of one app).
+/// Native panel sessions, keyed by `(agent id, session id)` and shared by the main window and
+/// every pop-out (all panes of one app run).
 #[derive(Default)]
 struct PanelSessionRegistry {
-    /// `(agent id, session id)` pairs cleared by New chat or handed to a terminal: no pane resumes
-    /// them again.
+    /// Cleared by New chat: no pane resumes them again.
     retired: HashSet<(String, String)>,
-    /// Sessions whose process could not be confirmed stopped: not even a terminal opens them.
+    /// Handed to a terminal, or being handed: no pane runs them any more.
+    handed_off: HashSet<(String, String)>,
+    /// Their process could not be confirmed stopped: not even a terminal opens them.
     unconfirmed: HashSet<(String, String)>,
-    /// Live sessions any pane runs, so a terminal handoff can stop every process that holds one.
+    /// The session each live actor of any pane runs (one entry per actor), so a handoff can stop
+    /// every process that holds the session.
     live: Vec<(String, String, agents::PanelInterruptHandle)>,
 }
 
 impl Global for PanelSessionRegistry {}
 
 impl PanelSessionRegistry {
-    fn is_retired(&self, agent_id: &str, session_id: &str) -> bool {
-        let key = (agent_id.to_owned(), session_id.to_owned());
-        self.retired.contains(&key) || self.unconfirmed.contains(&key)
+    fn key(agent_id: &str, session_id: &str) -> (String, String) {
+        (agent_id.to_owned(), session_id.to_owned())
     }
 
-    fn live_handles(
+    /// No pane may resume the session.
+    fn is_retired(&self, agent_id: &str, session_id: &str) -> bool {
+        let key = Self::key(agent_id, session_id);
+        self.retired.contains(&key) || self.must_stop(agent_id, session_id)
+    }
+
+    /// A process that runs the session must stop: a terminal owns it, or may soon.
+    fn must_stop(&self, agent_id: &str, session_id: &str) -> bool {
+        let key = Self::key(agent_id, session_id);
+        self.handed_off.contains(&key) || self.unconfirmed.contains(&key)
+    }
+
+    fn register_live(
         &mut self,
         agent_id: &str,
         session_id: &str,
-    ) -> Vec<agents::PanelInterruptHandle> {
-        self.live.retain(|(_, _, handle)| !handle.is_closed());
+        handle: agents::PanelInterruptHandle,
+    ) {
+        self.live
+            .retain(|(_, _, known)| !known.same_session(&handle));
+        self.live
+            .push((agent_id.to_owned(), session_id.to_owned(), handle));
+    }
+
+    fn live_handles(&self, agent_id: &str, session_id: &str) -> Vec<agents::PanelInterruptHandle> {
         self.live
             .iter()
-            .filter(|(agent, session, _)| agent == agent_id && session == session_id)
+            .filter(|(agent, session, handle)| {
+                agent == agent_id && session == session_id && !handle.is_closed()
+            })
             .map(|(_, _, handle)| handle.clone())
             .collect()
     }
+}
+
+/// The sessions a closed actor could not confirm stopped: those its stop helper named, and the
+/// session it ran (`label`) when it did not finish its own teardown (it was aborted).
+fn unconfirmed_of(label: Option<&str>, handle: &agents::PanelInterruptHandle) -> Vec<String> {
+    let mut sessions = handle.unconfirmed_sessions();
+    if handle.is_closed()
+        && !handle.finished_cleanly()
+        && let Some(label) = label
+    {
+        sessions.push(label.to_owned());
+    }
+    sessions
+}
+
+/// Shuts the handles (which ran `session_id`) down and waits for them. Returns the sessions whose
+/// process could not be confirmed stopped.
+async fn retire_handles(
+    handles: Vec<agents::PanelInterruptHandle>,
+    session_id: Option<String>,
+) -> Vec<String> {
+    let mut unconfirmed = Vec::new();
+    for handle in handles {
+        handle.shutdown_and_wait(RETIRE_GRACE).await;
+        unconfirmed.extend(unconfirmed_of(session_id.as_deref(), &handle));
+    }
+    unconfirmed.sort();
+    unconfirmed.dedup();
+    unconfirmed
 }
 
 /// A fresh, non-zero generation token for New chat.
@@ -176,7 +228,8 @@ pub(super) struct AgentsChatPane {
     loaded_snapshot_seq: Option<u64>,
     live_session: Option<LivePanelSession>,
     /// Sessions shut down but maybe still tearing down, with the native session each one ran.
-    retiring_sessions: Vec<(Option<String>, agents::PanelInterruptHandle)>,
+    /// Shut-down actors still tearing down: the session each ran, its agent, and its handle.
+    retiring_sessions: Vec<(Option<String>, String, agents::PanelInterruptHandle)>,
     /// The epoch in which Open in terminal waits for the panel's process to exit.
     handoff_pending: Option<u64>,
     /// Agents already told that the panel runs them without their Codex profile.
@@ -413,18 +466,24 @@ impl ConversationView {
         if session_id.is_empty() || self.is_agents_chat_busy() {
             return;
         }
+        self.harvest_closed_sessions(cx);
+        let registry_key = PanelSessionRegistry::key(&agent_id, &session_id);
         if cx
             .default_global::<PanelSessionRegistry>()
             .unconfirmed
-            .contains(&(agent_id.clone(), session_id.clone()))
+            .contains(&registry_key)
         {
             self.app.update(cx, |state, cx| {
                 state.raise_notice(STOP_UNCONFIRMED.to_owned(), None, cx)
             });
             return;
         }
+        // From now on no pane resumes the session, and a pane whose resume reports it ready stops.
+        cx.default_global::<PanelSessionRegistry>()
+            .handed_off
+            .insert(registry_key.clone());
         self.shutdown_live_session();
-        // Every process that holds the session stops first, also one a pop-out still runs.
+        // Every process that holds the session stops first, also one a pop-out runs.
         let mut retiring = self.retiring_handles_for(Some(&session_id));
         retiring.extend(
             cx.default_global::<PanelSessionRegistry>()
@@ -434,25 +493,50 @@ impl ConversationView {
         let key = self.agents_chat.loaded_key.clone();
         self.agents_chat.handoff_pending = Some(epoch);
         cx.notify();
-        let closed = runtime::spawn(async move {
-            let mut confirmed = true;
-            for handle in retiring {
-                confirmed &= handle.shutdown_and_wait(RETIRE_GRACE).await;
-            }
-            confirmed
-        });
         cx.spawn(async move |this, cx| {
-            let confirmed = closed.await.unwrap_or(false);
+            // Wait until no process holds the session, collecting again after each round: a pane
+            // whose resume began before the click registers its process only when it is ready.
+            let mut unconfirmed = Vec::new();
+            let mut handles = retiring;
+            let mut rounds = 0;
+            while !handles.is_empty() && rounds < 3 {
+                rounds += 1;
+                let waited = runtime::spawn(retire_handles(handles, Some(session_id.clone())));
+                unconfirmed.extend(waited.await.unwrap_or_else(|_| vec![session_id.clone()]));
+                handles = this
+                    .update(cx, |this, cx| {
+                        this.harvest_closed_sessions(cx);
+                        let mut open = this.retiring_handles_for(Some(&session_id));
+                        open.extend(
+                            cx.default_global::<PanelSessionRegistry>()
+                                .live_handles(&agent_id, &session_id),
+                        );
+                        open
+                    })
+                    .unwrap_or_default();
+            }
+            if !handles.is_empty() {
+                unconfirmed.push(session_id.clone());
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.agents_chat.handoff_pending == Some(epoch) {
                     this.agents_chat.handoff_pending = None;
                 }
-                if !confirmed {
-                    // The old process may still hold the session: a terminal would drive it too.
-                    let registry = cx.default_global::<PanelSessionRegistry>();
+                let registry = cx.default_global::<PanelSessionRegistry>();
+                for session in &unconfirmed {
                     registry
                         .unconfirmed
-                        .insert((agent_id.clone(), session_id.clone()));
+                        .insert(PanelSessionRegistry::key(&agent_id, session));
+                }
+                if unconfirmed.contains(&session_id) {
+                    // The old process may still hold the session: a terminal would drive it too.
+                    // Nobody reopens it; the store forgets it too.
+                    registry.handed_off.remove(&registry_key);
+                    if this.agents_chat.session_id.as_deref() == Some(session_id.as_str())
+                        && let Some((chat_id, loaded_agent)) = this.agents_chat.loaded_key.clone()
+                    {
+                        this.forget_unconfirmed_session(&chat_id, &loaded_agent, &session_id, cx);
+                    }
                     this.app.update(cx, |state, cx| {
                         state.raise_notice(STOP_UNCONFIRMED.to_owned(), None, cx)
                     });
@@ -462,24 +546,27 @@ impl ConversationView {
                 // The user moved to another chat or started a new one while the old process was
                 // shutting down: the handoff can no longer be recorded, so it is not made.
                 if this.agents_chat.generation != epoch || this.agents_chat.loaded_key != key {
+                    registry.handed_off.remove(&registry_key);
                     cx.notify();
                     return;
                 }
                 // If launching fails the panel keeps the session, to resume it or retry.
-                if crate::agents::open_panel_session(&agent_id, &session_id, cx) {
+                if !crate::agents::open_panel_session(&agent_id, &session_id, cx) {
                     cx.default_global::<PanelSessionRegistry>()
-                        .retired
-                        .insert((agent_id.clone(), session_id.clone()));
-                    if this.agents_chat.session_id.as_deref() == Some(session_id.as_str()) {
-                        this.agents_chat.session_id = None;
-                        this.agents_chat.detached_session = Some(session_id.clone());
-                        this.agents_chat.sent_initial_context = false;
-                        this.agents_chat.seen_message_ids.clear();
-                    }
-                    this.agents_chat.handoff_session_id = Some(session_id.clone());
-                    if let Some((chat_id, loaded_agent)) = this.agents_chat.loaded_key.clone() {
-                        this.persist_agents_chat_tracked(&chat_id, &loaded_agent, cx);
-                    }
+                        .handed_off
+                        .remove(&registry_key);
+                    cx.notify();
+                    return;
+                }
+                if this.agents_chat.session_id.as_deref() == Some(session_id.as_str()) {
+                    this.agents_chat.session_id = None;
+                    this.agents_chat.detached_session = Some(session_id.clone());
+                    this.agents_chat.sent_initial_context = false;
+                    this.agents_chat.seen_message_ids.clear();
+                }
+                this.agents_chat.handoff_session_id = Some(session_id.clone());
+                if let Some((chat_id, loaded_agent)) = this.agents_chat.loaded_key.clone() {
+                    this.persist_agents_chat_tracked(&chat_id, &loaded_agent, cx);
                 }
                 cx.notify();
             });
@@ -689,9 +776,8 @@ impl ConversationView {
     /// Queues the live session's shutdown and remembers it until its teardown has finished, so
     /// nothing reuses its native session while the old process may still hold it.
     fn shutdown_live_session(&mut self) {
-        self.agents_chat
-            .retiring_sessions
-            .retain(|(_, handle)| !handle.is_closed());
+        // Closed entries are pruned by `harvest_closed_sessions`, which first records the
+        // sessions they could not confirm stopped.
         if let Some(live) = self.agents_chat.live_session.take() {
             live.interrupt.shutdown();
             // A session New chat cleared mid-answer is still the one the process holds.
@@ -702,8 +788,36 @@ impl ConversationView {
                 .or_else(|| self.agents_chat.retire_after_turn.clone());
             self.agents_chat
                 .retiring_sessions
-                .push((ran, live.interrupt));
+                .push((ran, live.agent_id.clone(), live.interrupt));
         }
+    }
+
+    /// Drops actors that have finished, after recording in the shared registry every session one
+    /// of them could not confirm stopped. Runs before a session is reused or handed off.
+    fn harvest_closed_sessions(&mut self, cx: &mut Context<Self>) {
+        let mut found = Vec::new();
+        self.agents_chat
+            .retiring_sessions
+            .retain(|(label, agent, handle)| {
+                if !handle.is_closed() {
+                    return true;
+                }
+                for session in unconfirmed_of(label.as_deref(), handle) {
+                    found.push((agent.clone(), session));
+                }
+                false
+            });
+        let registry = cx.default_global::<PanelSessionRegistry>();
+        registry.live.retain(|(agent, session, handle)| {
+            if !handle.is_closed() {
+                return true;
+            }
+            for session in unconfirmed_of(Some(session), handle) {
+                found.push((agent.clone(), session));
+            }
+            false
+        });
+        registry.unconfirmed.extend(found);
     }
 
     /// Handles of sessions still tearing down that ran `session_id`.
@@ -714,10 +828,10 @@ impl ConversationView {
         self.agents_chat
             .retiring_sessions
             .iter()
-            .filter(|(retired, handle)| {
+            .filter(|(retired, _, handle)| {
                 retired.as_deref() == Some(session_id) && !handle.is_closed()
             })
-            .map(|(_, handle)| handle.clone())
+            .map(|(_, _, handle)| handle.clone())
             .collect()
     }
 
@@ -1056,7 +1170,8 @@ impl ConversationView {
                     pane.retire_after_turn = retired;
                 } else if let Some(live) = pane.live_session.take() {
                     live.interrupt.shutdown();
-                    pane.retiring_sessions.push((retired, live.interrupt));
+                    pane.retiring_sessions
+                        .push((retired, live.agent_id.clone(), live.interrupt));
                 }
             }
         }
@@ -1114,18 +1229,24 @@ impl ConversationView {
         &mut self,
         chat_id: &str,
         agent_id: &str,
+        session_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(session_id) = self.agents_chat.session_id.take() else {
-            return;
-        };
-        let registry = cx.default_global::<PanelSessionRegistry>();
-        registry
+        cx.default_global::<PanelSessionRegistry>()
             .unconfirmed
-            .insert((agent_id.to_owned(), session_id.clone()));
+            .insert(PanelSessionRegistry::key(agent_id, session_id));
+        let shows_key = self
+            .agents_chat
+            .loaded_key
+            .as_ref()
+            .is_some_and(|(chat, agent)| chat == chat_id && agent == agent_id);
+        if !shows_key || self.agents_chat.session_id.as_deref() != Some(session_id) {
+            return;
+        }
+        self.agents_chat.session_id = None;
         // The live session was created to resume it (its process never started): replace it.
         self.shutdown_live_session();
-        self.agents_chat.detached_session = Some(session_id);
+        self.agents_chat.detached_session = Some(session_id.to_owned());
         self.agents_chat.sent_initial_context = false;
         self.agents_chat.seen_message_ids.clear();
         self.persist_agents_chat_tracked(chat_id, agent_id, cx);
@@ -1137,9 +1258,11 @@ impl ConversationView {
         if let Some(live) = self.agents_chat.live_session.take() {
             live.interrupt.shutdown();
             let label = ran.map(str::to_owned).unwrap_or_else(|| retired.clone());
-            self.agents_chat
-                .retiring_sessions
-                .push((Some(label), live.interrupt));
+            self.agents_chat.retiring_sessions.push((
+                Some(label),
+                live.agent_id.clone(),
+                live.interrupt,
+            ));
         }
         Some(retired)
     }
@@ -1320,6 +1443,7 @@ impl ConversationView {
 
         // Another window cleared this session (New chat) or handed it to a terminal, or its old
         // process could not be confirmed stopped: start a new one instead of resuming it.
+        self.harvest_closed_sessions(cx);
         if let Some(session_id) = self.agents_chat.session_id.clone()
             && cx
                 .default_global::<PanelSessionRegistry>()
@@ -1327,8 +1451,11 @@ impl ConversationView {
         {
             self.shutdown_live_session();
             self.agents_chat.session_id = None;
+            // Saved now, so the store forgets it even if this turn fails before a new session.
+            self.agents_chat.detached_session = Some(session_id);
             self.agents_chat.sent_initial_context = false;
             self.agents_chat.seen_message_ids.clear();
+            self.persist_agents_chat_tracked(&chat_id, &agent_id, cx);
         }
         let needs_new_live = self.agents_chat.live_session.as_ref().is_none_or(|live| {
             live.interrupt.is_closed()
@@ -1400,7 +1527,9 @@ impl ConversationView {
         let interrupt_handle = live.interrupt.clone();
         // A session shut down earlier may still be tearing down its process; the native session
         // it ran is not resumed again until that has finished.
-        let retiring = self.retiring_handles_for(self.agents_chat.session_id.as_deref());
+        let waited_session = self.agents_chat.session_id.clone();
+        let retiring = self.retiring_handles_for(waited_session.as_deref());
+        let task_waited_session = waited_session.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let task_cancelled = Arc::clone(&cancelled);
         let stop_signal = Arc::new(tokio::sync::Notify::new());
@@ -1417,28 +1546,28 @@ impl ConversationView {
         let outcome_rx = runtime::spawn(async move {
             // Wait for an older process of this session to exit. Stop ends the wait (the handles
             // stay registered, so nothing else resumes the session before it is gone).
-            let retired = async {
-                let mut confirmed = true;
-                for handle in retiring {
-                    confirmed &= handle.shutdown_and_wait(RETIRE_GRACE).await;
-                }
-                confirmed
-            };
-            let confirmed = tokio::select! {
-                confirmed = retired => confirmed,
-                _ = task_stop_signal.notified() => {
-                    return (
-                        agents::PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: None,
-                        },
-                        false,
-                        false,
-                        false,
-                    );
+            let unconfirmed = if retiring.is_empty() {
+                Vec::new()
+            } else {
+                tokio::select! {
+                    unconfirmed = retire_handles(retiring, task_waited_session.clone()) => unconfirmed,
+                    _ = task_stop_signal.notified() => {
+                        return (
+                            agents::PanelTurnOutcome::Interrupted {
+                                partial_text: String::new(),
+                                session_id: None,
+                            },
+                            false,
+                            false,
+                            Vec::new(),
+                        );
+                    }
                 }
             };
-            if !confirmed {
+            if task_waited_session
+                .as_ref()
+                .is_some_and(|session| unconfirmed.contains(session))
+            {
                 return (
                     agents::PanelTurnOutcome::Failed {
                         message: STOP_UNCONFIRMED.to_owned(),
@@ -1446,7 +1575,7 @@ impl ConversationView {
                     },
                     false,
                     false,
-                    true,
+                    unconfirmed,
                 );
             }
             let mut session = session_arc.lock().await;
@@ -1458,7 +1587,7 @@ impl ConversationView {
                     },
                     false,
                     false,
-                    false,
+                    unconfirmed,
                 );
             }
             let ask = session.ask(turn_prompt, fresh_prompt, event_tx);
@@ -1499,13 +1628,14 @@ impl ConversationView {
                     }
                 }
             };
-            (outcome, timed_out, hard_timed_out, false)
+            (outcome, timed_out, hard_timed_out, unconfirmed)
         });
 
         cx.spawn(async move |this, cx| {
             let mut outcome_rx = outcome_rx;
             let mut events_open = true;
-            let mut outcome_result: Option<(agents::PanelTurnOutcome, bool, bool, bool)> = None;
+            let mut outcome_result: Option<(agents::PanelTurnOutcome, bool, bool, Vec<String>)> =
+                None;
 
             loop {
                 tokio::select! {
@@ -1568,10 +1698,11 @@ impl ConversationView {
                 }
             }
 
-            if let Some((outcome, timed_out, hard_timed_out, stop_unconfirmed)) = outcome_result {
+            if let Some((outcome, timed_out, hard_timed_out, unconfirmed)) = outcome_result {
                 let _ = this.update(cx, |this, cx| {
-                    if stop_unconfirmed && generation == this.agents_chat.generation {
-                        this.forget_unconfirmed_session(&chat_id, &agent_id, cx);
+                    // Recorded whatever the pane shows now: no pane reopens these sessions.
+                    for session in &unconfirmed {
+                        this.forget_unconfirmed_session(&chat_id, &agent_id, session, cx);
                     }
                     this.finish_panel_turn(
                         generation,
@@ -1738,23 +1869,36 @@ impl ConversationView {
         }
         match event {
             agents::PanelSessionEvent::SessionReady(session_id) => {
-                if self.agents_chat.retire_after_turn.as_deref() == Some(session_id.as_str())
-                    || cx
-                        .default_global::<PanelSessionRegistry>()
-                        .is_retired(agent_id, &session_id)
-                {
-                    // New chat cleared this session in another view; it is not adopted again.
-                    return;
-                }
+                self.harvest_closed_sessions(cx);
                 if let Some(live) = &self.agents_chat.live_session
                     && live.agent_id == agent_id
                 {
                     let handle = live.interrupt.clone();
-                    cx.default_global::<PanelSessionRegistry>().live.push((
-                        agent_id.to_owned(),
-                        session_id.clone(),
+                    cx.default_global::<PanelSessionRegistry>().register_live(
+                        agent_id,
+                        &session_id,
                         handle,
-                    ));
+                    );
+                }
+                let registry = cx.default_global::<PanelSessionRegistry>();
+                if registry.must_stop(agent_id, &session_id) {
+                    // A terminal took the session (or is about to) while this turn resumed it:
+                    // stop this process instead of driving the session alongside the terminal.
+                    if let Some(live) = self.agents_chat.live_session.take() {
+                        live.interrupt.shutdown();
+                        self.agents_chat.retiring_sessions.push((
+                            Some(session_id),
+                            live.agent_id.clone(),
+                            live.interrupt,
+                        ));
+                    }
+                    return;
+                }
+                if self.agents_chat.retire_after_turn.as_deref() == Some(session_id.as_str())
+                    || registry.is_retired(agent_id, &session_id)
+                {
+                    // New chat cleared this session in another view; it is not adopted again.
+                    return;
                 }
                 self.agents_chat.session_id = Some(session_id);
                 self.agents_chat.detached_session = None;
@@ -3018,5 +3162,31 @@ mod tests {
             assert_eq!(pane.loaded_key.as_ref(), Some(&key));
             assert!(pane.turns.is_empty());
         });
+    }
+
+    #[test]
+    fn the_session_registry_separates_cleared_handed_off_and_unconfirmed_sessions() {
+        use super::PanelSessionRegistry;
+        let mut registry = PanelSessionRegistry::default();
+        registry
+            .retired
+            .insert(PanelSessionRegistry::key("mine", "cleared"));
+        registry
+            .handed_off
+            .insert(PanelSessionRegistry::key("mine", "terminal"));
+        registry
+            .unconfirmed
+            .insert(PanelSessionRegistry::key("mine", "orphan"));
+        // New chat: never resumed, but a streaming answer is left to finish.
+        assert!(registry.is_retired("mine", "cleared"));
+        assert!(!registry.must_stop("mine", "cleared"));
+        // Terminal or unconfirmed: never resumed, and a process running it stops.
+        for session in ["terminal", "orphan"] {
+            assert!(registry.is_retired("mine", session));
+            assert!(registry.must_stop("mine", session));
+        }
+        // Keys are per agent.
+        assert!(!registry.is_retired("other", "terminal"));
+        assert!(!registry.is_retired("mine", "fresh"));
     }
 }

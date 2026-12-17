@@ -379,7 +379,6 @@ pub fn reset_panel_session(
         })
         .map(|index| sessions.remove(index));
     let revision = existing.map_or(1, |session| session.revision + 1);
-    record_panel_generation(store, conversation_id, agent_id, generation)?;
     let cleared = SavedPanelSession {
         conversation_id: conversation_id.to_owned(),
         agent_id: agent_id.to_owned(),
@@ -393,6 +392,10 @@ pub fn reset_panel_session(
     };
     sessions.push(cleared.clone());
     save_panel_sessions(store, &sessions)?;
+    // Recorded only once the reset is stored: a failed reset must not leave a fence the view's
+    // rolled-back generation no longer matches. If only this write fails, the record still fences
+    // stale saves until the session limit evicts it.
+    let _ = record_panel_generation(store, conversation_id, agent_id, generation);
     Ok(cleared)
 }
 

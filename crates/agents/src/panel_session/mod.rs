@@ -5,10 +5,10 @@ mod jsonrpc;
 mod oneshot;
 pub mod policy;
 
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -97,21 +97,31 @@ impl PanelTurnOutcome {
     }
 }
 
+type UnconfirmedSessions = Arc<Mutex<HashSet<String>>>;
+
 tokio::task_local! {
-    /// Set inside a session actor when one of its agent processes could not be confirmed stopped
-    /// (the WSL stop helper failed or timed out), so the native session must not be reopened.
-    static STOP_UNCONFIRMED: Arc<AtomicBool>;
+    /// The native sessions of a session actor whose agent process could not be confirmed stopped
+    /// (the WSL stop helper failed or timed out). They must not be reopened.
+    static STOP_UNCONFIRMED: UnconfirmedSessions;
 }
 
-/// Records, for the actor running this task, that an agent process may still be running.
-pub(crate) fn note_stop_unconfirmed() {
-    let _ = STOP_UNCONFIRMED.try_with(|flag| flag.store(true, Ordering::SeqCst));
+/// Records, for the actor running this task, that a process of `session_id` may still run.
+pub(crate) fn note_stop_unconfirmed(session_id: &str) {
+    let _ = STOP_UNCONFIRMED.try_with(|sessions| {
+        if let Ok(mut sessions) = sessions.lock() {
+            sessions.insert(session_id.to_owned());
+        }
+    });
 }
 
-/// True when this actor could not confirm that one of its agent processes stopped.
-pub(crate) fn stop_unconfirmed() -> bool {
+/// True when this actor could not confirm that a process of `session_id` stopped.
+pub(crate) fn stop_unconfirmed(session_id: &str) -> bool {
     STOP_UNCONFIRMED
-        .try_with(|flag| flag.load(Ordering::SeqCst))
+        .try_with(|sessions| {
+            sessions
+                .lock()
+                .is_ok_and(|sessions| sessions.contains(session_id))
+        })
         .unwrap_or(false)
 }
 
@@ -135,7 +145,7 @@ pub struct PanelInterruptHandle {
     commands: mpsc::UnboundedSender<SessionCommand>,
     closed: tokio::sync::watch::Receiver<bool>,
     abort: tokio::task::AbortHandle,
-    stop_unconfirmed: Arc<AtomicBool>,
+    stop_unconfirmed: UnconfirmedSessions,
 }
 
 impl PanelInterruptHandle {
@@ -149,6 +159,25 @@ impl PanelInterruptHandle {
         let _ = self.commands.send(SessionCommand::Shutdown);
     }
 
+    /// True when both handles drive the same session actor.
+    pub fn same_session(&self, other: &Self) -> bool {
+        self.commands.same_channel(&other.commands)
+    }
+
+    /// True once the actor finished its own teardown. False while it runs, and also after it was
+    /// aborted or panicked: then its process-tree kill and stop helper may not have run.
+    pub fn finished_cleanly(&self) -> bool {
+        *self.closed.borrow()
+    }
+
+    /// Native sessions whose agent process this actor could not confirm stopped.
+    pub fn unconfirmed_sessions(&self) -> Vec<String> {
+        self.stop_unconfirmed
+            .lock()
+            .map(|sessions| sessions.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// True once the session actor has finished, so its agent process has been reaped.
     pub fn is_closed(&self) -> bool {
         *self.closed.borrow() || self.closed.has_changed().is_err()
@@ -159,9 +188,11 @@ impl PanelInterruptHandle {
     /// drops the child process handle, which kills the process, without going through the
     /// actor's command queue. Must run inside the Tokio runtime.
     ///
-    /// Returns true only when every agent process the actor ran is known to have stopped. False
-    /// after an abort (which skips the process-tree kill and the WSL stop helper) or when the WSL
-    /// stop helper failed: the native session may still be open in a process nobody owns.
+    /// Returns true when the actor finished its own teardown and confirmed every process stopped.
+    /// False after an abort (by this or another caller), which skips the process-tree kill and the
+    /// stop helper, or when a WSL stop helper failed ([`Self::unconfirmed_sessions`] names the
+    /// sessions). Only Claude agents in WSL have a stop helper; for other agents a clean finish
+    /// means the launcher process was killed.
     pub async fn shutdown_and_wait(&self, grace: Duration) -> bool {
         self.shutdown();
         if tokio::time::timeout(grace, self.wait_closed())
@@ -170,9 +201,8 @@ impl PanelInterruptHandle {
         {
             self.abort.abort();
             let _ = tokio::time::timeout(Duration::from_secs(2), self.wait_closed()).await;
-            return false;
         }
-        !self.stop_unconfirmed.load(Ordering::SeqCst)
+        self.finished_cleanly() && self.unconfirmed_sessions().is_empty()
     }
 
     /// Resolves when the actor has finished (or was aborted).
@@ -190,7 +220,7 @@ pub struct PanelSession {
     commands: mpsc::UnboundedSender<SessionCommand>,
     session_id: Option<String>,
     closed: tokio::sync::watch::Receiver<bool>,
-    stop_unconfirmed: Arc<AtomicBool>,
+    stop_unconfirmed: UnconfirmedSessions,
     _task: tokio::task::JoinHandle<()>,
 }
 
@@ -207,7 +237,7 @@ impl PanelSession {
         let session_id = config.resume_session_id.clone();
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
         let (closed_tx, closed_rx) = tokio::sync::watch::channel(false);
-        let stop_unconfirmed = Arc::new(AtomicBool::new(false));
+        let stop_unconfirmed = UnconfirmedSessions::default();
         let actor_flag = Arc::clone(&stop_unconfirmed);
         let task = tokio::spawn(async move {
             STOP_UNCONFIRMED

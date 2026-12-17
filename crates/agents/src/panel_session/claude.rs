@@ -20,7 +20,7 @@ use crate::panel_session::{
     read_bounded_line, spawn_stderr_collector, wrap_environment,
 };
 use crate::profile::{AgentProfile, Environment};
-use crate::runner::{command_for, run_stop_invocation};
+use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
 use crate::template::split_command;
 
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
@@ -65,8 +65,11 @@ impl ClaudeProcess {
             if let Some(stop) = wsl_stop_invocation(&self.environment, &self.launch_session_id) {
                 // Killing the Windows launcher does not stop the agent inside WSL: only the helper
                 // does. Try it twice; if it still fails, the session is not reopened.
-                if !run_stop_invocation(&stop).await && !run_stop_invocation(&stop).await {
-                    super::note_stop_unconfirmed();
+                if !run_stop_invocation(&stop).await
+                    && !run_stop_invocation_within(&stop, Duration::from_secs(5)).await
+                {
+                    super::note_stop_unconfirmed(&self.launch_session_id);
+                    super::note_stop_unconfirmed(&self.session_id);
                 }
             }
         }
@@ -444,7 +447,10 @@ async fn execute_turn(
     let mut retried_fresh = false;
     loop {
         let started_fresh = if process.is_none() {
-            if super::stop_unconfirmed() && active_session_id.is_some() {
+            if active_session_id
+                .as_deref()
+                .is_some_and(super::stop_unconfirmed)
+            {
                 // An earlier process of this session may still run inside WSL: never resume it
                 // in a second process. Start a fresh session instead.
                 *active_session_id = None;
