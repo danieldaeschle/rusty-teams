@@ -15,7 +15,7 @@ use crate::panel_session::policy::{
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
     PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, normalized_model_override,
-    normalized_program, race_callback_write, read_bounded_line, wrap_environment,
+    race_callback_write, read_bounded_line, unwrap_launcher_command, wrap_environment,
 };
 use crate::profile::AgentProfile;
 use crate::template::split_command;
@@ -84,30 +84,15 @@ impl ClaudeProcess {
     }
 }
 
-/// Programs that run the package or program named after them.
-const LAUNCHERS: [&str; 6] = ["bun", "bunx", "env", "npx", "pnpm", "pnpx"];
-
 /// How many leading tokens of the command start Claude Code: more than the first when a launcher
-/// runs it (`npx -y @anthropic-ai/claude-code`). Only tokens that can do nothing else are passed.
+/// runs it (`npx -y @anthropic-ai/claude-code`, `pnpm dlx ...`).
 fn program_tokens(tokens: &[String]) -> usize {
-    let launcher = tokens
-        .first()
-        .is_some_and(|token| LAUNCHERS.contains(&normalized_program(token).as_str()));
-    if !launcher {
-        return 1;
+    let (program_idx, program) = unwrap_launcher_command(tokens);
+    if program.starts_with("claude") {
+        program_idx + 1
+    } else {
+        1
     }
-    for (index, token) in tokens.iter().enumerate().skip(1) {
-        let variable = !token.starts_with('-') && token.contains('=');
-        if variable || ["-y", "--yes", "--bun", "dlx", "exec", "x"].contains(&token.as_str()) {
-            continue;
-        }
-        return if normalized_program(token).starts_with("claude") {
-            index + 1
-        } else {
-            1
-        };
-    }
-    1
 }
 
 pub(crate) fn build_claude_panel_invocation(

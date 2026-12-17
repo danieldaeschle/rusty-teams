@@ -19,7 +19,8 @@ use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
     PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, normalized_model_override,
-    race_callback_write, read_bounded_line, resolve_session_cwd, wrap_environment,
+    race_callback_write, read_bounded_line, resolve_session_cwd, unwrap_launcher_command,
+    wrap_environment,
 };
 use crate::profile::{AgentProfile, Environment};
 use crate::template::split_command;
@@ -105,14 +106,23 @@ fn thread_config(user_config: &Value, mcp: Option<&McpEndpoint>) -> Value {
 /// requests, because `codex app-server` accepts the command line flag but does not apply it.
 fn requested_model(config: &PanelSessionConfig) -> Option<String> {
     let tokens = split_command(&config.profile.command);
+    let (program_idx, _) = unwrap_launcher_command(&tokens);
     let from_command = tokens
         .iter()
         .enumerate()
-        .skip(1)
+        .skip(program_idx + 1)
+        .take_while(|(_, token)| *token != "--" && !token.contains("{prompt}"))
         .find_map(|(index, token)| {
             let value = match token.as_str() {
                 "-m" | "--model" => tokens.get(index + 1)?.as_str(),
-                _ => token.strip_prefix("--model=")?,
+                _ => token
+                    .strip_prefix("--model=")
+                    .or_else(|| token.strip_prefix("-m="))
+                    .or_else(|| {
+                        token
+                            .strip_prefix("-m")
+                            .filter(|rest| !token.starts_with("--") && !rest.is_empty())
+                    })?,
             };
             normalized_model_override(Some(value))
         });
@@ -130,10 +140,17 @@ pub(crate) fn build_codex_app_server_invocation(
         .cloned()
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| "codex".to_owned());
+    let (program_idx, _) = unwrap_launcher_command(&raw_tokens);
 
+    // Preserve any leading launcher tokens (`npx -y @openai/codex`) before Codex's own arguments.
     // Codex accepts `-m`/`--model` BEFORE `app-server`, while `-p`/`--profile` is rejected by
     // Codex's `app-server` subcommand validator (only runtime commands like `exec` accept it).
-    let mut args = Vec::new();
+    let mut args: Vec<String> = raw_tokens
+        .iter()
+        .take(program_idx + 1)
+        .skip(1)
+        .cloned()
+        .collect();
     if let Some(model) = requested_model(config) {
         args.extend(["-m".to_owned(), model]);
     }

@@ -394,6 +394,9 @@ fn authorize(
 
 /// More than any answer or model list, and little enough to hold in memory.
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum tool calls accepted in a single model turn so a hostile or buggy API server cannot
+/// trigger thousands of local MCP calls and exhaust memory before the next round.
+pub const MAX_TOOL_CALLS_PER_ROUND: usize = 24;
 
 async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, String> {
     let mut response = request.send().await.map_err(|error| error.to_string())?;
@@ -435,8 +438,13 @@ pub(crate) fn parse_openai(value: &Value) -> Result<ChatReply, String> {
     }
     let message = &value["choices"][0]["message"];
     let text = message["content"].as_str().unwrap_or("").trim().to_owned();
-    let calls = message["tool_calls"]
-        .as_array()
+    let raw_calls = message["tool_calls"].as_array();
+    if raw_calls.is_some_and(|calls| calls.len() > MAX_TOOL_CALLS_PER_ROUND) {
+        return Err(format!(
+            "the model requested too many tool calls in one step (max {MAX_TOOL_CALLS_PER_ROUND})"
+        ));
+    }
+    let calls = raw_calls
         .map(|calls| {
             calls
                 .iter()
@@ -480,6 +488,11 @@ pub(crate) fn parse_anthropic(value: &Value) -> Result<ChatReply, String> {
                 let name = block["name"].as_str().unwrap_or("");
                 if name.is_empty() {
                     continue;
+                }
+                if calls.len() >= MAX_TOOL_CALLS_PER_ROUND {
+                    return Err(format!(
+                        "the model requested too many tool calls in one step (max {MAX_TOOL_CALLS_PER_ROUND})"
+                    ));
                 }
                 let input = &block["input"];
                 calls.push(ToolCall {
@@ -652,5 +665,43 @@ mod tests {
         assert!(!is_non_loopback_http("http://[::1]:11434/v1"));
         assert!(is_non_loopback_http("http://mac-01.lan:11434/v1"));
         assert!(is_non_loopback_http("http://192.168.1.50:8080/v1"));
+    }
+
+    #[test]
+    fn excessive_tool_calls_in_one_turn_are_rejected() {
+        let openai_calls: Vec<Value> = (0..=MAX_TOOL_CALLS_PER_ROUND)
+            .map(|i| {
+                json!({
+                    "id": format!("call_{i}"),
+                    "type": "function",
+                    "function": { "name": "read_messages", "arguments": "{}" }
+                })
+            })
+            .collect();
+        let openai = json!({
+            "choices": [{ "message": { "content": null, "tool_calls": openai_calls } }]
+        });
+        assert!(
+            parse_openai(&openai)
+                .unwrap_err()
+                .contains("too many tool calls")
+        );
+
+        let anthropic_blocks: Vec<Value> = (0..=MAX_TOOL_CALLS_PER_ROUND)
+            .map(|i| {
+                json!({
+                    "type": "tool_use",
+                    "id": format!("toolu_{i}"),
+                    "name": "read_messages",
+                    "input": {}
+                })
+            })
+            .collect();
+        let anthropic = json!({ "content": anthropic_blocks });
+        assert!(
+            parse_anthropic(&anthropic)
+                .unwrap_err()
+                .contains("too many tool calls")
+        );
     }
 }

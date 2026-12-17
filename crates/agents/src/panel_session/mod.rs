@@ -496,16 +496,110 @@ const ACP_SUBCOMMAND_PROGRAMS: [&str; 7] = [
     "openhands",
 ];
 
+/// Programs that run the package or program named after them.
+const LAUNCHERS: [&str; 9] = [
+    "bun", "bunx", "env", "npm", "npx", "pnpm", "pnpx", "uvx", "yarn",
+];
+/// Launcher flags that take no separate value token.
+const LAUNCHER_FLAGS: [&str; 12] = [
+    "-y",
+    "--yes",
+    "-q",
+    "--quiet",
+    "--silent",
+    "--no-install",
+    "--bun",
+    "-i",
+    "--ignore-environment",
+    "dlx",
+    "exec",
+    "x",
+];
+/// Launcher flags that consume the following token as their own argument.
+const LAUNCHER_VALUE_FLAGS: [&str; 4] = ["-p", "--package", "-u", "--unset"];
+
+/// Normalizes a binary or package name (stripping path, Windows extension, npm scope/version)
+/// into the canonical CLI name (`@openai/codex@latest` -> `"codex"`,
+/// `@anthropic-ai/claude-code` -> `"claude"`).
+fn normalized_cli_package(token: &str) -> String {
+    let lower = token.to_ascii_lowercase();
+    let without_version = if let Some(rest) = lower.strip_prefix('@') {
+        if let Some((scope, pkg)) = rest.split_once('/') {
+            let pkg = pkg.split_once('@').map_or(pkg, |(name, _)| name);
+            format!("@{scope}/{pkg}")
+        } else {
+            lower
+        }
+    } else {
+        lower
+            .split_once('@')
+            .map_or(lower.clone(), |(name, _)| name.to_owned())
+    };
+    let name = normalized_program(&without_version);
+    match name.as_str() {
+        "claude-code" => "claude".to_owned(),
+        "gemini-cli" => "gemini".to_owned(),
+        _ => name,
+    }
+}
+
+/// Unwraps leading package/environment launchers (`npx -y @openai/codex`, `pnpm dlx ...`,
+/// `env FOO=1 claude`, `bunx ...`, `yarn dlx ...`, `uvx ...`) and returns
+/// `(index_of_target_program, canonical_program_name)`.
+/// If there is no recognized launcher prefix, returns `(0, normalized_program(tokens[0]))`.
+pub(crate) fn unwrap_launcher_command(tokens: &[String]) -> (usize, String) {
+    let Some(first) = tokens.first() else {
+        return (0, String::new());
+    };
+    let first_norm = normalized_program(first);
+    if !LAUNCHERS.contains(&first_norm.as_str()) {
+        return (0, first_norm);
+    }
+    let mut index = 1;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        if token == "--" {
+            if let Some(next) = tokens.get(index + 1) {
+                return (index + 1, normalized_cli_package(next));
+            }
+            break;
+        }
+        let is_env_var = !token.starts_with('-') && token.contains('=');
+        if is_env_var || LAUNCHER_FLAGS.contains(&token.as_str()) {
+            index += 1;
+            continue;
+        }
+        if LAUNCHER_VALUE_FLAGS.contains(&token.as_str()) {
+            let Some(value) = tokens.get(index + 1) else {
+                break;
+            };
+            if value.starts_with('-') {
+                break;
+            }
+            index += 2;
+            continue;
+        }
+        if token.starts_with("--package=") || token.starts_with("--unset=") {
+            index += 1;
+            continue;
+        }
+        // Only known harmless launcher tokens may stand before the target program; any unknown
+        // flag (such as `--dangerously-skip-permissions`) stops unwrapping so it is never kept.
+        if token.starts_with('-') {
+            break;
+        }
+        return (index, normalized_cli_package(token));
+    }
+    (0, first_norm)
+}
+
 /// Detects the native app-interface protocol for a CLI profile.
 pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
     if profile.output == OutputFormat::Acp {
         return PanelProtocol::Acp;
     }
     let tokens = split_command(&profile.command);
-    let program = tokens
-        .first()
-        .map(|token| normalized_program(token))
-        .unwrap_or_default();
+    let (program_idx, program) = unwrap_launcher_command(&tokens);
     // Recognized ACP command forms only: the `acp` subcommand of an agent known to have one
     // (`goose acp`) or an `--acp` flag among the program's own options. Any other `acp` token is
     // an argument value (`python acp` runs a script, `python -m acp` a module), and an `--acp`
@@ -514,10 +608,12 @@ pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
     if program == "agy"
         || program == "copilot"
         || (ACP_SUBCOMMAND_PROGRAMS.contains(&program.as_str())
-            && tokens.get(1).is_some_and(|token| token == "acp"))
+            && tokens
+                .get(program_idx + 1)
+                .is_some_and(|token| token == "acp"))
         || tokens
             .iter()
-            .skip(1)
+            .skip(program_idx + 1)
             .take_while(|token| *token != "--" && !token.contains("{prompt}"))
             .any(|token| token == "--acp")
     {
@@ -540,14 +636,24 @@ pub fn ignored_panel_profile(profile: &AgentProfile) -> Option<String> {
         return None;
     }
     let tokens = split_command(&profile.command);
+    let (program_idx, _) = unwrap_launcher_command(&tokens);
     tokens
         .iter()
         .enumerate()
-        .skip(1)
+        .skip(program_idx + 1)
+        .take_while(|(_, token)| *token != "--" && !token.contains("{prompt}"))
         .find_map(|(index, token)| {
             let name = match token.as_str() {
                 "-p" | "--profile" => tokens.get(index + 1)?.clone(),
-                _ => token.strip_prefix("--profile=")?.to_owned(),
+                _ => token
+                    .strip_prefix("--profile=")
+                    .or_else(|| token.strip_prefix("-p="))
+                    .or_else(|| {
+                        token
+                            .strip_prefix("-p")
+                            .filter(|rest| !token.starts_with("--") && !rest.is_empty())
+                    })?
+                    .to_owned(),
             };
             (!name.is_empty() && !name.starts_with('-')).then_some(name)
         })
@@ -561,14 +667,17 @@ pub fn ignored_panel_provider(profile: &AgentProfile) -> Option<String> {
         return None;
     }
     let tokens = split_command(&profile.command);
+    let (program_idx, _) = unwrap_launcher_command(&tokens);
     let picks_provider = |setting: &str| {
+        let setting = setting.strip_prefix('=').unwrap_or(setting);
         let key = setting.split('=').next().unwrap_or_default();
         key.contains("provider") || key.contains("base_url") || key.trim() == "profile"
     };
     tokens
         .iter()
         .enumerate()
-        .skip(1)
+        .skip(program_idx + 1)
+        .take_while(|(_, token)| *token != "--" && !token.contains("{prompt}"))
         .find_map(|(index, token)| {
             let found = match token.as_str() {
                 "--oss" | "--local-provider" => true,
@@ -579,10 +688,11 @@ pub fn ignored_panel_provider(profile: &AgentProfile) -> Option<String> {
                     token.starts_with("--local-provider=")
                         || token
                             .strip_prefix("--config=")
+                            .or_else(|| token.strip_prefix("-c="))
                             .or_else(|| {
                                 token
                                     .strip_prefix("-c")
-                                    .filter(|_| !token.starts_with("--"))
+                                    .filter(|rest| !token.starts_with("--") && !rest.is_empty())
                             })
                             .is_some_and(picks_provider)
                 }
@@ -1312,6 +1422,14 @@ mod tests {
                 "--config model_providers.x.base_url=http://localhost",
             ),
             ("codex exec -cprofile=local {prompt}", "-cprofile=local"),
+            (
+                "codex exec -c=model_provider=ollama {prompt}",
+                "-c=model_provider=ollama",
+            ),
+            (
+                "npx -y @openai/codex exec -c=model_provider=ollama {prompt}",
+                "-c=model_provider=ollama",
+            ),
         ] {
             assert_eq!(ignored(command).as_deref(), Some(option), "{command}");
         }
@@ -1350,5 +1468,87 @@ mod tests {
         assert_eq!(plan.run.args, vec!["acp"]);
         assert_eq!(plan.run.stdin.as_deref(), Some("hello acp"));
         assert!(plan.acp.is_some());
+    }
+
+    #[test]
+    fn codex_short_profile_and_launcher_commands_are_detected_and_hardened() {
+        for (command, expected) in [
+            ("codex exec -plocal {prompt}", Some("local")),
+            ("codex exec -p=local {prompt}", Some("local")),
+            ("npx -y @openai/codex exec -plocal {prompt}", Some("local")),
+            ("npx -p @openai/codex codex exec {prompt}", None),
+        ] {
+            let profile = AgentProfile {
+                command: command.to_owned(),
+                output: OutputFormat::Text,
+                ..AgentProfile::codex_host()
+            };
+            assert_eq!(
+                detect_panel_protocol(&profile),
+                PanelProtocol::CodexAppServer,
+                "{command}"
+            );
+            assert_eq!(
+                ignored_panel_profile(&profile).as_deref(),
+                expected,
+                "{command}"
+            );
+        }
+
+        // Package launchers unwrap to the target vendor protocol and preserve hardening.
+        let npx_codex = AgentProfile {
+            command: "npx -y @openai/codex exec --skip-git-repo-check -s workspace-write {prompt}"
+                .to_owned(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(
+            detect_panel_protocol(&npx_codex),
+            PanelProtocol::CodexAppServer
+        );
+        let (inv, _) = codex::build_codex_app_server_invocation(&PanelSessionConfig {
+            profile: npx_codex,
+            working_dir: "~".to_owned(),
+            system_prompt: String::new(),
+            resume_session_id: None,
+            model_override: None,
+            mcp: None,
+            mcp_config_directory: None,
+        });
+        assert_eq!(inv.program, "npx");
+        assert_eq!(
+            &inv.args[..4],
+            ["-y", "@openai/codex", "app-server", "--stdio"]
+        );
+        assert!(!inv.args.contains(&"workspace-write".to_owned()));
+
+        let npx_claude = AgentProfile {
+            command: "npx -y @anthropic-ai/claude-code -p {prompt}".to_owned(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(
+            detect_panel_protocol(&npx_claude),
+            PanelProtocol::ClaudeStreamJson
+        );
+
+        let pnpm_copilot = AgentProfile {
+            command: "pnpm dlx @github/copilot -p {prompt}".to_owned(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(detect_panel_protocol(&pnpm_copilot), PanelProtocol::Acp);
+
+        let npx_cursor = AgentProfile {
+            command: "npx -y cursor-agent -p --yolo {prompt}".to_owned(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        let panel_action = crate::AgentAction::ask_chat("cursor");
+        let plan =
+            crate::build_invocation(&npx_cursor, &panel_action, "hi", "sid-1", None, None).unwrap();
+        assert_eq!(plan.run.program, "npx");
+        assert_eq!(&plan.run.args[..4], ["-y", "cursor-agent", "--mode", "ask"]);
+        assert!(!plan.run.args.contains(&"--yolo".to_owned()));
     }
 }

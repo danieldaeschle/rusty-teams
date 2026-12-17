@@ -23,8 +23,8 @@ use crate::panel_session::policy::{
 use crate::panel_session::{
     CallbackWrite, MAX_STDERR_LINE_BYTES, PanelModelOption, PanelProcess, PanelSessionConfig,
     PanelSessionEvent, PanelTurnOutcome, PendingCancel, SessionCommand, TurnReader,
-    drain_queued_cancel, kill_child_process, normalized_model_override, normalized_program,
-    race_callback_write, read_bounded_line, read_bounded_line_with_limit, resolve_session_cwd,
+    drain_queued_cancel, kill_child_process, normalized_model_override, race_callback_write,
+    read_bounded_line, read_bounded_line_with_limit, resolve_session_cwd, unwrap_launcher_command,
     wrap_environment,
 };
 use crate::parse::RunEvent;
@@ -153,22 +153,30 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
         return Err("the agent command is empty".to_owned());
     };
 
-    let program_name = normalized_program(&program);
-    let args = if program_name == "copilot" {
-        build_copilot_acp_args(&raw_tokens[1..], config.model_override.as_deref())
+    let (program_idx, program_name) = unwrap_launcher_command(&raw_tokens);
+    let mut args: Vec<String> = raw_tokens
+        .iter()
+        .take(program_idx + 1)
+        .skip(1)
+        .cloned()
+        .collect();
+    let tail = raw_tokens.get(program_idx + 1..).unwrap_or(&[]);
+    let agent_args = if program_name == "copilot" {
+        build_copilot_acp_args(tail, config.model_override.as_deref())
     } else {
         let placeholder = |token: &String| token != "{prompt}" && token != "{session_id}";
-        let args: Vec<String> = raw_tokens[1..]
+        let filtered: Vec<String> = tail
             .iter()
             .filter(|token| placeholder(token))
             .cloned()
             .collect();
         if program_name == "agy" {
-            build_agy_acp_args(&args)
+            build_agy_acp_args(&filtered)
         } else {
-            without_unattended_flags(&program_name, args)
+            without_unattended_flags(&program_name, filtered)
         }
     };
+    args.extend(agent_args);
 
     Ok(wrap_environment(
         &config.profile.environment,
@@ -2165,7 +2173,7 @@ mod tests {
             ("gemini --approval-mode=yolo --acp --yolo", "--acp"),
             (
                 "npx -y @github/copilot --acp --allow-all-tools --allow-tool shell",
-                "-y @github/copilot --acp",
+                "-y @github/copilot --acp --stdio --disable-builtin-mcps --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)",
             ),
             ("kiro-cli acp --trust-all-tools", "acp"),
             // Another program's `-f` is its own, and what follows `--` is not an option.

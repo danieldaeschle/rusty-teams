@@ -14,6 +14,7 @@ fn plan(program: &str, args: &[&str], stdin: Option<&str>) -> RunPlan {
             stdin: stdin.map(str::to_string),
         },
         stop: None,
+        launch_marker: None,
         cleanup: Vec::new(),
         acp: None,
     }

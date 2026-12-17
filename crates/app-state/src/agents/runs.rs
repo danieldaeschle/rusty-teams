@@ -75,6 +75,10 @@ pub struct LaunchedAs {
     /// [`AgentProfile::destination`] of the agent that was started.
     #[serde(default)]
     pub destination: Option<String>,
+    /// Per-launch WSL environment marker (`RUSTY_TEAMS_RUN`), distinct from `session_id` so
+    /// stopping a continuation never sweeps processes left by an earlier successful run.
+    #[serde(default)]
+    pub launch_marker: Option<String>,
 }
 
 /// What [`AgentRuns::spawn`] starts.
@@ -86,6 +90,7 @@ struct Launch {
 
 impl Launch {
     fn new(plan: agents::RunPlan, profile: &AgentProfile) -> Self {
+        let launch_marker = plan.launch_marker.clone();
         Launch {
             plan,
             format: profile.output,
@@ -95,6 +100,7 @@ impl Launch {
                 acp: profile.output == agents::OutputFormat::Acp,
                 teams_mcp: profile.uses_teams_mcp(),
                 destination: profile.destination(),
+                launch_marker,
             },
         }
     }
@@ -452,11 +458,17 @@ impl AgentRuns {
                 .find(|run| run.id == run_id)
                 .is_some_and(|run| can_resume(&settings, run))
         });
+        let kill_ids: HashSet<u64> = restored.kills.iter().map(|(id, _)| *id).collect();
         for run in runs.iter_mut() {
             if restored.resume_queue.contains(&run.id) {
                 run.push_step(resumed_step());
             } else if restored.interrupted.contains(&run.id) {
                 run.mark_interrupted();
+                // Persist ownership before scheduling asynchronous cleanup so another exit
+                // mid-recovery cannot lose track of an unconfirmed process.
+                if kill_ids.contains(&run.id) {
+                    run.unconfirmed_stop = true;
+                }
             }
         }
         let (lanes, resume_queue, startup_kills) = (
@@ -734,7 +746,7 @@ impl AgentRuns {
     /// True when "Open session" can do something for this run.
     pub fn can_open(&self, run: &AgentRun) -> bool {
         let started = self.started_run_of(run);
-        self.settings.can_open_session(&run.agent_id)
+        self.settings.can_open_session(&started.agent_id)
             && started.agent_session_id().is_some_and(|session_id| {
                 !started.is_acp()
                     || (agents::can_open_session_id(session_id) && self.agent_unchanged(started))
@@ -761,8 +773,9 @@ impl AgentRuns {
             raise_notice(tr("agent_run.still_working"), cx);
             return false;
         }
-        let session_id = self.started_run_of(run).agent_session_id();
-        open_run_session(run, session_id.unwrap_or_default(), &self.settings, cx);
+        let started = self.started_run_of(run);
+        let session_id = started.agent_session_id();
+        open_run_session(started, session_id.unwrap_or_default(), &self.settings, cx);
         true
     }
 
@@ -1177,6 +1190,11 @@ impl AgentRuns {
             .filter(|profile| profile.is_chat())
         {
             self.mark_launching(run_id);
+            if let Err(message) = self.validate_continuation(&run, &profile) {
+                self.finish(run_id, Some(failed_outcome(message)), cx);
+                self.persist(cx);
+                return;
+            }
             let endpoint = mcp_bridge::endpoint(cx);
             self.spawn_chat(run_id, profile, prompt, endpoint, cx);
             self.persist(cx);
@@ -1189,6 +1207,20 @@ impl AgentRuns {
             Err(message) => self.finish(run_id, Some(failed_outcome(message)), cx),
         }
         self.persist(cx);
+    }
+
+    /// Rejects a continuation (`sent_to`) whose action now points to a different or incompatible
+    /// backend (for example an ACP session reassigned to an API agent or another CLI profile).
+    fn validate_continuation(&self, run: &AgentRun, profile: &AgentProfile) -> Result<(), String> {
+        if run.sent_to.is_none() {
+            return Ok(());
+        }
+        let started = self.started_run_of(run);
+        let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
+        if profile.is_chat() || (acp && !launched_like(started, profile)) {
+            return Err(tr("agent_run.agent_changed"));
+        }
+        Ok(())
     }
 
     fn launch_plan(&self, run: &AgentRun, prompt: &str, cx: &App) -> Result<Launch, String> {
@@ -1205,11 +1237,7 @@ impl AgentRuns {
             .iter()
             .find(|profile| profile.id == run.agent_id)
             .ok_or_else(|| tr("agent_run.agent_gone"))?;
-        let started = self.started_run_of(run);
-        let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
-        if run.sent_to.is_some() && acp && !launched_like(started, profile) {
-            return Err(tr("agent_run.agent_changed"));
-        }
+        self.validate_continuation(run, profile)?;
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
             ..action
@@ -1734,6 +1762,7 @@ pub(super) mod tests {
                 acp: true,
                 teams_mcp,
                 destination: None,
+                launch_marker: None,
             }),
             native_session_id: native.map(str::to_owned),
             ..finished_run(id)
@@ -1846,6 +1875,7 @@ pub(super) mod tests {
                 acp: true,
                 teams_mcp: false,
                 destination: None,
+                launch_marker: None,
             }),
             ..finished_run(1)
         };
@@ -1912,6 +1942,7 @@ pub(super) mod tests {
                 acp: false,
                 teams_mcp: false,
                 destination: None,
+                launch_marker: None,
             }),
             unconfirmed_stop: true,
             ..finished_run(id)
@@ -3291,5 +3322,86 @@ pub(super) mod tests {
         assert_eq!(format_elapsed(Duration::from_secs(42)), "0:42");
         assert_eq!(format_elapsed(Duration::from_secs(631)), "10:31");
         assert_eq!(finished_run(1).elapsed_text(), "1:00");
+    }
+
+    #[gpui_kit::test]
+    fn retrying_an_acp_continuation_reassigned_to_an_api_agent_is_refused(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        let retried = cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let mut api = agents::AgentProfile::ollama();
+                api.id = "api-agent".to_owned();
+                let acp_profile = agents::AgentProfile {
+                    id: "acp-a".to_owned(),
+                    name: "ACP A".to_owned(),
+                    command: "kiro-cli acp".to_owned(),
+                    output: agents::OutputFormat::Acp,
+                    open_session_command: "term --resume {session_id}".to_owned(),
+                    ..agents::AgentProfile::default()
+                };
+                let acp_b = agents::AgentProfile {
+                    id: "acp-b".to_owned(),
+                    name: "ACP B".to_owned(),
+                    command: "other-cli acp".to_owned(),
+                    output: agents::OutputFormat::Acp,
+                    open_session_command: String::new(),
+                    ..agents::AgentProfile::default()
+                };
+                runs.settings
+                    .agents
+                    .extend([acp_profile.clone(), acp_b, api]);
+                runs.settings.actions[0].agent_id = "api-agent".to_owned();
+
+                let origin = AgentRun {
+                    agent_id: "acp-a".to_owned(),
+                    action_id: "ask".to_owned(),
+                    message_id: "m1".to_owned(),
+                    session_id: "app-sid-1".to_owned(),
+                    native_session_id: Some("native-1".to_owned()),
+                    launched_as: Some(LaunchedAs {
+                        environment: agents::Environment::Host,
+                        acp: true,
+                        teams_mcp: true,
+                        destination: acp_profile.destination(),
+                        launch_marker: None,
+                    }),
+                    ..finished_run(1)
+                };
+                let failed_cont = AgentRun {
+                    agent_id: "acp-b".to_owned(),
+                    action_id: "ask".to_owned(),
+                    message_id: "m1".to_owned(),
+                    session_id: "app-sid-1".to_owned(),
+                    launched: false,
+                    launched_as: None,
+                    sent_to: Some(SessionTarget {
+                        session_id: "app-sid-1".to_owned(),
+                        working_dir: origin.working_dir.clone(),
+                        inbox: None,
+                    }),
+                    state: RunState::Failed {
+                        message: "failed".to_owned(),
+                        log: Vec::new(),
+                    },
+                    ..finished_run(2)
+                };
+                runs.runs.extend([origin, failed_cont.clone()]);
+                runs.next_id = 3;
+
+                // Opening the rejected continuation uses the originating agent (`acp-a`), not `acp-b`.
+                assert!(runs.can_open(&failed_cont));
+
+                runs.retry(2, cx).unwrap()
+            })
+        });
+        wait_until_finished(cx, &runs, retried);
+        cx.update(|cx| {
+            let run = runs.read(cx).get(retried).unwrap();
+            assert!(!run.launched);
+            assert!(matches!(
+                run.state,
+                RunState::Failed { ref message, .. } if *message == tr("agent_run.agent_changed")
+            ));
+        });
     }
 }

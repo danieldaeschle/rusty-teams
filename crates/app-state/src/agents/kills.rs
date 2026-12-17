@@ -13,7 +13,10 @@ const RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocation> {
     let launch_id = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
     let in_distro = match &run.launched_as {
-        Some(launched) => agents::wsl_run_stop_invocation(&launched.environment, true, launch_id),
+        Some(launched) => {
+            let marker = launched.launch_marker.as_deref().unwrap_or(launch_id);
+            agents::wsl_run_stop_invocation(&launched.environment, true, marker)
+        }
         // Saved before launches were recorded and tagged: a CLI run of the agent it names.
         None => settings
             .agents
@@ -79,9 +82,27 @@ mod tests {
             acp: true,
             teams_mcp: false,
             destination: None,
+            launch_marker: None,
         });
         assert_eq!(stop_of(&run), expected(ProcessMark::Unknown));
         run.process_identity = Some("123".to_owned());
         assert_eq!(stop_of(&run), expected(ProcessMark::Identity("123")));
+
+        // A WSL launch with a distinct per-launch marker stops only that marker, never the
+        // session id (so stopping a continuation never sweeps an earlier successful Build).
+        let wsl = agents::Environment::Wsl {
+            distro: Some("Ubuntu".to_owned()),
+        };
+        run.launched_as = Some(LaunchedAs {
+            environment: wsl.clone(),
+            acp: false,
+            teams_mcp: true,
+            destination: None,
+            launch_marker: Some("launch-marker-2".to_owned()),
+        });
+        assert_eq!(
+            stop_of(&run),
+            agents::wsl_run_stop_invocation(&wsl, true, "launch-marker-2")
+        );
     }
 }

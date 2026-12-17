@@ -60,6 +60,9 @@ pub struct AcpActionConfig {
 pub struct RunPlan {
     pub run: Invocation,
     pub stop: Option<Invocation>,
+    /// Per-launch WSL environment marker (`RUSTY_TEAMS_RUN`), distinct from `session_id` so
+    /// stopping a continuation never sweeps processes left by an earlier successful run.
+    pub launch_marker: Option<String>,
     pub cleanup: Vec<PathBuf>,
     pub acp: Option<AcpActionConfig>,
 }
@@ -328,15 +331,18 @@ pub fn build_invocation(
                     stdin,
                 },
                 stop: None,
+                launch_marker: None,
                 cleanup,
                 acp,
             })
         }
         Environment::Wsl { .. } => {
-            // Tagged with the session id: not every agent names the session on its command line,
-            // and a stop that looked there would take an agent it did not find as gone.
-            let mut args = wsl_tracked_launch_args(&profile.environment, session_id);
-            let stop = tracked_stop_invocation(&profile.environment, session_id);
+            // Tagged with a distinct per-launch marker: not every agent names the session on its
+            // command line, and reusing `session_id` across continuations would let a later stop
+            // sweep background processes left by an earlier successful run.
+            let marker = new_wsl_marker();
+            let mut args = wsl_tracked_launch_args(&profile.environment, &marker);
+            let stop = tracked_stop_invocation(&profile.environment, &marker);
             args.push(working_dir);
             args.extend(tokens);
             Ok(RunPlan {
@@ -347,6 +353,7 @@ pub fn build_invocation(
                     stdin,
                 },
                 stop: Some(stop),
+                launch_marker: Some(marker),
                 cleanup,
                 acp,
             })
@@ -605,12 +612,15 @@ mod tests {
         };
         let action = AgentAction::answer_this("claude");
         let plan = build_invocation(&profile, &action, "hi there", "sid-1", None, None).unwrap();
+        let marker = plan.launch_marker.clone().expect("WSL launch marker");
+        assert_ne!(marker, "sid-1");
+        let run_tag = format!("RUSTY_TEAMS_RUN={marker}");
         let expected_args: Vec<String> = [
             "-d",
             "Ubuntu",
             "-e",
             "env",
-            "RUSTY_TEAMS_RUN=sid-1",
+            run_tag.as_str(),
             "sh",
             "-lc",
             WSL_SCRIPT,
@@ -644,7 +654,7 @@ mod tests {
                 "-c",
                 WSL_TRACKED_STOP_SCRIPT,
                 "sh",
-                "sid-1"
+                marker.as_str()
             ]
             .map(String::from)
         );
@@ -939,12 +949,15 @@ mod tests {
         let action = AgentAction::answer_this("claude");
         let plan =
             resume_invocation(&profile, &action, "go on", "sid-9", None, None, None).unwrap();
+        let marker = plan.launch_marker.clone().expect("WSL launch marker");
+        assert_ne!(marker, "sid-9");
+        let run_tag = format!("RUSTY_TEAMS_RUN={marker}");
         let expected_args: Vec<String> = [
             "-d",
             "Ubuntu",
             "-e",
             "env",
-            "RUSTY_TEAMS_RUN=sid-9",
+            run_tag.as_str(),
             "sh",
             "-lc",
             WSL_SCRIPT,
@@ -974,7 +987,7 @@ mod tests {
                 "-c",
                 WSL_TRACKED_STOP_SCRIPT,
                 "sh",
-                "sid-9"
+                marker.as_str()
             ]
             .map(String::from)
         );
@@ -1016,11 +1029,15 @@ mod tests {
         let resume =
             |native| resume_invocation(&profile, &action, "x", "sid-1", native, None, None);
         let plan = resume(Some("session_42")).unwrap();
-        assert!(plan.run.args.contains(&"RUSTY_TEAMS_RUN=sid-1".to_owned()));
+        let marker = plan.launch_marker.clone().expect("WSL launch marker");
+        assert_ne!(marker, "sid-1");
+        assert!(plan.run.args.contains(&format!("RUSTY_TEAMS_RUN={marker}")));
         assert_eq!(
             plan.stop,
-            wsl_run_stop_invocation(&profile.environment, true, "sid-1")
+            wsl_run_stop_invocation(&profile.environment, true, &marker)
         );
+        let second = resume(Some("session_42")).unwrap();
+        assert_ne!(second.launch_marker, plan.launch_marker);
         let acp = plan.acp.expect("ACP plan");
         assert_eq!(acp.resume_session_id.as_deref(), Some("session_42"));
         assert_eq!(resume(None), Err(InvocationError::CannotResume));
@@ -1477,6 +1494,9 @@ mod tests {
         });
         let action = AgentAction::answer_this("kiro");
         let plan = build_invocation(&profile, &action, "p", "sid-5", None, None).unwrap();
+        let marker = plan.launch_marker.clone().expect("WSL launch marker");
+        assert_ne!(marker, "sid-5");
+        let run_tag = format!("RUSTY_TEAMS_RUN={marker}");
         assert_eq!(plan.run.program, WSL_PROGRAM);
         assert_eq!(
             plan.run.args,
@@ -1485,7 +1505,7 @@ mod tests {
                 "Ubuntu",
                 "-e",
                 "env",
-                "RUSTY_TEAMS_RUN=sid-5",
+                run_tag.as_str(),
                 "sh",
                 "-lc",
                 WSL_SCRIPT,
@@ -1508,7 +1528,7 @@ mod tests {
                 "-c",
                 WSL_TRACKED_STOP_SCRIPT,
                 "sh",
-                "sid-5"
+                marker.as_str()
             ]
             .map(String::from)
         );
@@ -1516,7 +1536,7 @@ mod tests {
         // The stop rebuilt from the launch, and the one used after a restart, are the same.
         assert_eq!(wsl_tracked_stop(&plan.run), Some(stop.clone()));
         let saved_stop =
-            |environment, tagged| wsl_run_stop_invocation(environment, tagged, "sid-5");
+            |environment, tagged| wsl_run_stop_invocation(environment, tagged, &marker);
         assert_eq!(saved_stop(&profile.environment, true), Some(stop));
         // A CLI agent is tagged too, also one that names no session.
         let claude = AgentProfile::claude_wsl();
@@ -1527,8 +1547,12 @@ mod tests {
         };
         for profile in [&claude, &unnamed] {
             let plan = build_invocation(profile, &action, "p", "sid-5", None, None).unwrap();
+            let marker = plan.launch_marker.as_deref().expect("WSL launch marker");
             assert_eq!(wsl_tracked_stop(&plan.run), plan.stop);
-            assert_eq!(saved_stop(&profile.environment, true), plan.stop);
+            assert_eq!(
+                wsl_run_stop_invocation(&profile.environment, true, marker),
+                plan.stop
+            );
         }
         // A run saved before that is looked for by its session.
         let untagged = saved_stop(&claude.environment, false).unwrap();

@@ -55,11 +55,8 @@ pub(crate) fn is_cursor_unattended_flag(program: &str, flag: &str) -> bool {
 }
 
 fn program_of(command: &str) -> String {
-    let program = crate::template::split_command(command)
-        .into_iter()
-        .next()
-        .unwrap_or_default();
-    crate::panel_session::normalized_program(&program)
+    let tokens = crate::template::split_command(command);
+    crate::panel_session::unwrap_launcher_command(&tokens).1
 }
 
 /// True when the command runs the Codex, Cursor or Antigravity CLI, which fail on Claude Code flags.
@@ -79,8 +76,10 @@ fn takes_claude_flags(profile: &AgentProfile) -> bool {
 /// `--approve-mcps` starts every MCP server of the user's own, so the panel leaves such options
 /// out and asks for the read-only `ask` mode (`agent --help` describes all of these).
 fn read_only_cursor(tokens: Vec<String>) -> Vec<String> {
+    let (program_idx, _) = crate::panel_session::unwrap_launcher_command(&tokens);
+    let prefix_len = (program_idx + 1).min(tokens.len());
     let mut tokens = tokens.into_iter();
-    let mut kept: Vec<String> = tokens.next().into_iter().collect();
+    let mut kept: Vec<String> = tokens.by_ref().take(prefix_len).collect();
     kept.extend(["--mode", "ask"].map(String::from));
     while let Some(token) = tokens.next() {
         // What follows is the prompt, whatever it looks like.

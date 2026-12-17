@@ -105,27 +105,38 @@ pub async fn ask_chat(
         None => Vec::new(),
     };
     let mut messages = vec![ChatMessage::user(prompt)];
+    let mut budget = ToolBudget::default();
     for _ in 0..ASK_ROUNDS {
         match next_turn(&profile, agents::CHAT_ASK_SYSTEM, &messages, &specs).await? {
             ChatReply::Text(text) => return Ok(with_warning(text, warning)),
             ChatReply::Tools { text, calls } => {
+                if calls.len() > agents::MAX_TOOL_CALLS_PER_ROUND {
+                    return Err("stopped after too many tool calls".to_owned());
+                }
                 messages.push(ChatMessage::assistant(text, calls.clone()));
                 for call in calls {
+                    if !budget.take_call() {
+                        return Err("stopped after too many tool calls".to_owned());
+                    }
                     if let Some(steps) = &steps {
                         let _ = steps.send(call.name.clone());
                     }
-                    let result = match &session {
-                        Some(session) if is_api_panel_tool(&call.name) => session
-                            .call(&call.name, &call.arguments)
-                            .await
-                            .map_or_else(|error| error, untrusted),
-                        Some(_) => {
-                            "that tool is not available in the Agents panel; use read-only tools"
-                                .to_owned()
+                    let result = if budget.exhausted() {
+                        TOOL_BUDGET_EXHAUSTED.to_owned()
+                    } else {
+                        match &session {
+                            Some(session) if is_api_panel_tool(&call.name) => session
+                                .call(&call.name, &call.arguments)
+                                .await
+                                .map_or_else(|error| error, untrusted),
+                            Some(_) => {
+                                "that tool is not available in the Agents panel; use read-only tools"
+                                    .to_owned()
+                            }
+                            None => "tools are not available".to_owned(),
                         }
-                        None => "tools are not available".to_owned(),
                     };
-                    messages.push(ChatMessage::tool(call.id, result));
+                    messages.push(ChatMessage::tool(call.id, budget.cap_result(result)));
                 }
             }
         }
@@ -171,6 +182,7 @@ pub async fn run_chat(
         None => Vec::new(),
     };
     let mut messages = vec![ChatMessage::user(prompt)];
+    let mut budget = ToolBudget::default();
     let mut stop_armed = true;
     for _ in 0..ROUNDS {
         let turn = tokio::select! {
@@ -195,22 +207,88 @@ pub async fn run_chat(
                 };
             }
             Ok(ChatReply::Tools { text, calls }) => {
+                if calls.len() > agents::MAX_TOOL_CALLS_PER_ROUND {
+                    return failed("stopped after too many tool calls".to_owned());
+                }
                 messages.push(ChatMessage::assistant(text, calls.clone()));
                 for call in calls {
+                    if !budget.take_call() {
+                        return failed("stopped after too many tool calls".to_owned());
+                    }
                     let _ = events.send(RunUpdate::Event(RunEvent::Step(call.name.clone())));
-                    let result = match &session {
-                        Some(session) => session
-                            .call(&call.name, &call.arguments)
-                            .await
-                            .map_or_else(|error| error, untrusted),
-                        None => "tools are not available".to_owned(),
+                    let result = if budget.exhausted() {
+                        TOOL_BUDGET_EXHAUSTED.to_owned()
+                    } else {
+                        match &session {
+                            Some(session) => session
+                                .call(&call.name, &call.arguments)
+                                .await
+                                .map_or_else(|error| error, untrusted),
+                            None => "tools are not available".to_owned(),
+                        }
                     };
-                    messages.push(ChatMessage::tool(call.id, result));
+                    messages.push(ChatMessage::tool(call.id, budget.cap_result(result)));
                 }
             }
         }
     }
     failed("stopped after too many tool calls".to_owned())
+}
+
+/// Bounds total tool calls and cumulative tool-result bytes across all rounds of one question so a
+/// buggy or hostile API server cannot exhaust memory by requesting large reads repeatedly.
+const MAX_TOTAL_TOOL_CALLS: usize = 64;
+const MAX_SINGLE_TOOL_RESULT_BYTES: usize = 128 * 1024;
+const MAX_TOTAL_TOOL_RESULT_BYTES: usize = 512 * 1024;
+const TOOL_TRUNCATED_SUFFIX: &str = "\n[truncated]";
+const TOOL_BUDGET_EXHAUSTED: &str =
+    "tool result memory budget exhausted; answer with the information already gathered";
+
+#[derive(Default)]
+struct ToolBudget {
+    calls: usize,
+    bytes: usize,
+}
+
+impl ToolBudget {
+    fn take_call(&mut self) -> bool {
+        if self.calls >= MAX_TOTAL_TOOL_CALLS {
+            return false;
+        }
+        self.calls += 1;
+        true
+    }
+
+    fn exhausted(&self) -> bool {
+        self.bytes >= MAX_TOTAL_TOOL_RESULT_BYTES
+    }
+
+    fn cap_result(&mut self, result: String) -> String {
+        let remaining = MAX_TOTAL_TOOL_RESULT_BYTES.saturating_sub(self.bytes);
+        if remaining == 0 {
+            return TOOL_BUDGET_EXHAUSTED.to_owned();
+        }
+        let limit = MAX_SINGLE_TOOL_RESULT_BYTES.min(remaining);
+        let bounded = truncate_utf8_bytes(result, limit);
+        self.bytes = self.bytes.saturating_add(bounded.len());
+        bounded
+    }
+}
+
+fn truncate_utf8_bytes(mut text: String, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let keep = max_bytes.saturating_sub(TOOL_TRUNCATED_SUFFIX.len());
+    let mut end = keep.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    if max_bytes >= TOOL_TRUNCATED_SUFFIX.len() {
+        text.push_str(TOOL_TRUNCATED_SUFFIX);
+    }
+    text
 }
 
 fn mcp_warning(error: &str) -> String {
@@ -340,5 +418,31 @@ mod tests {
             assert_eq!(cleartext_endpoint(&api(allowed)), None, "{allowed}");
         }
         assert_eq!(cleartext_endpoint(&agents::AgentProfile::anthropic()), None);
+    }
+
+    #[test]
+    fn tool_budget_caps_single_result_total_bytes_and_call_count() {
+        let mut budget = super::ToolBudget::default();
+        let huge = "ä".repeat(super::MAX_SINGLE_TOOL_RESULT_BYTES);
+        let first = budget.cap_result(huge);
+        assert!(first.len() <= super::MAX_SINGLE_TOOL_RESULT_BYTES);
+        assert!(first.ends_with(super::TOOL_TRUNCATED_SUFFIX));
+
+        // Fill up to the cumulative budget; further calls see the budget-exhausted message.
+        for _ in 0..8 {
+            let chunk = "x".repeat(super::MAX_SINGLE_TOOL_RESULT_BYTES);
+            let _ = budget.cap_result(chunk);
+        }
+        assert!(budget.exhausted());
+        assert_eq!(
+            budget.cap_result("more".to_owned()),
+            super::TOOL_BUDGET_EXHAUSTED
+        );
+
+        let mut calls = super::ToolBudget::default();
+        for _ in 0..super::MAX_TOTAL_TOOL_CALLS {
+            assert!(calls.take_call());
+        }
+        assert!(!calls.take_call());
     }
 }
