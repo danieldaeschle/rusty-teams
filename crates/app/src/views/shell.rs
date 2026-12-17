@@ -16,7 +16,7 @@ use super::call_pop_out::zoom_listener;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
 use super::cold_start_email::ColdStartEmailPrompt;
-use super::connection_banner::render_connection_banner;
+use super::connection_banner::{render_connection_banner, render_pending_call_banner};
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
@@ -49,7 +49,7 @@ use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for_o
 use crate::call::{CallMedia, CallWindows, ZoomStep};
 use crate::chat_filter::ChatFilterPill;
 use crate::notice::NoticeAction;
-use crate::notify::NotificationCenter;
+use crate::notify::{InAppNotifications, NotificationCenter};
 use crate::reopen_view::{self, LastView};
 use crate::settings::{SettingsDialog, SettingsDialogEvent};
 use crate::settings_section::SettingsSection;
@@ -280,6 +280,7 @@ pub struct AppShell {
     conversation: Entity<ConversationView>,
     switcher: Option<Entity<Switcher>>,
     notifications: Entity<NotificationCenter>,
+    in_app_notifications: Entity<InAppNotifications>,
     _call_windows: Entity<CallWindows>,
     forward_dialog: Option<Entity<ForwardDialog>>,
     lightbox: Option<Lightbox>,
@@ -593,6 +594,10 @@ impl AppShell {
                 (notifications, call_windows)
             }
         };
+        let in_app_notifications = {
+            let center = notifications.clone();
+            cx.new(|cx| InAppNotifications::new(center, cx))
+        };
         let user_input = cx.global::<UserInputHandle>().0.clone();
         let escape_observation = cx.observe_keystrokes(|this, event, _, cx| {
             this.user_input.touch();
@@ -645,6 +650,7 @@ impl AppShell {
             conversation,
             switcher: None,
             notifications,
+            in_app_notifications,
             _call_windows: call_windows,
             forward_dialog: None,
             lightbox: None,
@@ -1614,6 +1620,34 @@ impl Render for AppShell {
                     }),
                 )
             });
+        // With all notifications off the call card and the ringtone are gone, so the call is
+        // still shown here, quietly.
+        let pending_call = self
+            .notifications
+            .read(cx)
+            .settings()
+            .all_off
+            .then(|| state.rings.ringing().next().cloned())
+            .flatten()
+            .map(|entry| {
+                let ring_id = entry.ring.ring_id;
+                render_pending_call_banner(
+                    rail_space(window_width),
+                    entry.caller_name().to_owned(),
+                    entry.subtitle(),
+                    tr("notify.decline"),
+                    entry.accept_label(),
+                    cx.listener(move |this, _, _, cx| {
+                        this.notifications
+                            .update(cx, |center, cx| center.decline_ring(ring_id, cx));
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.notifications.update(cx, |center, cx| {
+                            center.accept_ring(ring_id, calling::AcceptMode::Audio, cx)
+                        });
+                    }),
+                )
+            });
         let title_bar = render_title_bar(
             show_apps,
             crate::active_appearance::current(cx).app_icon,
@@ -1856,6 +1890,7 @@ impl Render for AppShell {
                     .size_full()
                     .child(title_bar)
                     .children(banner)
+                    .children(pending_call)
                     .child(rising_in(
                         self.islands(
                             show_sidebar,
@@ -1883,6 +1918,7 @@ impl Render for AppShell {
             .children(self.agent_dialog.clone())
             .children(self.settings_dialog.clone())
             .children(self.profile_card.clone())
+            .child(self.in_app_notifications.clone())
             .child(crate::frame_log::probe("last"))
     }
 }
