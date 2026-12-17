@@ -314,12 +314,7 @@ impl<'a> NativeChats<'a> {
             .unwrap()
             .entry(scope.map(str::to_owned))
             .or_default()
-            .extend(
-                unknown
-                    .iter()
-                    .filter(|user_id| !federated_failed || !missing.contains(user_id))
-                    .cloned(),
-            );
+            .extend(unknown.iter().cloned());
         let mut known = PROFILES.lock().unwrap();
         if federated_failed {
             // Treat them as unknown for now (hides bots, stops re-asking every lookup), ask again after the next sync.
