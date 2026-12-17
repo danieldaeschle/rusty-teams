@@ -1901,6 +1901,16 @@ fun_picker:
   recent: Son kullanılanlar
   custom: Özel
   all_emojis: Tüm emojiler
+  category:
+    smileys: İfadeler ve duygular
+    people: İnsanlar ve vücut
+    animals: Hayvanlar ve doğa
+    food: Yiyecek ve içecek
+    travel: Seyahat ve yerler
+    activities: Etkinlikler
+    objects: Nesneler
+    symbols: Semboller
+    flags: Bayraklar
   search_emoji: Emoji ara
   search_gifs: GIF ara
   search_stickers: Çıkartma ara
