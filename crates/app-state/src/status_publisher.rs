@@ -135,7 +135,9 @@ fn snapshot_for(
 fn load_settings(store: &Store) -> (MqttSettings, bool, bool) {
     let mut settings = MqttSettings::load(store);
     if !settings.has_server() {
-        return (settings, false, false);
+        // No server, so the keyring is not read: the password is unknown, not empty, and
+        // a later save must not delete a saved entry because this launch skipped it.
+        return (settings, false, true);
     }
     // The document owns the latest choice after a failed keyring write or a failed
     // delete of a cleared password; an older keyring entry must not overwrite it.
@@ -256,20 +258,31 @@ impl StatusBridge {
         self.reconnect(account, runtime);
     }
 
-    /// Persists new settings and replaces the connection when they changed.
+    /// Persists new settings and replaces the connection when they changed. `edited`
+    /// says the user typed the password in this save, so clearing it is an explicit
+    /// choice even when the field already showed empty.
     pub fn save(
         &mut self,
         settings: MqttSettings,
+        password_edited: bool,
         store: &Store,
         account: Option<&str>,
         runtime: tokio::runtime::Handle,
     ) {
-        let changed = settings != self.settings;
-        let password_changed = settings.password != self.settings.password;
+        let changed = settings != self.settings || password_edited;
+        let mut settings = settings;
+        // A launch that skipped the read leaves the password unknown. Re-adding a host
+        // must pick the saved entry up again instead of persisting an empty password and
+        // deleting it, unless the user typed a new one in this save.
+        if !password_edited && self.password_unread {
+            self.adopt_keyring_password(store);
+            settings.password = self.settings.password.clone();
+        }
+        let password_changed = password_edited || settings.password != self.settings.password;
         self.settings = settings;
-        // An explicit edit is a choice, so it ends the unread state; every other save
-        // leaves an unread keyring entry alone instead of deleting it as if cleared.
-        if password_changed {
+        // An explicit edit is a choice; every other save leaves an unread keyring entry
+        // alone instead of deleting it as if it had been cleared.
+        if password_edited {
             self.password_unread = false;
         }
         // Only touch the keyring when the password changed, or while the fallback owns
@@ -278,9 +291,11 @@ impl StatusBridge {
         let mut clear_document = self.password_in_keyring;
         if password_changed || (!self.password_unread && !self.password_in_keyring) {
             self.password_in_keyring = self.persist_password();
+        }
+        if !self.password_unread {
+            // Record the owner on every save, so a marker write that failed when the
+            // password moved across is retried; the document copy stays until it lands.
             let recorded = remember_password_owner(store, self.password_in_keyring);
-            // Keep the document password when the marker could not be written: an
-            // unrecorded clear would delete the entry on the next launch.
             clear_document = self.password_in_keyring && recorded;
         }
         let stored = if clear_document {
@@ -298,6 +313,31 @@ impl StatusBridge {
         }
         if changed && self.started {
             self.reconnect(account, runtime);
+        }
+    }
+
+    /// Reads the keyring for a password the launch did not read, because no server was
+    /// configured then. Keeps the saved entry usable after a host is cleared and added
+    /// again, and drops a document copy written before the keyring rule.
+    fn adopt_keyring_password(&mut self, store: &Store) {
+        if !self.settings.has_server() {
+            return;
+        }
+        match crate::mqtt_credentials::load_password_optional(self.settings.credential_key()) {
+            Ok(Some(password)) => {
+                self.settings.password = password;
+                self.password_in_keyring = true;
+                self.password_unread = false;
+            }
+            Ok(None) => {
+                self.password_in_keyring = false;
+                self.password_unread = false;
+            }
+            // Still unreadable: keep the unknown state and try again on the next save.
+            Err(_) => return,
+        }
+        if stores_password(store) && remember_password_owner(store, true) {
+            self.settings.save_without_password(store);
         }
     }
 
@@ -414,11 +454,19 @@ impl AppState {
         ))
     }
 
-    /// Persists the settings page and reconnects when the server changed.
-    pub fn save_mqtt_settings(&mut self, settings: MqttSettings, cx: &mut Context<Self>) {
+    /// Persists the settings page and reconnects when the server changed. `password_edited`
+    /// says the user typed the password, so clearing it is explicit even when the field
+    /// already looked empty.
+    pub fn save_mqtt_settings(
+        &mut self,
+        settings: MqttSettings,
+        password_edited: bool,
+        cx: &mut Context<Self>,
+    ) {
         let account = self.account.name().map(str::to_owned);
         self.status_bridge.save(
             settings,
+            password_edited,
             &self.store,
             account.as_deref(),
             app_base::runtime::handle(),
@@ -504,9 +552,9 @@ mod tests {
     use super::{
         CallKind, CallModel, CameraStatus, MicrophoneStatus, MqttSettings, PresenceKind,
         PublisherStatus, StatusBridge, StatusCommand, StatusPublisher, StatusSnapshot,
-        UserPresence, camera_status, hand_raised, in_call, meeting, microphone_status,
-        password_owner_is_document, remember_password_owner, sharing_screen, snapshot_for,
-        user_presence,
+        UserPresence, camera_status, hand_raised, in_call, load_settings, meeting,
+        microphone_status, password_owner_is_document, remember_password_owner, sharing_screen,
+        snapshot_for, user_presence,
     };
 
     fn call(kind: CallKind) -> CallModel {
@@ -749,6 +797,20 @@ mod tests {
         assert!(bridge.tick(Some(snapshot)));
         assert!(bridge.status().connected);
         assert!(!bridge.tick(Some(snapshot)));
+    }
+
+    #[test]
+    fn a_document_without_a_server_keeps_the_password_unknown() {
+        use store::Store;
+
+        let store = Store::open_in_memory().unwrap();
+        MqttSettings::default().save(&store);
+        // The keyring was skipped, which is not the same as a known empty password: a
+        // later save must not delete a saved entry because this launch did not look.
+        let (settings, in_keyring, unread) = load_settings(&store);
+        assert!(!settings.has_server());
+        assert!(!in_keyring);
+        assert!(unread);
     }
 
     #[test]

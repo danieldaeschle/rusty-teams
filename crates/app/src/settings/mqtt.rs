@@ -106,8 +106,13 @@ impl MqttView {
         if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
             return;
         }
-        // Committed here, so closing the dialog has nothing left to save for it.
-        self.edited.remove(&field);
+        // A field that was only focused still holds the value it was created with, and
+        // another view may have saved a newer one since; only an edit commits. The
+        // password is special: its intent is explicit even when the field looks empty.
+        if !self.edited.remove(&field) {
+            return;
+        }
+        let password_edited = field == MqttField::Password;
         let typed = input.read(cx).value().to_string();
         let current = self.app.read(cx).mqtt_settings();
         let mut settings = current.clone();
@@ -156,11 +161,12 @@ impl MqttView {
         }
         // Clicking through the page must not write the store and restart the connection
         // for a value that did not change.
-        if settings == current {
+        if settings == current && !password_edited {
             return;
         }
-        self.app
-            .update(cx, |state, cx| state.save_mqtt_settings(settings, cx));
+        self.app.update(cx, |state, cx| {
+            state.save_mqtt_settings(settings, password_edited, cx)
+        });
         cx.notify();
     }
 
@@ -175,8 +181,9 @@ impl MqttView {
     }
 
     fn set(&mut self, settings: MqttSettings, cx: &mut Context<Self>) {
-        self.app
-            .update(cx, |state, cx| state.save_mqtt_settings(settings, cx));
+        self.app.update(cx, |state, cx| {
+            state.save_mqtt_settings(settings, false, cx)
+        });
         cx.notify();
     }
 

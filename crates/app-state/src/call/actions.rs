@@ -701,34 +701,38 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let update = self.with_known_names(update);
-        match &update {
-            // A confirmation ends the matching request; an update for another value is
-            // a stale answer to a request the user has already replaced, so it must not
-            // drop the newer one. An off camera with an `ON` still pending is the failed
-            // start the engine reports without a notice, so that request is released and
-            // a retried `ON` is sent again.
-            CallUpdate::Camera(on) => {
-                if self.pending_camera == Some(*on) || !*on {
-                    self.pending_camera = None;
-                }
-            }
-            CallUpdate::Muted(muted) => {
-                if self.pending_muted == Some(*muted) {
-                    self.pending_muted = None;
-                }
-            }
-            CallUpdate::Notice(_) => {
-                self.pending_camera = None;
-                self.pending_muted = None;
-            }
-            _ => {}
-        }
         if let CallUpdate::Cameras(cameras) = &update {
             self.adopt_camera_list(cameras);
         }
         if self.is_held_call(call_id) {
             self.apply_held_call_update(update, cx);
             return;
+        }
+        // Only the call that owns the pending requests may clear them. A held call's
+        // delayed notice also arrives here, and must not drop the active call's request.
+        if self.call.as_ref().is_some_and(|call| call.id == call_id) {
+            match &update {
+                // A confirmation ends the matching request; an update for another value
+                // is a stale answer to a request the user has already replaced, so it
+                // must not drop the newer one. An off camera with an `ON` still pending
+                // is the failed start the engine reports without a notice, so that
+                // request is released and a retried `ON` is sent again.
+                CallUpdate::Camera(on) => {
+                    if self.pending_camera == Some(*on) || !*on {
+                        self.pending_camera = None;
+                    }
+                }
+                CallUpdate::Muted(muted) => {
+                    if self.pending_muted == Some(*muted) {
+                        self.pending_muted = None;
+                    }
+                }
+                CallUpdate::Notice(_) => {
+                    self.pending_camera = None;
+                    self.pending_muted = None;
+                }
+                _ => {}
+            }
         }
         if matches!(update, CallUpdate::Muted(false)) {
             self.system_mic_saw_unmute();
