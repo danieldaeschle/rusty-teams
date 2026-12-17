@@ -568,6 +568,8 @@ impl NotificationCenter {
         if self.calls != *state {
             self.calls = state.clone();
             self.sync_call_sounds(cx);
+            // The quiet call banner warns while a call is in progress.
+            cx.notify();
         }
     }
 
