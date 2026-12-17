@@ -3001,6 +3001,51 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn retrying_a_failed_file_in_a_chat_with_outsiders_removes_it(cx: &mut TestAppContext) {
+        use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
+        use gpui_kit::VisualTestContext;
+
+        let (handle, composer) = demo_composer(cx);
+        let id = cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+                let id = composer.tray.add_pending(&["plan.pdf".to_owned()])[0];
+                composer.tray.finish_reading(
+                    id,
+                    LoadedFile::new(b"%PDF-1.7".to_vec()),
+                    Destination::Chat,
+                );
+                composer.tray.finish_upload(id, UploadResult::Failed);
+                assert!(composer.tray.blocks_send());
+                id
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.retry_attachment(id, window, cx);
+            assert!(
+                composer.tray.items().is_empty(),
+                "the failed file no longer blocks Send"
+            );
+            assert_eq!(
+                composer.tray.notice(),
+                Some(crate::i18n::tr("attachments.files_external").as_str())
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let mut html = String::from("<p><b>Header</b>");

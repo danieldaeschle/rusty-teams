@@ -599,8 +599,14 @@ impl Composer {
         self.schedule_draft_save(cx);
         cx.notify();
     }
-    pub(super) fn retry_attachment(&mut self, id: u64, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn retry_attachment(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.files_refused(cx) {
+            self.remove_attachment(id, window, cx);
             self.tray.set_notice(tr(super::attach_menu::FILES_EXTERNAL));
         } else if let Some(job) = self.tray.retry(id) {
             self.start_upload(job, cx);

@@ -328,9 +328,7 @@ impl<'a> NativeChats<'a> {
             }
             STALE_PROFILES.lock().unwrap().extend(missing);
         } else {
-            for user_id in unknown {
-                known.insert(user_id, None);
-            }
+            mark_unfound(&mut known, unknown, &stale);
         }
         for profile in profiles {
             known.insert(profile.user_id.clone(), Some(profile));
@@ -402,6 +400,21 @@ pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Ids the lookup did not find become unknown; only a stale one loses a profile another org found.
+fn mark_unfound(
+    known: &mut HashMap<String, Option<UserProfile>>,
+    unfound: Vec<String>,
+    stale: &[String],
+) {
+    for user_id in unfound {
+        if stale.contains(&user_id) {
+            known.insert(user_id, None);
+        } else {
+            known.entry(user_id).or_insert(None);
+        }
+    }
 }
 
 /// Ids to look up for the org of `scope`: new ones, `stale` ones, and ones only another org classified.
@@ -700,6 +713,28 @@ mod tests {
             "only the one the home org classified; a saved profile waits for the refresh"
         );
         assert!(super::profiles_to_learn(None, &ids, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_lookup_that_finds_nobody_keeps_the_profile_another_org_found() {
+        let profile = chatsvc::UserProfile {
+            user_id: "ann".into(),
+            display_name: Some("Ann".into()),
+            email: None,
+            user_principal_name: None,
+            job_title: None,
+            department: None,
+            tenant_name: None,
+        };
+        let mut known = std::collections::HashMap::from([
+            ("ann".to_owned(), Some(profile.clone())),
+            ("gone".to_owned(), Some(profile)),
+        ]);
+        let unfound = vec!["ann".to_owned(), "gone".to_owned(), "new".to_owned()];
+        super::mark_unfound(&mut known, unfound, &["gone".to_owned()]);
+        assert!(known["ann"].is_some());
+        assert!(known["gone"].is_none());
+        assert!(known["new"].is_none());
     }
 
     #[test]
