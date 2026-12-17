@@ -58,6 +58,7 @@ const ROW_HEIGHT: f32 = CELL_SIZE + 2.;
 /// Rows shown while browsing every emoji by category.
 const BROWSE_ROWS: usize = 7;
 const CATEGORY_TAB_SIZE: f32 = 28.;
+const TAB_DIVIDER_GAP: f32 = 4.;
 /// One line of 11px text.
 const HEADER_HEIGHT: f32 = 18.;
 const GAP: f32 = 8.;
@@ -90,6 +91,9 @@ pub struct ReactionPicker {
     rows: Vec<GridRow>,
     /// Row of each category header, for the category tabs.
     category_rows: Vec<(&'static str, &'static str, usize)>,
+    /// The tab last clicked, until the list scrolls by hand: the last sections are too short
+    /// to reach the top of the list.
+    clicked_tab: Option<(usize, Pixels)>,
     scroll: UniformListScrollHandle,
     recent: Entity<emoji::Recent>,
     selected: HashSet<String>,
@@ -129,6 +133,7 @@ impl ReactionPicker {
             results: Vec::new(),
             rows: Vec::new(),
             category_rows: Vec::new(),
+            clicked_tab: None,
             scroll: UniformListScrollHandle::new(),
             recent,
             selected: HashSet::new(),
@@ -241,6 +246,13 @@ impl ReactionPicker {
         self.rows = rows;
         if to_top {
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            // The scroll above lands after this render; the tabs read the top already.
+            self.scroll
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(Point::default());
+            self.clicked_tab = None;
         }
         cx.notify();
     }
@@ -467,13 +479,40 @@ impl ReactionPicker {
         rows
     }
 
-    /// Empty but as tall during a search, so the popup keeps its size.
-    fn category_tabs(&self, cx: &mut Context<Self>) -> Div {
-        let row = h_flex().h(px(CATEGORY_TAB_SIZE)).justify_between();
-        if !self.browsing() {
-            return row;
+    /// The tab of the section at the top of the list, like Teams.
+    fn active_tab(&self, window: &Window) -> Option<usize> {
+        if let Some((tab, _)) = self.clicked_tab {
+            return Some(tab);
         }
-        let tabs = self
+        // Rows are snapped to device pixels, so at 125 % a row is not quite ROW_HEIGHT.
+        let row_height = f32::from(window.pixel_snap(px(ROW_HEIGHT)));
+        let top_row = (f32::from(self.scrolled()) / row_height + 0.01) as usize;
+        self.category_rows
+            .iter()
+            .rposition(|(_, _, row)| *row <= top_row)
+    }
+
+    /// How far the list is scrolled down. A wheel tick can go past the end until the list
+    /// clamps it during layout, after render.
+    fn scrolled(&self) -> Pixels {
+        let state = self.scroll.0.borrow();
+        let max = state.base_handle.max_offset().y.max(px(0.));
+        (-state.base_handle.offset().y).clamp(px(0.), max)
+    }
+
+    /// Empty but as tall during a search, so the popup keeps its size.
+    fn category_tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let row = h_flex().h(px(CATEGORY_TAB_SIZE)).justify_between();
+        let divider = div()
+            .w_full()
+            .h(px(1.))
+            .when(self.browsing(), |line| line.bg(theme::border_strong()));
+        let tabs = v_flex().gap(px(TAB_DIVIDER_GAP)).child(divider);
+        if !self.browsing() {
+            return tabs.child(row);
+        }
+        let active = self.active_tab(window);
+        let buttons = self
             .category_rows
             .iter()
             .enumerate()
@@ -490,16 +529,22 @@ impl ReactionPicker {
                     .text_size(px(16.))
                     .font_family(theme::EMOJI_FONT_FAMILY)
                     .cursor_pointer()
+                    .when(active == Some(position), |tab| tab.bg(theme::popup_hover()))
                     .hover(|tab| tab.bg(theme::popup_hover()))
                     .child(emoticons::emoji_presentation(glyph))
                     .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
+                        // Where the list lands once layout applies the scroll.
+                        let max = this.scroll.0.borrow().base_handle.max_offset().y;
+                        let lands =
+                            (window.pixel_snap(px(ROW_HEIGHT)) * row as f32).min(max.max(px(0.)));
+                        this.clicked_tab = Some((position, lands));
                         cx.notify();
                     }))
             })
             .collect::<Vec<_>>();
-        row.children(tabs)
+        tabs.child(row.children(buttons))
     }
 
     fn category(&self, custom: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -552,7 +597,7 @@ fn search_reactions(query: &str, recent: &[String], custom: &[String]) -> Vec<St
 }
 
 impl Render for ReactionPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = h_flex()
             .h(px(HEADER_HEIGHT))
             .flex_none()
@@ -628,10 +673,20 @@ impl Render for ReactionPicker {
                     cx.processor(|this, range, _, cx| this.grid_rows(range, cx)),
                 )
                 .track_scroll(&self.scroll)
+                .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                    // The list has scrolled already; a tick that moves nothing keeps the click.
+                    if this
+                        .clicked_tab
+                        .is_some_and(|(_, at)| (this.scrolled() - at).abs() > px(0.5))
+                    {
+                        this.clicked_tab = None;
+                        cx.notify();
+                    }
+                }))
                 .w_full()
                 .h(px(list_height)),
             )
-            .child(self.category_tabs(cx))
+            .child(self.category_tabs(window, cx))
             .children(self.tone_menu(cx))
     }
 }
