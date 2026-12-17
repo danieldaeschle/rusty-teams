@@ -328,6 +328,32 @@ impl Engine {
         crate::sign_in_choice::bundle_engine(path)
     }
 
+    /// The engine of an executable the user picked by path. Exact executable names only:
+    /// process-image prefixes such as `zen` or `chrome` also match `zenity` and `chromedriver`.
+    pub fn classify_executable(path: &Path) -> Option<Engine> {
+        if let Some((_, engine)) = flatpak_browser(path) {
+            return Some(engine);
+        }
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            let lower = name.to_ascii_lowercase();
+            let base = lower.strip_suffix(".exe").unwrap_or(&lower);
+            if LINUX_FIREFOX_NAMES.contains(&base)
+                || matches!(base, "firefox-esr" | "firefox-bin" | "waterfox")
+            {
+                return Some(Engine::Firefox);
+            }
+            if LINUX_CHROME_NAMES.contains(&base)
+                || matches!(
+                    base,
+                    "google chrome" | "brave browser" | "microsoft edge" | "msedge" | "vivaldi"
+                )
+            {
+                return Some(Engine::Chromium);
+            }
+        }
+        crate::sign_in_choice::bundle_engine(path)
+    }
+
     pub fn of_executable(path: &Path) -> Engine {
         Engine::classify(path).unwrap_or(Engine::Chromium)
     }
