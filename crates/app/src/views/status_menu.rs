@@ -63,6 +63,20 @@ fn sign_in_badge() -> Stateful<Div> {
         .bg(theme::background())
 }
 
+/// Extra on Teams: no notifications come from this org, the proxy in front of the browser blocks
+/// its live updates. Muted, it is no problem to fix like the sign-in warning.
+fn live_blocked_sign(id: impl Into<ElementId>) -> Stateful<Div> {
+    let muted = theme::text_muted();
+    div()
+        .id(id)
+        .flex_none()
+        .tooltip(|window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tr("status_menu.org_live_blocked"))
+                .build(window, cx)
+        })
+        .child(icon(IconName::BellOff, SIGN_IN_ICON_SIZE, muted))
+}
+
 fn sign_in_icon(id: &'static str, size: f32) -> Stateful<Div> {
     div()
         .id(id)
@@ -311,6 +325,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
                 state.orgs.is_active(org),
                 state.org_unread_count(org),
                 state.org_needs_sign_in(org),
+                state.org_live_blocked(org),
             )
         })
         .collect();
@@ -318,28 +333,33 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
         return popup;
     }
     rows.into_iter()
-        .fold(popup, |popup, (org, label, active, unread, sign_in)| {
-            let app = app.clone();
-            popup.item(
-                PopupMenuItem::element(move |_, _| {
-                    h_flex()
-                        .w_full()
-                        .gap(px(8.))
-                        .items_center()
-                        .child(div().min_w_0().truncate().child(label.clone()))
-                        // Teams puts the sign right after the name.
-                        .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
-                        .child(div().flex_1())
-                        .when(unread > 0, |row| {
-                            row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
-                        })
-                })
-                .checked(active)
-                .on_click(move |_, _, cx| {
-                    app.update(cx, |state, cx| state.switch_org(&org, None, cx));
-                }),
-            )
-        })
+        .fold(
+            popup,
+            |popup, (org, label, active, unread, sign_in, mute)| {
+                let mute_id = SharedString::from(format!("org-live-blocked-{}", org.id));
+                let app = app.clone();
+                popup.item(
+                    PopupMenuItem::element(move |_, _| {
+                        h_flex()
+                            .w_full()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(div().min_w_0().truncate().child(label.clone()))
+                            // Teams puts the sign right after the name.
+                            .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
+                            .when(mute, |row| row.child(live_blocked_sign(mute_id.clone())))
+                            .child(div().flex_1())
+                            .when(unread > 0, |row| {
+                                row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
+                            })
+                    })
+                    .checked(active)
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| state.switch_org(&org, None, cx));
+                    }),
+                )
+            },
+        )
         .separator()
 }
 

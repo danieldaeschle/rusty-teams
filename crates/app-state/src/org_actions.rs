@@ -85,6 +85,14 @@ impl AppState {
         !self.orgs.is_active(org) && self.org_sign_in.contains(&org.id)
     }
 
+    /// No live updates and so no notifications come from `org`: the proxy in front of the browser
+    /// blocks them. A sign-in warning says more, so this one only counts without it.
+    pub fn org_live_blocked(&self, org: &Org) -> bool {
+        !self.orgs.is_active(org)
+            && !self.org_needs_sign_in(org)
+            && self.org_live_blocked.contains(&org.id)
+    }
+
     /// Whether any org in the switcher needs the user to sign in again.
     pub fn any_org_needs_sign_in(&self) -> bool {
         self.switchable_orgs()
@@ -265,6 +273,40 @@ mod tests {
                 // The open org is never marked.
                 state.orgs.active = Some(GUEST.into());
                 assert!(!state.org_needs_sign_in(&guest));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_org_the_proxy_blocks_is_marked_until_it_works_again(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let org = |id: &str, guest| app_base::orgs::Org {
+                    id: id.into(),
+                    name: id.into(),
+                    guest,
+                };
+                state.orgs.list = vec![org("home", false), org(GUEST, true)];
+                let guest = state.orgs.list[1].clone();
+                let blocked = |blocked| BackendEvent::OrgLiveBlocked {
+                    org_id: GUEST.into(),
+                    blocked,
+                };
+                state.apply(blocked(true), cx);
+                assert!(state.org_live_blocked(&guest));
+                // a sign-in warning wins, two signs on one org says nothing more
+                state.announce_refused_org(GUEST, cx);
+                assert!(!state.org_live_blocked(&guest));
+                state.org_sign_in.clear();
+                assert!(state.org_live_blocked(&guest));
+                state.orgs.active = Some(GUEST.into());
+                assert!(!state.org_live_blocked(&guest));
+                state.orgs.active = None;
+                state.apply(blocked(false), cx);
+                assert!(!state.org_live_blocked(&guest));
             })
         });
     }

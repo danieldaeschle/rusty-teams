@@ -60,6 +60,8 @@ pub(crate) async fn watch(
     // Whether the app was told this org needs sign-in; failures of another kind in between
     // must not leave the sign on.
     let mut told_sign_in = false;
+    // same for the sign that the proxy blocks this org
+    let mut told_blocked = false;
     loop {
         let (start, woke) = crate::live_backoff::noticing_resume(Realtime::start_with(
             &session,
@@ -68,6 +70,16 @@ pub(crate) async fn watch(
         .await;
         match start {
             Ok(mut realtime) => {
+                if std::mem::take(&mut told_blocked)
+                    && events
+                        .send(BackendEvent::OrgLiveBlocked {
+                            org_id: org.id.clone(),
+                            blocked: false,
+                        })
+                        .is_err()
+                {
+                    return;
+                }
                 if std::mem::take(&mut told_sign_in)
                     && events
                         .send(BackendEvent::OrgSignIn {
@@ -134,6 +146,18 @@ pub(crate) async fn watch(
                     failures = Failures::default();
                 }
                 let refused = crate::backend::live_start_refused(&error);
+                let blocked = crate::backend::live_start_blocked_by_proxy(&error);
+                if blocked != told_blocked
+                    && events
+                        .send(BackendEvent::OrgLiveBlocked {
+                            org_id: org.id.clone(),
+                            blocked,
+                        })
+                        .is_err()
+                {
+                    return;
+                }
+                told_blocked = blocked;
                 if refused
                     && !std::mem::replace(&mut told_sign_in, true)
                     && events
@@ -145,7 +169,8 @@ pub(crate) async fn watch(
                 {
                     return;
                 }
-                if let Some(tries) = failures.failed(refused) {
+                // the proxy lets it not trough soon either, so it waits as long as a refusal
+                if let Some(tries) = failures.failed(refused || blocked) {
                     crate::diagnostics::record(format!(
                         "orgs: live updates for another org failed (try {tries}, next in {} s): {error}",
                         failures.wait().as_secs()

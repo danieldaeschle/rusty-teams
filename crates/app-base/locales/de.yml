@@ -1310,6 +1310,7 @@ downloads:
 status_menu:
   guest_org: "%{name} (Gast)"
   org_sign_in: Bei dieser Organisation ist ein Problem aufgetreten. Wechseln Sie zu dieser Organisation, um weitere Informationen zu erhalten.
+  org_live_blocked: Keine Benachrichtigungen von dieser Organisation. Das Netzwerk Ihrer Organisation blockiert sie. Wechseln Sie, um neue Nachrichten zu sehen.
   view_account: Konto anzeigen
   sign_out: "Abmelden"
   switch_account: Konto wechseln
