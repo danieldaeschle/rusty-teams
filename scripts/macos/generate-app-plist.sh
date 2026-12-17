@@ -6,7 +6,6 @@ if [ "$#" -ne 4 ]; then
   exit 2
 fi
 
-repoRoot="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 app="$1"
 binary="$2"
 version="$3"
@@ -49,21 +48,3 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-
-# The same icon the Windows exe embeds (assets/icon/app.rc); iconutil compiles
-# whatever sizes the set has, all downscaled from the 1024px original with the
-# margin Apple's icon grid expects (the other platforms get it edge to edge).
-temporaryDirectory="$(mktemp -d)"
-trap 'rm -rf "$temporaryDirectory"' EXIT
-iconset="$temporaryDirectory/teams.iconset"
-mkdir -p "$iconset"
-png="$repoRoot/crates/app/assets/icon/teams-rust-macos-1024.png"
-for size in 16 32 64 128 256 512 1024; do
-  /usr/bin/sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-done
-cp "$iconset/icon_32x32.png" "$iconset/icon_16x16@2x.png"
-cp "$iconset/icon_64x64.png" "$iconset/icon_32x32@2x.png"
-cp "$iconset/icon_256x256.png" "$iconset/icon_128x128@2x.png"
-cp "$iconset/icon_512x512.png" "$iconset/icon_256x256@2x.png"
-mv "$iconset/icon_1024x1024.png" "$iconset/icon_512x512@2x.png"
-/usr/bin/iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"

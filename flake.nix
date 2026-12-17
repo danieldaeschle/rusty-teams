@@ -30,6 +30,16 @@
       ];
       forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
+      macosIcon =
+        pkgs:
+        pkgs.runCommand "rusty-teams-icon.icns" {
+          nativeBuildInputs = [ pkgs.icnsify ];
+          preferLocalBuild = true;
+        } ''
+          mkdir -p $out
+          icnsify ${./crates/app/assets/icon/teams-rust-macos-1024.png} --output $out/icon.icns
+        '';
+
       package =
         pkgs:
         let
@@ -91,6 +101,7 @@
               }
             else
               rustPlatform.buildRustPackage;
+          icon = macosIcon pkgs;
         in
         buildRustPackage {
           pname = "rusty-teams";
@@ -140,13 +151,14 @@
             ''
             + lib.optionalString isDarwin ''
               app="$out/Applications/Rusty Teams.app"
-              mkdir -p "$app/Contents/MacOS"
+              mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
               mv "$out/bin/teams" "$app/Contents/MacOS/teams"
               ln -s "../Applications/Rusty Teams.app/Contents/MacOS/teams" \
                 "$out/bin/teams"
 
-              bash scripts/macos/generate-app-assets.sh \
+              install -m 644 "${icon}/icon.icns" "$app/Contents/Resources/icon.icns"
+              bash scripts/macos/generate-app-plist.sh \
                 "$app" teams "$version" "$MACOSX_DEPLOYMENT_TARGET"
             '';
 

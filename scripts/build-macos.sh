@@ -87,7 +87,24 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repoRoot/Cargo.toml" | head -1)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$output" "$app/Contents/MacOS/$binary"
-bash "$repoRoot/scripts/macos/generate-app-assets.sh" \
+
+# Generate icon using sips and iconutil (native macOS tools)
+temporaryDirectory="$(mktemp -d)"
+trap 'rm -rf "$temporaryDirectory"' EXIT
+iconset="$temporaryDirectory/teams.iconset"
+mkdir -p "$iconset"
+png="$repoRoot/crates/app/assets/icon/teams-rust-macos-1024.png"
+for size in 16 32 64 128 256 512 1024; do
+  /usr/bin/sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+done
+cp "$iconset/icon_32x32.png" "$iconset/icon_16x16@2x.png"
+cp "$iconset/icon_64x64.png" "$iconset/icon_32x32@2x.png"
+cp "$iconset/icon_256x256.png" "$iconset/icon_128x128@2x.png"
+cp "$iconset/icon_512x512.png" "$iconset/icon_256x256@2x.png"
+mv "$iconset/icon_1024x1024.png" "$iconset/icon_512x512@2x.png"
+/usr/bin/iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
+
+bash "$repoRoot/scripts/macos/generate-app-plist.sh" \
   "$app" "$binary" "$version" "$MACOSX_DEPLOYMENT_TARGET"
 
 # Developer ID signing when a certificate is configured in the build environment;
