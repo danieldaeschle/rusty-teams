@@ -102,10 +102,28 @@ pub fn is_org_emoji_image(source: &str) -> bool {
     match source.strip_prefix("https://graph.microsoft.com/") {
         Some(path) => {
             path.contains(HOSTED_CONTENTS_SEGMENT)
-                && hosted_content_image_url(path).is_none_or(|url| is_ams_object_url(&url))
+                && hosted_content_image_url(path).is_none_or(|url| is_media_object_view(&url))
         }
-        None => is_ams_object_url(source),
+        None => is_media_object_view(source),
     }
+}
+
+/// Exactly one view of one media object (`/v1/objects/{id}/views/{view}`), nothing after it. The
+/// downloader fetches every URL on the link proxy host as it stands, so this is all it may send.
+fn is_media_object_view(url: &str) -> bool {
+    trusted_https_url(url, &AMS_OBJECT_HOSTS).is_some_and(|parsed| {
+        let view = parsed
+            .path()
+            .strip_prefix(OBJECTS_PATH)
+            .and_then(|path| path.split_once(VIEWS_SEGMENT));
+        parsed.query().is_none()
+            && parsed.fragment().is_none()
+            && view.is_some_and(|(id, view)| {
+                [id, view]
+                    .iter()
+                    .all(|part| !part.is_empty() && !part.contains('/'))
+            })
+    })
 }
 
 pub fn trusted_ams_image_url(url: &str) -> Option<Url> {
@@ -298,6 +316,20 @@ mod tests {
             "https://media.giphy.com/media/a/giphy.gif"
         ));
         assert!(!is_org_emoji_image("https://example.com/v1/objects/a"));
+        for beyond_the_view in [
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/views/",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/views/imgo/more",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/b/views/imgo",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/views/imgo?url=https%3A%2F%2Fexample.com",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/x/../../../urlp/v1/url/image/original/views/imgo",
+        ] {
+            assert!(!is_org_emoji_image(beyond_the_view), "{beyond_the_view}");
+            assert!(
+                !is_org_emoji_image(&hosted(beyond_the_view)),
+                "{beyond_the_view}"
+            );
+        }
     }
 
     #[test]
