@@ -18,12 +18,11 @@ use tokio::process::{Child, ChildStderr, ChildStdout};
 use tokio::sync::{mpsc, oneshot as tokio_oneshot};
 
 use crate::invocation::{
-    Invocation, McpEndpoint, WSL_PROGRAM, WSL_SCRIPT, expand_home, supports_resume, wsl_prefix,
+    Invocation, McpEndpoint, WSL_PROGRAM, expand_home, new_wsl_marker, supports_resume, wsl_prefix,
+    wsl_tracked_launch_args,
 };
 use crate::profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
-use crate::runner::command_for;
-#[cfg(windows)]
-use crate::runner::run_stop_invocation;
+use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
 use crate::template::split_command;
 
 pub(crate) const STDERR_TAIL_LINES: usize = 20;
@@ -205,8 +204,8 @@ impl PanelInterruptHandle {
     /// Returns true when the actor finished its own teardown and confirmed every process stopped.
     /// False after an abort (by this or another caller), which skips the process-tree kill and the
     /// stop helper, or when a WSL stop helper failed ([`Self::unconfirmed_sessions`] names the
-    /// sessions). Only Claude agents in WSL have a stop helper; for other agents a clean finish
-    /// means the launcher process was killed.
+    /// sessions). Claude, Codex and ACP agents in WSL have a stop helper that ends the agent
+    /// inside the distro; for other agents a clean finish means the launcher process was killed.
     pub async fn shutdown_and_wait(&self, grace: Duration) -> bool {
         self.shutdown();
         if tokio::time::timeout(grace, self.wait_closed())
@@ -540,12 +539,8 @@ pub(crate) fn wrap_environment(
             stdin: None,
         },
         Environment::Wsl { .. } => {
-            let mut wsl_args = wsl_prefix(environment);
-            wsl_args.extend(
-                ["-e", "sh", "-lc", WSL_SCRIPT, "sh"]
-                    .into_iter()
-                    .map(String::from),
-            );
+            // Tagged so `wsl_tracked_stop` can end the agent inside the distro on teardown.
+            let mut wsl_args = wsl_tracked_launch_args(environment, &new_wsl_marker());
             wsl_args.push(working_dir.to_owned());
             wsl_args.push(program);
             wsl_args.extend(args);
@@ -686,6 +681,11 @@ pub(crate) async fn read_bounded_line_with_limit<R: tokio::io::AsyncBufRead + Un
 }
 
 pub(crate) async fn kill_child_process(child: &mut Child) {
+    // The agent leads its own process group on Unix (`command_for`): end its descendants too.
+    #[cfg(unix)]
+    if let Some(process_id) = child.id() {
+        crate::runner::kill_process_group(process_id).await;
+    }
     #[cfg(windows)]
     if let Some(process_id) = child.id() {
         let invocation = Invocation {
@@ -702,6 +702,21 @@ pub(crate) async fn kill_child_process(child: &mut Child) {
     let _ = child.wait().await;
 }
 
+/// Runs the in-distro stop of a WSL agent (`wsl_tracked_stop`) after its launcher is gone: the
+/// Linux agent can outlive the Windows `wsl.exe`. When it cannot be confirmed (the helper failed
+/// twice), `session_id` is recorded as unconfirmed so it is not reopened. No-op without a stop.
+pub(crate) async fn stop_in_distro(stop: Option<&Invocation>, session_id: Option<&str>) {
+    let Some(stop) = stop else {
+        return;
+    };
+    if !run_stop_invocation(stop).await
+        && !run_stop_invocation_within(stop, Duration::from_secs(5)).await
+        && let Some(session_id) = session_id
+    {
+        note_stop_unconfirmed(session_id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,6 +731,62 @@ mod tests {
             stdin: None,
         };
         assert!(!run_stop_invocation(&missing).await);
+    }
+
+    #[tokio::test]
+    async fn a_failed_distro_stop_leaves_the_session_unconfirmed() {
+        let missing = Invocation {
+            program: "rusty-teams-no-such-stop-helper".to_owned(),
+            args: Vec::new(),
+            cwd: None,
+            stdin: None,
+        };
+        let sessions = UnconfirmedSessions::default();
+        STOP_UNCONFIRMED
+            .scope(Arc::clone(&sessions), async {
+                stop_in_distro(Some(&missing), Some("s-failed")).await;
+                stop_in_distro(None, Some("s-host")).await;
+            })
+            .await;
+        let sessions = sessions.lock().unwrap();
+        assert!(sessions.contains("s-failed"));
+        assert!(!sessions.contains("s-host"));
+    }
+
+    #[test]
+    fn a_wsl_agent_is_tagged_so_it_can_be_stopped_inside_the_distro() {
+        let environment = Environment::Wsl {
+            distro: Some("Ubuntu".to_owned()),
+        };
+        let launch = || {
+            wrap_environment(
+                &environment,
+                "~",
+                "codex".to_owned(),
+                vec!["app-server".to_owned()],
+            )
+        };
+        let marker = |invocation: &Invocation| {
+            invocation
+                .args
+                .iter()
+                .find_map(|arg| arg.strip_prefix("RUSTY_TEAMS_RUN="))
+                .map(str::to_owned)
+                .expect("a tagged launch")
+        };
+        let (first, second) = (launch(), launch());
+        assert_ne!(marker(&first), marker(&second));
+        assert!(
+            first
+                .args
+                .ends_with(&["~", "codex", "app-server"].map(String::from))
+        );
+        let stop = crate::invocation::wsl_tracked_stop(&first).expect("a WSL stop");
+        assert_eq!(stop.program, WSL_PROGRAM);
+        assert_eq!(stop.args[..2], ["-d", "Ubuntu"].map(String::from));
+        assert_eq!(stop.args.last(), Some(&marker(&first)));
+        let host = wrap_environment(&Environment::Host, "~", "codex".to_owned(), Vec::new());
+        assert_eq!(crate::invocation::wsl_tracked_stop(&host), None);
     }
 
     #[tokio::test]
@@ -739,13 +810,15 @@ mod tests {
     }
 
     #[test]
-    fn acp_agents_count_as_teams_mcp_users_without_a_config_flag() {
-        let acp = AgentProfile {
-            output: OutputFormat::Acp,
-            mcp_config_flag: String::new(),
-            ..AgentProfile::default()
-        };
-        assert!(acp.uses_teams_mcp());
+    fn acp_agents_never_count_as_teams_mcp_users() {
+        for flag in ["", "--mcp-config"] {
+            let acp = AgentProfile {
+                output: OutputFormat::Acp,
+                mcp_config_flag: flag.to_owned(),
+                ..AgentProfile::default()
+            };
+            assert!(!acp.uses_teams_mcp(), "{flag}");
+        }
         assert!(AgentProfile::claude_host().uses_teams_mcp());
         let plain = AgentProfile {
             mcp_config_flag: String::new(),

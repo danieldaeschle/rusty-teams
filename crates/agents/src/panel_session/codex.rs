@@ -9,7 +9,7 @@ use tokio::io::BufReader;
 use tokio::process::{Child, ChildStdout};
 use tokio::sync::mpsc;
 
-use crate::invocation::Invocation;
+use crate::invocation::{Invocation, wsl_tracked_stop};
 use crate::panel_session::jsonrpc::{
     INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
     parse_incoming,
@@ -18,7 +18,8 @@ use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
     PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel,
     SessionCommand, drain_queued_cancel, kill_child_process, normalized_model_override,
-    read_bounded_line, resolve_session_cwd, spawn_stderr_collector, wrap_environment,
+    read_bounded_line, resolve_session_cwd, spawn_stderr_collector, stop_in_distro,
+    wrap_environment,
 };
 use crate::profile::{AgentProfile, Environment};
 use crate::runner::command_for;
@@ -48,6 +49,8 @@ struct CodexProcess {
     stderr_task: tokio::task::JoinHandle<()>,
     thread_id: String,
     started_fresh: bool,
+    /// Ends the app-server inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
+    wsl_stop: Option<Invocation>,
 }
 
 impl CodexProcess {
@@ -59,6 +62,7 @@ impl CodexProcess {
         {
             kill_child_process(&mut self.child).await;
         }
+        stop_in_distro(self.wsl_stop.as_ref(), Some(&self.thread_id)).await;
         self.stderr_task.abort();
     }
 }
@@ -315,6 +319,7 @@ async fn spawn_and_initialize(
 ) -> StartupResult {
     let cwd = resolve_session_cwd(&config.profile.environment, &config.working_dir).await;
     let (invocation, mcp_env) = build_codex_app_server_invocation(config);
+    let wsl_stop = wsl_tracked_stop(&invocation);
     let mut command = command_for(&invocation);
     if let Some((key, value)) = mcp_env {
         command.env(&key, &value);
@@ -488,6 +493,7 @@ async fn spawn_and_initialize(
         Err((cancelled, should_exit, message)) => {
             drop(writer);
             kill_child_process(&mut child).await;
+            stop_in_distro(wsl_stop.as_ref(), resume_thread_id).await;
             stderr_task.abort();
             if cancelled {
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
@@ -511,6 +517,7 @@ async fn spawn_and_initialize(
         stderr_task,
         thread_id,
         started_fresh,
+        wsl_stop,
     })
 }
 

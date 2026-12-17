@@ -19,7 +19,7 @@ pub fn startup_kill(settings: &AgentSettings, run: &AgentRun) -> Option<Invocati
         .agents
         .iter()
         .find(|agent| agent.id == run.agent_id)
-        .and_then(|agent| agents::wsl_stop_invocation(&agent.environment, launched_as))
+        .and_then(|agent| agents::wsl_run_stop_invocation(agent, launched_as))
         .or_else(|| pid_kill(run))
 }
 

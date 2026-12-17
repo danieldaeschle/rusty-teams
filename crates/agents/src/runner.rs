@@ -65,7 +65,30 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
     command.kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
+    // Its own process group, so a stop can end what the agent started too (`kill_process_group`).
+    #[cfg(unix)]
+    command.process_group(0);
     command
+}
+
+/// Kills the process group `process_id` leads: every command from [`command_for`] leads its own.
+/// Call it before the leader is reaped, so the id cannot have been reused.
+#[cfg(unix)]
+pub(crate) async fn kill_process_group(process_id: u32) {
+    let invocation = Invocation {
+        program: "sh".to_string(),
+        args: [
+            "-c",
+            r#"kill -s KILL -- "-$1" 2>/dev/null; true"#,
+            "sh",
+            &process_id.to_string(),
+        ]
+        .map(String::from)
+        .to_vec(),
+        cwd: None,
+        stdin: None,
+    };
+    run_stop_invocation_within(&invocation, std::time::Duration::from_secs(5)).await;
 }
 
 fn prepend_user_bin(command: &mut Command) {
@@ -243,6 +266,10 @@ async fn run_plan(
                     #[cfg(windows)]
                     if let Some(process_id) = child.id() {
                         run_stop_invocation(&taskkill_tree(process_id)).await;
+                    }
+                    #[cfg(unix)]
+                    if let Some(process_id) = child.id() {
+                        kill_process_group(process_id).await;
                     }
                     let _ = child.kill().await;
                     if let Some(stop_invocation) = &plan.stop {

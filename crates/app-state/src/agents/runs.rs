@@ -1387,6 +1387,65 @@ pub(super) mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn acp_runs_are_never_app_sessions_for_wakeups_or_draft_feedback(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.settings.agents.push(AgentProfile {
+                    id: "acp".to_owned(),
+                    output: agents::OutputFormat::Acp,
+                    mcp_config_flag: "--mcp-config".to_owned(),
+                    ..AgentProfile::default()
+                });
+                let cli = AgentRun {
+                    agent_id: "fake".to_owned(),
+                    ..finished_run(1)
+                };
+                let acp = AgentRun {
+                    agent_id: "acp".to_owned(),
+                    ..finished_run(2)
+                };
+                // Another adapter picked the same native id as the ACP run.
+                let shared = AgentRun {
+                    agent_id: "fake".to_owned(),
+                    session_id: acp.session_id.clone(),
+                    ..finished_run(3)
+                };
+                let (cli_session, acp_session) = (cli.session_id.clone(), acp.session_id.clone());
+                runs.runs.extend([cli, acp, shared]);
+                runs.next_id = 4;
+                let sessions = runs.app_session_ids();
+                assert!(sessions.contains(&cli_session));
+                assert!(!sessions.contains(&acp_session));
+
+                let wakeup = |session_id: &str| mcp::Wakeup {
+                    session_id: session_id.to_owned(),
+                    due_at: Utc::now() + chrono::Duration::seconds(3600),
+                    prompt: "check CI".to_owned(),
+                    reason: "PR 31".to_owned(),
+                };
+                runs.schedule_wakeup(wakeup(&acp_session), cx);
+                assert!(runs.wakeup_of(&acp_session).is_none());
+                runs.schedule_wakeup(wakeup(&cli_session), cx);
+                assert!(runs.wakeup_of(&cli_session).is_some());
+
+                runs.resume_when_idle(
+                    &acp_session,
+                    crate::agents::HeldRevision {
+                        conversation_id: "19:chat".to_owned(),
+                        proposal_id: "p1".to_owned(),
+                        prompt: "change it".to_owned(),
+                        step: "Changes requested".to_owned(),
+                    },
+                    cx,
+                );
+                assert!(runs.held_revisions.is_empty());
+                assert!(runs.get(4).is_none());
+            })
+        });
+    }
+
     fn setup(cx: &mut TestAppContext, command: &str) -> (Entity<AppState>, Entity<AgentRuns>) {
         cx.executor().allow_parking();
         let store = Arc::new(Store::open_in_memory().unwrap());

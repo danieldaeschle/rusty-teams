@@ -1043,8 +1043,8 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         token: "action-tok".to_owned(),
     };
 
-    // Without opting into MCP (`mcp_config_flag` empty), an ACP message action receives no
-    // Teams MCP write credential.
+    // An ACP message action never receives the read-write Teams MCP credential, also when the
+    // profile has an MCP config flag: no server is passed and no flag is added to its arguments.
     let mut answer_action = AgentAction::answer_this("agy-action");
     answer_action.working_dir = dir.path().to_string_lossy().into_owned();
     let no_mcp_plan = build_invocation(
@@ -1058,10 +1058,10 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
     .unwrap();
     assert_eq!(no_mcp_plan.acp.as_ref().and_then(|c| c.mcp.as_ref()), None);
 
-    // Opted-in ACP profile (`mcp_config_flag` set): Answer action allows Teams write_message,
-    // denies file edit and shell execute.
+    // Answer action allows a Teams write_message permission request (a `teams` server the
+    // adapter configured itself), denies file edit and shell execute.
     let profile = AgentProfile {
-        mcp_config_flag: "acp".to_owned(),
+        mcp_config_flag: "--mcp-config".to_owned(),
         ..default_acp_profile
     };
     let answer_plan = build_invocation(
@@ -1081,10 +1081,7 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
             assert!(final_text.contains("write=allow-w"), "{final_text}");
             assert!(final_text.contains("edit=deny-e"), "{final_text}");
             assert!(final_text.contains("shell=deny-s"), "{final_text}");
-            assert!(
-                final_text.contains("http://127.0.0.1:41234/mcp"),
-                "{final_text}"
-            );
+            assert!(final_text.contains("mcp=[]"), "{final_text}");
         }
         other => panic!("expected completed answer action, got {other:?}"),
     }
