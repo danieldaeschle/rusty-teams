@@ -133,7 +133,11 @@ impl MeetingForm {
             people,
         };
         let time_zone_name = self.state.read(cx).own_time_zone.clone();
-        let draft = match draft_from_form(values, &Local, time_zone_name) {
+        let draft = match &self.edit {
+            Some(edit) => edit.draft_from_form(values, &Local, time_zone_name),
+            None => draft_from_form(values, &Local, time_zone_name),
+        };
+        let draft = match draft {
             Ok(draft) => draft,
             Err(message) => {
                 self.error = Some(message);

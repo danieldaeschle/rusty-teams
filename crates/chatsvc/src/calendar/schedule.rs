@@ -228,20 +228,36 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
     body
 }
 
-/// Teams opens the join block of a meeting body with a line of underscores.
+/// Teams opens and closes the join block of a meeting body with a line of underscores.
 const JOIN_BLOCK_MARKER: &str = "________________";
+
+/// Parts of every Teams link, also inside a Safe Links address and in the government clouds.
+const TEAMS_HOSTS: [&str; 2] = ["teams.microsoft.", "teams.live.com"];
+
+fn last_teams_link(html: &str) -> Option<usize> {
+    TEAMS_HOSTS.iter().filter_map(|host| html.rfind(host)).max()
+}
 
 /// The organizer's own text of an event body, and the HTML with the join information, which an
 /// edit puts back so the join link, meeting ID and dial-in stay in the invitation. That is Teams'
 /// join block, or the bare link [`new_event_body_with_join`] ends the body with.
 pub fn split_event_body(html: &str) -> (String, Option<String>) {
-    match html.find(JOIN_BLOCK_MARKER) {
-        Some(marker) => {
-            let start = html[..marker].rfind("<div").unwrap_or(marker);
-            (html_to_text(&html[..start]), Some(html[start..].to_owned()))
-        }
+    match join_block_start(html) {
+        Some(start) => (html_to_text(&html[..start]), Some(html[start..].to_owned())),
         None => split_bare_join_link(html_to_text(html)),
     }
+}
+
+/// The last line of underscores with a Teams link after it. Earlier ones are separators in the
+/// organizer's own text, and nothing follows the one that closes the block.
+fn join_block_start(html: &str) -> Option<usize> {
+    let line_end =
+        html[..last_teams_link(html)?].rfind(JOIN_BLOCK_MARKER)? + JOIN_BLOCK_MARKER.len();
+    let marker = html[..line_end].trim_end_matches('_').len();
+    let own_element = html[..marker]
+        .rfind("<div")
+        .filter(|start| html_to_text(&html[*start..marker]).is_empty());
+    Some(own_element.unwrap_or(marker))
 }
 
 fn split_bare_join_link(text: String) -> (String, Option<String>) {
@@ -381,13 +397,14 @@ fn utc_time(moment: DateTime<Utc>) -> Value {
 }
 
 /// The HTML to put after edited details. None when replacing the body could lose something: its
-/// text is no longer what the form opened with, or an online meeting came without any body.
+/// text is no longer what the form opened with, or an online meeting's body is empty or holds a
+/// Teams link that neither the text nor the join part shows.
 fn join_tail(original: &NewEvent, current: &Value) -> Option<String> {
-    let (text, tail) = body_html_text(current)
-        .map(|html| split_event_body(&html))
-        .unwrap_or_default();
+    let html = body_html_text(current).unwrap_or_default();
+    let (text, tail) = split_event_body(&html);
     let online = current.get("isOnlineMeeting").and_then(Value::as_bool) == Some(true);
-    let unread = online && text.is_empty() && tail.is_none();
+    let hidden_link = last_teams_link(&html).is_some() && last_teams_link(&text).is_none();
+    let unread = online && tail.is_none() && (text.is_empty() || hidden_link);
     (text == original.details.trim() && !unread).then(|| tail.unwrap_or_default())
 }
 
@@ -1001,7 +1018,7 @@ mod tests {
             ..event(Repeat::Never)
         };
         assert_eq!(
-            new_event_body_with_join(&elsewhere, "https://example.invalid/join")["showAs"],
+            new_event_body_with_join(&elsewhere, "https://teams.microsoft.com/meet/1")["showAs"],
             "workingElsewhere"
         );
         let free = NewEvent {
@@ -1040,13 +1057,12 @@ mod tests {
 
     #[test]
     fn the_created_event_carries_its_id_and_join_link() {
-        let body =
-            json!({"id": "AAMk", "onlineMeeting": {"joinUrl": "https://example.invalid/join"}});
+        let body = json!({"id": "AAMk", "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/meet/1"}});
         assert_eq!(
             parse_created_event(&body),
             Some(CreatedEvent {
                 id: "AAMk".into(),
-                join_url: Some("https://example.invalid/join".into()),
+                join_url: Some("https://teams.microsoft.com/meet/1".into()),
             })
         );
         assert_eq!(parse_created_event(&json!({})), None);
@@ -1215,7 +1231,7 @@ mod tests {
         assert!(sent[1].1.contains("/beta/me/calendarEvents/"));
     }
 
-    const TEAMS_BODY: &str = "<html><head><style>p{margin:0}</style></head><body><div>Agenda: roadmap<br>Bring numbers &amp; notes</div><div style=\"width:100%\"><span>________________________________________________________________________________</span></div><div class=\"me-email-text\">Microsoft Teams meeting <a href=\"https://example.invalid/join\">Join</a></div></body></html>";
+    const TEAMS_BODY: &str = "<html><head><style>p{margin:0}</style></head><body><div>Agenda: roadmap<br>Bring numbers &amp; notes</div><div style=\"width:100%\"><span>________________________________________________________________________________</span></div><div class=\"me-email-text\">Microsoft Teams meeting <a href=\"https://teams.microsoft.com/meet/1\">Join</a></div></body></html>";
 
     #[test]
     fn the_body_splits_into_own_text_and_the_join_block() {
@@ -1223,7 +1239,7 @@ mod tests {
         assert_eq!(text, "Agenda: roadmap\nBring numbers & notes");
         let tail = tail.unwrap();
         assert!(tail.starts_with("<div style=\"width:100%\">"));
-        assert!(tail.contains("https://example.invalid/join"));
+        assert!(tail.contains("https://teams.microsoft.com/meet/1"));
         let (plain, none) = split_event_body("<p>Just text</p><p>Second</p>");
         assert_eq!(plain, "Just text\nSecond");
         assert!(none.is_none());
@@ -1285,7 +1301,7 @@ mod tests {
         let patch = event_update_body(&original, &edited, &server).unwrap();
         let content = patch["body"]["content"].as_str().unwrap();
         assert!(content.starts_with("<div>New agenda &lt;draft&gt;</div>"));
-        assert!(content.contains("https://example.invalid/join"));
+        assert!(content.contains("https://teams.microsoft.com/meet/1"));
         assert_eq!(patch["body"]["contentType"], "html");
         assert_eq!(
             patch["attendees"],
@@ -1377,7 +1393,7 @@ mod tests {
         let patch = event_update_body(&original, &edited, &server).unwrap();
         let content = patch["body"]["content"].as_str().unwrap();
         assert!(content.starts_with("<div>New</div>"));
-        assert!(content.contains("https://example.invalid/join"));
+        assert!(content.contains("https://teams.microsoft.com/meet/1"));
     }
 
     #[test]
@@ -1396,6 +1412,44 @@ mod tests {
             event_update_body(&with_teams_body(), &edited, &changed),
             None
         );
+    }
+
+    #[test]
+    fn a_line_of_underscores_in_the_own_text_is_not_the_join_block() {
+        let own = "<div>Agenda<br>____________________<br>Bring notes</div>";
+        let text = "Agenda\n____________________\nBring notes";
+        assert_eq!(split_event_body(own), (text.to_owned(), None));
+        let block = "<div>____________________</div><div><a href=\"https://teams.microsoft.com/meet/1\">Join</a></div><div>____________________</div>";
+        let (before, tail) = split_event_body(&format!("{own}{block}"));
+        assert_eq!(before, text);
+        assert_eq!(tail.as_deref(), Some(block));
+        let (shared, tail) = split_event_body(
+            "<div>Agenda<br>____________________<br>https://teams.microsoft.com/meet/1</div>",
+        );
+        assert_eq!(shared, "Agenda");
+        assert!(tail.unwrap().starts_with("____________________<br>"));
+    }
+
+    #[test]
+    fn details_are_not_replaced_when_they_hide_a_join_link() {
+        let original = NewEvent {
+            details: "Agenda\nJoin here".into(),
+            ..event(Repeat::Never)
+        };
+        let edited = NewEvent {
+            details: "New".into(),
+            ..original.clone()
+        };
+        let body = |link: &str| {
+            json!({
+                "isOnlineMeeting": true,
+                "body": {"contentType": "html", "content": format!("<p>Agenda</p><p><a href=\"{link}\">Join here</a></p>")},
+            })
+        };
+        let hidden = body("https://teams.microsoft.com/meet/1");
+        assert_eq!(event_update_body(&original, &edited, &hidden), None);
+        let other = body("https://example.invalid/wiki");
+        assert!(event_update_body(&original, &edited, &other).is_some());
     }
 
     #[test]

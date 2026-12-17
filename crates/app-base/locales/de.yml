@@ -763,7 +763,7 @@ calls:
     send_update: Update senden
     err_read_only: "Im schreibgeschützten Modus können keine Besprechungen geplant werden."
     err_edit_read_only: "Im schreibgeschützten Modus können keine Besprechungen bearbeitet werden."
-    err_edit_outdated: "Diese Besprechung wurde anderswo geändert oder konnte nicht vollständig gelesen werden. Öffnen Sie sie erneut, um Details oder Personen zu ändern."
+    err_edit_outdated: "Diese Besprechung wurde anderswo geändert oder konnte nicht vollständig gelesen werden. Öffnen Sie sie erneut oder ändern Sie Details und Personen in Outlook."
     err_title: "Fügen Sie einen Titel hinzu."
     err_date: "Wählen Sie ein Datum."
     err_start: "Diese Startzeit existiert nicht."

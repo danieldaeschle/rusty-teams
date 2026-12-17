@@ -755,7 +755,7 @@ calls:
     teams_link_added: Le lien de réunion Teams est ajouté
     err_read_only: "Les réunions ne peuvent pas être planifiées en mode lecture seule."
     err_edit_read_only: "Les réunions ne peuvent pas être modifiées en mode lecture seule."
-    err_edit_outdated: "Cette réunion a été modifiée ailleurs ou n'a pas pu être lue entièrement. Rouvrez-la pour modifier ses détails ou ses participants."
+    err_edit_outdated: "Cette réunion a été modifiée ailleurs ou n'a pas pu être lue entièrement. Rouvrez-la, ou modifiez ses détails et ses participants dans Outlook."
     err_title: "Ajoutez un titre."
     err_date: "Choisissez une date."
     err_start: "Cette heure de début n'existe pas."

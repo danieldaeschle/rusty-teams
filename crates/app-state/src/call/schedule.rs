@@ -74,6 +74,17 @@ pub fn draft_from_form(
     zone: &impl TimeZone,
     time_zone_name: Option<String>,
 ) -> Result<MeetingDraft, String> {
+    draft_with_times(values, zone, time_zone_name, None, None)
+}
+
+/// `start` and `end` replace what the form's times would give.
+pub(super) fn draft_with_times(
+    values: FormValues,
+    zone: &impl TimeZone,
+    time_zone_name: Option<String>,
+    start: Option<DateTime<Utc>>,
+    end: Option<DateTime<Utc>>,
+) -> Result<MeetingDraft, String> {
     let subject = values.subject.trim();
     if subject.is_empty() {
         return Err(app_base::ui_locale::tr("calls.meeting.err_title"));
@@ -81,9 +92,11 @@ pub fn draft_from_form(
     let date = values
         .date
         .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_date"))?;
-    let start = utc_of(zone, date, values.start)
+    let start = start
+        .or_else(|| utc_of(zone, date, values.start))
         .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
-    let end = utc_of(zone, date, values.end)
+    let end = end
+        .or_else(|| utc_of(zone, date, values.end))
         .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
     if end <= start {
         return Err(app_base::ui_locale::tr("calls.meeting.err_order"));

@@ -1,11 +1,11 @@
 use chatsvc::{
     CalendarEvent, CalendarSource, Repeat, ResponseType, apply_event_details, split_event_body,
 };
-use chrono::{DateTime, NaiveDateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
 use tokio::sync::oneshot;
 
-use super::schedule::{FormValues, Invitee, MeetingDraft};
+use super::schedule::{FormValues, Invitee, MeetingDraft, draft_with_times};
 use crate::app_state::AppState;
 use crate::runtime;
 
@@ -44,21 +44,22 @@ impl MeetingEdit {
         }
     }
 
-    /// The form has minutes only and reads a repeated hour (clocks going back) as the first one,
-    /// so an untouched time would come back as another instant. Untouched times stay as they were.
-    fn keep_untouched_times(&self, edited: &mut MeetingDraft) {
-        let opened = self.original_draft(None);
-        if to_minute(edited.local_start) == to_minute(opened.local_start)
-            && to_minute(edited.local_end) == to_minute(opened.local_end)
-        {
-            edited.start = self.original_start;
-            edited.end = self.original_end;
-        }
+    /// The form's draft. The form has minutes only and reads a repeated hour (clocks going back) as
+    /// the first one, so a time the user did not touch keeps its exact instant.
+    pub fn draft_from_form(
+        &self,
+        values: FormValues,
+        zone: &impl TimeZone,
+        time_zone_name: Option<String>,
+    ) -> Result<MeetingDraft, String> {
+        let same_date = values.date == self.original.date;
+        let untouched = |shown: NaiveTime, opened: NaiveTime| {
+            same_date && (shown.hour(), shown.minute()) == (opened.hour(), opened.minute())
+        };
+        let start = untouched(values.start, self.original.start).then_some(self.original_start);
+        let end = untouched(values.end, self.original.end).then_some(self.original_end);
+        draft_with_times(values, zone, time_zone_name, start, end)
     }
-}
-
-fn to_minute(time: NaiveDateTime) -> Option<NaiveDateTime> {
-    time.with_second(0)?.with_nanosecond(0)
 }
 
 /// The form shows one day with a start and an end time, so all-day and multi-day meetings stay
@@ -153,6 +154,8 @@ impl AppState {
                 .calendar_event_details(&event.object_id, lookup_uid.as_deref())
                 .await?;
             let mut event = event;
+            // A body cleared elsewhere must not leave the old one in the form.
+            event.body_html = None;
             apply_event_details(&mut event, &details);
             Ok(event)
         });
@@ -169,10 +172,9 @@ impl AppState {
     pub fn update_meeting(
         &mut self,
         edit: MeetingEdit,
-        mut edited: MeetingDraft,
+        edited: MeetingDraft,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
-        edit.keep_untouched_times(&mut edited);
         if self.mode.demo {
             let (sender, receiver) = oneshot::channel();
             let created_here = self
@@ -233,7 +235,7 @@ mod tests {
             organizer_address: Some("me@example.invalid".into()),
             show_as: ShowAs::OutOfOffice,
             body_html: Some(
-                "<div>Agenda</div><div><span>________________</span></div><div>Join</div>".into(),
+                "<div>Agenda</div><div>________________</div><div>https://teams.microsoft.com/meet/1</div>".into(),
             ),
             attendees: vec![
                 EventAttendee {
@@ -313,24 +315,32 @@ mod tests {
     }
 
     #[test]
-    fn untouched_times_stay_the_same_instant() {
-        let seconds = CalendarEvent {
-            start: Utc.with_ymd_and_hms(2026, 12, 14, 14, 0, 45).unwrap(),
-            ..own_meeting()
+    fn an_untouched_time_stays_the_same_instant() {
+        let at = |minute, second| {
+            Utc.with_ymd_and_hms(2026, 12, 14, 14, minute, second)
+                .unwrap()
         };
-        let edit = edit_for(&seconds, &plus_one());
-        let from_form = |start: &str| MeetingDraft {
-            start: Utc.with_ymd_and_hms(2026, 12, 14, 13, 0, 0).unwrap(),
-            local_start: format!("2026-12-14T{start}").parse().unwrap(),
-            ..edit.original_draft(None)
+        let edit = edit_for(
+            &CalendarEvent {
+                start: at(0, 10),
+                end: at(0, 45),
+                ..own_meeting()
+            },
+            &plus_one(),
+        );
+        let time = |text: &str| text.parse::<NaiveTime>().unwrap();
+        let submit = |start: &str, end: &str| {
+            let values = FormValues {
+                start: time(start),
+                end: time(end),
+                ..edit.original.clone()
+            };
+            edit.draft_from_form(values, &plus_one(), None)
+                .map(|draft| (draft.start, draft.end))
         };
-        let mut untouched = from_form("15:00:00");
-        edit.keep_untouched_times(&mut untouched);
-        assert_eq!(untouched.start, seconds.start);
-        let mut moved = from_form("14:00:00");
-        let start = moved.start;
-        edit.keep_untouched_times(&mut moved);
-        assert_eq!(moved.start, start);
+        assert_eq!(submit("15:00:00", "15:00:00"), Ok((at(0, 10), at(0, 45))));
+        assert_eq!(submit("15:00:00", "15:30:00"), Ok((at(0, 10), at(30, 0))));
+        assert!(submit("15:30:00", "15:00:00").is_err());
     }
 
     #[test]

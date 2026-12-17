@@ -17,8 +17,8 @@ Teams lets the organizer edit a meeting and send the update ([Schedule a meeting
 ## Decision
 
 - Only changed fields go into the PATCH. Unchanged fields (body, attendees, series pattern) are never written.
-- Right before the PATCH the event is read again from Graph, under the id the PATCH goes to. Edited details replace only the organizer's own text: the body is split at the line of underscores that opens Teams' join block (or at the bare join link a meeting created in several calendars ends with), and the join part is put back. A changed people list is applied to the server's attendee list: kept and unseen entries (rooms, optional attendees, entries without an address) stay exactly as they are, removed people go, new people come in as required. Someone removed elsewhere meanwhile stays removed.
-- Nothing is written when that read cannot back the change: no attendee list, no body for an online meeting, or a text that is no longer the one the form opened with. The form stays open with a message.
+- Right before the PATCH the event is read again from Graph, under the id the PATCH goes to. Edited details replace only the organizer's own text: the body is split at the line of underscores that opens Teams' join block, the last one with a Teams link after it (or at the bare join link a meeting created in several calendars ends with), and the join part is put back. A changed people list is applied to the server's attendee list: kept and unseen entries (rooms, optional attendees, entries without an address) stay exactly as they are, removed people go, new people come in as required. Someone removed elsewhere meanwhile stays removed.
+- Nothing is written when that read cannot back the change: no attendee list, no body for an online meeting, a join link the app cannot separate from the text, or a text that is no longer the one the form opened with. The form stays open with a message.
 - Times the user did not touch are never sent, even when the form cannot show them exactly (seconds, the repeated hour when clocks go back).
 - Edit opens the form only after the meeting has been read with its full body and attendees, never from the list preview.
 - Times go to Graph in UTC. The form's local times come from the system zone, which can differ from the mailbox zone.
@@ -30,3 +30,4 @@ Teams lets the organizer edit a meeting and send the update ([Schedule a meeting
 - The organizer's details are edited as plain text: links and formatting in their own part become plain text when they change it. The join block keeps its formatting.
 - No "edit the series" yet, no Edit for all-day, multi-day, Google or CalDAV meetings, and no drag to move a meeting in the grid.
 - Every save costs one extra GET, which keeps the join block and attendee roles current even if the meeting changed elsewhere since the form opened. A change in the moment between that GET and the PATCH can still be overwritten.
+- A Google or CalDAV copy is only known while that calendar is shown. With it switched off, an edit moves the Outlook copy alone and the other one has to be moved by hand.
