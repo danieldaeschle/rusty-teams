@@ -6,6 +6,7 @@ mod policy;
 mod remote;
 mod server;
 mod settings;
+mod skills;
 mod source;
 mod tools;
 
