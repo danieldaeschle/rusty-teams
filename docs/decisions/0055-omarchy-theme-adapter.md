@@ -1,3 +1,9 @@
+---
+status: proposed
+date: 2026-12-17
+superseded-by:
+---
+
 # ADR 0055: Omarchy theme adapter
 
 ## Context
