@@ -700,24 +700,21 @@ impl AppShell {
             .detach();
         cx.observe(&sidebar, |this, _, cx| this.save_view_soon(cx))
             .detach();
-        // Calls ring on the home org: a shell of another org shows them too when the center
-        // changes which are pending.
-        let mut quiet_rings: Vec<u64> = shell
-            .notifications
-            .read(cx)
-            .quiet_rings(cx)
-            .iter()
-            .map(|entry| entry.ring.ring_id)
-            .collect();
-        cx.observe(&shell.notifications, move |_, center, cx| {
-            let now: Vec<u64> = center
-                .read(cx)
+        // Calls ring on the home org: a shell of another org shows them too. The banner changes
+        // with the pending calls and with whether a call is in progress (answering ends it).
+        let quiet_calls = |center: &NotificationCenter, cx: &App| {
+            let rings: Vec<u64> = center
                 .quiet_rings(cx)
                 .iter()
                 .map(|entry| entry.ring.ring_id)
                 .collect();
-            if now != quiet_rings {
-                quiet_rings = now;
+            (rings, center.answering_ends_call(cx))
+        };
+        let mut shown_calls = quiet_calls(shell.notifications.read(cx), cx);
+        cx.observe(&shell.notifications, move |_, center, cx| {
+            let now = quiet_calls(center.read(cx), cx);
+            if now != shown_calls {
+                shown_calls = now;
                 cx.notify();
             }
         })

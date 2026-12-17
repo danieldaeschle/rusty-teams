@@ -602,7 +602,11 @@ impl NotificationCenter {
             AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
             AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
             AppEvent::CallTone(tone) if *source == self.calls => self.on_call_tone(*tone, cx),
-            AppEvent::Call if *source == self.calls => self.sync_call_sounds(cx),
+            AppEvent::Call if *source == self.calls => {
+                self.sync_call_sounds(cx);
+                // The quiet call banner warns while a call is in progress.
+                cx.notify();
+            }
             _ if *source != self.app => {}
             AppEvent::Selection => self.on_selection(cx),
             AppEvent::Sidebar => self.refresh_badge(cx),
