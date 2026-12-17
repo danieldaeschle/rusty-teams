@@ -483,13 +483,6 @@ fn merged_attendees(original: &NewEvent, edited: &NewEvent, server: &[Value]) ->
     Value::Array(merged)
 }
 
-fn utc_time(moment: DateTime<Utc>) -> Value {
-    json!({
-        "dateTime": moment.format(GRAPH_TIME_FORMAT).to_string(),
-        "timeZone": TIME_ZONE,
-    })
-}
-
 fn has_body(entry: &Value) -> bool {
     [entry.get("bodyContent"), entry.pointer("/body/content")]
         .iter()
@@ -516,17 +509,20 @@ fn join_tail(original: &NewEvent, current: &Value) -> Option<String> {
 /// Graph PATCH body with only what the edit changed. `current` is the event from
 /// [`Calendar::event_for_update`], so the join block and attendee roles are the server's own.
 /// None when `current` is not enough to replace the edited details or people without losing data.
-/// Times go as UTC: the form's local time and the mailbox time zone can differ.
+/// Times go out like those of a new meeting.
 pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value) -> Option<Value> {
     let mut patch = json!({});
     if edited.subject != original.subject {
         patch["subject"] = json!(edited.subject);
     }
-    if edited.start != original.start {
-        patch["start"] = utc_time(edited.start);
+    // A series repeats in the zone of its start, so a meeting that starts to repeat gets its times
+    // in the mailbox zone even when they are the same.
+    let starts_repeating = edited.repeat != original.repeat && edited.repeat != Repeat::Never;
+    if starts_repeating || edited.start != original.start {
+        patch["start"] = graph_time(edited, edited.local_start, edited.start);
     }
-    if edited.end != original.end {
-        patch["end"] = utc_time(edited.end);
+    if starts_repeating || edited.end != original.end {
+        patch["end"] = graph_time(edited, edited.local_end, edited.end);
     }
     if edited.show_as != original.show_as {
         patch["showAs"] = json!(edited.show_as.graph_value());
@@ -544,7 +540,8 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
         patch["body"] = json!({"contentType": "html", "content": content});
     }
     if edited.repeat != original.repeat {
-        patch["recurrence"] = recurrence(edited.repeat, edited.local_start).unwrap_or(Value::Null);
+        patch["recurrence"] =
+            recurrence(edited.repeat, edited.local_start, edited.day_shift).unwrap_or(Value::Null);
     }
     Some(patch)
 }
@@ -1385,6 +1382,25 @@ mod tests {
         for untouched in ["attendees", "body", "recurrence"] {
             assert!(patch.get(untouched).is_none(), "{untouched} was sent");
         }
+    }
+
+    #[test]
+    fn a_meeting_that_starts_to_repeat_gets_its_times_in_the_mailbox_zone() {
+        let original = zoned(Repeat::Never, local(2026, 10, 14, 11, 30), 2);
+        let weekdays = NewEvent {
+            repeat: Repeat::Weekdays,
+            day_shift: 1,
+            ..original.clone()
+        };
+        let patch = event_update_body(&original, &weekdays, &json!({})).unwrap();
+        assert_eq!(
+            patch["start"],
+            json!({"dateTime": "2026-10-14T11:30:00", "timeZone": "W. Europe Standard Time"})
+        );
+        assert_eq!(patch["end"]["timeZone"], "W. Europe Standard Time");
+        assert_eq!(patch["recurrence"]["pattern"]["daysOfWeek"][0], "tuesday");
+        let once = event_update_body(&weekdays, &original, &json!({})).unwrap();
+        assert_eq!(once, json!({"recurrence": null}));
     }
 
     #[test]

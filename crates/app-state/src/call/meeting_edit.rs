@@ -37,6 +37,7 @@ impl MeetingEdit {
             local_start: date.and_time(values.start),
             local_end: date.and_time(values.end),
             time_zone_name,
+            day_shift: 0,
             repeat: values.repeat,
             details: values.details.clone(),
             show_as: values.show_as,

@@ -21,7 +21,7 @@ Teams lets the organizer edit a meeting and send the update ([Schedule a meeting
 - Nothing is written when that read cannot back the change: no attendee list, no readable body, an online meeting without a join part, a join link anywhere outside the join part, or a text that is no longer the one the form opened with. The form stays open with a message.
 - Times the user did not touch are never sent, even when the form cannot show them exactly (seconds, the repeated hour when clocks go back).
 - Edit opens the form only after the meeting has been read with its full body and attendees, never from the list preview.
-- Times go to Graph in UTC. The form's local times come from the system zone, which can differ from the mailbox zone.
+- Times go to Graph like those of a new meeting: in the mailbox zone when that gives the same moment, else in UTC. A meeting that starts to repeat gets both times again in the mailbox zone, because a series repeats in the zone of its start.
 - An occurrence of a series is edited as that occurrence only; Repeat is hidden. The id lookup by iCalUId is skipped for occurrences because it finds the series master.
 - Edit is shown to the organizer of a one-day, not all-day Outlook meeting. The form has one date and two times. A meeting that also has a Google or CalDAV copy gets no Edit: the PATCH reaches only Outlook, and [ADR 0002](0002-optional-calendars-beside-outlook.md)'s single entry would split in two.
 
