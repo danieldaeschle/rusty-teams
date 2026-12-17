@@ -86,6 +86,21 @@ impl SharedState {
         }
     }
 
+    pub(super) fn entry_at(&self, web_url: &str) -> Option<&DriveEntry> {
+        match &self.listing {
+            Listing::Ready(entries) => entries.iter().find(|entry| entry.web_url == web_url),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn listing(entries: Vec<DriveEntry>) -> Self {
+        SharedState {
+            listing: Listing::Ready(entries),
+            ..Default::default()
+        }
+    }
+
     fn selected_links(&self) -> Option<String> {
         let Listing::Ready(entries) = &self.listing else {
             return None;

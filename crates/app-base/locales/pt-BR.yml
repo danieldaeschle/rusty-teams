@@ -502,6 +502,7 @@ calls:
     audio_off_meeting: O áudio está desativado para esta reunião
     no_camera: Nenhuma câmera encontrada
     sharing_when_connected: O compartilhamento começa quando a chamada estiver conectada
+    no_share_sources: Não há telas ou janelas disponíveis para compartilhar
     no_windows: Nenhuma janela encontrada
     lobby_waiting: Aguardando na sala de espera...
     include_computer_sound: Incluir som do computador

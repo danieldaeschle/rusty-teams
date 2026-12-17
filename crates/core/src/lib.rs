@@ -179,7 +179,7 @@ pub use mapping::{chat_record, message_record};
 pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_text_to_html};
 pub use markdown_preview::{PreviewPart, markdown_preview, preview_image_url};
 pub use meeting_join::{
-    MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
+    ChatMeeting, MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
     meeting_link_in_html, parse_meeting_link,
 };
 pub use mentions::{MentionInput, apply_mentions, plain_mention_spans};

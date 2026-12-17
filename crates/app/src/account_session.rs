@@ -298,6 +298,7 @@ impl AccountSession {
     /// events, when the backend runs, follow with [`SessionEvents::forward`].
     pub fn connect(self, state: &mut AppState) -> Option<SessionEvents> {
         state.account = self.account;
+        state.database = self.database;
         state.orgs = self.orgs;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -447,5 +448,9 @@ mod tests {
         assert!(!session.mode.needs_email_prompt);
         assert!(database.is_file());
         assert!(!account.data_local_dir().unwrap().exists());
+
+        let mut state = AppState::new(session.store.clone(), session.mode);
+        session.connect(&mut state);
+        assert_eq!(state.database, Some(database));
     }
 }

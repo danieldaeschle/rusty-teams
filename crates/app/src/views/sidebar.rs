@@ -2153,6 +2153,10 @@ pub(crate) fn channel_menu(
                 popup = notifications_submenu(popup, window, cx, &state, channel_id, notifications);
                 continue;
             }
+            MenuEntry::Item(ChannelMenuItem::MoveTo) => {
+                popup = move_to_submenu(popup, window, cx, &state, channel_id);
+                continue;
+            }
             MenuEntry::Item(item) => item,
         };
         let (action_state, action_id) = (state.clone(), channel_id.to_owned());
@@ -2183,6 +2187,7 @@ pub(crate) fn channel_menu(
                         }
                         ChannelMenuItem::CopyLink => state.copy_channel_link(&action_id, cx),
                         ChannelMenuItem::Notifications
+                        | ChannelMenuItem::MoveTo
                         | ChannelMenuItem::EditChannel
                         | ChannelMenuItem::DeleteChannel => {}
                     });
@@ -2192,11 +2197,41 @@ pub(crate) fn channel_menu(
     popup
 }
 
+/// Teams channel menu: Move to, then the user's chat sections, like the chat menu.
+fn move_to_submenu(
+    popup: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    state: &Entity<AppState>,
+    channel_id: &str,
+) -> PopupMenu {
+    let folders = state.read(cx).channel_move_targets(channel_id);
+    let (state, channel_id) = (state.clone(), channel_id.to_owned());
+    popup.submenu_with_icon(
+        Some(menu_icon(channel_menu_icon(ChannelMenuItem::MoveTo))),
+        ChannelMenuItem::MoveTo.label(),
+        window,
+        cx,
+        move |submenu, _, _| {
+            folders.iter().fold(submenu, |submenu, (folder_id, name)| {
+                let (state, channel_id, folder_id) =
+                    (state.clone(), channel_id.clone(), folder_id.clone());
+                submenu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| {
+                        state.move_chat(&channel_id, Some(&folder_id), cx)
+                    });
+                }))
+            })
+        },
+    )
+}
+
 fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
     match item {
         ChannelMenuItem::Notifications => IconName::Bell,
         ChannelMenuItem::Pin => IconName::Pin,
         ChannelMenuItem::Unpin => IconName::PinOff,
+        ChannelMenuItem::MoveTo => IconName::Folder,
         ChannelMenuItem::RemoveFromSection => IconName::FolderMinus,
         ChannelMenuItem::Show => IconName::Eye,
         ChannelMenuItem::Hide => IconName::EyeOff,

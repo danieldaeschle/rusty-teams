@@ -489,6 +489,7 @@ calls:
     audio_off_meeting: El audio está desactivado para esta reunión
     no_camera: No se ha encontrado ninguna cámara
     sharing_when_connected: El uso compartido empieza cuando la llamada está conectada
+    no_share_sources: No hay pantallas ni ventanas disponibles para compartir
     no_windows: No se han encontrado ventanas
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: Incluir el sonido del equipo

@@ -276,6 +276,9 @@ fn main() {
         }
         sign_out_notice = sign_out::finish_pending(&account);
     }
+    if !arguments.demo {
+        views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
+    }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
     let mut session = AccountSession::open(account, &arguments);
