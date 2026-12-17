@@ -77,7 +77,8 @@ impl PreviewRoster {
         let excluded_member = |member: &Member| {
             member.mri.eq_ignore_ascii_case(own_mri) || member.mri.starts_with("28:")
         };
-        let newer = |member: &Member| sequence.is_some_and(|seq| member.version > seq);
+        let arrived_later =
+            |member: &Member| sequence.is_some_and(|seq| member.membership_since > seq);
         // One delta only describes the people who changed. Never present its
         // length as the meeting size if we missed the initial roster.
         if let Some(total) = total {
@@ -85,7 +86,9 @@ impl PreviewRoster {
                 .roster
                 .members()
                 .iter()
-                .filter(|member| !newer(member) || body["participants"].get(&member.mri).is_some())
+                .filter(|member| {
+                    !arrived_later(member) || body["participants"].get(&member.mri).is_some()
+                })
                 .count();
             if total > known {
                 self.complete = false;
@@ -93,7 +96,7 @@ impl PreviewRoster {
                 // We can't tell whose names to show. Keep known exclusions
                 // for subsequent totals and arrivals after this count.
                 self.roster.retain_preview_members(|member| {
-                    newer(member) || (total > 0 && member.joined && excluded_member(member))
+                    arrived_later(member) || (total > 0 && member.joined && excluded_member(member))
                 });
                 self.complete = false;
             }
@@ -103,10 +106,10 @@ impl PreviewRoster {
         let mut later_arrivals = 0;
         for member in self.roster.members().iter().filter(|member| member.joined) {
             if excluded_member(member) {
-                excluded += usize::from(!newer(member));
+                excluded += usize::from(!arrived_later(member));
                 continue;
             }
-            later_arrivals += usize::from(newer(member));
+            later_arrivals += usize::from(arrived_later(member));
             attendance.count += 1;
             if !member.display_name.trim().is_empty() {
                 attendance.people.push(Attendee {
@@ -286,6 +289,40 @@ mod tests {
             assert_eq!(attempts, (failures + 1).min(2));
             assert_eq!(result.is_ok(), failures < 2);
         }
+    }
+
+    #[test]
+    fn delayed_total_still_excludes_the_local_user_after_a_metadata_update() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":4, "participants":{
+            "8:orgid:me":{"state":"active"}, "a":{"state":"active"}
+        }});
+        assert_eq!(roster.update(&list, true, ME).unwrap().count, 1);
+        let total = |sequence| json!({"sequenceNumber":sequence, "participantCounts":{"totalParticipants":3}});
+        assert_eq!(roster.update(&total(5), false, ME).unwrap().count, 2);
+        let change = json!({"sequenceNumber":7, "participants":{
+            "8:orgid:me":{"state":"active","details":{"displayName":"Me"}}
+        }});
+        assert_eq!(roster.update(&change, false, ME).unwrap().count, 2);
+        assert_eq!(roster.update(&total(6), false, ME).unwrap().count, 2);
+    }
+
+    #[test]
+    fn delayed_empty_total_keeps_only_the_new_arrival() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":4, "participants":{"a":{"state":"active"}},
+            "participantCounts":{"totalParticipants":2}});
+        roster.update(&list, true, ME).unwrap();
+        let change = json!({"sequenceNumber":7, "participants":{
+            "a":{"state":"active","details":{"displayName":"Ana"}},
+            "b":{"state":"active","details":{"displayName":"Bo"}}
+        }});
+        roster.update(&change, false, ME).unwrap();
+        let empty = json!({"sequenceNumber":6, "participantCounts":{"totalParticipants":0}});
+        let attendance = roster.update(&empty, false, ME).unwrap();
+        assert_eq!(attendance.count, 1);
+        assert_eq!(attendance.people.len(), 1);
+        assert_eq!(attendance.people[0].name, "Bo");
     }
 
     #[test]
