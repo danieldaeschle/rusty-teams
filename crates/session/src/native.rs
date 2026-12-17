@@ -335,7 +335,7 @@ impl NativeHttp {
                 }
                 // The bearer credential and request credential headers follow one rule:
                 // keep both on the same origin or in the chatsvc host family, drop both elsewhere.
-                if !redirect_carries_credentials(&url, &next) {
+                if !trusted {
                     strip_credentials = true;
                     credential = None;
                 }

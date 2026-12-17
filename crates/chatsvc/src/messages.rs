@@ -471,7 +471,7 @@ fn post_failure(answer: &ApiResponse) -> Error {
     Error::Session(session::Error::Api {
         status: answer.status,
         url: "chatsvc".to_owned(),
-        message: format!("HTTP {} ({})", answer.status, response_shape(&answer.body)),
+        message: format!("message post: {}", response_shape(&answer.body)),
         body: Box::new(Value::Null),
     })
 }
