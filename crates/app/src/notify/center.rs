@@ -1521,9 +1521,18 @@ impl NotificationCenter {
                 popup_options(slot, area),
                 cx,
                 |center, _, cx| cx.new(|cx| PillView::new(center, cx)),
-                |this, window, _| {
+                |this, window, cx| {
                     this.pill_opening = false;
-                    this.pill = window;
+                    // The switch can have been turned on while the pill was opening.
+                    if this.settings.all_off {
+                        if let Some(pill) = window {
+                            pill.handle
+                                .update(cx, |_, window, _| window.remove_window())
+                                .ok();
+                        }
+                    } else {
+                        this.pill = window;
+                    }
                 },
             );
         }

@@ -123,12 +123,10 @@ impl History {
         self.logical_keys.get(&dbus_id)
     }
 
-    fn drain(&mut self) -> Vec<u32> {
-        self.order.clear();
-        self.logical_keys.clear();
+    fn entries(&self) -> Vec<(String, u32)> {
         self.by_replace
-            .drain()
-            .map(|(_, dbus_id)| dbus_id)
+            .iter()
+            .map(|(key, dbus_id)| (key.clone(), *dbus_id))
             .collect()
     }
 
@@ -495,8 +493,11 @@ async fn apply_sync(
         }
     });
     if clear_history {
-        for dbus_id in history.drain() {
-            let _ = close_notification(connection, dbus_id).await;
+        // An id the desktop failed to close stays, so turning the switch on again retries it.
+        for (replace_key, dbus_id) in history.entries() {
+            if close_notification(connection, dbus_id).await.is_ok() {
+                history.take(&replace_key);
+            }
         }
     }
     for replace_key in withdraw {
@@ -738,15 +739,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn draining_the_history_returns_every_retained_id_and_forgets_them() {
+    fn the_history_lists_every_retained_entry_until_each_is_taken() {
         let mut history = History::default();
         history.keep("conversation:a".into(), 1, "message:a".into());
         history.keep("conversation:b".into(), 2, "message:b".into());
-        let mut ids = history.drain();
-        ids.sort_unstable();
-        assert_eq!(ids, [1, 2]);
-        assert_eq!(history.get("conversation:a"), None);
-        assert!(history.drain().is_empty());
+        let mut entries = history.entries();
+        entries.sort();
+        assert_eq!(
+            entries,
+            [
+                ("conversation:a".to_string(), 1),
+                ("conversation:b".to_string(), 2)
+            ]
+        );
+        history.take("conversation:a");
+        assert_eq!(history.entries(), [("conversation:b".to_string(), 2)]);
     }
 
     #[test]

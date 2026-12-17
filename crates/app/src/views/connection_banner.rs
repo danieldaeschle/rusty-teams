@@ -112,14 +112,18 @@ pub fn render_pending_call_banner(
         )
         .child(
             div()
-                .flex_none()
+                .min_w_0()
+                .truncate()
                 .text_color(theme::text_muted())
                 .child(subtitle),
         )
-        .children(
-            ends_current_call
-                .map(|warning| div().flex_none().text_color(theme::amber()).child(warning)),
-        )
+        .children(ends_current_call.map(|warning| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme::amber())
+                .child(warning)
+        }))
         .child(
             banner_button(("pending-call-decline", ring_id), decline_label)
                 .ml_auto()
