@@ -2866,6 +2866,46 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn the_attach_button_says_why_a_chat_with_outsiders_takes_no_files(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        kind: "meeting".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual
+            .debug_bounds(ATTACH_BUTTON_TAG)
+            .expect("the attach button stays");
+        visual.simulate_click(button.center(), Default::default());
+        visual.run_until_parked();
+        composer.read_with(&visual, |composer, _| {
+            assert!(!composer.attach_menu.open);
+            assert_eq!(
+                composer.tray.notice(),
+                Some(crate::i18n::tr("attachments.files_external").as_str())
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let mut html = String::from("<p><b>Header</b>");

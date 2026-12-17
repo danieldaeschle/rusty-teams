@@ -2231,6 +2231,7 @@ attachments:
   limit_one: İleti başına en fazla %{max} ek. 1 dosya eklenmedi.
   loading_image: Resim yükleniyor
   not_shared: Kuruluşunuz bu sohbetle paylaşıma izin vermiyor. Kişilerin erişim istemesi gerekebilir.
+  files_external: Kuruluşunuzun dışındaki kişilerle yapılan sohbetlerde dosya gönderilemez.
   read_failed: "%{name} okunamadı."
   reading: Okunuyor ...
   sent_as_file: "%{size}, dosya olarak gönderildi"
