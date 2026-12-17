@@ -78,6 +78,16 @@ fn at_sign_opens_a_mention_query() {
 }
 
 #[test]
+fn at_sign_right_after_an_image_opens_a_mention_query() {
+    let text = format!("{}@Ma", teams_core::OBJECT_MARK);
+    let image = 0..teams_core::OBJECT_MARK.len_utf8();
+    assert_eq!(
+        active_mention(&text, text.len(), std::slice::from_ref(&image)),
+        Some((image.end..text.len(), "Ma".into()))
+    );
+}
+
+#[test]
 fn names_with_a_space_keep_the_query_open() {
     assert_eq!(
         active_mention("@Mara Lin", 9, &[]),
@@ -425,6 +435,57 @@ mod keys {
         );
         let composer = typist.composer.clone();
         assert!(!typist.cx.update(|cx| composer.read(cx).tray.has_chips()));
+    }
+
+    #[gpui_kit::test]
+    fn a_mention_picked_right_after_an_image_is_sent_and_restored(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        typist.type_text("hello");
+        paste_image(&mut typist, 2);
+        typist.type_text("@Mara");
+        typist.press("tab");
+        assert_eq!(typist.value(), "hello\u{FFFC} @Mara Lindqvist ");
+
+        let outgoing = typist.outgoing();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx))
+        });
+        let restored = typist.outgoing();
+        assert_eq!(restored.mentions, outgoing.mentions);
+        let (html, _) = teams_core::apply_mentions(&restored.html(), &restored.mentions);
+        assert_eq!(
+            html,
+            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara Lindqvist</at>"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn picking_a_mention_after_the_text_was_replaced_changes_nothing(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        typist.type_text("a long text for @Mara");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                // A rewrite replaces the text like this, without a change event.
+                composer
+                    .input
+                    .update(cx, |state, cx| state.set_value("short", window, cx));
+                assert!(composer.popup.is_some());
+                composer.accept_mention(window, cx);
+            })
+        });
+        assert_eq!(typist.value(), "short");
     }
 
     fn wide_png_bytes() -> Vec<u8> {
