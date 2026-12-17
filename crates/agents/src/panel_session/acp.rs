@@ -9,6 +9,7 @@ use tokio::io::BufReader;
 use tokio::process::{Child, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::invocation::wsl_tracked_stop;
 use crate::invocation::{Invocation, McpEndpoint, RunPlan};
 use crate::panel_session::jsonrpc::{
     INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
@@ -21,7 +22,8 @@ use crate::panel_session::{
     CallbackWrite, MAX_STDERR_LINE_BYTES, PanelModelOption, PanelSessionConfig, PanelSessionEvent,
     PanelTurnOutcome, PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
     normalized_model_override, normalized_program, race_callback_write, read_bounded_line,
-    read_bounded_line_with_limit, resolve_session_cwd, spawn_stderr_collector, wrap_environment,
+    read_bounded_line_with_limit, resolve_session_cwd, spawn_stderr_collector, stop_in_distro,
+    wrap_environment,
 };
 use crate::parse::RunEvent;
 use crate::profile::AgentProfile;
@@ -64,6 +66,8 @@ struct AcpProcess {
     system_prompt_sent: bool,
     /// The agent advertised `session/close`: its session is closed before the process goes.
     close_supported: bool,
+    /// Ends the agent inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
+    wsl_stop: Option<Invocation>,
 }
 
 impl AcpProcess {
@@ -84,6 +88,7 @@ impl AcpProcess {
         {
             kill_child_process(&mut self.child).await;
         }
+        stop_in_distro(self.wsl_stop.as_ref(), Some(&self.session_id)).await;
         self.stderr_task.abort();
     }
 }
@@ -811,6 +816,7 @@ async fn spawn_and_initialize(
         Ok(invocation) => invocation,
         Err(error) => return StartupResult::Failed(error),
     };
+    let wsl_stop = wsl_tracked_stop(&invocation);
     let mut command = command_for(&invocation);
     command
         .stdin(Stdio::piped())
@@ -1056,6 +1062,7 @@ async fn spawn_and_initialize(
         Err((cancelled, should_exit, message)) => {
             drop(writer);
             kill_child_process(&mut child).await;
+            stop_in_distro(wsl_stop.as_ref(), resume_session_id).await;
             stderr_task.abort();
             let forget_session = resume_rejected.load(Ordering::SeqCst);
             if cancelled {
@@ -1085,6 +1092,7 @@ async fn spawn_and_initialize(
         started_fresh,
         system_prompt_sent: prompt_accepted,
         close_supported,
+        wsl_stop,
     })
 }
 
@@ -2039,6 +2047,7 @@ pub(crate) async fn run_oneshot_action(
                 stop_result = &mut stop, if stop_armed => {
                     if stop_result.is_ok() {
                         kill_child_process(&mut child).await;
+                        stop_in_distro(plan.stop.as_ref(), None).await;
                         stderr_task.abort();
                         return RunOutcome {
                             status: RunStatus::Stopped,
@@ -2051,6 +2060,7 @@ pub(crate) async fn run_oneshot_action(
                     Ok(started) => break (started, stop_armed),
                     Err(message) => {
                         kill_child_process(&mut child).await;
+                        stop_in_distro(plan.stop.as_ref(), None).await;
                         stderr_task.abort();
                         let tail = stderr_tail
                             .lock()
@@ -2091,6 +2101,8 @@ pub(crate) async fn run_oneshot_action(
         started_fresh: false,
         system_prompt_sent: true,
         close_supported,
+        // Like the CLI runner, the plan's stop ends what the launcher left running (WSL).
+        wsl_stop: plan.stop.clone(),
     };
 
     let (panel_tx, mut panel_rx) = mpsc::unbounded_channel();
@@ -2285,17 +2297,20 @@ mod tests {
         );
 
         // ActionBuild allows edits inside working_dir, denies edits outside working_dir or without locations, and rejects shell.
+        // The working dir must exist on the host: containment is only granted once verified.
+        let build_dir = tempfile::tempdir().unwrap();
+        let build_root = build_dir.path().to_string_lossy().into_owned();
         let build_edit = permission_response(
             &json!({
                 "toolCall": {
                     "kind": "edit",
                     "title": "Edit main.rs",
-                    "locations": [{ "path": "/workspace/app/src/main.rs" }]
+                    "locations": [{ "path": format!("{build_root}/src/main.rs") }]
                 },
                 "options": options
             }),
             AcpPermissionPolicy::ActionBuild,
-            Some("/workspace/app"),
+            Some(&build_root),
             false,
         );
         assert_eq!(

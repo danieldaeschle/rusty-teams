@@ -123,10 +123,12 @@ impl AgentProfile {
         }
     }
 
-    /// True when runs of this agent reach the Teams MCP server: through a config flag, or (for
-    /// ACP agents) through the MCP servers the session is opened with.
+    /// True when message action runs of this agent reach the read-write Teams MCP server, through
+    /// a config flag. Never for ACP agents: their actions get no Teams MCP server (the chat Agents
+    /// panel's read-only endpoint is not this one), so they cannot schedule wakeups or take part
+    /// in draft revisions.
     pub fn uses_teams_mcp(&self) -> bool {
-        !self.mcp_config_flag.is_empty() || self.output == OutputFormat::Acp
+        !self.mcp_config_flag.is_empty() && self.output != OutputFormat::Acp
     }
 
     pub fn is_command(&self) -> bool {
