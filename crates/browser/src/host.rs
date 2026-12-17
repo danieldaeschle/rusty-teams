@@ -42,6 +42,25 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
     )
 }
 
+/// [`command`] for a browser on the debugging pipe: inside a Flatpak, `flatpak-spawn` passes the
+/// pipe's descriptors 3 and 4 on to the host process under the same numbers, and with
+/// `--watch-bus` ends that process when the app's bus connection goes, so no host browser
+/// outlives the app.
+pub(crate) fn command_with_pipe_fds(program: impl AsRef<OsStr>) -> Command {
+    if in_flatpak() {
+        let mut command = Command::new("flatpak-spawn");
+        command
+            .arg("--host")
+            .arg("--watch-bus")
+            .arg("--forward-fd=3")
+            .arg("--forward-fd=4")
+            .arg(program);
+        command
+    } else {
+        Command::new(program)
+    }
+}
+
 /// The host's `PATH`, read once inside a Flatpak.
 pub(crate) fn path_variable() -> OsString {
     if !in_flatpak() {

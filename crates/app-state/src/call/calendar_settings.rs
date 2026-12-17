@@ -1,13 +1,55 @@
 //! Calendar view settings on `AppState`: local preferences plus the mailbox work hours.
 
+use std::collections::HashMap;
+
 use app_base::ui_locale::tr;
+use chatsvc::CalendarEvent;
 use gpui_kit::Context;
 use graph::MailboxWorkingHours;
 
 use super::calendar_prefs::{CalendarPrefs, WorkHours, save_calendar_prefs};
 use crate::app_state::AppState;
 
+/// The color preset of the event's first category that has one, as Outlook and Teams paint it.
+pub fn category_preset(event: &CalendarEvent, presets: &HashMap<String, u8>) -> Option<u8> {
+    event
+        .categories
+        .iter()
+        .find_map(|name| presets.get(name).copied())
+}
+
 impl AppState {
+    /// Read the Outlook category colors once the session is there.
+    pub(crate) fn load_categories(&mut self, cx: &mut Context<Self>) {
+        if self.mode.demo {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let receiver =
+            crate::runtime::spawn(async move { engine.remote().master_categories().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = receiver.await else {
+                return;
+            };
+            this.update(cx, |state, cx| match result {
+                Ok(categories) => {
+                    state.category_presets = categories
+                        .into_iter()
+                        .filter_map(|category| Some((category.name, category.preset?)))
+                        .collect();
+                    state.changed(cx);
+                }
+                Err(error) => crate::diagnostics::record(format!(
+                    "calendar: Outlook categories not read: {error}"
+                )),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Change local calendar preferences, save them and redraw the visible range.
     pub fn update_calendar_prefs(
         &mut self,
@@ -215,5 +257,23 @@ mod tests {
             })
         });
         assert_eq!(load_calendar_prefs(&store).work_hours, WorkHours::default());
+    }
+
+    #[test]
+    fn the_first_category_with_a_color_wins() {
+        let presets = std::collections::HashMap::from([
+            ("Orange category".to_owned(), 1),
+            ("Travel".to_owned(), 24),
+        ]);
+        let event = |names: &[&str]| chatsvc::CalendarEvent {
+            categories: names.iter().map(|name| (*name).to_owned()).collect(),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::category_preset(&event(&["Gone", "Travel", "Orange category"]), &presets),
+            Some(24)
+        );
+        assert_eq!(super::category_preset(&event(&["Gone"]), &presets), None);
+        assert_eq!(super::category_preset(&event(&[]), &presets), None);
     }
 }

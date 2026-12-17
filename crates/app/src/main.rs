@@ -11,6 +11,7 @@ pub mod agents;
 #[cfg(target_os = "macos")]
 mod app_menu;
 pub mod call;
+mod http_identity;
 mod i18n;
 mod inline_video;
 #[cfg(test)]
@@ -56,7 +57,6 @@ use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";
 const VERSION_MARKER: &str = concat!("teams-build:", env!("TEAMS_BUILD_VERSION"));
-const HTTP_USER_AGENT: &str = "teams-linux";
 const WINDOW_WIDTH: f32 = 1240.;
 const WINDOW_HEIGHT: f32 = 820.;
 const WINDOW_MIN_WIDTH: f32 = 640.;
@@ -189,10 +189,17 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
 
 fn main() {
     video_player::prepare_locale();
-    // Hidden mode of the Markdown preview: render one diagram and exit, before any app setup.
+    // Hidden helper modes that run and exit before any app setup or threads start.
     let mut raw = std::env::args().skip(1);
-    if raw.next().as_deref() == Some(mermaid::RENDER_FLAG) {
-        mermaid::run_child(raw.next().as_deref() == Some(mermaid::DARK_ARGUMENT));
+    match raw.next().as_deref() {
+        Some(mermaid::RENDER_FLAG) => {
+            mermaid::run_child(raw.next().as_deref() == Some(mermaid::DARK_ARGUMENT));
+        }
+        #[cfg(target_os = "linux")]
+        Some(calling::vaapi_probe::PROBE_FLAG) => {
+            calling::vaapi_probe::run_child(raw.next().as_deref());
+        }
+        _ => {}
     }
     let arguments = match parse_arguments(std::env::args().skip(1)) {
         Ok(arguments) => arguments,
@@ -213,6 +220,8 @@ fn main() {
         && !single_instance::is_running(&store::account::process().scoped(SINGLE_INSTANCE_NAME)))
     .then(|| store::account::process().move_legacy_folders());
     session::ensure_crypto_provider();
+    #[cfg(target_os = "linux")]
+    calling::vaapi_probe::install_subprocess_probe();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty()) {
         if let Err(error) = app_base::release_signature::set_public_keys(key) {
@@ -267,6 +276,9 @@ fn main() {
         }
         sign_out_notice = sign_out::finish_pending(&account);
     }
+    if !arguments.demo {
+        views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
+    }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
     let mut session = AccountSession::open(account, &arguments);
@@ -314,7 +326,8 @@ fn main() {
             .into_owned(),
     );
     let mut application = Application::with_platform(platform);
-    if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(HTTP_USER_AGENT) {
+    let user_agent = http_identity::user_agent(std::env::consts::OS);
+    if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(&user_agent) {
         application = application.with_http_client(Arc::new(http_client));
     }
     // A Dock click with no window open reopens the main window closed into the tray.

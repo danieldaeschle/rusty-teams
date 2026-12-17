@@ -38,6 +38,8 @@ const DEMO_PHOTO_SIDE: usize = 240;
 const RELEASE_PICTURE_URL: &str =
     "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-release/views/avatar_fullsize";
 const STAGING_IMAGE_KEY: &str = "demo://staging-dashboard";
+const DEMO_PICTURE_FILE_URL: &str =
+    "https://contoso.sharepoint.com/sites/demo/Staging-dashboard.png";
 const PENDING_IMAGE_KEY: &str = "demo://pending-screenshot";
 const STAGING_SIZE: (usize, usize) = (960, 540);
 const LINK_IMAGE_KEY: &str =
@@ -1170,7 +1172,7 @@ fn seed_agent_access(store: &Store) {
             height: Some(PHOTO_SIZE as u32),
         }],
         agent: Some("claude".to_owned()),
-        session_id: None,
+        session_id: Some("demo-session-1".to_owned()),
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -1232,7 +1234,8 @@ pub fn seed_directory(state: &mut AppState) {
             name: String::new(),
             kind: FolderKind::Favorites,
             expanded: None,
-            conversation_ids: ids(&["demo-chat-mara", RELEASE_CHAT]),
+            // Teams keeps a favorite channel in Favorites next to the chats.
+            conversation_ids: ids(&["demo-chat-mara", DEMO_EXTRA_TABS_CHANNEL, RELEASE_CHAT]),
         },
         FolderInfo {
             id: CUSTOMERS_FOLDER.to_owned(),
@@ -1289,6 +1292,10 @@ pub fn seed_directory(state: &mut AppState) {
         &teams_core::chat_picture_key(RELEASE_PICTURE_URL),
         crate::data::avatar_state_from("image/png", release_picture_png(), false),
     );
+    directory.set_avatar(
+        &format!("{}{BOT_ID}", store::BOT_MRI_PREFIX),
+        crate::data::avatar_state_from("image/png", bot_icon_png(), true),
+    );
     for (user_id, kind) in [
         (MARA_ID, PresenceKind::Available),
         (JONAS_ID, PresenceKind::Busy),
@@ -1308,6 +1315,16 @@ pub fn seed_directory(state: &mut AppState) {
         if std::fs::write(&path, png).is_ok() {
             state.directory.set_image(STAGING_IMAGE_KEY, &path);
             state.directory.set_image(LINK_IMAGE_KEY, &path);
+            let picture = teams_core::FileCard {
+                name: String::new(),
+                kind: teams_core::FileKind::Image,
+                content_type: None,
+                size: None,
+                open_url: DEMO_PICTURE_FILE_URL.to_owned(),
+            };
+            if let Some(thumbnail) = picture.preview() {
+                state.directory.set_image(&thumbnail.url, &path);
+            }
         }
         if let Some((clip, poster)) = demo_clip::write(&directory_path) {
             state.directory.set_image(DEMO_CLIP_URL, &clip);
@@ -2817,6 +2834,22 @@ fn shared_channel_messages(
                 reference("tool.exe", 5_242_880)
             ),
         ),
+        with_attachments(
+            message(
+                channel,
+                "t10",
+                None,
+                priya,
+                at(22, 9, 0),
+                "<p>The staging dashboard after the fix, and a photo of the whiteboard.</p>",
+                "[]",
+                false,
+            ),
+            &format!(
+                r#"[{{"content_type":"reference","name":"Staging-dashboard.png","url":"{DEMO_PICTURE_FILE_URL}","text":null,"size":48200}},{}]"#,
+                reference("Whiteboard.heic", 1_804_000)
+            ),
+        ),
     ]
 }
 
@@ -2859,6 +2892,15 @@ flowchart LR
 /// The picture `README.md` shows; the demo has no SharePoint to fetch it from.
 pub fn demo_markdown_image() -> Vec<u8> {
     encode_rgb(STAGING_SIZE.0, STAGING_SIZE.1, staging_pixel)
+}
+
+/// The bytes of a demo picture file. Like a real HEIC file, `Whiteboard.heic` can't be decoded.
+pub fn demo_picture_file(name: &str) -> Vec<u8> {
+    if name.ends_with(".png") {
+        demo_markdown_image()
+    } else {
+        Vec::new()
+    }
 }
 
 /// The text the viewer shows for the demo file `parser.rs`.
@@ -2952,6 +2994,24 @@ pub(crate) fn new_group_picture_url() -> String {
         "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-{}/views/avatar_fullsize",
         Utc::now().timestamp_millis()
     )
+}
+
+/// A white page on teal, the kind of icon an organization gives its own Teams app.
+fn bot_icon_png() -> Vec<u8> {
+    let scale = PHOTO_SIZE as f32 / DEMO_PHOTO_SIDE as f32;
+    encode_rgb(DEMO_PHOTO_SIDE, DEMO_PHOTO_SIDE, |column, row| {
+        let (x, y) = ((column as f32 + 0.5) * scale, (row as f32 + 0.5) * scale);
+        let page = (14.0..34.).contains(&x) && (10.0..38.).contains(&y);
+        let line =
+            (18.0..30.).contains(&x) && [16., 22., 28.].iter().any(|top| (y - top).abs() < 1.);
+        if page && line {
+            [0x03, 0x83, 0x87]
+        } else if page {
+            [0xf5, 0xf5, 0xf4]
+        } else {
+            [0x00, 0x99, 0x9e]
+        }
+    })
 }
 
 /// A rocket over a dusk sky, the kind of picture a team sets on its group chat.

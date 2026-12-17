@@ -102,7 +102,7 @@ pub fn draft_rows(previews: &HashMap<String, LocalPreview>, sidebar: &Sidebar) -
             })
         })
         .collect();
-    rows.sort_by(|left, right| left.author.to_lowercase().cmp(&right.author.to_lowercase()));
+    rows.sort_by_cached_key(|row| store::name_sort_key(&row.author));
     rows
 }
 

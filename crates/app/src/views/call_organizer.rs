@@ -16,13 +16,13 @@ use super::call_control_fold::{Foldable, FoldedControls, folded_items};
 use super::call_extras::{CameraMenu, background_items, effect_items, open_transfer_picker};
 use super::call_record::{record_items, transcript_and_settings_items};
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
-use super::call_view::{BANNER_HEIGHT, MENU_WIDTH};
+use super::call_view::{BANNER_HEIGHT, MENU_WIDTH, MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 
 const BANNER_TEXT: f32 = 13.;
 const PILL_HEIGHT: f32 = 26.;
@@ -39,6 +39,8 @@ const FOCUS_BORDER: f32 = 2.;
 const FOCUS_AVATAR: f32 = 140.;
 const CHIP_HEIGHT: f32 = 24.;
 const MORE_SIZE: f32 = 28.;
+const MORE_INSET: f32 = 8.;
+const MORE_GAP: f32 = 4.;
 const NAME_LIMIT: usize = 32;
 
 fn dark_text() -> Hsla {
@@ -414,14 +416,23 @@ fn more_overlay(
     mri: &str,
     name: &str,
     own: bool,
+    beside_mute_badge: bool,
     group: SharedString,
 ) -> Div {
     let (app, model, mri_owned, name) =
         (app.clone(), model.clone(), mri.to_owned(), name.to_owned());
+    let (top, right) = if beside_mute_badge {
+        (
+            MUTE_BADGE_INSET - (MORE_SIZE - MUTE_BADGE_SIZE) / 2.,
+            MUTE_BADGE_INSET + MUTE_BADGE_SIZE + MORE_GAP,
+        )
+    } else {
+        (MORE_INSET, MORE_INSET)
+    };
     div()
         .absolute()
-        .top(px(8.))
-        .right(px(8.))
+        .top(px(top))
+        .right(px(right))
         .opacity(0.)
         .group_hover(group, |more| more.opacity(1.))
         .child(
@@ -431,8 +442,9 @@ fn more_overlay(
                 .xsmall()
                 .size(px(MORE_SIZE))
                 .rounded_full()
-                .bg(black().opacity(0.55))
-                .text_color(theme::white())
+                // Theme colours: a dark chip looked out of place on light-mode tiles.
+                .toast_surface()
+                .text_color(theme::text())
                 .tooltip(tr("calls.organizer.more"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
                     tile_menu(popup, &app, &model, &mri_owned, &name, own)
@@ -448,13 +460,22 @@ pub fn attach_tile_menu(
     mri: &str,
     name: &str,
     own: bool,
+    beside_mute_badge: bool,
 ) -> AnyElement {
     let group = SharedString::from(format!("call-tile-group-{mri}"));
     let (context_app, context_model, context_mri, context_name) =
         (app.clone(), model.clone(), mri.to_owned(), name.to_owned());
     tile.group(group.clone())
         .relative()
-        .child(more_overlay(app, model, mri, name, own, group))
+        .child(more_overlay(
+            app,
+            model,
+            mri,
+            name,
+            own,
+            beside_mute_badge,
+            group,
+        ))
         .context_menu(move |popup, _, _| {
             tile_menu(
                 popup,
@@ -474,13 +495,14 @@ pub fn with_tile_menu(
     mri: &str,
     name: &str,
     own: bool,
+    beside_mute_badge: bool,
     tile: AnyElement,
 ) -> AnyElement {
     let wrapper = div()
         .id(SharedString::from(format!("call-tile-{mri}")))
         .flex_none()
         .child(tile);
-    attach_tile_menu(wrapper, app, model, mri, name, own)
+    attach_tile_menu(wrapper, app, model, mri, name, own, beside_mute_badge)
 }
 
 pub fn more_button(
@@ -859,7 +881,8 @@ pub fn render_focus_stage(
                     plate.child(icon(IconName::MicOff, 14., theme::red()))
                 }),
         );
-    let stage = attach_tile_menu(stage, app, model, &focus.mri, &name, focus.own);
+    // The stage shows the mute state in its name plate, not in the corner.
+    let stage = attach_tile_menu(stage, app, model, &focus.mri, &name, focus.own, false);
     Some(
         div()
             .w(px(size.0))

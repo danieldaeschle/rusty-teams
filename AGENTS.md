@@ -18,6 +18,8 @@ Rusty Teams: a native Microsoft Teams client in Rust (GPUI). It must behave like
 
 Code under `cfg(windows)` is not compiled by tests on Linux or macOS. CI builds it on Windows. If you change it and cannot build it, say so in the PR.
 
+On a pull request the macOS check runs only when a changed file looks like macOS code (`.github/scripts/code_changed.py`); main checks every code change. If you change something that only macOS code uses elsewhere, run the Test workflow by hand on your branch (`workflow_dispatch` checks every platform) or say so in the PR.
+
 ## Rules
 
 - No data from a real Teams account in code, tests, logs or screenshots. Use `--demo`.
@@ -46,9 +48,9 @@ Do this without being asked, before you mark the PR ready for review. Leave it a
 The body follows the PR template: `## Summary` shown first (a few sentences, a Before/After table, the screenshot), then `## Review`, `## Tests`, `## Problem` (when item 2 applies) and `## AI model`, collapsed as `<details><summary>Tests</summary>` blocks. A plain `##` heading counts the same.
 
 1. Commit, run `git fetch origin`, and get at least two independent reviews of `git diff origin/main...HEAD`. A reviewer must not have written the change: a fresh agent session, a subagent, or a review command such as `/code-review` or `/review` (on Copilot, a Copilot code review on the draft PR counts as one). Fix or answer every valid finding. In `## Review`, write one line per review (what ran it), then one line per finding: fixed, or not fixed and why.
-2. No `Closes` / `Fixes` / `Resolves` plus `#n` or an issue URL on this repo: write `## Problem` (at least 80 characters). Say what is wrong or missing, when a user hits it (steps or when/then), and what should happen instead. Write `Closes #123` only when that issue exists.
-3. A `feat` PR needs an issue labelled `status: accepted`. A maintainer sets that label. Do not add it yourself. Without it, do not mark the PR ready: say so.
-4. A change under `crates/app/src/views/`, `settings/`, `components/`, `widgets/`, a `crates/app/src/*_view.rs` file, or `locales/` needs a screenshot in the body, taken with `cargo run -p app -- --demo` or `scripts/headless-shot.sh`. No visible change: tick `- [x] No visible change` and say why. Never a real account.
+2. No link to an issue on this repo (`#n` or its URL, with or without `Closes`): write `## Problem` (at least 80 characters). Say what is wrong or missing, when a user hits it (steps or when/then), and what should happen instead. Link only an issue that exists. Write `Closes #123` only when the PR finishes that issue, `Part of #123` otherwise.
+3. A `feat` PR links an issue labelled `status: accepted` (any link, `Closes` is not needed). A maintainer sets that label. Do not add it yourself. Without it, do not mark the PR ready: say so.
+4. A change under `crates/app/src/views/`, `settings/`, `agents/`, the toast and call card files in `notify/`, a `crates/app/src/*_view.rs` file, `crates/app-ui-kit/src/`, or `locales/` needs a screenshot in the body, taken with `cargo run -p app -- --demo` or `scripts/headless-shot.sh`. No visible change: tick `- [x] No visible change` and say why. Never a real account.
 5. In `## Tests`, say what ran and what did not. A change under `crates/` or `vendor/` names the app version and the OS where you tested (`Tested: 0.6.1 on Linux`). If the diff touches Windows-only code, say whether you built it on Windows. A bug report names the same version and OS where it happens.
 6. Scope: no planning folders in the diff (`openspec/`, `.specify/`, `.kiro/`). A `vendor/` change says why in the summary.
 7. At most 5 open PRs, drafts included.

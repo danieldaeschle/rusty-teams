@@ -124,6 +124,44 @@ pub(crate) fn sign_in_ready(
     }
 }
 
+/// Removes stale MSAL cache entries and Teams auth-error records from `localStorage` on
+/// `teams.cloud.microsoft` without touching Microsoft's sign-in cookies (`ESTSAUTHPERSISTENT`).
+///
+/// When every 24-hour refresh token has expired, Teams keeps rendering cached chats with an
+/// auth-error flag (`tmp.auth.v1.*.UserAuthState`) instead of redirecting to
+/// `login.microsoftonline.com`. Clearing those stale entries forces a top-level OAuth authorize
+/// on the next load, which renews silently when the sign-in cookie is still valid or shows the
+/// real Microsoft sign-in prompt when interaction (e.g. MFA) is required.
+pub(crate) const CLEAR_STALE_AUTH_EXPRESSION: &str = r#"(() => {
+  let removed = 0;
+  const keys = [];
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    if (key) keys.push(key);
+  }
+  for (const key of keys) {
+    if (key.startsWith('tmp.auth.v1.') || key.startsWith('msal.') || key.endsWith('active-account-filters')) {
+      localStorage.removeItem(key);
+      removed++;
+      continue;
+    }
+    let entry;
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
+    if (!entry || typeof entry !== 'object') continue;
+    const isMsal = entry.credentialType === 'AccessToken'
+      || entry.credentialType === 'RefreshToken'
+      || entry.credentialType === 'IdToken'
+      || entry.credentialType === 'Account'
+      || typeof entry.homeAccountId === 'string'
+      || (entry.id && entry.nonce && entry.data);
+    if (isMsal) {
+      localStorage.removeItem(key);
+      removed++;
+    }
+  }
+  return removed;
+})()"#;
+
 /// Scope the guest-org probe asks Graph for. A leftover token for another resource does not
 /// satisfy that call, which is why a guest sign-in must not treat every fresh realm token as done.
 pub(crate) const GUEST_GRAPH_SCOPE: &str = "User.ReadBasic.All";

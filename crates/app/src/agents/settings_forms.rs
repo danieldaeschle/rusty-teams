@@ -136,6 +136,12 @@ fn same_environment_kind(left: &Environment, right: &Environment) -> bool {
     environment_kind(left) == environment_kind(right)
 }
 
+fn available_environments(windows: bool) -> impl Iterator<Item = (String, Environment)> {
+    environment_choices()
+        .into_iter()
+        .filter(move |(_, environment)| windows || matches!(environment, Environment::Host))
+}
+
 fn output_choices() -> [(String, OutputFormat); 3] {
     [
         (
@@ -183,8 +189,7 @@ impl AgentsSettings {
         };
         let problems = self.runs.read(cx).settings().validate();
         let this = cx.entity();
-        let environment_entries: Vec<MenuEntry> = environment_choices()
-            .into_iter()
+        let environment_entries: Vec<MenuEntry> = available_environments(cfg!(windows))
             .map(|(label, environment)| {
                 let this = this.clone();
                 let selected = same_environment_kind(&environment, &profile.environment);
@@ -657,7 +662,27 @@ pub(super) fn resume_toggle(resume: bool, settings: Entity<AgentsSettings>) -> S
 mod tests {
     use agents::Environment;
 
-    use super::same_environment_kind;
+    use super::{available_environments, same_environment_kind};
+
+    #[test]
+    fn agent_environment_picker_offers_wsl_only_on_windows() {
+        let environments = |windows| {
+            available_environments(windows)
+                .map(|(_, environment)| environment)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(environments(false), [Environment::Host]);
+        assert_eq!(
+            environments(true),
+            [
+                Environment::Host,
+                Environment::Wsl { distro: None },
+                Environment::Wsl {
+                    distro: Some(String::new()),
+                },
+            ]
+        );
+    }
 
     #[test]
     fn environments_compare_by_kind_not_distro_name() {

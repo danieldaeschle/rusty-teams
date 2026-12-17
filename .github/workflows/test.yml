@@ -19,14 +19,82 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.100.1
 
 jobs:
+  # Skips the Rust jobs when only docs, the site, the cask, packaging or other workflows
+  # changed (.github/scripts/code_changed.py). Skipped jobs report as skipped, which a
+  # required check accepts. Pushes to main without a usable "before" and manual runs test all,
+  # and so does a failure here: the Rust jobs skip only on an explicit code=false.
+  # On a pull request the macOS check also needs a change that looks like macOS code (macos=,
+  # see code_changed.py), because hosted macOS runners are often out of capacity; main checks
+  # macOS on every code change, and macos-retry.yml reruns once a check that never got a runner.
+  changes:
+    name: Code changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.check.outputs.code }}
+      macos: ${{ steps.check.outputs.macos }}
+    steps:
+      # The code for code_changed.py to read the changed files (all blobs below these paths
+      # download); vendor/ counts as macOS unread, and so does any file not checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            .github/scripts
+            crates
+            scripts
+            tools
+
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          files="$RUNNER_TEMP/changed.txt"
+          : > "$files"
+          # A rename lists its old path too, so moving code out of crates/ still tests.
+          case "$EVENT" in
+            pull_request)
+              # The API lists at most 3000 files; a list that long just runs everything.
+              for page in $(seq 1 30); do
+                batch="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[] | .filename, (.previous_filename // empty)')" || { : > "$files"; break; }
+                [ -n "$batch" ] || break
+                printf '%s\n' "$batch" >> "$files"
+              done
+              [ "$(wc -l < "$files")" -lt 3000 ] || : > "$files"
+              ;;
+            push)
+              # A force push compares from the merge base and can hide dropped code commits.
+              if [ "$FORCED" != "true" ] && [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ]; then
+                # compare lists at most 300 files; a full page may be cut short, so run all.
+                gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq '.files[] | .filename, (.previous_filename // empty)' > "$files" || : > "$files"
+                [ "$(wc -l < "$files")" -lt 300 ] || : > "$files"
+              fi
+              ;;
+          esac
+          platforms=--all-platforms
+          [ "$EVENT" != pull_request ] || platforms=
+          python3 .github/scripts/code_changed.py $platforms < "$files" | tee -a "$GITHUB_OUTPUT"
+
   pr-gate:
     name: PR gate rules
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
 
@@ -35,6 +103,8 @@ jobs:
 
   linux:
     name: Linux
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # webrtc-sys compiles its C++ against the hermetic libc++ inside the libwebrtc
@@ -47,13 +117,15 @@ jobs:
       CXX: clang++-21
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang-21
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-linux
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -63,6 +135,8 @@ jobs:
 
   windows:
     name: Windows
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -71,11 +145,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -88,14 +164,18 @@ jobs:
 
   macos:
     name: macOS check
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.macos != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: test-run
           save-if: ${{ github.ref == 'refs/heads/main' }}

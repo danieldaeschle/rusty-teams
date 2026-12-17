@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use app_base::ui_locale::localize_notice;
+use app_base::ui_locale::{localize_notice, tr, tr_with};
 use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
@@ -11,7 +11,8 @@ use calling::{
 use gpui_kit::*;
 
 use super::background::{
-    BACKGROUND_META_KEY, BackgroundPick, SHOWN_IMAGES, is_image_file, save_custom_backgrounds,
+    BACKGROUND_META_KEY, BackgroundPick, SHOWN_IMAGES, SelectionAfterRefresh, is_image_file,
+    save_custom_backgrounds,
 };
 use super::demo::{
     DemoCall, DemoScene, demo_caller, demo_guests, demo_ring, demo_video_ring, start_demo_call,
@@ -835,9 +836,10 @@ impl AppState {
         ));
         let consult = call.consult.take();
         let notice = match &consult {
-            Some(consult) if consult.transfer == ConsultTransfer::Done => {
-                format!("Call transferred to {}", consult.target.1)
-            }
+            Some(consult) if consult.transfer == ConsultTransfer::Done => tr_with(
+                "calls.notice.call_transferred_to",
+                &[("name", &consult.target.1)],
+            ),
             Some(_) if self.held_call.is_some() => {
                 app_base::ui_locale::tr("calls.notice.consult_ended")
             }
@@ -1146,7 +1148,7 @@ impl AppState {
         call.model.own_hand = raised.then_some(u64::MAX);
         self.send_call_command(CallCommand::SetHand(raised));
         if raised {
-            self.raise_notice("Your hand is raised".to_owned(), None, cx);
+            self.raise_notice(tr("calls.notice.hand_raised"), None, cx);
         }
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -1382,11 +1384,7 @@ impl AppState {
                     // The camera previews in settings and before joining wait for the picture too.
                     cx.notify();
                 } else {
-                    state.raise_notice(
-                        app_base::ui_locale::tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE),
-                        None,
-                        cx,
-                    );
+                    state.background_image_failed(cx);
                 }
             })
             .ok();
@@ -1394,14 +1392,21 @@ impl AppState {
         .detach();
     }
 
+    fn background_image_failed(&mut self, cx: &mut Context<Self>) {
+        self.raise_notice(
+            app_base::ui_locale::tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE),
+            None,
+            cx,
+        );
+    }
+
     fn refresh_call_backgrounds(&mut self, cx: &mut Context<Self>) {
-        if self.mode.demo || !self.call_backgrounds.needs_refresh() {
-            return;
-        }
         let Some(launcher) = self.call_launcher.clone() else {
             return;
         };
-        self.call_backgrounds.refreshing = true;
+        if self.mode.demo || !self.call_backgrounds.begin_refresh(&self.call_background) {
+            return;
+        }
         let cache = self.call_backgrounds.cache.clone();
         let wanted = SHOWN_IMAGES;
         let receiver =
@@ -1410,22 +1415,26 @@ impl AppState {
             );
         cx.spawn(async move |this, cx| {
             let catalog = receiver.await.ok().flatten();
-            this.update(cx, |state, cx| {
-                state.call_backgrounds.refreshing = false;
-                if let Some(catalog) = catalog {
-                    let newly_available = matches!(&state.call_background, BackgroundPick::Default(id)
-                        if state.call_backgrounds.find(id).is_none()
-                            && catalog.iter().any(|image| &image.id == id));
-                    state.call_backgrounds.images = catalog;
-                    if newly_available {
-                        state.send_background_command(cx);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |state, cx| state.finish_background_refresh(catalog, cx))
+                .ok();
         })
         .detach();
+    }
+
+    fn finish_background_refresh(
+        &mut self,
+        catalog: Option<Vec<calling::DefaultBackground>>,
+        cx: &mut Context<Self>,
+    ) {
+        match self
+            .call_backgrounds
+            .finish_refresh(&self.call_background, catalog)
+        {
+            SelectionAfterRefresh::NewlyAvailable => self.send_background_command(cx),
+            SelectionAfterRefresh::Missing => self.background_image_failed(cx),
+            SelectionAfterRefresh::Unchanged => {}
+        }
+        cx.notify();
     }
 
     pub fn add_call_background(&mut self, cx: &mut Context<Self>) {
@@ -1447,7 +1456,7 @@ impl AppState {
             };
             this.update(cx, |state, cx| {
                 if !is_image_file(&path) {
-                    state.raise_notice("Pick a JPG or PNG picture".to_owned(), None, cx);
+                    state.raise_notice(tr("calls.notice.pick_background_picture"), None, cx);
                     return;
                 }
                 state.call_backgrounds.add_custom(path.clone());
@@ -1830,7 +1839,7 @@ mod tests {
     };
     use crate::app_state::{AppEvent, AppState, Mode, Selection};
     use crate::call::TransferCandidate;
-    use crate::call::background::BackgroundPick;
+    use crate::call::background::{BackgroundLibrary, BackgroundPick};
     use crate::call::demo::demo_ring;
     use crate::call::features::room_closed_move;
     use crate::call::model::BreakoutState;
@@ -2780,6 +2789,59 @@ mod tests {
             control.try_recv_command(),
             Some(CallCommand::SetBackground(BackgroundChoice::Pending))
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_catalog_refresh_notifies_once_and_keeps_the_saved_background_covered(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        let directory = TempDir::new().unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call_backgrounds = BackgroundLibrary::new(directory.path().to_owned());
+                state.call_background = BackgroundPick::from_meta("default:office");
+                state.send_background_command(cx);
+                assert_eq!(
+                    control.try_recv_command(),
+                    Some(CallCommand::SetBackground(BackgroundChoice::Pending))
+                );
+                let notices = state.notice_count;
+                assert!(state.call_backgrounds.begin_refresh(&state.call_background));
+                state.finish_background_refresh(None, cx);
+                assert_eq!(
+                    state.notice.as_ref().unwrap().text,
+                    app_base::ui_locale::tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)
+                );
+                state.dismiss_notice(cx);
+                assert!(state.call_backgrounds.begin_refresh(&state.call_background));
+                state.finish_background_refresh(None, cx);
+                assert_eq!(state.notice_count, notices + 1);
+                assert_eq!(control.try_recv_command(), None);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_catalog_refresh_does_not_report_a_superseded_background(cx: &mut TestAppContext) {
+        let app = app_with_call(cx);
+        let directory = TempDir::new().unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call_backgrounds = BackgroundLibrary::new(directory.path().to_owned());
+                state.call_background = BackgroundPick::from_meta("default:office");
+                let notices = state.notice_count;
+                assert!(state.call_backgrounds.begin_refresh(&state.call_background));
+                state.set_call_background(BackgroundPick::Default("garden".into()), cx);
+                state.finish_background_refresh(None, cx);
+                assert_eq!(state.notice_count, notices);
+
+                assert!(state.call_backgrounds.begin_refresh(&state.call_background));
+                state.set_call_background(BackgroundPick::Blur, cx);
+                state.finish_background_refresh(None, cx);
+                assert_eq!(state.notice_count, notices);
+            })
+        });
     }
 
     #[gpui_kit::test]

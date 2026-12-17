@@ -72,11 +72,15 @@
     let refreshError = null;
     // A browser app's refresh token lasts a day; Teams renews it in a hidden frame. When that
     // renewal fails, Teams web records it in its own auth state and asks the user to sign
-    // in. With every refresh token expired as well, only a sign-in brings the session back: say so
-    // as Microsoft would, so the app opens the sign-in instead of waiting for a token. A guest org
-    // shares the home account's tokens, so its sessions leave this to the home one.
-    if (!token && !tenant && !refreshTokens.length && ownRefreshTokens.length && teamsAsksForSignIn()) {
-      refreshError = 'interaction_required: Teams web asks to sign in again';
+    // in. With every refresh token expired as well, the app cannot renew the session: say so as
+    // Microsoft would. Teams may still renew it in its hidden frame, so the app waits a while
+    // before it opens the sign-in. A guest org shares the home account's tokens, so its sessions
+    // leave this to the home one.
+    if (!token && !tenant && !refreshTokens.length && ownRefreshTokens.length) {
+      // Keep in step with TEAMS_ASKS_TO_SIGN_IN / ALL_REFRESH_TOKENS_EXPIRED in src/error.rs.
+      refreshError = teamsAsksForSignIn()
+        ? 'interaction_required: Teams web asks to sign in again'
+        : 'interaction_required: all refresh tokens expired';
     }
     // An earlier refusal (e.g. MFA) is what the app acts on, so a later error does not replace it.
     const refused = () => /invalid_grant|interaction_required/.test(refreshError || '');
@@ -149,8 +153,19 @@
     socket.onerror = () => finish(0);
     socket.onclose = () => finish(received.length ? 200 : 0);
   });
+  // Every copy of a token placeholder gets the token, so each must occur exactly once: a second
+  // copy came with data from elsewhere, such as a bot's card or a draft (the session checks this too).
+  // Keep in step with AMBIGUOUS_PLACEHOLDER in src/session.rs.
+  const ambiguousPlaceholder = 'refused: a token placeholder must occur exactly once';
+  const placeholderCount = (texts, placeholder) => placeholder
+    ? texts.reduce((total, text) => total + String(text).split(placeholder).length - 1, 0)
+    : 0;
   const converse = (request) => new Promise((resolve) => {
     const {stages, placeholder, doneMarker, timeoutMs, keepaliveMs} = request.augloop;
+    if (placeholderCount(stages.flatMap((each) => each.send), placeholder) !== 1) {
+      resolve({status: 0, body: ambiguousPlaceholder});
+      return;
+    }
     const received = [];
     let socket = null, settled = false, stage = 0, keepalive = null;
     const finish = (status) => {
@@ -201,6 +216,7 @@
     try {
       let requestBody = request.body;
       for (const extra of request.bodyTokens || []) {
+        if (placeholderCount([requestBody || ''], extra.placeholder) !== 1) return {status: 0, body: ambiguousPlaceholder};
         const granted = await acquire(extra.resource, extra.scope);
         if (!granted.token) return {status: 0, body: `no token for ${extra.resource}`};
         requestBody = requestBody.split(extra.placeholder).join(granted.token);

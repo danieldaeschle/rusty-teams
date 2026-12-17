@@ -1410,7 +1410,7 @@ impl ConversationView {
             }
             Selection::Channel(channel_id) => channel_unread(&state.sidebar, channel_id),
         };
-        let Some(plan) = plan_read(self.window_active, unread, trigger) else {
+        let Some(plan) = plan_read(self.window_active, self.covered, unread, trigger) else {
             return;
         };
         self.app.update(cx, |state, cx| match &selection {

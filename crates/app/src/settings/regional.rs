@@ -1,6 +1,6 @@
 //! Regional format rows: region, time format and first day of week.
 
-use app_base::format::{DateStyle, WeekdayWidth, weekday_name};
+use app_base::format::{DateStyle, WeekdayWidth, clock_label_in, weekday_name};
 use app_base::regional::{ClockPreference, Region, RegionalPrefs, SystemFormat};
 use app_base::ui_locale::tr_with;
 use chrono::{NaiveTime, Weekday};
@@ -35,13 +35,15 @@ pub fn rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
         .unwrap_or_default();
     let region_label = |region: Option<Region>| match region {
         Some(region) => region.label(),
+        // `LANG=C` or no locale at all: nothing to name in brackets.
+        None if system_region.is_empty() => tr("settings.appearance.language.follow_system"),
         None => tr_with(
             "settings.appearance.region.follow_system",
             &[("region", &system_region)],
         ),
     };
     let mut regions = Region::ALL.to_vec();
-    regions.sort_by_cached_key(|region| region.label());
+    regions.sort_by_cached_key(|region| store::name_sort_key(&region.label()));
 
     vec![
         control_row(
@@ -131,10 +133,8 @@ fn clock_label(clock: ClockPreference, automatic: DateStyle) -> String {
             automatic.with_twelve_hour(true),
         ),
     };
-    let example = NaiveTime::from_hms_opt(14, 30, 0)
-        .unwrap_or_default()
-        .format(style.clock())
-        .to_string();
+    let afternoon = NaiveTime::from_hms_opt(14, 30, 0).unwrap_or_default();
+    let example = clock_label_in(Some(style), &afternoon);
     tr_with(key, &[("example", &example)])
 }
 

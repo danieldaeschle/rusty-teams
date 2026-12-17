@@ -12,7 +12,9 @@ use super::PLAIN_LANGUAGE;
 use std::ops::Range;
 
 use crate::markdown::escape_html;
+use crate::mentions::MentionInput;
 use crate::spans::{FontSize, Span, pasted_html_to_spans};
+use crate::stored::MentionInfo;
 use crate::table::{TABLE_MARK, Table, markdown_table};
 
 /// The official client sends a link whose text is its own URL with the text cut to this many
@@ -544,14 +546,17 @@ fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
 }
 
 #[derive(Default)]
-struct SpanLines {
+struct SpanLines<'a> {
     lines: Vec<DraftLine>,
     open: bool,
+    mention_info: &'a [MentionInfo],
+    /// Line and byte column before list markers are inserted.
+    mentions: Vec<(usize, usize, MentionInput)>,
     /// The sources of the images kept as an `IMAGE_SLOT` each, `None` when images are dropped.
     images: Option<Vec<String>>,
 }
 
-impl SpanLines {
+impl SpanLines<'_> {
     fn start_line(&mut self, kind: &LineKind, number: Option<u32>) {
         self.lines.push(DraftLine {
             kind: kind.clone(),
@@ -639,8 +644,26 @@ impl SpanLines {
                 Span::Link { url, children } => {
                     self.walk(children, kind, &with(MarkKind::Link(url.clone())))
                 }
-                Span::Mention { name, .. } => {
-                    self.append(&format!("@{}", name.trim_start_matches('@')), kind, marks)
+                Span::Mention { name, id } => {
+                    let name = name.trim_start_matches('@');
+                    let label = format!("@{name}");
+                    self.append(&label, kind, marks);
+                    if !self.mention_info.is_empty()
+                        && let Some(id) = id.as_deref().and_then(|id| id.parse::<i64>().ok())
+                        && let Some(user) = self
+                            .mention_info
+                            .iter()
+                            .find(|info| info.id == Some(id))
+                            .and_then(|info| info.user_id.as_deref())
+                        && let Some(line) = self.lines.last()
+                        && let Some(before) = line.content.strip_suffix(&label)
+                    {
+                        self.mentions.push((
+                            self.lines.len() - 1,
+                            before.len(),
+                            MentionInput::user(user, name),
+                        ));
+                    }
                 }
                 Span::Rule if *kind == LineKind::Text => {
                     self.lines.push(DraftLine {
@@ -861,6 +884,28 @@ impl Draft {
         builder.walk(spans, &LineKind::Text, &[]);
         Draft::from_lines(&builder.finish())
     }
+
+    /// Resolve mentions while `<at>` spans are still distinct from literal `@name`s.
+    pub fn from_spans_with_user_mentions(
+        spans: &[Span],
+        infos: &[MentionInfo],
+    ) -> (Draft, Vec<MentionInput>) {
+        let mut builder = SpanLines {
+            mention_info: infos,
+            ..Default::default()
+        };
+        builder.walk(spans, &LineKind::Text, &[]);
+        let draft = Draft::from_lines(&builder.lines);
+        let mentions = builder
+            .mentions
+            .into_iter()
+            .filter_map(|(line, column, input)| {
+                input.at_offset(&draft, draft.content_range(line).start + column)
+            })
+            .collect();
+        (draft.trimmed(), mentions)
+    }
+
     /// Teams chat HTML.
     pub fn to_html(&self) -> String {
         let lines = self.slice(0..self.text.len());

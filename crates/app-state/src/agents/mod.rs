@@ -19,8 +19,8 @@ pub use app_ui_kit::{settings_controls, spinner};
 use gpui_kit::*;
 
 pub use runs::{
-    AgentRun, AgentRuns, AgentRunsEvent, AgentRunsHandle, RunState, StartOptions, StartRequest,
-    needs_dialog,
+    AgentRun, AgentRuns, AgentRunsEvent, AgentRunsHandle, HeldRevision, RunState, StartOptions,
+    StartRequest, needs_dialog,
 };
 
 use crate::app_state::{AppHandle, AppState};
@@ -106,10 +106,7 @@ pub fn start_run_when_mcp_ready(
         }
         cx.update(|cx| {
             if mcp_bridge::endpoint(cx).is_none() {
-                raise_notice(
-                    "MCP server is not running - the agent cannot reply".to_owned(),
-                    cx,
-                );
+                raise_notice(tr("agent_run.mcp_unavailable"), cx);
             }
             start_run(
                 &action_id,

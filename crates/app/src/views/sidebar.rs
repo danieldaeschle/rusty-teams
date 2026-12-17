@@ -160,6 +160,10 @@ pub fn chat_row_selector(chat_id: &str) -> String {
     format!("chat-row/{chat_id}")
 }
 
+pub fn channel_row_selector(channel_id: &str) -> String {
+    format!("channel-row/{channel_id}")
+}
+
 #[derive(Clone)]
 struct DraggedChat {
     id: String,
@@ -650,11 +654,7 @@ impl SidebarView {
 
     pub fn select_adjacent(&mut self, step: Step, cx: &mut Context<Self>) {
         let selection = match self.tab {
-            SidebarTab::Chats => self
-                .state
-                .read(cx)
-                .adjacent_chat_id(step)
-                .map(Selection::Chat),
+            SidebarTab::Chats => self.state.read(cx).adjacent_chat_selection(step),
             SidebarTab::Channels => self.adjacent_channel_id(step, cx).map(Selection::Channel),
             SidebarTab::Activity
             | SidebarTab::Calendar
@@ -1322,6 +1322,7 @@ impl SidebarView {
             let offset = app_base::format::Zone::Local;
             let input = SectionInput {
                 chats: &state.sidebar.chats,
+                teams: &state.sidebar.teams,
                 directory: &state.directory,
                 collapsed: &state.collapsed,
                 expanded_lists: &state.expanded_lists,
@@ -1404,7 +1405,31 @@ impl SidebarView {
                     collect_faces(&item.avatar, &mut faces);
                     presence_users.extend(item.presence_user.clone());
                 }
-                if on_screen {
+                if on_screen && let Some(team_id) = item.team_id.as_deref() {
+                    list = with_spacer(list, &mut skipped_height);
+                    let is_selected = selected == Some(Selection::Channel(item.id.clone()));
+                    let state = directory_state.read(cx);
+                    let row = state
+                        .sidebar
+                        .teams
+                        .iter()
+                        .find(|entry| entry.team.id == team_id)
+                        .and_then(|entry| {
+                            let channel = entry.channels.iter().find(|c| c.id == item.id)?;
+                            let photo = state.directory.avatar(&team_avatar_key(team_id));
+                            Some(self.channel_row(
+                                &item.id,
+                                entry,
+                                channel,
+                                is_selected,
+                                photo,
+                                row_height,
+                                compact,
+                            ))
+                        });
+                    list = list
+                        .child(row.unwrap_or_else(|| div().h(px(row_height)).into_any_element()));
+                } else if on_screen {
                     list = with_spacer(list, &mut skipped_height);
                     let is_selected = selected == Some(Selection::Chat(item.id.clone()));
                     let directory = &directory_state.read(cx).directory;
@@ -1456,7 +1481,7 @@ impl SidebarView {
         if has_older
             && wants_older_chats(
                 others_end,
-                top + height,
+                top + height * 2.,
                 top,
                 self.older_chats_trigger_top.get(),
                 loading_older,
@@ -1521,6 +1546,8 @@ impl SidebarView {
         channel: &ChannelRecord,
         selected: bool,
         team_photo: Option<&AvatarState>,
+        height: f32,
+        compact: bool,
     ) -> AnyElement {
         let team = &entry.team;
         let unread = channel_shows_unread(entry, channel);
@@ -1534,8 +1561,9 @@ impl SidebarView {
         let time = channel_activity(channel);
         h_flex()
             .id(SharedString::from(format!("pinned-{channel_id}")))
+            .debug_selector(|| channel_row_selector(channel_id))
             .mx(px(6.))
-            .h(px(PINNED_CHANNEL_HEIGHT))
+            .h(px(height))
             .px(px(10.))
             .gap(px(12.))
             .items_center()
@@ -1543,7 +1571,11 @@ impl SidebarView {
             .cursor_pointer()
             .when(selected, |row| row.bg(theme::surface_raised()))
             .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
-            .child(team_avatar(team_photo, &team.name, &team.id, 28., 7.))
+            .child(if compact {
+                team_avatar(team_photo, &team.name, &team.id, 20., 5.)
+            } else {
+                team_avatar(team_photo, &team.name, &team.id, 28., 7.)
+            })
             .child(
                 v_flex()
                     .flex_1()
@@ -1578,23 +1610,27 @@ impl SidebarView {
                                         theme::text_muted()
                                     })
                                     .child(time),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .text_color(theme::text_muted())
-                                    .child(team.name.clone()),
                             )
-                            .children(badge.map(mention_badge)),
-                    ),
+                            // A compact row has one line, like a compact chat row.
+                            .when(compact, |line| line.children(badge.map(mention_badge))),
+                    )
+                    .when(!compact, |lines| {
+                        lines.child(
+                            h_flex()
+                                .gap(px(8.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(theme::text_muted())
+                                        .child(team.name.clone()),
+                                )
+                                .children(badge.map(mention_badge)),
+                        )
+                    }),
             )
             .on_click(move |_, _, cx| {
                 let selection = selection.clone();
@@ -1985,6 +2021,8 @@ impl SidebarView {
                         channel,
                         is_selected,
                         team_photos.get(&entry.team.id),
+                        PINNED_CHANNEL_HEIGHT,
+                        false,
                     ),
                 );
             }
@@ -2115,6 +2153,10 @@ pub(crate) fn channel_menu(
                 popup = notifications_submenu(popup, window, cx, &state, channel_id, notifications);
                 continue;
             }
+            MenuEntry::Item(ChannelMenuItem::MoveTo) => {
+                popup = move_to_submenu(popup, window, cx, &state, channel_id);
+                continue;
+            }
             MenuEntry::Item(item) => item,
         };
         let (action_state, action_id) = (state.clone(), channel_id.to_owned());
@@ -2137,6 +2179,7 @@ pub(crate) fn channel_menu(
                     action_state.update(cx, |state, cx| match item {
                         ChannelMenuItem::Pin => state.set_channel_pinned(&action_id, true, cx),
                         ChannelMenuItem::Unpin => state.set_channel_pinned(&action_id, false, cx),
+                        ChannelMenuItem::RemoveFromSection => state.move_chat(&action_id, None, cx),
                         ChannelMenuItem::Show => state.set_channel_shown(&action_id, true, cx),
                         ChannelMenuItem::Hide => state.set_channel_shown(&action_id, false, cx),
                         ChannelMenuItem::ManageChannel => {
@@ -2144,6 +2187,7 @@ pub(crate) fn channel_menu(
                         }
                         ChannelMenuItem::CopyLink => state.copy_channel_link(&action_id, cx),
                         ChannelMenuItem::Notifications
+                        | ChannelMenuItem::MoveTo
                         | ChannelMenuItem::EditChannel
                         | ChannelMenuItem::DeleteChannel => {}
                     });
@@ -2153,11 +2197,42 @@ pub(crate) fn channel_menu(
     popup
 }
 
+/// Teams channel menu: Move to, then the user's chat sections, like the chat menu.
+fn move_to_submenu(
+    popup: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    state: &Entity<AppState>,
+    channel_id: &str,
+) -> PopupMenu {
+    let folders = state.read(cx).channel_move_targets(channel_id);
+    let (state, channel_id) = (state.clone(), channel_id.to_owned());
+    popup.submenu_with_icon(
+        Some(menu_icon(channel_menu_icon(ChannelMenuItem::MoveTo))),
+        ChannelMenuItem::MoveTo.label(),
+        window,
+        cx,
+        move |submenu, _, _| {
+            folders.iter().fold(submenu, |submenu, (folder_id, name)| {
+                let (state, channel_id, folder_id) =
+                    (state.clone(), channel_id.clone(), folder_id.clone());
+                submenu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| {
+                        state.move_chat(&channel_id, Some(&folder_id), cx)
+                    });
+                }))
+            })
+        },
+    )
+}
+
 fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
     match item {
         ChannelMenuItem::Notifications => IconName::Bell,
         ChannelMenuItem::Pin => IconName::Pin,
         ChannelMenuItem::Unpin => IconName::PinOff,
+        ChannelMenuItem::MoveTo => IconName::Folder,
+        ChannelMenuItem::RemoveFromSection => IconName::FolderMinus,
         ChannelMenuItem::Show => IconName::Eye,
         ChannelMenuItem::Hide => IconName::EyeOff,
         ChannelMenuItem::EditChannel => IconName::Pencil,

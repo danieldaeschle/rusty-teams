@@ -103,3 +103,21 @@ export class Browser {
     return new Promise((resolve, reject) => { this.pending.set(id, { resolve, reject }); setTimeout(() => { if (this.pending.delete(id)) reject(new Error(method + ' timed out')); }, 60000); });
   }
 }
+
+// Teams web offers audio/L16 109 first; headless Chrome decodes none of it, so the guest is held to Opus.
+export const NO_L16 = `(() => {
+  const strip = (sdp) => {
+    if (!sdp) return sdp;
+    const payload = (sdp.match(/a=rtpmap:(\\d+) L16\\//) || [])[1];
+    if (!payload) return sdp;
+    return sdp.split('\\r\\n').filter((line) => !line.startsWith('a=rtpmap:' + payload + ' ') && !line.startsWith('a=fmtp:' + payload + ' ') && !line.startsWith('a=rtcp-fb:' + payload + ' '))
+      .map((line) => line.startsWith('m=audio') ? line.split(' ').filter((part, index) => index < 3 || part !== payload).join(' ') : line).join('\\r\\n');
+  };
+  const prototype = RTCPeerConnection.prototype;
+  for (const name of ['createOffer', 'createAnswer']) {
+    const original = prototype[name];
+    prototype[name] = async function (...args) { const description = await original.apply(this, args); return { type: description.type, sdp: strip(description.sdp) }; };
+  }
+  const setLocal = prototype.setLocalDescription;
+  prototype.setLocalDescription = function (description) { return description && description.sdp ? setLocal.call(this, { type: description.type, sdp: strip(description.sdp) }) : setLocal.apply(this, arguments); };
+})();`;

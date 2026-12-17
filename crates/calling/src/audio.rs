@@ -39,46 +39,10 @@ pub struct ClipGenerator {
 
 impl ClipGenerator {
     pub fn from_wav(bytes: &[u8]) -> Option<Self> {
-        let mut format = None;
-        let mut offset = 12;
-        if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
-            return None;
-        }
-        while offset + 8 <= bytes.len() {
-            let chunk_id = &bytes[offset..offset + 4];
-            let chunk_size =
-                u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().ok()?) as usize;
-            let body = bytes.get(offset + 8..(offset + 8 + chunk_size).min(bytes.len()))?;
-            match chunk_id {
-                b"fmt " => format = Some(body.get(0..16)?.to_vec()),
-                b"data" => {
-                    let format = format?;
-                    let channels = u16::from_le_bytes([format[2], format[3]]);
-                    let rate = u32::from_le_bytes(format[4..8].try_into().ok()?);
-                    let bits = u16::from_le_bytes([format[14], format[15]]);
-                    if u16::from_le_bytes([format[0], format[1]]) != 1
-                        || channels != 1
-                        || rate != SAMPLE_RATE
-                        || bits != 16
-                    {
-                        return None;
-                    }
-                    let samples: Vec<i16> = body
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|pair| i16::from_le_bytes(*pair))
-                        .collect();
-                    return (!samples.is_empty()).then_some(ClipGenerator {
-                        samples,
-                        position: 0,
-                    });
-                }
-                _ => {}
-            }
-            offset += 8 + chunk_size + chunk_size % 2;
-        }
-        None
+        read_wav(bytes).map(|samples| ClipGenerator {
+            samples,
+            position: 0,
+        })
     }
 
     pub fn next_frame(&mut self) -> Vec<i16> {
@@ -90,6 +54,47 @@ impl ClipGenerator {
             })
             .collect()
     }
+}
+
+/// Samples of a 48 kHz mono 16-bit PCM WAV; `None` for any other format or an empty file.
+pub fn read_wav(bytes: &[u8]) -> Option<Vec<i16>> {
+    let mut format = None;
+    let mut offset = 12;
+    if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    while offset + 8 <= bytes.len() {
+        let chunk_id = &bytes[offset..offset + 4];
+        let chunk_size =
+            u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().ok()?) as usize;
+        let body = bytes.get(offset + 8..(offset + 8 + chunk_size).min(bytes.len()))?;
+        match chunk_id {
+            b"fmt " => format = Some(body.get(0..16)?.to_vec()),
+            b"data" => {
+                let format = format?;
+                let channels = u16::from_le_bytes([format[2], format[3]]);
+                let rate = u32::from_le_bytes(format[4..8].try_into().ok()?);
+                let bits = u16::from_le_bytes([format[14], format[15]]);
+                if u16::from_le_bytes([format[0], format[1]]) != 1
+                    || channels != 1
+                    || rate != SAMPLE_RATE
+                    || bits != 16
+                {
+                    return None;
+                }
+                let samples: Vec<i16> = body
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| i16::from_le_bytes(*pair))
+                    .collect();
+                return (!samples.is_empty()).then_some(samples);
+            }
+            _ => {}
+        }
+        offset += 8 + chunk_size + chunk_size % 2;
+    }
+    None
 }
 
 pub fn rms(samples: &[i16]) -> f32 {

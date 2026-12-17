@@ -11,6 +11,7 @@ use crate::app::App;
 use crate::error::{Error, Result};
 use crate::events::TabControl;
 use crate::native::NativeHttp;
+use crate::personal_account::OS_SSO_TOOK_PERSONAL_ACCOUNT;
 use crate::request::{ApiResponse, Method, Outcome, Request, WireRequest, WireResult};
 use crate::scope::Scope;
 use crate::trace::{self, Phase, RequestTrace, seconds};
@@ -190,13 +191,17 @@ impl Session {
     pub async fn send(&self, request: Request, scope: &Scope) -> Result<ApiResponse> {
         let url = request.url.clone();
         let response = self.batch(&[request], scope).await?.remove(0);
-        if response.status >= 400 || response.status == 0 {
+        if !response.is_success() {
             return Err(Error::api(response.status, &url, response.body));
         }
         Ok(response)
     }
 
     /// Requests with credentials to a host outside [`crate::trusted_url::MICROSOFT_HOSTS`] answer status 0 and are never sent.
+    /// An anonymous request that carries a body token is refused the same way: the host check is
+    /// skipped for anonymous requests, and the page inserts each body token whatever the host is.
+    /// So is a request whose token placeholder does not occur exactly once
+    /// ([`Request::token_placeholders_unambiguous`]).
     pub async fn batch(&self, requests: &[Request], scope: &Scope) -> Result<Vec<ApiResponse>> {
         self.batch_with(requests, scope, None).await
     }
@@ -220,7 +225,15 @@ impl Session {
         let mut results: Vec<Option<ApiResponse>> = vec![None; requests.len()];
         let mut pending: Vec<usize> = Vec::with_capacity(requests.len());
         for (index, request) in requests.iter().enumerate() {
-            if request.anonymous || may_carry_credentials(&request.url) {
+            // Anonymous skips the host check, so it may only stay anonymous while no token rides in the body.
+            let allowed = if request.anonymous {
+                request.body_tokens.is_empty()
+            } else {
+                may_carry_credentials(&request.url)
+            };
+            if !request.token_placeholders_unambiguous() {
+                results[index] = Some(refused_ambiguous_placeholder());
+            } else if allowed {
                 pending.push(index);
             } else {
                 results[index] = Some(refused_untrusted_host());
@@ -413,6 +426,7 @@ impl Session {
                 detail: format!(" (token refresh failed in {reason})"),
             });
         }
+        self.check_os_sso_account()?;
         // A guest tenant's refusal does not heal by waiting, and a reload would reload the home org's tabs.
         let refused_guest = self.tenant().is_some()
             && search
@@ -468,6 +482,7 @@ impl Session {
                     if let Some(results) = found {
                         return Ok((results, Path::Page));
                     }
+                    self.check_os_sso_account()?;
                     if let Some(reason) = &round.refresh_error {
                         keep_refresh_error(&mut search.refresh_error, reason);
                     }
@@ -527,6 +542,14 @@ impl Session {
             scope: scope.to_string(),
             detail,
         })
+    }
+
+    /// Waiting cannot turn the personal account the OS picked into the work account.
+    fn check_os_sso_account(&self) -> Result<()> {
+        if self.transport.os_sso_took_personal_account() {
+            return Err(Error::LoginRequired(OS_SSO_TOOK_PERSONAL_ACCOUNT.into()));
+        }
+        Ok(())
     }
 
     async fn run_in_any_tab(
@@ -747,6 +770,17 @@ fn refused_untrusted_host() -> ApiResponse {
     }
 }
 
+/// Keep in step with `ambiguousPlaceholder` in assets/fetch.js, which refuses the same requests.
+const AMBIGUOUS_PLACEHOLDER: &str = "refused: a token placeholder must occur exactly once";
+
+fn refused_ambiguous_placeholder() -> ApiResponse {
+    ApiResponse {
+        status: 0,
+        body: Value::String(AMBIGUOUS_PLACEHOLDER.into()),
+        retry_after: None,
+    }
+}
+
 fn native_http(config: &SessionConfig) -> Option<Arc<NativeHttp>> {
     config
         .native_http
@@ -823,6 +857,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_anonymous_request_with_a_body_token_is_refused() {
+        let session =
+            Session::with_transport(Arc::new(HoldRecorder::default()), SessionConfig::default())
+                .await
+                .unwrap();
+        let mut request = Request::with_body(
+            Method::Post,
+            "https://upload.example.com/session",
+            json!({"data": "{{token}}"}),
+        )
+        .with_body_token(
+            "https://graph.microsoft.com",
+            "Files.ReadWrite",
+            "{{token}}",
+        );
+        request.anonymous = true;
+        let answers = session
+            .batch(&[request], &Scope::graph("Files.ReadWrite"))
+            .await
+            .unwrap();
+        assert_eq!(answers[0].status, 0);
+    }
+
+    #[tokio::test]
+    async fn a_body_token_placeholder_copied_into_the_data_is_refused() {
+        let session =
+            Session::with_transport(Arc::new(HoldRecorder::default()), SessionConfig::default())
+                .await
+                .unwrap();
+        // A bot's card can carry the placeholder in its own data; the page would fill that copy too.
+        let request = Request::with_body(
+            Method::Post,
+            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/agents/28%3Abot/invoke",
+            json!({"value": {"action": {"data": {"x": "@@t@@"}}}, "userAadToken": "@@t@@"}),
+        )
+        .with_body_token(
+            "https://api.spaces.skype.com",
+            "user_impersonation",
+            "@@t@@",
+        );
+        let answers = session.batch(&[request], &Scope::graph("x")).await.unwrap();
+        assert_eq!(answers[0].status, 0);
+        assert_eq!(answers[0].body, AMBIGUOUS_PLACEHOLDER);
+    }
+
+    #[tokio::test]
     async fn tab_hold_releases_the_tab_when_dropped() {
         let recorder = Arc::new(HoldRecorder::default());
         let session = Session::with_transport(recorder.clone(), SessionConfig::default())
@@ -835,6 +915,62 @@ mod tests {
             *recorder.holds.lock().unwrap(),
             vec![(App::Teams, true), (App::Teams, false)]
         );
+    }
+
+    /// A tab that OS single sign-on sends to the terms of use of a personal account once loaded.
+    #[derive(Default)]
+    struct PersonalTermsPage {
+        wakes: AtomicUsize,
+    }
+
+    impl Transport for PersonalTermsPage {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(&self, _app: App, _with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+            Box::pin(async { Ok(Diagnosis::default()) })
+        }
+
+        fn os_sso_took_personal_account(&self) -> bool {
+            self.wakes.load(Ordering::SeqCst) > 0
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_personal_account_taken_by_os_sso_ends_the_token_wait_as_a_refusal() {
+        let page = Arc::new(PersonalTermsPage::default());
+        let session = Session::with_transport(page.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let started = Instant::now();
+        // The second request finds the page already there and does not reload it.
+        for _ in 0..2 {
+            let error = session
+                .request(
+                    Method::Get,
+                    "https://graph.microsoft.com/v1.0/me",
+                    &Scope::graph("User.Read"),
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&error, Error::LoginRequired(detail) if crate::is_consumer_token_refused(detail)),
+                "{error}"
+            );
+        }
+        assert_eq!(page.wakes.load(Ordering::SeqCst), 1);
+        assert!(started.elapsed() < session.config.login_page_wait);
     }
 
     #[tokio::test]

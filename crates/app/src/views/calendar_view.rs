@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use app_base::format::{self, WeekdayWidth, clock_format, weekday_name};
+use app_base::format::{self, WeekdayWidth, weekday_name};
 use chatsvc::{CalendarEvent, ResponseType, join_info_text};
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, Offset, Timelike, Utc};
 use gpui_kit::assets::IconName;
@@ -37,6 +37,8 @@ use crate::theme;
 use crate::views::widgets::icon;
 
 const GUTTER_WIDTH: f32 = 50.;
+/// Room for "오후 11시": a 12-hour clock that writes the hour with units.
+const UNIT_GUTTER_WIDTH: f32 = 60.;
 const HEADER_HEIGHT: f32 = 52.;
 const DAY_HEADER_HEIGHT: f32 = 56.;
 const ALL_DAY_HEIGHT: f32 = 26.;
@@ -462,9 +464,7 @@ impl CalendarView {
         let top = selection.start_minute as f32 / 60. * row;
         let height = (selection.end_minute - selection.start_minute) as f32 / 60. * row;
         // The times New meeting will open with, so the label and the form agree.
-        let label = selection
-            .form_times(grid_offset(), &Local)
-            .label(clock_format());
+        let label = selection.form_times(grid_offset(), &Local).label();
         div()
             .absolute()
             .top(px(top))
@@ -669,7 +669,7 @@ impl CalendarView {
             .flex_none()
             .border_b_1()
             .border_color(theme::border())
-            .child(div().w(px(GUTTER_WIDTH)).flex_none())
+            .child(div().w(px(gutter_width())).flex_none())
             .children(days.iter().map(|day| {
                 let is_today = day.date == today;
                 let (number_color, name_color) = if is_today {
@@ -737,7 +737,7 @@ impl CalendarView {
                 .flex_none()
                 .border_b_1()
                 .border_color(theme::border())
-                .child(div().w(px(GUTTER_WIDTH)).flex_none())
+                .child(div().w(px(gutter_width())).flex_none())
                 .child(
                     div()
                         .relative()
@@ -947,7 +947,7 @@ impl CalendarView {
         let row = self.hour_height;
         let steps = self.steps_per_hour;
         let total_height = 24. * row;
-        let twelve_hour = clock_format().contains("%p") || clock_format().contains("%P");
+        let twelve_hour = format::twelve_hour_clock();
         let now_minute = {
             let local = now.with_timezone(&Local);
             local.hour() * 60 + local.minute()
@@ -988,7 +988,7 @@ impl CalendarView {
                     .w_full()
                     .child(
                         v_flex()
-                            .w(px(GUTTER_WIDTH))
+                            .w(px(gutter_width()))
                             .flex_none()
                             .children((0..24).map(|hour| {
                                 div()
@@ -1094,6 +1094,15 @@ impl CalendarView {
                             })
                     })),
             )
+    }
+}
+
+/// Width of the column of hour labels.
+fn gutter_width() -> f32 {
+    if format::twelve_hour_clock() && format::writes_units() {
+        UNIT_GUTTER_WIDTH
+    } else {
+        GUTTER_WIDTH
     }
 }
 
@@ -1360,13 +1369,17 @@ impl Render for CalendarView {
         let accounts = state.calendar_accounts();
         let colors: Vec<Hsla> = events
             .iter()
-            .map(|event| theme::calendar_color(calendar_index(event, &accounts)))
+            .map(|event| {
+                crate::call::calendar_settings::category_preset(event, &state.category_presets)
+                    .and_then(theme::category_color)
+                    .unwrap_or_else(|| theme::calendar_color(calendar_index(event, &accounts)))
+            })
             .collect();
         let work_minutes = state.calendar_prefs.work_hours.minute_range();
         let show_picker = !compact && !state.calendar_prefs.pane_hidden;
         // Width left for the header: window minus rail, island gaps and the pane.
         let header_width = window_width
-            - app_ui_kit::layout::RAIL_WIDTH
+            - app_ui_kit::layout::rail_space(window_width)
             - 2. * app_ui_kit::layout::ISLAND_GAP
             - if show_picker {
                 calendar_picker::PICKER_WIDTH

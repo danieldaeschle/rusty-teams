@@ -568,7 +568,7 @@ fn writer_display_name(cx: &App) -> String {
 }
 
 fn working_message(name: &str) -> String {
-    format!("{name} is writing ...")
+    tr_with("composer.rewrite.writing", &[("name", name)])
 }
 
 fn adjustment_label(adjustment: ComposeAdjustment) -> String {

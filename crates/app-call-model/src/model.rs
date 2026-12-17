@@ -1344,7 +1344,12 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
         EndReason::Cancelled => tr("calls.model.call_cancelled"),
         EndReason::Dropped => tr("calls.model.end_dropped"),
         EndReason::Failed(message) => {
-            tr_with("calls.model.call_failed", &[("message", message.as_str())])
+            let text = if message == "The call stopped unexpectedly" {
+                tr("calls.model.unexpected_stop")
+            } else {
+                message.clone()
+            };
+            tr_with("calls.model.call_failed", &[("message", &text)])
         }
         EndReason::LocalHangup => ended(),
         EndReason::Remote(EndKind::Declined) => {

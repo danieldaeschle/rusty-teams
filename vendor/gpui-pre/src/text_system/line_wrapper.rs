@@ -543,11 +543,11 @@ impl LineWrapper {
         // is included so it stays attached to the preceding word when wrapping.
         matches!(c, '-' | '_' | '.' | '\'' | '’' | '‘' | '$' | '%' | '@' | '#' | '^' | '~' | ',' | '=' | ':' | ';') ||
         // Closing punctuation never starts a line (UAX #14 LB13: no break
-        // before `!`, `)`, `]`, `}`, closing quotes or an ellipsis) — `plz!`,
-        // `see)`, `quoted”` wrap as one word instead of orphaning the mark on
-        // the next line. `/` and `?` stay break opportunities so long paths
-        // and URLs (`a/b`, `foo?b=2`) can wrap.
-        matches!(c, '!' | ')' | ']' | '}' | '"' | '”' | '»' | '…') ||
+        // before `!`, `?`, `)`, `]`, `}`, closing quotes or an ellipsis): `plz!`,
+        // `why?`, `see)`, `quoted”` wrap as one word instead of orphaning the mark
+        // on the next line. `/` stays a break opportunity so long paths and URLs
+        // (`a/b`) can wrap.
+        matches!(c, '!' | '?' | ')' | ']' | '}' | '"' | '”' | '»' | '…') ||
         // `⋯` character is special used in Zed, to keep this at the end of the line.
         matches!(c, '⋯') ||
 
@@ -1253,6 +1253,7 @@ mod tests {
         assert_word("won’t");
         assert_word("‘twas");
         assert_word("plz!");
+        assert_word("why?");
         assert_word("see)");
         assert_word("quoted”");
         assert_word("well…");
@@ -1265,7 +1266,7 @@ mod tests {
         assert_not_word("zed-industries/zed");
         assert_not_word("zed-industries\\zed");
         assert_not_word("a=1&b=2");
-        assert_not_word("foo?b=2");
+        assert_word("foo?b=2");
 
         // Latin-1 Supplement
         assert_word("ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏ");

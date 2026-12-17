@@ -420,12 +420,20 @@ impl Render for Composer {
             .lines()
             .iter()
             .any(|kind| matches!(kind, LineKind::Code(_)));
-        let stacked = !post_layout
-            && (below_code
-                || self
-                    .composer_bounds
-                    .get()
-                    .is_some_and(|bounds| f32::from(bounds.size.width) < STACKED_ACTIONS_WIDTH));
+        let narrow = self
+            .composer_bounds
+            .get()
+            .is_some_and(|bounds| f32::from(bounds.size.width) < STACKED_ACTIONS_WIDTH);
+        // Always decide against the inline width. A paragraph that fits only after the
+        // buttons move must not put them back on the same row in the following frame.
+        let multiline = self
+            .input
+            .read(cx)
+            .fits_single_row_with_reserved_width(self.extra_input_width.get())
+            == Some(false);
+        let right_footer = below_code || (!narrow && multiline);
+        let stacked = !post_layout && (right_footer || narrow);
+        let extra_input_width = self.extra_input_width.clone();
         let mut send = Some(send);
         let (row_actions, stacked_actions, post_footer) = if post_layout {
             (
@@ -438,13 +446,21 @@ impl Render for Composer {
         } else {
             (Some(actions.ml(px(COMPOSER_BUTTON_INSET))), None, None)
         };
+        if !stacked || !right_footer {
+            extra_input_width.set(px(0.));
+        }
         let post_header = self.render_post_header(cx);
         let composer = cx.weak_entity();
         let tokens_composer = composer.clone();
+        let menu_composer = composer.clone();
         let input = Textarea::new(&self.input)
             .line_box_height(px(COMPOSER_BUTTON_SIZE))
             .appearance(false)
             .bordered(false)
+            .context_menu(move |menu, _, cx| match menu_composer.upgrade() {
+                Some(composer) => composer.read(cx).spelling_menu(menu),
+                None => menu,
+            })
             .on_paste(move |item, window, cx| {
                 composer
                     .update(cx, |this, cx| this.paste(item, window, cx))
@@ -549,6 +565,8 @@ impl Render for Composer {
                 .child(notice.to_owned())
         });
         let composer_bounds = self.composer_bounds.clone();
+        let bounds_composer = cx.weak_entity();
+        let footer_composer = bounds_composer.clone();
         let single_line = {
             let state = self.input.read(cx);
             state
@@ -609,6 +627,16 @@ impl Render for Composer {
             }))
             .on_action(
                 cx.listener(|this, _: &PastePlainText, window, cx| this.paste_plain(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, action: &spelling::ReplaceMisspelled, window, cx| {
+                    this.replace_misspelled(action, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, action: &spelling::AddToDictionary, _, cx| {
+                    this.add_to_dictionary(action, cx)
+                }),
             )
             .on_action(cx.listener(|this, _: &InsertTableRowAbove, window, cx| {
                 this.edit_table(TableEdit::InsertRowAbove, window, cx)
@@ -779,7 +807,7 @@ impl Render for Composer {
                 } else if this.popup_is_open() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
-                } else if this.break_line(action.shift, window, cx) {
+                } else if !action.secondary && this.break_line(action.shift, window, cx) {
                     cx.stop_propagation();
                 } else if enter_starts_line(
                     enter_behavior(
@@ -935,12 +963,15 @@ impl Render for Composer {
                             })
                             .child(
                                 canvas(
-                                    move |bounds, window, _| {
+                                    move |bounds, window, cx| {
                                         let previous = composer_bounds.replace(Some(bounds));
                                         if previous.map(|previous| previous.size.width)
                                             != Some(bounds.size.width)
                                         {
-                                            window.refresh();
+                                            let composer = bounds_composer.clone();
+                                            window.defer(cx, move |_, cx| {
+                                                let _ = composer.update(cx, |_, cx| cx.notify());
+                                            });
                                         }
                                     },
                                     |_, _, _, _| {},
@@ -1003,13 +1034,28 @@ impl Render for Composer {
                                     .items_center()
                                     .px(px(COMPOSER_BUTTON_INSET))
                                     .pb(px(COMPOSER_BUTTON_INSET))
-                                    .when(below_code, |row| row.child(div().flex_1()))
+                                    .when(right_footer, |row| row.child(div().flex_1()))
                                     .child(actions)
-                                    .when(!below_code, |row| row.child(div().flex_1()))
-                                    .when(below_code && send.is_some(), |row| {
+                                    .when(!right_footer, |row| row.child(div().flex_1()))
+                                    .when(right_footer && send.is_some(), |row| {
                                         row.child(send_divider())
                                     })
                                     .children(send)
+                                    .when(right_footer, |row| {
+                                        row.on_children_prepainted(move |children, window, cx| {
+                                            if let [_, actions, .., send] = children.as_slice() {
+                                                let reserved = send.right() - actions.left()
+                                                    + px(COMPOSER_BUTTON_INSET);
+                                                if extra_input_width.replace(reserved) != reserved {
+                                                    let composer = footer_composer.clone();
+                                                    window.defer(cx, move |_, cx| {
+                                                        let _ = composer
+                                                            .update(cx, |_, cx| cx.notify());
+                                                    });
+                                                }
+                                            }
+                                        })
+                                    })
                             }))
                             .children(post_footer),
                     ),

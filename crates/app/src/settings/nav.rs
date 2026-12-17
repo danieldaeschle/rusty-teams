@@ -64,11 +64,14 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.ask_where_to_save"),
             tr("settings.general.external_browser"),
             tr("settings.general.up_arrow"),
+            tr("settings.general.spellcheck"),
+            tr("settings.general.spellcheck_languages"),
             tr("settings.general.translate_into"),
             tr("settings.general.behavior_title"),
             tr("settings.general.never_translate"),
         ],
         SettingsSection::Notifications => vec![
+            tr("settings.notifications.weekly_pause"),
             tr("settings.notifications.chat_messages"),
             tr("settings.notifications.meeting_chats"),
             tr("settings.notifications.likes_reactions"),
@@ -403,6 +406,7 @@ mod tests {
         assert!(matches(SettingsSection::General, "quitting during a call"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::Calls, "calls"));
+        assert!(matches(SettingsSection::Notifications, "weekly pause"));
         assert!(matches(SettingsSection::Calendar, "full view"));
         assert!(!matches(SettingsSection::Appearance, "receipts"));
         assert!(matches(SettingsSection::Appearance, "  "));
@@ -427,6 +431,7 @@ mod tests {
                 "settings.general.never_translate",
             ],
             SettingsSection::Notifications => &[
+                "settings.notifications.weekly_pause",
                 "settings.notifications.chat_messages",
                 "settings.notifications.meeting_chats",
                 "settings.notifications.likes_reactions",

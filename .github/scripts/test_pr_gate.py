@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from unittest.mock import ANY, patch
 
 import pr_gate
 from pr_gate import LABEL_ACCEPTED, LABEL_NO_VISUAL, ChangedFile, PullRequest, check, linked_issue_numbers, parse_sections
@@ -42,6 +43,26 @@ def missing_keys(pull_request):
     return [item.split("**")[1] for item in check(pull_request)]
 
 
+@patch.dict("os.environ", GITHUB_REPOSITORY=pr_gate.DEFAULT_REPOSITORY)
+class DryRunTests(unittest.TestCase):
+    def test_uses_pull_number_even_when_the_link_ends_in_another_number(self):
+        url = "https://github.com/danieldaeschle/rusty-teams/pull/42"
+        for value in ("42", "#42", url, url + "/", url + "#issuecomment-987", url + "/files?diff=split#r123"):
+            with self.subTest(value=value), patch("sys.argv", ["pr_gate.py", "--dry-run", value]), patch.object(
+                pr_gate, "dry_run", return_value=0
+            ) as dry_run:
+                self.assertEqual(pr_gate.main(), 0)
+                dry_run.assert_called_once_with(ANY, 42)
+
+    def test_rejects_unrelated_links_before_loading_a_pull_request(self):
+        for value in ("typo42", "https://github.com/danieldaeschle/rusty-teams/issues/42", "https://github.com/a/b/pull/42"):
+            with self.subTest(value=value), patch("sys.argv", ["pr_gate.py", "--dry-run", value]), patch.object(
+                pr_gate, "dry_run"
+            ) as dry_run, patch("sys.stderr"):
+                self.assertEqual(pr_gate.main(), 2)
+                dry_run.assert_not_called()
+
+
 class SectionTests(unittest.TestCase):
     def test_comments_do_not_count_as_content(self):
         sections = parse_sections("## Summary\n<!-- what and why -->\n## AI model\nNone")
@@ -75,10 +96,11 @@ class SectionTests(unittest.TestCase):
         for name in ("summary", "review", "tests", "problem", "ai model"):
             self.assertEqual(sections[name], "", name)
 
-    def test_issue_reference_only_with_closing_keyword(self):
-        self.assertEqual(linked_issue_numbers("Closes #12, fixes #3, see #99"), [3, 12])
+    def test_any_issue_reference_counts(self):
+        self.assertEqual(linked_issue_numbers("Closes #12, part of #3, see #99"), [3, 12, 99])
         self.assertEqual(linked_issue_numbers("<!-- Closes #123 -->"), [])
-        self.assertEqual(linked_issue_numbers("Fixes: https://github.com/danieldaeschle/rusty-teams/issues/42"), [42])
+        self.assertEqual(linked_issue_numbers("Refs https://github.com/danieldaeschle/rusty-teams/issues/42"), [42])
+        self.assertEqual(linked_issue_numbers("it&#39;s https://example.com/page#5 a/#6"), [])
 
 
 class GateTests(unittest.TestCase):
@@ -95,13 +117,17 @@ class GateTests(unittest.TestCase):
             self.assertIn(name, keys)
 
     def test_issue_link_replaces_problem(self):
-        body = GOOD_BODY.replace("## Problem", "Closes #5\n\n## Notes")
-        self.assertEqual(check(make(body=body)), [])
+        body = GOOD_BODY.replace("## Problem", "Part of #5\n\n## Notes")
+        self.assertEqual(check(make(body=body, issue_labels={5: []})), [])
+
+    def test_pull_request_reference_does_not_replace_problem(self):
+        body = GOOD_BODY.replace("## Problem", "Builds on #5\n\n## Notes")
+        self.assertIn("Problem", missing_keys(make(body=body)))
 
     def test_feature_needs_accepted_issue(self):
         title = "feat(chat): pin a message"
         self.assertIn("Issue first", missing_keys(make(title=title)))
-        body = GOOD_BODY + "\nCloses #7\n"
+        body = GOOD_BODY + "\nPart of #7\n"
         self.assertIn("Issue first", missing_keys(make(title=title, body=body, issue_labels={7: ["enhancement"]})))
         self.assertEqual(check(make(title=title, body=body, issue_labels={7: [LABEL_ACCEPTED]})), [])
 
@@ -114,6 +140,22 @@ class GateTests(unittest.TestCase):
         with_image = GOOD_BODY + "\n## Screenshot\n\n![chat](https://github.com/user-attachments/assets/abc)\n"
         self.assertEqual(check(make(body=with_image, files=[UI_FILE])), [])
 
+    def test_agent_forms_toasts_and_ui_kit_count_as_ui_code(self):
+        for path in (
+            "crates/app/src/agents/settings_forms.rs",
+            "crates/app/src/notify/toast.rs",
+            "crates/app-ui-kit/src/channel_tabs.rs",
+        ):
+            self.assertIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
+
+    def test_engine_code_needs_no_screenshot(self):
+        for path in (
+            "crates/core/src/engine.rs",
+            "crates/app-state/src/agents/runs/wakeups.rs",
+            "crates/app/src/notify/center.rs",
+        ):
+            self.assertNotIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
+
     def test_ui_change_without_visible_change(self):
         ticked = GOOD_BODY + "\n## Screenshot\n\n- [x] No visible change: only the cache key moved\n"
         self.assertEqual(check(make(body=ticked, files=[UI_FILE])), [])
@@ -125,6 +167,20 @@ class GateTests(unittest.TestCase):
         self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1", "0.6.1-joe.11"))), [])
         self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux", "nightly on macOS"))), [])
         self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", "Not run: Windows."))))
+
+    def gate_on(self, where):
+        return check(make(body=GOOD_BODY.replace("0.6.1 on Linux", f"0.6.1 on {where}")))
+
+    def test_tested_line_accepts_a_distribution_name(self):
+        for system in ("Ubuntu 24.04", "Fedora 41", "Arch Linux", "Manjaro", "openSUSE Tumbleweed", "mac  OS 15"):
+            self.assertEqual(self.gate_on(system), [], system)
+        self.assertTrue(any(item.startswith("**Tests**") for item in self.gate_on("my laptop")))
+
+    def test_tested_line_does_not_read_an_architecture_as_a_system(self):
+        # Without a distribution name, "arch" on its own is the CPU architecture.
+        for excuse in ("arch arm64 only; I have no Linux machine", "arch-specific paths by reading"):
+            complaints = [item for item in self.gate_on(excuse) if item.startswith("**Tests**")]
+            self.assertEqual(len(complaints), 1, f"{excuse}: {self.gate_on(excuse)}")
 
     def test_docs_and_ci_skip_the_tested_line(self):
         body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
@@ -204,6 +260,9 @@ class FakeGitHub:
         self.calls.append((method, path, payload))
         return self.responses.get(path)
 
+    def paged(self, url):
+        return self.responses.get(url, [])
+
 
 class LabelTests(unittest.TestCase):
     def test_a_failing_gate_replaces_needs_review_with_needs_info(self):
@@ -227,6 +286,30 @@ class LabelTests(unittest.TestCase):
                 ("POST", "/issues/5/labels", {"labels": [pr_gate.LABEL_NEEDS_REVIEW]}),
             ],
         )
+
+
+class AuthorTests(unittest.TestCase):
+    COMMENTS = "/issues/7/comments"
+
+    def comments(self, *comments):
+        return FakeGitHub({self.COMMENTS: list(comments)})
+
+    def test_a_comment_with_no_author_does_not_stop_the_search(self):
+        github = self.comments({"id": 1, "body": f"> {pr_gate.COMMENT_MARKER}\nquoting the gate", "user": None})
+        pr_gate.upsert_comment(github, 7, "fresh")
+        self.assertEqual(github.calls, [("POST", self.COMMENTS, {"body": "fresh"})])
+
+    def test_the_gate_still_edits_its_own_comment(self):
+        github = self.comments({"id": 1, "body": f"{pr_gate.COMMENT_MARKER}\nold", "user": {"type": "Bot"}})
+        pr_gate.upsert_comment(github, 7, "new")
+        self.assertEqual(github.calls, [("PATCH", "/issues/comments/1", {"body": "new"})])
+
+    def test_an_author_that_is_not_sent_is_not_exempt(self):
+        self.assertFalse(pr_gate.is_exempt({"user": None, "author_association": "CONTRIBUTOR"}, []))
+
+    def test_a_bot_author_is_still_exempt(self):
+        self.assertTrue(pr_gate.is_exempt({"user": {"type": "Bot"}}, []))
+        self.assertFalse(pr_gate.is_exempt({"user": {"type": "User"}}, []))
 
 
 class RerunTests(unittest.TestCase):

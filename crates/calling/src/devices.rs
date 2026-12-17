@@ -75,9 +75,22 @@ impl DeviceLists {
     }
 }
 
+static FACTORY: OnceLock<PeerConnectionFactory> = OnceLock::new();
+
 pub fn shared_factory() -> PeerConnectionFactory {
-    static FACTORY: OnceLock<PeerConnectionFactory> = OnceLock::new();
     FACTORY.get_or_init(PeerConnectionFactory::default).clone()
+}
+
+/// Initializes the shared `PeerConnectionFactory` on a blocking thread on first
+/// use so one-time platform probes (such as the Linux VA-API DRM subprocess
+/// probe) do not stall a Tokio async worker thread.
+pub async fn shared_factory_async() -> PeerConnectionFactory {
+    if let Some(factory) = FACTORY.get() {
+        return factory.clone();
+    }
+    tokio::task::spawn_blocking(shared_factory)
+        .await
+        .expect("peer connection factory initialization panicked")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

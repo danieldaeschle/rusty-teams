@@ -67,12 +67,7 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn picker_folder(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>> {
         let mut entries = self.remote.list_children(folder).await?;
-        entries.sort_by(|first, second| {
-            second
-                .is_folder()
-                .cmp(&first.is_folder())
-                .then_with(|| first.name.to_lowercase().cmp(&second.name.to_lowercase()))
-        });
+        entries.sort_by_cached_key(|entry| (!entry.is_folder(), store::name_sort_key(&entry.name)));
         Ok(entries)
     }
 
