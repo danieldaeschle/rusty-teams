@@ -3,8 +3,11 @@ use std::path::Path;
 
 pub const AUTOSTART_FLAG: &str = "--autostart";
 const BACKGROUND_META_KEY: &str = "startup.open_in_background";
-#[cfg(any(not(windows), test))]
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 const ENTRY_ID: &str = "rusty-teams";
+/// The bundle id, so the login item in System Settings is named after the app.
+#[cfg(any(target_os = "macos", test))]
+const LAUNCH_AGENT_ID: &str = "org.rusty-teams.teams";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StartupSettings {
@@ -58,7 +61,7 @@ pub fn launched_by_autostart(arguments: impl IntoIterator<Item = String>) -> boo
         .any(|argument| argument == AUTOSTART_FLAG)
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn entry_path() -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base| {
         base.config_dir()
@@ -67,9 +70,80 @@ fn entry_path() -> Option<std::path::PathBuf> {
     })
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 fn entry_file_name(account: Option<&str>) -> String {
     format!("{}.desktop", store::account::scoped_for(ENTRY_ID, account))
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn entry(name: &str) -> io::Result<String> {
+    Ok(desktop_entry(
+        name,
+        &stable_executable(std::env::current_exe()?),
+    ))
+}
+
+/// macOS reads no XDG autostart folder: a login item is a LaunchAgent that runs at login.
+#[cfg(target_os = "macos")]
+fn entry_path() -> Option<std::path::PathBuf> {
+    directories::BaseDirs::new().map(|base| {
+        base.home_dir().join("Library/LaunchAgents").join(format!(
+            "{}.plist",
+            launch_agent_label(store::account::process().name())
+        ))
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn launch_agent_label(account: Option<&str>) -> String {
+    store::account::scoped_for(LAUNCH_AGENT_ID, account).into_owned()
+}
+
+#[cfg(target_os = "macos")]
+fn entry(_name: &str) -> io::Result<String> {
+    let account = store::account::process();
+    Ok(launch_agent(
+        &launch_agent_label(account.name()),
+        &std::env::current_exe()?,
+        &account.arguments(),
+    ))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn launch_agent(label: &str, executable: &Path, account: &[String]) -> String {
+    let arguments: String = std::iter::once(executable.display().to_string())
+        .chain(account.iter().cloned())
+        .chain(std::iter::once(AUTOSTART_FLAG.to_owned()))
+        .map(|argument| format!("        <string>{}</string>\n", xml_escape(&argument)))
+        .collect();
+    let label = xml_escape(label);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{label}</string>
+    <key>ProgramArguments</key>
+    <array>
+{arguments}    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 #[cfg(not(windows))]
@@ -89,15 +163,12 @@ pub fn set_enabled(name: &str, enabled: bool) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    std::fs::write(
-        &path,
-        desktop_entry(name, &stable_executable(std::env::current_exe()?)),
-    )
+    std::fs::write(&path, entry(name)?)
 }
 
 /// A Nix store path changes with every update, so a Nix install starts by name from `PATH`,
 /// where the user's profile links the current version.
-#[cfg(any(not(windows), test))]
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 fn stable_executable(executable: std::path::PathBuf) -> std::path::PathBuf {
     match executable.file_name() {
         Some(name) if executable.starts_with("/nix/store") => name.into(),
@@ -175,7 +246,7 @@ mod tests {
 
     use super::{
         AUTOSTART_FLAG, StartupSettings, command_with, desktop_entry, entry_file_name,
-        launch_command, launched_by_autostart, stable_executable,
+        launch_agent, launch_agent_label, launch_command, launched_by_autostart, stable_executable,
     };
 
     #[test]
@@ -238,6 +309,31 @@ mod tests {
             stable_executable("/home/a/.local/share/rusty-teams/teams".into()),
             Path::new("/home/a/.local/share/rusty-teams/teams")
         );
+    }
+
+    #[test]
+    fn a_mac_login_item_is_a_launch_agent_that_runs_the_app_at_login() {
+        assert_eq!(launch_agent_label(None), "org.rusty-teams.teams");
+        assert_eq!(
+            launch_agent_label(Some("work")),
+            "org.rusty-teams.teams-work"
+        );
+        let agent = launch_agent(
+            "org.rusty-teams.teams-work",
+            Path::new("/Applications/R&D/Rusty Teams.app/Contents/MacOS/teams"),
+            &["--account".to_owned(), "work".to_owned()],
+        );
+        assert!(agent.contains("<string>org.rusty-teams.teams-work</string>"));
+        let arguments = [
+            "/Applications/R&amp;D/Rusty Teams.app/Contents/MacOS/teams",
+            "--account",
+            "work",
+            AUTOSTART_FLAG,
+        ]
+        .map(|argument| format!("        <string>{argument}</string>\n"))
+        .concat();
+        assert!(agent.contains(&format!("    <array>\n{arguments}    </array>\n")));
+        assert!(agent.contains("<key>RunAtLoad</key>\n    <true/>"));
     }
 
     #[test]
