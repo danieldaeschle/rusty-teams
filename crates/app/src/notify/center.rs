@@ -659,10 +659,11 @@ impl NotificationCenter {
 
     fn environment(&self, conversation_id: &str, cx: &mut Context<Self>) -> Environment {
         let state = self.app.read(cx);
-        let selected = state
-            .selection
-            .as_ref()
-            .is_some_and(|selection| selection.conversation_id() == conversation_id);
+        let selected = !state.conversation_covered
+            && state
+                .selection
+                .as_ref()
+                .is_some_and(|selection| selection.conversation_id() == conversation_id);
         let own_do_not_disturb = own_do_not_disturb(state);
         let own_busy = own_presence(state) == PresenceKind::Busy;
         let server_in_call = match (state.engine.as_ref(), state.directory.me.as_ref()) {

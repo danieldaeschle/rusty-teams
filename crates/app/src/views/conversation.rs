@@ -348,6 +348,7 @@ pub struct ConversationView {
     sync_generation: u64,
     rebuild_generation: u64,
     window_active: bool,
+    covered: bool,
     /// The conversation opened without an engine, like the one reopened at start. Personal
     /// accounts never get an engine, so there it stays set and nothing waits for it.
     opened_offline: bool,
@@ -1072,6 +1073,7 @@ impl ConversationView {
             sync_generation: 0,
             rebuild_generation: 0,
             window_active: window.is_window_active(),
+            covered: false,
             opened_offline: false,
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
@@ -1127,6 +1129,21 @@ impl ConversationView {
     fn on_window_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
         self.mark_read(ReadTrigger::Activation, cx);
+    }
+
+    pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.covered == covered {
+            return;
+        }
+        self.covered = covered;
+        if !covered {
+            // Called from AppShell::render: marking read updates the app state, so not inside it.
+            let this = cx.weak_entity();
+            cx.defer(move |cx| {
+                this.update(cx, |this, cx| this.mark_read(ReadTrigger::Open, cx))
+                    .ok();
+            });
+        }
     }
 
     fn on_app_event(
