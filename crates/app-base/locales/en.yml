@@ -2360,6 +2360,7 @@ chat_menu:
   manage_notifications: "Manage notifications"
   mark_read: "Mark as read"
   mark_unread: "Mark as unread"
+  move_failed: "We couldn't change the section."
   move_to_section: "Move to section"
   mute: "Mute"
   notification_mode: "Chat notification mode"

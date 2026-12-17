@@ -2360,6 +2360,7 @@ chat_menu:
   manage_notifications: "Benachrichtigungen verwalten"
   mark_read: "Als gelesen markieren"
   mark_unread: "Als ungelesen markieren"
+  move_failed: "Der Abschnitt konnte nicht geändert werden."
   move_to_section: "In Abschnitt verschieben"
   mute: "Stummschalten"
   notification_mode: "Benachrichtigungsmodus des Chats"

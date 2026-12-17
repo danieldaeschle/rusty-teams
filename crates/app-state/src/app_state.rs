@@ -1601,11 +1601,34 @@ impl AppState {
                 (None, None) => None,
             };
             if let Some(done) = done {
-                self.on_done(done, cx, |state, cx| {
-                    state.reload_directory();
-                    cx.emit(AppEvent::Sidebar);
-                    cx.notify();
-                });
+                // On failure the store still holds the previous section, so the reload puts
+                // the chat or channel back where it was.
+                cx.spawn(async move |this, cx| {
+                    let failed = match done.await {
+                        Ok(Ok(())) => false,
+                        Ok(Err(error)) => {
+                            // The notice says only what failed; the reason goes to the log.
+                            log::warn!("section change failed: {error}");
+                            crate::diagnostics::record(format!("section change: {error}"));
+                            true
+                        }
+                        Err(_) => true,
+                    };
+                    this.update(cx, |state, cx| {
+                        state.reload_directory();
+                        if failed {
+                            state.raise_notice(
+                                app_base::ui_locale::tr("chat_menu.move_failed"),
+                                None,
+                                cx,
+                            );
+                        }
+                        cx.emit(AppEvent::Sidebar);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
             }
         }
         cx.emit(AppEvent::Sidebar);
