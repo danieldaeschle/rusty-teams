@@ -860,6 +860,9 @@ impl Browser {
     /// The sign-in page (Microsoft's or the organization's own), else the Teams tab.
     async fn sign_in_tab_id(&self) -> Option<String> {
         let tabs = self.tabs().await.ok()?;
+        if let Some(microsoft_sign_in) = tabs.iter().find(|tab| tab.login) {
+            return Some(microsoft_sign_in.id.clone());
+        }
         let from_teams = self.from_teams(&tabs).await;
         let sign_in_page = targets::sign_in_page(&tabs, self.inner.apps, &from_teams);
         let tab = sign_in_page.or_else(|| targets::app_tab(&tabs, self.primary_app()))?;
