@@ -297,7 +297,9 @@ impl<T: MessageTransport> Messages<T> {
             .transport
             .send(Request::with_body(Method::Post, &url, body))
             .await?;
-        ensure_success(&answer)?;
+        if !answer.is_success() {
+            return Err(post_failure(&answer));
+        }
         posted_message_id(&answer).ok_or_else(|| {
             Error::UnexpectedAnswer(format!(
                 "message post returned HTTP {} without a message id ({})",
@@ -460,6 +462,20 @@ fn response_shape(body: &Value) -> String {
     }
 }
 
+/// A failed message post is reported by status and response shape only; the body can hold
+/// private error text and is never copied into the notice.
+fn post_failure(answer: &ApiResponse) -> Error {
+    if answer.status == 403 && acl_check_failed(&answer.body) {
+        return Error::AccessDenied;
+    }
+    Error::Session(session::Error::Api {
+        status: answer.status,
+        url: "chatsvc".to_owned(),
+        message: format!("HTTP {} ({})", answer.status, response_shape(&answer.body)),
+        body: Box::new(Value::Null),
+    })
+}
+
 fn short_key(key: &str) -> String {
     let mut short: String = key.chars().take(40).collect();
     if key.chars().count() > 40 {
@@ -506,7 +522,7 @@ mod acl_check_tests {
     use serde_json::json;
     use session::ApiResponse;
 
-    use super::{Error, acl_check_failed, ensure_success};
+    use super::{Error, acl_check_failed, ensure_success, post_failure};
 
     fn denied() -> serde_json::Value {
         json!({
@@ -538,6 +554,32 @@ mod acl_check_tests {
             retry_after: None,
         };
         assert!(matches!(ensure_success(&other), Err(Error::Session(_))));
+    }
+
+    #[test]
+    fn failed_message_posts_hide_the_error_text_and_keep_the_status() {
+        let failed = ApiResponse {
+            status: 302,
+            body: json!({"error": {"message": "private message text"}}),
+            retry_after: None,
+        };
+        let error = post_failure(&failed);
+        match &error {
+            Error::Session(session::Error::Api {
+                status, message, ..
+            }) => {
+                assert_eq!(status, &302);
+                assert!(message.contains("object with keys"));
+                assert!(!message.contains("private message text"));
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        let denied = ApiResponse {
+            status: 403,
+            body: denied(),
+            retry_after: None,
+        };
+        assert!(matches!(post_failure(&denied), Error::AccessDenied));
     }
 
     #[test]

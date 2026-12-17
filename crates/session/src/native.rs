@@ -54,6 +54,7 @@ pub(crate) struct NativeHttp {
     /// it share the failure instead of each running a full lookup in turn.
     failed: Mutex<HashMap<TokenKey, (Instant, bool)>>,
     max_bytes: u64,
+    timeout: Duration,
 }
 
 impl NativeHttp {
@@ -74,6 +75,7 @@ impl NativeHttp {
             lookups: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashMap::new()),
             max_bytes,
+            timeout,
         })
     }
 
@@ -270,11 +272,16 @@ impl NativeHttp {
     }
 
     async fn execute(&self, request: &Request, credential: Option<&(App, String)>) -> ApiResponse {
-        match self.exchange(request, credential).await {
-            Ok(response) => response,
-            Err(error) => ApiResponse {
+        match tokio::time::timeout(self.timeout, self.exchange(request, credential)).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => ApiResponse {
                 status: 0,
                 body: Value::String(error.without_url().to_string()),
+                retry_after: None,
+            },
+            Err(_) => ApiResponse {
+                status: 0,
+                body: Value::String("operation timed out".to_owned()),
                 retry_after: None,
             },
         }
@@ -313,9 +320,8 @@ impl NativeHttp {
                 && redirects < MAX_REDIRECTS
                 && let Some(next) = redirect_url(&url, &response)
             {
-                let same_origin = same_origin(&url, &next);
-                let trusted = same_origin || trusted_url::may_carry_credentials(&next);
-                // Keep payload-bearing methods on the same origin or a trusted host only.
+                let trusted = redirect_carries_credentials(&url, &next);
+                // Keep payload-bearing methods on the same origin or in the chatsvc host family.
                 let safe = verb == Method::Get || status == 303;
                 if !trusted && !safe {
                     break response;
