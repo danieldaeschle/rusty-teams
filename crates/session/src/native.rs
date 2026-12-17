@@ -291,7 +291,7 @@ impl NativeHttp {
         let mut body_base64 = request.body_base64.clone();
         let mut credential = credential;
         let mut redirects = 0;
-        let mut cross_origin = false;
+        let mut strip_credentials = false;
         let mut strip_body_headers = false;
         let response = loop {
             let response = self
@@ -303,7 +303,7 @@ impl NativeHttp {
                         body: body.as_ref(),
                         body_base64: body_base64.as_deref(),
                         credential,
-                        cross_origin,
+                        strip_credentials,
                         strip_body_headers,
                     },
                 )
@@ -327,10 +327,10 @@ impl NativeHttp {
                     body_base64 = None;
                     strip_body_headers = true;
                 }
-                if !same_origin {
-                    cross_origin = true;
-                }
-                if !trusted {
+                // The bearer credential and request credential headers follow one rule:
+                // keep both on the same origin or in the chatsvc host family, drop both elsewhere.
+                if !redirect_carries_credentials(&url, &next) {
+                    strip_credentials = true;
                     credential = None;
                 }
                 url = next;
@@ -406,7 +406,7 @@ impl NativeHttp {
         let mut has_content_type = false;
         for (name, value) in &request.headers {
             let lower = name.to_ascii_lowercase();
-            if send.cross_origin
+            if send.strip_credentials
                 && matches!(
                     lower.as_str(),
                     "authorization" | "cookie" | "proxy-authorization"
@@ -448,7 +448,7 @@ struct SendOnce<'a> {
     body: Option<&'a Value>,
     body_base64: Option<&'a str>,
     credential: Option<&'a (App, String)>,
-    cross_origin: bool,
+    strip_credentials: bool,
     strip_body_headers: bool,
 }
 
@@ -480,6 +480,10 @@ fn redirect_url(current: &str, response: &reqwest::Response) -> Option<String> {
         return None;
     }
     Some(next.to_string())
+}
+
+fn redirect_carries_credentials(current: &str, next: &str) -> bool {
+    same_origin(current, next) || trusted_url::redirect_may_carry_credentials(next)
 }
 
 fn same_origin(left: &str, right: &str) -> bool {
@@ -773,24 +777,26 @@ mod tests {
             (first_request, second_request)
         });
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
-        let request = Request::get(format!("{first_base}/api/file"));
+        let mut request = Request::get(format!("{first_base}/api/file"));
+        request
+            .headers
+            .push(("Cookie".into(), "session=secret".into()));
+        request
+            .headers
+            .push(("Authorization".into(), "Bearer header-token".into()));
         let answer = http
             .exchange(&request, Some(&(App::Teams, "secret-token".to_owned())))
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
         let (first_request, second_request) = server.await.unwrap();
-        assert!(
-            first_request
-                .to_ascii_lowercase()
-                .contains("authorization: bearer secret-token")
-        );
-        assert!(second_request.to_ascii_lowercase().starts_with("get /cdn "));
-        assert!(
-            !second_request
-                .to_ascii_lowercase()
-                .contains("authorization")
-        );
+        let first_lower = first_request.to_ascii_lowercase();
+        assert!(first_lower.contains("authorization: bearer secret-token"));
+        assert!(first_lower.contains("cookie: session=secret"));
+        let second_lower = second_request.to_ascii_lowercase();
+        assert!(second_lower.starts_with("get /cdn "));
+        assert!(!second_lower.contains("authorization"), "{second_request}");
+        assert!(!second_lower.contains("cookie"), "{second_request}");
     }
 
     #[tokio::test]
@@ -832,10 +838,16 @@ mod tests {
             "https://teams.cloud.microsoft/api/x",
             "https://evil.example/api/x"
         ));
-        assert!(trusted_url::may_carry_credentials(
+        assert!(redirect_carries_credentials(
+            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/x",
             "https://emea.ng.msg.teams.microsoft.com/v1/x"
         ));
-        assert!(!trusted_url::may_carry_credentials(
+        assert!(!redirect_carries_credentials(
+            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/x",
+            "https://contoso.sharepoint.com/api/x"
+        ));
+        assert!(!redirect_carries_credentials(
+            "https://teams.cloud.microsoft/api/x",
             "https://evil.example/api/x"
         ));
     }
