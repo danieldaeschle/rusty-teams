@@ -593,11 +593,17 @@ mod tests {
     }
 
     #[test]
-    fn legacy_agy_preset_migrates_to_acp_and_unknown_output_falls_back_to_text() {
+    fn legacy_agy_preset_stays_text_for_actions_and_unknown_output_falls_back_to_text() {
         let legacy = r#"{"agents":[{"id":"agy","name":"Antigravity CLI","command":"agy -p {prompt}","output":"Text"},{"id":"custom-agy","name":"Custom","command":"agy -p --custom {prompt}","output":"Text"},{"id":"future","name":"Future","command":"tool","output":"FutureFormat"}]}"#;
         let loaded = AgentSettings::from_json(legacy).unwrap();
-        assert_eq!(loaded.agents[0].command, "agy acp");
-        assert_eq!(loaded.agents[0].output, crate::OutputFormat::Acp);
+        // Legacy `agy -p` stays untouched in saved settings so message actions keep their prior
+        // authority and older releases stay compatible; the chat panel upgrades it in-flight to ACP.
+        assert_eq!(loaded.agents[0].command, "agy -p {prompt}");
+        assert_eq!(loaded.agents[0].output, crate::OutputFormat::Text);
+        assert_eq!(
+            crate::detect_panel_protocol(&loaded.agents[0]),
+            crate::PanelProtocol::Acp
+        );
         // User-customized commands stay untouched.
         assert_eq!(loaded.agents[1].command, "agy -p --custom {prompt}");
         assert_eq!(loaded.agents[1].output, crate::OutputFormat::Text);

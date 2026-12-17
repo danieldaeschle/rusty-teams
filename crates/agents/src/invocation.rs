@@ -224,8 +224,14 @@ pub fn build_invocation(
         cleanup.push(path);
     }
     let stdin = (!uses_prompt_placeholder).then(|| prompt.to_string());
+    // Pass the full Teams MCP credential to ACP message actions only when the profile opted in
+    // via `mcp_config_flag`, matching CLI profiles. The chat Agents panel supplies `/mcp-readonly`
+    // separately through `PanelSessionConfig`.
+    let acp_mcp = (!profile.mcp_config_flag.is_empty())
+        .then(|| mcp.cloned())
+        .flatten();
     let acp = (profile.output == OutputFormat::Acp).then(|| AcpActionConfig {
-        mcp: mcp.cloned(),
+        mcp: acp_mcp,
         policy: if action.id == "build-this" {
             AcpPermissionPolicy::ActionBuild
         } else {

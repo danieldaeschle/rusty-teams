@@ -118,11 +118,6 @@ impl AgentProfile {
 
     pub(crate) fn migrate_legacy_presets(&mut self) {
         self.migrate_open_session_command();
-        // Upgrade untouched legacy `agy -p {prompt}` preset to official `agy acp`.
-        if self.command.trim() == "agy -p {prompt}" && self.output == OutputFormat::Text {
-            self.command = "agy acp".to_string();
-            self.output = OutputFormat::Acp;
-        }
     }
 
     pub fn claude_wsl() -> Self {
@@ -191,8 +186,8 @@ impl AgentProfile {
             id: "agy".to_string(),
             name: "Antigravity CLI".to_string(),
             environment: Environment::Host,
-            command: "agy acp".to_string(),
-            output: OutputFormat::Acp,
+            command: "agy -p {prompt}".to_string(),
+            output: OutputFormat::Text,
             ..Self::default()
         }
     }

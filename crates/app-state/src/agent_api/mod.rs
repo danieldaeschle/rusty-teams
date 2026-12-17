@@ -248,6 +248,23 @@ pub fn read_only_mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     }
 }
 
+/// Returns the read-only MCP endpoint only when the running MCP server is backed by `store`.
+/// A guest organization uses its own `Store`; omitting the endpoint prevents reading chats from
+/// the home organization while viewing a guest organization.
+pub fn read_only_mcp_endpoint_for(store: &Arc<Store>, cx: &App) -> Option<McpEndpoint> {
+    let api = handle(cx)?.read(cx);
+    if !Arc::ptr_eq(&api.store, store) {
+        return None;
+    }
+    match api.status {
+        ServerStatus::Running(port) => Some(McpEndpoint {
+            url: read_only_endpoint_url(port),
+            token: api.read_only_token.clone(),
+        }),
+        _ => None,
+    }
+}
+
 pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     let api = handle(cx)?.read(cx);
     Some(McpEndpoint {
@@ -915,5 +932,23 @@ mod tests {
         assert_eq!(agent_label(Some("codex")), "Codex");
         assert_eq!(agent_label(Some("other")), "Agent");
         assert_eq!(agent_label(None), "Agent");
+    }
+
+    #[gpui_kit::test]
+    fn read_only_endpoint_is_omitted_for_a_different_organization_store(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let home_store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let guest_store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        cx.update(|cx| {
+            super::init(home_store.clone(), true, cx);
+            if let Some(api) = super::handle(cx) {
+                api.update(cx, |api, _| {
+                    api.status = super::ServerStatus::Running(43210);
+                });
+            }
+            assert!(super::read_only_mcp_endpoint_for(&home_store, cx).is_some());
+            assert!(super::read_only_mcp_endpoint_for(&guest_store, cx).is_none());
+        });
     }
 }

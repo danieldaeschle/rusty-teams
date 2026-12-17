@@ -994,7 +994,7 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
     };
     let dir = tempfile::tempdir().unwrap();
     let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
-    let profile = AgentProfile {
+    let default_acp_profile = AgentProfile {
         id: "agy-action".to_owned(),
         name: "Antigravity Action".to_owned(),
         command: format!("\"{}\" acp", shim.display()),
@@ -1006,9 +1006,27 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         token: "action-tok".to_owned(),
     };
 
-    // Answer action: allows Teams write_message, denies file edit and shell execute.
+    // Without opting into MCP (`mcp_config_flag` empty), an ACP message action receives no
+    // Teams MCP write credential.
     let mut answer_action = AgentAction::answer_this("agy-action");
     answer_action.working_dir = dir.path().to_string_lossy().into_owned();
+    let no_mcp_plan = build_invocation(
+        &default_acp_profile,
+        &answer_action,
+        "ACTION_PERMS",
+        "sid-none",
+        Some(&endpoint),
+        None,
+    )
+    .unwrap();
+    assert_eq!(no_mcp_plan.acp.as_ref().and_then(|c| c.mcp.as_ref()), None);
+
+    // Opted-in ACP profile (`mcp_config_flag` set): Answer action allows Teams write_message,
+    // denies file edit and shell execute.
+    let profile = AgentProfile {
+        mcp_config_flag: "acp".to_owned(),
+        ..default_acp_profile
+    };
     let answer_plan = build_invocation(
         &profile,
         &answer_action,

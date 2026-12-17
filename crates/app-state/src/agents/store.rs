@@ -47,11 +47,27 @@ pub struct SavedPanelSession {
     #[serde(default)]
     pub generation: u64,
     /// The native session last handed to a terminal. The launcher only proves that it spawned, not
-    /// that the session opened, so the id is kept to let the user retry the handoff.
+    /// that the session opened, so the id is kept as a durable fence against reattaching it.
     #[serde(default)]
     pub handoff_session_id: Option<String>,
+    /// API recipient fingerprint (backend + normalized `base_url`) for API-backed agents; `None`
+    /// for CLI agents. Editing an API profile's destination in place does not inherit prior turns.
+    #[serde(default)]
+    pub destination: Option<String>,
     pub turns: Vec<SavedPanelTurn>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// What a write says about `handoff_session_id`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HandoffWrite {
+    /// Keep whatever handoff fence is stored.
+    #[default]
+    Keep,
+    /// Record that `session_id` was handed off to a terminal.
+    Set(String),
+    /// Roll back an expected handoff fence when spawning the terminal failed immediately.
+    Clear { expected: String },
 }
 
 /// What a write says about the native session id.
@@ -84,7 +100,8 @@ pub struct PanelSessionWrite {
     pub generation: u64,
     pub session_id: SessionIdWrite,
     pub context_sent: bool,
-    pub handoff_session_id: Option<String>,
+    pub handoff: HandoffWrite,
+    pub destination: Option<String>,
     pub turns: Vec<PanelTurnWrite>,
 }
 
@@ -249,6 +266,7 @@ pub fn find_panel_session(
         revision: 0,
         generation,
         handoff_session_id: None,
+        destination: None,
         turns: Vec::new(),
         updated_at: Utc::now(),
     })
@@ -317,6 +335,14 @@ fn merge_panel_write(
             SessionIdWrite::Keep => (None, write.context_sent),
             SessionIdWrite::Detach { .. } => (None, false),
         };
+        let handoff_session_id = if stale {
+            None
+        } else {
+            match write.handoff {
+                HandoffWrite::Set(id) => Some(id),
+                HandoffWrite::Keep | HandoffWrite::Clear { .. } => None,
+            }
+        };
         return SavedPanelSession {
             conversation_id: write.conversation_id,
             agent_id: write.agent_id,
@@ -324,17 +350,59 @@ fn merge_panel_write(
             context_sent,
             revision: 1,
             generation,
-            handoff_session_id: if stale {
-                None
-            } else {
-                write.handoff_session_id
-            },
+            handoff_session_id,
+            destination: write.destination,
             turns,
             updated_at: Utc::now(),
         };
     };
+    let destination_changed = existing.destination != write.destination
+        && (existing.destination.is_some() || write.destination.is_some());
+    if destination_changed {
+        // The API profile's destination changed in place: never merge or replay old turns from the
+        // previous recipient into the new one.
+        let mut turns: Vec<SavedPanelTurn> = write
+            .turns
+            .into_iter()
+            .filter(|turn| !turn.committed)
+            .map(|write| write.turn)
+            .collect();
+        retain_latest_turns(&mut turns);
+        let (session_id, context_sent) = match write.session_id {
+            SessionIdWrite::Set(id) => (Some(id), write.context_sent),
+            SessionIdWrite::Keep => (None, write.context_sent),
+            SessionIdWrite::Detach { .. } => (None, false),
+        };
+        let handoff_session_id = match write.handoff {
+            HandoffWrite::Set(id) => Some(id),
+            HandoffWrite::Keep | HandoffWrite::Clear { .. } => None,
+        };
+        return SavedPanelSession {
+            conversation_id: write.conversation_id,
+            agent_id: write.agent_id,
+            session_id,
+            context_sent,
+            revision: existing.revision + 1,
+            generation: existing.generation,
+            handoff_session_id,
+            destination: write.destination,
+            turns,
+            updated_at: Utc::now(),
+        };
+    }
+    let next_handoff = match &write.handoff {
+        HandoffWrite::Keep => existing.handoff_session_id.clone(),
+        HandoffWrite::Set(id) => Some(id.clone()),
+        HandoffWrite::Clear { expected } => {
+            if existing.handoff_session_id.as_deref() == Some(expected.as_str()) {
+                None
+            } else {
+                existing.handoff_session_id.clone()
+            }
+        }
+    };
     if let SessionIdWrite::Set(id) = &write.session_id
-        && existing.handoff_session_id.as_deref() == Some(id.as_str())
+        && next_handoff.as_deref() == Some(id.as_str())
         && existing.session_id.as_deref() != Some(id.as_str())
     {
         // The session was handed to a terminal. A view that still runs it (a pop-out that had
@@ -342,13 +410,14 @@ fn merge_panel_write(
         write.session_id = SessionIdWrite::Keep;
         write.context_sent = false;
     }
+    let mut handoff_session_id = next_handoff;
     if write.generation != existing.generation {
         // New chat ran in another view after this one loaded. Only the turns this view started
         // since then are kept, without the old native session or its context.
         write.turns.retain(|turn| !turn.committed);
         write.session_id = SessionIdWrite::Keep;
         write.context_sent = false;
-        write.handoff_session_id = None;
+        handoff_session_id = existing.handoff_session_id.clone();
     }
     let mut turns = existing.turns;
     for incoming in write.turns {
@@ -390,7 +459,8 @@ fn merge_panel_write(
         context_sent,
         revision: existing.revision + 1,
         generation: existing.generation,
-        handoff_session_id: write.handoff_session_id.or(existing.handoff_session_id),
+        handoff_session_id,
+        destination: write.destination,
         turns,
         updated_at: Utc::now(),
     }
@@ -429,6 +499,7 @@ pub fn reset_panel_session(
         revision,
         generation,
         handoff_session_id: None,
+        destination: None,
         turns: Vec::new(),
         updated_at: Utc::now(),
     };
@@ -558,7 +629,8 @@ mod tests {
             generation,
             session_id,
             context_sent: true,
-            handoff_session_id: None,
+            handoff: HandoffWrite::Keep,
+            destination: None,
             turns: committed
                 .iter()
                 .map(|turn| PanelTurnWrite {
@@ -857,7 +929,7 @@ mod tests {
         // The stale pop-out had handed one session to a terminal and still runs another.
         let stale = |turns: &[SavedPanelTurn]| {
             let mut stale = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], turns);
-            stale.handoff_session_id = Some("sid-terminal".to_owned());
+            stale.handoff = HandoffWrite::Set("sid-terminal".to_owned());
             stale
         };
         let first = upsert_panel_session(&store, stale(&[turn("t2", "Q2", "A2")])).unwrap();
@@ -901,6 +973,7 @@ mod tests {
                 revision: 1,
                 generation: 0,
                 handoff_session_id: None,
+                destination: None,
                 turns: Vec::new(),
                 updated_at: future,
             })
@@ -980,7 +1053,7 @@ mod tests {
             &[first.clone()],
             &[],
         );
-        handoff.handoff_session_id = Some("sid-1".to_owned());
+        handoff.handoff = HandoffWrite::Set("sid-1".to_owned());
         upsert_panel_session(&store, handoff).unwrap();
 
         // The pop-out finishes an answer on the old session after the handoff committed.
@@ -1038,5 +1111,58 @@ mod tests {
         let loaded = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert_eq!(loaded.turns[0].id, "legacy-0");
         assert_eq!(loaded.generation, 0);
+    }
+
+    #[test]
+    fn changing_api_destination_does_not_inherit_previous_endpoint_turns() {
+        let store = Store::open_in_memory().unwrap();
+        let mut old_write = write(0, SessionIdWrite::Keep, &[], &[turn("t1", "Secret", "Old")]);
+        old_write.destination = Some("openai:https://old.example/v1".to_owned());
+        let saved = upsert_panel_session(&store, old_write).unwrap();
+        assert_eq!(prompts(&saved), ["Secret"]);
+
+        let mut new_write = write(
+            0,
+            SessionIdWrite::Keep,
+            &[turn("t1", "Secret", "Old")],
+            &[turn("t2", "Fresh", "New")],
+        );
+        new_write.destination = Some("openai:https://new.example/v1".to_owned());
+        let replaced = upsert_panel_session(&store, new_write).unwrap();
+        assert_eq!(prompts(&replaced), ["Fresh"]);
+        assert_eq!(
+            replaced.destination.as_deref(),
+            Some("openai:https://new.example/v1")
+        );
+    }
+
+    #[test]
+    fn clearing_handoff_fence_allows_rolling_back_failed_terminal_launch() {
+        let store = Store::open_in_memory().unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        let mut detach = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-1".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach.handoff = HandoffWrite::Set("sid-1".to_owned());
+        let detached = upsert_panel_session(&store, detach).unwrap();
+        assert_eq!(detached.session_id, None);
+        assert_eq!(detached.handoff_session_id.as_deref(), Some("sid-1"));
+
+        let mut rollback = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]);
+        rollback.handoff = HandoffWrite::Clear {
+            expected: "sid-1".to_owned(),
+        };
+        let restored = upsert_panel_session(&store, rollback).unwrap();
+        assert_eq!(restored.session_id.as_deref(), Some("sid-1"));
+        assert_eq!(restored.handoff_session_id, None);
     }
 }
