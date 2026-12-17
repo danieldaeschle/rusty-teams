@@ -819,6 +819,57 @@ impl Browser {
             .await
     }
 
+    /// Brings the open sign-in window forward: selects its Teams tab and answers the
+    /// browser's PID, so the app can raise that program. `None` when no window is open.
+    pub async fn show_login_window(&self) -> Option<u32> {
+        if self.is_busy()
+            || !self.is_visible_managed()
+            || !self.is_running().await
+            || self.port_taken().await
+        {
+            return None;
+        }
+        self.select_sign_in_tab().await;
+        if let Some(pid) = self.known_process() {
+            return Some(pid);
+        }
+        let launcher = self.inner.launcher.clone();
+        let port = self.inner.config.port;
+        tokio::task::spawn_blocking(move || launcher.window_pid(port))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Selects the Teams tab, or the Microsoft sign-in page that replaced it.
+    async fn select_sign_in_tab(&self) {
+        let Ok(tabs) = self.tabs().await else {
+            return;
+        };
+        let Some(tab) = targets::app_tab(&tabs, self.primary_app())
+            .or_else(|| tabs.iter().find(|tab| tab.login))
+        else {
+            return;
+        };
+        let probe = self.inner.timeouts.probe;
+        let selected = if let Some(bidi) = &self.inner.bidi {
+            matches!(
+                tokio::time::timeout(probe, bidi.activate(&tab.id)).await,
+                Ok(Ok(()))
+            )
+        } else if let Some(devtools) = self.devtools() {
+            devtools
+                .page_call(&tab.id, "Page.bringToFront", json!({}), probe)
+                .await
+                .is_ok()
+        } else {
+            false
+        };
+        if !selected {
+            log::debug!("could not select the tab of the sign-in window");
+        }
+    }
+
     /// The visible window, opened on `urls` unless it is already showing.
     /// A guest sign-in passes that tenant's Teams URL.
     pub async fn login_window_at(&self, urls: Vec<String>) -> Result<(), BrowserError> {
