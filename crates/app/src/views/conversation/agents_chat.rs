@@ -131,9 +131,9 @@ impl PanelSessionRegistry {
     fn live_handles(&self, agent_id: &str, session_id: &str) -> Vec<agents::PanelInterruptHandle> {
         self.live
             .iter()
-            .filter(|(agent, session, handle)| {
-                agent == agent_id && session == session_id && !handle.is_closed()
-            })
+            // Closed ones too: one may have closed since the last harvest, and its stop result
+            // must still be read. Waiting for a closed actor returns at once.
+            .filter(|(agent, session, _)| agent == agent_id && session == session_id)
             .map(|(_, _, handle)| handle.clone())
             .collect()
     }
@@ -160,12 +160,36 @@ async fn retire_handles(
 ) -> Vec<String> {
     let mut unconfirmed = Vec::new();
     for handle in handles {
-        handle.shutdown_and_wait(RETIRE_GRACE).await;
-        unconfirmed.extend(unconfirmed_of(session_id.as_deref(), &handle));
+        let confirmed = handle.shutdown_and_wait(RETIRE_GRACE).await;
+        unconfirmed.extend(retire_result(
+            session_id.as_deref(),
+            confirmed,
+            handle.finished_cleanly(),
+            unconfirmed_of(session_id.as_deref(), &handle),
+        ));
     }
     unconfirmed.sort();
     unconfirmed.dedup();
     unconfirmed
+}
+
+/// The sessions a retired actor leaves unconfirmed. `confirmed` is what its shutdown returned:
+/// an actor that did not finish its own teardown (still running after the abort, or aborted) may
+/// still hold the session it ran, closed or not.
+fn retire_result(
+    label: Option<&str>,
+    confirmed: bool,
+    finished_cleanly: bool,
+    mut reported: Vec<String>,
+) -> Vec<String> {
+    if !confirmed
+        && !finished_cleanly
+        && let Some(label) = label
+        && !reported.iter().any(|session| session == label)
+    {
+        reported.push(label.to_owned());
+    }
+    reported
 }
 
 /// Starts an actor's orderly shutdown with an abort deadline of its own, so a wedged actor is torn
@@ -568,8 +592,14 @@ impl ConversationView {
                     Err(_) => break,
                 }
             }
-            if !handles.is_empty() {
-                unconfirmed.push(session_id.clone());
+            // Left after the last round: a closed one has its result, a running one still holds
+            // the session.
+            for handle in &handles {
+                if handle.is_closed() {
+                    unconfirmed.extend(unconfirmed_of(Some(&session_id), handle));
+                } else {
+                    unconfirmed.push(session_id.clone());
+                }
             }
             let finished = this.update(cx, |this, cx| {
                 if this.agents_chat.handoff_pending == Some(epoch) {
@@ -934,7 +964,8 @@ impl ConversationView {
         });
     }
 
-    /// Handles of sessions still tearing down that ran `session_id`.
+    /// Handles of retired actors (still tearing down, or closed and not harvested yet) that ran
+    /// `session_id`.
     fn retiring_handles_for(&self, session_id: Option<&str>) -> Vec<agents::PanelInterruptHandle> {
         let Some(session_id) = session_id else {
             return Vec::new();
@@ -942,9 +973,8 @@ impl ConversationView {
         self.agents_chat
             .retiring_sessions
             .iter()
-            .filter(|(retired, _, handle)| {
-                retired.as_deref() == Some(session_id) && !handle.is_closed()
-            })
+            // Closed ones too, as in `PanelSessionRegistry::live_handles`.
+            .filter(|(retired, _, _)| retired.as_deref() == Some(session_id))
             .map(|(_, _, handle)| handle.clone())
             .collect()
     }
@@ -1762,7 +1792,7 @@ impl ConversationView {
                 .default_global::<PanelSessionRegistry>()
                 .live_handles(&agent_id, session_id)
             {
-                if handle.is_shutting_down()
+                if (handle.is_shutting_down() || handle.is_closed())
                     && !handle.same_session(&interrupt_handle)
                     && !retiring.iter().any(|known| known.same_session(&handle))
                 {
@@ -3417,6 +3447,30 @@ mod tests {
             assert_eq!(pane.loaded_key.as_ref(), Some(&key));
             assert!(pane.turns.is_empty());
         });
+    }
+
+    #[test]
+    fn a_retired_actor_that_did_not_finish_its_teardown_leaves_its_session_unconfirmed() {
+        use super::retire_result;
+        // Still running after the abort wait (or aborted): the old process may hold the session.
+        assert_eq!(
+            retire_result(Some("sid"), false, false, Vec::new()),
+            ["sid"]
+        );
+        // Named once, when the stop helper reported it as well.
+        assert_eq!(
+            retire_result(Some("sid"), false, false, vec!["sid".to_owned()]),
+            ["sid"]
+        );
+        // A clean teardown whose stop helper failed reports just what the helper named.
+        assert_eq!(
+            retire_result(Some("sid"), false, true, vec!["other".to_owned()]),
+            ["other"]
+        );
+        // Confirmed: nothing is left.
+        assert!(retire_result(Some("sid"), true, true, Vec::new()).is_empty());
+        // A fresh session that never had an id names nothing.
+        assert!(retire_result(None, false, false, Vec::new()).is_empty());
     }
 
     #[test]
