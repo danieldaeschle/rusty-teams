@@ -82,6 +82,7 @@ pub struct Member {
     pub server_muted: bool,
     pub in_lobby: bool,
     pub(crate) joined: bool,
+    pub(crate) membership_since: u64,
     pub audio_sources: Vec<u32>,
     pub video_source: Option<u32>,
     pub screen_source: Option<u32>,
@@ -93,7 +94,7 @@ pub struct Member {
     pub limits: AttendeeLimits,
     pub captions: Option<CaptionBot>,
     pub replacement: Option<Replacement>,
-    pub(crate) version: u64,
+    version: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -548,6 +549,10 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         server_muted,
         in_lobby,
         joined,
+        // Metadata changes do not start a new stay, but lobby admission does.
+        membership_since: previous
+            .filter(|member| member.joined == joined)
+            .map_or(version, |member| member.membership_since),
         audio_sources,
         video_source: sending_source(&in_call, VIDEO),
         screen_source: sending_source(&in_call, SCREEN),
