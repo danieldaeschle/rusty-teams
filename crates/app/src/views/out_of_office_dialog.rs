@@ -273,20 +273,6 @@ impl OutOfOfficeForm {
             .update(cx, |field, cx| field.set_time(end_local.time(), window, cx));
     }
 
-    fn toggle_outside_org(&mut self, checked: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.dirty = true;
-        self.error = None;
-        self.send_outside_org = checked;
-        if checked && self.external_input.read(cx).value().trim().is_empty() {
-            let internal = self.internal_input.read(cx).value().to_string();
-            if !internal.trim().is_empty() {
-                self.external_input
-                    .update(cx, |input, cx| input.set_value(internal, window, cx));
-            }
-        }
-        cx.notify();
-    }
-
     fn collect_settings(&self, cx: &App) -> Result<OutOfOfficeSettings, String> {
         let (start, end) = if self.enabled && self.scheduled {
             match (
@@ -511,8 +497,11 @@ impl Render for OutOfOfficeForm {
                                     .label(tr("out_of_office.outside_org"))
                                     .disabled(busy)
                                     .checked(self.send_outside_org)
-                                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                                        this.toggle_outside_org(*checked, window, cx);
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.dirty = true;
+                                        this.error = None;
+                                        this.send_outside_org = *checked;
+                                        cx.notify();
                                     })),
                             ),
                     )

@@ -490,24 +490,26 @@ impl AppState {
         let receiver = runtime::spawn(async move { engine.remote().mailbox_settings().await });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
-                Ok(Ok(mailbox)) => this
-                    .update(cx, |state, cx| {
-                        if let Some(hours) = &mailbox.working_hours
-                            && hours.time_zone.is_some()
-                        {
-                            state.mailbox_time_zone = hours.time_zone.clone();
-                        }
-                        if state.out_of_office_generation == generation
-                            && let Some(replies) = &mailbox.automatic_replies
-                        {
-                            state.apply_automatic_replies(replies, cx);
-                        }
-                        state
-                            .out_of_office
-                            .clone()
-                            .unwrap_or_else(|| OutOfOfficeSettings::default_at(Utc::now()))
-                    })
-                    .map_err(|error| error.to_string()),
+                Ok(Ok(mailbox)) => match this.update(cx, |state, cx| {
+                    if let Some(hours) = &mailbox.working_hours
+                        && hours.time_zone.is_some()
+                    {
+                        state.mailbox_time_zone = hours.time_zone.clone();
+                    }
+                    if state.out_of_office_generation == generation {
+                        let Some(replies) = &mailbox.automatic_replies else {
+                            return Err(tr("out_of_office.load_failed"));
+                        };
+                        state.apply_automatic_replies(replies, cx);
+                    }
+                    Ok(state
+                        .out_of_office
+                        .clone()
+                        .unwrap_or_else(|| OutOfOfficeSettings::default_at(Utc::now())))
+                }) {
+                    Ok(outcome) => outcome,
+                    Err(error) => Err(error.to_string()),
+                },
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(_) => Err(tr("out_of_office.load_failed")),
             };
