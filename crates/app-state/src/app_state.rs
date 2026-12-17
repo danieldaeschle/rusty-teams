@@ -1326,10 +1326,20 @@ impl AppState {
         let selection = jump.selection.clone();
         self.pending_jump = Some(jump);
         if self.selection.as_ref() == Some(&selection) {
+            if self.close_pages() {
+                cx.emit(AppEvent::Sidebar);
+                cx.notify();
+            }
             cx.emit(AppEvent::Jump);
         } else {
             self.select(selection, cx);
         }
+    }
+
+    fn close_pages(&mut self) -> bool {
+        let left_quick_view = self.quick_view.take().is_some();
+        let left_manage_team = self.manage_team.take().is_some();
+        left_quick_view || left_manage_team
     }
 
     fn on_done(
@@ -1836,10 +1846,9 @@ impl AppState {
         self.cancel_prejoin(cx);
         self.call_end = None;
         let was_drafting = std::mem::take(&mut self.new_chat);
-        let left_quick_view = self.quick_view.take().is_some();
-        let left_manage_team = self.manage_team.take().is_some();
+        let left_page = self.close_pages();
         if !was_drafting && self.selection.as_ref() == Some(&selection) {
-            if left_quick_view || left_manage_team {
+            if left_page {
                 cx.emit(AppEvent::Sidebar);
                 cx.notify();
             }
@@ -2587,6 +2596,21 @@ mod tests {
         assert!(!state.custom_emoji_loading());
         assert!(state.custom_emoji_engine(refresh + minute / 4).is_none());
         assert!(state.custom_emoji_engine(refresh + minute / 2).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_in_the_selected_chat_closes_the_page_over_it(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.selection = Some(Selection::Chat("chat".into()));
+            state.quick_view = Some(super::QuickView::Saved);
+            state.jump_to_message(Selection::Chat("chat".into()), "message".into(), cx);
+        });
+        app.read_with(cx, |state, _| {
+            assert_eq!(state.quick_view, None);
+            assert!(state.pending_jump.is_some());
+        });
     }
 
     #[gpui_kit::test]
