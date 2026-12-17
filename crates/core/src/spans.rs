@@ -772,12 +772,10 @@ fn graph_emoji_image(id: &str, name: &str) -> Option<String> {
     Some(chatsvc::custom_emoji(&format!("{name};{object}"))?.image_url())
 }
 
-/// The glyph of a standard Teams emoji, by id: an org emoji may share its name with one. `None` when
-/// the glyph only stands in for it (`stingray` is listed as 🙂) or is a Teams code like `(oreo)`.
+/// The glyph of a standard Teams emoji, by id, as its reactions show it: an org emoji may share its
+/// name with one. `None` for a Teams code like `(oreo)`, which has no glyph.
 fn standard_glyph(id: &str) -> Option<String> {
-    chatsvc::reaction_glyph_for_key(id)
-        .filter(|glyph| !glyph.is_ascii())
-        .filter(|glyph| chatsvc::reaction_key(glyph).as_deref() == Some(id))
+    chatsvc::reaction_glyph_for_key(id).filter(|glyph| !glyph.is_ascii())
 }
 
 fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {

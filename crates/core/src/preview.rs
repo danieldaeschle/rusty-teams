@@ -462,13 +462,15 @@ mod tests {
     }
 
     #[test]
-    fn standard_emoji_without_a_glyph_of_their_own_keep_their_name() {
-        for id in ["stingray", "oreo"] {
-            let html = format!(
-                r#"<p>ok <customemoji id="{id}" alt="{id}" source="https://example.com/a.png"></customemoji></p>"#
-            );
-            assert_eq!(preview_text(&html), Some(format!("ok :{id}:")));
-        }
+    fn a_second_name_of_a_standard_emoji_reads_as_its_glyph() {
+        let teams = r#"<p>ok <img itemtype="http://schema.skype.com/CustomEmoji" itemid="yes" alt="Yes" src="https://example.com/yes.png"></p>"#;
+        assert_eq!(preview_text(teams).as_deref(), Some("ok 👍"));
+    }
+
+    #[test]
+    fn a_standard_emoji_without_a_glyph_keeps_its_name() {
+        let html = r#"<p>ok <customemoji id="oreo" alt="oreo" source="https://example.com/a.png"></customemoji></p>"#;
+        assert_eq!(preview_text(html).as_deref(), Some("ok :oreo:"));
     }
 
     #[test]
