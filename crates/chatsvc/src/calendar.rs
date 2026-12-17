@@ -792,6 +792,12 @@ pub fn response_counts_from_attendees(entry: &Value) -> Option<AttendeeResponseC
 
 /// Merge Graph / detail fields into a calendar event without wiping list data.
 pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
+    let modified = last_modified(entry);
+    if let (Some(current), Some(incoming)) = (event.last_modified, modified)
+        && incoming < current
+    {
+        return;
+    }
     if let Some(subject) = text(entry, "subject").filter(|value| !value.is_empty()) {
         event.subject = subject;
     }
@@ -810,7 +816,7 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     {
         event.ical_uid = Some(uid);
     }
-    if let Some(modified) = last_modified(entry) {
+    if let Some(modified) = modified {
         event.last_modified = Some(modified);
     }
     if let Some(zone) = time_zone(entry) {
@@ -1273,6 +1279,30 @@ mod tests {
         assert!(events[1].series);
         assert!(events[1].is_series_master);
         assert_eq!(events[1].event_type.as_deref(), Some("SeriesMaster"));
+    }
+
+    #[test]
+    fn stale_details_do_not_overwrite_a_newer_event() {
+        let current = Utc.with_ymd_and_hms(2026, 10, 12, 8, 0, 0).unwrap();
+        let mut event = CalendarEvent {
+            subject: "Current title".into(),
+            cancelled: true,
+            last_modified: Some(current),
+            ..Default::default()
+        };
+        apply_event_details(
+            &mut event,
+            &serde_json::json!({
+                "subject": "Old title",
+                "isCancelled": false,
+                "lastModifiedDateTime": "2026-10-12T07:00:00Z",
+                "bodyPreview": "Old notes",
+            }),
+        );
+        assert_eq!(event.subject, "Current title");
+        assert!(event.cancelled);
+        assert_eq!(event.last_modified, Some(current));
+        assert_eq!(event.body_preview, None);
     }
 
     #[test]
