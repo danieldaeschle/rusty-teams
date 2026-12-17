@@ -2550,7 +2550,7 @@ fn avatar_ids_needing_fetch_handles_missing_stale_boundary_and_fresh_rows() {
 }
 
 #[test]
-fn purge_conversation_removes_messages_fts5_and_all_conversation_state() {
+fn purge_conversation_removes_messages_fts5_and_sync_state_but_keeps_the_draft() {
     let store = Store::open_in_memory().unwrap();
     let mut target = chat("target", "Secret Project", Some(at(10)));
     target.members = vec![MemberRecord {
@@ -2612,7 +2612,9 @@ fn purge_conversation_removes_messages_fts5_and_all_conversation_state() {
     assert!(store.messages("target", None, 10).unwrap().is_empty());
     assert!(store.sync_state("target").unwrap().is_none());
     assert!(store.read_horizons("target").unwrap().is_empty());
-    assert!(store.draft("target").unwrap().is_none());
+    // The unsent draft survives, as it did before the purge existed.
+    let target_draft = store.draft("target").unwrap().unwrap();
+    assert_eq!(target_draft.images.len(), 1);
     let hits = store.search_messages("launchpad", None, 10).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].conversation_id, "other");
