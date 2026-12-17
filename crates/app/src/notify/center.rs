@@ -39,7 +39,7 @@ use super::stack::{
     ToastModel, ToastStack,
 };
 use super::taskbar::taskbar_badge_count;
-use super::text::describe;
+use super::text::{DrawnPreview, ToastText, describe};
 use super::tick_report::TickReport;
 use super::toast::{PillView, ToastView};
 use super::urgent_repeat::UrgentRepeats;
@@ -407,6 +407,23 @@ impl NotificationCenter {
         &self.app.read(cx).directory
     }
 
+    /// The preview with the org emoji pictures that the toast's own org has loaded.
+    pub fn drawn_preview(&self, toast: &ToastModel, text: &ToastText, cx: &App) -> DrawnPreview {
+        let directory = &toast
+            .source
+            .as_ref()
+            .unwrap_or(&self.app)
+            .read(cx)
+            .directory;
+        text.drawn_preview(|url| {
+            directory
+                .image(url)
+                // Without a size the file is no readable picture: the name stays.
+                .filter(|image| image.size.is_some())
+                .map(|image| image.path.clone())
+        })
+    }
+
     pub fn reply_text(&self, id: u64) -> Option<String> {
         self.stack.get(id).map(|toast| toast.reply_text.clone())
     }
@@ -585,6 +602,7 @@ impl NotificationCenter {
         match event {
             AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
+            AppEvent::Images(urls) => self.on_images(urls, cx),
             AppEvent::Ring if *source == self.home => self.on_rings_changed(cx),
             AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
             AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
@@ -608,6 +626,28 @@ impl NotificationCenter {
             AppEvent::Directory | AppEvent::Typing | AppEvent::LocalPreviews | AppEvent::Images(_)
         ) {
             self.waker.wake();
+        }
+    }
+
+    /// `false` while the Linux desktop shows the notifications, which takes text only.
+    fn draws_own_cards(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.desktop.is_none();
+        #[cfg(not(target_os = "linux"))]
+        true
+    }
+
+    /// A picture that arrives while its toast is up replaces the emoji's name there.
+    fn on_images(&mut self, urls: &[String], cx: &mut Context<Self>) {
+        let shown = self
+            .stack
+            .visible()
+            .iter()
+            .flat_map(|toast| toast.preview.emoji())
+            .any(|emoji| urls.contains(&emoji.url));
+        if shown {
+            self.sync_windows(cx);
+            cx.notify();
         }
     }
 
@@ -709,9 +749,9 @@ impl NotificationCenter {
         incoming.chat.desktop = source
             .read(cx)
             .chat_desktop_notifications(&incoming.conversation_id);
-        let bubble_text = match &incoming.preview {
-            Preview::Text(text) => text.replace('\n', " "),
-            Preview::Image => tr("notify.sent_picture"),
+        let bubble_text = match incoming.preview.text() {
+            Some(text) => text.replace('\n', " "),
+            None => tr("notify.sent_picture"),
         };
         source.update(cx, |state, cx| {
             state.note_call_chat_message(
@@ -774,6 +814,12 @@ impl NotificationCenter {
         }
         if let Some(user_id) = incoming.sender_id.clone() {
             source.update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
+        }
+        if shows_preview(&self.settings) && self.draws_own_cards() {
+            let pictures = incoming.preview.arrival_pictures();
+            if !pictures.is_empty() {
+                source.update(cx, |state, cx| state.request_images(pictures, cx));
+            }
         }
         self.sync_windows(cx);
     }
@@ -1174,7 +1220,8 @@ impl NotificationCenter {
                 let lines = match &toast.agent {
                     Some(agent) => wrapped_lines(&agent.body, layout::AGENT_BODY_WIDTH, cx),
                     None => {
-                        preview_lines(&describe(toast, shows_preview(&self.settings)).preview, cx)
+                        let text = describe(toast, shows_preview(&self.settings));
+                        preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
                     }
                 };
                 layout::toast_height(toast, lines)
@@ -2818,6 +2865,7 @@ pub fn unread_conversation_ids(sidebar: &Sidebar) -> HashSet<&str> {
 }
 
 fn demo_incoming() -> Vec<Incoming> {
+    const PARTY: &str = r#"<img itemtype="http://schema.skype.com/CustomEmoji" itemid="team-party;demo-party" alt="team-party">"#;
     let item = |conversation: &str,
                 kind: ChatKind,
                 title: &str,
@@ -2830,7 +2878,7 @@ fn demo_incoming() -> Vec<Incoming> {
         chat_title: title.to_owned(),
         sender_id: None,
         sender_name: sender.to_owned(),
-        preview: Preview::Text(text.to_owned()),
+        preview: teams_core::preview_with_emoji(text).map_or(Preview::Image, Preview::EmojiText),
         mentions_me: mention,
         muted: false,
         signals: Default::default(),
@@ -2844,7 +2892,7 @@ fn demo_incoming() -> Vec<Incoming> {
             ChatKind::Direct,
             "Tobias Klein",
             "Tobias Klein",
-            "Sounds good, I will look at it tomorrow.",
+            &format!("Sounds good {PARTY} I will look at it tomorrow."),
             false,
         ),
         item(
@@ -2863,7 +2911,7 @@ fn demo_incoming() -> Vec<Incoming> {
             },
             "Releases",
             "Mara Lindqvist",
-            "@Jonas can you approve the merge? The pipeline is waiting.",
+            &format!("@Jonas can you approve the merge? The pipeline is waiting {PARTY}"),
             true,
         ),
         item(

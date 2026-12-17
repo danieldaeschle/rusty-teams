@@ -96,6 +96,18 @@ pub fn is_inline_image_preview(source: &str) -> bool {
     })
 }
 
+/// An org emoji's picture that can be fetched on arrival: a Teams media object or Graph's hosted
+/// copy, never a link proxy or another site a sender could name to learn of the delivery.
+pub fn is_org_emoji_image(source: &str) -> bool {
+    match source.strip_prefix("https://graph.microsoft.com/") {
+        Some(path) => {
+            path.contains(HOSTED_CONTENTS_SEGMENT)
+                && hosted_content_image_url(path).is_none_or(|url| is_ams_object_url(&url))
+        }
+        None => is_ams_object_url(source),
+    }
+}
+
 pub fn trusted_ams_image_url(url: &str) -> Option<Url> {
     trusted_https_url(url, &AMS_HOSTS).filter(|parsed| parsed.path().starts_with(OBJECTS_PATH))
 }
@@ -262,6 +274,31 @@ pub(crate) fn decoded_image(body: &Value) -> Result<LinkImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn org_emoji_images_come_from_teams_storage_only() {
+        let hosted = |url: &str| {
+            let id = STANDARD.encode(format!("id=,type=1,url={url}"));
+            format!(
+                "https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/{id}/$value"
+            )
+        };
+        let object =
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-d2-abc/views/imgt2_anim";
+        let proxy = "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/original?url=https%3A%2F%2Fexample.com";
+        assert!(is_org_emoji_image(object));
+        assert!(is_org_emoji_image(&hosted(object)));
+        assert!(is_org_emoji_image(
+            "https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/opaque/$value"
+        ));
+        assert!(!is_org_emoji_image(proxy));
+        assert!(!is_org_emoji_image(&hosted(proxy)));
+        assert!(!is_org_emoji_image("https://graph.microsoft.com/v1.0/me"));
+        assert!(!is_org_emoji_image(
+            "https://media.giphy.com/media/a/giphy.gif"
+        ));
+        assert!(!is_org_emoji_image("https://example.com/v1/objects/a"));
+    }
 
     #[test]
     fn hosted_content_ids_carry_the_ams_url() {

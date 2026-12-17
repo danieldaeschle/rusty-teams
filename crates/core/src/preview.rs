@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use graph::Message;
 use serde_json::Value;
 use store::{ChatPreview, MessageRecord};
@@ -48,6 +50,20 @@ struct BodyParts {
     text: String,
     images: usize,
     gifs: usize,
+    org_emoji: Vec<PreviewEmoji>,
+}
+
+/// An org emoji in a preview: where its `:name:` stands in the text, and its picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewEmoji {
+    pub range: Range<usize>,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextPreview {
+    pub text: String,
+    pub emoji: Vec<PreviewEmoji>,
 }
 
 /// Plain text of a message body as the chat list shows it: emoji as glyphs, mentions by name, reply quotes and images dropped.
@@ -55,6 +71,24 @@ pub fn preview_text(html: &str) -> Option<String> {
     let mut parts = BodyParts::default();
     collect(&html_to_spans(html), &mut parts);
     collapse(&parts.text)
+}
+
+/// [`preview_text`] plus the pictures of its org emoji, for places that can draw them.
+pub fn preview_with_emoji(html: &str) -> Option<TextPreview> {
+    let mut parts = BodyParts::default();
+    collect(&html_to_spans(html), &mut parts);
+    let text = collapse(&parts.text)?;
+    let emoji = parts
+        .org_emoji
+        .into_iter()
+        .map(|emoji| PreviewEmoji {
+            range: collapsed_offset(&parts.text, emoji.range.start)
+                ..collapsed_offset(&parts.text, emoji.range.end),
+            url: emoji.url,
+        })
+        .filter(|emoji| emoji.range.end <= text.len())
+        .collect();
+    Some(TextPreview { text, emoji })
 }
 
 /// The preview line Teams writes into a reply quote: the text, a camera for images, a page for a file, else nothing.
@@ -139,10 +173,15 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
                 parts.text.push(' ');
             }
             Span::Mention { name, .. } => parts.text.push_str(name),
-            Span::CustomEmoji { name, .. } => {
+            Span::CustomEmoji { name, url } => {
+                let start = parts.text.len();
                 parts.text.push(':');
                 parts.text.push_str(name);
                 parts.text.push(':');
+                parts.org_emoji.push(PreviewEmoji {
+                    range: start..parts.text.len(),
+                    url: url.clone(),
+                });
             }
             Span::Quote { .. } => {}
             Span::Image { hosted_content_url } if is_giphy_url(hosted_content_url) => {
@@ -189,6 +228,18 @@ fn collapse(text: &str) -> Option<String> {
         return None;
     }
     Some(collapsed.chars().take(MAX_PREVIEW_CHARS).collect())
+}
+
+/// Where `offset` of `text`, at the edge of a visible character, lands once [`collapse`] ran.
+fn collapsed_offset(text: &str, offset: usize) -> usize {
+    let before = &text[..offset];
+    let words = before
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .len();
+    let follows_space = words > 0 && before.ends_with(char::is_whitespace);
+    words + usize::from(follows_space)
 }
 
 fn system_event_preview(detail: &Value) -> Option<&'static str> {
@@ -400,6 +451,66 @@ mod tests {
             preview_text(html).as_deref(),
             Some("Robin Beck kannst du? 🙂")
         );
+    }
+
+    #[test]
+    fn standard_emoji_sent_as_custom_emoji_read_as_their_glyph() {
+        let graph = r#"<p>All done <customemoji id="tortoise" alt="Tortoise" source="https://example.com/tortoise.png"></customemoji></p>"#;
+        assert_eq!(preview_text(graph).as_deref(), Some("All done 🐢"));
+        let teams = r#"<p>ok <img itemtype="http://schema.skype.com/CustomEmoji" itemid="yes-tone2" alt="Yes" src="https://example.com/yes.png"></p>"#;
+        assert_eq!(preview_text(teams).as_deref(), Some("ok 👍🏼"));
+    }
+
+    #[test]
+    fn standard_emoji_without_a_glyph_of_their_own_keep_their_name() {
+        for id in ["stingray", "oreo"] {
+            let html = format!(
+                r#"<p>ok <customemoji id="{id}" alt="{id}" source="https://example.com/a.png"></customemoji></p>"#
+            );
+            assert_eq!(preview_text(&html), Some(format!("ok :{id}:")));
+        }
+    }
+
+    #[test]
+    fn org_emoji_keep_their_name_even_when_a_standard_emoji_shares_it() {
+        let teams = r#"<p>ok <img itemtype="http://schema.skype.com/CustomEmoji" itemid="tortoise;0-demo-d2-abc" alt="tortoise" src="https://example.com/org.png"></p>"#;
+        assert_eq!(preview_text(teams).as_deref(), Some("ok :tortoise:"));
+        let graph = r#"<p>ok <customemoji id="MC13" alt="tortoise" source="https://example.com/org.png"></customemoji></p>"#;
+        assert_eq!(preview_text(graph).as_deref(), Some("ok :tortoise:"));
+    }
+
+    fn pictured(html: &str) -> Vec<(String, String)> {
+        let preview = preview_with_emoji(html).unwrap();
+        assert_eq!(Some(&preview.text), preview_text(html).as_ref());
+        preview
+            .emoji
+            .into_iter()
+            .map(|emoji| (preview.text[emoji.range].to_owned(), emoji.url))
+            .collect()
+    }
+
+    #[test]
+    fn org_emoji_carry_their_place_and_picture() {
+        let html = r#"<p>Grüße   an <customemoji id="MC13" alt="Team  Party" source="https://example.com/party.png"></customemoji></p><p> &nbsp;<customemoji id="MC14" alt="ship" source="https://example.com/ship.png"></customemoji>!</p>"#;
+        assert_eq!(
+            pictured(html),
+            [
+                (
+                    ":Team Party:".into(),
+                    "https://example.com/party.png".into()
+                ),
+                (":ship:".into(), "https://example.com/ship.png".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_org_emoji_cut_off_by_the_length_limit_has_no_picture() {
+        let html = format!(
+            r#"<p>{}<customemoji id="MC13" alt="ship" source="https://example.com/ship.png"></customemoji></p>"#,
+            "a".repeat(MAX_PREVIEW_CHARS - 3)
+        );
+        assert!(pictured(&html).is_empty());
     }
 
     #[test]

@@ -772,19 +772,28 @@ fn graph_emoji_image(id: &str, name: &str) -> Option<String> {
     Some(chatsvc::custom_emoji(&format!("{name};{object}"))?.image_url())
 }
 
+/// The glyph of a standard Teams emoji, by id: an org emoji may share its name with one. `None` when
+/// the glyph only stands in for it (`stingray` is listed as 🙂) or is a Teams code like `(oreo)`.
+fn standard_glyph(id: &str) -> Option<String> {
+    chatsvc::reaction_glyph_for_key(id)
+        .filter(|glyph| !glyph.is_ascii())
+        .filter(|glyph| chatsvc::reaction_key(glyph).as_deref() == Some(id))
+}
+
 fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let value = element.value();
+    let id = value.attr("itemid").or_else(|| value.attr("id"));
     // A Teams itemid already has the sendable name and object id, even if
     // the image was proxied or the alt text changed.
-    if let Some(emoji) = value
-        .attr("itemid")
-        .or_else(|| value.attr("id"))
-        .and_then(chatsvc::custom_emoji)
-    {
+    if let Some(emoji) = id.and_then(chatsvc::custom_emoji) {
         spans.push(Span::CustomEmoji {
             name: emoji.name.to_owned(),
             url: emoji.image_url(),
         });
+        return;
+    }
+    if let Some(glyph) = id.and_then(standard_glyph) {
+        push_text(spans, &glyph);
         return;
     }
     let name = value.attr("alt").unwrap_or_default().to_owned();
