@@ -2726,7 +2726,7 @@ errors:
     port_busy: "coś już nasłuchuje na porcie %{port}"
     port_taken: "port %{port} jest zajęty przez inny program lub użytkownika"
     start_timeout: "Chrome nie otworzył portu debugowania %{port} w ciągu %{seconds} s"
-    pipe_timeout: "Przeglądarka nie odpowiedziała przez swój prywatny kanał debugowania w ciągu %{seconds} s"
+    pipe_timeout: "przeglądarka nie odpowiedziała przez swój prywatny kanał debugowania w ciągu %{seconds} s"
     stop_timeout: "Chrome na porcie %{port} nie zamknął się w ciągu %{seconds} s"
     session_taken: "przeglądarka na porcie %{port} ma sesję WebDriver innego procesu"
     http: "http: %{error}"
