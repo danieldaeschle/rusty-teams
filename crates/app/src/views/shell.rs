@@ -16,7 +16,7 @@ use super::call_pop_out::zoom_listener;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
 use super::cold_start_email::ColdStartEmailPrompt;
-use super::connection_banner::render_connection_banner;
+use super::connection_banner::{render_connection_banner, render_pending_call_banner};
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
@@ -1614,6 +1614,34 @@ impl Render for AppShell {
                     }),
                 )
             });
+        // With all notifications off the call card and the ringtone are gone, so the call is
+        // still shown here, quietly.
+        let pending_call = self
+            .notifications
+            .read(cx)
+            .settings()
+            .all_off
+            .then(|| state.rings.ringing().next().cloned())
+            .flatten()
+            .map(|entry| {
+                let ring_id = entry.ring.ring_id;
+                render_pending_call_banner(
+                    rail_space(window_width),
+                    entry.caller_name().to_owned(),
+                    entry.subtitle(),
+                    tr("notify.decline"),
+                    entry.accept_label(),
+                    cx.listener(move |this, _, _, cx| {
+                        this.notifications
+                            .update(cx, |center, cx| center.decline_ring(ring_id, cx));
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.notifications.update(cx, |center, cx| {
+                            center.accept_ring(ring_id, calling::AcceptMode::Audio, cx)
+                        });
+                    }),
+                )
+            });
         let title_bar = render_title_bar(
             show_apps,
             crate::active_appearance::current(cx).app_icon,
@@ -1856,6 +1884,7 @@ impl Render for AppShell {
                     .size_full()
                     .child(title_bar)
                     .children(banner)
+                    .children(pending_call)
                     .child(rising_in(
                         self.islands(
                             show_sidebar,
