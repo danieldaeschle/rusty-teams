@@ -141,10 +141,10 @@ fn health_popover(model: &CallModel) -> Div {
         )
 }
 
-pub fn health_indicator(model: &CallModel) -> Option<AnyElement> {
+pub fn health_indicator(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
     model.health.latest.as_ref()?;
     let level = model.health.level();
-    let model = model.clone();
+    let app = app.clone();
     Some(
         Popover::new("call-health-popover")
             .anchor(Anchor::TopLeft)
@@ -164,7 +164,13 @@ pub fn health_indicator(model: &CallModel) -> Option<AnyElement> {
                             .child(symbol("shield", 18., theme::text_muted())),
                     ),
             )
-            .content(move |_, _, _| health_popover(&model))
+            .content(move |_, _, cx| {
+                let state = app.read(cx);
+                match state.call.as_ref() {
+                    Some(call) => health_popover(&call.model),
+                    None => div(),
+                }
+            })
             .into_any_element(),
     )
 }

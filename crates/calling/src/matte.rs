@@ -418,11 +418,9 @@ pub fn refine_with(mask: &Mask, planes: Planes, settings: RefineSettings) -> Mat
         down: axis(height, small_height),
     };
     let mut alpha = vec![0u8; width * height];
-    let bands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_BANDS);
+    let bands = crate::blur_pool::parallelism().min(MAX_BANDS);
     let rows_per_band = height.div_ceil(bands);
-    std::thread::scope(|scope| {
+    crate::blur_pool::scope(|scope| {
         for (index, band) in alpha.chunks_mut(rows_per_band * width).enumerate() {
             let upsampler = &upsampler;
             scope.spawn(move || upsampler.rows(band, index * rows_per_band));
@@ -439,11 +437,9 @@ pub fn refine_with(mask: &Mask, planes: Planes, settings: RefineSettings) -> Mat
 fn upscaled(mask: &Mask, width: usize, height: usize) -> Matte {
     let (across, down) = (axis(width, mask.width), axis(height, mask.height));
     let mut alpha = vec![0u8; width * height];
-    let bands = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_BANDS);
+    let bands = crate::blur_pool::parallelism().min(MAX_BANDS);
     let rows_per_band = height.div_ceil(bands);
-    std::thread::scope(|scope| {
+    crate::blur_pool::scope(|scope| {
         for (index, band) in alpha.chunks_mut(rows_per_band * width).enumerate() {
             let (across, down) = (&across, &down);
             scope.spawn(move || {

@@ -115,7 +115,11 @@ pub(super) async fn promote_escalation(
         if let Some(track) = pending.remote_audio {
             s.remote_audio = Some(track.clone());
             if options.record_remote {
-                tokio::spawn(record_track(track, recording.clone(), options.tone_hz));
+                live.record_tasks.push(tokio::spawn(record_track(
+                    track,
+                    recording.clone(),
+                    options.tone_hz,
+                )));
             }
         }
         let old = std::mem::replace(&mut s.current, pending.session);
@@ -765,34 +769,46 @@ pub(super) async fn on_callback(
                     {
                         Ok((session, answered)) => {
                             timeline.record_sdp("local answer", &answered.answer_sdp);
-                            live.peers.push(session.peer.clone());
-                            let sent = send_media_answer(
+                            match send_media_answer(
                                 &s.remote,
                                 &s.links,
                                 &renegotiation.links,
                                 &answered,
                                 &s.media_leg_id,
                             )
-                            .await;
-                            if let Some(replaced) = s.next.take() {
-                                replaced.session.peer.close();
+                            .await
+                            {
+                                Ok((extra, keys)) => {
+                                    live.peers.push(session.peer.clone());
+                                    if let Some(replaced) = s.next.take() {
+                                        replaced.session.peer.close();
+                                    }
+                                    let mut leg_links = renegotiation.links.clone();
+                                    absorb_answered_links(&mut leg_links, &extra, timeline, &keys);
+                                    s.next = Some(NextPeer {
+                                        session,
+                                        offered: None,
+                                        answered: Some(answered),
+                                        leg_links,
+                                        remote_audio: None,
+                                        reply_tags: Vec::new(),
+                                        deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
+                                        connected: false,
+                                        retargeted: false,
+                                    });
+                                    Ok(())
+                                }
+                                Err(error) => {
+                                    session.peer.close();
+                                    if s.next.is_none() {
+                                        s.negotiator.server_escalation_failed();
+                                    }
+                                    for change in s.deferred_changes.drain(..) {
+                                        undo_change(change, &mut s.local_video, control);
+                                    }
+                                    Err(error)
+                                }
                             }
-                            let mut leg_links = renegotiation.links.clone();
-                            if let Ok((extra, keys)) = &sent {
-                                absorb_answered_links(&mut leg_links, extra, timeline, keys);
-                            }
-                            s.next = Some(NextPeer {
-                                session,
-                                offered: None,
-                                answered: Some(answered),
-                                leg_links,
-                                remote_audio: None,
-                                reply_tags: Vec::new(),
-                                deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
-                                connected: false,
-                                retargeted: false,
-                            });
-                            sent.map(|_| ())
                         }
                         Err(error) => {
                             if s.next.is_none() {
@@ -1648,11 +1664,11 @@ pub(super) async fn on_peer_event(
                 );
             }
             if options.record_remote {
-                tokio::spawn(record_track(
+                live.record_tasks.push(tokio::spawn(record_track(
                     remote_track,
                     recording.clone(),
                     options.tone_hz,
-                ));
+                )));
             }
         }
         PeerEvent::VideoTrack { mid, track } => {

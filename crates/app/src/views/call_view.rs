@@ -881,10 +881,13 @@ fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> A
     }
     let app = app.clone();
     let open_app = app.clone();
-    let model = model.clone();
     tool_trigger("call-share", face)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            share_items(popup, &app, &model)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, cx| {
+            let state = app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return popup;
+            };
+            share_items(popup, &app, &call.model)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -1219,14 +1222,20 @@ fn devices_menu(
     popup
 }
 
-fn mic_menu_button(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
+fn mic_menu_button(app: &Entity<AppState>) -> impl IntoElement {
     let app = app.clone();
-    let model = model.clone();
     split_chevron("call-mic-menu", "call-mic-menu-face").dropdown_menu_with_anchor(
         Anchor::TopRight,
         move |popup, _, cx| {
+            if app.read(cx).call.is_none() {
+                return popup;
+            }
             let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
-            devices_menu(popup, &app, &model, meter)
+            let state = app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return popup;
+            };
+            devices_menu(popup, &app, &call.model, meter)
         },
     )
 }
@@ -1240,7 +1249,7 @@ pub(super) fn person_tile(
     now: Instant,
 ) -> AnyElement {
     let element = plain_person_tile(state, model, remote, size, now);
-    with_tile_menu(app, model, &remote.mri, &remote.name, false, element)
+    with_tile_menu(app, &remote.mri, &remote.name, false, element)
 }
 
 pub(super) fn plain_person_tile(
@@ -1332,7 +1341,7 @@ pub(super) fn own_tile(
     if own_mri.is_empty() {
         return element;
     }
-    with_tile_menu(app, model, &own_mri, &tr("common.you"), true, element)
+    with_tile_menu(app, &own_mri, &tr("common.you"), true, element)
 }
 
 pub(super) fn plain_own_tile(
@@ -1518,7 +1527,7 @@ pub fn render_call_view(
                 .text_color(status_color)
                 .child(status),
         )
-        .children(health_indicator(model))
+        .children(health_indicator(app, model))
         .children(recording_chip(model))
         .children(lock_chip(model))
         .children(room_chip(model));
@@ -1560,7 +1569,7 @@ pub fn render_call_view(
         .items_center()
         .when(shows_pop_out(call), |row| row.child(pop_out_tool(app)))
         .when(!folded.folds(Foldable::View), |row| {
-            row.child(view_button(app, model, fullscreen))
+            row.child(view_button(app, fullscreen))
         })
         .children(more_button(app, model, &folded));
     let devices = h_flex()
@@ -1571,7 +1580,7 @@ pub fn render_call_view(
                 .debug_selector(|| "shell/islands/main/call-header/controls/mic".into())
                 .items_center()
                 .child(toolbar_mic(app, model))
-                .child(mic_menu_button(app, model)),
+                .child(mic_menu_button(app)),
         )
         .child(
             h_flex()

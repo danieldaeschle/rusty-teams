@@ -126,7 +126,9 @@ pub(super) async fn start_escalation(
         .get("mediaRenegotiation")
         .ok_or_else(|| Error::Signaling("acceptance without a mediaRenegotiation link".into()))?;
     let session = open_peer(factory, grant, &options.relay_host, false)?;
-    let media = create_offer(&session.peer, factory, track, Layout::Conference, None).await?;
+    let media = create_offer(&session.peer, factory, track, Layout::Conference, None)
+        .await
+        .inspect_err(|_| session.peer.close())?;
     let body = renegotiation_body(
         &remote.participant,
         links,
@@ -140,7 +142,8 @@ pub(super) async fn start_escalation(
     remote
         .signaling
         .post_json("POST mediaRenegotiation", url, body)
-        .await?;
+        .await
+        .inspect_err(|_| session.peer.close())?;
     Ok(NextPeer {
         session,
         offered: Some(media),
@@ -229,7 +232,8 @@ pub(super) async fn answer_on_new_peer(
         true,
         false,
     )
-    .await?;
+    .await
+    .inspect_err(|_| session.peer.close())?;
     Ok((session, answered))
 }
 
