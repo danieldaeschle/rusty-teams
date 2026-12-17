@@ -31,7 +31,7 @@ pub struct DrawnPreview {
 
 impl ToastText {
     /// `picture` gives the local file of an emoji's URL. Without one the emoji keeps its `:name:`.
-    pub fn drawn_preview(&self, picture: impl Fn(&str) -> Option<PathBuf>) -> DrawnPreview {
+    pub fn drawn_preview(&self, mut picture: impl FnMut(&str) -> Option<PathBuf>) -> DrawnPreview {
         let mut drawn = DrawnPreview::default();
         let mut copied_to = 0;
         for emoji in &self.emoji {

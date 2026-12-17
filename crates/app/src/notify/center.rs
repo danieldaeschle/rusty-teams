@@ -407,20 +407,20 @@ impl NotificationCenter {
         &self.app.read(cx).directory
     }
 
-    /// The preview with the org emoji pictures that the toast's own org has loaded.
-    pub fn drawn_preview(&self, toast: &ToastModel, text: &ToastText, cx: &App) -> DrawnPreview {
-        let directory = &toast
-            .source
-            .as_ref()
-            .unwrap_or(&self.app)
-            .read(cx)
-            .directory;
+    /// The preview with the org emoji pictures of the toast's own org. Only a decoded picture
+    /// replaces its name; while a toast is up each tick draws it again, so it appears once ready.
+    pub fn drawn_preview(
+        &self,
+        toast: &ToastModel,
+        text: &ToastText,
+        cx: &mut App,
+    ) -> DrawnPreview {
         text.drawn_preview(|url| {
-            directory
-                .image(url)
-                // Without a size the file is no readable picture: the name stays.
-                .filter(|image| image.size.is_some())
-                .map(|image| image.path.clone())
+            let org = toast.source.as_ref().unwrap_or(&self.app);
+            let path = org.read(cx).directory.image(url)?.path.clone();
+            cx.fetch_asset::<ImgResourceLoader>(&Resource::Path(path.clone().into()))?
+                .ok()?;
+            Some(path)
         })
     }
 
@@ -602,7 +602,6 @@ impl NotificationCenter {
         match event {
             AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
-            AppEvent::Images(urls) => self.on_images(urls, cx),
             AppEvent::Ring if *source == self.home => self.on_rings_changed(cx),
             AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
             AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
@@ -635,20 +634,6 @@ impl NotificationCenter {
         return self.desktop.is_none();
         #[cfg(not(target_os = "linux"))]
         true
-    }
-
-    /// A picture that arrives while its toast is up replaces the emoji's name there.
-    fn on_images(&mut self, urls: &[String], cx: &mut Context<Self>) {
-        let shown = self
-            .stack
-            .visible()
-            .iter()
-            .flat_map(|toast| toast.preview.emoji())
-            .any(|emoji| urls.contains(&emoji.url));
-        if shown {
-            self.sync_windows(cx);
-            cx.notify();
-        }
     }
 
     fn on_selection(&mut self, cx: &mut Context<Self>) {

@@ -322,7 +322,7 @@ impl ToastView {
             .into_any_element()
     }
 
-    fn body(&self, model: &ToastModel, text: &ToastText, hovered: bool, cx: &App) -> Div {
+    fn body(&self, model: &ToastModel, text: &ToastText, hovered: bool, cx: &mut App) -> Div {
         let subtitle_icon = match &model.kind {
             ChatKind::Group { .. } => Some("group"),
             ChatKind::Channel { .. } => Some("tag"),
@@ -341,7 +341,10 @@ impl ToastView {
                 )
                 .into_any_element()
         } else {
-            let preview = self.center.read(cx).drawn_preview(model, text, cx);
+            let preview = self
+                .center
+                .clone()
+                .update(cx, |center, cx| center.drawn_preview(model, text, cx));
             highlighted_preview(preview, model.mentions_me)
         };
         v_flex()
