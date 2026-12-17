@@ -416,7 +416,8 @@ impl Drop for PanelSession {
 }
 
 /// Agents whose `acp` subcommand starts them as an ACP server.
-const ACP_SUBCOMMAND_PROGRAMS: [&str; 6] = [
+const ACP_SUBCOMMAND_PROGRAMS: [&str; 7] = [
+    "agent",
     "cursor-agent",
     "goose",
     "kimi",

@@ -1090,7 +1090,7 @@ async fn acp_agent_enforces_permissions_selects_plan_mode_and_cancels_cleanly() 
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let profile = AgentProfile {
         id: "agy-test".to_owned(),
         name: "Antigravity Test".to_owned(),
@@ -1204,7 +1204,7 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let default_acp_profile = AgentProfile {
         id: "agy-action".to_owned(),
         name: "Antigravity Action".to_owned(),
@@ -1519,7 +1519,7 @@ async fn cancelling_during_codex_and_acp_handshake_never_submits_prompt() {
     };
     let dir = tempfile::tempdir().unwrap();
     let codex_shim = write_shim(dir.path(), "codex", &python, FAKE_CODEX_SCRIPT);
-    let acp_shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let acp_shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
 
     // 1. Codex hanging in `initialize` is interrupted promptly and never receives `turn/start`.
     let codex_profile = AgentProfile {
@@ -1596,7 +1596,7 @@ async fn acp_rejected_first_prompt_keeps_initial_context_and_system_prompt_pendi
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let profile = AgentProfile {
         id: "agy-retry".to_owned(),
         name: "ACP Retry".to_owned(),
@@ -1765,7 +1765,7 @@ async fn acp_permission_requested_after_stop_is_answered_cancelled() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let mut session = PanelSession::start(PanelSessionConfig {
         profile: AgentProfile {
             id: "agy-cancel".to_owned(),
@@ -1818,7 +1818,7 @@ async fn acp_reopened_session_gets_the_full_context_unless_it_answered_before() 
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let ask_resumed = |resume: &str| {
         let mut session = PanelSession::start(PanelSessionConfig {
             profile: AgentProfile {
@@ -2038,7 +2038,7 @@ async fn acp_saved_session_the_agent_cannot_reopen_is_forgotten_when_stopped_dur
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let mut session = PanelSession::start(acp_session_config(
         dir.path(),
         &shim,
@@ -2081,7 +2081,7 @@ async fn acp_read_only_mode_offered_only_as_a_config_option_is_selected() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let mut session = PanelSession::start(acp_session_config(
         dir.path(),
         &shim,
@@ -2109,7 +2109,7 @@ async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_s
             // A new directory is a new command: nothing is known yet about its default model,
             // as after an app restart before model discovery ran.
             let dir = tempfile::tempdir().unwrap();
-            let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+            let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
             let mut session =
                 PanelSession::start(acp_session_config(dir.path(), &shim, flags, Some(saved)));
             let (tx, mut rx) = mpsc::unbounded_channel();
@@ -2196,7 +2196,7 @@ async fn acp_session_lost_while_restoring_the_default_model_is_not_loaded_again(
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let mut session = PanelSession::start(acp_session_config(
         dir.path(),
         &shim,
@@ -2352,7 +2352,7 @@ async fn an_answer_over_the_frame_limit_fails_the_turn_instead_of_leaving_it_wai
     let dir = tempfile::tempdir().unwrap();
     let acp = acp_session_config(
         dir.path(),
-        &write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT),
+        &write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT),
         "",
         None,
     );
@@ -2496,7 +2496,7 @@ async fn acp_permission_for_another_session_is_not_granted() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let mut session = PanelSession::start(acp_session_config(dir.path(), &shim, "", None));
     let (tx, _rx) = mpsc::unbounded_channel();
     let question = "FOREIGN_PERMISSION".to_owned();
@@ -2513,7 +2513,7 @@ async fn acp_turn_ended_without_a_stop_reason_is_not_a_completed_answer() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let mut session = PanelSession::start(acp_session_config(dir.path(), &shim, "", None));
     let (tx, _rx) = mpsc::unbounded_channel();
     match session
@@ -2534,7 +2534,7 @@ async fn acp_sessions_are_closed_before_the_agent_process_goes() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let config = acp_session_config(dir.path(), &shim, "--close", None);
     let profile = config.profile.clone();
     let mut session = PanelSession::start(config);
@@ -2567,7 +2567,7 @@ async fn shutdown_does_not_wait_behind_a_stalled_permission_reply() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     let mut session = PanelSession::start(acp_session_config(dir.path(), &shim, "", None));
     let handle = session.interrupt_handle();
     let asking = tokio::spawn(async move {

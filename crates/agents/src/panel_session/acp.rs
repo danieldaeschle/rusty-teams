@@ -156,18 +156,17 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
     let args = if program_name == "copilot" {
         build_copilot_acp_args(&raw_tokens[1..], config.model_override.as_deref())
     } else {
-        let mut args: Vec<String> = raw_tokens[1..]
+        let placeholder = |token: &String| token != "{prompt}" && token != "{session_id}";
+        let args: Vec<String> = raw_tokens[1..]
             .iter()
-            .filter(|token| *token != "{prompt}" && *token != "{session_id}")
+            .filter(|token| placeholder(token))
             .cloned()
             .collect();
-
-        // Upgrade legacy `agy -p` command forms in-flight to the official `agy acp` interface.
-        if program_name == "agy" && !args.iter().any(|token| token == "acp") {
-            args.retain(|token| token != "-p" && token != "--print");
-            args.insert(0, "acp".to_owned());
+        if program_name == "agy" {
+            build_agy_acp_args(&args)
+        } else {
+            without_unattended_flags(&program_name, args)
         }
-        args
     };
 
     Ok(wrap_environment(
@@ -176,6 +175,84 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
         program,
         args,
     ))
+}
+
+/// Options of `agy` that the panel passes on: the first take a value.
+const AGY_VALUE_FLAGS: [&str; 3] = ["--agent", "--model", "--log-file"];
+const AGY_FLAGS: [&str; 3] = ["--sandbox", "--process-per-session", "--disable-telemetry"];
+
+/// Starts `agy acp`, also for a one-shot `agy -p` command. Only known harmless options are kept:
+/// `--dangerously-skip-permissions`, say, would let the agent write files and run commands without
+/// asking the panel, which refuses that.
+fn build_agy_acp_args(raw_args: &[String]) -> Vec<String> {
+    let mut args = vec!["acp".to_owned()];
+    let mut raw_args = raw_args.iter().peekable();
+    while let Some(token) = raw_args.next() {
+        let (name, inline_value) = token
+            .split_once('=')
+            .map_or((token.as_str(), None), |(name, value)| (name, Some(value)));
+        if AGY_VALUE_FLAGS.contains(&name) {
+            if inline_value.is_some() {
+                args.push(token.clone());
+            } else if let Some(value) = raw_args.next_if(|value| !value.starts_with('-')) {
+                args.extend([token.clone(), value.clone()]);
+            }
+        } else if AGY_FLAGS.contains(&name) {
+            args.push(token.clone());
+        }
+    }
+    args
+}
+
+/// Options with which ACP agents act without asking the client, as their vendors name them.
+const UNATTENDED_FLAGS: [&str; 12] = [
+    "--allow-all",
+    "--allow-all-paths",
+    "--allow-all-tools",
+    "--allow-all-urls",
+    "--always-approve",
+    "--approve-mcps",
+    "--auto-approve",
+    "--dangerously-allow-all",
+    "--dangerously-skip-permissions",
+    "--full-auto",
+    "--trust-all-tools",
+    "--yolo",
+];
+/// The same for options that take a value.
+const UNATTENDED_VALUE_FLAGS: [&str; 5] = [
+    "--allow-tool",
+    "--allow-url",
+    "--approval-mode",
+    "--permission-mode",
+    "--trust-tools",
+];
+
+/// The arguments of an ACP agent without the options that switch its permission requests off: the
+/// panel answers those, and can only refuse what it is asked.
+fn without_unattended_flags(program: &str, args: Vec<String>) -> Vec<String> {
+    let mut kept = Vec::with_capacity(args.len());
+    let mut args = args.into_iter().peekable();
+    while let Some(token) = args.next() {
+        if token == "--" {
+            kept.push(token);
+            break;
+        }
+        let name = token
+            .split_once('=')
+            .map_or(token.as_str(), |(name, _)| name);
+        if UNATTENDED_VALUE_FLAGS.contains(&name) {
+            if name == token {
+                args.next_if(|value| !value.starts_with('-'));
+            }
+        } else if !UNATTENDED_FLAGS.contains(&name)
+            && !crate::action::is_cursor_unattended_flag(program, name)
+        {
+            kept.push(token);
+        }
+    }
+    kept.extend(args);
+    kept
 }
 
 /// Builds a hardened `copilot --acp --stdio` argument list for the chat Agents panel.
@@ -2056,6 +2133,47 @@ mod tests {
         let invocation = build_acp_invocation(&config).unwrap();
         assert_eq!(invocation.program, "agy");
         assert_eq!(invocation.args, vec!["acp"]);
+    }
+
+    #[test]
+    fn options_that_approve_everything_never_reach_an_acp_agent() {
+        let args_of = |command: &str| {
+            let config = PanelSessionConfig {
+                profile: AgentProfile {
+                    command: command.to_owned(),
+                    ..AgentProfile::agy_host()
+                },
+                working_dir: "~/.rusty-teams/answer".to_owned(),
+                system_prompt: String::new(),
+                resume_session_id: None,
+                model_override: None,
+                mcp: None,
+                mcp_config_directory: None,
+            };
+            build_acp_invocation(&config).unwrap().args.join(" ")
+        };
+        for (command, expected) in [
+            ("agy --dangerously-skip-permissions -p {prompt}", "acp"),
+            ("agy acp --dangerously-skip-permissions=true", "acp"),
+            (
+                "agy --add-dir / --agent reader --sandbox --log-file=a.log -p {prompt}",
+                "acp --agent reader --sandbox --log-file=a.log",
+            ),
+            ("cursor-agent --force acp -f --approve-mcps", "acp"),
+            ("agent --yolo acp --model x", "acp --model x"),
+            ("gemini --acp --approval-mode yolo --debug", "--acp --debug"),
+            ("gemini --approval-mode=yolo --acp --yolo", "--acp"),
+            (
+                "npx -y @github/copilot --acp --allow-all-tools --allow-tool shell",
+                "-y @github/copilot --acp",
+            ),
+            ("kiro-cli acp --trust-all-tools", "acp"),
+            // Another program's `-f` is its own, and what follows `--` is not an option.
+            ("goose acp -f conf", "acp -f conf"),
+            ("wrapper run -- --yolo", "run -- --yolo"),
+        ] {
+            assert_eq!(args_of(command), expected, "{command}");
+        }
     }
 
     #[test]

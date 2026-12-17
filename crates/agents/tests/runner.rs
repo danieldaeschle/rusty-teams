@@ -132,23 +132,28 @@ async fn stop_reaches_an_agent_that_closed_its_output_and_works_on() {
 
 #[tokio::test]
 async fn a_finished_run_does_not_wait_for_what_it_left_running() {
-    let (sender, _receiver) = mpsc::unbounded_channel();
-    let (_keep_alive, stop) = oneshot::channel();
-    let started = Instant::now();
-    // The child keeps the error output, and nothing else, open.
-    let script = "sleep 30 >/dev/null & echo done";
-    let outcome = run(
-        plan("sh", &["-c", script], None),
-        OutputFormat::Text,
-        sender,
-        stop,
-    )
-    .await;
-    let completed = RunStatus::Completed {
-        final_text: "done".to_string(),
-    };
-    assert_eq!(outcome.status, completed);
-    assert!(started.elapsed() < Duration::from_secs(10));
+    // The child keeps the error output open, or both, also behind an unfinished line.
+    for script in [
+        "sleep 30 >/dev/null & echo done",
+        "sleep 30 & echo done",
+        "sleep 30 & printf done",
+    ] {
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let (_keep_alive, stop) = oneshot::channel();
+        let started = Instant::now();
+        let outcome = run(
+            plan("sh", &["-c", script], None),
+            OutputFormat::Text,
+            sender,
+            stop,
+        )
+        .await;
+        let completed = RunStatus::Completed {
+            final_text: "done".to_string(),
+        };
+        assert_eq!(outcome.status, completed, "{script}");
+        assert!(started.elapsed() < Duration::from_secs(10), "{script}");
+    }
 }
 
 #[tokio::test]

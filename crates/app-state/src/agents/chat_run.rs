@@ -43,7 +43,8 @@ pub fn api_origin(base_url: &str) -> Option<String> {
 }
 
 /// The base URL of an API agent that would send its key and Teams context unencrypted over the
-/// network (`http://` to a host other than this computer). Such an agent is never asked.
+/// network (`http://` to a host other than this computer). Such an agent is never asked in the
+/// Agents panel, and its models are not listed.
 pub fn cleartext_endpoint(profile: &agents::AgentProfile) -> Option<String> {
     match &profile.backend {
         agents::AgentBackend::OpenAi { base_url, .. } if agents::is_non_loopback_http(base_url) => {

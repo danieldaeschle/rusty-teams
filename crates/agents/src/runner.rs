@@ -18,8 +18,8 @@ use crate::profile::OutputFormat;
 const STDERR_TAIL_LINES: usize = 20;
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-/// How long what an agent started may keep its error output open once the agent itself is gone.
-const STDERR_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long what an agent started may keep its output open once the agent itself is gone.
+const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunUpdate {
@@ -322,7 +322,11 @@ async fn run_plan(
     };
 
     // An agent can close its output and go on working: Stop counts until the process is gone.
+    // It can also go and leave a process behind that keeps the output open.
     let mut reading = true;
+    let mut exited = None;
+    let drained = tokio::time::sleep(OUTPUT_GRACE);
+    tokio::pin!(drained);
     let ended = loop {
         tokio::select! {
             stop_result = &mut stop, if stop_armed => {
@@ -336,9 +340,22 @@ async fn run_plan(
                 Ok(None) => reading = false,
                 Err(error) => break Ended::Unreadable(error.to_string()),
             },
-            status = child.wait(), if !reading => {
-                break Ended::Exited(status.ok().and_then(|status| status.code()));
+            status = child.wait(), if exited.is_none() => {
+                exited = Some(status.ok().and_then(|status| status.code()));
+                drained.as_mut().reset(tokio::time::Instant::now() + OUTPUT_GRACE);
             }
+            () = &mut drained, if exited.is_some() => {
+                let unfinished = String::from_utf8_lossy(&line_buf);
+                if !unfinished.is_empty() {
+                    handle_events(parser.feed(&unfinished));
+                }
+                reading = false;
+            }
+        }
+        if let Some(exit_code) = exited
+            && !reading
+        {
+            break Ended::Exited(exit_code);
         }
     };
     let exit_code = match ended {
@@ -365,7 +382,7 @@ async fn run_plan(
 
     // Something the agent left running may hold its pipes: what it has to say is not waited for.
     stdin_task.abort();
-    if tokio::time::timeout(STDERR_GRACE, &mut stderr_task)
+    if tokio::time::timeout(OUTPUT_GRACE, &mut stderr_task)
         .await
         .is_err()
     {

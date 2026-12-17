@@ -50,6 +50,10 @@ const CURSOR_UNATTENDED_FLAGS: [&str; 6] = [
     "--plan",
 ];
 
+pub(crate) fn is_cursor_unattended_flag(program: &str, flag: &str) -> bool {
+    CURSOR_PROGRAMS.contains(&program) && CURSOR_UNATTENDED_FLAGS.contains(&flag)
+}
+
 fn program_of(command: &str) -> String {
     let program = crate::template::split_command(command)
         .into_iter()

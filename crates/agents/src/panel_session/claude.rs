@@ -15,7 +15,7 @@ use crate::panel_session::policy::{
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
     PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, normalized_model_override,
-    race_callback_write, read_bounded_line, wrap_environment,
+    normalized_program, race_callback_write, read_bounded_line, wrap_environment,
 };
 use crate::profile::AgentProfile;
 use crate::template::split_command;
@@ -84,6 +84,32 @@ impl ClaudeProcess {
     }
 }
 
+/// Programs that run the package or program named after them.
+const LAUNCHERS: [&str; 6] = ["bun", "bunx", "env", "npx", "pnpm", "pnpx"];
+
+/// How many leading tokens of the command start Claude Code: more than the first when a launcher
+/// runs it (`npx -y @anthropic-ai/claude-code`). Only tokens that can do nothing else are passed.
+fn program_tokens(tokens: &[String]) -> usize {
+    let launcher = tokens
+        .first()
+        .is_some_and(|token| LAUNCHERS.contains(&normalized_program(token).as_str()));
+    if !launcher {
+        return 1;
+    }
+    for (index, token) in tokens.iter().enumerate().skip(1) {
+        let variable = !token.starts_with('-') && token.contains('=');
+        if variable || ["-y", "--yes", "--bun", "dlx", "exec", "x"].contains(&token.as_str()) {
+            continue;
+        }
+        return if normalized_program(token).starts_with("claude") {
+            index + 1
+        } else {
+            1
+        };
+    }
+    1
+}
+
 pub(crate) fn build_claude_panel_invocation(
     config: &PanelSessionConfig,
     session_id: &str,
@@ -96,7 +122,14 @@ pub(crate) fn build_claude_panel_invocation(
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| "claude".to_owned());
 
-    let mut args = vec![
+    let program_tokens = program_tokens(&raw_tokens);
+    let mut args: Vec<String> = raw_tokens
+        .iter()
+        .take(program_tokens)
+        .skip(1)
+        .cloned()
+        .collect();
+    args.extend([
         "-p".to_owned(),
         "--input-format".to_owned(),
         "stream-json".to_owned(),
@@ -115,7 +148,7 @@ pub(crate) fn build_claude_panel_invocation(
         allowed_claude_tools_csv(),
         "--disallowedTools".to_owned(),
         disallowed_claude_tools_csv(),
-    ];
+    ]);
 
     if resume {
         args.push("--resume".to_owned());
@@ -134,7 +167,7 @@ pub(crate) fn build_claude_panel_invocation(
 
     // Forward only explicitly allowlisted safe user flags (e.g. --model, --effort).
     // When the panel overrides the model, drop any `--model` from the profile command so we don't duplicate it.
-    let mut index = 1;
+    let mut index = program_tokens;
     while index < raw_tokens.len() {
         let token = &raw_tokens[index];
         if ALLOWED_USER_VALUE_FLAGS.contains(&token.as_str()) {
@@ -198,7 +231,13 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         .cloned()
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| "claude".to_owned());
-    let args = vec![
+    let mut args: Vec<String> = raw_tokens
+        .iter()
+        .take(program_tokens(&raw_tokens))
+        .skip(1)
+        .cloned()
+        .collect();
+    args.extend([
         "-p".to_owned(),
         "--input-format".to_owned(),
         "stream-json".to_owned(),
@@ -207,7 +246,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         "--verbose".to_owned(),
         "--strict-mcp-config".to_owned(),
         "--tools=".to_owned(),
-    ];
+    ]);
     let invocation = wrap_environment(&profile.environment, "~", program, args);
     let (agent, mut stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
     let request_id = "list-models";
@@ -1036,6 +1075,37 @@ mod tests {
             model_override: None,
             mcp: None,
             mcp_config_directory: None,
+        }
+    }
+
+    #[test]
+    fn a_launcher_keeps_the_name_of_what_it_runs() {
+        let leading = |command: &str| {
+            let mut config = test_config(None);
+            config.profile.command = command.to_owned();
+            let (invocation, _) = build_claude_panel_invocation(&config, "sid-1", false).unwrap();
+            let own = invocation.args.iter().position(|arg| arg == "-p").unwrap();
+            invocation.args[..own].join(" ")
+        };
+        for (command, expected) in [
+            (
+                "npx -y @anthropic-ai/claude-code@latest -p --model x",
+                "-y @anthropic-ai/claude-code@latest",
+            ),
+            (
+                "env CLAUDE_CONFIG_DIR=/c claude -p",
+                "CLAUDE_CONFIG_DIR=/c claude",
+            ),
+            (
+                "pnpm dlx @anthropic-ai/claude-code",
+                "dlx @anthropic-ai/claude-code",
+            ),
+            ("claude --model claude-haiku-4-5", ""),
+            // Nothing but the launcher's own words may stand before it.
+            ("npx --dangerously-skip-permissions claude", ""),
+            ("ccr code --model claude-haiku-4-5", ""),
+        ] {
+            assert_eq!(leading(command), expected, "{command}");
         }
     }
 

@@ -1767,6 +1767,40 @@ impl ConversationView {
         }
     }
 
+    /// The app quits. Like [`Self::dispose_agents_chat`]; the future ends once the answer so far is
+    /// saved and the agents are stopped, and the app waits a moment for it.
+    pub(super) fn quit_agents_chat(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = ()> + use<> {
+        let pane = &self.agents_chat;
+        let closing: Vec<_> = pane
+            .live_session
+            .iter()
+            .map(|live| live.interrupt.clone())
+            .chain(
+                pane.retiring_sessions
+                    .iter()
+                    .map(|(_, _, handle)| handle.clone()),
+            )
+            .collect();
+        self.dispose_agents_chat(cx);
+        let (saved_tx, saved_rx) = tokio::sync::oneshot::channel();
+        if self.agents_chat.persist_tx.is_some() {
+            let saved = Box::new(move || {
+                let _ = saved_tx.send(());
+            });
+            self.enqueue_panel_persist(saved, cx);
+        }
+        async move {
+            // An error means there was nothing to save.
+            let _ = saved_rx.await;
+            for handle in closing {
+                handle.wait_closed().await;
+            }
+        }
+    }
+
     /// Closing the panel cancels an Open in terminal that has not launched yet. Its next phase sees
     /// the new sequence and stops; if its detach was already stored, it is rolled back.
     fn cancel_pending_handoff(&mut self) {

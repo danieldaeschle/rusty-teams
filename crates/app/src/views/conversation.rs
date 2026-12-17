@@ -984,7 +984,7 @@ impl ConversationView {
             cx.on_app_quit(|this, cx| {
                 this.composer
                     .update(cx, |composer, cx| composer.save_draft_now(cx));
-                async {}
+                this.quit_agents_chat(cx)
             }),
             cx.observe_keystrokes(|this, event, _, cx| {
                 if event.keystroke.key == "escape" {
