@@ -23,7 +23,13 @@ const THREADS_IN_FLIGHT: usize = 6;
 /// Profiles looked up so far; `None` when the directory does not know the id, such as a bot.
 static PROFILES: LazyLock<Mutex<HashMap<String, Option<UserProfile>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-static EXTERNAL: LazyLock<Mutex<HashMap<String, Option<String>>>> =
+/// Outsiders' organization names by user id.
+type Outsiders = HashMap<String, Option<String>>;
+/// Outsiders by the guest tenant (`None` is home) whose lookup met them; another org may know them.
+static EXTERNAL: LazyLock<Mutex<HashMap<Option<String>, Outsiders>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Ids each org's lookups classified this run, by guest tenant (`None` is home).
+static CLASSIFIED: LazyLock<Mutex<HashMap<Option<String>, HashSet<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static TENANTS: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -272,18 +278,8 @@ impl<'a> NativeChats<'a> {
 
     async fn learn_profiles(&self, user_ids: &[String]) {
         let stale = take_stale_profiles();
-        let unknown: Vec<String> = {
-            let known = PROFILES.lock().unwrap();
-            let mut unknown: Vec<String> = user_ids
-                .iter()
-                .filter(|user_id| !known.contains_key(*user_id))
-                .chain(&stale)
-                .cloned()
-                .collect();
-            unknown.sort();
-            unknown.dedup();
-            unknown
-        };
+        let scope = self.session.tenant();
+        let unknown = profiles_to_learn(scope, user_ids, &stale);
         if unknown.is_empty() {
             return;
         }
@@ -302,6 +298,9 @@ impl<'a> NativeChats<'a> {
             match lookup.fetch_federated(&missing).await {
                 Ok(federated) => {
                     let mut external = EXTERNAL.lock().unwrap();
+                    let external = external
+                        .entry(self.session.tenant().map(str::to_owned))
+                        .or_default();
                     for profile in &federated {
                         external.insert(profile.user_id.clone(), profile.tenant_name.clone());
                     }
@@ -310,6 +309,17 @@ impl<'a> NativeChats<'a> {
                 Err(_) => federated_failed = true,
             }
         }
+        CLASSIFIED
+            .lock()
+            .unwrap()
+            .entry(scope.map(str::to_owned))
+            .or_default()
+            .extend(
+                unknown
+                    .iter()
+                    .filter(|user_id| !federated_failed || !missing.contains(user_id))
+                    .cloned(),
+            );
         let mut known = PROFILES.lock().unwrap();
         if federated_failed {
             // Treat them as unknown for now (hides bots, stops re-asking every lookup), ask again after the next sync.
@@ -318,9 +328,7 @@ impl<'a> NativeChats<'a> {
             }
             STALE_PROFILES.lock().unwrap().extend(missing);
         } else {
-            for user_id in unknown {
-                known.insert(user_id, None);
-            }
+            mark_unfound(&mut known, unknown, &stale);
         }
         for profile in profiles {
             known.insert(profile.user_id.clone(), Some(profile));
@@ -353,13 +361,22 @@ impl<'a> NativeChats<'a> {
 }
 
 /// Directory people for profiles found outside the own organization, remembered as external.
-pub fn remember_external(profiles: Vec<UserProfile>) -> Vec<graph::User> {
+pub fn remember_external(
+    guest_tenant: Option<&str>,
+    profiles: Vec<UserProfile>,
+) -> Vec<graph::User> {
     let mut external = EXTERNAL.lock().unwrap();
+    let external = external.entry(guest_tenant.map(str::to_owned)).or_default();
     let mut known = PROFILES.lock().unwrap();
+    let mut classified = CLASSIFIED.lock().unwrap();
+    let classified = classified
+        .entry(guest_tenant.map(str::to_owned))
+        .or_default();
     profiles
         .into_iter()
         .map(|profile| {
             external.insert(profile.user_id.clone(), profile.tenant_name.clone());
+            classified.insert(profile.user_id.clone());
             let user = graph::User {
                 id: profile.user_id.clone(),
                 display_name: profile.display_name.clone(),
@@ -388,6 +405,45 @@ pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Ids the lookup did not find become unknown; only a stale one loses a profile another org found.
+fn mark_unfound(
+    known: &mut HashMap<String, Option<UserProfile>>,
+    unfound: Vec<String>,
+    stale: &[String],
+) {
+    for user_id in unfound {
+        if stale.contains(&user_id) {
+            known.insert(user_id, None);
+        } else {
+            known.entry(user_id).or_insert(None);
+        }
+    }
+}
+
+/// Ids to look up for the org of `scope`: new ones, `stale` ones, and ones only another org classified.
+fn profiles_to_learn(scope: Option<&str>, user_ids: &[String], stale: &[String]) -> Vec<String> {
+    let known = PROFILES.lock().unwrap();
+    let classified = CLASSIFIED.lock().unwrap();
+    let here = classified.get(&scope.map(str::to_owned));
+    let elsewhere = |user_id: &String| {
+        classified
+            .iter()
+            .any(|(other, ids)| other.as_deref() != scope && ids.contains(user_id))
+    };
+    let mut unknown: Vec<String> = user_ids
+        .iter()
+        .filter(|user_id| {
+            !known.contains_key(*user_id)
+                || (here.is_none_or(|ids| !ids.contains(*user_id)) && elsewhere(user_id))
+        })
+        .chain(stale)
+        .cloned()
+        .collect();
+    unknown.sort();
+    unknown.dedup();
+    unknown
 }
 
 /// Fills the roster and profile caches from the store, once per process; unreadable data is ignored.
@@ -489,10 +545,18 @@ fn remember_tenants(thread: &Value) {
     }
 }
 
-/// People of other organizations the lookups met, with their organization's name when known.
-/// A chat member whose tenant is not `home_tenant` counts too.
-pub fn external_people(home_tenant: Option<&str>) -> Vec<(String, Option<String>)> {
-    let mut people: HashMap<String, Option<String>> = EXTERNAL.lock().unwrap().clone();
+/// People of other organizations the lookups of `guest_tenant`'s session met, with their
+/// organization's name when known. A chat member whose tenant is not `home_tenant` counts too.
+pub fn external_people(
+    guest_tenant: Option<&str>,
+    home_tenant: Option<&str>,
+) -> Vec<(String, Option<String>)> {
+    let mut people: Outsiders = EXTERNAL
+        .lock()
+        .unwrap()
+        .get(&guest_tenant.map(str::to_owned))
+        .cloned()
+        .unwrap_or_default();
     if let Some(home_tenant) = home_tenant {
         for (user_id, tenant) in TENANTS.lock().unwrap().iter() {
             if tenant != home_tenant {
@@ -594,7 +658,7 @@ mod tests {
             {"id": "8:orgid:tenant-test-home", "tenantId": "home"},
             {"id": "8:orgid:tenant-test-guest", "tenantId": "other"},
         ]}));
-        let people = super::external_people(Some("home"));
+        let people = super::external_people(None, Some("home"));
         assert!(
             people
                 .iter()
@@ -605,6 +669,84 @@ mod tests {
                 .iter()
                 .any(|(user_id, _)| user_id == "tenant-test-home")
         );
+    }
+
+    #[test]
+    fn an_outsider_met_in_a_guest_org_stays_internal_to_the_home_org() {
+        super::remember_external(
+            Some("guest-org"),
+            vec![chatsvc::UserProfile {
+                user_id: "scope-test-colleague".into(),
+                display_name: None,
+                email: None,
+                user_principal_name: None,
+                job_title: None,
+                department: None,
+                tenant_name: Some("Home Corp".into()),
+            }],
+        );
+        let met = |people: Vec<(String, Option<String>)>| {
+            people
+                .iter()
+                .any(|(user_id, _)| user_id == "scope-test-colleague")
+        };
+        assert!(met(super::external_people(
+            Some("guest-org"),
+            Some("guest-org")
+        )));
+        assert!(!met(super::external_people(None, Some("home"))));
+        let colleague = ["scope-test-colleague".to_owned()];
+        assert_eq!(
+            super::profiles_to_learn(None, &colleague, &[]),
+            colleague,
+            "the home org classifies a person the guest org's search found"
+        );
+        assert!(super::profiles_to_learn(Some("guest-org"), &colleague, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_profile_another_org_classified_is_looked_up_again_for_this_org() {
+        let ids = [
+            "scope-test-shared".to_owned(),
+            "scope-test-saved".to_owned(),
+        ];
+        for id in &ids {
+            super::PROFILES.lock().unwrap().insert(id.clone(), None);
+        }
+        super::CLASSIFIED
+            .lock()
+            .unwrap()
+            .entry(None)
+            .or_default()
+            .insert(ids[0].clone());
+        assert_eq!(
+            super::profiles_to_learn(Some("scope-test-guest"), &ids, &[]),
+            vec![ids[0].clone()],
+            "only the one the home org classified; a saved profile waits for the refresh"
+        );
+        assert!(super::profiles_to_learn(None, &ids, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_lookup_that_finds_nobody_keeps_the_profile_another_org_found() {
+        let profile = chatsvc::UserProfile {
+            user_id: "ann".into(),
+            display_name: Some("Ann".into()),
+            email: None,
+            user_principal_name: None,
+            job_title: None,
+            department: None,
+            tenant_name: None,
+        };
+        let mut known = std::collections::HashMap::from([
+            ("ann".to_owned(), Some(profile.clone())),
+            ("gone".to_owned(), Some(profile)),
+        ]);
+        let unfound = vec!["ann".to_owned(), "gone".to_owned(), "new".to_owned()];
+        super::mark_unfound(&mut known, unfound, &["gone".to_owned()]);
+        assert!(known["ann"].is_some());
+        assert!(known["gone"].is_none());
+        assert!(known["new"].is_none());
     }
 
     #[test]
