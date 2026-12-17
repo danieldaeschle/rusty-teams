@@ -63,8 +63,7 @@ const RETIRE_GRACE: std::time::Duration = std::time::Duration::from_secs(45);
 const HANDOFF_IN_PROGRESS: &str =
     "This chat's agent session is being opened in a terminal. Ask again once that has finished.";
 
-const RESET_IN_PROGRESS: &str =
-    "New chat is still being saved in another window. Try again in a moment.";
+const RESET_IN_PROGRESS: &str = "New chat is still being saved. Try again in a moment.";
 
 const STOP_UNCONFIRMED: &str = "The agent's previous process for this chat could not be confirmed stopped, so its session was not reopened. Ask again to start a new session.";
 
@@ -179,6 +178,13 @@ impl PanelSessionRegistry {
         self.resets
             .get(key)
             .is_some_and(|state| state.pending.iter().any(|(token, _)| *token == generation))
+    }
+
+    /// Some New chat for the key, this pane's own included, is not settled yet.
+    fn reset_pending(&self, key: &(String, String)) -> bool {
+        self.resets
+            .get(key)
+            .is_some_and(|state| !state.pending.is_empty())
     }
 
     /// Another pane's New chat for the key is not stored yet.
@@ -1489,6 +1495,20 @@ impl ConversationView {
         if self.agents_chat.loaded_key.as_ref() != Some(key) {
             return;
         }
+        // A New chat was stored after this write: its result names the older generation and must
+        // not bring back what the reset cleared. A reset that is stored but not published yet is
+        // still pending and newer than anything published.
+        if let Some(registry) = cx.try_global::<PanelSessionRegistry>()
+            && registry
+                .generations
+                .get(key)
+                .is_some_and(|published| *published != committed.generation)
+            && !registry.is_pending_generation(key, committed.generation)
+        {
+            self.sync_reset_generation(cx);
+            cx.notify();
+            return;
+        }
         // The pane shows this write's result when it made the write in its current epoch, or
         // when it restored the snapshot of this write (it switched away and back meanwhile).
         let restored_this_write = self.agents_chat.loaded_snapshot_seq == Some(seq);
@@ -1779,13 +1799,13 @@ impl ConversationView {
         let thread_ids: Vec<String> = thread_with_ids.iter().map(|(id, _)| id.clone()).collect();
         let endpoint = crate::agents::mcp_bridge::read_only_endpoint(cx);
 
-        // New chat from another pane is not stored yet; this pane's save could land before it
-        // and be erased. A pane whose own reset is the only one pending queues its saves after
-        // it. API agents save to the same record, so this comes first.
-        let pane = cx.entity_id();
+        // A New chat for this chat and agent is not settled yet. Another pane's save could land
+        // before it and be erased; and until this pane's own reset is settled, its place among
+        // the resets is unknown (another one may be stored after it), so its generation might
+        // be stale. API agents save to the same record, so this comes first.
         if cx
             .default_global::<PanelSessionRegistry>()
-            .reset_pending_elsewhere(&(chat_id.clone(), agent_id.clone()), pane)
+            .reset_pending(&(chat_id.clone(), agent_id.clone()))
         {
             self.settle_agents_chat_failed(
                 generation,
@@ -3712,6 +3732,7 @@ mod tests {
         assert!(registry.reset_pending_elsewhere(&key, a));
         assert!(registry.reset_pending_elsewhere(&key, b));
         assert!(registry.reset_pending_elsewhere(&key, c));
+        assert!(registry.reset_pending(&key));
         assert!(!registry.generations.contains_key(&key));
 
         // A is stored first and published. B is still pending: B keeps its own generation (its
@@ -3723,9 +3744,12 @@ mod tests {
         assert!(registry.reset_pending_elsewhere(&key, c));
 
         // B is stored after A: B counts.
+        // B's own pending reset still holds B's questions: its place among the resets is unknown.
+        assert!(registry.reset_pending(&key));
         registry.settle_reset(&key, 22, Some((22, 2)));
         assert_eq!(registry.generations[&key], 22);
         assert!(!registry.reset_pending_elsewhere(&key, c));
+        assert!(!registry.reset_pending(&key));
         assert!(!registry.reset_pending_in(&key, b));
 
         // A late result of an earlier reset does not win over the store's last one.

@@ -530,16 +530,19 @@ pub(crate) fn wrap_environment(
     }
 }
 
-/// A relative host directory, resolved against the app's current directory; an absolute one
-/// (or one that cannot be resolved) as it is.
+/// A relative host directory, resolved against the app's current directory; an absolute one as
+/// it is. If it cannot be resolved, or the result is not valid Unicode (which a JSON `cwd` could
+/// not name exactly), the directory is passed on as given, so the protocol names the same
+/// directory the process starts in rather than a lossily converted one.
 fn absolute_host_dir(dir: &str) -> String {
     let path = std::path::Path::new(dir);
     if path.is_absolute() {
         return dir.to_owned();
     }
     std::path::absolute(path)
-        .map(|absolute| absolute.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| dir.to_owned())
+        .ok()
+        .and_then(|absolute| absolute.to_str().map(str::to_owned))
+        .unwrap_or_else(|| dir.to_owned())
 }
 
 /// Resolves an absolute working directory suitable for JSON-RPC `cwd` fields.
