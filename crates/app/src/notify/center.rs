@@ -176,6 +176,8 @@ pub struct NotificationCenter {
     desktop_targets: super::desktop_targets::DesktopTargets,
     #[cfg(target_os = "linux")]
     desktop_withdraw: Vec<String>,
+    /// Withdraw every retained desktop notification on the next sync (the switch was turned on).
+    desktop_clear_history: bool,
     #[cfg(target_os = "linux")]
     desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
     last_tray_presence: Option<TrayPresence>,
@@ -297,6 +299,7 @@ impl NotificationCenter {
             desktop_targets: Default::default(),
             #[cfg(target_os = "linux")]
             desktop_withdraw: Vec::new(),
+            desktop_clear_history: false,
             #[cfg(target_os = "linux")]
             desktop_avatar_cache: HashMap::new(),
             last_tray_presence,
@@ -487,6 +490,11 @@ impl NotificationCenter {
                 platform::stop_flash(native);
             }
             self.hide_all(cx);
+            if self.settings.all_off {
+                // Messages that already left the stack are still in the desktop's history.
+                self.desktop_clear_history = true;
+                self.desktop_history = Default::default();
+            }
             self.sync_windows(cx);
             let ringing = self.home.read(cx).rings.is_ringing();
             self.ring_tone = None;
@@ -1617,6 +1625,7 @@ impl NotificationCenter {
             self.desktop_published.clear();
             self.desktop_close.clear();
             self.desktop_withdraw.clear();
+            self.desktop_clear_history = false;
             self.desktop_history = Default::default();
             self.desktop_targets = Default::default();
             needs_sync = true;
@@ -1677,6 +1686,7 @@ impl NotificationCenter {
         self.desktop.is_some()
             && (!self.desktop_close.is_empty()
                 || !self.desktop_withdraw.is_empty()
+                || self.desktop_clear_history
                 || !self.desktop_published.is_empty())
     }
 
@@ -1976,8 +1986,9 @@ impl NotificationCenter {
         close.sort();
         close.dedup();
         let withdraw = std::mem::take(&mut self.desktop_withdraw);
+        let clear_history = std::mem::take(&mut self.desktop_clear_history);
         if let Some(desktop) = &self.desktop {
-            desktop.sync(visible, close, withdraw);
+            desktop.sync(visible, close, withdraw, clear_history);
         }
         self.desktop_published = visible_logical;
     }

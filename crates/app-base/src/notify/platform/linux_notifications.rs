@@ -62,6 +62,7 @@ enum Command {
         visible: Vec<BusNotification>,
         close: Vec<String>,
         withdraw: Vec<String>,
+        clear_history: bool,
     },
     Shutdown,
 }
@@ -120,6 +121,15 @@ impl History {
 
     fn logical_key(&self, dbus_id: u32) -> Option<&String> {
         self.logical_keys.get(&dbus_id)
+    }
+
+    fn drain(&mut self) -> Vec<u32> {
+        self.order.clear();
+        self.logical_keys.clear();
+        self.by_replace
+            .drain()
+            .map(|(_, dbus_id)| dbus_id)
+            .collect()
     }
 
     fn take(&mut self, replace_key: &str) -> Option<u32> {
@@ -235,14 +245,22 @@ impl DesktopNotifications {
     }
 
     /// Publishes `visible`, closes the notifications with the logical keys in `close`, and
-    /// withdraws from the desktop's history the notifications with the replace keys in `withdraw`.
-    pub fn sync(&self, visible: Vec<BusNotification>, close: Vec<String>, withdraw: Vec<String>) {
+    /// withdraws from the desktop's history the notifications with the replace keys in `withdraw`,
+    /// or all of them when `clear_history` is set.
+    pub fn sync(
+        &self,
+        visible: Vec<BusNotification>,
+        close: Vec<String>,
+        withdraw: Vec<String>,
+        clear_history: bool,
+    ) {
         if self
             .commands
             .send(Command::Sync {
                 visible,
                 close,
                 withdraw,
+                clear_history,
             })
             .is_err()
         {
@@ -394,13 +412,15 @@ async fn worker(
                 let mut latest = None;
                 let mut close = Vec::new();
                 let mut withdraw = Vec::new();
+                let mut clear_history = false;
                 loop {
                     match commands.try_recv() {
                         Ok(Command::Shutdown) | Err(TryRecvError::Disconnected) => return,
                         Err(TryRecvError::Empty) => break,
-                        Ok(Command::Sync { visible, close: closing, withdraw: withdrawing }) => {
+                        Ok(Command::Sync { visible, close: closing, withdraw: withdrawing, clear_history: clear }) => {
                             close.extend(closing);
                             withdraw.extend(withdrawing);
+                            clear_history |= clear;
                             latest = Some(visible);
                         }
                     }
@@ -416,6 +436,7 @@ async fn worker(
                         visible,
                         close,
                         withdraw,
+                        clear_history,
                         supports_inline_reply,
                     )
                     .await;
@@ -437,6 +458,7 @@ async fn apply_sync(
     visible: Vec<BusNotification>,
     close: Vec<String>,
     withdraw: Vec<String>,
+    clear_history: bool,
     supports_inline_reply: bool,
 ) {
     let Tables {
@@ -472,6 +494,11 @@ async fn apply_sync(
             false
         }
     });
+    if clear_history {
+        for dbus_id in history.drain() {
+            let _ = close_notification(connection, dbus_id).await;
+        }
+    }
     for replace_key in withdraw {
         if let Some(dbus_id) = history.take(&replace_key) {
             let _ = close_notification(connection, dbus_id).await;
@@ -709,6 +736,18 @@ pub fn notifications_inhibited() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draining_the_history_returns_every_retained_id_and_forgets_them() {
+        let mut history = History::default();
+        history.keep("conversation:a".into(), 1, "message:a".into());
+        history.keep("conversation:b".into(), 2, "message:b".into());
+        let mut ids = history.drain();
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2]);
+        assert_eq!(history.get("conversation:a"), None);
+        assert!(history.drain().is_empty());
+    }
 
     #[test]
     fn a_late_avatar_does_not_reannounce_a_message_but_new_content_does() {
