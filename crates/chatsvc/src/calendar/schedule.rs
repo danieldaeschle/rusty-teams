@@ -285,9 +285,45 @@ pub fn split_event_body(html: &str) -> (String, Option<String>) {
         let tail = format!("<br>{}", text_to_html(link));
         return (own.to_owned(), Some(tail));
     }
-    match block {
-        Some(start) => (html_to_text(&html[..start]), Some(html[start..].to_owned())),
+    if let Some(start) = block {
+        return (html_to_text(&html[..start]), Some(html[start..].to_owned()));
+    }
+    match unmarked_block(html) {
+        Some(block) => {
+            let line = JOIN_BLOCK_MARKER.repeat(2);
+            (String::new(), Some(format!("<div>{line}</div>{block}")))
+        }
         None => (text, None),
+    }
+}
+
+/// The content of a body that is only Teams' join block. Without own text Teams leaves out the
+/// line of underscores before it. The block has at most a title and a label before its join link
+/// and Teams' help or options link after it; with more text in front, some of it may be the
+/// organizer's.
+fn unmarked_block(html: &str) -> Option<&str> {
+    let (host, _) = *join_links(html).first()?;
+    let lowercase = html.to_ascii_lowercase();
+    let from_teams = ["aka.ms/jointeamsmeeting", "/meetingoptions"]
+        .iter()
+        .any(|link| lowercase[host..].contains(link));
+    let before = html_to_text(&html[..join_link_start(html, host)]);
+    let lines = before.lines().filter(|line| !line.trim().is_empty());
+    if !from_teams || lines.count() > 2 {
+        return None;
+    }
+    let start = lowercase[..host]
+        .find("<body")
+        .and_then(|body| Some(body + lowercase[body..host].find('>')? + 1));
+    Some(&html[start.unwrap_or(0)..])
+}
+
+/// Where the link with its host at `host` starts: at its tag, or at the address in plain text.
+fn join_link_start(html: &str, host: usize) -> usize {
+    let before = &html[..host];
+    match before.rfind('<') {
+        Some(tag) if !before[tag..].contains('>') => tag,
+        _ => before.rfind("https://").unwrap_or(host),
     }
 }
 
@@ -297,12 +333,7 @@ fn ends_with_only(html: &str, block: Option<usize>, link: &str) -> bool {
     let Some((host, _)) = join_links(html).first().copied() else {
         return false;
     };
-    let before = &html[..host];
-    let start = match before.rfind('<') {
-        Some(tag) if !before[tag..].contains('>') => tag,
-        _ => before.rfind("https://").unwrap_or(host),
-    };
-    // With the line of underscores after the first link, the link at the end is another one.
+    let start = join_link_start(html, host);
     let other_link = block.is_some_and(|block| {
         html.get(block..start)
             .is_none_or(|between| between.to_ascii_lowercase().contains("</a"))
@@ -310,13 +341,11 @@ fn ends_with_only(html: &str, block: Option<usize>, link: &str) -> bool {
     !other_link && html_to_text(&html[start..]).trim() == link
 }
 
-/// The last line of underscores before the first join link that has one. Earlier lines are
-/// separators in the organizer's own text.
+/// The last line of underscores before the first join link. Earlier lines are separators in the
+/// organizer's own text.
 fn join_block_start(html: &str) -> Option<usize> {
-    let line_end = join_links(html)
-        .iter()
-        .find_map(|(link, _)| html[..*link].rfind(JOIN_BLOCK_MARKER))?
-        + JOIN_BLOCK_MARKER.len();
+    let (host, _) = *join_links(html).first()?;
+    let line_end = html[..host].rfind(JOIN_BLOCK_MARKER)? + JOIN_BLOCK_MARKER.len();
     let marker = html[..line_end].trim_end_matches('_').len();
     let own_element = html[..marker]
         .rfind("<div")
@@ -363,6 +392,12 @@ fn html_to_text(html: &str) -> String {
                 }
             }
             _ if in_tag => tag.push(character),
+            // A line break in the source is only a space.
+            '\n' | '\r' => {
+                if !text.ends_with(char::is_whitespace) {
+                    text.push(' ');
+                }
+            }
             _ => text.push(character),
         }
     }
@@ -1550,6 +1585,58 @@ mod tests {
         );
     }
 
+    /// What Graph returns for a meeting created without details, with other ids.
+    const BLOCK_ONLY_BODY: &str = "<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\">\n<!-- converted from text -->\n<style><!-- .EmailQuote { margin-left: 1pt; } --></style></head>\n<body>\n<font size=\"2\"><span style=\"font-size:11pt;\"><div class=\"PlainText\">Microsoft Teams meeting<br>\nJoin: <a href=\"https://teams.microsoft.com/meet/1?p=x\">https://teams.microsoft.com/meet/1?p=x</a><br>\nMeeting ID: 1<br>\nPasscode: x<br>\nNeed help? <a href=\"https://aka.ms/JoinTeamsMeeting?omkt=en-US\">https://aka.ms/JoinTeamsMeeting?omkt=en-US</a><br>\nSystem reference: <a href=\"https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0\">https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0</a><br>\n________________________________<br>\n<br>\n________________________________<br>\nFor organizers<br>\nMeeting options: <a href=\"https://teams.microsoft.com/meetingOptions/?language=en-US\">https://teams.microsoft.com/meetingOptions/?language=en-US</a><br>\n</div></span></font>\n</body>\n</html>\n";
+
+    #[test]
+    fn details_can_be_added_to_a_meeting_created_without_any() {
+        let original = event(Repeat::Never);
+        let original = NewEvent {
+            details: split_event_body(BLOCK_ONLY_BODY).0,
+            ..original
+        };
+        assert_eq!(original.details, "");
+        let edit = |original: &NewEvent, details: &str, html: &str| {
+            let edited = NewEvent {
+                details: details.into(),
+                ..original.clone()
+            };
+            let server = json!({
+                "isOnlineMeeting": true,
+                "body": {"contentType": "html", "content": html},
+            });
+            let patch = event_update_body(original, &edited, &server).unwrap();
+            (
+                edited,
+                patch["body"]["content"].as_str().unwrap().to_owned(),
+            )
+        };
+        let (first, html) = edit(&original, "Agenda\nNotes", BLOCK_ONLY_BODY);
+        assert!(html.starts_with("<div>Agenda<br>Notes</div><div>____"));
+        for kept in [
+            "Passcode: x",
+            "/meet/1?p=x",
+            "meetup-join",
+            "meetingOptions",
+        ] {
+            assert!(html.contains(kept), "{kept}");
+        }
+        assert_eq!(split_event_body(&html).0, "Agenda\nNotes");
+        let (_, html) = edit(&first, "", &html);
+        assert_eq!(split_event_body(&html).0, "");
+        assert_eq!(html.matches("Passcode: x").count(), 1);
+        let unclear =
+            BLOCK_ONLY_BODY.replace("Microsoft Teams meeting", "Own<br>Microsoft Teams meeting");
+        assert_eq!(split_event_body(&unclear).1, None);
+    }
+
+    #[test]
+    fn line_breaks_in_the_html_source_are_not_lines_of_text() {
+        let (text, _) =
+            split_event_body("<p>One\r\ntwo</p>\n<div>Three<br>\nFour<br>\n<br>\nFive</div>");
+        assert_eq!(text, "One two\nThree\nFour\n\nFive");
+    }
+
     #[test]
     fn no_order_of_body_parts_loses_a_join_link() {
         let parts = [
@@ -1562,6 +1649,7 @@ mod tests {
             "<a href=\"https://Teams.Live.com/meet/2\">https://teams.live.com/meet/2</a>",
             "<p>See https://teams.microsoft.com/meet/3 ________________</p>",
             "<a href=\"tel:1\">Dial in</a>",
+            "<a href=\"https://aka.ms/JoinTeamsMeeting\">Help</a>",
         ];
         let count = parts.len();
         for order in 0..count.pow(4) {
