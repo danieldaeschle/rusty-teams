@@ -1969,6 +1969,46 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_late_mention_answer_scrolls_to_the_row_it_highlights(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".into())
+            })
+        });
+        typist.type_text("@");
+        let mut people = crate::demo::mention_candidates("demo-chat-release", "");
+        people.extend(people.clone());
+        let answer = |typist: &mut Typist<'_>| {
+            let people = people.clone();
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| composer.apply_candidates("", people, cx))
+            });
+        };
+        let popup = |typist: &mut Typist<'_>| {
+            typist.cx.update(|cx| {
+                let popup = composer.read(cx).popup.as_ref().expect("an open picker");
+                (popup.highlighted, popup.scroll.offset().y)
+            })
+        };
+
+        answer(&mut typist);
+        for _ in 1..people.len() {
+            typist.press("down");
+        }
+        let (highlighted, offset) = popup(&mut typist);
+        assert_eq!(highlighted, Some(people.len() - 1));
+        assert!(
+            offset < gpui_kit::px(0.),
+            "the arrow keys scrolled the list"
+        );
+
+        answer(&mut typist);
+        assert_eq!(popup(&mut typist), (Some(0), gpui_kit::px(0.)));
+    }
+
+    #[gpui_kit::test]
     fn a_closed_mention_picker_stays_closed_while_an_ime_composes(cx: &mut TestAppContext) {
         use gpui_kit::EntityInputHandler as _;
 

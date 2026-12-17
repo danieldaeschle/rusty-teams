@@ -192,6 +192,9 @@ impl Composer {
         } else {
             (!candidates.is_empty()).then_some(0)
         };
+        if let Some(row) = popup.highlighted {
+            popup.scroll.scroll_to_item(row);
+        }
         popup.candidates = candidates;
         popup.add_someone = add_someone;
         cx.notify();
