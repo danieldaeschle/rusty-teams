@@ -2,7 +2,6 @@
 //! all events", read from `outlook.office.com/ows/v1/OutlookCloudSettings`, the service the
 //! Outlook calendar inside Teams web reads them from. Graph `mailboxSettings` does not carry them.
 
-use chrono::{Duration, NaiveTime};
 use serde_json::Value;
 use session::{Request, Scope, Session};
 
@@ -48,11 +47,12 @@ impl Default for ShortenEvents {
 }
 
 impl ShortenEvents {
-    /// `start..end` shortened as Outlook shortens a new event: by the short minutes under an hour,
-    /// by the long minutes from an hour up, at the end or at the start. An event that would
-    /// not keep any time stays as it is.
-    pub fn apply(&self, start: NaiveTime, end: NaiveTime) -> (NaiveTime, NaiveTime) {
-        let length = (end - start).num_minutes();
+    /// `start..end` in minutes, shortened as Outlook shortens a new event: by the short minutes
+    /// under an hour, by the long minutes from an hour up, at the end or at the start. An event
+    /// that would not keep any time stays as it is. Minutes, not wall times, so a block that
+    /// ends at midnight still counts its whole length.
+    pub fn apply(&self, start: i64, end: i64) -> (i64, i64) {
+        let length = end - start;
         let minutes = if length < LONG_EVENT_MINUTES {
             self.short_minutes
         } else {
@@ -61,16 +61,15 @@ impl ShortenEvents {
         if minutes <= 0 || minutes >= length {
             return (start, end);
         }
-        let cut = Duration::minutes(minutes);
         match self.scope {
             ShortenScope::None => (start, end),
-            ShortenScope::EndEarly => (start, end - cut),
-            ShortenScope::StartLate => (start + cut, end),
+            ShortenScope::EndEarly => (start, end - minutes),
+            ShortenScope::StartLate => (start + minutes, end),
         }
     }
 }
 
-pub fn shorten_events_url() -> String {
+fn shorten_events_url() -> String {
     format!(
         "{SETTINGS_URL}?settingname={SHOULD_END_EARLY},{SHORTEN_SCOPE},{SHORT_EVENTS_BY},{LONG_EVENTS_BY}"
     )
@@ -90,7 +89,10 @@ pub fn parse_shorten_events(body: &Value) -> Option<ShortenEvents> {
                     .is_some_and(|found| found.eq_ignore_ascii_case(name))
             })
             .and_then(|item| item.get("value"))
-            .and_then(Value::as_str)
+            .map(|value| match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
     };
     let minutes = |name: &str, fallback: i64| {
         value(name)
@@ -99,7 +101,10 @@ pub fn parse_shorten_events(body: &Value) -> Option<ShortenEvents> {
             .unwrap_or(fallback)
     };
     let defaults = ShortenEvents::default();
-    let scope = match value(SHORTEN_SCOPE).map(str::to_ascii_lowercase).as_deref() {
+    let scope = match value(SHORTEN_SCOPE)
+        .map(|text| text.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("end_early") => ShortenScope::EndEarly,
         Some("start_late") => ShortenScope::StartLate,
         Some(_) => ShortenScope::None,
@@ -137,8 +142,8 @@ mod tests {
 
     use super::*;
 
-    fn time(hour: u32, minute: u32) -> NaiveTime {
-        NaiveTime::from_hms_opt(hour, minute, 0).unwrap()
+    fn time(hour: i64, minute: i64) -> i64 {
+        hour * 60 + minute
     }
 
     fn item(name: &str, value: &str, kind: &str) -> Value {
@@ -208,6 +213,31 @@ mod tests {
             settings.apply(time(9, 0), time(9, 30)),
             (time(9, 0), time(9, 25))
         );
+    }
+
+    #[test]
+    fn a_block_to_midnight_is_a_long_event() {
+        let settings = ShortenEvents {
+            scope: ShortenScope::EndEarly,
+            ..ShortenEvents::default()
+        };
+        assert_eq!(
+            settings.apply(time(23, 0), time(24, 0)),
+            (time(23, 0), time(23, 50))
+        );
+    }
+
+    #[test]
+    fn a_scope_of_none_wins_over_the_older_switch() {
+        let body = json!([
+            item("Should_Event_End_Early", "true", "Bool"),
+            item("shorten_event_scope", "none", "String"),
+            item("End_Short_meetings_by", "soon", "Int"),
+        ]);
+        let mut numbers = body.clone();
+        numbers[2]["value"] = json!(15);
+        assert_eq!(parse_shorten_events(&numbers).unwrap().short_minutes, 15);
+        assert_eq!(parse_shorten_events(&body), Some(ShortenEvents::default()));
     }
 
     #[test]

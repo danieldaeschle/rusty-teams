@@ -1118,10 +1118,18 @@ fn open_meeting_for(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = picked.form_times(grid_offset(), &Local);
     // Teams web shortens a meeting made from the grid by Outlook's "end meetings early" setting.
-    let (start, end) = state.read(cx).shorten_events.apply(form.start, form.end);
-    open_new_meeting_at(state, form.date, start, end, window, cx);
+    let (start_minute, end_minute) = state
+        .read(cx)
+        .shorten_events
+        .apply(picked.start_minute, picked.end_minute);
+    let picked = SlotSelection {
+        start_minute,
+        end_minute,
+        ..picked
+    };
+    let form = picked.form_times(grid_offset(), &Local);
+    open_new_meeting_at(state, form.date, form.start, form.end, window, cx);
 }
 
 /// Loading line and one notice per failed source, under the calendar header.
