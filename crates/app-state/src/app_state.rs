@@ -1578,8 +1578,7 @@ impl AppState {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        // Demo moves stay local; a real account needs the engine, or the move would only
-        // live in memory until the next reload.
+        // Demo moves stay local; a real account waits for the sync engine.
         let Some(engine) = self.chat_action_engine(cx) else {
             return;
         };
@@ -1604,8 +1603,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// On failure the store still holds the previous section, so the reload puts the chat or
-    /// channel back where it was.
+    /// Reloads the sidebar; after a failure the store still has the old section.
     fn reload_after_section_change(saved: data::Done, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let failed = section_change_failed(saved.await);
@@ -2299,8 +2297,7 @@ const NO_PERSONAL_PICTURE: &str = "no-picture";
 const NO_PICTURE_LIFETIME: chrono::TimeDelta = chrono::TimeDelta::days(3);
 const MAX_PERSONAL_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
-/// Teams keeps a section change as a move into the new section, or, with no new section,
-/// a removal from the old one.
+/// A move into the new section, or a removal from the old one.
 fn save_section_change(
     engine: &Arc<Engine>,
     conversation_id: &str,
@@ -2320,8 +2317,7 @@ fn save_section_change(
     }
 }
 
-/// Whether the save failed. The error text can name the account's folder ids, so neither the
-/// notice nor the log repeats it.
+/// Whether the save failed; the error text can hold folder ids, so it isn't logged.
 fn section_change_failed(
     saved: Result<Result<(), String>, tokio::sync::oneshot::error::RecvError>,
 ) -> bool {

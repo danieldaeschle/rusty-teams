@@ -255,8 +255,7 @@ impl AppState {
         }
     }
 
-    /// The chat folders a channel can move to: Favorites and the user's own sections, as
-    /// `(folder id, name)`, without the one that holds it now.
+    /// `(folder id, name)` of the sections a channel can move to, minus its current one.
     pub fn channel_move_targets(&self, channel_id: &str) -> Vec<(String, String)> {
         self.directory.move_targets_for(channel_id)
     }
