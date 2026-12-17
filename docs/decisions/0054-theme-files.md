@@ -1,3 +1,9 @@
+---
+status: proposed
+date: 2026-12-17
+superseded-by:
+---
+
 # ADR 0046: Theme files in the user config folder
 
 ## Context
