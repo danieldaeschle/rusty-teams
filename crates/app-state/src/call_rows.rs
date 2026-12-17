@@ -319,10 +319,7 @@ fn recap_date_line(
     format!(
         "{} - {}",
         recap_start_label(clock.offset.at(slot.start)),
-        clock
-            .offset
-            .at(slot.end)
-            .format(app_base::format::clock_format())
+        app_base::format::clock_label(&clock.offset.at(slot.end))
     )
 }
 
@@ -332,7 +329,7 @@ fn recap_start_label(start: DateTime<FixedOffset>) -> String {
         "{}, {} {}",
         format::weekday_name(start.weekday(), format::WeekdayWidth::Full),
         format::long_date_label(start.date_naive()),
-        start.format(format::clock_format())
+        format::clock_label(&start)
     )
 }
 
@@ -344,7 +341,7 @@ fn notice_stamp(time: DateTime<Utc>, clock: &CallClock) -> String {
         format!(
             "{} {}",
             format::weekday_name(local.weekday(), format::WeekdayWidth::Full),
-            local.format(app_base::format::clock_format())
+            app_base::format::clock_label(&local)
         )
     } else {
         format::post_time_label(time, clock.today, clock.offset)

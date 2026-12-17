@@ -744,16 +744,15 @@ where
     Zone::Offset: std::fmt::Display,
 {
     let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
-    let clock = crate::format::clock_format();
     let dated = |time: &DateTime<Zone>| {
         format!(
             "{}, {}",
             crate::format::day_month_label(time.date_naive()),
-            time.format(clock)
+            crate::format::clock_label(time)
         )
     };
     let end_text = if end.date_naive() == start.date_naive() {
-        end.format(clock).to_string()
+        crate::format::clock_label(&end)
     } else {
         dated(&end)
     };

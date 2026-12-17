@@ -1,6 +1,6 @@
 //! Regional format rows: region, time format and first day of week.
 
-use app_base::format::{DateStyle, WeekdayWidth, weekday_name};
+use app_base::format::{DateStyle, WeekdayWidth, clock_label_in, weekday_name};
 use app_base::regional::{ClockPreference, Region, RegionalPrefs, SystemFormat};
 use app_base::ui_locale::tr_with;
 use chrono::{NaiveTime, Weekday};
@@ -133,10 +133,8 @@ fn clock_label(clock: ClockPreference, automatic: DateStyle) -> String {
             automatic.with_twelve_hour(true),
         ),
     };
-    let example = NaiveTime::from_hms_opt(14, 30, 0)
-        .unwrap_or_default()
-        .format(style.clock())
-        .to_string();
+    let afternoon = NaiveTime::from_hms_opt(14, 30, 0).unwrap_or_default();
+    let example = clock_label_in(Some(style), &afternoon);
     tr_with(key, &[("example", &example)])
 }
 

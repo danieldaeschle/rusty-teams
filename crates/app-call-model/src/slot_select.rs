@@ -3,6 +3,7 @@
 //! The grid snaps to its time scale (15, 30 or 60 minutes); a selection stays in one
 //! day because the meeting form has a single date. See ADR 0023.
 
+use app_base::format::clock_label;
 use chrono::{Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone};
 
 use crate::week_grid::{MINUTES_PER_DAY, local_midnight};
@@ -25,12 +26,9 @@ pub struct FormTimes {
 }
 
 impl FormTimes {
-    pub fn label(&self, clock_format: &str) -> String {
-        format!(
-            "{} - {}",
-            self.start.format(clock_format),
-            self.end.format(clock_format)
-        )
+    /// "10:00 - 11:30" on the regional clock.
+    pub fn label(&self) -> String {
+        format!("{} - {}", clock_label(&self.start), clock_label(&self.end))
     }
 }
 
@@ -181,8 +179,12 @@ mod tests {
                 end: time(11, 30),
             }
         );
-        assert_eq!(form.label("%H:%M"), "10:00 - 11:30");
-        assert_eq!(form.label("%-I:%M %p"), "10:00 AM - 11:30 AM");
+        assert_eq!(form.label(), "10:00 - 11:30");
+        app_base::format::set_date_locale(Some("en-US"));
+        assert_eq!(form.label(), "10:00 AM - 11:30 AM");
+        app_base::format::set_date_locale(Some("ko-KR"));
+        assert_eq!(form.label(), "오전 10:00 - 오전 11:30");
+        app_base::format::set_date_locale(None);
     }
 
     #[test]
@@ -191,7 +193,7 @@ mod tests {
         assert_eq!(selection.end_minute, MINUTES_PER_DAY);
         let form = selection.form_times(hours(1), &hours(1));
         assert_eq!(form.end, time(23, 59));
-        assert_eq!(form.label("%H:%M"), "23:00 - 23:59");
+        assert_eq!(form.label(), "23:00 - 23:59");
     }
 
     #[test]

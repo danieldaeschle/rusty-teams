@@ -37,6 +37,8 @@ use crate::theme;
 use crate::views::widgets::icon;
 
 const GUTTER_WIDTH: f32 = 50.;
+/// Room for "오후 11시": a 12-hour clock that writes the hour with units.
+const UNIT_GUTTER_WIDTH: f32 = 60.;
 const HEADER_HEIGHT: f32 = 52.;
 const DAY_HEADER_HEIGHT: f32 = 56.;
 const ALL_DAY_HEIGHT: f32 = 26.;
@@ -462,9 +464,7 @@ impl CalendarView {
         let top = selection.start_minute as f32 / 60. * row;
         let height = (selection.end_minute - selection.start_minute) as f32 / 60. * row;
         // The times New meeting will open with, so the label and the form agree.
-        let label = selection
-            .form_times(grid_offset(), &Local)
-            .label(clock_format());
+        let label = selection.form_times(grid_offset(), &Local).label();
         div()
             .absolute()
             .top(px(top))
@@ -669,7 +669,7 @@ impl CalendarView {
             .flex_none()
             .border_b_1()
             .border_color(theme::border())
-            .child(div().w(px(GUTTER_WIDTH)).flex_none())
+            .child(div().w(px(gutter_width())).flex_none())
             .children(days.iter().map(|day| {
                 let is_today = day.date == today;
                 let (number_color, name_color) = if is_today {
@@ -737,7 +737,7 @@ impl CalendarView {
                 .flex_none()
                 .border_b_1()
                 .border_color(theme::border())
-                .child(div().w(px(GUTTER_WIDTH)).flex_none())
+                .child(div().w(px(gutter_width())).flex_none())
                 .child(
                     div()
                         .relative()
@@ -988,7 +988,7 @@ impl CalendarView {
                     .w_full()
                     .child(
                         v_flex()
-                            .w(px(GUTTER_WIDTH))
+                            .w(px(gutter_width()))
                             .flex_none()
                             .children((0..24).map(|hour| {
                                 div()
@@ -1094,6 +1094,16 @@ impl CalendarView {
                             })
                     })),
             )
+    }
+}
+
+/// Width of the column of hour labels.
+fn gutter_width() -> f32 {
+    let twelve_hour = clock_format().contains("%p");
+    if twelve_hour && format::unit_hour_label(0).is_some() {
+        UNIT_GUTTER_WIDTH
+    } else {
+        GUTTER_WIDTH
     }
 }
 

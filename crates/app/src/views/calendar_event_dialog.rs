@@ -1272,20 +1272,19 @@ fn peek_when_label(event: &CalendarEvent) -> String {
     }
     let weekday = weekday_name(start.weekday(), WeekdayWidth::Short);
     let date = app_base::format::date_label(start.date_naive());
-    let clock = app_base::format::clock_format();
     if start.date_naive() == end.date_naive() {
         format!(
             "{weekday} {date} {} - {}",
-            start.format(clock),
-            end.format(clock)
+            app_base::format::clock_label(&start),
+            app_base::format::clock_label(&end)
         )
     } else {
         // Multi-day timed (Google-style): date + time on both sides.
         format!(
             "{weekday} {date}, {} – {}, {}",
-            start.format(clock),
+            app_base::format::clock_label(&start),
             app_base::format::date_label(end.date_naive()),
-            end.format(clock)
+            app_base::format::clock_label(&end)
         )
     }
 }
