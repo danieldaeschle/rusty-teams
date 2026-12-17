@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs Rusty Teams from its GitHub releases on Linux (x86_64) and macOS (Apple silicon).
 #
-#   curl -fsSL https://danieldaeschle.github.io/rusty-teams/install | sh
-#   curl -fsSL https://danieldaeschle.github.io/rusty-teams/install | sh -s -- --nightly
+#   curl -fsSL https://rusty-teams.app/install.sh | sh
+#   curl -fsSL https://rusty-teams.app/install.sh | sh -s -- --nightly
 #
 # Linux gets the package for its distro (.deb, .rpm or Arch), or the plain binary in
 # ~/.local/share/rusty-teams when there is no such package or no sudo. macOS gets the app in
