@@ -2140,6 +2140,8 @@ pub struct Interactivity {
     pub hovered: Option<bool>,
     pub(crate) tooltip_id: Option<TooltipId>,
     pub(crate) content_size: Size<Pixels>,
+    /// The scroll range from this frame's layout, for clamping wheel deltas.
+    pub(crate) scroll_max: Cell<Point<Pixels>>,
     pub(crate) key_context: Option<KeyContext>,
     pub(crate) focusable: bool,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
@@ -2485,6 +2487,7 @@ impl Interactivity {
                 scroll_offset.y = scroll_offset.y.clamp(-scroll_max.y, px(0.));
             }
 
+            self.scroll_max.set(scroll_max);
             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
                 scroll_handle_state.max_offset = scroll_max;
                 scroll_handle_state.bounds = bounds;
@@ -3333,6 +3336,7 @@ impl Interactivity {
             let overflow = style.overflow;
             let allow_concurrent_scroll = style.allow_concurrent_scroll;
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
+            let scroll_max = self.scroll_max.get();
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
@@ -3376,8 +3380,16 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
-                    scroll_offset.y += delta_y;
-                    scroll_offset.x += delta_x;
+                    // Keep the offset inside the range of the last layout (never
+                    // further out than it already is). Unclamped, a delta past an
+                    // edge moved the offset and re-rendered the view until the next
+                    // prepaint clamped it back, and apps that guarded against that
+                    // had to swallow the event, which starved nested scroll areas.
+                    let clamp = |offset: Pixels, delta: Pixels, max: Pixels| {
+                        (offset + delta).clamp(offset.min(-max), offset.max(Pixels::ZERO))
+                    };
+                    scroll_offset.y = clamp(scroll_offset.y, delta_y, scroll_max.y);
+                    scroll_offset.x = clamp(scroll_offset.x, delta_x, scroll_max.x);
                     if *scroll_offset != old_scroll_offset {
                         cx.notify(current_view);
                     }
