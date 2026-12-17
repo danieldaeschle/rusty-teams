@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use agents::{
     AgentAction, AgentProfile, McpEndpoint, OutputFormat, PanelModelOption, PanelProtocol,
-    PanelSession, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, RunStatus,
-    build_invocation, detect_panel_protocol, list_panel_models, resolve_program, resume_invocation,
-    run,
+    PanelSession, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, RunEvent, RunStatus,
+    RunUpdate, build_invocation, detect_panel_protocol, list_panel_models, resolve_program,
+    resume_invocation, run,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -288,6 +288,10 @@ while True:
         session_id = params.get("sessionId") or session_id
         session_cwd = params.get("cwd") or os.getcwd()
         mcp_urls = [s.get("url") for s in params.get("mcpServers", [])]
+        if "with-history" in session_id:
+            # ACP replays a loaded session's conversation before answering.
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "earlier question"}}}})
+            memory.append("earlier question")
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": session_id}})
     elif method == "session/new":
         session_cwd = params.get("cwd") or os.getcwd()
@@ -355,6 +359,39 @@ while True:
                 if next_msg.get("method") == "session/cancel":
                     emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
                     break
+            continue
+        if "PERMISSION_AFTER_CANCEL" in text:
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "acp-partial"}}}})
+            while True:
+                next_line = sys.stdin.readline()
+                if not next_line:
+                    sys.exit(0)
+                if json.loads(next_line).get("method") == "session/cancel":
+                    break
+            # A permission request still pending when the client cancelled.
+            emit({
+                "jsonrpc": "2.0",
+                "id": "late-perm",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": session_id,
+                    "toolCall": {"toolCallId": "t9", "kind": "read", "_meta": {"mcp": {"serverName": "teams", "toolName": "read_messages"}}},
+                    "options": [{"optionId": "allow-late", "kind": "allow_once"}, {"optionId": "deny-late", "kind": "reject_once"}],
+                },
+            })
+            outcome = await_response("late-perm")["result"]["outcome"]
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "|perm=" + outcome.get("outcome", "") + ":" + outcome.get("optionId", "")}}}})
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "cancelled"}})
+            continue
+        if "HOLD_UNTIL_RELEASED" in text:
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "held"}}}})
+            release = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release")
+            for _ in range(200):
+                if os.path.exists(release):
+                    break
+                time.sleep(0.05)
+            emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "|released"}}}})
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
             continue
 
         if "ACTION_PERMS" in text:
@@ -1077,16 +1114,40 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
         other => panic!("expected completed build action, got {other:?}"),
     }
 
-    // Dropping the stop sender without sending a stop request must NOT abort a healthy ACP action.
-    let (tx_drop, _rx_drop) = mpsc::unbounded_channel();
-    let (stop_tx_drop, stop_rx_drop) = oneshot::channel();
+    // Dropping the stop sender without sending a stop request must NOT abort a healthy ACP action,
+    // also once the turn runs: the sender is dropped only after the agent reports it holds the
+    // prompt, and the agent finishes the turn only after the drop.
+    let (tx_drop, mut rx_drop) = mpsc::unbounded_channel();
+    let (stop_tx_drop, stop_rx_drop) = oneshot::channel::<()>();
+    let drop_plan = build_invocation(
+        &profile,
+        &answer_action,
+        "HOLD_UNTIL_RELEASED",
+        "sid-d",
+        None,
+        None,
+    )
+    .unwrap();
+    let running = tokio::spawn(run(drop_plan, OutputFormat::Acp, tx_drop, stop_rx_drop));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(update) = rx_drop.recv().await {
+            if matches!(&update, RunUpdate::Event(RunEvent::Text(text)) if text.contains("held")) {
+                return;
+            }
+        }
+        panic!("the agent never reported it received the prompt");
+    })
+    .await
+    .unwrap();
     drop(stop_tx_drop);
-    let drop_plan =
-        build_invocation(&profile, &answer_action, "ECHO_PROMPT", "sid-d", None, None).unwrap();
-    let drop_out = run(drop_plan, OutputFormat::Acp, tx_drop, stop_rx_drop).await;
+    std::fs::write(dir.path().join("release"), b"").unwrap();
+    let drop_out = tokio::time::timeout(Duration::from_secs(10), running)
+        .await
+        .unwrap()
+        .unwrap();
     match drop_out.status {
         RunStatus::Completed { final_text } => {
-            assert!(final_text.contains("prompt=ECHO_PROMPT"), "{final_text}");
+            assert!(final_text.contains("held|released"), "{final_text}");
         }
         other => panic!("dropping stop_tx must not abort ACP action, got {other:?}"),
     }
@@ -1455,4 +1516,107 @@ async fn the_acp_test_button_runs_the_configured_command_handshake_not_version()
     };
     let error = agents::probe_acp_agent(&missing).await.unwrap_err();
     assert!(error.contains("cannot start"), "{error}");
+}
+
+#[tokio::test]
+async fn acp_permission_requested_after_stop_is_answered_cancelled() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile: AgentProfile {
+            id: "agy-cancel".to_owned(),
+            name: "ACP Cancel".to_owned(),
+            command: format!("\"{}\" acp", shim.display()),
+            output: OutputFormat::Acp,
+            ..AgentProfile::default()
+        },
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    let interrupt = session.interrupt_handle();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let stopper = tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if matches!(event, PanelSessionEvent::TextDelta(_)) {
+                interrupt.interrupt();
+                break;
+            }
+        }
+    });
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(10),
+        session.ask(
+            "PERMISSION_AFTER_CANCEL".to_owned(),
+            "PERMISSION_AFTER_CANCEL".to_owned(),
+            tx,
+        ),
+    )
+    .await
+    .unwrap();
+    let _ = stopper.await;
+    match outcome {
+        // The tool is one the read-only policy would allow, yet nothing is granted after Stop.
+        PanelTurnOutcome::Interrupted { partial_text, .. } => {
+            assert_eq!(partial_text, "acp-partial|perm=cancelled:");
+        }
+        other => panic!("expected the cancelled turn, got {other:?}"),
+    }
+    session.shutdown();
+}
+
+#[tokio::test]
+async fn acp_reopened_session_gets_the_system_prompt_unless_it_answered_before() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let ask_resumed = |resume: &str| {
+        let mut session = PanelSession::start(PanelSessionConfig {
+            profile: AgentProfile {
+                id: "agy-load".to_owned(),
+                name: "ACP Load".to_owned(),
+                command: format!("\"{}\" acp", shim.display()),
+                output: OutputFormat::Acp,
+                ..AgentProfile::default()
+            },
+            working_dir: dir.path().to_string_lossy().into_owned(),
+            system_prompt: "SYSTEM_RULE_READ_ONLY".to_owned(),
+            resume_session_id: Some(resume.to_owned()),
+            model_override: None,
+            mcp: None,
+            mcp_config_directory: None,
+        });
+        async move {
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let outcome = session
+                .ask(
+                    "SHORT ECHO_PROMPT".to_owned(),
+                    "FRESH ECHO_PROMPT".to_owned(),
+                    tx,
+                )
+                .await;
+            session.shutdown();
+            match outcome {
+                PanelTurnOutcome::Completed { final_text, .. } => final_text,
+                other => panic!("expected completion, got {other:?}"),
+            }
+        }
+    };
+    // Allocated but never asked (its first question was stopped before it was sent): loading it
+    // replays nothing, so the instructions still go with the next question.
+    let empty = ask_resumed("acp-empty-1").await;
+    assert!(empty.contains("SYSTEM_RULE_READ_ONLY"), "{empty}");
+    assert!(empty.contains("SHORT"), "{empty}");
+    // A session that answered before replays its history and keeps the short prompt.
+    let answered = ask_resumed("acp-with-history-1").await;
+    assert!(!answered.contains("SYSTEM_RULE_READ_ONLY"), "{answered}");
+    assert!(answered.contains("SHORT"), "{answered}");
 }

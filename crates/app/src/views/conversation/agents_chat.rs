@@ -409,6 +409,9 @@ struct LivePanelSession {
     /// another session (or none) cannot serve a pane that adopted a different one: it would open a
     /// new session instead of loading the adopted one.
     native_session: Option<String>,
+    /// The store generation the pane had when the actor started. After a New chat in another pane
+    /// the actor still holds pre-reset context: its answer settles, but its session is not adopted.
+    store_generation: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -442,6 +445,10 @@ pub(super) struct AgentsChatPane {
     loaded_destination: Option<String>,
     destination_version: u64,
     session_id: Option<String>,
+    /// The native session the store held when this view last loaded or saved. A session this
+    /// view did not change since is only reported, so a late save (say, a question stopped before
+    /// it was sent) cannot replace a newer session another view stored.
+    stored_session_id: Option<String>,
     /// The store generation this view loaded (bumped by New chat in any view).
     store_generation: u64,
     /// A native session this view left on purpose, until a save records the detach.
@@ -457,6 +464,12 @@ pub(super) struct AgentsChatPane {
     /// Sessions shut down but maybe still tearing down, with the native session each one ran.
     /// Shut-down actors still tearing down: the session each ran, its agent, and its handle.
     retiring_sessions: Vec<(Option<String>, String, agents::PanelInterruptHandle)>,
+    /// Identifies the latest Open in terminal. Closing the panel advances it, so a handoff that is
+    /// still waiting never launches afterwards, even if the panel is reopened quickly.
+    handoff_seq: u64,
+    /// Another pane changed the selected agent: the Ask field's placeholder is refreshed on the
+    /// next render, where a window is at hand.
+    placeholder_stale: bool,
     /// The epoch in which Open in terminal waits for the panel's process to exit.
     handoff_pending: Option<u64>,
     /// Agents already told that the panel runs them without their Codex profile.
@@ -735,6 +748,7 @@ impl ConversationView {
             && saved.handoff_session_id.as_deref() != Some(detached_sid.as_str())
         {
             self.clear_detached_handoff_snapshot(&key, saved.generation, &detached_sid);
+            self.agents_chat.stored_session_id = saved.session_id.clone();
             self.agents_chat.session_id = saved.session_id;
             self.agents_chat.handoff_session_id = saved.handoff_session_id;
             self.agents_chat.sent_initial_context =
@@ -785,6 +799,7 @@ impl ConversationView {
                     && self.agents_chat.handoff_session_id.as_deref()
                         == Some(pending.session_id.as_str())
                 {
+                    self.agents_chat.stored_session_id = saved.session_id.clone();
                     self.agents_chat.session_id = saved.session_id;
                     self.agents_chat.handoff_session_id = saved.handoff_session_id;
                     self.agents_chat.sent_initial_context = saved.context_sent;
@@ -886,6 +901,8 @@ impl ConversationView {
             )
         });
         self.agents_chat.handoff_pending = Some(epoch);
+        self.agents_chat.handoff_seq += 1;
+        let handoff_seq = self.agents_chat.handoff_seq;
         cx.notify();
         cx.spawn(async move |this, cx| {
             // Wait until no process holds the session, collecting again after each round: a pane
@@ -975,7 +992,10 @@ impl ConversationView {
                     cx.notify();
                     return None;
                 }
-                if this.agents_chat.generation != epoch || this.agents_chat.loaded_key != key {
+                if this.agents_chat.generation != epoch
+                    || this.agents_chat.loaded_key != key
+                    || this.agents_chat.handoff_seq != handoff_seq
+                {
                     registry.handing_off.remove(&registry_key);
                     if this.agents_chat.handoff_pending == Some(epoch) {
                         this.agents_chat.handoff_pending = None;
@@ -1143,6 +1163,7 @@ impl ConversationView {
                     || already_gone
                     || this.agents_chat.generation != epoch
                     || this.agents_chat.loaded_key != key
+                    || this.agents_chat.handoff_seq != handoff_seq
                 {
                     let rx = fenced.then(|| {
                         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1286,6 +1307,7 @@ impl ConversationView {
                                 && this.agents_chat.handoff_session_id.as_deref()
                                     == Some(session_id.as_str())
                             {
+                                this.agents_chat.stored_session_id = saved.session_id.clone();
                                 this.agents_chat.session_id = saved.session_id;
                                 this.agents_chat.handoff_session_id = saved.handoff_session_id;
                                 this.agents_chat.sent_initial_context = saved.context_sent;
@@ -1418,6 +1440,7 @@ impl ConversationView {
             }
         } else {
             self.interrupt_agents_chat();
+            self.cancel_pending_handoff();
         }
         cx.notify();
     }
@@ -1425,6 +1448,15 @@ impl ConversationView {
     pub(super) fn close_agents_chat(&mut self) {
         self.agents_chat.open = false;
         self.interrupt_agents_chat();
+        self.cancel_pending_handoff();
+    }
+
+    /// Closing the panel cancels an Open in terminal that has not launched yet. Its next phase sees
+    /// the new sequence and stops; if its detach was already stored, it is rolled back.
+    fn cancel_pending_handoff(&mut self) {
+        if self.agents_chat.handoff_pending.take().is_some() {
+            self.agents_chat.handoff_seq += 1;
+        }
     }
 
     /// Called when agent settings change so editing `chat_agent_id` in Settings updates an open panel.
@@ -1433,10 +1465,30 @@ impl ConversationView {
             return false;
         }
         let changed = self.restore_agents_chat_if_needed(cx);
+        if changed {
+            self.agents_chat.placeholder_stale = true;
+        }
         if self.agents_chat.open {
             self.ensure_agents_chat_models(ModelLoadPolicy::CacheHitOnly, cx);
         }
         changed
+    }
+
+    /// Names the agent the next question goes to, keeping whatever the user typed.
+    pub(super) fn refresh_agents_placeholder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !std::mem::take(&mut self.agents_chat.placeholder_stale) {
+            return;
+        }
+        if let Some(input) = &self.agents_chat.input {
+            let placeholder = input_placeholder(cx);
+            input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        }
     }
 
     fn ensure_agents_chat_models(&mut self, policy: ModelLoadPolicy, cx: &mut Context<Self>) {
@@ -2050,6 +2102,7 @@ impl ConversationView {
             Some(saved) => {
                 pane.sent_initial_context =
                     saved.context_sent || (!saved.turns.is_empty() && saved.session_id.is_some());
+                pane.stored_session_id = saved.session_id.clone();
                 pane.session_id = saved.session_id;
                 pane.store_generation = saved.generation;
                 pane.handoff_session_id = saved.handoff_session_id;
@@ -2062,6 +2115,7 @@ impl ConversationView {
             }
             None => {
                 pane.session_id = None;
+                pane.stored_session_id = None;
                 pane.store_generation = 0;
                 pane.handoff_session_id = None;
                 pane.destination_version = 0;
@@ -2208,6 +2262,21 @@ impl ConversationView {
                 }
             }
         }
+        // This view still runs the session it last saw stored, and another view has replaced or
+        // detached it since: follow the store (a new actor loads its session on the next question).
+        // A running answer keeps its session until it settles.
+        if !cleared_elsewhere
+            && !handed_off
+            && pane.session_id.is_some()
+            && pane.session_id == pane.stored_session_id
+            && committed.session_id != pane.session_id
+            && !pane.turns.iter().any(|turn| turn.answer.is_running())
+        {
+            pane.session_id = committed.session_id.clone();
+            pane.sent_initial_context = committed.context_sent;
+            pane.seen_message_ids.clear();
+        }
+        pane.stored_session_id = committed.session_id.clone();
         if pane.detached_session.is_some() && committed.session_id != pane.detached_session {
             // The store no longer holds the detached session: the detach is done (or moot).
             pane.detached_session = None;
@@ -2322,6 +2391,9 @@ impl ConversationView {
             })
             .collect();
         let session_id = match (&pane.session_id, &pane.detached_session) {
+            (Some(id), _) if pane.stored_session_id.as_ref() == Some(id) => {
+                SessionIdWrite::Observed(id.clone())
+            }
             (Some(id), _) => SessionIdWrite::Set(id.clone()),
             (None, Some(expected)) => SessionIdWrite::Detach {
                 expected: expected.clone(),
@@ -2561,6 +2633,7 @@ impl ConversationView {
             if let Some(stored_sid) = saved.session_id
                 && !registry.is_retired(&agent_id, &stored_sid)
             {
+                self.agents_chat.stored_session_id = Some(stored_sid.clone());
                 self.agents_chat.session_id = Some(stored_sid);
                 self.agents_chat.sent_initial_context =
                     self.agents_chat.sent_initial_context || saved.context_sent;
@@ -2627,6 +2700,7 @@ impl ConversationView {
                 || live.model_override != model_override
                 || live.mcp != endpoint
                 || live.native_session != self.agents_chat.session_id
+                || live.store_generation != self.agents_chat.store_generation
         });
         if needs_new_live {
             self.shutdown_live_session();
@@ -2668,6 +2742,7 @@ impl ConversationView {
                 interrupt,
                 stateful,
                 native_session: self.agents_chat.session_id.clone(),
+                store_generation: self.agents_chat.store_generation,
             });
         }
 
@@ -3139,6 +3214,16 @@ impl ConversationView {
                     }
                     return;
                 }
+                let predates_reset =
+                    self.agents_chat.live_session.as_ref().is_some_and(|live| {
+                        live.store_generation != self.agents_chat.store_generation
+                    });
+                if predates_reset && self.agents_chat.retire_after_turn.is_none() {
+                    // A New chat in another pane ran after this actor started: the session holds
+                    // the old context. The answer settles; the session is retired, not adopted.
+                    self.agents_chat.retire_after_turn = Some(session_id.clone());
+                }
+                let registry = cx.default_global::<PanelSessionRegistry>();
                 if self.agents_chat.retire_after_turn.as_deref() == Some(session_id.as_str())
                     || registry.is_retired(agent_id, &session_id)
                 {
@@ -3226,12 +3311,35 @@ impl ConversationView {
         }
         // A session whose old process could not be confirmed stopped is not adopted below.
         self.harvest_closed_sessions(cx);
+        // An actor started before a New chat in another pane settles its answer, but its session
+        // (reported or not) is never adopted or saved as the new chat's resume target.
+        let predates_reset = self
+            .agents_chat
+            .live_session
+            .as_ref()
+            .is_some_and(|live| live.store_generation != self.agents_chat.store_generation);
+        if predates_reset && self.agents_chat.retire_after_turn.is_none() {
+            match outcome.session_id() {
+                Some(id) => self.agents_chat.retire_after_turn = Some(id.to_owned()),
+                None => {
+                    if let Some(live) = self.agents_chat.live_session.take() {
+                        retire_in_background(&live.interrupt);
+                        self.agents_chat.retiring_sessions.push((
+                            None,
+                            live.agent_id.clone(),
+                            live.interrupt,
+                        ));
+                    }
+                }
+            }
+        }
         let retired = self.retire_session_after_turn(outcome.session_id());
         if hard_timed_out {
             // Detach the wedged transport so the next question reconnects cleanly.
             self.shutdown_live_session();
         }
         if let Some(session_id) = outcome.session_id()
+            && !predates_reset
             && retired.as_deref() != Some(session_id)
             && !cx
                 .default_global::<PanelSessionRegistry>()

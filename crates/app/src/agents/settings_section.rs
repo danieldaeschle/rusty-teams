@@ -326,7 +326,9 @@ impl AgentsSettings {
                             *current = distro;
                         }
                     }
-                    if api_model_changed {
+                    // A panel model override chosen for the old endpoint may not exist on the new
+                    // one: the next question uses the configured model again.
+                    if api_model_changed || endpoint_changed {
                         settings.chat_agent_models.remove(&id);
                     }
                 },
@@ -560,6 +562,9 @@ impl AgentsSettings {
                 |settings| {
                     settings.agents.retain(|agent| agent.id != id);
                     settings.chat_agent_models.remove(&id);
+                    if !settings.retired_agent_ids.contains(&id) {
+                        settings.retired_agent_ids.push(id);
+                    }
                 },
                 cx,
             )
@@ -630,13 +635,13 @@ impl AgentsSettings {
 
     fn add_agent(&mut self, preset: AgentProfile, window: &mut Window, cx: &mut Context<Self>) {
         let mut profile = preset;
-        let existing: Vec<String> = self
-            .runs
-            .read(cx)
-            .settings()
+        let settings = self.runs.read(cx).settings();
+        // Deleted agents' ids stay taken: their panel transcripts are still stored under them.
+        let existing: Vec<String> = settings
             .agents
             .iter()
             .map(|agent| agent.id.clone())
+            .chain(settings.retired_agent_ids.iter().cloned())
             .collect();
         profile.id = unique_id(&profile.id, |candidate| {
             existing.iter().any(|id| id == candidate)

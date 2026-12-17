@@ -368,12 +368,14 @@ pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
         .first()
         .map(|token| normalized_program(token))
         .unwrap_or_default();
+    // Recognized ACP command forms only: an `acp` subcommand right after the program
+    // (`goose acp`) or an `--acp` flag. An `acp` token elsewhere is an argument value
+    // (`python -m acp` runs a module) and leaves a one-shot command one-shot; a custom adapter
+    // can always be chosen explicitly with `OutputFormat::Acp`.
     if program == "agy"
         || program == "copilot"
-        || tokens
-            .iter()
-            .skip(1)
-            .any(|token| token == "acp" || token == "--acp")
+        || tokens.get(1).is_some_and(|token| token == "acp")
+        || tokens.iter().skip(1).any(|token| token == "--acp")
     {
         return PanelProtocol::Acp;
     }
@@ -824,6 +826,24 @@ mod tests {
             ..AgentProfile::default()
         };
         assert_eq!(detect_panel_protocol(&flagged_acp), PanelProtocol::Acp);
+
+        let acp_flag = AgentProfile {
+            command: "my-agent --acp".to_owned(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(detect_panel_protocol(&acp_flag), PanelProtocol::Acp);
+
+        // `acp` as an argument value (a Python module) is not an ACP command form.
+        let module_named_acp = AgentProfile {
+            command: "python -m acp {prompt}".to_owned(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(
+            detect_panel_protocol(&module_named_acp),
+            PanelProtocol::CliOneShot
+        );
     }
 
     #[test]

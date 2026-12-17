@@ -1,7 +1,7 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -31,6 +31,10 @@ use crate::template::split_command;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Best-effort `session/close` after model discovery, bounded apart from discovery itself.
+const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+/// The only ACP protocol version this client speaks.
+const ACP_PROTOCOL_VERSION: u64 = 1;
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// Strict allowlist of user-configured Copilot CLI flags forwarded into read-only ACP sessions.
 /// Dangerous flags such as `--allow-all`, `--yolo`, `--allow-all-tools`, and `--add-dir` are dropped.
@@ -77,10 +81,13 @@ enum StartupResult {
     Ready(AcpProcess),
     Interrupted {
         should_exit: bool,
+        /// The agent rejected the saved session, so it is not reported back as resumable.
+        forget_session: bool,
     },
     Failed(String),
-    /// The saved session could not be reopened because the transport failed (not because the
-    /// agent rejected it). The process is gone; the next question starts a fresh session.
+    /// The saved session can no longer be used: the transport failed while reopening it, or the
+    /// agent rejected it and setting up the fresh replacement then failed. The process is gone;
+    /// the next question starts a fresh session.
     ResumeFailed(String),
 }
 
@@ -337,6 +344,88 @@ async fn maybe_select_model(
     Ok(())
 }
 
+/// Sends `initialize` and checks the agent agreed to ACP v1 before any session request.
+async fn initialize_agent(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+    policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
+) -> Result<Value, String> {
+    // Advertise no client-hosted fs/terminal capabilities. An ACP agent's own built-in tools are
+    // governed by `session/request_permission` (plus any advertised read-only mode).
+    let init_id = writer
+        .send_request(
+            "initialize",
+            json!({
+                "protocolVersion": ACP_PROTOCOL_VERSION,
+                "clientCapabilities": {},
+                "clientInfo": {
+                    "name": "rusty-teams",
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+            }),
+        )
+        .await?;
+    let init_result = wait_for_handshake_response(
+        writer,
+        stdout,
+        line_buf,
+        &init_id,
+        stderr_tail,
+        policy,
+        allowed_root,
+    )
+    .await?;
+    check_protocol_version(&init_result)?;
+    Ok(init_result)
+}
+
+/// ACP has both sides agree on one version: an agent that answers with another one cannot be
+/// driven with v1 session requests. An answer without a version is taken as v1.
+fn check_protocol_version(init_result: &Value) -> Result<(), String> {
+    match init_result.get("protocolVersion") {
+        None => Ok(()),
+        Some(version) if version.as_u64() == Some(ACP_PROTOCOL_VERSION) => Ok(()),
+        Some(version) => Err(format!(
+            "the ACP agent uses protocol version {version}, but Rusty Teams supports only version {ACP_PROTOCOL_VERSION}"
+        )),
+    }
+}
+
+/// The model a fresh session of each ACP command starts with (its default), learned from the
+/// sessions this app run created. A resumed session may restore the model it last used, so when
+/// the user picks Default the actor sets this one again.
+static DEFAULT_MODELS: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn default_model_key(profile: &AgentProfile) -> String {
+    format!("{:?}\n{}", profile.environment, profile.command)
+}
+
+fn remember_default_model(profile: &AgentProfile, fresh_session_result: &Value) {
+    if let Some(model) = current_session_model(fresh_session_result)
+        && let Ok(mut models) = DEFAULT_MODELS.lock()
+    {
+        models.insert(default_model_key(profile), model.to_owned());
+    }
+}
+
+fn known_default_model(profile: &AgentProfile) -> Option<String> {
+    DEFAULT_MODELS
+        .lock()
+        .ok()?
+        .get(&default_model_key(profile))
+        .cloned()
+}
+
+/// True when the session advertises models the client can choose between.
+fn advertises_models(session_result: &Value) -> bool {
+    session_result.pointer("/models/availableModels").is_some()
+        || find_model_config_option_id(session_result).is_some()
+}
+
 /// Queries an ACP agent's `session/new` response for its advertised `models.availableModels`.
 pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
     let config = PanelSessionConfig {
@@ -370,25 +459,11 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     let mut line_buf = Vec::new();
     let policy = AcpPermissionPolicy::PanelReadOnly;
 
-    let result = tokio::time::timeout(MODEL_LIST_TIMEOUT, async {
-        let init_id = writer
-            .send_request(
-                "initialize",
-                json!({
-                    "protocolVersion": 1,
-                    "clientCapabilities": {},
-                    "clientInfo": {
-                        "name": "rusty-teams",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                }),
-            )
-            .await?;
-        let init_result = wait_for_handshake_response(
+    let discovered = tokio::time::timeout(MODEL_LIST_TIMEOUT, async {
+        let init_result = initialize_agent(
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
-            &init_id,
             &stderr_tail,
             policy,
             None,
@@ -405,34 +480,38 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
             None,
         )
         .await?;
-        let models = parse_acp_models(&session_result);
-        // Close the probe session when the adapter advertises `session/close` so discovery does
-        // not leave empty sessions in the adapter's history.
-        if init_result
-            .pointer("/agentCapabilities/sessionCapabilities/close")
-            .is_some()
-            && let Ok(close_id) = writer
-                .send_request("session/close", json!({ "sessionId": session_id }))
-                .await
-        {
-            let _ = tokio::time::timeout(
-                Duration::from_secs(2),
-                wait_for_handshake_response(
-                    &mut writer,
-                    &mut stdout_reader,
-                    &mut line_buf,
-                    &close_id,
-                    &stderr_tail,
-                    policy,
-                    None,
-                ),
-            )
-            .await;
-        }
-        Ok(models)
+        remember_default_model(profile, &session_result);
+        Ok::<_, String>((parse_acp_models(&session_result), session_id, init_result))
     })
     .await
     .unwrap_or_else(|_| Err("ACP agent timed out listing models".to_owned()));
+    // Close the probe session when the adapter advertises `session/close` so discovery does not
+    // leave empty sessions in the adapter's history. The list is already settled: a slow or
+    // failed close, bounded on its own, cannot turn it into an error.
+    if let Ok((_, session_id, init_result)) = &discovered
+        && init_result
+            .pointer("/agentCapabilities/sessionCapabilities/close")
+            .is_some()
+    {
+        let _ = tokio::time::timeout(SESSION_CLOSE_TIMEOUT, async {
+            let close_id = writer
+                .send_request("session/close", json!({ "sessionId": session_id }))
+                .await?;
+            wait_for_handshake_response(
+                &mut writer,
+                &mut stdout_reader,
+                &mut line_buf,
+                &close_id,
+                &stderr_tail,
+                policy,
+                None,
+            )
+            .await
+            .map_err(String::from)
+        })
+        .await;
+    }
+    let result = discovered.map(|(models, ..)| models);
 
     drop(writer);
     kill_child_process(&mut child).await;
@@ -473,24 +552,10 @@ pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
     let result = tokio::time::timeout(PROBE_TIMEOUT, async {
-        let init_id = writer
-            .send_request(
-                "initialize",
-                json!({
-                    "protocolVersion": 1,
-                    "clientCapabilities": {},
-                    "clientInfo": {
-                        "name": "rusty-teams",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                }),
-            )
-            .await?;
-        let init_result = wait_for_handshake_response(
+        let init_result = initialize_agent(
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
-            &init_id,
             &stderr_tail,
             AcpPermissionPolicy::PanelReadOnly,
             None,
@@ -515,10 +580,8 @@ fn probe_summary(init_result: &Value) -> String {
             .filter(|value| !value.is_empty())
     };
     let name = info("title").or_else(|| info("name"));
-    let protocol = init_result
-        .get("protocolVersion")
-        .and_then(Value::as_u64)
-        .unwrap_or(1);
+    // `initialize_agent` already refused any other version.
+    let protocol = ACP_PROTOCOL_VERSION;
     match (name, info("version")) {
         (Some(name), Some(version)) => format!("{name} {version} (ACP v{protocol})"),
         (Some(name), None) => format!("{name} (ACP v{protocol})"),
@@ -584,7 +647,15 @@ fn parse_acp_models(session_result: &Value) -> Vec<PanelModelOption> {
     let Some(config_options) = model_config.get("options").and_then(Value::as_array) else {
         return options;
     };
-    for entry in config_options {
+    // Options may come flat or in groups (`{ group, name, options: [...] }`): take every option
+    // in order either way.
+    let flattened = config_options.iter().flat_map(|entry| {
+        match entry.get("options").and_then(Value::as_array) {
+            Some(group) => group.iter().collect::<Vec<_>>(),
+            None => vec![entry],
+        }
+    });
+    for entry in flattened {
         let Some(id) = entry
             .get("value")
             .or_else(|| entry.get("id"))
@@ -652,29 +723,16 @@ async fn spawn_and_initialize(
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
     let resume_transport_failed = AtomicBool::new(false);
+    // Set once the agent rejected the saved session and startup committed to a fresh one: from
+    // then on the old id is never reported back, whatever happens to the fresh setup.
+    let resume_rejected = AtomicBool::new(false);
 
     let handshake_result = {
         let handshake = async {
-            // Advertise no client-hosted fs/terminal capabilities. Note that an ACP agent's own built-in
-            // tools are governed by `session/request_permission` (plus any advertised read-only mode).
-            let init_id = writer
-                .send_request(
-                    "initialize",
-                    json!({
-                        "protocolVersion": 1,
-                        "clientCapabilities": {},
-                        "clientInfo": {
-                            "name": "rusty-teams",
-                            "version": env!("CARGO_PKG_VERSION"),
-                        },
-                    }),
-                )
-                .await?;
-            let init_result = wait_for_handshake_response(
+            let init_result = initialize_agent(
                 &mut writer,
                 &mut stdout_reader,
                 &mut line_buf,
-                &init_id,
                 &stderr_tail,
                 policy,
                 None,
@@ -687,10 +745,16 @@ async fn spawn_and_initialize(
                 == Some(true);
             let mcp_servers = build_mcp_servers(&init_result, config.mcp.as_ref());
 
+            // Whether a prompt was ever accepted in the session: the agent replays a loaded
+            // session's conversation before answering `session/load`. A session that was only
+            // allocated (its first question stopped before it was sent) replays nothing.
+            let mut replayed_history = false;
             let (session_id, session_result, started_fresh) = if let Some(existing_id) =
                 resume_session_id
                 && supports_load
             {
+                // A failed write is a transport failure like a failed read: the process is
+                // unusable and the saved session is not retried on the next question.
                 let load_id = writer
                     .send_request(
                         "session/load",
@@ -700,8 +764,9 @@ async fn spawn_and_initialize(
                             "mcpServers": mcp_servers,
                         }),
                     )
-                    .await?;
-                match wait_for_handshake_response(
+                    .await
+                    .inspect_err(|_| resume_transport_failed.store(true, Ordering::SeqCst))?;
+                match wait_for_handshake_response_observing(
                     &mut writer,
                     &mut stdout_reader,
                     &mut line_buf,
@@ -709,6 +774,7 @@ async fn spawn_and_initialize(
                     &stderr_tail,
                     policy,
                     None,
+                    &mut replayed_history,
                 )
                 .await
                 {
@@ -727,6 +793,7 @@ async fn spawn_and_initialize(
                         return Err(String::from(error));
                     }
                     Err(_) => {
+                        resume_rejected.store(true, Ordering::SeqCst);
                         let _ = events.send(PanelSessionEvent::SessionReset);
                         let (created_id, result) = create_new_session(
                             &mut writer,
@@ -785,9 +852,33 @@ async fn spawn_and_initialize(
                     None,
                 )
                 .await?;
+            } else if started_fresh {
+                remember_default_model(&config.profile, &session_result);
+            } else if advertises_models(&session_result)
+                && let Some(default) = known_default_model(&config.profile)
+            {
+                // Default was picked: a reopened session may have restored the model it last
+                // used, so set the command's default again. An adapter that refuses keeps going.
+                if let Err(error) = maybe_select_model(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &session_id,
+                    &session_result,
+                    &default,
+                    &stderr_tail,
+                    policy,
+                    None,
+                )
+                .await
+                    && writer.is_poisoned()
+                {
+                    return Err(error);
+                }
             }
 
-            Ok::<(String, bool), String>((session_id, started_fresh))
+            let prompt_accepted = !started_fresh && replayed_history;
+            Ok::<(String, bool, bool), String>((session_id, started_fresh, prompt_accepted))
         };
 
         tokio::pin!(handshake);
@@ -800,29 +891,35 @@ async fn spawn_and_initialize(
                     Some(SessionCommand::Ask { done, .. }) => {
                         let _ = done.send(PanelTurnOutcome::Failed {
                             message: "another question is already running".to_owned(),
-                            session_id: resume_session_id.map(str::to_owned),
+                            session_id: resume_session_id
+                                .filter(|_| !resume_rejected.load(Ordering::SeqCst))
+                                .map(str::to_owned),
                         });
                     }
                 },
                 result = &mut handshake => match result {
-                    Ok(pair) => break Ok(pair),
+                    Ok(started) => break Ok(started),
                     Err(message) => break Err((false, false, message)),
                 }
             }
         }
     };
 
-    let (session_id, started_fresh) = match handshake_result {
-        Ok(pair) => pair,
+    let (session_id, started_fresh, prompt_accepted) = match handshake_result {
+        Ok(started) => started,
         Err((cancelled, should_exit, message)) => {
             drop(writer);
             kill_child_process(&mut child).await;
             stderr_task.abort();
+            let forget_session = resume_rejected.load(Ordering::SeqCst);
             if cancelled {
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                return StartupResult::Interrupted { should_exit };
+                return StartupResult::Interrupted {
+                    should_exit,
+                    forget_session,
+                };
             }
-            if resume_transport_failed.load(Ordering::SeqCst) {
+            if forget_session || resume_transport_failed.load(Ordering::SeqCst) {
                 return StartupResult::ResumeFailed(message);
             }
             return StartupResult::Failed(message);
@@ -840,7 +937,7 @@ async fn spawn_and_initialize(
         stderr_task,
         session_id,
         started_fresh,
-        system_prompt_sent: !started_fresh,
+        system_prompt_sent: prompt_accepted,
     })
 }
 
@@ -890,6 +987,33 @@ async fn wait_for_handshake_response(
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
 ) -> Result<Value, WaitError> {
+    let mut replayed_history = false;
+    wait_for_handshake_response_observing(
+        writer,
+        stdout,
+        line_buf,
+        expected_id,
+        stderr_tail,
+        policy,
+        allowed_root,
+        &mut replayed_history,
+    )
+    .await
+}
+
+/// Like [`wait_for_handshake_response`], and sets `replayed_history` when the agent replays a
+/// message of the conversation (as it does for `session/load`).
+#[allow(clippy::too_many_arguments)]
+async fn wait_for_handshake_response_observing(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    expected_id: &Value,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+    policy: AcpPermissionPolicy,
+    allowed_root: Option<&str>,
+    replayed_history: &mut bool,
+) -> Result<Value, WaitError> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
         let line = tokio::time::timeout_at(deadline, read_bounded_line(stdout, line_buf))
@@ -918,6 +1042,17 @@ async fn wait_for_handshake_response(
                 handle_agent_request(writer, id, &method, &params, policy, allowed_root, false)
                     .await
                     .map_err(WaitError::Transport)?;
+            }
+            Some(IncomingMessage::Notification { method, params })
+                if method == "session/update"
+                    && matches!(
+                        params
+                            .pointer("/update/sessionUpdate")
+                            .and_then(Value::as_str),
+                        Some("user_message_chunk" | "agent_message_chunk")
+                    ) =>
+            {
+                *replayed_history = true;
             }
             _ => {}
         }
@@ -979,7 +1114,13 @@ pub(crate) async fn run_actor(
                             active_session_id = Some(spawned.session_id.clone());
                             process = Some(spawned);
                         }
-                        StartupResult::Interrupted { should_exit } => {
+                        StartupResult::Interrupted {
+                            should_exit,
+                            forget_session,
+                        } => {
+                            if forget_session {
+                                active_session_id = None;
+                            }
                             let _ = done.send(PanelTurnOutcome::Interrupted {
                                 partial_text: String::new(),
                                 session_id: active_session_id.clone(),
@@ -1307,17 +1448,25 @@ async fn run_single_turn(
                                 );
                             }
                             IncomingMessage::Request { id, method, params } => {
-                                if let Err(message) = handle_agent_request(
-                                    &mut proc.writer,
-                                    id,
-                                    &method,
-                                    &params,
-                                    policy,
-                                    allowed_root,
-                                    allow_wakeups,
-                                )
-                                .await
+                                // After `session/cancel`, ACP requires every pending permission
+                                // request to be answered `cancelled`, never with a grant.
+                                let replied = if interrupt_requested
+                                    && method == "session/request_permission"
                                 {
+                                    proc.writer.send_response(id, cancelled_permission()).await
+                                } else {
+                                    handle_agent_request(
+                                        &mut proc.writer,
+                                        id,
+                                        &method,
+                                        &params,
+                                        policy,
+                                        allowed_root,
+                                        allow_wakeups,
+                                    )
+                                    .await
+                                };
+                                if let Err(message) = replied {
                                     return (
                                         PanelTurnOutcome::Failed {
                                             message,
@@ -1413,6 +1562,11 @@ pub(crate) fn permission_response(
             });
         }
     }
+    cancelled_permission()
+}
+
+/// The ACP permission outcome that grants nothing.
+pub(crate) fn cancelled_permission() -> Value {
     json!({
         "outcome": {
             "outcome": "cancelled",
@@ -1599,24 +1753,10 @@ pub(crate) async fn run_oneshot_action(
 
     let ((session_id, supports_load), stop_armed) = {
         let handshake = async {
-            let init_id = writer
-                .send_request(
-                    "initialize",
-                    json!({
-                        "protocolVersion": 1,
-                        "clientCapabilities": {},
-                        "clientInfo": {
-                            "name": "rusty-teams",
-                            "version": env!("CARGO_PKG_VERSION"),
-                        },
-                    }),
-                )
-                .await?;
-            let init_result = wait_for_handshake_response(
+            let init_result = initialize_agent(
                 &mut writer,
                 &mut stdout_reader,
                 &mut line_buf,
-                &init_id,
                 &stderr_tail,
                 policy,
                 Some(cwd.as_str()),
@@ -2064,6 +2204,49 @@ mod tests {
             None
         );
         assert_eq!(normalized_model_override(Some("opus")), Some("opus"));
+    }
+
+    #[test]
+    fn grouped_model_options_are_listed_in_order() {
+        let grouped = parse_acp_models(&json!({
+            "configOptions": [{
+                "id": "model",
+                "category": "model",
+                "currentValue": "opus",
+                "options": [
+                    { "group": "anthropic", "name": "Anthropic", "options": [
+                        { "value": "sonnet", "name": "Sonnet" },
+                        { "value": "opus", "name": "Opus" }
+                    ]},
+                    { "value": "flat", "name": "Flat" },
+                    { "group": "google", "name": "Google", "options": [
+                        { "value": "gemini", "name": "Gemini" }
+                    ]}
+                ]
+            }]
+        }));
+        let ids: Vec<(&str, bool)> = grouped
+            .iter()
+            .map(|model| (model.id.as_str(), model.is_default))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("sonnet", false),
+                ("opus", true),
+                ("flat", false),
+                ("gemini", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn only_acp_v1_is_accepted_at_initialization() {
+        assert!(check_protocol_version(&json!({ "protocolVersion": 1 })).is_ok());
+        assert!(check_protocol_version(&json!({})).is_ok());
+        let error = check_protocol_version(&json!({ "protocolVersion": 2 })).unwrap_err();
+        assert!(error.contains("version 2"), "{error}");
+        assert!(check_protocol_version(&json!({ "protocolVersion": "1" })).is_err());
     }
 
     #[test]

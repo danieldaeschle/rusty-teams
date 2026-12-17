@@ -40,6 +40,9 @@ pub struct AgentSettings {
     /// Model selected in the chat Agents panel, keyed by agent id.
     /// Missing or empty uses the agent's default model.
     pub chat_agent_models: HashMap<String, String>,
+    /// Ids of deleted agents. A new agent never takes one, so it cannot inherit the saved panel
+    /// transcripts and native sessions that are still stored under it.
+    pub retired_agent_ids: Vec<String>,
 }
 
 impl Default for AgentSettings {
@@ -63,6 +66,7 @@ impl Default for AgentSettings {
             show_agents_instead_of_copilot: false,
             chat_agent_id: String::new(),
             chat_agent_models: HashMap::new(),
+            retired_agent_ids: Vec::new(),
         }
     }
 }

@@ -83,8 +83,11 @@ pub enum HandoffWrite {
 pub enum SessionIdWrite {
     /// The view has no session of its own: keep whatever is stored.
     Keep,
-    /// The view runs this session.
+    /// The view runs this session, which it started or adopted since it last saw the store.
     Set(String),
+    /// The view runs the session it last saw stored. It never replaces another session (or a
+    /// detach) stored since; it is kept only when no record is stored.
+    Observed(String),
     /// The view left `expected` on purpose (handed to a terminal, or the agent could not resume
     /// it). Applied only while the store still holds `expected`, so a session another view has
     /// started since is never cleared.
@@ -457,7 +460,9 @@ fn merge_panel_write(
         retain_latest_turns(&mut turns);
         let (session_id, context_sent) = match write.session_id {
             _ if stale => (None, false),
-            SessionIdWrite::Set(id) => (Some(id), write.context_sent),
+            SessionIdWrite::Set(id) | SessionIdWrite::Observed(id) => {
+                (Some(id), write.context_sent)
+            }
             SessionIdWrite::Keep => (None, write.context_sent),
             SessionIdWrite::Detach { .. } => (None, false),
         };
@@ -507,7 +512,9 @@ fn merge_panel_write(
             .collect();
         retain_latest_turns(&mut turns);
         let (session_id, context_sent) = match write.session_id {
-            SessionIdWrite::Set(id) => (Some(id), write.context_sent),
+            SessionIdWrite::Set(id) | SessionIdWrite::Observed(id) => {
+                (Some(id), write.context_sent)
+            }
             SessionIdWrite::Keep => (None, write.context_sent),
             SessionIdWrite::Detach { .. } => (None, false),
         };
@@ -579,6 +586,11 @@ fn merge_panel_write(
             Some(id) => (Some(id), existing.context_sent),
             None => (None, existing.context_sent || write.context_sent),
         },
+        SessionIdWrite::Observed(id) => {
+            let same = existing.session_id.as_deref() == Some(id.as_str());
+            let context_sent = existing.context_sent || (same && write.context_sent);
+            (existing.session_id, context_sent)
+        }
         SessionIdWrite::Detach { expected } => {
             if existing
                 .session_id
@@ -1223,6 +1235,52 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fresh.session_id.as_deref(), Some("sid-2"));
+    }
+
+    #[test]
+    fn a_view_reporting_its_old_session_does_not_replace_a_newer_one() {
+        let store = Store::open_in_memory().unwrap();
+        let set = |id: &str| write(0, SessionIdWrite::Set(id.to_owned()), &[], &[]);
+        upsert_panel_session(&store, set("sid-1")).unwrap();
+        // Another view starts sid-2. This view, which loaded sid-1, stops a question before it
+        // was sent and saves: it only reports sid-1, so sid-2 stays the resume target.
+        upsert_panel_session(&store, set("sid-2")).unwrap();
+        let late = write(
+            0,
+            SessionIdWrite::Observed("sid-1".to_owned()),
+            &[],
+            &[turn("t1", "Stopped", "")],
+        );
+        let saved = upsert_panel_session(&store, late.clone()).unwrap();
+        assert_eq!(saved.session_id.as_deref(), Some("sid-2"));
+        assert_eq!(prompts(&saved), ["Stopped"]);
+
+        // A session another view detached is not brought back either.
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Detach {
+                    expected: "sid-2".to_owned(),
+                },
+                &[],
+                &[],
+            ),
+        )
+        .unwrap();
+        let mut observed_two = late.clone();
+        observed_two.session_id = SessionIdWrite::Observed("sid-2".to_owned());
+        assert_eq!(
+            upsert_panel_session(&store, observed_two)
+                .unwrap()
+                .session_id,
+            None
+        );
+
+        // With no record stored (evicted), the reported session is kept.
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        let saved = upsert_panel_session(&store, late).unwrap();
+        assert_eq!(saved.session_id.as_deref(), Some("sid-1"));
     }
 
     #[test]
