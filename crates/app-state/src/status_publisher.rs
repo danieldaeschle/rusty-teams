@@ -290,6 +290,10 @@ impl StatusBridge {
         // again. The owner marker keeps a stale entry from winning on the next launch.
         let mut clear_document = self.password_in_keyring;
         if password_changed || (!self.password_unread && !self.password_in_keyring) {
+            // Record the document as owner before the keyring is touched. A crash or a
+            // failed keyring write then leaves the document authoritative, so an old
+            // entry can never win on the next launch; a success moves it back below.
+            remember_password_owner(store, false);
             self.password_in_keyring = self.persist_password();
         }
         if !self.password_unread {

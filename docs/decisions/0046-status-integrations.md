@@ -55,13 +55,16 @@ the fallback when the keyring is unavailable (no Secret Service, a failed unlock
 write). A document from before that rule is moved into the keyring on the next launch,
 and the keyring is read only when a server is configured. When a keyring write fails, a
 marker records that the document owns the latest choice, including a cleared password, so
-an older keyring entry can never bring back a password the user replaced or deleted; the
-move to the keyring is retried on the next save, and the document password is only cleared
-when that marker was recorded. A keyring that cannot be read leaves the password unknown
-rather than empty: an unrelated settings save keeps the entry, and only an explicit edit
-touches it. A settings write that fails is reported on the page instead of showing the
-change as recorded. The page masks the password, it is never written to a log, and
-`MqttSettings` masks it in `Debug`, so `{:?}` on the whole document cannot leak it.
+an older keyring entry can never bring back a password the user replaced or deleted. The
+marker moves to the document before the keyring is touched and back to the keyring only
+after the write succeeded and the marker was recorded, so an interrupted save leaves the
+document authoritative instead of hiding the old entry; the document copy is kept until
+that marker is recorded, and the move to the keyring is retried on the next save. A
+keyring that cannot be read leaves the password unknown rather than empty: an unrelated
+settings save keeps the entry, and only an explicit edit touches it. A settings write that
+fails is reported on the page instead of showing the change as recorded. The page masks
+the password, it is never written to a log, and `MqttSettings` masks it in `Debug`, so
+`{:?}` on the whole document cannot leak it.
 
 One retained document holds every value:
 
