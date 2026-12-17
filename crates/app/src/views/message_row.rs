@@ -268,7 +268,7 @@ pub fn bubble_padding_y(compact: bool) -> f32 {
     }
 }
 
-const TOOLBAR_RIGHT_INSET: f32 = 0.;
+pub const TOOLBAR_RIGHT_INSET: f32 = 0.;
 
 fn separator_pill(label: &str, fill: Hsla, text_color: Hsla) -> Div {
     h_flex()

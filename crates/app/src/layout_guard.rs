@@ -220,8 +220,10 @@ mod frames {
         GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
         GROUP_PICTURE_UPLOAD,
     };
+    use crate::views::message_actions::MESSAGE_TOOLBAR_TAG;
     use crate::views::message_row::{
-        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, bubble_padding_y, select_box_selector,
+        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, TOOLBAR_RIGHT_INSET, bubble_padding_y,
+        select_box_selector,
     };
     use crate::views::pin_banner::{BANNER_INSET, PIN_BANNER_TAG};
     use crate::views::post_card::{
@@ -6133,6 +6135,24 @@ mod frames {
             comfy[0],
             comfy[1]
         );
+        visual.simulate_mouse_move(comfy[0].center(), None, Default::default());
+        collect(&mut visual, Some(TIMELINE_TAG));
+        let comfy_toolbar = visual
+            .debug_bounds(MESSAGE_TOOLBAR_TAG)
+            .expect("comfy own hover toolbar");
+        let comfy_timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            (f32::from(comfy_toolbar.right())
+                - (f32::from(comfy[0].right()) - TOOLBAR_RIGHT_INSET))
+                .abs()
+                <= TOLERANCE
+                && comfy_toolbar.left() >= comfy_timeline.left() - px(TOLERANCE)
+                && comfy_toolbar.right() <= comfy_timeline.right() + px(TOLERANCE),
+            "comfy own toolbar keeps its right edge flush inside timeline: toolbar {:?} bubble {:?} timeline {:?}",
+            comfy_toolbar,
+            comfy[0],
+            comfy_timeline
+        );
 
         visual.update(|_, cx| {
             state.update(cx, |state, cx| {
@@ -6144,7 +6164,7 @@ mod frames {
                 );
             });
         });
-        let tags = collect(&mut visual, Some(TIMELINE_TAG));
+        collect(&mut visual, Some(TIMELINE_TAG));
         let compact = bubbles(&mut visual);
         assert!(
             compact.len() >= 2,
@@ -6164,6 +6184,18 @@ mod frames {
             "compact moves own bubble from the right edge to the left: comfy {:?} compact {:?} timeline {:?}",
             comfy[0],
             compact[0],
+            timeline
+        );
+        visual.simulate_mouse_move(compact[0].center(), None, Default::default());
+        let tags = collect(&mut visual, Some(TIMELINE_TAG));
+        let compact_toolbar = visual
+            .debug_bounds(MESSAGE_TOOLBAR_TAG)
+            .expect("compact own hover toolbar");
+        assert!(
+            compact_toolbar.left() >= timeline.left() - px(TOLERANCE)
+                && compact_toolbar.right() <= timeline.right() + px(TOLERANCE),
+            "compact own toolbar stays clamped inside timeline: toolbar {:?} timeline {:?}",
+            compact_toolbar,
             timeline
         );
         let found: Vec<String> = violations(&tags, window, &GUARDED)
