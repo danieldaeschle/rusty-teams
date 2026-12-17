@@ -95,6 +95,8 @@ impl AppState {
             return;
         };
         let generation = self.out_of_office_generation;
+        self.out_of_office_read_seq += 1;
+        let read_seq = self.out_of_office_read_seq;
         let receiver =
             crate::runtime::spawn(async move { engine.remote().mailbox_settings().await });
         cx.spawn(async move |this, cx| {
@@ -119,6 +121,7 @@ impl AppState {
                         }
                     }
                     if state.out_of_office_generation == generation
+                        && state.out_of_office_read_seq == read_seq
                         && let Some(replies) = &mailbox.automatic_replies
                     {
                         state.apply_automatic_replies(replies, cx);

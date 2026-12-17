@@ -2780,3 +2780,4 @@ out_of_office:
   load_failed: "Couldn't load out of office settings"
   saving: "Saving..."
   save_failed: "Couldn't save out of office settings"
+  conflict: "Out of office settings changed in Outlook. Review your edits or save again to overwrite."

@@ -461,6 +461,22 @@ pub(crate) fn apply_effective_out_of_office(
     changed
 }
 
+pub fn check_mailbox_conflict(
+    expected: Option<&AutomaticRepliesSetting>,
+    current: Option<&AutomaticRepliesSetting>,
+) -> Result<(), String> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let Some(current) = current else {
+        return Err(tr("out_of_office.load_failed"));
+    };
+    if expected != current {
+        return Err(tr("out_of_office.conflict"));
+    }
+    Ok(())
+}
+
 impl AppState {
     pub fn apply_automatic_replies(
         &mut self,
@@ -468,6 +484,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let now = Utc::now();
+        self.out_of_office_snapshot = Some(replies.clone());
         let converted = from_mailbox(replies, self.mailbox_time_zone.as_deref(), now);
         let status_changed = self.apply_own_status_out_of_office(&converted, now);
         let presence_changed = self.sync_own_presence_after_out_of_office();
@@ -507,6 +524,8 @@ impl AppState {
             return rx;
         };
         let generation = self.out_of_office_generation;
+        self.out_of_office_read_seq += 1;
+        let read_seq = self.out_of_office_read_seq;
         let receiver = runtime::spawn(async move { engine.remote().mailbox_settings().await });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
@@ -516,7 +535,9 @@ impl AppState {
                     {
                         state.mailbox_time_zone = hours.time_zone.clone();
                     }
-                    if state.out_of_office_generation == generation {
+                    if state.out_of_office_generation == generation
+                        && state.out_of_office_read_seq == read_seq
+                    {
                         let Some(replies) = &mailbox.automatic_replies else {
                             return Err(tr("out_of_office.load_failed"));
                         };
@@ -544,6 +565,16 @@ impl AppState {
         settings: OutOfOfficeSettings,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
+        let expected = self.out_of_office_snapshot.clone();
+        self.save_out_of_office_checked(settings, expected, cx)
+    }
+
+    pub fn save_out_of_office_checked(
+        &mut self,
+        settings: OutOfOfficeSettings,
+        expected: Option<AutomaticRepliesSetting>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>> {
         let (tx, rx) = oneshot::channel();
         if self.mode.read_only {
             let _ = tx.send(Err(tr("state.read_only.status")));
@@ -560,6 +591,7 @@ impl AppState {
         }
         if self.mode.demo {
             self.out_of_office_generation += 1;
+            self.out_of_office_read_seq += 1;
             self.apply_saved_out_of_office(settings, cx);
             let _ = tx.send(Ok(()));
             return rx;
@@ -573,25 +605,71 @@ impl AppState {
             return rx;
         };
         self.out_of_office_generation += 1;
+        self.out_of_office_read_seq += 1;
         self.out_of_office_saving = true;
         self.changed(cx);
         let body = to_mailbox(&settings);
-        let receiver =
-            runtime::spawn(async move { engine.remote().set_automatic_replies(&body).await });
+        let request_body = body.clone();
+        enum SaveOutcome {
+            Saved,
+            Conflict(graph::MailboxSettings),
+            Error(String),
+        }
+        let receiver = runtime::spawn(async move {
+            if let Some(expected) = expected {
+                match engine.remote().mailbox_settings().await {
+                    Ok(mailbox) => {
+                        if let Err(message) = check_mailbox_conflict(
+                            Some(&expected),
+                            mailbox.automatic_replies.as_ref(),
+                        ) {
+                            return if mailbox.automatic_replies.is_some() {
+                                SaveOutcome::Conflict(mailbox)
+                            } else {
+                                SaveOutcome::Error(message)
+                            };
+                        }
+                    }
+                    Err(error) => return SaveOutcome::Error(error.to_string()),
+                }
+            }
+            match engine.remote().set_automatic_replies(&request_body).await {
+                Ok(()) => SaveOutcome::Saved,
+                Err(error) => SaveOutcome::Error(error.to_string()),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             let outcome = match result {
-                Ok(Ok(())) => {
+                Ok(SaveOutcome::Saved) => {
                     let _ = this.update(cx, |state, cx| {
                         state.out_of_office_saving = false;
                         state.out_of_office_generation += 1;
+                        state.out_of_office_read_seq += 1;
+                        state.out_of_office_snapshot = Some(body);
                         state.apply_saved_out_of_office(settings, cx);
                     });
                     Ok(())
                 }
-                Ok(Err(error)) => {
+                Ok(SaveOutcome::Conflict(mailbox)) => {
+                    let _ = this.update(cx, |state, cx| {
+                        state.out_of_office_saving = false;
+                        state.out_of_office_generation += 1;
+                        state.out_of_office_read_seq += 1;
+                        if let Some(hours) = &mailbox.working_hours
+                            && hours.time_zone.is_some()
+                        {
+                            state.mailbox_time_zone = hours.time_zone.clone();
+                        }
+                        if let Some(replies) = &mailbox.automatic_replies {
+                            state.apply_automatic_replies(replies, cx);
+                        }
+                    });
+                    Err(tr("out_of_office.conflict"))
+                }
+                Ok(SaveOutcome::Error(message)) => {
                     let _ = this.update(cx, |state, cx| state.finish_failed_save(cx));
-                    Err(error.to_string())
+                    Err(message)
                 }
                 Err(_) => {
                     let _ = this.update(cx, |state, cx| state.finish_failed_save(cx));
@@ -867,6 +945,25 @@ mod tests {
             "<html><body><p>Edited text</p></body></html>"
         );
         assert_eq!(edited.external_reply_message, raw_external);
+    }
+
+    #[test]
+    fn conflict_check_detects_changed_or_missing_remote_policy() {
+        let base = AutomaticRepliesSetting::default();
+        assert!(check_mailbox_conflict(None, Some(&base)).is_ok());
+        assert!(check_mailbox_conflict(Some(&base), Some(&base)).is_ok());
+        let remote_edited = AutomaticRepliesSetting {
+            status: AutomaticRepliesStatus::AlwaysEnabled,
+            ..base.clone()
+        };
+        assert_eq!(
+            check_mailbox_conflict(Some(&base), Some(&remote_edited)),
+            Err(tr("out_of_office.conflict"))
+        );
+        assert_eq!(
+            check_mailbox_conflict(Some(&base), None),
+            Err(tr("out_of_office.load_failed"))
+        );
     }
 
     #[test]

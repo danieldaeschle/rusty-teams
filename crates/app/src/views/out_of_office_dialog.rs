@@ -44,6 +44,7 @@ struct OutOfOfficeForm {
     loaded_end: DateTime<Utc>,
     raw_internal_html: Option<String>,
     raw_external_html: Option<String>,
+    expected_snapshot: Option<graph::AutomaticRepliesSetting>,
     loading: bool,
     load_failed: bool,
     dirty: bool,
@@ -166,6 +167,7 @@ impl OutOfOfficeForm {
             }),
             cx.observe(&app, |_, _, cx| cx.notify()),
         ];
+        let initial_snapshot = app.read(cx).out_of_office_snapshot.clone();
         let mut form = Self {
             app,
             enabled: initial.enabled,
@@ -182,6 +184,7 @@ impl OutOfOfficeForm {
             loaded_end: initial.end,
             raw_internal_html: initial.raw_internal_html,
             raw_external_html: initial.raw_external_html,
+            expected_snapshot: initial_snapshot,
             loading: false,
             load_failed: false,
             dirty: false,
@@ -246,6 +249,7 @@ impl OutOfOfficeForm {
         self.scheduled = settings.scheduled;
         self.raw_internal_html = settings.raw_internal_html.clone();
         self.raw_external_html = settings.raw_external_html.clone();
+        self.expected_snapshot = self.app.read(cx).out_of_office_snapshot.clone();
         self.internal_input.update(cx, |input, cx| {
             input.set_value(settings.internal_message.clone(), window, cx)
         });
@@ -337,9 +341,10 @@ impl OutOfOfficeForm {
         self.error = None;
         self.saving = true;
         window.refresh();
-        let saved = self
-            .app
-            .update(cx, |state, cx| state.save_out_of_office(settings, cx));
+        let expected = self.expected_snapshot.clone();
+        let saved = self.app.update(cx, |state, cx| {
+            state.save_out_of_office_checked(settings, expected, cx)
+        });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let outcome = saved
@@ -349,6 +354,7 @@ impl OutOfOfficeForm {
                 Ok(()) => window.close_dialog(cx),
                 Err(message) => {
                     form.saving = false;
+                    form.expected_snapshot = form.app.read(cx).out_of_office_snapshot.clone();
                     form.error = Some(message);
                     window.refresh();
                     cx.notify();
