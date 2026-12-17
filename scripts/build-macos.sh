@@ -97,7 +97,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>
     <string>Rusty Teams</string>
     <key>CFBundleIdentifier</key>
-    <string>org.rusty-teams.teams</string>
+    <string>app.rusty-teams.teams</string>
     <key>CFBundleExecutable</key>
     <string>$binary</string>
     <key>CFBundleIconFile</key>

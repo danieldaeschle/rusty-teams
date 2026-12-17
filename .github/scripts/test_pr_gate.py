@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from unittest.mock import ANY, patch
 
 import pr_gate
 from pr_gate import LABEL_ACCEPTED, LABEL_NO_VISUAL, ChangedFile, PullRequest, check, linked_issue_numbers, parse_sections
@@ -40,6 +41,26 @@ def make(title="fix(chat): a sent image no longer blinks", body=GOOD_BODY, files
 
 def missing_keys(pull_request):
     return [item.split("**")[1] for item in check(pull_request)]
+
+
+@patch.dict("os.environ", GITHUB_REPOSITORY=pr_gate.DEFAULT_REPOSITORY)
+class DryRunTests(unittest.TestCase):
+    def test_uses_pull_number_even_when_the_link_ends_in_another_number(self):
+        url = "https://github.com/danieldaeschle/rusty-teams/pull/42"
+        for value in ("42", "#42", url, url + "/", url + "#issuecomment-987", url + "/files?diff=split#r123"):
+            with self.subTest(value=value), patch("sys.argv", ["pr_gate.py", "--dry-run", value]), patch.object(
+                pr_gate, "dry_run", return_value=0
+            ) as dry_run:
+                self.assertEqual(pr_gate.main(), 0)
+                dry_run.assert_called_once_with(ANY, 42)
+
+    def test_rejects_unrelated_links_before_loading_a_pull_request(self):
+        for value in ("typo42", "https://github.com/danieldaeschle/rusty-teams/issues/42", "https://github.com/a/b/pull/42"):
+            with self.subTest(value=value), patch("sys.argv", ["pr_gate.py", "--dry-run", value]), patch.object(
+                pr_gate, "dry_run"
+            ) as dry_run, patch("sys.stderr"):
+                self.assertEqual(pr_gate.main(), 2)
+                dry_run.assert_not_called()
 
 
 class SectionTests(unittest.TestCase):
@@ -118,6 +139,22 @@ class GateTests(unittest.TestCase):
         self.assertIn("Screenshot", missing_keys(make(files=[UI_FILE])))
         with_image = GOOD_BODY + "\n## Screenshot\n\n![chat](https://github.com/user-attachments/assets/abc)\n"
         self.assertEqual(check(make(body=with_image, files=[UI_FILE])), [])
+
+    def test_agent_forms_toasts_and_ui_kit_count_as_ui_code(self):
+        for path in (
+            "crates/app/src/agents/settings_forms.rs",
+            "crates/app/src/notify/toast.rs",
+            "crates/app-ui-kit/src/channel_tabs.rs",
+        ):
+            self.assertIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
+
+    def test_engine_code_needs_no_screenshot(self):
+        for path in (
+            "crates/core/src/engine.rs",
+            "crates/app-state/src/agents/runs/wakeups.rs",
+            "crates/app/src/notify/center.rs",
+        ):
+            self.assertNotIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
 
     def test_ui_change_without_visible_change(self):
         ticked = GOOD_BODY + "\n## Screenshot\n\n- [x] No visible change: only the cache key moved\n"

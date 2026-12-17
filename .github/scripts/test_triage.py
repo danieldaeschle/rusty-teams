@@ -10,7 +10,7 @@ KNOWN = {
     "platform: linux", "platform: windows", "platform: macos",
     "distro: ubuntu", "distro: fedora", "distro: debian", "distro: arch", "distro: opensuse", "distro: cachyos",
     "desktop: gnome", "desktop: kde", "desktop: xfce", "desktop: cosmic", "wm: wayland", "wm: x11",
-    "version: 0.8.0", "version: 0.9.0", "version: 0.9.0-nightly",
+    "version: 0.8", "version: 0.9",
 }  # fmt: skip
 
 
@@ -44,7 +44,7 @@ class IssueTests(unittest.TestCase):
         self.assertEqual(decision.missing, [])
         self.assertEqual(
             labels_of(decision),
-            {"area: chat", "platform: linux", "distro: ubuntu", "desktop: gnome", "wm: wayland", "version: 0.9.0"},
+            {"area: chat", "platform: linux", "distro: ubuntu", "desktop: gnome", "wm: wayland", "version: 0.9"},
         )
         self.assertNotIn("bug", labels_of(decision))
         self.assertNotIn("enhancement", labels_of(decision))
@@ -101,7 +101,7 @@ class IssueTests(unittest.TestCase):
     def test_nightly_version(self):
         body = "## App version\n\nv0.9.0-nightly.20261213\n\n## Operating system\n\nWindows 11\n"
         decision = decide("Bug: calendar does not open", body, [], False)
-        self.assertIn("version: 0.9.0-nightly", decision.add)
+        self.assertIn("version: 0.9", decision.add)
         self.assertEqual(decision.missing, [])
 
     def test_bug_feature_without_a_failure_is_a_feature(self):
@@ -132,7 +132,7 @@ class IssueTests(unittest.TestCase):
         body = "### Operating system\n\nLinux\n\n### Client data\n\n- Version: 0.9.0\n- OS: Fedora 43\n- Desktop: gnome\n- Session: x11\n"
         decision = decide("Bug: calls drop", body, [], False)
         self.assertEqual(decision.missing, [])
-        self.assertLessEqual({"desktop: gnome", "wm: x11", "version: 0.9.0"}, labels_of(decision))
+        self.assertLessEqual({"desktop: gnome", "wm: x11", "version: 0.9"}, labels_of(decision))
 
     def test_os_version_outside_the_form_field(self):
         for system, text in (
@@ -191,9 +191,17 @@ class IssueTests(unittest.TestCase):
                 self.assertLess(time.monotonic() - start, 2)
 
     def test_replaces_an_old_version_label(self):
-        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8.0"], False)
-        self.assertIn("version: 0.9.0", decision.add)
-        self.assertEqual(decision.remove, ["version: 0.8.0"])
+        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8"], False)
+        self.assertIn("version: 0.9", decision.add)
+        self.assertEqual(decision.remove, ["version: 0.8"])
+
+    def test_patch_releases_share_the_minor_label(self):
+        decision = decide("Bug: calls drop", LINUX_BUG.replace("0.9.0", "0.9.3"), ["version: 0.9"], False, opened=False)
+        self.assertEqual((decision.add, decision.remove), ([], []))
+
+    def test_replaces_an_old_patch_label(self):
+        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.9.0"], False, opened=False)
+        self.assertEqual((decision.add, decision.remove), (["version: 0.9"], ["version: 0.9.0"]))
 
     def test_complete_report_clears_needs_info_and_keeps_accepted(self):
         labels = ["status: needs info", "status: accepted"]
@@ -268,14 +276,14 @@ class IssueKindTests(unittest.TestCase):
 
 class EditTests(unittest.TestCase):
     def test_edit_does_not_restore_type_area_or_platform(self):
-        labels = ["bug", "enhancement", "status: backlog", "version: 0.9.0"]
+        labels = ["bug", "enhancement", "status: backlog", "version: 0.9"]
         decision = decide("Bug: chat message fails to send", LINUX_BUG, labels, False, opened=False)
         self.assertEqual((decision.issue_type, decision.add, decision.remove), (None, [], []))
 
     def test_edit_updates_the_version(self):
-        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8.0"], False, opened=False, current_type="Bug")
-        self.assertEqual(decision.add, ["version: 0.9.0"])
-        self.assertEqual(decision.remove, ["version: 0.8.0"])
+        decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8"], False, opened=False, current_type="Bug")
+        self.assertEqual(decision.add, ["version: 0.9"])
+        self.assertEqual(decision.remove, ["version: 0.8"])
 
     def test_edit_keeps_a_needs_info_label_a_maintainer_set(self):
         decision = decide("Bug: calls drop", LINUX_BUG, [LABEL_NEEDS_INFO], False, opened=False, current_type="Bug")
@@ -302,8 +310,8 @@ class EditTests(unittest.TestCase):
 
 class KnownLabelTests(unittest.TestCase):
     def test_unknown_version_still_drops_the_old_label(self):
-        decision = decide("Bug: calls drop", LINUX_BUG.replace("0.9.0", "0.10.2"), ["version: 0.9.0"], False, opened=False)
-        self.assertEqual((decision.add, decision.remove), ([], ["version: 0.9.0"]))
+        decision = decide("Bug: calls drop", LINUX_BUG.replace("0.9.0", "0.10.2"), ["version: 0.9"], False, opened=False)
+        self.assertEqual((decision.add, decision.remove), ([], ["version: 0.9"]))
 
     def test_unknown_version_adds_no_label_and_is_not_missing(self):
         body = LINUX_BUG.replace("0.9.0", "0.10.2-nightly.20261215")
@@ -349,7 +357,7 @@ class PullRequestTests(unittest.TestCase):
         decision = decide("fix(sign-in): Arch login loop", "", [], True)
         self.assertIn("distro: arch", decision.add)
         self.assertIn("platform: linux", decision.add)
-        self.assertNotIn("version: 0.9.0", decision.add)
+        self.assertNotIn("version: 0.9", decision.add)
 
     def test_paths_name_one_platform(self):
         decision = decide("fix(calls): mute stays on", "", [], True, ["crates/calling/src/linux/audio.rs"])

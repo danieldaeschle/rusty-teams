@@ -84,7 +84,7 @@ where
     let local = time.with_timezone(&now.timezone());
     let day = local.date_naive();
     let today = now.date_naive();
-    let clock = local.format(app_base::format::clock_format()).to_string();
+    let clock = app_base::format::clock_label(&local);
     let clock = ("clock", clock.as_str());
     if day == today {
         tr_with("regional.today_at", &[clock])

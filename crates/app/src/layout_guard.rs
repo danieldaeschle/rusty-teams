@@ -656,10 +656,17 @@ mod frames {
 
     fn collect(visual: &mut VisualTestContext, awaited: Option<&'static str>) -> Vec<Tag> {
         let mut frames = 0;
+        // The shell paints its controls underneath the startup splash. Their bounds
+        // exist before the splash has finished fading and stopped intercepting input.
         while frames < SETTLE_FRAMES
+            || visual.debug_bounds("shell/splash").is_some()
             || awaited.is_some_and(|path| visual.debug_bounds(path).is_none())
         {
-            assert!(frames < SETTLE_LIMIT, "{awaited:?} never rendered");
+            assert!(
+                frames < SETTLE_LIMIT,
+                "layout did not settle for {awaited:?} (startup splash present: {})",
+                visual.debug_bounds("shell/splash").is_some()
+            );
             visual.executor().advance_clock(SETTLE_STEP);
             std::thread::sleep(SETTLE_STEP);
             visual.run_until_parked();

@@ -101,11 +101,7 @@ pub struct ReminderUpdate {
 }
 
 pub fn subtitle(toast: &MeetingToast, now: DateTime<Utc>, offset: FixedOffset) -> String {
-    let clock = toast
-        .start
-        .with_timezone(&offset)
-        .format(app_base::format::clock_format())
-        .to_string();
+    let clock = app_base::format::clock_label(&toast.start.with_timezone(&offset));
     match toast.phase {
         ReminderPhase::Started => app_base::ui_locale::tr_with(
             "calls.model.reminder_started",

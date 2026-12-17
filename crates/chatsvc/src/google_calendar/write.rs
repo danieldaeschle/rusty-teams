@@ -32,21 +32,25 @@ impl From<&NewEvent> for GoogleEventDraft {
             subject: event.subject.clone(),
             start: event.start,
             end: event.end,
-            local: event
-                .time_zone_name
-                .as_ref()
-                .and_then(|_| iana_time_zone::get_timezone().ok())
-                .map(|iana_zone| LocalTimes {
-                    start: event.local_start,
-                    end: event.local_end,
-                    iana_zone,
-                }),
+            local: iana_time_zone::get_timezone()
+                .ok()
+                .map(|iana_zone| local_times(event, &chrono::Local, iana_zone)),
             attendees: event.attendees.clone(),
             details: event.details.clone(),
             join_url: None,
             repeat: event.repeat,
             transparent: event.show_as == ShowAs::Free,
         }
+    }
+}
+
+/// Google gets the computer's zone, so the wall-clock times come from that zone too:
+/// `local_start` is in the Outlook mailbox zone, which can differ.
+fn local_times(event: &NewEvent, zone: &impl chrono::TimeZone, iana_zone: String) -> LocalTimes {
+    LocalTimes {
+        start: event.start.with_timezone(zone).naive_local(),
+        end: event.end.with_timezone(zone).naive_local(),
+        iana_zone,
     }
 }
 
@@ -229,5 +233,31 @@ mod tests {
         assert_eq!(google_rsvp_status(Reply::Decline), "declined");
         assert_eq!(google_rsvp_query(true), "sendUpdates=all");
         assert_eq!(google_rsvp_query(false), "sendUpdates=none");
+    }
+
+    #[test]
+    fn google_gets_wall_clock_times_in_the_zone_it_is_sent_with() {
+        // Typed 11:00 on a computer in Pacific time; the Outlook mailbox is in Berlin.
+        let start = chrono::Utc
+            .with_ymd_and_hms(2026, 10, 14, 18, 0, 0)
+            .unwrap();
+        let event = NewEvent {
+            subject: "Planning".into(),
+            start,
+            end: start + chrono::Duration::minutes(30),
+            local_start: start.naive_utc() + chrono::Duration::hours(2),
+            local_end: start.naive_utc() + chrono::Duration::minutes(150),
+            time_zone_name: Some("W. Europe Standard Time".into()),
+            day_shift: 0,
+            attendees: Vec::new(),
+            repeat: Repeat::Weekly,
+            details: String::new(),
+            show_as: ShowAs::Busy,
+        };
+        let pacific = chrono::FixedOffset::west_opt(7 * 3600).unwrap();
+        let local = local_times(&event, &pacific, "America/Los_Angeles".into());
+        assert_eq!(local.start.to_string(), "2026-10-14 11:00:00");
+        assert_eq!(local.end.to_string(), "2026-10-14 11:30:00");
+        assert_eq!(local.iana_zone, "America/Los_Angeles");
     }
 }
