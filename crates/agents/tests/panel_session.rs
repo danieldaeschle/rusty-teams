@@ -724,6 +724,9 @@ async fn shutdown_and_wait_returns_once_the_agent_process_is_gone() {
     // The session object stays alive (as the pane's `Arc` would): only the handle shuts it down.
     // Every other holder of the session sees that it is going away.
     let other_holder = session.interrupt_handle();
+    // Queuing the shutdown publishes it at once, before anything awaits the actor.
+    handle.shutdown();
+    assert!(other_holder.is_shutting_down());
     let confirmed = tokio::time::timeout(
         Duration::from_secs(30),
         handle.shutdown_and_wait(Duration::from_secs(20)),

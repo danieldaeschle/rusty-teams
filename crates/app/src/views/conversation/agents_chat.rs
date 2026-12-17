@@ -80,9 +80,10 @@ struct PanelSessionRegistry {
     /// Being handed to a terminal right now (the old processes are stopping). No pane starts a
     /// turn on them meanwhile; the entry goes when the handoff succeeds or is abandoned.
     handing_off: HashSet<(String, String)>,
-    /// The generation each `(chat id, agent id)` has in this run after New chat: the one the
-    /// store will hold. A pane that still shows another drops the cleared transcript and session
-    /// before it asks or saves.
+    /// The generation of the New chat the store took last for each `(chat id, agent id)` in this
+    /// run. A pane that still shows another drops the cleared transcript and session before it
+    /// asks or saves. A reset that is not stored yet is not published: a pane does not drop its
+    /// history for a reset that may still fail (other panes do not ask meanwhile).
     generations: HashMap<(String, String), u64>,
     /// The New chats of each `(chat id, agent id)` in this run, which `generations` follows.
     resets: HashMap<(String, String), ResetState>,
@@ -103,8 +104,6 @@ struct ResetState {
     pending: Vec<(u64, EntityId)>,
     /// The generation of the reset the store took last, and its place in the store's order.
     stored: Option<(u64, u64)>,
-    /// The generation the store held before the first New chat of this run.
-    base: u64,
 }
 
 impl PanelSessionRegistry {
@@ -138,23 +137,18 @@ impl PanelSessionRegistry {
             .push((agent_id.to_owned(), session_id.to_owned(), handle));
     }
 
-    /// New chat starts: every pane follows its token until the resets settle.
-    fn begin_reset(&mut self, key: (String, String), token: u64, pane: EntityId, previous: u64) {
-        let state = self
-            .resets
-            .entry(key.clone())
-            .or_insert_with(|| ResetState {
-                base: previous,
-                ..ResetState::default()
-            });
-        state.pending.push((token, pane));
-        self.generations.insert(key, token);
+    /// New chat starts. Other panes learn it once it is stored.
+    fn begin_reset(&mut self, key: (String, String), token: u64, pane: EntityId) {
+        self.resets
+            .entry(key)
+            .or_default()
+            .pending
+            .push((token, pane));
     }
 
     /// A New chat's result arrived; `stored` is its generation and place in the store's order
-    /// when it was stored. Results can arrive in another order than the store took the resets,
-    /// and one can fail: while others are pending the panes follow the latest of those, then the
-    /// reset the store took last (or, if none was stored, the generation from before them).
+    /// when it was stored. Results can arrive in another order than the store took the resets:
+    /// the panes follow the reset the store took last. A failed reset publishes nothing.
     fn settle_reset(&mut self, key: &(String, String), token: u64, stored: Option<(u64, u64)>) {
         let Some(state) = self.resets.get_mut(key) else {
             return;
@@ -164,14 +158,19 @@ impl PanelSessionRegistry {
             && state.stored.is_none_or(|(_, last)| sequence > last)
         {
             state.stored = Some((generation, sequence));
+            self.generations.insert(key.clone(), generation);
         }
-        let published = match state.pending.last() {
-            Some((pending, _)) => *pending,
-            None => state
-                .stored
-                .map_or(state.base, |(generation, _)| generation),
-        };
-        self.generations.insert(key.clone(), published);
+    }
+
+    /// The pane's own New chat for the key is not stored yet. Every reset stored so far is older
+    /// than it, so the pane keeps its own generation.
+    fn reset_pending_in(&self, key: &(String, String), pane: EntityId) -> bool {
+        self.resets.get(key).is_some_and(|state| {
+            state
+                .pending
+                .iter()
+                .any(|(_, resetting_pane)| *resetting_pane == pane)
+        })
     }
 
     /// Another pane's New chat for the key is not stored yet.
@@ -251,6 +250,9 @@ fn retire_result(
 /// Starts an actor's orderly shutdown with an abort deadline of its own, so a wedged actor is torn
 /// down even when nothing later waits for it.
 fn retire_in_background(handle: &agents::PanelInterruptHandle) {
+    // Queued now, not in the task: another pane that checks the session before the task runs
+    // already sees the actor going away and waits for it.
+    handle.shutdown();
     let handle = handle.clone();
     drop(runtime::spawn(async move {
         handle.shutdown_and_wait(RETIRE_GRACE).await;
@@ -989,17 +991,19 @@ impl ConversationView {
 
     /// New chat ran for this pane's chat and agent in another pane of this app: drop the cleared
     /// transcript and session before asking or saving, as a commit of the reset would.
-    fn sync_reset_generation(&mut self, cx: &App) {
+    fn sync_reset_generation(&mut self, cx: &Context<Self>) {
         let Some((chat_id, agent_id)) = self.agents_chat.loaded_key.clone() else {
             return;
         };
+        let pane = cx.entity_id();
         let Some(generation) = cx
             .try_global::<PanelSessionRegistry>()
             .and_then(|registry| {
-                registry
-                    .generations
-                    .get(&(chat_id.clone(), agent_id.clone()))
-                    .copied()
+                let key = (chat_id.clone(), agent_id.clone());
+                if registry.reset_pending_in(&key, pane) {
+                    return None;
+                }
+                registry.generations.get(&key).copied()
             })
         else {
             return;
@@ -1115,12 +1119,7 @@ impl ConversationView {
         let pane = cx.entity_id();
         if let Some((chat_id, agent_id)) = &self.agents_chat.loaded_key {
             let registry = cx.default_global::<PanelSessionRegistry>();
-            registry.begin_reset(
-                (chat_id.clone(), agent_id.clone()),
-                generation_token,
-                pane,
-                previous_generation,
-            );
+            registry.begin_reset((chat_id.clone(), agent_id.clone()), generation_token, pane);
             for session in [
                 self.agents_chat.session_id.clone(),
                 self.agents_chat.retire_after_turn.clone(),
@@ -3540,18 +3539,20 @@ mod tests {
         let key = ("chat".to_owned(), "agent".to_owned());
         let (a, b, c) = (EntityId::from(1), EntityId::from(2), EntityId::from(3));
         let mut registry = PanelSessionRegistry::default();
-        registry.begin_reset(key.clone(), 11, a, 5);
-        registry.begin_reset(key.clone(), 22, b, 5);
-        // Both pending: no pane asks, not even one of the two that clicked.
+        registry.begin_reset(key.clone(), 11, a);
+        registry.begin_reset(key.clone(), 22, b);
+        // Both pending: no pane asks, not even one of the two that clicked. Nothing is published
+        // yet, so no pane drops its history for a reset that may still fail.
         assert!(registry.reset_pending_elsewhere(&key, a));
         assert!(registry.reset_pending_elsewhere(&key, b));
         assert!(registry.reset_pending_elsewhere(&key, c));
-        assert_eq!(registry.generations[&key], 22);
+        assert!(!registry.generations.contains_key(&key));
 
-        // A is stored first. B is still pending: the panes keep B's token, which the store will
-        // hold next, and only B may ask.
+        // A is stored first and published. B is still pending: B keeps its own generation (its
+        // reset is stored after A's) and may ask; the third pane may not.
         registry.settle_reset(&key, 11, Some((11, 1)));
-        assert_eq!(registry.generations[&key], 22);
+        assert_eq!(registry.generations[&key], 11);
+        assert!(registry.reset_pending_in(&key, b));
         assert!(!registry.reset_pending_elsewhere(&key, b));
         assert!(registry.reset_pending_elsewhere(&key, c));
 
@@ -3559,27 +3560,20 @@ mod tests {
         registry.settle_reset(&key, 22, Some((22, 2)));
         assert_eq!(registry.generations[&key], 22);
         assert!(!registry.reset_pending_elsewhere(&key, c));
+        assert!(!registry.reset_pending_in(&key, b));
 
         // A late result of an earlier reset does not win over the store's last one.
-        registry.begin_reset(key.clone(), 33, a, 22);
-        registry.begin_reset(key.clone(), 44, b, 22);
+        registry.begin_reset(key.clone(), 33, a);
+        registry.begin_reset(key.clone(), 44, b);
         registry.settle_reset(&key, 44, Some((44, 4)));
         registry.settle_reset(&key, 33, Some((33, 3)));
         assert_eq!(registry.generations[&key], 44);
 
-        // Failed resets fall back to what the store holds, not to a token it never stored.
-        registry.begin_reset(key.clone(), 55, a, 44);
-        registry.begin_reset(key.clone(), 66, b, 55);
-        registry.settle_reset(&key, 66, None);
-        assert_eq!(registry.generations[&key], 55);
+        // A failed reset publishes nothing: the panes keep what the store holds.
+        registry.begin_reset(key.clone(), 55, a);
         registry.settle_reset(&key, 55, None);
         assert_eq!(registry.generations[&key], 44);
-
-        // With nothing stored in this run, a failed reset goes back to the generation before it.
-        let other = ("chat-2".to_owned(), "agent".to_owned());
-        registry.begin_reset(other.clone(), 77, a, 9);
-        registry.settle_reset(&other, 77, None);
-        assert_eq!(registry.generations[&other], 9);
+        assert!(!registry.reset_pending_elsewhere(&key, c));
     }
 
     #[test]
