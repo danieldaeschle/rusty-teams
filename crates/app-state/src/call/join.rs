@@ -1,7 +1,7 @@
 use calling::MeetingTarget;
 use gpui_kit::*;
 use teams_core::{
-    MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
+    ChatMeeting, MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
     parse_meeting_link,
 };
 
@@ -123,12 +123,18 @@ impl AppState {
             return;
         };
         let chat_id = chat_id.to_owned();
-        let receiver = runtime::spawn(async move { engine.meeting_join_url(&chat_id).await });
+        let receiver = runtime::spawn(async move { engine.meeting_join(&chat_id).await });
         cx.spawn(async move |this, cx| {
-            let url = receiver.await.ok().and_then(Result::ok).flatten();
-            this.update(cx, |state, cx| match url {
-                Some(url) => state.join_link(&url, JoinMode::Prejoin, cx),
-                None => state.raise_notice(
+            let join = receiver.await.ok().and_then(Result::ok).flatten();
+            this.update(cx, |state, cx| match join {
+                Some(ChatMeeting { url: Some(url), .. }) => {
+                    state.join_link(&url, JoinMode::Prejoin, cx)
+                }
+                Some(ChatMeeting {
+                    target: Some(target),
+                    ..
+                }) => state.join_resolved_meeting(meeting_target(&target), JoinMode::Prejoin, cx),
+                _ => state.raise_notice(
                     app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
                     None,
                     cx,
