@@ -661,6 +661,7 @@ calls:
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
   chrome:
+    no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
     audio_call: 語音通話
     call_options: 通話選項
@@ -1154,6 +1155,11 @@ agents:
     running: 執行中
     show: 顯示
   settings:
+    command_hint_acp: "啟動 ACP 伺服器的命令。問題會透過 session/prompt 傳送，而不是 {prompt}。"
+    output_acp: "ACP - 即時步驟與工作階段"
+    rewrite_hint_composer: "僅在撰寫區中重寫。Microsoft Copilot 需要授權。"
+    show_agents: "在聊天中顯示代理程式而非 Copilot"
+    show_agents_detail: "從聊天標頭開啟代理程式面板。「撰寫方式」僅會變更撰寫區按鈕。"
     note: "代理程式會收到該訊息、寄件者及最多前 20 則訊息。未經您的確認不會傳送任何內容至 Teams。"
     on_this_computer: 在這台電腦上
     scan_again: 重新掃描
@@ -1556,6 +1562,40 @@ translation:
   see_translation: 查看翻譯
   see_original: 查看原文
 conversation:
+  agents:
+    title: "代理程式"
+    open: "開啟代理程式"
+    close: "關閉代理程式"
+    choose_agent: "選擇代理程式"
+    failed: "%{name} 無法回答："
+    greeting: "詢問代理程式有關此聊天的問題"
+    message_to: "詢問 %{name} 有關此聊天的問題"
+    model_default: "預設"
+    model_loading: "正在載入..."
+    model_refresh: "重新整理模型"
+    new_chat: "新聊天"
+    no_agents: "尚未設定任何代理程式。請在 [設定] > [代理程式] 中新增。"
+    note: "回答只會留在此面板中，不會傳送任何內容到聊天。"
+    open_session: "在終端機中開啟工作階段 (互動式，包含聊天訊息)"
+    reading: "%{name} 正在閱讀聊天..."
+    stop: "停止"
+    stopped: "已停止。"
+    suggest_decisions: "做了哪些決定？"
+    suggest_open: "有哪些未完成事項？"
+    suggest_summary: "摘要此聊天"
+    timed_out: "代理程式花費太久時間，已被停止。"
+    codex_profile_ignored: "代理程式面板執行 %{name} 時不使用其 Codex 設定檔「%{profile}」：codex app-server 不接受設定檔。請在面板的模型選單中選擇模型。"
+    handoff_cancel_rollback_failed: "取消移交後，已儲存的代理程式工作階段仍處於中斷連結狀態 (%{error})。請重新開啟聊天以重試還原。"
+    handoff_in_progress: "此聊天的代理程式工作階段正在終端機中開啟。完成後請再詢問一次。"
+    handoff_rollback_failed: "因為復原移交失敗，已儲存的代理程式工作階段仍處於中斷連結狀態 (%{error})。請重新開啟聊天或按一下 [在終端機中開啟] 以重試還原。"
+    handoff_save_failed: "無法儲存代理程式聊天移交：%{error}"
+    history_save_failed: "無法儲存代理程式聊天記錄：%{error}"
+    insecure_http_warning: "%{name} 使用未加密的 http:// (%{url})。認證資訊與 Teams 聊天內容可能會在網路上被看見。"
+    mcp_unavailable: "無法使用 Teams 工具，因此此回答僅使用聊天訊息：%{error}"
+    reset_in_progress: "新聊天仍在儲存中。請稍後再試。"
+    session_already_handed_off: "此代理程式工作階段已在終端機中開啟。"
+    session_busy_elsewhere: "另一個視窗正在此代理程式工作階段上回答。請等待它完成後再試一次。"
+    stop_unconfirmed: "無法確認此聊天的代理程式先前的處理程序已停止，因此未重新開啟其工作階段。請再詢問一次以開始新的工作階段。"
   tab:
     posts: 貼文
     shared: 共用
@@ -2343,6 +2383,7 @@ channel_dialog:
   private: "私人：僅限特定團隊成員存取"
   standard: "標準：團隊中的所有人皆可存取"
 chat_menu:
+  move_failed: "無法變更區段。"
   all_new_messages: "所有新訊息"
   desktop_match: "符合所有聊天的設定"
   desktop_off: "不要接收桌面通知"

@@ -61,6 +61,9 @@ pub struct AgentProfile {
     pub open_session_command: String,
     pub mcp_config_flag: String,
     pub backend: AgentBackend,
+    /// Advanced by Settings each time the API endpoint is edited, so a later edit back to an
+    /// earlier URL is still a new destination: history saved for the old one is not restored.
+    pub destination_revision: u64,
 }
 
 /// Windows Terminal exists only on Windows; elsewhere a preset has no open session command.
@@ -72,7 +75,49 @@ fn windows_terminal(command: &str) -> String {
     }
 }
 
+/// Normalizes an API endpoint URL for destination fingerprinting: trims whitespace and trailing
+/// slashes, lowercases only the scheme and host, and preserves path/query case as written so
+/// path-case edits on case-sensitive servers clear saved history.
+pub fn normalize_endpoint_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, suffix) = rest.split_at(authority_end);
+        let normalized_authority = match authority.rsplit_once('@') {
+            Some((userinfo, host)) => format!("{userinfo}@{}", host.to_ascii_lowercase()),
+            None => authority.to_ascii_lowercase(),
+        };
+        format!(
+            "{}://{}{}",
+            scheme.to_ascii_lowercase(),
+            normalized_authority,
+            suffix
+        )
+    } else {
+        let host_end = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
+        let (host, suffix) = trimmed.split_at(host_end);
+        format!("{}{}", host.to_ascii_lowercase(), suffix)
+    }
+}
+
 impl AgentProfile {
+    /// Stable recipient fingerprint for API-backed profiles (`None` for local CLI profiles).
+    /// Editing an API profile's endpoint in place changes it (also when the edit returns to an
+    /// earlier URL), so saved Teams-derived Q&A history is never replayed to another server.
+    pub fn destination(&self) -> Option<String> {
+        match &self.backend {
+            AgentBackend::Command => None,
+            AgentBackend::OpenAi { base_url, .. } => {
+                let url = normalize_endpoint_url(base_url);
+                Some(match self.destination_revision {
+                    0 => format!("openai:{url}"),
+                    revision => format!("openai#{revision}:{url}"),
+                })
+            }
+            AgentBackend::Anthropic { .. } => Some("anthropic".to_owned()),
+        }
+    }
+
     /// True when runs of this agent reach the Teams MCP server: through a config flag, or (for
     /// ACP agents) through the MCP servers the session is opened with.
     pub fn uses_teams_mcp(&self) -> bool {
@@ -130,6 +175,7 @@ impl AgentProfile {
             open_session_command: CLAUDE_WSL_OPEN_SESSION.to_string(),
             mcp_config_flag: "--mcp-config".to_string(),
             backend: AgentBackend::Command,
+            destination_revision: 0,
         }
     }
 
@@ -143,6 +189,7 @@ impl AgentProfile {
             open_session_command: windows_terminal("wt.exe -d {cwd} claude --resume {session_id}"),
             mcp_config_flag: "--mcp-config".to_string(),
             backend: AgentBackend::Command,
+            destination_revision: 0,
         }
     }
 
@@ -156,6 +203,7 @@ impl AgentProfile {
             open_session_command: windows_terminal("wt.exe -d {cwd} copilot --resume {session_id}"),
             mcp_config_flag: "--additional-mcp-config".to_string(),
             backend: AgentBackend::Command,
+            destination_revision: 0,
         }
     }
 
@@ -261,6 +309,37 @@ impl AgentProfile {
             open_session_command: COPILOT_WSL_OPEN_SESSION.to_string(),
             mcp_config_flag: "--additional-mcp-config".to_string(),
             backend: AgentBackend::Command,
+            destination_revision: 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn api(base_url: &str, destination_revision: u64) -> AgentProfile {
+        AgentProfile {
+            backend: AgentBackend::OpenAi {
+                base_url: base_url.to_owned(),
+                model: "m".to_owned(),
+                api_key: String::new(),
+            },
+            destination_revision,
+            ..AgentProfile::default()
+        }
+    }
+
+    #[test]
+    fn an_endpoint_edited_back_to_an_earlier_url_is_a_new_destination() {
+        let first = api("https://x.example/v1", 0).destination();
+        assert_eq!(first.as_deref(), Some("openai:https://x.example/v1"));
+        // Host case and a trailing slash do not change where requests go.
+        assert_eq!(api("https://X.example/v1/", 0).destination(), first);
+        // Edited to Y and back to X: two revisions later it no longer matches the old history.
+        let back = api("https://x.example/v1", 2).destination();
+        assert_ne!(back, first);
+        assert_eq!(back.as_deref(), Some("openai#2:https://x.example/v1"));
+        assert_eq!(AgentProfile::default().destination(), None);
     }
 }

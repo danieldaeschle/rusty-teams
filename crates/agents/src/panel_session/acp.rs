@@ -30,6 +30,7 @@ use crate::template::split_command;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// Strict allowlist of user-configured Copilot CLI flags forwarded into read-only ACP sessions.
 /// Dangerous flags such as `--allow-all`, `--yolo`, `--allow-all-tools`, and `--add-dir` are dropped.
@@ -437,6 +438,92 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     kill_child_process(&mut child).await;
     stderr_task.abort();
     result
+}
+
+/// Settings' Test for an ACP agent: starts the configured command and completes a bounded
+/// `initialize` handshake (an ACP server need not accept `--version`). Reports the agent's
+/// advertised name and version when it sends them.
+pub(crate) async fn probe(profile: &AgentProfile) -> Result<String, String> {
+    let config = PanelSessionConfig {
+        profile: profile.clone(),
+        working_dir: "~".to_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    };
+    let invocation = build_acp_invocation(&config)?;
+    let mut command = command_for(&invocation);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        kill_child_process(&mut child).await;
+        return Err("cannot attach to ACP agent pipes".to_owned());
+    };
+    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let mut writer = JsonRpcWriter::new(stdin);
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut line_buf = Vec::new();
+    let result = tokio::time::timeout(PROBE_TIMEOUT, async {
+        let init_id = writer
+            .send_request(
+                "initialize",
+                json!({
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": {
+                        "name": "rusty-teams",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                }),
+            )
+            .await?;
+        let init_result = wait_for_handshake_response(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &init_id,
+            &stderr_tail,
+            AcpPermissionPolicy::PanelReadOnly,
+            None,
+        )
+        .await?;
+        Ok(probe_summary(&init_result))
+    })
+    .await
+    .unwrap_or_else(|_| Err("no ACP answer within 10 seconds".to_owned()));
+    drop(writer);
+    kill_child_process(&mut child).await;
+    stderr_task.abort();
+    result
+}
+
+fn probe_summary(init_result: &Value) -> String {
+    let info = |key: &str| {
+        init_result
+            .pointer(&format!("/agentInfo/{key}"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let name = info("title").or_else(|| info("name"));
+    let protocol = init_result
+        .get("protocolVersion")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    match (name, info("version")) {
+        (Some(name), Some(version)) => format!("{name} {version} (ACP v{protocol})"),
+        (Some(name), None) => format!("{name} (ACP v{protocol})"),
+        _ => format!("ACP v{protocol}"),
+    }
 }
 
 fn parse_acp_models(session_result: &Value) -> Vec<PanelModelOption> {

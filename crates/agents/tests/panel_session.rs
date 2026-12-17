@@ -1428,3 +1428,31 @@ async fn shutdown_and_wait_aborts_an_actor_stuck_on_a_write_and_reports_it_uncon
     let outcome = asking.await.unwrap();
     assert!(matches!(outcome, PanelTurnOutcome::Failed { .. }));
 }
+
+#[tokio::test]
+async fn the_acp_test_button_runs_the_configured_command_handshake_not_version() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "example-acp", &python, FAKE_ACP_SCRIPT);
+    // A server started as `example-acp serve` answers `initialize`; it need not know `--version`.
+    let profile = AgentProfile {
+        id: "example".to_owned(),
+        name: "Example".to_owned(),
+        command: format!("\"{}\" serve", shim.display()),
+        output: OutputFormat::Acp,
+        ..AgentProfile::default()
+    };
+    assert_eq!(
+        agents::probe_acp_agent(&profile).await.as_deref(),
+        Ok("ACP v1")
+    );
+
+    let missing = AgentProfile {
+        command: "rusty-teams-no-such-acp-server serve".to_owned(),
+        ..profile
+    };
+    let error = agents::probe_acp_agent(&missing).await.unwrap_err();
+    assert!(error.contains("cannot start"), "{error}");
+}

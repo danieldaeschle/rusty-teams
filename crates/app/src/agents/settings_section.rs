@@ -275,6 +275,7 @@ impl AgentsSettings {
                     };
                     agent.name = name;
                     let mut api_model_changed = false;
+                    let mut endpoint_changed = false;
                     if agent.is_chat() {
                         match &mut agent.backend {
                             AgentBackend::OpenAi {
@@ -282,6 +283,11 @@ impl AgentsSettings {
                                 model: current,
                                 api_key,
                             } => {
+                                if agents::normalize_endpoint_url(url)
+                                    != agents::normalize_endpoint_url(&base_url)
+                                {
+                                    endpoint_changed = true;
+                                }
                                 *url = base_url;
                                 if *current != model {
                                     api_model_changed = true;
@@ -304,6 +310,10 @@ impl AgentsSettings {
                                 }
                             }
                             AgentBackend::Command => {}
+                        }
+                        if endpoint_changed {
+                            agent.destination_revision =
+                                agent.destination_revision.saturating_add(1);
                         }
                     } else {
                         agent.command = command;
@@ -584,8 +594,13 @@ impl AgentsSettings {
         }
         self.probe = Probe::Running;
         cx.notify();
-        let invocation = agents::version_check_invocation(&profile);
-        let receiver = runtime::spawn(async move { agents::probe(&invocation).await });
+        let receiver = if profile.output == OutputFormat::Acp {
+            // An ACP server may reject `--version`: test the configured command's handshake.
+            runtime::spawn(async move { agents::probe_acp_agent(&profile).await })
+        } else {
+            let invocation = agents::version_check_invocation(&profile);
+            runtime::spawn(async move { agents::probe(&invocation).await })
+        };
         cx.spawn(async move |this, cx| {
             let result = receiver
                 .await

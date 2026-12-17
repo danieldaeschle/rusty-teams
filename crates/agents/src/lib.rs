@@ -38,10 +38,10 @@ pub use panel_session::policy::{
 pub use panel_session::{
     PanelInterruptHandle, PanelModelOption, PanelProtocol, PanelSession, PanelSessionConfig,
     PanelSessionEvent, PanelTurnOutcome, detect_panel_protocol, ignored_panel_profile,
-    is_stateful_panel_profile, list_panel_models,
+    is_stateful_panel_profile, list_panel_models, probe_acp_agent,
 };
 pub use parse::{OutputParser, RunEvent, parse_line};
-pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
+pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat, normalize_endpoint_url};
 pub use runner::{
     RunOutcome, RunStatus, RunUpdate, probe, run, run_stop_invocation, run_stop_invocation_within,
 };

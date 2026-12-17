@@ -420,6 +420,11 @@ pub fn is_stateful_panel_profile(profile: &AgentProfile) -> bool {
     }
 }
 
+/// Settings' Test for an ACP agent: a bounded `initialize` handshake with the configured command.
+pub async fn probe_acp_agent(profile: &AgentProfile) -> Result<String, String> {
+    acp::probe(profile).await
+}
+
 /// Queries the live list of supported models from the agent's native protocol or API.
 pub async fn list_panel_models(profile: &AgentProfile) -> Result<Vec<PanelModelOption>, String> {
     if let AgentBackend::OpenAi { model, .. } | AgentBackend::Anthropic { model, .. } =

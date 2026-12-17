@@ -70,6 +70,10 @@ pub enum HandoffWrite {
     Keep,
     /// Record that `session_id` was handed off to a terminal.
     Set(String),
+    /// An ordinary save reports the marker its view last saw. It never replaces a stored fence (a
+    /// later handoff or rollback may have changed it since); it is kept only when no record is
+    /// stored, so an evicted record does not lose its fence.
+    Observed(String),
     /// Roll back an expected handoff fence when spawning the terminal failed immediately.
     Clear { expected: String },
 }
@@ -461,7 +465,7 @@ fn merge_panel_write(
             None
         } else {
             match write.handoff {
-                HandoffWrite::Set(id) => Some(id),
+                HandoffWrite::Set(id) | HandoffWrite::Observed(id) => Some(id),
                 HandoffWrite::Keep | HandoffWrite::Clear { .. } => None,
             }
         };
@@ -509,7 +513,7 @@ fn merge_panel_write(
         };
         let handoff_session_id = match write.handoff {
             HandoffWrite::Set(id) => Some(id),
-            HandoffWrite::Keep | HandoffWrite::Clear { .. } => None,
+            HandoffWrite::Keep | HandoffWrite::Observed(_) | HandoffWrite::Clear { .. } => None,
         };
         return SavedPanelSession {
             conversation_id: write.conversation_id,
@@ -526,7 +530,7 @@ fn merge_panel_write(
         };
     }
     let next_handoff = match &write.handoff {
-        HandoffWrite::Keep => existing.handoff_session_id.clone(),
+        HandoffWrite::Keep | HandoffWrite::Observed(_) => existing.handoff_session_id.clone(),
         HandoffWrite::Set(id) => Some(id.clone()),
         HandoffWrite::Clear { expected } => {
             if existing.handoff_session_id.as_deref() == Some(expected.as_str()) {
@@ -1219,6 +1223,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fresh.session_id.as_deref(), Some("sid-2"));
+    }
+
+    #[test]
+    fn an_ordinary_save_does_not_replace_a_newer_handoff_fence() {
+        let store = Store::open_in_memory().unwrap();
+        let handoff = |id: &str| {
+            let mut detach = write(
+                0,
+                SessionIdWrite::Detach {
+                    expected: id.to_owned(),
+                },
+                &[],
+                &[],
+            );
+            detach.handoff = HandoffWrite::Set(id.to_owned());
+            detach
+        };
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        upsert_panel_session(&store, handoff("sid-1")).unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-2".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        upsert_panel_session(&store, handoff("sid-2")).unwrap();
+
+        // A pane that last saw the first handoff saves late: the newer fence stays, so sid-2
+        // cannot be resumed after a restart.
+        let mut late = write(0, SessionIdWrite::Keep, &[], &[turn("t1", "Q", "A")]);
+        late.handoff = HandoffWrite::Observed("sid-1".to_owned());
+        let saved = upsert_panel_session(&store, late.clone()).unwrap();
+        assert_eq!(saved.handoff_session_id.as_deref(), Some("sid-2"));
+
+        // Nor does it bring back a fence a rollback cleared.
+        let rolled_back =
+            rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-2", true, false, None)
+                .unwrap()
+                .unwrap();
+        assert_eq!(rolled_back.handoff_session_id, None);
+        assert_eq!(rolled_back.session_id.as_deref(), Some("sid-2"));
+        let saved = upsert_panel_session(&store, late.clone()).unwrap();
+        assert_eq!(saved.handoff_session_id, None);
+        assert_eq!(saved.session_id.as_deref(), Some("sid-2"));
+
+        // With no record stored (evicted), the save keeps the fence it saw.
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        let saved = upsert_panel_session(&store, late).unwrap();
+        assert_eq!(saved.handoff_session_id.as_deref(), Some("sid-1"));
     }
 
     #[test]

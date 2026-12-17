@@ -67,42 +67,8 @@ const STOP_UNCONFIRMED_KEY: &str = "conversation.agents.stop_unconfirmed";
 const SESSION_BUSY_ELSEWHERE_KEY: &str = "conversation.agents.session_busy_elsewhere";
 const SESSION_ALREADY_HANDED_OFF_KEY: &str = "conversation.agents.session_already_handed_off";
 
-/// Normalizes an API endpoint URL for destination fingerprinting: trims whitespace and trailing
-/// slashes, lowercases only the scheme and host, and preserves path/query case as written so
-/// path-case edits on case-sensitive servers clear saved history.
-fn normalize_endpoint_url(base_url: &str) -> String {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if let Some((scheme, rest)) = trimmed.split_once("://") {
-        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let (authority, suffix) = rest.split_at(authority_end);
-        let normalized_authority = match authority.rsplit_once('@') {
-            Some((userinfo, host)) => format!("{userinfo}@{}", host.to_ascii_lowercase()),
-            None => authority.to_ascii_lowercase(),
-        };
-        format!(
-            "{}://{}{}",
-            scheme.to_ascii_lowercase(),
-            normalized_authority,
-            suffix
-        )
-    } else {
-        let host_end = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
-        let (host, suffix) = trimmed.split_at(host_end);
-        format!("{}{}", host.to_ascii_lowercase(), suffix)
-    }
-}
-
-/// Stable recipient fingerprint for API-backed profiles (`None` for local CLI profiles).
-/// Editing an API profile's `base_url` or backend in place changes its destination so saved
-/// Teams-derived Q&A history is never silently replayed to a different server.
 fn profile_destination(profile: &agents::AgentProfile) -> Option<String> {
-    match &profile.backend {
-        agents::AgentBackend::Command => None,
-        agents::AgentBackend::OpenAi { base_url, .. } => {
-            Some(format!("openai:{}", normalize_endpoint_url(base_url)))
-        }
-        agents::AgentBackend::Anthropic { .. } => Some("anthropic".to_owned()),
-    }
+    profile.destination()
 }
 
 /// A failed handoff rollback queued for safe conditional retry on reopen or next action.
@@ -439,6 +405,10 @@ struct LivePanelSession {
     session: Arc<tokio::sync::Mutex<agents::PanelSession>>,
     interrupt: agents::PanelInterruptHandle,
     stateful: bool,
+    /// The native session the actor was started to resume, or last reported. An actor that holds
+    /// another session (or none) cannot serve a pane that adopted a different one: it would open a
+    /// new session instead of loading the adopted one.
+    native_session: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2368,7 +2338,7 @@ impl ConversationView {
             session_id,
             context_sent: pane.sent_initial_context,
             handoff: match &pane.handoff_session_id {
-                Some(id) => HandoffWrite::Set(id.clone()),
+                Some(id) => HandoffWrite::Observed(id.clone()),
                 None => HandoffWrite::Keep,
             },
             destination: pane.loaded_destination.clone(),
@@ -2522,7 +2492,7 @@ impl ConversationView {
                 && self
                     .agents_chat
                     .insecure_http_notices
-                    .insert(normalize_endpoint_url(base_url))
+                    .insert(agents::normalize_endpoint_url(base_url))
             {
                 let warning = tr_with(
                     "conversation.agents.insecure_http_warning",
@@ -2562,14 +2532,39 @@ impl ConversationView {
             && let Some(saved) = find_panel_session(&store, &chat_id, &agent_id)
             && saved.generation == self.agents_chat.store_generation
             && saved.destination == self.agents_chat.loaded_destination
-            && let Some(stored_sid) = saved.session_id
-            && !cx
-                .default_global::<PanelSessionRegistry>()
-                .is_retired(&agent_id, &stored_sid)
         {
-            self.agents_chat.session_id = Some(stored_sid);
-            self.agents_chat.sent_initial_context =
-                self.agents_chat.sent_initial_context || saved.context_sent;
+            // A sibling may be handing the stored session to a terminal: before its detach commits
+            // the record still holds it, after that only the handoff marker does. Either way the
+            // question waits instead of starting a fresh session the failed launch would orphan.
+            let registry = cx.default_global::<PanelSessionRegistry>();
+            let in_handoff = [
+                saved.session_id.as_deref(),
+                saved.handoff_session_id.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|sid| {
+                registry
+                    .handing_off
+                    .contains(&PanelSessionRegistry::key(&agent_id, sid))
+            });
+            if in_handoff {
+                self.settle_agents_chat_failed(
+                    generation,
+                    turn_token,
+                    &turn_id,
+                    tr(HANDOFF_IN_PROGRESS_KEY),
+                    cx,
+                );
+                return;
+            }
+            if let Some(stored_sid) = saved.session_id
+                && !registry.is_retired(&agent_id, &stored_sid)
+            {
+                self.agents_chat.session_id = Some(stored_sid);
+                self.agents_chat.sent_initial_context =
+                    self.agents_chat.sent_initial_context || saved.context_sent;
+            }
         }
         let pending_handoff_sid = self
             .agents_chat
@@ -2631,6 +2626,7 @@ impl ConversationView {
                 || live.profile != profile
                 || live.model_override != model_override
                 || live.mcp != endpoint
+                || live.native_session != self.agents_chat.session_id
         });
         if needs_new_live {
             self.shutdown_live_session();
@@ -2671,6 +2667,7 @@ impl ConversationView {
                 session: Arc::new(tokio::sync::Mutex::new(session)),
                 interrupt,
                 stateful,
+                native_session: self.agents_chat.session_id.clone(),
             });
         }
 
@@ -3114,9 +3111,10 @@ impl ConversationView {
                 self.harvest_closed_sessions(cx);
                 let pane_id = cx.entity_id();
                 let is_busy = self.is_agents_chat_busy();
-                if let Some(live) = &self.agents_chat.live_session
+                if let Some(live) = &mut self.agents_chat.live_session
                     && live.agent_id == agent_id
                 {
+                    live.native_session = Some(session_id.clone());
                     let handle = live.interrupt.clone();
                     let registry = cx.default_global::<PanelSessionRegistry>();
                     registry.register_live(agent_id, &session_id, handle);
@@ -3155,6 +3153,11 @@ impl ConversationView {
             agents::PanelSessionEvent::SessionReset => {
                 // The actor may have forgotten the session because its stop was unconfirmed.
                 self.harvest_closed_sessions(cx);
+                if let Some(live) = &mut self.agents_chat.live_session
+                    && live.agent_id == agent_id
+                {
+                    live.native_session = None;
+                }
                 // The agent could not resume the saved session. Record the detach so a save
                 // clears it, but only while the store still holds that session.
                 if let Some(previous) = self.agents_chat.session_id.take() {
@@ -3235,6 +3238,13 @@ impl ConversationView {
                 .is_retired(agent_id, session_id)
         {
             self.agents_chat.session_id = Some(session_id.to_owned());
+            // The actor holds the id it reported, even without a `SessionReady` (a Claude turn
+            // stopped before `system/init`), so the next question keeps using it.
+            if let Some(live) = &mut self.agents_chat.live_session
+                && live.agent_id == agent_id
+            {
+                live.native_session = Some(session_id.to_owned());
+            }
         }
         let Some(turn) = self
             .agents_chat
