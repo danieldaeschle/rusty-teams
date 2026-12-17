@@ -25,7 +25,7 @@ use crate::invocation::{
     wsl_tracked_launch_args,
 };
 use crate::profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
-use crate::runner::{command_for, run_stop_invocation};
+use crate::runner::command_for;
 use crate::template::split_command;
 
 pub(crate) const STDERR_TAIL_LINES: usize = 20;
@@ -815,7 +815,7 @@ pub(crate) async fn kill_child_process(child: &mut Child) {
             cwd: None,
             stdin: None,
         };
-        run_stop_invocation(&invocation).await;
+        crate::runner::run_stop_invocation(&invocation).await;
     }
     let _ = child.kill().await;
     let _ = child.wait().await;
@@ -828,7 +828,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_stop_helper_that_cannot_run_is_not_a_confirmed_stop() {
-        assert!(!run_stop_invocation(&missing_helper()).await);
+        assert!(!crate::runner::run_stop_invocation(&missing_helper()).await);
     }
 
     fn missing_helper() -> Invocation {
