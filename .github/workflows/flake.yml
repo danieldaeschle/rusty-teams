@@ -69,7 +69,7 @@ jobs:
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
           codesign -d -r- "$app/Contents/MacOS/teams" 2>&1 \
-            | grep -F 'designated => identifier "org.rusty-teams.teams"'
+            | grep -F 'designated => identifier "app.rusty-teams.teams"'
 
       - name: Start with --demo
         if: runner.os == 'macOS'

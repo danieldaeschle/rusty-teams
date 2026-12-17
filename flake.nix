@@ -42,6 +42,7 @@
 
       package =
         pkgs:
+        { stableMacIdentity ? false }:
         let
           inherit (pkgs) rustPlatform stdenv;
           inherit (stdenv.hostPlatform) isLinux isDarwin;
@@ -166,11 +167,18 @@
             lib.optionalString isLinux ''
               patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/teams
             ''
-            + lib.optionalString isDarwin ''
-              rcodesign sign \
-                --code-requirements-file scripts/macos/rusty-teams-identifier.csreq \
-                "$out/Applications/Rusty Teams.app"
-            '';
+            + lib.optionalString isDarwin (
+            if stableMacIdentity then
+              ''
+                rcodesign sign \
+                  --code-requirements-file scripts/macos/rusty-teams-identifier.csreq \
+                  "$out/Applications/Rusty Teams.app"
+              ''
+            else
+              ''
+                rcodesign sign "$out/Applications/Rusty Teams.app"
+              ''
+            );
 
           meta = {
             description = "A fast, native Microsoft Teams chat client";
@@ -183,11 +191,18 @@
     in
     {
       packages = forAllSystems (pkgs: {
-        default = package pkgs;
+        default = package pkgs { };
+      } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+        stableMacIdentity = package pkgs { stableMacIdentity = true; };
       });
 
-      overlays.default = final: _: {
-        rusty-teams = package final;
-      };
+      overlays.default =
+        final: _:
+        {
+          rusty-teams = package final { };
+        }
+        // lib.optionalAttrs final.stdenv.hostPlatform.isDarwin {
+          rusty-teams-stable-mac-identity = package final { stableMacIdentity = true; };
+        };
     };
 }
