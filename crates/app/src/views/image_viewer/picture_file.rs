@@ -282,8 +282,8 @@ fn save(bytes: &[u8], name: &str, parent: Option<&Path>) -> Option<SavedPicture>
     let frames = frame_count(bytes, ANIMATION_MAX_BYTES)?;
     let size = (picture.width(), picture.height());
     let smaller = drawn_size(size);
-    if frames > 1 && smaller.is_some() {
-        // The smaller copy would be a still, which looks like the whole file.
+    if frames > 1 && (turned || smaller.is_some()) {
+        // The copy to draw would be a still, which looks like the whole file.
         return None;
     }
     let folder = match parent {
@@ -448,6 +448,42 @@ mod tests {
         };
         assert!(save(&wide(2), "wide.gif", None).is_none());
         assert!(save(&wide(1), "wide.gif", None).is_some());
+    }
+
+    /// An animated WebP of two frames of 4x2 whose EXIF data asks for `orientation`.
+    fn webp_with_orientation(orientation: u8) -> Vec<u8> {
+        let chunk = |name: &[u8; 4], data: &[u8]| {
+            let mut chunk = name.to_vec();
+            chunk.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            chunk.extend_from_slice(data);
+            chunk.resize(chunk.len().next_multiple_of(2), 0);
+            chunk
+        };
+        let mut still = Vec::new();
+        image::RgbaImage::new(4, 2)
+            .write_to(&mut Cursor::new(&mut still), ImageFormat::WebP)
+            .unwrap();
+        let picture = still.windows(4).position(|name| name == b"VP8L").unwrap();
+        let mut frame = vec![0, 0, 0, 0, 0, 0, 3, 0, 0, 1, 0, 0, 100, 0, 0, 0];
+        frame.extend_from_slice(&still[picture..]);
+        let mut exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+        exif.extend_from_slice(&[orientation, 0, 0, 0, 0, 0, 0, 0]);
+        let body = [
+            b"WEBP".to_vec(),
+            chunk(b"VP8X", &[0x1a, 0, 0, 0, 3, 0, 0, 1, 0, 0]),
+            chunk(b"ANIM", &[0; 6]),
+            chunk(b"ANMF", &frame),
+            chunk(b"ANMF", &frame),
+            chunk(b"EXIF", &exif),
+        ]
+        .concat();
+        chunk(b"RIFF", &body)
+    }
+
+    #[test]
+    fn an_animation_that_has_to_be_turned_is_refused_instead_of_shown_as_a_still() {
+        assert!(save(&webp_with_orientation(1), "wave.webp", None).is_some());
+        assert!(save(&webp_with_orientation(6), "wave.webp", None).is_none());
     }
 
     #[test]
