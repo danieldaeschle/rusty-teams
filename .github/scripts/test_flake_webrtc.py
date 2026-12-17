@@ -1,16 +1,7 @@
 import unittest
+from pathlib import Path
 
-from flake_webrtc import crate_tag, flake_tag, locked_version, retag
-
-CARGO_LOCK = """[[package]]
-name = "webrtc-sys"
-version = "0.3.48"
-
-[[package]]
-name = "webrtc-sys-build"
-version = "0.3.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-"""
+from flake_webrtc import BUILD_CRATE_LIB, crate_tag, flake_tag, retag
 
 FLAKE = """    libwebrtc-x86_64-linux = {
       url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-x64-release.zip";
@@ -22,15 +13,10 @@ FLAKE = """    libwebrtc-x86_64-linux = {
 
 
 class TagTests(unittest.TestCase):
-    def test_reads_the_build_crate_version_not_webrtc_sys(self):
-        self.assertEqual(locked_version(CARGO_LOCK), "0.3.19")
-
-    def test_a_patched_build_crate_is_an_error_not_the_upstream_tag(self):
-        patched = CARGO_LOCK.replace(
-            'source = "registry+https://github.com/rust-lang/crates.io-index"\n', ""
-        )
-        with self.assertRaises(ValueError):
-            locked_version(patched)
+    def test_the_vendored_build_crate_names_a_tag(self):
+        root = Path(__file__).resolve().parents[2]
+        lib_rs = (root / BUILD_CRATE_LIB).read_text(encoding="utf-8")
+        self.assertRegex(crate_tag(lib_rs), r"^webrtc-[0-9a-f]+$")
 
     def test_reads_the_tag_the_crate_downloads(self):
         self.assertEqual(crate_tag('pub const WEBRTC_TAG: &str = "webrtc-89d790b";\n'), "webrtc-89d790b")
