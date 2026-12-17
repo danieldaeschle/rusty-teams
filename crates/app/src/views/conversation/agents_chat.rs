@@ -63,6 +63,9 @@ const RETIRE_GRACE: std::time::Duration = std::time::Duration::from_secs(45);
 const HANDOFF_IN_PROGRESS: &str =
     "This chat's agent session is being opened in a terminal. Ask again once that has finished.";
 
+const RESET_IN_PROGRESS: &str =
+    "New chat is still being saved in another window. Ask again in a moment.";
+
 const STOP_UNCONFIRMED: &str = "The agent's previous process for this chat could not be confirmed stopped, so its session was not reopened. Ask again to start a new session.";
 
 /// Native panel sessions, keyed by `(agent id, session id)` and shared by the main window and
@@ -79,6 +82,12 @@ struct PanelSessionRegistry {
     /// The generation New chat last gave each `(chat id, agent id)` in this run. A pane that still
     /// shows an older one drops the cleared transcript and session before it asks or saves.
     generations: HashMap<(String, String), u64>,
+    /// The store's order of the reset each `generations` entry came from: a result that reaches
+    /// the panes after a later reset's is not published.
+    reset_sequences: HashMap<(String, String), u64>,
+    /// New chat for `(chat id, agent id)` is not stored yet: the token and the pane that runs it.
+    /// Other panes do not ask meanwhile, or the reset would erase their answer.
+    resetting: HashMap<(String, String), (u64, EntityId)>,
     /// Their process could not be confirmed stopped: not even a terminal opens them.
     unconfirmed: HashSet<(String, String)>,
     /// The session each live actor of any pane runs (one entry per actor), so a handoff can stop
@@ -486,8 +495,19 @@ impl ConversationView {
         if session_id.is_empty() || self.is_agents_chat_busy() {
             return;
         }
-        self.harvest_closed_sessions(cx);
+        // New chat in another pane cleared the session the button still showed.
+        self.sync_reset_generation(cx);
         let registry_key = PanelSessionRegistry::key(&agent_id, &session_id);
+        if self.terminal_session_id().as_deref() != Some(session_id.as_str())
+            || cx
+                .default_global::<PanelSessionRegistry>()
+                .retired
+                .contains(&registry_key)
+        {
+            cx.notify();
+            return;
+        }
+        self.harvest_closed_sessions(cx);
         if cx
             .default_global::<PanelSessionRegistry>()
             .unconfirmed
@@ -555,16 +575,26 @@ impl ConversationView {
                 if this.agents_chat.handoff_pending == Some(epoch) {
                     this.agents_chat.handoff_pending = None;
                 }
+                // Stops that actors reported after the last round (or as they closed) count too.
+                this.harvest_closed_sessions(cx);
+                this.sync_reset_generation(cx);
+                let cleared = this.terminal_session_id().as_deref() != Some(session_id.as_str());
                 let registry = cx.default_global::<PanelSessionRegistry>();
-                // This handoff ends here, whatever the outcome. A terminal that an earlier
-                // handoff opened keeps the session (its `handed_off` entry stays).
+                // This handoff ends here, whatever the outcome; nothing below waits, so no pane
+                // can start a turn on the session before the launch decision. A terminal that an
+                // earlier handoff opened keeps the session (its `handed_off` entry stays).
                 registry.handing_off.remove(&registry_key);
                 for session in &unconfirmed {
                     registry
                         .unconfirmed
                         .insert(PanelSessionRegistry::key(&agent_id, session));
                 }
-                if unconfirmed.contains(&session_id) {
+                if cleared || registry.retired.contains(&registry_key) {
+                    // New chat cleared the session while its processes stopped.
+                    cx.notify();
+                    return;
+                }
+                if registry.unconfirmed.contains(&registry_key) {
                     // The old process may still hold the session: a terminal would drive it too.
                     // Nobody reopens it; the store forgets it too.
                     if this.agents_chat.session_id.as_deref() == Some(session_id.as_str())
@@ -852,17 +882,21 @@ impl ConversationView {
         self.agents_chat
             .retiring_sessions
             .retain(|(label, agent, handle)| {
+                // Closure is read first: an actor that closes after it is kept is read again at
+                // the next harvest, so a stop it fails on its way out is never lost.
+                let closed = handle.is_closed();
                 for session in unconfirmed_of(label.as_deref(), handle) {
                     found.push((agent.clone(), session));
                 }
-                !handle.is_closed()
+                !closed
             });
         let registry = cx.default_global::<PanelSessionRegistry>();
         registry.live.retain(|(agent, session, handle)| {
+            let closed = handle.is_closed();
             for session in unconfirmed_of(Some(session), handle) {
                 found.push((agent.clone(), session));
             }
-            !handle.is_closed()
+            !closed
         });
         registry.unconfirmed.extend(found);
     }
@@ -993,11 +1027,16 @@ impl ConversationView {
         // keeps the old record.
         let mut newly_retired = Vec::new();
         let mut previous_shared_generation = None;
+        let pane = cx.entity_id();
         if let Some((chat_id, agent_id)) = &self.agents_chat.loaded_key {
             let registry = cx.default_global::<PanelSessionRegistry>();
             previous_shared_generation = registry
                 .generations
                 .insert((chat_id.clone(), agent_id.clone()), generation_token);
+            registry.resetting.insert(
+                (chat_id.clone(), agent_id.clone()),
+                (generation_token, pane),
+            );
             for session in [
                 self.agents_chat.session_id.clone(),
                 self.agents_chat.retire_after_turn.clone(),
@@ -1049,36 +1088,58 @@ impl ConversationView {
                 cx,
             );
             cx.spawn(async move |this, cx| {
-                let Ok(outcome) = result_rx.await else {
+                let result = result_rx.await;
+                // The shared state is settled even when this pane closed meanwhile.
+                let _ = cx.update(|cx| {
+                    let registry = cx.default_global::<PanelSessionRegistry>();
+                    if registry
+                        .resetting
+                        .get(&key)
+                        .is_some_and(|(token, _)| *token == generation_token)
+                    {
+                        registry.resetting.remove(&key);
+                    }
+                    match &result {
+                        Ok(Ok((committed, sequence))) => {
+                            // Results can arrive in another order than the store took the
+                            // resets: every pane follows the reset the store kept last.
+                            if registry
+                                .reset_sequences
+                                .get(&key)
+                                .is_none_or(|published| sequence > published)
+                            {
+                                registry
+                                    .generations
+                                    .insert(key.clone(), committed.generation);
+                                registry.reset_sequences.insert(key.clone(), *sequence);
+                            }
+                        }
+                        _ => {
+                            // The store kept the old record and its session: so does this app.
+                            if registry.generations.get(&key) == Some(&generation_token) {
+                                match previous_shared_generation {
+                                    Some(previous) => {
+                                        registry.generations.insert(key.clone(), previous)
+                                    }
+                                    None => registry.generations.remove(&key),
+                                };
+                            }
+                            for retired in &newly_retired {
+                                registry.retired.remove(retired);
+                            }
+                        }
+                    }
+                });
+                let Ok(outcome) = result else {
                     return;
                 };
+                let outcome = outcome.map(|(committed, _)| committed);
                 let _ = this.update(cx, |this, cx| {
-                    if let Ok(committed) = &outcome {
-                        // Two panes' resets can reach the store in either order: every pane
-                        // follows the generation the store kept last.
-                        cx.default_global::<PanelSessionRegistry>()
-                            .generations
-                            .insert(key.clone(), committed.generation);
-                    }
-                    if outcome.is_err() {
-                        // The store kept the old record and its session: so does this app.
-                        let registry = cx.default_global::<PanelSessionRegistry>();
-                        if registry.generations.get(&key) == Some(&generation_token) {
-                            match previous_shared_generation {
-                                Some(previous) => {
-                                    registry.generations.insert(key.clone(), previous)
-                                }
-                                None => registry.generations.remove(&key),
-                            };
-                        }
-                        for retired in &newly_retired {
-                            registry.retired.remove(retired);
-                        }
-                        if this.agents_chat.store_generation == generation_token
-                            && this.agents_chat.loaded_key.as_ref() == Some(&key)
-                        {
-                            this.agents_chat.store_generation = previous_generation;
-                        }
+                    if outcome.is_err()
+                        && this.agents_chat.store_generation == generation_token
+                        && this.agents_chat.loaded_key.as_ref() == Some(&key)
+                    {
+                        this.agents_chat.store_generation = previous_generation;
                     }
                     this.apply_panel_commit(&key, seq, epoch, outcome, cx)
                 });
@@ -1566,6 +1627,24 @@ impl ConversationView {
         // Another window cleared this session (New chat) or handed it to a terminal, or its old
         // process could not be confirmed stopped: start a new one instead of resuming it.
         self.harvest_closed_sessions(cx);
+        let pane = cx.entity_id();
+        if cx
+            .default_global::<PanelSessionRegistry>()
+            .resetting
+            .get(&(chat_id.clone(), agent_id.clone()))
+            .is_some_and(|(_, resetting_pane)| *resetting_pane != pane)
+        {
+            // New chat from another pane is not stored yet; this pane's save could land before
+            // it and be erased. The pane that runs it queues its own saves after it.
+            self.settle_agents_chat_failed(
+                generation,
+                turn_token,
+                &turn_id,
+                RESET_IN_PROGRESS.to_owned(),
+                cx,
+            );
+            return;
+        }
         if let Some(session_id) = self.agents_chat.session_id.clone()
             && cx
                 .default_global::<PanelSessionRegistry>()
@@ -1676,7 +1755,21 @@ impl ConversationView {
         // A session shut down earlier may still be tearing down its process; the native session
         // it ran is not resumed again until that has finished.
         let waited_session = self.agents_chat.session_id.clone();
-        let retiring = self.retiring_handles_for(waited_session.as_deref());
+        let mut retiring = self.retiring_handles_for(waited_session.as_deref());
+        // Also an actor another pane is shutting down that ran the same session.
+        if let Some(session_id) = waited_session.as_deref() {
+            for handle in cx
+                .default_global::<PanelSessionRegistry>()
+                .live_handles(&agent_id, session_id)
+            {
+                if handle.is_shutting_down()
+                    && !handle.same_session(&interrupt_handle)
+                    && !retiring.iter().any(|known| known.same_session(&handle))
+                {
+                    retiring.push(handle);
+                }
+            }
+        }
         let task_waited_session = waited_session.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let task_cancelled = Arc::clone(&cancelled);

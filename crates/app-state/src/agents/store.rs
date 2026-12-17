@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use agents::{AgentSettings, SETTINGS_KEY};
 use chrono::{DateTime, Utc};
@@ -18,6 +19,8 @@ pub const PANEL_TURNS_LIMIT: usize = 50;
 pub const PANEL_GENERATIONS_LIMIT: usize = 1000;
 
 static PANEL_SESSIONS_LOCK: Mutex<()> = Mutex::new(());
+/// Counts stored New chat resets, under [`PANEL_SESSIONS_LOCK`].
+static RESET_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedPanelTurn {
@@ -108,6 +111,13 @@ pub fn try_load_panel_sessions(store: &Store) -> Result<Vec<SavedPanelSession>, 
 }
 
 pub fn save_panel_sessions(store: &Store, sessions: &[SavedPanelSession]) -> Result<(), String> {
+    let json = panel_sessions_json(sessions)?;
+    store
+        .set_meta(PANEL_SESSIONS_KEY, &json)
+        .map_err(|error| error.to_string())
+}
+
+fn panel_sessions_json(sessions: &[SavedPanelSession]) -> Result<String, String> {
     let mut trimmed: Vec<SavedPanelSession> = sessions
         .iter()
         .cloned()
@@ -118,10 +128,7 @@ pub fn save_panel_sessions(store: &Store, sessions: &[SavedPanelSession]) -> Res
         .collect();
     trimmed.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
     trimmed.truncate(PANEL_SESSIONS_LIMIT);
-    let json = serde_json::to_string(&trimmed).map_err(|error| error.to_string())?;
-    store
-        .set_meta(PANEL_SESSIONS_KEY, &json)
-        .map_err(|error| error.to_string())
+    serde_json::to_string(&trimmed).map_err(|error| error.to_string())
 }
 
 fn retain_latest_turns(turns: &mut Vec<SavedPanelTurn>) {
@@ -163,12 +170,13 @@ fn panel_generation(
         .map(|entry| entry.generation)
 }
 
-fn record_panel_generation(
+/// The fence list with `generation` recorded for the key, as JSON.
+fn panel_generations_json(
     store: &Store,
     conversation_id: &str,
     agent_id: &str,
     generation: u64,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut generations = try_load_panel_generations(store)?;
     generations
         .retain(|entry| entry.conversation_id != conversation_id || entry.agent_id != agent_id);
@@ -180,10 +188,7 @@ fn record_panel_generation(
     });
     generations.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
     generations.truncate(PANEL_GENERATIONS_LIMIT);
-    let json = serde_json::to_string(&generations).map_err(|error| error.to_string())?;
-    store
-        .set_meta(PANEL_GENERATIONS_KEY, &json)
-        .map_err(|error| error.to_string())
+    serde_json::to_string(&generations).map_err(|error| error.to_string())
 }
 
 /// The stored record for `(conversation_id, agent_id)`. A record cleared by New chat is returned
@@ -362,12 +367,15 @@ fn merge_panel_write(
 /// without waiting for this result). An empty record is left behind and the generation is also
 /// kept apart from the transcripts, so a view that still shows the old transcript cannot save it
 /// back, even after the record is evicted.
+///
+/// Also returns the reset's place in the order resets were stored in this run of the app: the
+/// results can reach the views in another order, and only the latest stored one counts.
 pub fn reset_panel_session(
     store: &Store,
     conversation_id: &str,
     agent_id: &str,
     generation: u64,
-) -> Result<SavedPanelSession, String> {
+) -> Result<(SavedPanelSession, u64), String> {
     let _guard = PANEL_SESSIONS_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -391,12 +399,19 @@ pub fn reset_panel_session(
         updated_at: Utc::now(),
     };
     sessions.push(cleared.clone());
-    save_panel_sessions(store, &sessions)?;
-    // Recorded only once the reset is stored: a failed reset must not leave a fence the view's
-    // rolled-back generation no longer matches. If only this write fails, the record still fences
-    // stale saves until the session limit evicts it.
-    let _ = record_panel_generation(store, conversation_id, agent_id, generation);
-    Ok(cleared)
+    // The cleared record and its fence are stored together or not at all: a fence without the
+    // reset would reject the rolled-back generation, a reset without its fence would forget it
+    // once the record is evicted.
+    let sessions_json = panel_sessions_json(&sessions)?;
+    let generations_json = panel_generations_json(store, conversation_id, agent_id, generation)?;
+    store
+        .set_metas(&[
+            (PANEL_SESSIONS_KEY, &sessions_json),
+            (PANEL_GENERATIONS_KEY, &generations_json),
+        ])
+        .map_err(|error| error.to_string())?;
+    let sequence = RESET_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
+    Ok((cleared, sequence))
 }
 
 pub fn load_settings(store: &Store) -> AgentSettings {
@@ -567,7 +582,7 @@ mod tests {
         assert_eq!(committed.revision, 2);
         assert_eq!(prompts(&committed), ["Summarize", "Follow up"]);
 
-        let cleared = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
         assert_eq!(cleared.generation, 7);
         let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert!(stored.turns.is_empty());
@@ -727,7 +742,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let cleared = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
         assert_eq!(cleared.generation, 7);
 
         // The pop-out still shows the old turn and asked one more question before it learned of
@@ -823,6 +838,19 @@ mod tests {
         let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
         assert_eq!(stored.session_id, None);
         assert_eq!(stored.handoff_session_id, None);
+    }
+
+    #[test]
+    fn new_chat_stores_its_record_and_fence_and_numbers_the_resets() {
+        let store = Store::open_in_memory().unwrap();
+        let (_, first) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let (_, second) = reset_panel_session(&store, "chat-1", "claude", 9).unwrap();
+        // A later stored reset has a later place, whichever result reaches the views first.
+        assert!(second > first);
+        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(stored.generation, 9);
+        let fences = try_load_panel_generations(&store).unwrap();
+        assert_eq!(panel_generation(&fences, "chat-1", "claude"), Some(9));
     }
 
     #[test]

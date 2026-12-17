@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -146,6 +147,7 @@ pub struct PanelInterruptHandle {
     closed: tokio::sync::watch::Receiver<bool>,
     abort: tokio::task::AbortHandle,
     stop_unconfirmed: UnconfirmedSessions,
+    shutting_down: Arc<AtomicBool>,
 }
 
 impl PanelInterruptHandle {
@@ -156,7 +158,14 @@ impl PanelInterruptHandle {
     /// Queues an orderly shutdown. It returns at once: use [`Self::shutdown_and_wait`] when the
     /// caller must know the agent process is gone (before reusing its session elsewhere).
     pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         let _ = self.commands.send(SessionCommand::Shutdown);
+    }
+
+    /// True once a shutdown was queued (by any holder of the session): the actor is going away,
+    /// and its process may still hold its native session until [`Self::is_closed`].
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
     }
 
     /// True when both handles drive the same session actor.
@@ -221,6 +230,7 @@ pub struct PanelSession {
     session_id: Option<String>,
     closed: tokio::sync::watch::Receiver<bool>,
     stop_unconfirmed: UnconfirmedSessions,
+    shutting_down: Arc<AtomicBool>,
     _task: tokio::task::JoinHandle<()>,
 }
 
@@ -263,6 +273,7 @@ impl PanelSession {
             session_id,
             closed: closed_rx,
             stop_unconfirmed,
+            shutting_down: Arc::default(),
             _task: task,
         }
     }
@@ -286,6 +297,7 @@ impl PanelSession {
             closed: self.closed.clone(),
             abort: self._task.abort_handle(),
             stop_unconfirmed: Arc::clone(&self.stop_unconfirmed),
+            shutting_down: Arc::clone(&self.shutting_down),
         }
     }
 
@@ -332,12 +344,14 @@ impl PanelSession {
     }
 
     pub fn shutdown(&mut self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         let _ = self.commands.send(SessionCommand::Shutdown);
     }
 }
 
 impl Drop for PanelSession {
     fn drop(&mut self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         let _ = self.commands.send(SessionCommand::Shutdown);
     }
 }

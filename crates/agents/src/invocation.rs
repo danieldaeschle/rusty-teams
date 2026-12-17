@@ -7,9 +7,10 @@ use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split
 
 pub(crate) const WSL_PROGRAM: &str = "wsl.exe";
 /// Kills the headless agent processes of session `$1`. Exits 0 only when it could look for them
-/// and every match is gone: a missing `pgrep`, a failed search or a process that survives `kill`
-/// is a failure, so the caller never takes a stop as confirmed when it was not.
-const APP_STOP_SCRIPT: &str = r#"command -v pgrep >/dev/null 2>&1 || exit 3; pids=$(pgrep -f -- "$1"); rc=$?; [ "$rc" -le 1 ] || exit "$rc"; fail=0; for p in $pids; do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) ;; *"--resume $1 "*) case "$c" in *--fork-session*) continue;; esac;; *) continue;; esac; kill -9 "$p" 2>/dev/null || ! kill -0 "$p" 2>/dev/null || fail=1; done; exit "$fail""#;
+/// and every match is gone: a missing `pgrep` or `tr`, a failed search, a match whose command line
+/// cannot be read while it still runs, or a process that survives `kill` is a failure, so the
+/// caller never takes a stop as confirmed when it was not.
+const APP_STOP_SCRIPT: &str = r#"command -v pgrep >/dev/null 2>&1 || exit 3; command -v tr >/dev/null 2>&1 || exit 3; pids=$(pgrep -f -- "$1"); rc=$?; [ "$rc" -le 1 ] || exit "$rc"; fail=0; for p in $pids; do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || { kill -0 "$p" 2>/dev/null && fail=1; continue; }; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) ;; *"--resume $1 "*) case "$c" in *--fork-session*) continue;; esac;; *) continue;; esac; kill -9 "$p" 2>/dev/null || ! kill -0 "$p" 2>/dev/null || fail=1; done; exit "$fail""#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
 pub(crate) const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
@@ -1045,6 +1046,31 @@ mod tests {
                 .args(["-c", APP_STOP_SCRIPT, "sh", "sid-missing-pgrep"])
                 .status()
                 .unwrap();
+            assert!(!status.success());
+        }
+
+        #[test]
+        fn the_app_stop_fails_when_it_cannot_read_command_lines() {
+            // pgrep alone is not enough: without `tr` no match could be checked or killed.
+            let Ok(found) = std::process::Command::new("sh")
+                .args(["-c", "command -v pgrep"])
+                .output()
+            else {
+                return;
+            };
+            let pgrep = String::from_utf8_lossy(&found.stdout).trim().to_owned();
+            if pgrep.is_empty() {
+                return;
+            }
+            let bin = std::env::temp_dir().join(format!("app-stop-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(&pgrep, bin.join("pgrep")).unwrap();
+            let status = std::process::Command::new("/bin/sh")
+                .env("PATH", &bin)
+                .args(["-c", APP_STOP_SCRIPT, "sh", "sid-missing-tr"])
+                .status()
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&bin);
             assert!(!status.success());
         }
 
