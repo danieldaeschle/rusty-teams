@@ -101,13 +101,7 @@ fn launch_agent_label(account: Option<&str>) -> String {
 
 #[cfg(target_os = "macos")]
 fn entry(_name: &str) -> io::Result<String> {
-    let executable = std::env::current_exe()?;
-    // An app opened from Downloads without moving it runs from a copy that is gone after a restart.
-    if executable.to_string_lossy().contains("/AppTranslocation/") {
-        return Err(io::Error::other(
-            "move Rusty Teams to the Applications folder first",
-        ));
-    }
+    let executable = installed_executable()?;
     let account = store::account::process();
     Ok(launch_agent(
         &launch_agent_label(account.name()),
@@ -116,13 +110,27 @@ fn entry(_name: &str) -> io::Result<String> {
     ))
 }
 
+/// The running app, unless macOS runs it from a translocated copy.
+#[cfg(target_os = "macos")]
+fn installed_executable() -> io::Result<std::path::PathBuf> {
+    let executable = std::env::current_exe()?;
+    if is_translocated(&executable) {
+        return Err(io::Error::other(
+            "move Rusty Teams to the Applications folder first",
+        ));
+    }
+    Ok(executable)
+}
+
+/// An app opened from Downloads without moving it runs from a copy that is gone after a restart.
+#[cfg(any(target_os = "macos", test))]
+fn is_translocated(executable: &Path) -> bool {
+    executable.to_string_lossy().contains("/AppTranslocation/")
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn launch_agent(label: &str, executable: &Path, account: &[String]) -> String {
-    let arguments: String = std::iter::once(executable.display().to_string())
-        .chain(account.iter().cloned())
-        .chain(std::iter::once(AUTOSTART_FLAG.to_owned()))
-        .map(|argument| format!("        <string>{}</string>\n", xml_escape(&argument)))
-        .collect();
+    let arguments = program_arguments(executable, account);
     let label = xml_escape(label);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -148,6 +156,16 @@ fn launch_agent(label: &str, executable: &Path, account: &[String]) -> String {
 </plist>
 "#
     )
+}
+
+/// One `<string>` line per argument: the app, its account and the autostart flag.
+#[cfg(any(target_os = "macos", test))]
+fn program_arguments(executable: &Path, account: &[String]) -> String {
+    std::iter::once(executable.display().to_string())
+        .chain(account.iter().cloned())
+        .chain(std::iter::once(AUTOSTART_FLAG.to_owned()))
+        .map(|argument| format!("        <string>{}</string>\n", xml_escape(&argument)))
+        .collect()
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -257,7 +275,8 @@ mod tests {
 
     use super::{
         AUTOSTART_FLAG, StartupSettings, command_with, desktop_entry, entry_file_name,
-        launch_agent, launch_agent_label, launch_command, launched_by_autostart, stable_executable,
+        is_translocated, launch_agent, launch_agent_label, launch_command, launched_by_autostart,
+        stable_executable,
     };
 
     #[test]
@@ -347,6 +366,16 @@ mod tests {
         assert!(agent.contains("<key>RunAtLoad</key>\n    <true/>"));
         assert!(agent.contains("<key>AbandonProcessGroup</key>\n    <true/>"));
         assert!(agent.contains("<string>org.rusty-teams.teams</string>\n</dict>"));
+    }
+
+    #[test]
+    fn a_mac_app_run_from_a_translocated_copy_is_recognised() {
+        assert!(is_translocated(Path::new(
+            "/private/var/folders/x/AppTranslocation/1A2B/d/Rusty Teams.app/Contents/MacOS/teams"
+        )));
+        assert!(!is_translocated(Path::new(
+            "/Applications/Rusty Teams.app/Contents/MacOS/teams"
+        )));
     }
 
     #[test]
