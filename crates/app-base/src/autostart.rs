@@ -175,9 +175,15 @@ fn xml_escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn is_enabled(_name: &str) -> bool {
     entry_path().is_some_and(|path| path.is_file())
+}
+
+/// Turning the item off under System Settings > General > Login Items keeps the plist.
+#[cfg(target_os = "macos")]
+pub fn is_enabled(_name: &str) -> bool {
+    entry_path().is_some_and(|path| path.is_file() && !needs_approval(&path))
 }
 
 #[cfg(not(windows))]
@@ -192,7 +198,36 @@ pub fn set_enabled(name: &str, enabled: bool) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    std::fs::write(&path, entry(name)?)
+    std::fs::write(&path, entry(name)?)?;
+    ensure_allowed(&path)
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn ensure_allowed(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Shows the Login Items settings when the user switched the item off there before.
+#[cfg(target_os = "macos")]
+fn ensure_allowed(path: &Path) -> io::Result<()> {
+    if !needs_approval(path) {
+        return Ok(());
+    }
+    // SAFETY: a class method without arguments.
+    unsafe { objc2_service_management::SMAppService::openSystemSettingsLoginItems() };
+    Err(io::Error::other(
+        "allow Rusty Teams under System Settings > General > Login Items",
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn needs_approval(plist: &Path) -> bool {
+    use objc2_foundation::{NSString, NSURL};
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&plist.to_string_lossy()));
+    // SAFETY: `url` is a valid file URL that outlives the call.
+    let status = unsafe { SMAppService::statusForLegacyURL(&url) };
+    status == SMAppServiceStatus::RequiresApproval
 }
 
 /// A Nix store path changes with every update, so a Nix install starts by name from `PATH`,
