@@ -26,6 +26,9 @@ jobs:
   # changed (.github/scripts/code_changed.py). Skipped jobs report as skipped, which a
   # required check accepts. Pushes to main without a usable "before" and manual runs test all,
   # and so does a failure here: the Rust jobs skip only on an explicit code=false.
+  # On a pull request the macOS check also needs a change that looks like macOS code (macos=,
+  # see code_changed.py), because hosted macOS runners are often out of capacity; main checks
+  # macOS on every code change, and macos-retry.yml reruns once a check that never got a runner.
   changes:
     name: Code changed
     runs-on: ubuntu-latest
@@ -35,10 +38,19 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.check.outputs.code }}
+      macos: ${{ steps.check.outputs.macos }}
     steps:
+      # The code for code_changed.py to read the changed files (all blobs below these paths
+      # download); vendor/ counts as macOS unread, and so does any file not checked out.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github/scripts
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            .github/scripts
+            crates
+            scripts
+            tools
 
       - id: check
         env:
@@ -73,7 +85,9 @@ jobs:
               fi
               ;;
           esac
-          python3 .github/scripts/code_changed.py < "$files" | tee -a "$GITHUB_OUTPUT"
+          platforms=--all-platforms
+          [ "$EVENT" != pull_request ] || platforms=
+          python3 .github/scripts/code_changed.py $platforms < "$files" | tee -a "$GITHUB_OUTPUT"
 
   pr-gate:
     name: PR gate rules
@@ -151,7 +165,7 @@ jobs:
   macos:
     name: macOS check
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.macos != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
