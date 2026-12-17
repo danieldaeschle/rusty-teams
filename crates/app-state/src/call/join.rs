@@ -123,11 +123,25 @@ impl AppState {
             return;
         };
         let chat_id = chat_id.to_owned();
-        let receiver = runtime::spawn(async move { engine.meeting_join_url(&chat_id).await });
+        let receiver = runtime::spawn(async move { engine.meeting_join(&chat_id).await });
         cx.spawn(async move |this, cx| {
-            let url = receiver.await.ok().and_then(Result::ok).flatten();
-            this.update(cx, |state, cx| match url {
-                Some(url) => state.join_link(&url, JoinMode::Prejoin, cx),
+            let join = receiver.await.ok().and_then(Result::ok).flatten();
+            this.update(cx, |state, cx| match join {
+                Some(join) if join.url.is_some() => state.join_link(
+                    join.url.as_deref().unwrap_or_default(),
+                    JoinMode::Prejoin,
+                    cx,
+                ),
+                Some(join) => match join.target {
+                    Some(target) => {
+                        state.join_resolved_meeting(meeting_target(&target), JoinMode::Prejoin, cx)
+                    }
+                    None => state.raise_notice(
+                        app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                        None,
+                        cx,
+                    ),
+                },
                 None => state.raise_notice(
                     app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
                     None,

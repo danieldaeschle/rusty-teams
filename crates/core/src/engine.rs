@@ -480,12 +480,25 @@ impl<R: Remote> SyncEngine<R> {
         Ok(tenant.clone())
     }
 
-    pub async fn meeting_join_url(&self, chat_id: &str) -> Result<Option<String>> {
+    pub async fn meeting_join(&self, chat_id: &str) -> Result<Option<crate::ChatMeeting>> {
         let chat = self.remote.chat(chat_id).await?;
-        Ok(chat
-            .online_meeting_info
-            .and_then(|info| info.join_web_url)
-            .filter(|url| !url.is_empty()))
+        let info = chat.online_meeting_info;
+        let url = info
+            .as_ref()
+            .and_then(|info| info.join_web_url.clone())
+            .filter(|url| !url.is_empty());
+        let target = info.and_then(|info| {
+            Some(crate::ThreadMeeting {
+                thread_id: chat.id,
+                message_id: None,
+                tenant_id: info.tenant_id?,
+                organizer_id: info.organizer_id?,
+            })
+        });
+        if url.is_none() && target.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(crate::ChatMeeting { url, target }))
     }
 
     pub(crate) async fn resolve(&self, conversation_id: &str) -> Result<Conversation> {

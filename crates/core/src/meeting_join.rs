@@ -39,6 +39,12 @@ pub struct MeetingCode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMeeting {
+    pub url: Option<String>,
+    pub target: Option<ThreadMeeting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeetingLink {
     Thread(ThreadMeeting),
     Code(MeetingCode),
