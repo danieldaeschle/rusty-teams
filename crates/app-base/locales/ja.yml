@@ -660,6 +660,7 @@ calls:
     audio_off_meeting: この会議では音声がオフです
     no_camera: カメラが見つかりません
     sharing_when_connected: 共有は通話の接続後に開始されます
+    no_share_sources: 共有できる画面またはウィンドウがありません
     no_windows: ウィンドウが見つかりません
     lobby_waiting: ロビーで待機しています...
     include_computer_sound: コンピューター サウンドを含める

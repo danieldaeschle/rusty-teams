@@ -874,12 +874,15 @@ fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> A
         false,
     );
     if !model.can_share() {
+        let tooltip_key = if model.is_live() {
+            "calls.chrome.no_share_sources"
+        } else {
+            "calls.chrome.sharing_when_connected"
+        };
         return face
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| {
-                Tooltip::new(tr("calls.chrome.sharing_when_connected")).build(window, cx)
-            })
+            .tooltip(move |window, cx| Tooltip::new(tr(tooltip_key)).build(window, cx))
             .into_any_element();
     }
     let app = app.clone();

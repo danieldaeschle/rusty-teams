@@ -683,6 +683,7 @@ calls:
     audio_off_meeting: Audio is off for this meeting
     no_camera: No camera found
     sharing_when_connected: Sharing starts once the call is connected
+    no_share_sources: No screens or windows available to share
     no_windows: No windows found
     lobby_waiting: Waiting in the lobby...
     include_computer_sound: Include computer sound
