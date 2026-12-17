@@ -275,6 +275,8 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending(&account);
+    }
+    if !arguments.demo {
         views::image_viewer::remove_opened_pictures(&account);
     }
     #[cfg(any(windows, target_os = "linux"))]

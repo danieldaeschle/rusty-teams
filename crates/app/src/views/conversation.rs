@@ -591,8 +591,8 @@ impl ConversationView {
         }
     }
 
-    /// Opens a picture in the image viewer and a file of kind `Other` in the text viewer; false for
-    /// any other file. `message_key` is the key its download is tracked under, for the viewer's
+    /// Opens a picture in the image viewer (in the browser before the app is connected) and a file of
+    /// kind `Other` in the text viewer; false for any other file. `message_key` is the key its download is tracked under, for the viewer's
     /// Download button.
     pub(super) fn preview_file(
         &mut self,
@@ -608,7 +608,8 @@ impl ConversationView {
         let state = self.app.read(cx);
         if card.kind == FileKind::Image && state.engine.is_none() && !state.mode.demo {
             // Nothing to download it with yet, but the browser can still show it.
-            return false;
+            app_base::open_link::open_url(cx, &card.open_url);
+            return true;
         }
         let (view, conversation_id, key) = (
             cx.weak_entity(),
@@ -2974,8 +2975,10 @@ mod tests {
 
         app.update(cx, |state, _| state.mode.demo = false);
         let (opened, request) = open(cx, "beach.jpg", &record.message_id);
-        assert!(
-            !opened && request.is_none(),
+        assert!(opened && request.is_none());
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://contoso.sharepoint.com/sites/demo/beach.jpg"),
             "without a connection it goes to the browser"
         );
     }

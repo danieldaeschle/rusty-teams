@@ -238,26 +238,32 @@ fn upright(bytes: &[u8]) -> Option<(DynamicImage, bool)> {
     Some((picture, orientation != Orientation::NoTransforms))
 }
 
-/// Whether all frames of an animation together stay within `max_bytes`. It decodes one at a time and
-/// stops at the limit, or at a broken frame: the decoder may repeat that error forever.
-fn animation_fits(bytes: &[u8], max_bytes: u64) -> bool {
+/// How many frames the picture has; `None` when they take more than `max_bytes` together. It decodes
+/// one at a time and stops at the limit, or at a broken frame: the decoder may repeat that error
+/// forever.
+fn frame_count(bytes: &[u8], max_bytes: u64) -> Option<usize> {
     let (size, frames) = match image::guess_format(bytes) {
         Ok(ImageFormat::Gif) => match GifDecoder::new(Cursor::new(bytes)) {
             Ok(decoder) => (decoder.dimensions(), decoder.into_frames()),
-            Err(_) => return false,
+            Err(_) => return None,
         },
         Ok(ImageFormat::WebP) => match WebPDecoder::new(Cursor::new(bytes)) {
             Ok(decoder) if decoder.has_animation() => (decoder.dimensions(), decoder.into_frames()),
-            Ok(_) => return true,
-            Err(_) => return false,
+            Ok(_) => return Some(1),
+            Err(_) => return None,
         },
-        _ => return true,
+        _ => return Some(1),
     };
     let frame_bytes = u64::from(size.0) * u64::from(size.1) * 4;
     let allowed = (max_bytes / frame_bytes.max(1)) as usize;
-    frames
-        .enumerate()
-        .all(|(index, frame)| index < allowed && frame.is_ok())
+    let mut count = 0;
+    for frame in frames {
+        if frame.is_err() || count == allowed {
+            return None;
+        }
+        count += 1;
+    }
+    Some(count)
 }
 
 /// The size of the copy to draw instead of a picture that is too large for GPUI.
@@ -273,11 +279,13 @@ fn drawn_size((width, height): (u32, u32)) -> Option<(u32, u32)> {
 /// its folder goes, by default the system's temporary files.
 fn save(bytes: &[u8], name: &str, parent: Option<&Path>) -> Option<SavedPicture> {
     let (picture, turned) = upright(bytes)?;
-    if !animation_fits(bytes, ANIMATION_MAX_BYTES) {
-        return None;
-    }
+    let frames = frame_count(bytes, ANIMATION_MAX_BYTES)?;
     let size = (picture.width(), picture.height());
     let smaller = drawn_size(size);
+    if frames > 1 && smaller.is_some() {
+        // The smaller copy would be a still, which looks like the whole file.
+        return None;
+    }
     let folder = match parent {
         Some(parent) => {
             std::fs::create_dir_all(parent).ok()?;
@@ -318,9 +326,7 @@ mod tests {
 
     use image::ImageFormat;
 
-    use super::{
-        ABANDONED_AFTER, DRAWN_MAX_SIDE, animation_fits, drawn_size, remove_abandoned, save,
-    };
+    use super::{ABANDONED_AFTER, DRAWN_MAX_SIDE, drawn_size, frame_count, remove_abandoned, save};
 
     /// A 4x2 JPEG whose EXIF data asks for `orientation`.
     fn jpeg_with_orientation(orientation: u8) -> Vec<u8> {
@@ -427,10 +433,21 @@ mod tests {
     #[test]
     fn an_animation_that_would_fill_the_memory_is_refused() {
         let frame = 16 * 16 * 4;
-        assert!(animation_fits(&gif(16, 20), 20 * frame));
-        assert!(!animation_fits(&gif(16, 21), 20 * frame));
-        assert!(animation_fits(&jpeg_with_orientation(1), 0), "a still");
+        assert_eq!(frame_count(&gif(16, 20), 20 * frame), Some(20));
+        assert_eq!(frame_count(&gif(16, 21), 20 * frame), None);
+        assert_eq!(frame_count(&jpeg_with_orientation(1), 0), Some(1));
         assert!(save(&gif(16, 20), "wave.gif", None).is_some());
+    }
+
+    #[test]
+    fn an_animation_too_wide_to_draw_is_refused_instead_of_shown_as_a_still() {
+        let wide = |frames| {
+            let mut bytes = gif(1, frames);
+            bytes[6..8].copy_from_slice(&20_000u16.to_le_bytes());
+            bytes
+        };
+        assert!(save(&wide(2), "wide.gif", None).is_none());
+        assert!(save(&wide(1), "wide.gif", None).is_some());
     }
 
     #[test]
