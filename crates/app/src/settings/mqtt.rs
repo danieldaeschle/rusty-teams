@@ -19,7 +19,7 @@ fn parse_port(text: &str) -> Option<u16> {
     text.trim().parse::<u16>().ok().filter(|port| *port > 0)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum MqttField {
     Host,
     Port,
@@ -38,6 +38,10 @@ pub struct MqttView {
     topic_prefix: Entity<InputState>,
     port_invalid: bool,
     prefix_invalid: bool,
+    /// Fields the user typed in since their last commit. The dialog can outlive an
+    /// organization switch, so a field this view never touched must not resubmit a
+    /// value that another view has saved since.
+    edited: std::collections::HashSet<MqttField>,
     _subscriptions: [Subscription; 6],
 }
 
@@ -82,6 +86,7 @@ impl MqttView {
             topic_prefix,
             port_invalid: false,
             prefix_invalid: false,
+            edited: std::collections::HashSet::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -94,9 +99,15 @@ impl MqttView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(event, InputEvent::Change) {
+            self.edited.insert(field);
+            return;
+        }
         if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
             return;
         }
+        // Committed here, so closing the dialog has nothing left to save for it.
+        self.edited.remove(&field);
         let typed = input.read(cx).value().to_string();
         let current = self.app.read(cx).mqtt_settings();
         let mut settings = current.clone();
@@ -206,6 +217,11 @@ pub fn commit_pending(view: &mut MqttView, window: &mut Window, cx: &mut Context
         (MqttField::TopicPrefix, view.topic_prefix.clone()),
     ];
     for (field, input) in fields {
+        // Only a field edited in this view: a dialog that outlived an organization
+        // switch must not resubmit a value another view has saved since.
+        if !view.edited.contains(&field) {
+            continue;
+        }
         view.commit(field, &input, &InputEvent::Blur, window, cx);
     }
 }

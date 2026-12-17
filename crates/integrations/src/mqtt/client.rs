@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rumqttc::{
-    AsyncClient, Event, EventLoop, LastWill, MqttOptions, Packet, Publish, QoS,
+    AsyncClient, Event, EventLoop, LastWill, MqttOptions, Packet, Publish, QoS, SubscribeFilter,
     SubscribeReasonCode, TlsConfiguration, Transport,
 };
 use tokio::runtime::Handle;
@@ -300,19 +300,31 @@ async fn connect(
     // state this session actually publishes, not with the handshake.
     let mut first_publish = false;
     loop {
-        // Before the handshake completes, wait for the event loop alone. Cancelling
-        // `poll()` on a status change would restart rumqttc's connection timeout, so a
-        // broker that accepts TCP but never sends CONNACK could keep the attempt alive
-        // forever while the snapshots change. The latest snapshot is published at
-        // CONNACK; a dropped publisher is noticed by the next poll or the timeout.
+        // Before the handshake completes, keep one `poll()` future alive and only watch
+        // for the publisher closing beside it. Awaiting a fresh `poll()` after a status
+        // change would restart rumqttc's connection timeout, so a broker that accepts TCP
+        // but never sends CONNACK could keep the attempt alive forever while snapshots
+        // change. A snapshot stays in the watch channel for the CONNACK; the handshake
+        // ends here only when the publisher is dropped, so a late CONNACK cannot queue
+        // discovery or a stale state after publishing was disabled.
         if !connected {
-            match eventloop.poll().await {
+            let poll = eventloop.poll();
+            tokio::pin!(poll);
+            let event = loop {
+                tokio::select! {
+                    event = &mut poll => break event,
+                    changed = updates.changed() => {
+                        if changed.is_err() {
+                            return SessionEnd::Closed;
+                        }
+                    }
+                }
+            };
+            match event {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     // The switches are the only thing the broker sends us; the state and
                     // the discovery documents are ours alone.
-                    let _ = client.try_subscribe(topics.camera_set.clone(), QoS::AtLeastOnce);
-                    let _ = client.try_subscribe(topics.microphone_set.clone(), QoS::AtLeastOnce);
-                    let _ = client.try_subscribe(topics.raise_hand_set.clone(), QoS::AtLeastOnce);
+                    subscribe_switches(&client, topics);
                     // A snapshot that has not been submitted is not a state yet:
                     // publishing the default would claim `offline` at startup.
                     let snapshot = *updates.borrow();
@@ -349,9 +361,7 @@ async fn connect(
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     // A second CONNACK only follows a reconnection inside one poll; the
                     // subscriptions and the state are sent again.
-                    let _ = client.try_subscribe(topics.camera_set.clone(), QoS::AtLeastOnce);
-                    let _ = client.try_subscribe(topics.microphone_set.clone(), QoS::AtLeastOnce);
-                    let _ = client.try_subscribe(topics.raise_hand_set.clone(), QoS::AtLeastOnce);
+                    subscribe_switches(&client, topics);
                     let snapshot = *updates.borrow();
                     if session.while_current(|| {
                         announce(&client, settings, node_id, topics, device);
@@ -453,20 +463,41 @@ fn switch_command(topics: &MqttTopics, publish: &Publish) -> Option<StatusComman
     command_from(topics, &publish.topic, &publish.payload)
 }
 
+/// One SUBSCRIBE for every switch, in this order, so a SUBACK return code maps to a named
+/// switch instead of a count.
+const SWITCHES: [&str; 3] = ["camera", "microphone", "raise-hand"];
+
+fn subscribe_switches(client: &AsyncClient, topics: &MqttTopics) {
+    // The switches are the only thing the broker sends us; the state and the discovery
+    // documents are ours alone.
+    let _ = client.try_subscribe_many([
+        SubscribeFilter::new(topics.camera_set.clone(), QoS::AtLeastOnce),
+        SubscribeFilter::new(topics.microphone_set.clone(), QoS::AtLeastOnce),
+        SubscribeFilter::new(topics.raise_hand_set.clone(), QoS::AtLeastOnce),
+    ]);
+}
+
 /// The error a refused subscription leaves on the settings page, or `None` when every
 /// `/set` topic was accepted. The state topic is published regardless.
 fn refused_switches(suback: &rumqttc::SubAck) -> Option<String> {
-    let refused = suback
-        .return_codes
+    let refused: Vec<&str> = SWITCHES
         .iter()
-        .filter(|code| matches!(code, SubscribeReasonCode::Failure))
-        .count();
-    (refused > 0).then(|| {
-        format!(
-            "the broker refused {refused} of the {} switch topics; the state is still published",
-            suback.return_codes.len()
-        )
-    })
+        .zip(&suback.return_codes)
+        .filter(|(_, code)| matches!(code, SubscribeReasonCode::Failure))
+        .map(|(name, _)| *name)
+        .collect();
+    if refused.is_empty() {
+        return None;
+    }
+    let plural = if refused.len() == 1 {
+        "topic"
+    } else {
+        "topics"
+    };
+    Some(format!(
+        "the broker refused the {} switch {plural}; the state is still published",
+        refused.join(", ")
+    ))
 }
 
 fn options_for(settings: &MqttSettings, node_id: &str, topics: &MqttTopics) -> MqttOptions {
@@ -700,7 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_switch_subscription_is_reported() {
+    fn a_refused_switch_subscription_names_the_switch() {
         let accepted = rumqttc::SubAck::new(
             1,
             vec![
@@ -710,17 +741,31 @@ mod tests {
             ],
         );
         assert_eq!(refused_switches(&accepted), None);
-        let refused = rumqttc::SubAck::new(
+        // One SUBSCRIBE carries all three filters, so the return codes are positional.
+        let one = rumqttc::SubAck::new(
             2,
             vec![
-                SubscribeReasonCode::Failure,
                 SubscribeReasonCode::Success(QoS::AtLeastOnce),
                 SubscribeReasonCode::Failure,
+                SubscribeReasonCode::Success(QoS::AtLeastOnce),
             ],
         );
-        let error = refused_switches(&refused).expect("reported");
-        assert!(error.contains("2 of the 3"), "{error}");
+        let error = refused_switches(&one).expect("reported");
+        assert!(error.contains("the microphone switch topic"), "{error}");
         assert!(error.contains("state is still published"), "{error}");
+        let two = rumqttc::SubAck::new(
+            3,
+            vec![
+                SubscribeReasonCode::Failure,
+                SubscribeReasonCode::Failure,
+                SubscribeReasonCode::Success(QoS::AtLeastOnce),
+            ],
+        );
+        let error = refused_switches(&two).expect("reported");
+        assert!(
+            error.contains("camera, microphone switch topics"),
+            "{error}"
+        );
     }
 
     #[tokio::test(start_paused = true)]

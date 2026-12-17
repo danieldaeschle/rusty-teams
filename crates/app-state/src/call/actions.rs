@@ -701,12 +701,22 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let update = self.with_known_names(update);
-        // A confirmed camera or microphone state ends the matching request; a notice
-        // means the call loop refused it (no consent, on hold, a device that failed to
-        // start), so the request is dropped and a retry is sent again.
         match &update {
-            CallUpdate::Camera(_) => self.pending_camera = None,
-            CallUpdate::Muted(_) => self.pending_muted = None,
+            // A confirmation ends the matching request; an update for another value is
+            // a stale answer to a request the user has already replaced, so it must not
+            // drop the newer one. An off camera with an `ON` still pending is the failed
+            // start the engine reports without a notice, so that request is released and
+            // a retried `ON` is sent again.
+            CallUpdate::Camera(on) => {
+                if self.pending_camera == Some(*on) || !*on {
+                    self.pending_camera = None;
+                }
+            }
+            CallUpdate::Muted(muted) => {
+                if self.pending_muted == Some(*muted) {
+                    self.pending_muted = None;
+                }
+            }
             CallUpdate::Notice(_) => {
                 self.pending_camera = None;
                 self.pending_muted = None;
@@ -3885,6 +3895,67 @@ mod tests {
             Some(CallCommand::Mute(calling::MuteCommand::Unmute))
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_stale_camera_confirmation_keeps_the_newer_request(cx: &mut TestAppContext) {
+        let mut model = live_meeting(true);
+        model.cameras = vec![calling::CameraDevice {
+            key: "cam".into(),
+            name: "Camera".into(),
+        }];
+        let (app, mut control) = app_with_commands(cx, model, None);
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_camera(true, cx);
+                state.apply_call_update(7, CallUpdate::Camera(true), cx);
+                state.set_call_camera(false, cx);
+            });
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(false))
+        );
+
+        // The engine confirms the earlier ON while the OFF is still waiting for its
+        // answer. Dropping the pending OFF there made the next ON compare against the
+        // confirmed on state and disappear.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, CallUpdate::Camera(true), cx);
+                state.set_call_camera(true, cx);
+            });
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
+        assert_eq!(control.try_recv_command(), None);
+
+        // A start that fails leaves the camera off without a notice; the request is
+        // released so a retried ON reaches the engine again.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, CallUpdate::Camera(false), cx);
+                state.set_call_camera(true, cx);
+                state.apply_call_update(7, CallUpdate::Camera(false), cx);
+                assert_eq!(state.pending_camera, None);
+                state.set_call_camera(true, cx);
+            });
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
     }
 
     #[gpui_kit::test]

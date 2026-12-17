@@ -61,7 +61,12 @@ const WINDOW_WIDTH: f32 = 1240.;
 const WINDOW_HEIGHT: f32 = 820.;
 const WINDOW_MIN_WIDTH: f32 = 640.;
 const WINDOW_MIN_HEIGHT: f32 = 480.;
+/// The presence unregister on its own, so a pending MQTT connection cannot eat it.
 const ENDPOINT_UNREGISTER_TIMEOUT: Duration = Duration::from_millis(800);
+/// What the two waits after the interface loop may use in total. The quit handler armed a
+/// three second forced exit, so the waits share this budget instead of adding up to a
+/// deadline the process never reaches.
+const SHUTDOWN_BUDGET: Duration = Duration::from_millis(2600);
 const SINGLE_INSTANCE_NAME: &str = "rusty-teams";
 
 #[derive(Default)]
@@ -357,10 +362,16 @@ fn main() {
                     });
                 }
                 // On macOS `run` never returns (NSApp terminates the process), so the
-                // cleanup after it never runs. Stop the managed Chrome here instead.
+                // cleanup after it never runs. Await the publishers' final state and stop
+                // the managed Chrome here instead; the last will stays the fallback.
                 #[cfg(target_os = "macos")]
-                if let Some(browser) = &browser_on_quit {
-                    browser.stop();
+                {
+                    let _ = integrations::mqtt::wait_for_shutdown(
+                        SHUTDOWN_BUDGET.saturating_sub(ENDPOINT_UNREGISTER_TIMEOUT),
+                    );
+                    if let Some(browser) = &browser_on_quit {
+                        browser.stop();
+                    }
                 }
                 updater::exit_after_grace();
                 async {}
@@ -479,9 +490,17 @@ fn main() {
         });
     // Quitting dropped the publishers; their off publish runs on the network runtime.
     // Wait for it within the cleanup deadline so the broker does not keep the last
-    // values until it notices the disconnect. The last will is the fallback.
-    let _ = integrations::mqtt::wait_for_shutdown(std::time::Duration::from_millis(2500));
-    presence.on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
+    // values until it notices the disconnect. The last will is the fallback. The
+    // unregister keeps its own share of the budget, so a pending connect cannot cut it.
+    let started = std::time::Instant::now();
+    let _ = integrations::mqtt::wait_for_shutdown(
+        SHUTDOWN_BUDGET.saturating_sub(ENDPOINT_UNREGISTER_TIMEOUT),
+    );
+    presence.on_exit(
+        SHUTDOWN_BUDGET
+            .saturating_sub(started.elapsed())
+            .min(ENDPOINT_UNREGISTER_TIMEOUT),
+    );
     #[cfg(target_os = "linux")]
     if let Some(browser) = browser_on_exit {
         browser.stop();

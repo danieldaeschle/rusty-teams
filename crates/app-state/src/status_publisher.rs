@@ -33,13 +33,16 @@ fn password_owner_is_document(store: &Store) -> bool {
     store.meta(PASSWORD_OWNER).ok().flatten().as_deref() == Some(OWNER_DOCUMENT)
 }
 
-fn remember_password_owner(store: &Store, in_keyring: bool) {
+/// Records which side owns the password. Returns whether the marker was written: the
+/// caller must not clear the document password when it was not, or a launch whose marker
+/// write failed would delete a password the keyring had just received.
+fn remember_password_owner(store: &Store, in_keyring: bool) -> bool {
     let owner = if in_keyring {
         OWNER_KEYRING
     } else {
         OWNER_DOCUMENT
     };
-    let _ = store.set_meta(PASSWORD_OWNER, owner);
+    store.set_meta(PASSWORD_OWNER, owner).is_ok()
 }
 
 /// The user's presence reduced to the states the presence sensor offers. An offline user
@@ -127,11 +130,12 @@ fn snapshot_for(
 /// The saved settings with the password the keyring holds. The keyring is read only when
 /// a server is configured, so a user without MQTT never sees a prompt. The flag says
 /// whether the keyring actually owns the password; `false` means the stored document is
-/// the fallback.
-fn load_settings(store: &Store) -> (MqttSettings, bool) {
+/// the fallback. The third value says the keyring could not be read at all: the password
+/// is unknown, not empty, so an unrelated save must not delete the entry.
+fn load_settings(store: &Store) -> (MqttSettings, bool, bool) {
     let mut settings = MqttSettings::load(store);
     if !settings.has_server() {
-        return (settings, false);
+        return (settings, false, false);
     }
     // The document owns the latest choice after a failed keyring write or a failed
     // delete of a cleared password; an older keyring entry must not overwrite it.
@@ -142,41 +146,44 @@ fn load_settings(store: &Store) -> (MqttSettings, bool) {
             crate::mqtt_credentials::store_password(settings.credential_key(), &settings.password)
                 .is_ok()
         };
-        remember_password_owner(store, in_keyring);
-        if in_keyring {
+        let recorded = remember_password_owner(store, in_keyring);
+        if in_keyring && recorded {
             settings.save_without_password(store);
         }
-        return (settings, in_keyring);
+        return (settings, in_keyring, false);
     }
-    match crate::mqtt_credentials::load_password(settings.credential_key()) {
-        Ok(password) => {
+    match crate::mqtt_credentials::load_password_optional(settings.credential_key()) {
+        Ok(Some(password)) => {
             settings.password = password;
             // A document written before the keyring rule still carries the same
-            // password in the database; drop it now that the keyring owns it.
-            if stores_password(store) {
+            // password in the database; drop it, but only when the owner marker was
+            // recorded too, so a failed marker write cannot delete the entry later.
+            if stores_password(store) && remember_password_owner(store, true) {
                 settings.save_without_password(store);
             }
-            remember_password_owner(store, true);
-            (settings, true)
+            (settings, true, false)
         }
         // No keyring entry: move a password from the stored document across so the next
         // save no longer leaves it in the database.
-        Err(_) if !settings.password.is_empty() => {
+        Ok(None) if !settings.password.is_empty() => {
             let stored = crate::mqtt_credentials::store_password(
                 settings.credential_key(),
                 &settings.password,
             )
             .is_ok();
-            if stored {
+            let recorded = remember_password_owner(store, stored);
+            if stored && recorded {
                 settings.save_without_password(store);
             }
-            remember_password_owner(store, stored);
-            (settings, stored)
+            (settings, stored, false)
         }
-        Err(_) => {
+        Ok(None) => {
             remember_password_owner(store, true);
-            (settings, false)
+            (settings, false, false)
         }
+        // The keyring could not be read: the password is unknown, so the document keeps
+        // whatever it has and the keyring is left alone until the user edits it.
+        Err(_) => (settings, false, true),
     }
 }
 
@@ -184,6 +191,10 @@ fn load_settings(store: &Store) -> (MqttSettings, bool) {
 pub struct StatusBridge {
     settings: MqttSettings,
     password_in_keyring: bool,
+    /// The keyring could not be read at launch: the password is unknown, not empty.
+    /// An unrelated settings save must leave the keyring entry alone until the user
+    /// types a password, which is an explicit choice.
+    password_unread: bool,
     publisher: Option<Box<dyn StatusPublisher>>,
     last: Option<StatusSnapshot>,
     status: PublisherStatus,
@@ -193,10 +204,11 @@ pub struct StatusBridge {
 
 impl StatusBridge {
     pub fn load(store: &Store) -> Self {
-        let (settings, password_in_keyring) = load_settings(store);
+        let (settings, password_in_keyring, password_unread) = load_settings(store);
         StatusBridge {
             settings,
             password_in_keyring,
+            password_unread,
             publisher: None,
             last: None,
             status: PublisherStatus::default(),
@@ -247,14 +259,23 @@ impl StatusBridge {
         let changed = settings != self.settings;
         let password_changed = settings.password != self.settings.password;
         self.settings = settings;
+        // An explicit edit is a choice, so it ends the unread state; every other save
+        // leaves an unread keyring entry alone instead of deleting it as if cleared.
+        if password_changed {
+            self.password_unread = false;
+        }
         // Only touch the keyring when the password changed, or while the fallback owns
         // it and the keyring may work now: every other field edit must not unlock it
         // again. The owner marker keeps a stale entry from winning on the next launch.
-        if password_changed || !self.password_in_keyring {
+        let mut clear_document = self.password_in_keyring;
+        if password_changed || (!self.password_unread && !self.password_in_keyring) {
             self.password_in_keyring = self.persist_password();
-            remember_password_owner(store, self.password_in_keyring);
+            let recorded = remember_password_owner(store, self.password_in_keyring);
+            // Keep the document password when the marker could not be written: an
+            // unrecorded clear would delete the entry on the next launch.
+            clear_document = self.password_in_keyring && recorded;
         }
-        if self.password_in_keyring {
+        if clear_document {
             self.settings.save_without_password(store);
         } else {
             self.settings.save(store);
@@ -515,6 +536,7 @@ mod tests {
         StatusBridge {
             settings: MqttSettings::default(),
             password_in_keyring: false,
+            password_unread: false,
             publisher: Some(Box::new(publisher)),
             last: None,
             status: PublisherStatus::default(),
@@ -718,9 +740,9 @@ mod tests {
 
         let store = Store::open_in_memory().unwrap();
         assert!(!password_owner_is_document(&store));
-        remember_password_owner(&store, false);
+        assert!(remember_password_owner(&store, false));
         assert!(password_owner_is_document(&store));
-        remember_password_owner(&store, true);
+        assert!(remember_password_owner(&store, true));
         assert!(!password_owner_is_document(&store));
     }
 

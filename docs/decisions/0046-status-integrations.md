@@ -56,9 +56,11 @@ write). A document from before that rule is moved into the keyring on the next l
 and the keyring is read only when a server is configured. When a keyring write fails, a
 marker records that the document owns the latest choice, including a cleared password, so
 an older keyring entry can never bring back a password the user replaced or deleted; the
-move to the keyring is retried on the next save. The page masks the password, it is never
-written to a log, and `MqttSettings` masks it in `Debug`, so `{:?}` on the whole document
-cannot leak it.
+move to the keyring is retried on the next save, and the document password is only cleared
+when that marker was recorded. A keyring that cannot be read leaves the password unknown
+rather than empty: an unrelated settings save keeps the entry, and only an explicit edit
+touches it. The page masks the password, it is never written to a log, and
+`MqttSettings` masks it in `Debug`, so `{:?}` on the whole document cannot leak it.
 
 One retained document holds every value:
 
@@ -84,8 +86,9 @@ chooses it explicitly. Discovery documents go under
 `homeassistant/{sensor|switch|binary_sensor}/{node}/{object}/config`, retained, and every
 entity reads the one state document through a `value_template`. A broker that accepts the
 connection and the state topic but refuses a `/set` subscription is reported on the
-settings page: the switch would never deliver a command, while the state keeps being
-published. Discovery is on by default; turning it off removes the entities. Home Assistant
+settings page, naming the switch it affects: the switch would never deliver a command,
+while the state keeps being published. Discovery is on by default; turning it off removes
+the entities. Home Assistant
 entity names and the manufacturer stay English like the rest of the discovery document;
 they are not part of the app catalogs.
 
@@ -93,14 +96,18 @@ The last will carries the whole off document (`presence: offline`, everything el
 retained, so a crash changes every sensor at once instead of leaving some stale. A closed
 app keeps its device in Home Assistant with every value off: dropping the publisher
 publishes the same document before the clean disconnect, and the will covers the cases
-where the process dies without publishing. The off document is published once more after
-the connection is up, for a few seconds, because a will from a superseded session can land
-just after it. A clean disconnect is only sent when that off document was accepted, so a
-full request queue lets the will fire instead of leaving a live retained state. Quitting
-drops the publisher and then waits for the final publish within the cleanup deadline
-before the process leaves; the will remains the fallback when the broker does not
-acknowledge it. No state is published before the bridge has submitted a snapshot, so a
-launch does not show `offline` while the presence is still loading.
+where the process dies without publishing. The current snapshot, when one exists, is
+published again after the connection is up, for a few seconds, because a will from a
+superseded session can land just after it. A clean disconnect is only sent when the off
+document was accepted, so a full request queue lets the will fire instead of leaving a
+live retained state. Cleanup confirms that the off document entered the local request
+queue, not that the broker acknowledged it; a clean DISCONNECT discards the will, so an
+off document the broker never acknowledges is covered by the next connection, not by the
+will. Quitting drops the publisher and then waits for the final publish within the
+cleanup deadline before the process leaves; the will remains the fallback when the
+connection drops or the cleanup deadline passes before the disconnect is sent. No state is
+published before the bridge has submitted a snapshot, so a launch does not show `offline`
+while the presence is still loading.
 
 When the broker is unreachable the app retries with a 2 to 60 second backoff. Presence or
 call changes keep the latest snapshot in the watch channel for the next connection instead

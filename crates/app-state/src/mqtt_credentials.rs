@@ -18,6 +18,19 @@ pub fn load_password(key: &str) -> Result<String, String> {
     entry.get_password().map_err(|error| error.to_string())
 }
 
+/// `Ok(None)` when the keyring holds no entry for this key, `Err` when it could not be
+/// read at all. The difference matters: an unread password must not be treated as a
+/// cleared one and deleted by an unrelated settings save.
+pub fn load_password_optional(key: &str) -> Result<Option<String>, String> {
+    let _turn = store::try_keyring_lock();
+    let entry = keyring::Entry::new(SERVICE, key).map_err(|error| error.to_string())?;
+    match entry.get_password() {
+        Ok(password) => Ok(Some(password)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 pub fn delete_password(key: &str) -> Result<(), String> {
     let _turn = store::try_keyring_lock();
     let entry = keyring::Entry::new(SERVICE, key).map_err(|error| error.to_string())?;
