@@ -684,7 +684,7 @@ impl<R: Remote> SyncEngine<R> {
         self.with_locally_hidden(|locally| {
             locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
         })?;
-        self.store.remove_chats(&[chat_id.to_owned()])?;
+        self.store.purge_conversation(chat_id)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
@@ -722,7 +722,7 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn leave_chat(&self, chat_id: &str) -> Result<()> {
         let user_id = self.my_user_id().await?;
         self.remote.remove_chat_member(chat_id, &user_id).await?;
-        self.store.remove_chats(&[chat_id.to_owned()])?;
+        self.store.purge_conversation(chat_id)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
