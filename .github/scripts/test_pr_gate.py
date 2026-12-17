@@ -140,6 +140,18 @@ class GateTests(unittest.TestCase):
         with_image = GOOD_BODY + "\n## Screenshot\n\n![chat](https://github.com/user-attachments/assets/abc)\n"
         self.assertEqual(check(make(body=with_image, files=[UI_FILE])), [])
 
+    def test_agent_forms_toasts_and_ui_kit_count_as_ui_code(self):
+        for path in (
+            "crates/app/src/agents/settings_forms.rs",
+            "crates/app/src/notify/toast.rs",
+            "crates/app-ui-kit/src/channel_tabs.rs",
+        ):
+            self.assertIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
+
+    def test_engine_code_needs_no_screenshot(self):
+        for path in ("crates/core/src/engine.rs", "crates/app-state/src/agents/runs/wakeups.rs"):
+            self.assertNotIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
+
     def test_ui_change_without_visible_change(self):
         ticked = GOOD_BODY + "\n## Screenshot\n\n- [x] No visible change: only the cache key moved\n"
         self.assertEqual(check(make(body=ticked, files=[UI_FILE])), [])
