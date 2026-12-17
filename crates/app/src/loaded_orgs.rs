@@ -53,6 +53,7 @@ impl GuestSetup {
         cx.new(|_| {
             let mut state = AppState::new(Arc::new(store), self.mode);
             state.account = self.account.clone();
+            state.database = self.database.clone();
             state.orgs = orgs;
             state.org_unread = org_unread;
             state.org_sign_in = org_sign_in;
@@ -497,7 +498,7 @@ mod tests {
         let setup = GuestSetup {
             account: Account::named("loaded-orgs-test").unwrap(),
             mode,
-            database: None,
+            database: Some("copy.sqlite3".into()),
             start_org: Some(guest.clone()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
@@ -510,6 +511,7 @@ mod tests {
             let shown = orgs.read(cx).shown().clone();
             assert_ne!(shown, home);
             assert_eq!(shown.read(cx).org(), Some(&guest));
+            assert_eq!(shown.read(cx).database, Some("copy.sqlite3".into()));
             assert!(shown.read(cx).shown && !home.read(cx).shown);
             assert_eq!(cx.global::<AppHandle>().0, shown);
             assert_eq!(orgs.read(cx).states().len(), 2);

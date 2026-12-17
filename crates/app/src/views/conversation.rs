@@ -86,7 +86,10 @@ use crate::demo_library::DemoLibrary;
 use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
 use crate::emoji;
 use crate::i18n::{tr, tr_with};
-use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of, video_clip_request};
+use crate::image_view_gallery::{
+    GalleryItem, PictureFile, ViewerRequest, collect_gallery, position_of, video_clip_request,
+    viewer_time_label,
+};
 use crate::notice::short_error;
 use crate::read_state::ReadTrigger;
 use crate::rows::{
@@ -588,8 +591,9 @@ impl ConversationView {
         }
     }
 
-    /// Opens a file of kind `Other` in the viewer; false for any other file. `message_key` is the
-    /// key its download is tracked under, for the viewer's Download button.
+    /// Opens a picture in the image viewer (in the browser before the app is connected) and a file of
+    /// kind `Other` in the text viewer; false for any other file. `message_key` is the key its download is tracked under, for the viewer's
+    /// Download button.
     pub(super) fn preview_file(
         &mut self,
         card: FileCard,
@@ -598,8 +602,14 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if card.open_url.is_empty() || card.kind != FileKind::Other {
+        if card.open_url.is_empty() || !matches!(card.kind, FileKind::Image | FileKind::Other) {
             return false;
+        }
+        let state = self.app.read(cx);
+        if card.kind == FileKind::Image && state.engine.is_none() && !state.mode.demo {
+            // Nothing to download it with yet, but the browser can still show it.
+            app_base::open_link::open_url(cx, &card.open_url);
+            return true;
         }
         let (view, conversation_id, key) = (
             cx.weak_entity(),
@@ -614,7 +624,79 @@ impl ConversationView {
             })
             .ok();
         });
-        open_text_viewer(self.app.clone(), card, source, download, window, cx);
+        if card.kind == FileKind::Image {
+            let file = PictureFile {
+                card,
+                source,
+                download,
+            };
+            self.open_picture_file(file, message_key, cx)
+        } else {
+            open_text_viewer(self.app.clone(), card, source, download, window, cx);
+            true
+        }
+    }
+
+    /// Like Teams, the viewer shows this one file, not the pictures around it. False when no
+    /// conversation is open.
+    fn open_picture_file(
+        &mut self,
+        file: PictureFile,
+        message_key: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(current) = self.current.as_ref() else {
+            return false;
+        };
+        let conversation_id = current.selection.conversation_id().to_owned();
+        let app = self.app.read(cx);
+        let (message_key, sender_id, author, time) =
+            match app.message_record(&conversation_id, message_key) {
+                Some(record) => (
+                    record.message_id,
+                    record.sender_id,
+                    record.sender_name,
+                    Some(record.created_at),
+                ),
+                // A library file has no message, so the header names who changed it last.
+                None => {
+                    let entry = self.shared.entry_at(&file.card.open_url);
+                    (
+                        String::new(),
+                        None,
+                        entry.and_then(|entry| entry.modified_by.clone()),
+                        entry.and_then(|entry| entry.modified_at),
+                    )
+                }
+            };
+        let today = Local::now().date_naive();
+        let item = GalleryItem {
+            message_key,
+            image: file.card.preview().unwrap_or_else(|| ImageRef {
+                id: String::new(),
+                url: String::new(),
+                width: None,
+                height: None,
+                alt: None,
+            }),
+            sender_id,
+            author: author.unwrap_or_else(|| tr("state.message.unknown_author")),
+            time: time.map_or_else(String::new, |time| {
+                viewer_time_label(time, today, app_base::format::Zone::Local)
+            }),
+            caption: file.card.name.clone(),
+        };
+        let request = ViewerRequest {
+            conversation_title: selection_title(&app.sidebar, &current.selection),
+            conversation_id,
+            items: vec![item],
+            index: 0,
+            file: Some(file),
+        };
+        let window = self.window_id;
+        self.app.update(cx, |state, cx| {
+            state.request_image_viewer(window, request, cx)
+        });
         true
     }
 
@@ -636,6 +718,7 @@ impl ConversationView {
             conversation_title: selection_title(&self.app.read(cx).sidebar, &current.selection),
             items,
             index,
+            file: None,
         };
         let window = self.window_id;
         self.app.update(cx, |state, cx| {
@@ -2512,9 +2595,11 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
     use store::Store;
+    use teams_core::{FileCard, FileKind};
 
     use super::{CallChat, ConversationView};
     use crate::app_state::{AppState, Mode, Selection};
+    use crate::channel_files::DownloadSource;
     use crate::image_view_gallery::MediaViewerRequest;
     use crate::rows::Row;
 
@@ -2786,13 +2871,115 @@ mod tests {
         let window = cx.update(|cx| view.read(cx).window_id);
         let request = app.update(cx, |state, _| state.take_media_viewer_request(window));
         let Some(MediaViewerRequest::Video(request)) = request else {
-            panic!("expected the in-app player, got {request:?}");
+            panic!("expected the in-app player");
         };
         assert_eq!(request.path, file);
         assert_eq!(request.declared_size, Some((720, 1280)));
         assert!(
             request.thumbnail_url.is_some(),
             "the poster shows while it loads"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn picture_files_open_in_the_image_viewer_and_documents_do_not(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = crate::demo::first_selection();
+        let record = store
+            .messages(chat.conversation_id(), None, 1)
+            .unwrap()
+            .remove(0);
+        let (handle, app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.selection = Some(chat);
+                state
+            });
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
+        });
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
+            this.shared = super::SharedState::listing(vec![teams_core::DriveEntry {
+                drive_id: "drive".into(),
+                id: "file".into(),
+                name: "library.jpg".into(),
+                web_url: "https://contoso.sharepoint.com/sites/demo/library.jpg".into(),
+                size: 1,
+                modified_at: Some(chrono::Utc::now()),
+                modified_by: Some("Mara Lindqvist".into()),
+                child_count: None,
+                download_url: None,
+            }]);
+        });
+        let open = |cx: &mut TestAppContext, name: &str, message_key: &str| {
+            let card = FileCard {
+                name: name.to_owned(),
+                kind: FileKind::from_name(name),
+                content_type: None,
+                size: None,
+                open_url: format!("https://contoso.sharepoint.com/sites/demo/{name}"),
+            };
+            cx.update_window(handle, |_, window, cx| {
+                let opened = view.update(cx, |this, cx| {
+                    this.preview_file(card, DownloadSource::Share, message_key, window, cx)
+                });
+                let here = window.window_handle().window_id();
+                let request = app.update(cx, |state, _| state.take_media_viewer_request(here));
+                (opened, request)
+            })
+            .unwrap()
+        };
+
+        let (opened, request) = open(cx, "beach.jpg", &record.message_id);
+        assert!(opened);
+        let Some(MediaViewerRequest::Image(request)) = request else {
+            panic!("expected the image viewer");
+        };
+        let [item] = request.items.as_slice() else {
+            panic!("expected only the clicked file");
+        };
+        assert_eq!(item.message_key, record.message_id);
+        assert_eq!(Some(&item.author), record.sender_name.as_ref());
+        assert_eq!(item.caption, "beach.jpg");
+        assert!(item.image.url.ends_with("/thumbnails/0/large/content"));
+        assert_eq!(request.file.unwrap().card.name, "beach.jpg");
+
+        let (opened, request) = open(cx, "library.jpg", "library");
+        assert!(opened);
+        let Some(MediaViewerRequest::Image(request)) = request else {
+            panic!("expected the image viewer");
+        };
+        let item = &request.items[0];
+        assert_eq!(item.message_key, "", "there is nothing to forward");
+        assert_eq!(item.author, "Mara Lindqvist");
+        assert!(!item.time.is_empty());
+
+        for name in ["plan.docx", "plan.pdf", "clip.mp4"] {
+            let (opened, request) = open(cx, name, &record.message_id);
+            assert!(!opened && request.is_none(), "{name}");
+        }
+
+        app.update(cx, |state, _| state.mode.demo = false);
+        let (opened, request) = open(cx, "beach.jpg", &record.message_id);
+        assert!(opened && request.is_none());
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://contoso.sharepoint.com/sites/demo/beach.jpg"),
+            "without a connection it goes to the browser"
         );
     }
 
