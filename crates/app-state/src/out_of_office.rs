@@ -450,8 +450,12 @@ impl AppState {
         let now = Utc::now();
         let converted = from_mailbox(replies, self.mailbox_time_zone.as_deref(), now);
         let status_changed = self.apply_own_status_out_of_office(&converted, now);
-        if self.out_of_office.as_ref() != Some(&converted) || status_changed {
+        let presence_changed = self.sync_own_presence_after_out_of_office();
+        if self.out_of_office.as_ref() != Some(&converted) || status_changed || presence_changed {
             self.out_of_office = Some(converted.clone());
+            if status_changed || presence_changed {
+                cx.emit(AppEvent::Directory);
+            }
             self.changed(cx);
         }
         self.schedule_out_of_office_boundary(&converted, now, cx);
@@ -564,17 +568,11 @@ impl AppState {
                     Ok(())
                 }
                 Ok(Err(error)) => {
-                    let _ = this.update(cx, |state, cx| {
-                        state.out_of_office_saving = false;
-                        state.changed(cx);
-                    });
+                    let _ = this.update(cx, |state, cx| state.finish_failed_save(cx));
                     Err(error.to_string())
                 }
                 Err(_) => {
-                    let _ = this.update(cx, |state, cx| {
-                        state.out_of_office_saving = false;
-                        state.changed(cx);
-                    });
+                    let _ = this.update(cx, |state, cx| state.finish_failed_save(cx));
                     Err(tr("out_of_office.save_failed"))
                 }
             };
@@ -582,6 +580,14 @@ impl AppState {
         })
         .detach();
         rx
+    }
+
+    fn finish_failed_save(&mut self, cx: &mut Context<Self>) {
+        self.out_of_office_saving = false;
+        if let Some(current) = self.out_of_office.clone() {
+            self.schedule_out_of_office_boundary(&current, Utc::now(), cx);
+        }
+        self.changed(cx);
     }
 
     fn apply_own_status_out_of_office(

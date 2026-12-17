@@ -43,6 +43,7 @@ struct OutOfOfficeForm {
     loaded_start: DateTime<Utc>,
     loaded_end: DateTime<Utc>,
     loading: bool,
+    load_failed: bool,
     dirty: bool,
     saving: bool,
     error: Option<String>,
@@ -178,6 +179,7 @@ impl OutOfOfficeForm {
             loaded_start: initial.start,
             loaded_end: initial.end,
             loading: false,
+            load_failed: false,
             dirty: false,
             saving: false,
             error: None,
@@ -192,6 +194,7 @@ impl OutOfOfficeForm {
             return;
         }
         self.loading = true;
+        self.load_failed = false;
         let refresh = self
             .app
             .update(cx, |state, cx| state.refresh_out_of_office(cx));
@@ -201,6 +204,7 @@ impl OutOfOfficeForm {
                 form.loading = false;
                 match result {
                     Ok(Ok(settings)) => {
+                        form.load_failed = false;
                         if !form.dirty {
                             form.apply_loaded(&settings, window, cx);
                             if form.enabled {
@@ -210,9 +214,11 @@ impl OutOfOfficeForm {
                         }
                     }
                     Ok(Err(message)) => {
+                        form.load_failed = true;
                         form.error = Some(message);
                     }
                     Err(_) => {
+                        form.load_failed = true;
                         form.error = Some(tr("out_of_office.load_failed"));
                     }
                 }
@@ -322,7 +328,8 @@ impl OutOfOfficeForm {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.loading || self.saving || self.app.read(cx).out_of_office_saving {
+        if self.loading || self.load_failed || self.saving || self.app.read(cx).out_of_office_saving
+        {
             return;
         }
         let settings = match self.collect_settings(cx) {
@@ -405,7 +412,10 @@ impl OutOfOfficeForm {
 
 impl Render for OutOfOfficeForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.loading || self.saving || self.app.read(cx).out_of_office_saving;
+        let busy = self.loading
+            || self.load_failed
+            || self.saving
+            || self.app.read(cx).out_of_office_saving;
         let selected_audience = match self.external_audience {
             ExternalAudience::All => 1,
             ExternalAudience::ContactsOnly | ExternalAudience::None => 0,
@@ -566,7 +576,7 @@ pub fn open_out_of_office_dialog(app: Entity<AppState>, window: &mut Window, cx:
         let confirm_form = form.clone();
         let state = form.read(cx);
         let saving = state.saving || state.app.read(cx).out_of_office_saving;
-        let loading = state.loading;
+        let blocked = state.loading || state.load_failed || saving;
         let footer = DialogFooter::new()
             .child(
                 div()
@@ -582,7 +592,7 @@ pub fn open_out_of_office_dialog(app: Entity<AppState>, window: &mut Window, cx:
                 div().debug_selector(|| "out-of-office-save".into()).child(
                     Button::new("out-of-office-save")
                         .primary()
-                        .disabled(loading || saving)
+                        .disabled(blocked)
                         .label(if saving {
                             tr("out_of_office.saving")
                         } else {
