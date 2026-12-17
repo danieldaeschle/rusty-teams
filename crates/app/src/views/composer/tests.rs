@@ -2866,10 +2866,11 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn the_attach_button_says_why_a_chat_with_outsiders_takes_no_files(cx: &mut TestAppContext) {
+    fn a_meeting_chat_with_an_outsider_hides_the_attach_button(cx: &mut TestAppContext) {
         use gpui_kit::VisualTestContext;
 
         use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use crate::views::attachment_tray::Destination;
 
         let (handle, composer) = demo_composer(cx);
         cx.update(|cx| {
@@ -2891,17 +2892,57 @@ two https://c.d"
         });
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.update(|window, cx| window.render_frame(cx));
-        let button = visual
-            .debug_bounds(ATTACH_BUTTON_TAG)
-            .expect("the attach button stays");
-        visual.simulate_click(button.center(), Default::default());
-        visual.run_until_parked();
-        composer.read_with(&visual, |composer, _| {
-            assert!(!composer.attach_menu.open);
+        assert!(visual.debug_bounds(ATTACH_BUTTON_TAG).is_none());
+        composer.read_with(&visual, |composer, cx| {
             assert_eq!(
-                composer.tray.notice(),
-                Some(crate::i18n::tr("attachments.files_external").as_str())
+                composer.destination(cx),
+                Destination::ExternalChat,
+                "a dropped or pasted file still gets the reason"
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_not_stored_yet_hides_the_attach_button_once_a_sync_finds_an_outsider(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use crate::views::attachment_tray::Destination;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("fresh".to_owned());
+                composer.app.update(cx, |app, _| app.sidebar.chats.clear());
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual.debug_bounds(ATTACH_BUTTON_TAG).is_some(),
+            "members are unknown until the sync stores the chat"
+        );
+        composer.update(&mut visual, |composer, cx| {
+            composer.app.update(cx, |app, cx| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "fresh".into(),
+                    members: vec![store::MemberRecord {
+                        user_id: Some("ann".into()),
+                        display_name: "Ann".into(),
+                    }],
+                    ..Default::default()
+                }];
+                app.directory.external.insert("ann".into(), None);
+                cx.emit(crate::app_state::AppEvent::Sidebar);
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(ATTACH_BUTTON_TAG).is_none());
+        composer.read_with(&visual, |composer, cx| {
+            assert_eq!(composer.destination(cx), Destination::ExternalChat);
         });
     }
 

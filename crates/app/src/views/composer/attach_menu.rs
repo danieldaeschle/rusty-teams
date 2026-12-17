@@ -6,7 +6,7 @@ use gpui_kit::component::fluent::{
 };
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::tooltip::{PopupTriggerTooltip as _, Tooltip};
+use gpui_kit::component::tooltip::PopupTriggerTooltip as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,7 +25,6 @@ pub const ATTACH_BUTTON_TAG: &str = "composer/actions/attach";
 pub const ATTACH_MENU_TAG: &str = "composer/attach-menu";
 const BUTTON_LABEL: &str = "composer.attach.button";
 pub(super) const FILES_EXTERNAL: &str = "attachments.files_external";
-const REFUSED_OPACITY: f32 = 0.4;
 const SEARCH_PLACEHOLDER: &str = "composer.attach.search";
 const RECENT_TITLE: &str = "composer.attach.recent";
 const RESULTS_TITLE: &str = "composer.attach.results";
@@ -120,9 +119,6 @@ fn demo_files() -> Vec<CloudFile> {
 
 impl Composer {
     pub(super) fn render_attach_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        if self.files_refused(cx) {
-            return self.render_refused_attach_button(cx);
-        }
         let open = self.attach_menu.open;
         div()
             .id("composer-attach")
@@ -151,35 +147,6 @@ impl Composer {
                 cx.stop_propagation();
             })
             .on_click(cx.listener(|this, _, window, cx| this.toggle_attach_menu(window, cx)))
-    }
-
-    /// Teams offers no attachments here; the button stays and says why.
-    fn render_refused_attach_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
-            .id("composer-attach")
-            .debug_selector(|| ATTACH_BUTTON_TAG.into())
-            .size(px(COMPOSER_BUTTON_SIZE))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .opacity(REFUSED_OPACITY)
-            .tooltip(|window, cx| Tooltip::new(tr(FILES_EXTERNAL)).build(window, cx))
-            .child(symbol(
-                "attach_file",
-                COMPOSER_ICON_SIZE,
-                theme::text_muted(),
-            ))
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.tray.set_notice(tr(FILES_EXTERNAL));
-                cx.notify();
-            }))
     }
 
     fn toggle_attach_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
