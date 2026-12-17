@@ -330,10 +330,15 @@ impl ConversationView {
         } else {
             Some(&self.composer)
         };
-        if composer.is_some_and(|composer| {
-            let composer = composer.read(cx);
-            composer.is_editing() || !composer.is_empty(cx)
-        }) {
+        let begun_post = self.in_feed()
+            && root.is_none()
+            && (self.has_subject(cx) || self.composer.read(cx).has_headline(cx));
+        if begun_post
+            || composer.is_some_and(|composer| {
+                let composer = composer.read(cx);
+                composer.is_editing() || !composer.is_empty(cx)
+            })
+        {
             return Err(tr("proposal.composer_busy"));
         }
         Ok(())
@@ -492,5 +497,113 @@ impl ConversationView {
         }
         self.remeasure_rows_of(&changed, cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use mcp::{AgentHub, NewProposal, ProposalFile};
+    use store::{ChannelRecord, Store, TeamRecord};
+    use teams_core::{AnnouncementBanner, BannerBackground, Draft};
+
+    use super::ConversationView;
+    use crate::agent_api;
+    use crate::app_state::{AppState, Mode, Selection};
+    use crate::outgoing::Outgoing;
+
+    const CHANNEL: &str = "19:reviews@thread.tacv2";
+
+    #[gpui_kit::test]
+    fn editing_files_waits_while_the_user_has_begun_a_post(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let team = TeamRecord {
+            id: "team".into(),
+            name: "Team".into(),
+        };
+        store.upsert_teams(&[team]).unwrap();
+        let channel = ChannelRecord {
+            id: CHANNEL.into(),
+            team_id: "team".into(),
+            name: "Reviews".into(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        };
+        store.upsert_channels(&[channel]).unwrap();
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(store.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: CHANNEL.into(),
+                subject: Some("Release 43".into()),
+                files: vec![ProposalFile {
+                    name: "notes.md".into(),
+                    path: None,
+                    bytes: Arc::new(b"# Notes".to_vec()),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let (window, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(Selection::Channel(CHANNEL.into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.in_feed());
+                view.restore_subject(Some("Code freeze"), window, cx);
+                view.edit_proposal(window, cx);
+                assert_eq!(view.subject.read(cx).value().as_ref(), "Code freeze");
+                assert!(view.pending_proposal(cx).is_some(), "subject");
+                view.restore_subject(None, window, cx);
+
+                let announcement = |title: &str| Outgoing {
+                    draft: Draft::plain(""),
+                    subject: None,
+                    mentions: Vec::new(),
+                    reply: None,
+                    edit: None,
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    link_preview: None,
+                    importance: Default::default(),
+                    banner: Some(AnnouncementBanner {
+                        title: title.into(),
+                        background: BannerBackground::Color(String::new()),
+                    }),
+                };
+                let composer = view.composer.clone();
+                composer.update(cx, |composer, cx| {
+                    composer.restore(&announcement("Code freeze"), window, cx)
+                });
+                view.edit_proposal(window, cx);
+                assert!(view.pending_proposal(cx).is_some(), "headline");
+
+                composer.update(cx, |composer, cx| {
+                    composer.restore(&announcement(""), window, cx)
+                });
+                view.edit_proposal(window, cx);
+                assert!(view.pending_proposal(cx).is_none(), "an empty post");
+                assert_eq!(view.subject.read(cx).value().as_ref(), "Release 43");
+                assert!(!composer.read(cx).is_empty(cx));
+            });
+        })
+        .unwrap();
     }
 }

@@ -666,6 +666,10 @@ impl AgentHub {
             created_at: now_millis(),
             direct,
         };
+        if is_uploading(&self.lock(), &proposal.conversation_id) {
+            return Err(UPLOAD_RUNNING.to_owned());
+        }
+        // Without the lock, so that large files do not block the window while they are stored.
         self.store
             .insert_agent_proposal(&AgentProposalRecord {
                 id: proposal.id.clone(),
@@ -709,7 +713,7 @@ impl AgentHub {
         let mut state = self.lock();
         if is_uploading(&state, &proposal.conversation_id) {
             drop(state);
-            // Stored above, so a restart would bring it back.
+            // The upload began meanwhile. A restart would bring the stored message back.
             self.store
                 .set_agent_proposal_state(
                     &proposal.id,
@@ -1881,6 +1885,31 @@ mod tests {
         assert_eq!(stored[0].id, report.id);
 
         propose(&hub, "c2", "another conversation goes on");
+    }
+
+    /// Once stored, only a second write keeps a restart from showing it instead of the upload.
+    #[test]
+    fn a_message_refused_during_an_upload_is_never_stored() {
+        let folder = tempfile::tempdir().unwrap();
+        let database = folder.path().join("teams.db");
+        let store = Arc::new(Store::open(&database).unwrap());
+        let (sender, _ui) = unbounded_channel();
+        let hub = AgentHub::new(store, open_policy(), sender);
+        let report = propose_file(&hub, false);
+        assert!(hub.begin_upload(&report));
+        let written = || {
+            std::fs::metadata(folder.path().join("teams.db-wal"))
+                .unwrap()
+                .len()
+        };
+        let before = written();
+        let refused = hub.add_proposal(NewProposal {
+            conversation_id: "c1".into(),
+            text: "x".repeat(1024 * 1024),
+            ..Default::default()
+        });
+        assert!(refused.unwrap_err().contains("uploading"));
+        assert_eq!(written(), before);
     }
 
     #[test]
