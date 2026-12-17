@@ -702,7 +702,13 @@ impl AppShell {
             .detach();
         // Calls ring on the home org: a shell of another org shows them too when the center
         // changes which are pending.
-        let mut quiet_rings: Vec<u64> = Vec::new();
+        let mut quiet_rings: Vec<u64> = shell
+            .notifications
+            .read(cx)
+            .quiet_rings(cx)
+            .iter()
+            .map(|entry| entry.ring.ring_id)
+            .collect();
         cx.observe(&shell.notifications, move |_, center, cx| {
             let now: Vec<u64> = center
                 .read(cx)
@@ -1661,6 +1667,7 @@ impl Render for AppShell {
             .map(|entry| {
                 let ring_id = entry.ring.ring_id;
                 render_pending_call_banner(
+                    ring_id,
                     rail_space(window_width),
                     entry.caller_name().to_owned(),
                     entry.subtitle(),
