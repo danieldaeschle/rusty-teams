@@ -155,6 +155,10 @@ impl MediaNegotiator {
         if std::mem::take(&mut self.same_peer_offer_pending) {
             return RejectedOffer::SamePeer;
         }
+        self.reject_new_peer()
+    }
+
+    pub(crate) fn reject_new_peer(&mut self) -> RejectedOffer {
         if std::mem::take(&mut self.own_offer_pending) {
             return RejectedOffer::NewPeer;
         }
