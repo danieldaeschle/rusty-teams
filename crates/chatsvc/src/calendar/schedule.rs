@@ -302,8 +302,11 @@ fn ends_with_only(html: &str, block: Option<usize>, link: &str) -> bool {
         Some(tag) if !before[tag..].contains('>') => tag,
         _ => before.rfind("https://").unwrap_or(host),
     };
-    let other_link =
-        block.is_some_and(|block| html[block..start].to_ascii_lowercase().contains("</a"));
+    // With the line of underscores after the first link, the link at the end is another one.
+    let other_link = block.is_some_and(|block| {
+        html.get(block..start)
+            .is_none_or(|between| between.to_ascii_lowercase().contains("</a"))
+    });
     !other_link && html_to_text(&html[start..]).trim() == link
 }
 
@@ -1545,6 +1548,42 @@ mod tests {
             split_event_body(&linked).0,
             "Agenda\n________________\nNotes"
         );
+    }
+
+    #[test]
+    fn no_order_of_body_parts_loses_a_join_link() {
+        let parts = [
+            "",
+            "<div>Agenda ž</div>",
+            "<div>________________</div>",
+            "<br>________________<br>",
+            "<a href=\"https://teams.microsoft.com/meet/1\">Join</a>",
+            "<div>https://teams.microsoft.com/meet/1</div>",
+            "<a href=\"https://Teams.Live.com/meet/2\">https://teams.live.com/meet/2</a>",
+            "<p>See https://teams.microsoft.com/meet/3 ________________</p>",
+            "<a href=\"tel:1\">Dial in</a>",
+        ];
+        let count = parts.len();
+        for order in 0..count.pow(4) {
+            let html: String = (0..4)
+                .map(|place| parts[order / count.pow(place) % count])
+                .collect();
+            let original = NewEvent {
+                details: split_event_body(&html).0,
+                ..event(Repeat::Never)
+            };
+            let edited = NewEvent {
+                details: "New".into(),
+                ..original.clone()
+            };
+            let server = json!({"body": {"contentType": "html", "content": html}});
+            if let Some(patch) = event_update_body(&original, &edited, &server) {
+                let content = patch["body"]["content"].as_str().unwrap();
+                for (_, link) in join_links(&html) {
+                    assert!(content.contains(link), "{html} lost {link}");
+                }
+            }
+        }
     }
 
     #[test]
