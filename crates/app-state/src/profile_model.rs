@@ -66,10 +66,23 @@ pub fn status_box(profile: &PersonProfile) -> Option<StatusBox> {
 }
 
 /// Overlays the signed-in user's live `PresenceStatus` onto a cached profile so
-/// status messages, out-of-office notes, and work location edits appear at once.
+/// active status messages, out-of-office notes, and work location edits appear at once.
 pub fn overlay_own_status(profile: &PersonProfile, status: &PresenceStatus) -> PersonProfile {
+    overlay_own_status_at(profile, status, chrono::Utc::now())
+}
+
+pub fn overlay_own_status_at(
+    profile: &PersonProfile,
+    status: &PresenceStatus,
+    now: chrono::DateTime<chrono::Utc>,
+) -> PersonProfile {
+    let note = status
+        .note
+        .as_ref()
+        .filter(|note| note.expires_at.is_none_or(|expires| expires > now))
+        .map(|note| note.text.clone());
     PersonProfile {
-        status_message: status.note.as_ref().map(|note| note.text.clone()),
+        status_message: note,
         out_of_office: status
             .out_of_office
             .then(|| status.out_of_office_note.clone().unwrap_or_default()),
@@ -244,6 +257,18 @@ mod tests {
         let merged = overlay_own_status(&base, &cleared);
         assert_eq!(status_box(&merged).unwrap().text, "Focusing");
         assert!(!status_box(&merged).unwrap().out_of_office);
+
+        let now = chrono::Utc.with_ymd_and_hms(2026, 7, 1, 12, 0, 0).unwrap();
+        let expired = PresenceStatus {
+            note: Some(StatusNote {
+                text: "Old note".into(),
+                expires_at: Some(now - chrono::Duration::seconds(1)),
+                show_when_messaged: false,
+            }),
+            ..cleared
+        };
+        let merged = overlay_own_status_at(&base, &expired, now);
+        assert_eq!(merged.status_message, None);
     }
 
     #[test]

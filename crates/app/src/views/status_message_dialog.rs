@@ -353,17 +353,21 @@ impl Render for StatusMessageDialog {
                                                 cx.stop_propagation();
                                                 let app = this.app.clone();
                                                 cx.emit(StatusMessageDialogEvent::Close);
-                                                super::out_of_office_dialog::open_out_of_office_dialog(
-                                                    app, window, cx,
-                                                );
+                                                window.defer(cx, move |window, cx| {
+                                                    super::out_of_office_dialog::open_out_of_office_dialog(
+                                                        app, window, cx,
+                                                    );
+                                                });
                                             }
                                         }))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             let app = this.app.clone();
                                             cx.emit(StatusMessageDialogEvent::Close);
-                                            super::out_of_office_dialog::open_out_of_office_dialog(
-                                                app, window, cx,
-                                            );
+                                            window.defer(cx, move |window, cx| {
+                                                super::out_of_office_dialog::open_out_of_office_dialog(
+                                                    app, window, cx,
+                                                );
+                                            });
                                         })),
                                 ),
                             )

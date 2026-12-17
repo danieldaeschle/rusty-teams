@@ -94,6 +94,7 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
+        let generation = self.out_of_office_generation;
         let receiver =
             crate::runtime::spawn(async move { engine.remote().mailbox_settings().await });
         cx.spawn(async move |this, cx| {
@@ -117,7 +118,9 @@ impl AppState {
                             );
                         }
                     }
-                    if let Some(replies) = &mailbox.automatic_replies {
+                    if state.out_of_office_generation == generation
+                        && let Some(replies) = &mailbox.automatic_replies
+                    {
                         state.apply_automatic_replies(replies, cx);
                     }
                 }

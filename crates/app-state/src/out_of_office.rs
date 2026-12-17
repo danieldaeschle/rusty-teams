@@ -93,19 +93,11 @@ pub fn from_mailbox(
 
 fn normalize_out_of_office(mut settings: OutOfOfficeSettings) -> OutOfOfficeSettings {
     settings.internal_message = settings.internal_message.trim().to_owned();
-    let external = settings.external_message.trim();
-    settings.external_message = if settings.send_outside_org && external.is_empty() {
-        settings.internal_message.clone()
-    } else {
-        external.to_owned()
-    };
+    settings.external_message = settings.external_message.trim().to_owned();
     settings
 }
 
-pub fn to_mailbox(
-    settings: &OutOfOfficeSettings,
-    zone_name: Option<&str>,
-) -> AutomaticRepliesSetting {
+pub fn to_mailbox(settings: &OutOfOfficeSettings) -> AutomaticRepliesSetting {
     let status = if !settings.enabled {
         AutomaticRepliesStatus::Disabled
     } else if settings.scheduled {
@@ -119,20 +111,11 @@ pub fn to_mailbox(
         ExternalAudience::None
     };
     let internal_plain = settings.internal_message.trim();
-    let external_plain = if settings.send_outside_org {
-        let trimmed = settings.external_message.trim();
-        if trimmed.is_empty() {
-            internal_plain
-        } else {
-            trimmed
-        }
-    } else {
-        settings.external_message.trim()
-    };
+    let external_plain = settings.external_message.trim();
     let (scheduled_start, scheduled_end) = if status == AutomaticRepliesStatus::Scheduled {
         (
-            Some(utc_to_mailbox(settings.start, zone_name)),
-            Some(utc_to_mailbox(settings.end, zone_name)),
+            Some(utc_to_mailbox(settings.start)),
+            Some(utc_to_mailbox(settings.end)),
         )
     } else {
         (None, None)
@@ -357,26 +340,69 @@ fn decode_entities(text: &str) -> String {
 }
 
 fn decode_entity(name: &str) -> Option<String> {
-    match name {
-        "nbsp" => Some(" ".to_owned()),
-        "lt" => Some("<".to_owned()),
-        "gt" => Some(">".to_owned()),
-        "quot" => Some("\"".to_owned()),
-        "apos" => Some("'".to_owned()),
-        "amp" => Some("&".to_owned()),
-        _ => {
-            let digits = name.strip_prefix('#')?;
-            let code = if let Some(hex) = digits
-                .strip_prefix('x')
-                .or_else(|| digits.strip_prefix('X'))
-            {
-                u32::from_str_radix(hex, 16).ok()?
-            } else {
-                digits.parse::<u32>().ok()?
-            };
-            char::from_u32(code).map(|ch| ch.to_string())
-        }
+    let named = match name {
+        "nbsp" => " ",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" => "'",
+        "amp" => "&",
+        "ndash" => "–",
+        "mdash" => "—",
+        "lsquo" => "‘",
+        "rsquo" => "’",
+        "ldquo" => "“",
+        "rdquo" => "”",
+        "hellip" => "…",
+        "bull" => "•",
+        "copy" => "©",
+        "reg" => "®",
+        "trade" => "™",
+        "euro" => "€",
+        "pound" => "£",
+        "laquo" => "«",
+        "raquo" => "»",
+        "Auml" => "Ä",
+        "Ouml" => "Ö",
+        "Uuml" => "Ü",
+        "auml" => "ä",
+        "ouml" => "ö",
+        "uuml" => "ü",
+        "szlig" => "ß",
+        "Agrave" => "À",
+        "Aacute" => "Á",
+        "Egrave" => "È",
+        "Eacute" => "É",
+        "Ecirc" => "Ê",
+        "agrave" => "à",
+        "aacute" => "á",
+        "acirc" => "â",
+        "ccedil" => "ç",
+        "egrave" => "è",
+        "eacute" => "é",
+        "ecirc" => "ê",
+        "euml" => "ë",
+        "icirc" => "î",
+        "iuml" => "ï",
+        "ntilde" => "ñ",
+        "ocirc" => "ô",
+        "ugrave" => "ù",
+        "ucirc" => "û",
+        _ => "",
+    };
+    if !named.is_empty() {
+        return Some(named.to_owned());
     }
+    let digits = name.strip_prefix('#')?;
+    let code = if let Some(hex) = digits
+        .strip_prefix('x')
+        .or_else(|| digits.strip_prefix('X'))
+    {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        digits.parse::<u32>().ok()?
+    };
+    char::from_u32(code).map(|ch| ch.to_string())
 }
 
 fn mailbox_to_utc(value: &MailboxDateTime, fallback_zone: Option<&str>) -> Option<DateTime<Utc>> {
@@ -392,19 +418,27 @@ fn mailbox_to_utc(value: &MailboxDateTime, fallback_zone: Option<&str>) -> Optio
         .or_else(|| Some(Utc.from_utc_datetime(&value.date_time)))
 }
 
-fn utc_to_mailbox(moment: DateTime<Utc>, zone_name: Option<&str>) -> MailboxDateTime {
-    if let Some(zone) = zone_name
-        && let Some(local) = teams_core::local_time(zone, moment)
-    {
-        return MailboxDateTime {
-            date_time: local.naive_local(),
-            time_zone: zone.to_owned(),
-        };
-    }
+fn utc_to_mailbox(moment: DateTime<Utc>) -> MailboxDateTime {
     MailboxDateTime {
         date_time: moment.naive_utc(),
         time_zone: "UTC".to_owned(),
     }
+}
+
+pub(crate) fn apply_effective_out_of_office(
+    status: &mut teams_core::PresenceStatus,
+    mailbox: Option<&OutOfOfficeSettings>,
+    server: &(bool, Option<String>),
+    now: DateTime<Utc>,
+) -> bool {
+    let (active, note) = match mailbox.filter(|settings| settings.is_active_at(now)) {
+        Some(settings) => (true, Some(settings.internal_message.clone())),
+        None => (server.0, server.1.clone()),
+    };
+    let changed = status.out_of_office != active || status.out_of_office_note != note;
+    status.out_of_office = active;
+    status.out_of_office_note = note;
+    changed
 }
 
 impl AppState {
@@ -417,9 +451,10 @@ impl AppState {
         let converted = from_mailbox(replies, self.mailbox_time_zone.as_deref(), now);
         let status_changed = self.apply_own_status_out_of_office(&converted, now);
         if self.out_of_office.as_ref() != Some(&converted) || status_changed {
-            self.out_of_office = Some(converted);
+            self.out_of_office = Some(converted.clone());
             self.changed(cx);
         }
+        self.schedule_out_of_office_boundary(&converted, now, cx);
     }
 
     pub fn refresh_out_of_office(
@@ -447,6 +482,7 @@ impl AppState {
             let _ = tx.send(Ok(current));
             return rx;
         };
+        let generation = self.out_of_office_generation;
         let receiver = runtime::spawn(async move { engine.remote().mailbox_settings().await });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
@@ -457,7 +493,9 @@ impl AppState {
                         {
                             state.mailbox_time_zone = hours.time_zone.clone();
                         }
-                        if let Some(replies) = &mailbox.automatic_replies {
+                        if state.out_of_office_generation == generation
+                            && let Some(replies) = &mailbox.automatic_replies
+                        {
                             state.apply_automatic_replies(replies, cx);
                         }
                         state
@@ -485,12 +523,17 @@ impl AppState {
             let _ = tx.send(Err(tr("state.read_only.status")));
             return rx;
         }
+        if self.out_of_office_saving {
+            let _ = tx.send(Err(tr("out_of_office.saving")));
+            return rx;
+        }
         let settings = normalize_out_of_office(settings);
         if let Err(message) = validate_out_of_office(&settings) {
             let _ = tx.send(Err(message));
             return rx;
         }
         if self.mode.demo {
+            self.out_of_office_generation += 1;
             self.apply_saved_out_of_office(settings, cx);
             let _ = tx.send(Ok(()));
             return rx;
@@ -503,23 +546,37 @@ impl AppState {
             let _ = tx.send(Err(tr("out_of_office.save_failed")));
             return rx;
         };
-        let zone = self
-            .mailbox_time_zone
-            .clone()
-            .or_else(|| self.own_time_zone.clone());
-        let body = to_mailbox(&settings, zone.as_deref());
+        self.out_of_office_generation += 1;
+        self.out_of_office_saving = true;
+        self.changed(cx);
+        let body = to_mailbox(&settings);
         let receiver =
             runtime::spawn(async move { engine.remote().set_automatic_replies(&body).await });
         cx.spawn(async move |this, cx| {
-            let outcome = match receiver.await {
+            let result = receiver.await;
+            let outcome = match result {
                 Ok(Ok(())) => {
                     let _ = this.update(cx, |state, cx| {
+                        state.out_of_office_saving = false;
+                        state.out_of_office_generation += 1;
                         state.apply_saved_out_of_office(settings, cx);
                     });
                     Ok(())
                 }
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(_) => Err(tr("out_of_office.save_failed")),
+                Ok(Err(error)) => {
+                    let _ = this.update(cx, |state, cx| {
+                        state.out_of_office_saving = false;
+                        state.changed(cx);
+                    });
+                    Err(error.to_string())
+                }
+                Err(_) => {
+                    let _ = this.update(cx, |state, cx| {
+                        state.out_of_office_saving = false;
+                        state.changed(cx);
+                    });
+                    Err(tr("out_of_office.save_failed"))
+                }
             };
             let _ = tx.send(outcome);
         })
@@ -532,32 +589,91 @@ impl AppState {
         settings: &OutOfOfficeSettings,
         now: DateTime<Utc>,
     ) -> bool {
-        let active = settings.is_active_at(now);
-        let note = active.then(|| settings.internal_message.clone());
-        let changed =
-            self.own_status.out_of_office != active || self.own_status.out_of_office_note != note;
-        self.own_status.out_of_office = active;
-        self.own_status.out_of_office_note = note;
-        changed
+        apply_effective_out_of_office(
+            &mut self.own_status,
+            Some(settings),
+            &self.server_out_of_office,
+            now,
+        )
+    }
+
+    fn sync_own_presence_after_out_of_office(&mut self) -> bool {
+        let Some(me) = self.directory.me.clone() else {
+            return false;
+        };
+        let current = self.directory.presence_of(&me.user_id).kind();
+        let active = self.own_status.out_of_office;
+        if active && current != PresenceKind::OutOfOffice {
+            self.directory
+                .set_presence(&me.user_id, PresenceKind::OutOfOffice);
+            return true;
+        }
+        if !active && current == PresenceKind::OutOfOffice {
+            let restored = match self.own_status.forced {
+                Some(forced) => crate::own_status::presence_kind_for(forced.kind),
+                None => match teams_core::Availability::from_service(&self.own_status.availability)
+                {
+                    teams_core::Availability::Unknown => PresenceKind::Available,
+                    availability => crate::data::presence_kind_of(availability),
+                },
+            };
+            self.directory.set_presence(&me.user_id, restored);
+            return true;
+        }
+        false
+    }
+
+    fn schedule_out_of_office_boundary(
+        &self,
+        settings: &OutOfOfficeSettings,
+        now: DateTime<Utc>,
+        cx: &mut Context<Self>,
+    ) {
+        if !settings.enabled || !settings.scheduled {
+            return;
+        }
+        let target = if now < settings.start {
+            settings.start
+        } else if now < settings.end {
+            settings.end
+        } else {
+            return;
+        };
+        let Ok(delay) = (target - now).to_std() else {
+            return;
+        };
+        let generation = self.out_of_office_generation;
+        cx.spawn(async move |this, cx| {
+            crate::runtime::spawn(async move {
+                tokio::time::sleep(delay).await;
+            })
+            .await
+            .ok();
+            this.update(cx, |state, cx| {
+                if state.out_of_office_generation != generation {
+                    return;
+                }
+                if let Some(current) = state.out_of_office.clone() {
+                    let now = Utc::now();
+                    let status_changed = state.apply_own_status_out_of_office(&current, now);
+                    let presence_changed = state.sync_own_presence_after_out_of_office();
+                    if status_changed || presence_changed {
+                        cx.emit(AppEvent::Directory);
+                        state.changed(cx);
+                    }
+                    state.schedule_out_of_office_boundary(&current, now, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn apply_saved_out_of_office(&mut self, settings: OutOfOfficeSettings, cx: &mut Context<Self>) {
-        self.apply_own_status_out_of_office(&settings, Utc::now());
-        let active = self.own_status.out_of_office;
-        if let Some(me) = self.directory.me.clone() {
-            let current = self.directory.presence_of(&me.user_id).kind();
-            if active {
-                self.directory
-                    .set_presence(&me.user_id, PresenceKind::OutOfOffice);
-            } else if current == PresenceKind::OutOfOffice {
-                let restored = self
-                    .own_status
-                    .forced
-                    .map(|forced| crate::own_status::presence_kind_for(forced.kind))
-                    .unwrap_or(PresenceKind::Available);
-                self.directory.set_presence(&me.user_id, restored);
-            }
-        }
+        let now = Utc::now();
+        self.apply_own_status_out_of_office(&settings, now);
+        self.sync_own_presence_after_out_of_office();
+        self.schedule_out_of_office_boundary(&settings, now, cx);
         self.out_of_office = Some(settings);
         cx.emit(AppEvent::Directory);
         self.changed(cx);
@@ -605,14 +721,13 @@ mod tests {
             start,
             end,
         };
-        let mailbox = to_mailbox(&settings, Some("W. Europe Standard Time"));
+        let mailbox = to_mailbox(&settings);
         assert_eq!(mailbox.status, AutomaticRepliesStatus::Scheduled);
         assert_eq!(mailbox.external_audience, ExternalAudience::All);
+        assert_eq!(mailbox.scheduled_start.as_ref().unwrap().time_zone, "UTC");
         assert_eq!(
             mailbox.scheduled_start.as_ref().unwrap().date_time,
-            Utc.with_ymd_and_hms(2026, 7, 1, 10, 0, 0)
-                .unwrap()
-                .naive_utc()
+            start.naive_utc()
         );
 
         let back = from_mailbox(&mailbox, None, start);
@@ -622,10 +737,46 @@ mod tests {
         assert_eq!(back.external_message, "External reply");
         assert!(back.send_outside_org);
         assert!(back.scheduled);
+
+        let overlap_second_hour = Utc.with_ymd_and_hms(2026, 10, 25, 1, 30, 0).unwrap();
+        let overlap = to_mailbox(&OutOfOfficeSettings {
+            start: overlap_second_hour,
+            end: overlap_second_hour + Duration::hours(2),
+            ..settings
+        });
+        assert_eq!(
+            from_mailbox(&overlap, None, overlap_second_hour).start,
+            overlap_second_hour
+        );
+
+        let named = reply_html_to_plain("<p>Cong&eacute; &ndash; &ldquo;hi&rdquo;</p>");
+        assert_eq!(named, "Congé – “hi”");
+
+        let iana_mailbox = AutomaticRepliesSetting {
+            status: AutomaticRepliesStatus::Scheduled,
+            external_audience: ExternalAudience::None,
+            scheduled_start: Some(MailboxDateTime {
+                date_time: Utc
+                    .with_ymd_and_hms(2026, 7, 1, 10, 0, 0)
+                    .unwrap()
+                    .naive_utc(),
+                time_zone: "Europe/Berlin".to_owned(),
+            }),
+            scheduled_end: Some(MailboxDateTime {
+                date_time: Utc
+                    .with_ymd_and_hms(2026, 7, 3, 17, 30, 0)
+                    .unwrap()
+                    .naive_utc(),
+                time_zone: "Europe/Berlin".to_owned(),
+            }),
+            internal_reply_message: String::new(),
+            external_reply_message: String::new(),
+        };
+        assert_eq!(from_mailbox(&iana_mailbox, None, start).start, start);
     }
 
     #[test]
-    fn external_message_falls_back_to_internal_when_blank() {
+    fn external_message_preserves_blank_text_instead_of_copying_internal() {
         let settings = OutOfOfficeSettings {
             enabled: true,
             internal_message: "Internal note".to_owned(),
@@ -635,11 +786,24 @@ mod tests {
             scheduled: false,
             ..OutOfOfficeSettings::default_at(Utc::now())
         };
-        let mailbox = to_mailbox(&settings, None);
-        assert_eq!(
-            mailbox.external_reply_message,
-            "<html><body><p>Internal note</p></body></html>"
-        );
+        let mailbox = to_mailbox(&settings);
+        assert_eq!(mailbox.external_reply_message, "");
+    }
+
+    #[test]
+    fn effective_out_of_office_keeps_calendar_flag_when_mailbox_inactive() {
+        let now = Utc.with_ymd_and_hms(2026, 7, 1, 8, 0, 0).unwrap();
+        let mut status = teams_core::PresenceStatus::default();
+        let disabled = OutOfOfficeSettings::default_at(now);
+        let server = (true, Some("From calendar".to_owned()));
+        assert!(apply_effective_out_of_office(
+            &mut status,
+            Some(&disabled),
+            &server,
+            now
+        ));
+        assert!(status.out_of_office);
+        assert_eq!(status.out_of_office_note.as_deref(), Some("From calendar"));
     }
 
     #[test]

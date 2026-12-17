@@ -87,28 +87,40 @@ pub fn local_time(zone_name: &str, now: DateTime<Utc>) -> Option<DateTime<FixedO
     Some(now.with_timezone(&offset))
 }
 
-/// Converts a wall-clock time in `zone_name` to UTC (choosing the earliest instant across fall-back
-/// overlaps and advancing spring-forward gaps consistently); `None` for a zone outside the table.
+/// Converts a wall-clock time in `zone_name` (Windows or IANA name) to UTC (choosing the
+/// earliest instant across fall-back overlaps and advancing spring-forward gaps consistently);
+/// `None` for an unknown zone.
 pub fn utc_from_zone(zone_name: &str, local: NaiveDateTime) -> Option<DateTime<Utc>> {
-    let (_, standard_minutes, dst) = ZONES
+    if let Some((_, standard_minutes, dst)) = ZONES
         .iter()
-        .find(|(name, _, _)| name.eq_ignore_ascii_case(zone_name.trim()))?;
-    let dst_minutes = if *dst == Dst::None {
-        *standard_minutes
-    } else {
-        *standard_minutes + 60
-    };
-    let candidate_dst = Utc.from_utc_datetime(&(local - Duration::minutes(i64::from(dst_minutes))));
-    if *dst != Dst::None && is_daylight_time(*dst, *standard_minutes, candidate_dst) {
-        return Some(candidate_dst);
-    }
-    let candidate_standard =
-        Utc.from_utc_datetime(&(local - Duration::minutes(i64::from(*standard_minutes))));
-    if *dst == Dst::None || !is_daylight_time(*dst, *standard_minutes, candidate_standard) {
+        .find(|(name, _, _)| name.eq_ignore_ascii_case(zone_name.trim()))
+    {
+        let dst_minutes = if *dst == Dst::None {
+            *standard_minutes
+        } else {
+            *standard_minutes + 60
+        };
+        let candidate_dst =
+            Utc.from_utc_datetime(&(local - Duration::minutes(i64::from(dst_minutes))));
+        if *dst != Dst::None && is_daylight_time(*dst, *standard_minutes, candidate_dst) {
+            return Some(candidate_dst);
+        }
+        let candidate_standard =
+            Utc.from_utc_datetime(&(local - Duration::minutes(i64::from(*standard_minutes))));
+        if *dst == Dst::None || !is_daylight_time(*dst, *standard_minutes, candidate_standard) {
+            return Some(candidate_standard);
+        }
+        // Spring-forward gap: advance into the valid daylight-saving instant after the skipped hour.
         return Some(candidate_standard);
     }
-    // Spring-forward gap: advance into the valid daylight-saving instant after the skipped hour.
-    Some(candidate_standard)
+    let tz = chatsvc::ical::resolve_tzid(zone_name)?;
+    tz.from_local_datetime(&local)
+        .earliest()
+        .or_else(|| {
+            tz.from_local_datetime(&(local + Duration::hours(1)))
+                .earliest()
+        })
+        .map(|moment| moment.with_timezone(&Utc))
 }
 
 fn is_daylight_time(rule: Dst, standard_minutes: i32, now: DateTime<Utc>) -> bool {
@@ -368,6 +380,23 @@ mod tests {
         assert_eq!(
             utc_from_zone("Pacific Standard Time", us_gap),
             Some(Utc.with_ymd_and_hms(2026, 3, 8, 10, 30, 0).unwrap())
+        );
+
+        let berlin_summer = NaiveDate::from_ymd_opt(2026, 7, 1)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        assert_eq!(
+            utc_from_zone("Europe/Berlin", berlin_summer),
+            Some(Utc.with_ymd_and_hms(2026, 7, 1, 8, 0, 0).unwrap())
+        );
+        let berlin_winter = NaiveDate::from_ymd_opt(2026, 1, 15)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        assert_eq!(
+            utc_from_zone("Europe/Berlin", berlin_winter),
+            Some(Utc.with_ymd_and_hms(2026, 1, 15, 9, 0, 0).unwrap())
         );
     }
 }

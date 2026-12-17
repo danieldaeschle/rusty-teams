@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, NaiveDate, Timelike, Utc};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -40,11 +40,28 @@ struct OutOfOfficeForm {
     start_time: Entity<TimeFieldState>,
     end_date: Entity<DatePickerState>,
     end_time: Entity<TimeFieldState>,
+    loaded_start: DateTime<Utc>,
+    loaded_end: DateTime<Utc>,
     loading: bool,
     dirty: bool,
     saving: bool,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
+}
+
+fn schedule_unchanged(
+    date_picker: &Entity<DatePickerState>,
+    time_field: &Entity<TimeFieldState>,
+    original: DateTime<Utc>,
+    cx: &App,
+) -> Option<DateTime<Utc>> {
+    let original_local = original.with_timezone(&Local);
+    let date: NaiveDate = date_picker.read(cx).date().start()?;
+    let time = time_field.read(cx).time();
+    (date == original_local.date_naive()
+        && time.hour() == original_local.hour()
+        && time.minute() == original_local.minute())
+    .then_some(original)
 }
 
 impl OutOfOfficeForm {
@@ -144,6 +161,7 @@ impl OutOfOfficeForm {
                 this.error = None;
                 cx.notify();
             }),
+            cx.observe(&app, |_, _, cx| cx.notify()),
         ];
         let mut form = Self {
             app,
@@ -157,6 +175,8 @@ impl OutOfOfficeForm {
             start_time,
             end_date,
             end_time,
+            loaded_start: initial.start,
+            loaded_end: initial.end,
             loading: false,
             dirty: false,
             saving: false,
@@ -230,6 +250,8 @@ impl OutOfOfficeForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.loaded_start = start;
+        self.loaded_end = end;
         let start_local = start.with_timezone(&Local);
         let end_local = end.with_timezone(&Local);
         self.start_date.update(cx, |picker, cx| {
@@ -261,21 +283,29 @@ impl OutOfOfficeForm {
 
     fn collect_settings(&self, cx: &App) -> Result<OutOfOfficeSettings, String> {
         let (start, end) = if self.enabled && self.scheduled {
-            build_schedule_window(
-                self.start_date.read(cx).date().start(),
-                self.start_time.read(cx).time(),
-                self.end_date.read(cx).date().start(),
-                self.end_time.read(cx).time(),
-                &Local,
-            )?
+            match (
+                schedule_unchanged(&self.start_date, &self.start_time, self.loaded_start, cx),
+                schedule_unchanged(&self.end_date, &self.end_time, self.loaded_end, cx),
+            ) {
+                (Some(start), Some(end)) if end > start => (start, end),
+                (preserved_start, preserved_end) => {
+                    let (built_start, built_end) = build_schedule_window(
+                        self.start_date.read(cx).date().start(),
+                        self.start_time.read(cx).time(),
+                        self.end_date.read(cx).date().start(),
+                        self.end_time.read(cx).time(),
+                        &Local,
+                    )?;
+                    let start = preserved_start.unwrap_or(built_start);
+                    let end = preserved_end.unwrap_or(built_end);
+                    if end <= start {
+                        return Err(tr("out_of_office.err_order"));
+                    }
+                    (start, end)
+                }
+            }
         } else {
-            let fallback = self
-                .app
-                .read(cx)
-                .out_of_office
-                .clone()
-                .unwrap_or_else(|| OutOfOfficeSettings::default_at(Utc::now()));
-            (fallback.start, fallback.end)
+            (self.loaded_start, self.loaded_end)
         };
         let settings = OutOfOfficeSettings {
             enabled: self.enabled,
@@ -292,7 +322,7 @@ impl OutOfOfficeForm {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.loading || self.saving {
+        if self.loading || self.saving || self.app.read(cx).out_of_office_saving {
             return;
         }
         let settings = match self.collect_settings(cx) {
@@ -328,20 +358,26 @@ impl OutOfOfficeForm {
         .detach();
     }
 
-    fn message_box(input: &Entity<TextareaState>) -> Div {
+    fn message_box(input: &Entity<TextareaState>, disabled: bool) -> Div {
         div()
             .w_full()
             .px(px(10.))
             .py(px(6.))
             .rounded(px(TEXT_RADIUS))
             .bg(theme::popup_hover())
-            .child(Textarea::new(input).appearance(false).bordered(false))
+            .child(
+                Textarea::new(input)
+                    .disabled(disabled)
+                    .appearance(false)
+                    .bordered(false),
+            )
     }
 
     fn schedule_row(
         label: String,
         date: &Entity<DatePickerState>,
         time: &Entity<TimeFieldState>,
+        disabled: bool,
     ) -> Div {
         h_flex()
             .w_full()
@@ -357,15 +393,19 @@ impl OutOfOfficeForm {
             .child(
                 div()
                     .w(px(DATE_FIELD_WIDTH))
-                    .child(DatePicker::new(date).cleanable(false)),
+                    .child(DatePicker::new(date).disabled(disabled).cleanable(false)),
             )
-            .child(div().w(px(TIME_FIELD_WIDTH)).child(TimeField::new(time)))
+            .child(
+                div()
+                    .w(px(TIME_FIELD_WIDTH))
+                    .child(TimeField::new(time).disabled(disabled)),
+            )
     }
 }
 
 impl Render for OutOfOfficeForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.loading || self.saving;
+        let busy = self.loading || self.saving || self.app.read(cx).out_of_office_saving;
         let selected_audience = match self.external_audience {
             ExternalAudience::All => 1,
             ExternalAudience::ContactsOnly | ExternalAudience::None => 0,
@@ -417,7 +457,7 @@ impl Render for OutOfOfficeForm {
                     ),
             )
             .when(self.enabled, |form| {
-                form.child(Self::message_box(&self.internal_input))
+                form.child(Self::message_box(&self.internal_input, busy))
                     .child(
                         div()
                             .debug_selector(|| "out-of-office-scheduled".into())
@@ -443,11 +483,13 @@ impl Render for OutOfOfficeForm {
                                     tr("out_of_office.start"),
                                     &self.start_date,
                                     &self.start_time,
+                                    busy,
                                 ))
                                 .child(Self::schedule_row(
                                     tr("out_of_office.end"),
                                     &self.end_date,
                                     &self.end_time,
+                                    busy,
                                 )),
                         )
                     })
@@ -495,7 +537,7 @@ impl Render for OutOfOfficeForm {
                                             cx.notify();
                                         })),
                                 )
-                                .child(Self::message_box(&self.external_input)),
+                                .child(Self::message_box(&self.external_input, busy)),
                         )
                     })
             })
@@ -523,13 +565,15 @@ pub fn open_out_of_office_dialog(app: Entity<AppState>, window: &mut Window, cx:
         let submit_form = form.clone();
         let confirm_form = form.clone();
         let state = form.read(cx);
-        let (loading, saving) = (state.loading, state.saving);
+        let saving = state.saving || state.app.read(cx).out_of_office_saving;
+        let loading = state.loading;
         let footer = DialogFooter::new()
             .child(
                 div()
                     .debug_selector(|| "out-of-office-cancel".into())
                     .child(
                         Button::new("out-of-office-cancel")
+                            .disabled(saving)
                             .label(tr("common.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
@@ -552,6 +596,9 @@ pub fn open_out_of_office_dialog(app: Entity<AppState>, window: &mut Window, cx:
         dialog
             .title(tr("out_of_office.title"))
             .w(px(DIALOG_WIDTH))
+            .close_button(!saving)
+            .overlay_closable(!saving)
+            .keyboard(!saving)
             .on_ok(move |_, window, cx| {
                 confirm_form.update(cx, |form, cx| form.submit(window, cx));
                 false

@@ -6499,6 +6499,16 @@ mod frames {
         collect(&mut visual, None);
         assert!(visual.debug_bounds("profile-status").is_none());
 
+        let future_start = chrono::Utc::now() + chrono::Duration::hours(24);
+        let future_end = future_start + chrono::Duration::hours(24);
+        visual.update(|_, cx| {
+            state.update(cx, |state, _| {
+                if let Some(oof) = &mut state.out_of_office {
+                    oof.start = future_start;
+                    oof.end = future_end;
+                }
+            });
+        });
         let settings_button = visual
             .debug_bounds("settings-out-of-office")
             .expect("out of office button still reachable in General settings");

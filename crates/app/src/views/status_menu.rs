@@ -80,18 +80,13 @@ struct MenuContext {
     person: Person,
     email: String,
     note: Option<String>,
-    out_of_office: Option<String>,
     status: PresenceStatus,
     summary: StateSummary,
 }
 
-pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
-    let person = state.directory.me.clone()?;
-    let presence = state.directory.presence_of(&person.user_id);
-    let summary = state_summary(&state.own_status, state.own_presence_kind(), &Local::now());
-    let out_of_office = state.own_status.out_of_office.then(|| {
-        match state
-            .own_status
+fn out_of_office_line(status: &PresenceStatus) -> Option<String> {
+    status.out_of_office.then(|| {
+        match status
             .out_of_office_note
             .as_deref()
             .map(str::trim)
@@ -100,12 +95,17 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
             Some(text) => text.to_owned(),
             None => app_base::ui_locale::tr("state.presence.out_of_office"),
         }
-    });
+    })
+}
+
+pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
+    let person = state.directory.me.clone()?;
+    let presence = state.directory.presence_of(&person.user_id);
+    let summary = state_summary(&state.own_status, state.own_presence_kind(), &Local::now());
     let context = MenuContext {
         app: app.clone(),
         email: state.own_email.clone(),
         note: state.own_status.note.as_ref().map(|note| note.text.clone()),
-        out_of_office,
         status: state.own_status.clone(),
         summary,
         person: person.clone(),
@@ -244,9 +244,7 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .on_click(|_, _, cx| app_base::open_link::open_url(cx, VIEW_ACCOUNT_URL)),
                 )
                 .children(
-                    context
-                        .out_of_office
-                        .clone()
+                    out_of_office_line(&state.own_status)
                         .map(|text| line(text, theme::out_of_office())),
                 )
                 .children(
