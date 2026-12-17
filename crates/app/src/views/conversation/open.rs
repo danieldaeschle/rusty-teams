@@ -3,7 +3,6 @@ use super::*;
 use super::super::channel_tabs::ChannelPane;
 use super::super::message_row::JUMP_HIGHLIGHT_PERIOD;
 use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
-use super::super::shell::UserInputHandle;
 use crate::app_state::{Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
 use crate::data::{existing_one_on_one, is_one_on_one, others};
@@ -17,6 +16,7 @@ use crate::rows::{
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::channel_unread;
+use crate::views::shell::UserInputHandle;
 use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
