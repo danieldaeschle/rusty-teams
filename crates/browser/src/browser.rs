@@ -840,26 +840,30 @@ impl Browser {
         running && !self.port_taken().await
     }
 
-    /// Selects the Teams tab, or the Microsoft sign-in page that replaced it.
+    /// Selects the pending sign-in page, or else the Teams tab.
     async fn select_sign_in_tab(&self) {
-        let Ok(tabs) = self.tabs().await else {
-            return;
-        };
-        let Some(tab) = self.find_sign_in_tab(&tabs) else {
+        let probe = self.inner.timeouts.probe;
+        let found = tokio::time::timeout(probe, self.sign_in_tab_id()).await;
+        let Ok(Some(tab_id)) = found else {
+            log::debug!("no sign-in tab found to select");
             return;
         };
         let tab_was_selected = match &self.inner.bidi {
-            Some(bidi) => self.select_tab_with_bidi(bidi, &tab.id).await,
-            None => self.select_tab_with_devtools(&tab.id).await,
+            Some(bidi) => self.select_tab_with_bidi(bidi, &tab_id).await,
+            None => self.select_tab_with_devtools(&tab_id).await,
         };
         if !tab_was_selected {
             log::debug!("could not select the tab of the sign-in window");
         }
     }
 
-    fn find_sign_in_tab<'a>(&self, tabs: &'a [Tab]) -> Option<&'a Tab> {
-        let teams_tab = targets::app_tab(tabs, self.primary_app());
-        teams_tab.or_else(|| tabs.iter().find(|tab| tab.login))
+    /// The sign-in page (Microsoft's or the organization's own), else the Teams tab.
+    async fn sign_in_tab_id(&self) -> Option<String> {
+        let tabs = self.tabs().await.ok()?;
+        let from_teams = self.from_teams(&tabs).await;
+        let sign_in_page = targets::sign_in_page(&tabs, self.inner.apps, &from_teams);
+        let tab = sign_in_page.or_else(|| targets::app_tab(&tabs, self.primary_app()))?;
+        Some(tab.id.clone())
     }
 
     /// Firefox and Zen, over WebDriver BiDi.

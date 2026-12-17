@@ -220,6 +220,12 @@ async fn sign_in_brings_the_open_window_forward_without_a_restart() {
     assert_eq!(harness.browser.show_login_window().await, Some(pid));
     assert!(brought_forward(&harness));
 
+    // The organization's own sign-in page, reached from Teams.
+    harness.mock.set_urls(&[FOREIGN]);
+    harness.mock.set_history("P0", &[TEAMS]);
+    assert_eq!(harness.browser.show_login_window().await, Some(pid));
+    assert!(brought_forward(&harness));
+
     harness.browser.headless().await.unwrap();
     assert_eq!(harness.browser.show_login_window().await, None);
 }
