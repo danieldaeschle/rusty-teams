@@ -20,8 +20,13 @@ use crate::trusted_url::may_carry_credentials;
 
 pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:9222";
 pub const UNSEAL_SCRIPT: &str = include_str!("../assets/unseal.js");
-pub(crate) static FETCH_SCRIPT: LazyLock<String> =
-    LazyLock::new(|| include_str!("../assets/fetch.js").replace("__UNSEAL__", UNSEAL_SCRIPT));
+/// Page function: true when Teams web asks the active account to sign in again.
+pub const ASKS_FOR_SIGN_IN_SCRIPT: &str = include_str!("../assets/asks_for_sign_in.js");
+pub(crate) static FETCH_SCRIPT: LazyLock<String> = LazyLock::new(|| {
+    include_str!("../assets/fetch.js")
+        .replace("__UNSEAL__", UNSEAL_SCRIPT)
+        .replace("__ASKS_FOR_SIGN_IN__", ASKS_FOR_SIGN_IN_SCRIPT)
+});
 pub(crate) const NOT_GRANTED_PREFIX: &str = "the app is not granted";
 const MAX_DOWNLOAD_BYTES: u64 = 60 * 1024 * 1024;
 const DEFAULT_CONCURRENCY: usize = 6;
@@ -810,6 +815,13 @@ mod tests {
     use super::*;
     use crate::test_tab::{ScriptedTab, page_result};
     use crate::transport::{BoxFuture, Diagnosis, OpenedTab};
+
+    #[test]
+    fn the_fetch_script_uses_the_shared_sign_in_check() {
+        assert!(FETCH_SCRIPT.contains(ASKS_FOR_SIGN_IN_SCRIPT));
+        assert!(!FETCH_SCRIPT.contains("__ASKS_FOR_SIGN_IN__"));
+        assert!(!FETCH_SCRIPT.contains("__UNSEAL__"));
+    }
 
     #[derive(Default)]
     struct HoldRecorder {
