@@ -28,7 +28,7 @@ use crate::panel_session::{
 };
 use crate::parse::RunEvent;
 use crate::profile::AgentProfile;
-use crate::runner::{RunOutcome, RunStatus, RunUpdate, command_for};
+use crate::runner::{RunOutcome, RunStatus, RunUpdate, announce_start, command_for};
 use crate::template::split_command;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1773,9 +1773,7 @@ pub(crate) async fn run_oneshot_action(
             };
         }
     };
-    if let Some(pid) = child.id() {
-        let _ = events.send(RunUpdate::Started(pid));
-    }
+    announce_start(&child, &events).await;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {

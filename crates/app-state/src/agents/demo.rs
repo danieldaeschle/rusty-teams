@@ -52,6 +52,7 @@ fn run_for(
         expanded: false,
         dismissed: false,
         process_id: None,
+        process_identity: None,
         pending_prompt: None,
         launched: true,
         sent_to: None,

@@ -199,12 +199,15 @@ while True:
             emit({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "unknown method"}})
             continue
         configured = "configured-default" if os.path.exists(os.path.join(script_dir, "configured")) else None
-        emit({"jsonrpc": "2.0", "id": req_id, "result": {"config": {"model": configured}, "origins": {}}})
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"config": {"model": configured, "mcp_servers": {"users-own": {"command": "x"}}}, "origins": {}}})
+    elif method == "model/list" and os.path.exists(os.path.join(script_dir, "no-default-listed")):
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"data": [{"id": "other"}]}})
     elif method == "model/list":
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"data": [{"id": "other"}, {"id": "listed-default", "isDefault": True}]}})
     elif method == "thread/resume":
         with open(os.path.join(script_dir, "resume.log"), "a", encoding="utf-8") as fh:
             fh.write(params.get("threadId", "") + "\n")
+        assert params["config"]["mcp_servers"]["users-own"] == {"enabled": False}
         # Without a model in the request, a reopened thread keeps the one it last used.
         thread_model = params.get("model") or "last-used"
         if params.get("threadId") == "expired-thread":
@@ -222,6 +225,8 @@ while True:
             time.sleep(30)
         assert params.get("sandbox") == "read-only"
         assert params.get("approvalPolicy") == "untrusted"
+        assert params.get("approvalsReviewer") == "user"
+        assert params["config"]["mcp_servers"]["users-own"] == {"enabled": False}
         thread_model = params.get("model") or "codex-own-default"
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"thread": {"id": thread_id}}})
     elif method == "turn/start":
@@ -237,6 +242,15 @@ while True:
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"pad": "x" * (4 * 1024 * 1024)}})
             continue
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
+        if "SUB_AGENT" in text:
+            # A sub-agent answers and finishes on the same connection before the question's turn.
+            emit({"jsonrpc": "2.0", "method": "turn/started", "params": {"threadId": "child", "turn": {"id": "child-turn"}}})
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": "child", "turnId": "child-turn", "itemId": "k1", "delta": "child says"}})
+            emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": "child", "turn": {"id": "child-turn", "status": "completed"}}})
+            emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": "turn-0", "status": "completed"}}})
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "p1", "delta": "own answer"}})
+            emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
+            continue
         if "WHICH_MODEL" in text:
             emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "w1", "delta": thread_model}})
             emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
@@ -2215,7 +2229,7 @@ async fn codex_default_model_is_restored_on_a_reopened_thread() {
         let python = python.clone();
         async move {
             let dir = tempfile::tempdir().unwrap();
-            // What the fixture answers to `config/read`.
+            // What the fixture answers to `config/read` and `model/list`.
             std::fs::write(dir.path().join(config), "").unwrap();
             let shim = write_shim(dir.path(), "codex", &python, FAKE_CODEX_SCRIPT);
             let mut session = PanelSession::start(PanelSessionConfig {
@@ -2252,7 +2266,7 @@ async fn codex_default_model_is_restored_on_a_reopened_thread() {
         ("", "configured", saved, "configured-default"),
         ("", "unconfigured", saved, "listed-default"),
         // A Codex that cannot say what its default is: a fresh thread starts on it.
-        ("", "no-config-read", saved, "codex-own-default"),
+        ("", "no-default-listed", saved, "codex-own-default"),
         // A fresh thread starts on the default by itself, and on the profile's model when named.
         ("", "configured", None, "codex-own-default"),
         ("--model=from-profile", "configured", None, "from-profile"),
@@ -2262,6 +2276,50 @@ async fn codex_default_model_is_restored_on_a_reopened_thread() {
             expected,
             "{flags} {config}"
         );
+    }
+}
+
+#[tokio::test]
+async fn codex_panel_keeps_to_its_own_turn_and_needs_the_configuration() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    for readable in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        if !readable {
+            std::fs::write(dir.path().join("no-config-read"), "").unwrap();
+        }
+        let shim = write_shim(dir.path(), "codex", &python, FAKE_CODEX_SCRIPT);
+        let mut session = PanelSession::start(PanelSessionConfig {
+            profile: AgentProfile {
+                id: "codex-own-turn".to_owned(),
+                name: "Codex".to_owned(),
+                command: format!("\"{}\"", shim.display()),
+                output: OutputFormat::Text,
+                ..AgentProfile::default()
+            },
+            working_dir: dir.path().to_string_lossy().into_owned(),
+            system_prompt: String::new(),
+            resume_session_id: None,
+            model_override: None,
+            mcp: None,
+            mcp_config_directory: None,
+        });
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let outcome = session
+            .ask("SUB_AGENT".to_owned(), "SUB_AGENT".to_owned(), tx)
+            .await;
+        session.shutdown();
+        match outcome {
+            PanelTurnOutcome::Completed { final_text, .. } if readable => {
+                assert_eq!(final_text, "own answer");
+            }
+            // Without the configuration the user's own MCP servers cannot be switched off.
+            PanelTurnOutcome::Failed { message, .. } if !readable => {
+                assert!(message.contains("MCP servers"), "{message}");
+            }
+            other => panic!("readable={readable}: {other:?}"),
+        }
     }
 }
 

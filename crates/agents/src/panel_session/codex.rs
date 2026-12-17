@@ -7,7 +7,7 @@ use tokio::io::BufReader;
 use tokio::process::ChildStdout;
 use tokio::sync::mpsc;
 
-use crate::invocation::Invocation;
+use crate::invocation::{Invocation, McpEndpoint};
 use crate::panel_session::jsonrpc::{
     INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
     parse_incoming,
@@ -39,6 +39,20 @@ const DISABLED_PANEL_FEATURES: [&str; 5] = [
     "computer_use",
 ];
 
+/// Switched off with the thread's own settings, which a Codex version that does not know one of
+/// them ignores (an unknown `--disable` would stop it from starting). Plugins bring their own MCP
+/// servers; sub-agents and goals run turns beside or after the question's.
+const DISABLED_THREAD_FEATURES: [&str; 5] = [
+    "plugins",
+    "multi_agent",
+    "multi_agent_v2",
+    "goals",
+    "view_image",
+];
+/// What the panel calls the Teams server in Codex. Its own name, because Codex merges a server's
+/// settings with those of a server of the same name in the user's configuration.
+const TEAMS_SERVER: &str = "rusty_teams_panel";
+
 struct CodexProcess {
     agent: AgentChild,
     writer: JsonRpcWriter,
@@ -57,8 +71,33 @@ impl CodexProcess {
     }
 }
 
-fn toml_string_literal(value: &str) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
+/// The settings a panel thread runs with, on top of the user's configuration. Codex merges
+/// `mcp_servers` with the user's: every server there is switched off by name, so a message in the
+/// chat cannot reach it. `features` are dotted keys, because a whole `features` table would
+/// replace the one [`DISABLED_PANEL_FEATURES`] sets and switch the shell on again.
+fn thread_config(user_config: &Value, mcp: Option<&McpEndpoint>) -> Value {
+    let mut servers: serde_json::Map<String, Value> = user_config
+        .get("mcp_servers")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|servers| servers.keys())
+        .map(|name| (name.clone(), json!({ "enabled": false })))
+        .collect();
+    if let Some(endpoint) = mcp {
+        servers.insert(
+            TEAMS_SERVER.to_owned(),
+            json!({
+                "url": endpoint.url,
+                "bearer_token_env_var": MCP_TOKEN_ENV,
+                "enabled": true,
+            }),
+        );
+    }
+    let mut config = json!({ "mcp_servers": servers });
+    for feature in DISABLED_THREAD_FEATURES {
+        config[format!("features.{feature}")] = json!(false);
+    }
+    config
 }
 
 /// The model the panel asks Codex for: the user's choice in the panel, else the `-m`/`--model` of
@@ -114,20 +153,12 @@ pub(crate) fn build_codex_app_server_invocation(
         args.push(feature.to_owned());
     }
 
-    // Replace the entire `mcp_servers` table so user `~/.codex/config.toml` servers are not loaded.
-    let mut mcp_env: Option<(String, String)> = None;
-    if let Some(endpoint) = &config.mcp {
-        args.push("-c".to_owned());
-        args.push(format!(
-            "mcp_servers={{teams={{url={},bearer_token_env_var={}}}}}",
-            toml_string_literal(&endpoint.url),
-            toml_string_literal(MCP_TOKEN_ENV),
-        ));
-        mcp_env = Some((MCP_TOKEN_ENV.to_owned(), endpoint.token.clone()));
-    } else {
-        args.push("-c".to_owned());
-        args.push("mcp_servers={}".to_owned());
-    }
+    // The server itself is named in the thread's settings (`thread_config`); the token only ever
+    // travels in the environment.
+    let mcp_env = config
+        .mcp
+        .as_ref()
+        .map(|endpoint| (MCP_TOKEN_ENV.to_owned(), endpoint.token.clone()));
 
     let invocation = wrap_environment(
         &config.profile.environment,
@@ -234,35 +265,55 @@ async fn fetch_models(
     Ok(options)
 }
 
-/// The model a new thread in `cwd` starts with: the one in the user's Codex configuration, else
-/// the one Codex lists as its default. `None` when Codex does not answer either question (an older
-/// version).
-async fn default_model(
+/// The user's effective Codex configuration in `cwd`. Without it the panel does not know which of
+/// the user's MCP servers to switch off, so it does not start.
+async fn read_user_config(
     writer: &mut JsonRpcWriter,
     stdout: &mut BufReader<ChildStdout>,
     line_buf: &mut Vec<u8>,
     cwd: &str,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
-) -> Result<Option<String>, WaitError> {
-    let found = async {
-        let read_id = writer
-            .send_request("config/read", json!({ "cwd": cwd }))
-            .await?;
-        let answer = wait_for_response(writer, stdout, line_buf, &read_id, stderr_tail).await?;
-        let configured = answer.pointer("/config/model").and_then(Value::as_str);
-        if let Some(model) = normalized_model_override(configured) {
-            return Ok(Some(model.to_owned()));
+) -> Result<Value, WaitError> {
+    let read_id = writer
+        .send_request("config/read", json!({ "cwd": cwd }))
+        .await?;
+    let answer = match wait_for_response(writer, stdout, line_buf, &read_id, stderr_tail).await {
+        Err(WaitError::Rejected(message)) => {
+            return Err(WaitError::Rejected(format!(
+                "Codex did not share its configuration, so your other MCP servers cannot be kept out of the chat panel. Update Codex and try again. ({message})"
+            )));
         }
-        let models = fetch_models(writer, stdout, line_buf, stderr_tail).await?;
-        Ok(models
+        answer => answer?,
+    };
+    match answer.get("config") {
+        Some(config) if config.is_object() => Ok(config.clone()),
+        _ => Err(WaitError::Rejected(
+            "Codex sent no configuration, so your other MCP servers cannot be kept out of the chat panel."
+                .to_owned(),
+        )),
+    }
+}
+
+/// The model a new thread starts with: the one in the user's Codex configuration, else the one
+/// Codex lists as its default. `None` when Codex does not say.
+async fn default_model(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    user_config: &Value,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+) -> Result<Option<String>, WaitError> {
+    let configured = user_config.get("model").and_then(Value::as_str);
+    if let Some(model) = normalized_model_override(configured) {
+        return Ok(Some(model.to_owned()));
+    }
+    match fetch_models(writer, stdout, line_buf, stderr_tail).await {
+        Ok(models) => Ok(models
             .into_iter()
             .find(|model| model.is_default)
-            .map(|model| model.id))
-    }
-    .await;
-    match found {
+            .map(|model| model.id)),
         Err(WaitError::Rejected(_)) if !writer.is_poisoned() => Ok(None),
-        found => found,
+        Err(error) => Err(error),
     }
 }
 
@@ -336,12 +387,23 @@ async fn spawn_and_initialize(
 
     let handshake = async {
         initialize(&mut writer, &mut stdout_reader, &mut line_buf, &stderr_tail).await?;
+        let user_config = read_user_config(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &cwd,
+            &stderr_tail,
+        )
+        .await?;
 
         let thread_params = |model: Option<&str>| {
             let mut params = json!({
                 "cwd": cwd,
                 "approvalPolicy": "untrusted",
+                // The panel declines every request itself, whatever reviewer the user configured.
+                "approvalsReviewer": "user",
                 "sandbox": "read-only",
+                "config": thread_config(&user_config, config.mcp.as_ref()),
                 "developerInstructions":
                     (!config.system_prompt.is_empty()).then_some(&config.system_prompt),
             });
@@ -364,7 +426,7 @@ async fn spawn_and_initialize(
                         &mut writer,
                         &mut stdout_reader,
                         &mut line_buf,
-                        &cwd,
+                        &user_config,
                         &stderr_tail,
                     )
                     .await?
@@ -663,6 +725,24 @@ fn stopped_turn(
     )
 }
 
+/// True unless a notification names another thread (a sub-agent's, on the same connection) or
+/// another turn. A turn can only complete once its own id is known.
+fn belongs_to_turn(method: &str, params: &Value, thread_id: &str, turn_id: Option<&str>) -> bool {
+    let named_thread = params.get("threadId").and_then(Value::as_str);
+    if named_thread.is_some_and(|named| named != thread_id) {
+        return false;
+    }
+    let named_turn = params
+        .get("turnId")
+        .or_else(|| params.pointer("/turn/id"))
+        .and_then(Value::as_str);
+    match (named_turn, turn_id) {
+        (Some(named), Some(current)) => named == current,
+        (Some(_), None) => method != "turn/completed",
+        (None, _) => true,
+    }
+}
+
 async fn run_single_turn(
     proc: &mut CodexProcess,
     prompt: &str,
@@ -812,6 +892,9 @@ async fn run_single_turn(
                             IncomingMessage::Response { id, result, error } => {
                                 if id == start_id {
                                     if let Some(error) = error {
+                                        if interrupt_requested {
+                                            return stopped_turn(text, &proc.thread_id, events, true);
+                                        }
                                         let _ = events.send(PanelSessionEvent::TurnFailed(error.message.clone()));
                                         return (
                                             PanelTurnOutcome::Failed {
@@ -874,6 +957,9 @@ async fn run_single_turn(
                                 }
                             }
                             IncomingMessage::Notification { method, params } => {
+                                if !belongs_to_turn(&method, &params, &proc.thread_id, turn_id.as_deref()) {
+                                    continue;
+                                }
                                 match method.as_str() {
                                     "turn/started" => {
                                         if turn_id.is_none()
@@ -1064,6 +1150,8 @@ fn codex_item_step(item: &Value) -> Option<String> {
             let tool = item.get("tool").and_then(Value::as_str).unwrap_or("tool");
             let qualified = if server.is_empty() {
                 tool.to_owned()
+            } else if server == TEAMS_SERVER {
+                format!("teams:{tool}")
             } else {
                 format!("{server}:{tool}")
             };
@@ -1082,7 +1170,7 @@ mod tests {
     use crate::profile::AgentProfile;
 
     #[test]
-    fn codex_invocation_hardens_tools_replaces_mcp_table_and_preserves_model() {
+    fn codex_invocation_hardens_tools_and_preserves_model() {
         let mut profile = AgentProfile::codex_host();
         profile.command =
             "codex exec --skip-git-repo-check -m gpt-5 --profile work --dangerously-bypass-approvals-and-sandbox {prompt}"
@@ -1152,9 +1240,6 @@ mod tests {
                 .iter()
                 .any(|arg| arg.contains("super-secret-token"))
         );
-        assert!(invocation.args.iter().any(|arg| {
-            arg == r#"mcp_servers={teams={url="http://127.0.0.1:41234/mcp-readonly",bearer_token_env_var="RUSTY_TEAMS_MCP_TOKEN"}}"#
-        }));
         assert_eq!(
             env,
             Some((
@@ -1165,7 +1250,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_without_mcp_clears_user_mcp_servers_and_wraps_wsl() {
+    fn codex_without_mcp_passes_no_token_and_wraps_wsl() {
         let mut profile = AgentProfile::codex_host();
         profile.environment = Environment::Wsl {
             distro: Some("Ubuntu".to_owned()),
@@ -1187,13 +1272,73 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair == ["-d", "Ubuntu"])
         );
-        assert!(
-            invocation
-                .args
-                .windows(2)
-                .any(|pair| pair == ["-c", "mcp_servers={}"])
-        );
         assert!(env.is_none());
+    }
+
+    #[test]
+    fn a_panel_thread_switches_off_every_server_of_the_user() {
+        let user_config = json!({
+            "model": "m",
+            "mcp_servers": {
+                "github": { "command": "gh-mcp" },
+                "we.ird name": { "url": "https://example.com" },
+                // The app's own entry for agents outside the panel: it has the full key.
+                "teams": { "url": "http://127.0.0.1:41234/mcp" },
+            },
+        });
+        let endpoint = McpEndpoint {
+            url: "http://127.0.0.1:41234/mcp-readonly".to_owned(),
+            token: "super-secret-token".to_owned(),
+        };
+        let config = thread_config(&user_config, Some(&endpoint));
+        assert_eq!(
+            config["mcp_servers"],
+            json!({
+                "github": { "enabled": false },
+                "we.ird name": { "enabled": false },
+                "teams": { "enabled": false },
+                "rusty_teams_panel": {
+                    "url": "http://127.0.0.1:41234/mcp-readonly",
+                    "bearer_token_env_var": "RUSTY_TEAMS_MCP_TOKEN",
+                    "enabled": true,
+                },
+            })
+        );
+        assert!(!config.to_string().contains("super-secret-token"));
+        for feature in DISABLED_THREAD_FEATURES {
+            assert_eq!(config[format!("features.{feature}")], json!(false));
+        }
+        // A whole table would replace the switches given on the command line.
+        assert!(config.get("features").is_none());
+
+        assert_eq!(
+            thread_config(&json!({ "mcp_servers": null }), None)["mcp_servers"],
+            json!({})
+        );
+    }
+
+    #[test]
+    fn only_the_panels_own_turn_is_listened_to() {
+        let own = json!({ "threadId": "t", "turn": { "id": "1" } });
+        assert!(belongs_to_turn("turn/completed", &own, "t", Some("1")));
+        // A sub-agent's turn on the same connection, and the late end of an earlier question.
+        assert!(!belongs_to_turn("turn/completed", &own, "other", Some("1")));
+        assert!(!belongs_to_turn("turn/completed", &own, "t", Some("2")));
+        assert!(!belongs_to_turn("turn/completed", &own, "t", None));
+        assert!(belongs_to_turn("turn/started", &own, "t", None));
+        let delta = json!({ "threadId": "t", "turnId": "1", "delta": "x" });
+        assert!(belongs_to_turn(
+            "item/agentMessage/delta",
+            &delta,
+            "t",
+            Some("1")
+        ));
+        assert!(!belongs_to_turn(
+            "item/agentMessage/delta",
+            &delta,
+            "t",
+            Some("2")
+        ));
     }
 
     #[test]

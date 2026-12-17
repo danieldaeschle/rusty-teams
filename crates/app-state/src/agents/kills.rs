@@ -26,8 +26,14 @@ pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocatio
             }),
     };
     in_distro.or_else(|| {
+        let mark = match &run.process_identity {
+            Some(identity) => agents::ProcessMark::Identity(identity),
+            // An ACP command line names no session.
+            None if run.is_acp() => agents::ProcessMark::Unknown,
+            None => agents::ProcessMark::SessionId(launch_id),
+        };
         run.process_id
-            .and_then(|process_id| agents::kill_process_invocation(process_id, launch_id))
+            .and_then(|process_id| agents::kill_process_invocation(process_id, mark))
     })
 }
 
@@ -42,4 +48,41 @@ pub async fn execute(stop: Option<Invocation>) -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use agents::ProcessMark;
+
+    use super::super::fixtures::finished_run;
+    use super::super::runs::LaunchedAs;
+    use super::*;
+
+    #[test]
+    fn a_process_on_this_computer_is_known_by_its_start() {
+        // Without the run's agent, which would tell whether an old record ran in WSL.
+        let settings = AgentSettings {
+            agents: Vec::new(),
+            ..AgentSettings::default()
+        };
+        let stop_of = |run: &AgentRun| launch_stop(&settings, run);
+        let expected = |mark| agents::kill_process_invocation(42, mark);
+        let mut run = finished_run(1);
+        assert_eq!(stop_of(&run), None);
+        run.process_id = Some(42);
+        // A CLI run saved before the start was recorded: its command line names the session.
+        assert_eq!(
+            stop_of(&run),
+            expected(ProcessMark::SessionId(&run.session_id))
+        );
+        // The command line of an ACP run never does: such a stop must not pass as confirmed.
+        run.launched_as = Some(LaunchedAs {
+            environment: agents::Environment::Host,
+            acp: true,
+            teams_mcp: false,
+        });
+        assert_eq!(stop_of(&run), expected(ProcessMark::Unknown));
+        run.process_identity = Some("123".to_owned());
+        assert_eq!(stop_of(&run), expected(ProcessMark::Identity("123")));
+    }
 }

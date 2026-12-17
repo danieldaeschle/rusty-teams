@@ -27,6 +27,7 @@ pub fn finished_run(id: u64) -> AgentRun {
         expanded: false,
         dismissed: false,
         process_id: None,
+        process_identity: None,
         pending_prompt: None,
         sent_to: None,
         launch_session_id: None,

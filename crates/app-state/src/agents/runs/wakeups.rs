@@ -232,6 +232,7 @@ impl AgentRuns {
             expanded: false,
             dismissed: false,
             process_id: None,
+            process_identity: None,
             pending_prompt: Some(prompt),
             sent_to: Some(SessionTarget {
                 session_id: origin.session_id.clone(),

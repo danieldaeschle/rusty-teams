@@ -120,6 +120,9 @@ pub struct AgentRun {
     pub dismissed: bool,
     #[serde(default)]
     pub process_id: Option<u32>,
+    /// When the process started, as the system tells it: its id alone may go to another one.
+    #[serde(default)]
+    pub process_identity: Option<String>,
     #[serde(default)]
     pub pending_prompt: Option<String>,
     #[serde(default)]
@@ -851,6 +854,7 @@ impl AgentRuns {
             expanded: false,
             dismissed: false,
             process_id: None,
+            process_identity: None,
             pending_prompt: inbox.is_none().then(|| prompt.clone()),
             sent_to: options.session.clone(),
             launch_session_id: None,
@@ -1253,9 +1257,13 @@ impl AgentRuns {
     fn apply_update(&mut self, run_id: u64, update: RunUpdate, cx: &mut Context<Self>) {
         let event = match update {
             RunUpdate::Event(event) => event,
-            RunUpdate::Started(process_id) => {
+            RunUpdate::Started {
+                process_id,
+                identity,
+            } => {
                 if let Some(run) = self.run_mut(run_id) {
                     run.process_id = Some(process_id);
+                    run.process_identity = identity;
                     run.launched = true;
                     self.persist(cx);
                 }
@@ -1337,6 +1345,7 @@ impl AgentRuns {
         // A stop that still has to succeed needs it.
         if !run.unconfirmed_stop && !kill_pending {
             run.process_id = None;
+            run.process_identity = None;
         }
         match outcome.map(|outcome| outcome.status) {
             Some(RunStatus::Completed { final_text }) => {

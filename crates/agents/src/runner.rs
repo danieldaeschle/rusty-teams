@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::invocation::{Invocation, RunPlan};
@@ -19,7 +19,11 @@ const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 pub enum RunUpdate {
     Event(RunEvent),
     Stderr(String),
-    Started(u32),
+    Started {
+        process_id: u32,
+        /// Tells the process from a later one with the same id ([`crate::ProcessMark`]).
+        identity: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +80,50 @@ pub(crate) fn command_for(invocation: &Invocation) -> Command {
     #[cfg(unix)]
     command.process_group(0);
     command
+}
+
+pub(crate) async fn announce_start(child: &Child, events: &mpsc::UnboundedSender<RunUpdate>) {
+    if let Some(process_id) = child.id() {
+        let identity = process_identity(child).await;
+        let _ = events.send(RunUpdate::Started {
+            process_id,
+            identity,
+        });
+    }
+}
+
+/// When the system says `child` started: no later process with its id has the same.
+#[cfg(windows)]
+pub(crate) async fn process_identity(child: &Child) -> Option<String> {
+    use windows::Win32::Foundation::{FILETIME, HANDLE};
+    use windows::Win32::System::Threading::GetProcessTimes;
+
+    let handle = HANDLE(child.raw_handle()?);
+    let mut created = FILETIME::default();
+    let (mut exited, mut kernel, mut user) = (created, created, created);
+    // SAFETY: `child` owns the handle and outlives the call, which only fills the four times.
+    unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    Some(ticks.to_string())
+}
+
+/// When the system says `child` started: no later process with its id has the same.
+#[cfg(unix)]
+pub(crate) async fn process_identity(child: &Child) -> Option<String> {
+    let script = format!(
+        r#"{}; identity "$1""#,
+        crate::invocation::PROCESS_IDENTITY_FUNCTION
+    );
+    let output = Command::new("sh")
+        .args(["-c", &script, "sh", &child.id()?.to_string()])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), output)
+        .await
+        .ok()?
+        .ok()?;
+    first_line(&output.stdout)
 }
 
 /// Kills the process group `process_id` leads: every command from [`command_for`] leads its own.
@@ -210,9 +258,7 @@ async fn run_plan(
             );
         }
     };
-    if let Some(process_id) = child.id() {
-        let _ = events.send(RunUpdate::Started(process_id));
-    }
+    announce_start(&child, &events).await;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
@@ -319,7 +365,12 @@ async fn run_plan(
                     Some(code) => format!("exited with code {code}"),
                     None => "exited without a result".to_string(),
                 });
-            failed(message, tail, exit_code)
+            // The launcher may have ended without the agent it started in the distro.
+            let stopped = crate::panel_session::lifecycle::stop_in_distro(plan.stop.as_ref(), &[]);
+            RunOutcome {
+                stop_unconfirmed: !stopped.await,
+                ..failed(message, tail, exit_code)
+            }
         }
     }
 }

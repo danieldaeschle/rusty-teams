@@ -403,18 +403,45 @@ fn is_plain_session_id(session_id: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || character == '-')
 }
 
-/// Kills process `$1`, with the process group it leads, when its command line names session `$2`.
-/// Exits 0 when the process is gone or is another one by now.
-const PROCESS_KILL_SCRIPT: &str = r#"if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null); else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) exit 0;; esac; kill -9 -- "-$1" 2>/dev/null || kill -9 "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
+/// Prints when process `$1` started, in a form that only that process has: the boot and the clock
+/// tick on Linux, the UTC time where there is no /proc. Nothing when it is gone.
+pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); [ -n "$s" ] || return 0; s=${s##*) }; set -- $s; echo "$(cat /proc/sys/kernel/random/boot_id)/${20}"; else TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null; fi; }"#;
 
-pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invocation> {
-    if !is_plain_session_id(session_id) {
-        return None;
-    }
+/// Ends process `$1`, with the process group it leads.
+const PROCESS_KILL: &str =
+    r#"kill -9 -- "-$1" 2>/dev/null || kill -9 "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
+
+/// How a process saved by an earlier launch is told from another one that got its id since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessMark<'a> {
+    /// What [`crate::RunUpdate::Started`] reported for it.
+    Identity(&'a str),
+    /// Its command line names this session.
+    SessionId(&'a str),
+    /// Nothing: it is never killed, and the stop fails while a process has the id.
+    Unknown,
+}
+
+/// The stop for a process on this computer. It succeeds when the process is gone, and when its id
+/// belongs to another process by now. `None` for a session id that is not plain.
+pub fn kill_process_invocation(process_id: u32, mark: ProcessMark) -> Option<Invocation> {
+    let mark = match mark {
+        ProcessMark::SessionId(session_id) if !is_plain_session_id(session_id) => return None,
+        ProcessMark::Identity(identity) if !is_process_identity(identity) => ProcessMark::Unknown,
+        mark => mark,
+    };
     if cfg!(windows) {
-        let script = format!(
-            "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={process_id}'; if ($p -and $p.CommandLine -like '*{session_id}*') {{ taskkill /PID {process_id} /T /F }}"
-        );
+        let script = match mark {
+            ProcessMark::Identity(started) => format!(
+                "$p = Get-Process -Id {process_id} -ErrorAction SilentlyContinue; $t = 0; if ($p) {{ try {{ $t = $p.StartTime.ToFileTimeUtc() }} catch {{ }} }}; if ($t -eq {started}) {{ taskkill /PID {process_id} /T /F }}"
+            ),
+            ProcessMark::SessionId(session_id) => format!(
+                "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={process_id}'; if ($p -and $p.CommandLine -like '*{session_id}*') {{ taskkill /PID {process_id} /T /F }}"
+            ),
+            ProcessMark::Unknown => format!(
+                "if (Get-Process -Id {process_id} -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0"
+            ),
+        };
         return Some(Invocation {
             program: "powershell".to_string(),
             args: ["-NoProfile", "-Command", &script]
@@ -424,20 +451,34 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
             stdin: None,
         });
     }
+    let (script, expected) = match mark {
+        ProcessMark::Identity(identity) => (
+            format!(
+                r#"{PROCESS_IDENTITY_FUNCTION}; i=$(identity "$1"); if [ -z "$i" ]; then ! kill -0 "$1" 2>/dev/null; exit; fi; [ "$i" = "$2" ] || exit 0; {PROCESS_KILL}"#
+            ),
+            identity,
+        ),
+        ProcessMark::SessionId(session_id) => (
+            format!(
+                r#"if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null); else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) exit 0;; esac; {PROCESS_KILL}"#
+            ),
+            session_id,
+        ),
+        ProcessMark::Unknown => (r#"! kill -0 "$1" 2>/dev/null"#.to_owned(), ""),
+    };
     Some(Invocation {
         program: "sh".to_string(),
-        args: [
-            "-c",
-            PROCESS_KILL_SCRIPT,
-            "sh",
-            &process_id.to_string(),
-            session_id,
-        ]
-        .map(String::from)
-        .to_vec(),
+        args: ["-c", &script, "sh", &process_id.to_string(), expected]
+            .map(String::from)
+            .to_vec(),
         cwd: None,
         stdin: None,
     })
+}
+
+/// Windows identities are rendered inside a script: only the digits of a file time pass.
+fn is_process_identity(identity: &str) -> bool {
+    !identity.is_empty() && (!cfg!(windows) || identity.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 pub fn supports_resume(profile: &AgentProfile) -> bool {
@@ -1054,15 +1095,62 @@ mod tests {
 
     #[test]
     fn kill_refuses_a_session_id_that_is_not_plain() {
-        assert_eq!(kill_process_invocation(1, ""), None);
-        assert_eq!(kill_process_invocation(1, "a'; rm -rf /; '"), None);
-        assert_eq!(kill_process_invocation(1, "a b"), None);
+        for session_id in ["", "a'; rm -rf /; '", "a b"] {
+            assert_eq!(
+                kill_process_invocation(1, ProcessMark::SessionId(session_id)),
+                None
+            );
+        }
+    }
+
+    /// Starts a process that names no session, as an ACP adapter does, and reports its identity.
+    async fn unnamed_process() -> (tokio::process::Child, String) {
+        let mut command = if cfg!(windows) {
+            let mut command = tokio::process::Command::new("ping");
+            command.args(["-n", "60", "127.0.0.1"]);
+            command
+        } else {
+            let mut command = tokio::process::Command::new("sleep");
+            command.arg("60");
+            command
+        };
+        let child = command
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let identity = crate::runner::process_identity(&child).await.unwrap();
+        (child, identity)
+    }
+
+    #[tokio::test]
+    async fn a_saved_process_is_stopped_by_its_start_and_never_another_one() {
+        let (mut child, identity) = unnamed_process().await;
+        let process_id = child.id().unwrap();
+        let stop = async |mark| {
+            let stop = kill_process_invocation(process_id, mark).unwrap();
+            let limit = std::time::Duration::from_secs(60);
+            crate::run_stop_invocation_within(&stop, limit).await
+        };
+        // Alive and nothing to know it by: not stopped, and not reported as stopped.
+        assert!(!stop(ProcessMark::Unknown).await);
+        assert!(child.try_wait().unwrap().is_none());
+        // The id went to another process since: that one is left alone, the saved one is gone.
+        let earlier = if cfg!(windows) { "1" } else { "earlier" };
+        assert!(stop(ProcessMark::Identity(earlier)).await);
+        assert!(child.try_wait().unwrap().is_none());
+
+        assert!(stop(ProcessMark::Identity(&identity)).await);
+        assert!(!child.wait().await.unwrap().success());
+        // Gone.
+        assert!(stop(ProcessMark::Identity(&identity)).await);
+        assert!(stop(ProcessMark::Unknown).await);
     }
 
     #[cfg(windows)]
     #[test]
     fn kill_checks_the_command_line_before_taskkill() {
-        let invocation = kill_process_invocation(4242, "abc-123").unwrap();
+        let invocation = kill_process_invocation(4242, ProcessMark::SessionId("abc-123")).unwrap();
         assert_eq!(invocation.program, "powershell");
         assert_eq!(
             invocation.args[..2],
@@ -1210,7 +1298,8 @@ mod tests {
         }
 
         fn run_kill(process_id: u32, session_id: &str) {
-            let invocation = kill_process_invocation(process_id, session_id).unwrap();
+            let invocation =
+                kill_process_invocation(process_id, ProcessMark::SessionId(session_id)).unwrap();
             let status = std::process::Command::new(invocation.program)
                 .args(invocation.args)
                 .status()

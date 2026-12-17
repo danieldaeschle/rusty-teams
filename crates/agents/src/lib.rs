@@ -27,10 +27,10 @@ pub use context::{
 pub use desktop_sessions::{DesktopSession, desktop_sessions};
 pub use inbox::{DeliveryError, deliver, inbox_frame};
 pub use invocation::{
-    AcpActionConfig, Invocation, InvocationError, McpEndpoint, RunPlan, build_invocation,
-    can_open_session_id, kill_process_invocation, linux_path, open_session_invocation,
-    resume_invocation, supports_resume, version_check_invocation, wsl_path,
-    wsl_run_stop_invocation, wsl_stop_invocation, wsl_unc_distro,
+    AcpActionConfig, Invocation, InvocationError, McpEndpoint, ProcessMark, RunPlan,
+    build_invocation, can_open_session_id, kill_process_invocation, linux_path,
+    open_session_invocation, resume_invocation, supports_resume, version_check_invocation,
+    wsl_path, wsl_run_stop_invocation, wsl_stop_invocation, wsl_unc_distro,
 };
 pub use panel_session::policy::{
     AcpPermissionPolicy, READ_ONLY_TEAMS_TOOLS, friendly_tool_step as panel_session_step,
