@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agents::{
-    AgentAction, AgentProfile, McpEndpoint, OutputFormat, PanelProtocol, PanelSession,
-    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, RunStatus, build_invocation,
-    resolve_program, run,
+    AgentAction, AgentProfile, McpEndpoint, OutputFormat, PanelModelOption, PanelProtocol,
+    PanelSession, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, RunStatus,
+    build_invocation, detect_panel_protocol, list_panel_models, resolve_program, run,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -259,6 +259,11 @@ while True:
         })
     elif method == "session/new":
         mcp_urls = [s.get("url") for s in params.get("mcpServers", [])]
+        cli_model = None
+        if "--model" in sys.argv:
+            idx = sys.argv.index("--model")
+            if idx + 1 < len(sys.argv):
+                cli_model = sys.argv[idx + 1]
         emit({
             "jsonrpc": "2.0",
             "id": req_id,
@@ -270,10 +275,23 @@ while True:
                         {"id": "plan", "name": "Plan"},
                     ]
                 },
+                "configOptions": [
+                    {
+                        "id": "model",
+                        "category": "model",
+                        "currentValue": cli_model or "gpt-5-mini",
+                        "options": [
+                            {"value": "gpt-5-mini", "name": "GPT-5 Mini"},
+                            {"value": "claude-sonnet-4.6", "name": "Claude Sonnet 4.6"},
+                        ],
+                    }
+                ],
             },
         })
     elif method == "session/set_mode":
         mode_set = params.get("modeId")
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {}})
+    elif method == "session/set_config_option":
         emit({"jsonrpc": "2.0", "id": req_id, "result": {}})
     elif method == "session/prompt":
         text = params["prompt"][0]["text"]
@@ -899,4 +917,94 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
     .expect("stop during handshake must not hang");
     let _ = trigger.await;
     assert_eq!(hang_out.status, RunStatus::Stopped);
+}
+
+#[tokio::test]
+async fn copilot_preset_runs_over_acp_discovers_models_and_keeps_persistent_session() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "copilot", &python, FAKE_ACP_SCRIPT);
+    let profile = AgentProfile {
+        id: "copilot-test".to_owned(),
+        name: "Copilot CLI".to_owned(),
+        command: format!(
+            "\"{}\" -p {{prompt}} --output-format json --session-id {{session_id}}",
+            shim.display()
+        ),
+        output: OutputFormat::CopilotJsonl,
+        ..AgentProfile::default()
+    };
+    assert_eq!(detect_panel_protocol(&profile), PanelProtocol::Acp);
+
+    // Live model discovery works through ACP configOptions without running `-p`.
+    let models = list_panel_models(&profile).await.unwrap();
+    assert_eq!(
+        models,
+        vec![
+            PanelModelOption {
+                id: "gpt-5-mini".to_owned(),
+                label: "GPT-5 Mini".to_owned(),
+                is_default: true,
+            },
+            PanelModelOption {
+                id: "claude-sonnet-4.6".to_owned(),
+                label: "Claude Sonnet 4.6".to_owned(),
+                is_default: false,
+            },
+        ]
+    );
+
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: "Read-only.".to_owned(),
+        resume_session_id: None,
+        model_override: Some("claude-sonnet-4.6".to_owned()),
+        mcp: Some(McpEndpoint {
+            url: "http://127.0.0.1:41234/mcp-readonly".to_owned(),
+            token: "copilot-tok".to_owned(),
+        }),
+        mcp_config_directory: None,
+    });
+    assert_eq!(session.protocol(), PanelProtocol::Acp);
+
+    let (tx1, _rx1) = mpsc::unbounded_channel();
+    let out1 = session
+        .ask(
+            "first copilot acp".to_owned(),
+            "first copilot acp".to_owned(),
+            tx1,
+        )
+        .await;
+    match out1 {
+        PanelTurnOutcome::Completed {
+            final_text,
+            session_id,
+        } => {
+            assert_eq!(session_id.as_deref(), Some("acp-session-99"));
+            assert!(final_text.contains("allow=allow-1"), "{final_text}");
+            assert!(final_text.contains("deny=deny-2"), "{final_text}");
+            assert!(final_text.contains("mode=plan"), "{final_text}");
+            assert!(final_text.contains("turns=1"), "{final_text}");
+            assert!(
+                final_text.contains("http://127.0.0.1:41234/mcp-readonly"),
+                "{final_text}"
+            );
+        }
+        other => panic!("expected copilot ACP completion, got {other:?}"),
+    }
+
+    let (tx2, _rx2) = mpsc::unbounded_channel();
+    let out2 = session
+        .ask("second copilot acp".to_owned(), "FRESH".to_owned(), tx2)
+        .await;
+    match out2 {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(final_text.contains("turns=2"), "{final_text}");
+        }
+        other => panic!("expected copilot ACP turn 2 completion, got {other:?}"),
+    }
+    session.shutdown();
 }

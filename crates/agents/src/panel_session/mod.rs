@@ -238,7 +238,13 @@ pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
         .first()
         .map(|token| normalized_program(token))
         .unwrap_or_default();
-    if program == "agy" || tokens.iter().skip(1).any(|token| token == "acp") {
+    if program == "agy"
+        || program == "copilot"
+        || tokens
+            .iter()
+            .skip(1)
+            .any(|token| token == "acp" || token == "--acp")
+    {
         return PanelProtocol::Acp;
     }
     if program == "codex" {
@@ -481,6 +487,14 @@ mod tests {
         );
         assert_eq!(
             detect_panel_protocol(&AgentProfile::copilot_host()),
+            PanelProtocol::Acp
+        );
+        assert_eq!(
+            detect_panel_protocol(&AgentProfile::copilot_wsl()),
+            PanelProtocol::Acp
+        );
+        assert_eq!(
+            detect_panel_protocol(&AgentProfile::cursor_host()),
             PanelProtocol::CliOneShot
         );
 

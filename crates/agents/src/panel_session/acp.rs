@@ -26,6 +26,21 @@ use crate::template::split_command;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
+/// Strict allowlist of user-configured Copilot CLI flags forwarded into read-only ACP sessions.
+/// Dangerous flags such as `--allow-all`, `--yolo`, `--allow-all-tools`, and `--add-dir` are dropped.
+const ALLOWED_COPILOT_USER_FLAGS: [&str; 3] = ["--model", "--effort", "--reasoning-effort"];
+/// Read-only hardening flags passed to `copilot --acp --stdio` in the chat Agents panel.
+const COPILOT_PANEL_HARDENING_ARGS: [&str; 9] = [
+    "--disable-builtin-mcps",
+    "--deny-tool=write",
+    "--deny-tool=shell",
+    "--deny-tool=url",
+    "--deny-tool=teams(write_message)",
+    "--deny-tool=teams(add_reaction)",
+    "--deny-tool=teams(create_meeting)",
+    "--deny-tool=teams(wait_for_event)",
+    "--deny-tool=teams(schedule_wakeup)",
+];
 
 struct AcpProcess {
     child: Child,
@@ -63,17 +78,22 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
     };
 
     let program_name = normalized_program(&program);
-    let mut args: Vec<String> = raw_tokens[1..]
-        .iter()
-        .filter(|token| *token != "{prompt}" && *token != "{session_id}")
-        .cloned()
-        .collect();
+    let args = if program_name == "copilot" {
+        build_copilot_acp_args(&raw_tokens[1..], config.model_override.as_deref())
+    } else {
+        let mut args: Vec<String> = raw_tokens[1..]
+            .iter()
+            .filter(|token| *token != "{prompt}" && *token != "{session_id}")
+            .cloned()
+            .collect();
 
-    // Upgrade legacy `agy -p` command forms in-flight to the official `agy acp` interface.
-    if program_name == "agy" && !args.iter().any(|token| token == "acp") {
-        args.retain(|token| token != "-p" && token != "--print");
-        args.insert(0, "acp".to_owned());
-    }
+        // Upgrade legacy `agy -p` command forms in-flight to the official `agy acp` interface.
+        if program_name == "agy" && !args.iter().any(|token| token == "acp") {
+            args.retain(|token| token != "-p" && token != "--print");
+            args.insert(0, "acp".to_owned());
+        }
+        args
+    };
 
     Ok(wrap_environment(
         &config.profile.environment,
@@ -81,6 +101,42 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
         program,
         args,
     ))
+}
+
+/// Builds a hardened `copilot --acp --stdio` argument list for the chat Agents panel.
+/// Upgrades one-shot `copilot -p ...` presets transparently and strips dangerous flags.
+fn build_copilot_acp_args(raw_args: &[String], model_override: Option<&str>) -> Vec<String> {
+    let model_override = normalized_model_override(model_override);
+    let mut args = vec!["--acp".to_owned(), "--stdio".to_owned()];
+    args.extend(COPILOT_PANEL_HARDENING_ARGS.iter().map(|s| (*s).to_owned()));
+
+    let mut index = 0;
+    while index < raw_args.len() {
+        let token = &raw_args[index];
+        if ALLOWED_COPILOT_USER_FLAGS.contains(&token.as_str()) {
+            if let Some(value) = raw_args.get(index + 1) {
+                if !(model_override.is_some() && token == "--model") {
+                    args.push(token.clone());
+                    args.push(value.clone());
+                }
+                index += 2;
+                continue;
+            }
+        } else if ALLOWED_COPILOT_USER_FLAGS
+            .iter()
+            .any(|flag| token.starts_with(&format!("{flag}=")))
+            && !(model_override.is_some() && token.starts_with("--model="))
+        {
+            args.push(token.clone());
+        }
+        index += 1;
+    }
+
+    if let Some(model) = model_override {
+        args.push("--model".to_owned());
+        args.push(model.to_owned());
+    }
+    args
 }
 
 fn build_mcp_servers(init_result: &Value, mcp: Option<&McpEndpoint>) -> Value {
@@ -167,6 +223,22 @@ fn find_model_config_option_id(session_result: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn current_session_model(session_result: &Value) -> Option<&str> {
+    session_result
+        .pointer("/models/currentModelId")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            session_result
+                .get("configOptions")
+                .and_then(Value::as_array)?
+                .iter()
+                .find(|entry| entry.get("category").and_then(Value::as_str) == Some("model"))
+                .and_then(|entry| entry.get("currentValue").and_then(Value::as_str))
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
 async fn maybe_select_model(
     writer: &mut JsonRpcWriter,
     stdout: &mut BufReader<ChildStdout>,
@@ -177,6 +249,9 @@ async fn maybe_select_model(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
 ) -> Result<(), String> {
+    if current_session_model(session_result) == Some(model_id) {
+        return Ok(());
+    }
     if let Some(config_id) = find_model_config_option_id(session_result) {
         let req_id = writer
             .send_request(
@@ -395,6 +470,7 @@ async fn spawn_and_initialize(
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
+        kill_child_process(&mut child).await;
         return Err("cannot attach to ACP agent pipes".to_owned());
     };
 
@@ -403,129 +479,140 @@ async fn spawn_and_initialize(
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
 
-    // Advertise no client-hosted fs/terminal capabilities. Note that an ACP agent's own built-in
-    // tools are governed by `session/request_permission` (plus any advertised read-only mode).
-    let init_id = writer
-        .send_request(
-            "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientCapabilities": {},
-                "clientInfo": {
-                    "name": "rusty-teams",
-                    "version": env!("CARGO_PKG_VERSION"),
-                },
-            }),
-        )
-        .await?;
-    let init_result = wait_for_handshake_response(
-        &mut writer,
-        &mut stdout_reader,
-        &mut line_buf,
-        &init_id,
-        &stderr_tail,
-        policy,
-    )
-    .await?;
-
-    let supports_load = init_result
-        .pointer("/agentCapabilities/loadSession")
-        .and_then(Value::as_bool)
-        == Some(true);
-    let mcp_servers = build_mcp_servers(&init_result, config.mcp.as_ref());
-
-    let (session_id, session_result, started_fresh) = if let Some(existing_id) = resume_session_id
-        && supports_load
-    {
-        let load_id = writer
+    let handshake = async {
+        // Advertise no client-hosted fs/terminal capabilities. Note that an ACP agent's own built-in
+        // tools are governed by `session/request_permission` (plus any advertised read-only mode).
+        let init_id = writer
             .send_request(
-                "session/load",
+                "initialize",
                 json!({
-                    "sessionId": existing_id,
-                    "cwd": cwd,
-                    "mcpServers": mcp_servers,
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": {
+                        "name": "rusty-teams",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
                 }),
             )
             .await?;
-        match wait_for_handshake_response(
+        let init_result = wait_for_handshake_response(
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
-            &load_id,
-            &stderr_tail,
-            policy,
-        )
-        .await
-        {
-            Ok(result) => {
-                let loaded_id = result
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .unwrap_or(existing_id)
-                    .to_owned();
-                (loaded_id, result, false)
-            }
-            Err(_) => {
-                let _ = events.send(PanelSessionEvent::SessionReset);
-                let (created_id, result) = create_new_session(
-                    &mut writer,
-                    &mut stdout_reader,
-                    &mut line_buf,
-                    &cwd,
-                    &mcp_servers,
-                    &stderr_tail,
-                    policy,
-                )
-                .await?;
-                (created_id, result, true)
-            }
-        }
-    } else {
-        if resume_session_id.is_some() {
-            let _ = events.send(PanelSessionEvent::SessionReset);
-        }
-        let (created_id, result) = create_new_session(
-            &mut writer,
-            &mut stdout_reader,
-            &mut line_buf,
-            &cwd,
-            &mcp_servers,
+            &init_id,
             &stderr_tail,
             policy,
         )
         .await?;
-        (created_id, result, true)
-    };
 
-    maybe_select_read_only_mode(
-        &mut writer,
-        &mut stdout_reader,
-        &mut line_buf,
-        &session_id,
-        &session_result,
-        &stderr_tail,
-        policy,
-    )
-    .await;
+        let supports_load = init_result
+            .pointer("/agentCapabilities/loadSession")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let mcp_servers = build_mcp_servers(&init_result, config.mcp.as_ref());
 
-    if let Some(model) = normalized_model_override(config.model_override.as_deref())
-        && let Err(error) = maybe_select_model(
+        let (session_id, session_result, started_fresh) = if let Some(existing_id) =
+            resume_session_id
+            && supports_load
+        {
+            let load_id = writer
+                .send_request(
+                    "session/load",
+                    json!({
+                        "sessionId": existing_id,
+                        "cwd": cwd,
+                        "mcpServers": mcp_servers,
+                    }),
+                )
+                .await?;
+            match wait_for_handshake_response(
+                &mut writer,
+                &mut stdout_reader,
+                &mut line_buf,
+                &load_id,
+                &stderr_tail,
+                policy,
+            )
+            .await
+            {
+                Ok(result) => {
+                    let loaded_id = result
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .unwrap_or(existing_id)
+                        .to_owned();
+                    (loaded_id, result, false)
+                }
+                Err(_) => {
+                    let _ = events.send(PanelSessionEvent::SessionReset);
+                    let (created_id, result) = create_new_session(
+                        &mut writer,
+                        &mut stdout_reader,
+                        &mut line_buf,
+                        &cwd,
+                        &mcp_servers,
+                        &stderr_tail,
+                        policy,
+                    )
+                    .await?;
+                    (created_id, result, true)
+                }
+            }
+        } else {
+            if resume_session_id.is_some() {
+                let _ = events.send(PanelSessionEvent::SessionReset);
+            }
+            let (created_id, result) = create_new_session(
+                &mut writer,
+                &mut stdout_reader,
+                &mut line_buf,
+                &cwd,
+                &mcp_servers,
+                &stderr_tail,
+                policy,
+            )
+            .await?;
+            (created_id, result, true)
+        };
+
+        maybe_select_read_only_mode(
             &mut writer,
             &mut stdout_reader,
             &mut line_buf,
             &session_id,
             &session_result,
-            model,
             &stderr_tail,
             policy,
         )
-        .await
-    {
-        drop(writer);
-        kill_child_process(&mut child).await;
-        stderr_task.abort();
-        return Err(error);
+        .await;
+
+        if let Some(model) = normalized_model_override(config.model_override.as_deref()) {
+            maybe_select_model(
+                &mut writer,
+                &mut stdout_reader,
+                &mut line_buf,
+                &session_id,
+                &session_result,
+                model,
+                &stderr_tail,
+                policy,
+            )
+            .await?;
+        }
+
+        Ok::<(String, bool), String>((session_id, started_fresh))
     }
+    .await;
+
+    let (session_id, started_fresh) = match handshake {
+        Ok(pair) => pair,
+        Err(error) => {
+            drop(writer);
+            kill_child_process(&mut child).await;
+            stderr_task.abort();
+            return Err(error);
+        }
+    };
 
     let _ = events.send(PanelSessionEvent::SessionReady(session_id.clone()));
 
@@ -1460,5 +1547,55 @@ mod tests {
             None
         );
         assert_eq!(normalized_model_override(Some("opus")), Some("opus"));
+    }
+
+    #[test]
+    fn copilot_preset_upgrades_to_hardened_acp_invocation_and_replaces_model() {
+        let mut profile = AgentProfile::copilot_host();
+        profile.command = "copilot -p {prompt} --allow-all --yolo --add-dir / --model gpt-4.1 --reasoning-effort=high --output-format json --session-id {session_id}".to_owned();
+        let config = PanelSessionConfig {
+            profile,
+            working_dir: "~/.rusty-teams/answer".to_owned(),
+            system_prompt: String::new(),
+            resume_session_id: None,
+            model_override: Some("claude-sonnet-4.6".to_owned()),
+            mcp: None,
+            mcp_config_directory: None,
+        };
+        let invocation = build_acp_invocation(&config).unwrap();
+        assert_eq!(invocation.program, "copilot");
+        assert!(invocation.args.starts_with(&[
+            "--acp".to_owned(),
+            "--stdio".to_owned(),
+            "--disable-builtin-mcps".to_owned(),
+            "--deny-tool=write".to_owned(),
+            "--deny-tool=shell".to_owned(),
+            "--deny-tool=url".to_owned(),
+        ]));
+        assert!(
+            invocation
+                .args
+                .contains(&"--reasoning-effort=high".to_owned())
+        );
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--model", "claude-sonnet-4.6"])
+        );
+        for forbidden in [
+            "-p",
+            "--allow-all",
+            "--yolo",
+            "--add-dir",
+            "gpt-4.1",
+            "--output-format",
+            "--session-id",
+        ] {
+            assert!(
+                !invocation.args.iter().any(|arg| arg == forbidden),
+                "must strip {forbidden}"
+            );
+        }
     }
 }
