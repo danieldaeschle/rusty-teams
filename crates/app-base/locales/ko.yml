@@ -2360,6 +2360,7 @@ chat_menu:
   manage_notifications: "알림 관리"
   mark_read: "읽음으로 표시"
   mark_unread: "읽지 않은 상태로 표시"
+  move_failed: "섹션을 변경할 수 없습니다."
   move_to_section: "섹션으로 이동"
   mute: "음소거"
   notification_mode: "채팅 알림 모드"

@@ -2320,15 +2320,16 @@ fn save_section_change(
     }
 }
 
-/// Whether the save failed. The notice says only what failed; the reason goes to the log.
+/// Whether the save failed. The error text can name the account's folder ids, so neither the
+/// notice nor the log repeats it.
 fn section_change_failed(
     saved: Result<Result<(), String>, tokio::sync::oneshot::error::RecvError>,
 ) -> bool {
     match saved {
         Ok(Ok(())) => false,
-        Ok(Err(error)) => {
-            log::warn!("section change failed: {error}");
-            crate::diagnostics::record(format!("section change: {error}"));
+        Ok(Err(_)) => {
+            log::warn!("section change failed");
+            crate::diagnostics::record("section change: not saved");
             true
         }
         Err(_) => true,
