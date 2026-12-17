@@ -1486,8 +1486,8 @@ impl NotificationCenter {
                 this.opening.remove(&id);
                 if let Some(window) = window {
                     this.windows.insert(id, window);
-                    // The switch can have been turned on while the toast was opening.
-                    if this.settings.all_off {
+                    // The toast can have been dismissed (the switch turned on) while it was opening.
+                    if this.stack.get(id).is_none_or(|toast| toast.dismissed) {
                         this.close_window(id, cx);
                     }
                 }
