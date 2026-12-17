@@ -251,7 +251,7 @@ impl ReactionPicker {
         self.results.retain(|glyph| offer.allows(glyph));
         let mut rows = Vec::new();
         let previous_sections = std::mem::take(&mut self.category_rows);
-        if self.browsing() {
+        if self.shows_recent_section() {
             // Like Teams: the recent emoji are the first section, behind a clock tab.
             self.category_rows.push((RECENT_LABEL, RECENT_TAB, 0));
             rows.push(GridRow::Header(RECENT_LABEL));
@@ -296,6 +296,11 @@ impl ReactionPicker {
     /// No search and not the custom tab: every emoji shows below the recent ones.
     fn browsing(&self) -> bool {
         self.query.is_empty() && !self.custom_tab
+    }
+
+    /// Browsing with at least one recent emoji this picker can offer.
+    fn shows_recent_section(&self) -> bool {
+        self.browsing() && !self.results.is_empty()
     }
 
     fn results(&self, cx: &App) -> Vec<String> {

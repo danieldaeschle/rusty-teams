@@ -202,7 +202,8 @@ pub fn glyphs() -> impl Iterator<Item = &'static str> {
         .map(|emoji| emoji.glyph)
 }
 
-/// Unicode emoji groups with their locale key and first emoji; a group runs until the next.
+/// Unicode's emoji groups, as ordered in emojibase-data (scripts/emoji-index.py), minus Components.
+/// Each has its locale key and first emoji; a group runs until the next.
 const CATEGORIES: [(&str, &str); 9] = [
     ("fun_picker.category.smileys", "\u{1F600}"),
     ("fun_picker.category.people", "\u{1F44B}"),
