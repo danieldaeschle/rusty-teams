@@ -235,7 +235,7 @@ mod tests {
             organizer_address: Some("me@example.invalid".into()),
             show_as: ShowAs::OutOfOffice,
             body_html: Some(
-                "<div>Agenda</div><div>________________</div><div>https://teams.microsoft.com/meet/1</div>".into(),
+                "<div>Agenda</div><div>________________</div><div>Join: https://teams.microsoft.com/meet/1</div>".into(),
             ),
             attendees: vec![
                 EventAttendee {

@@ -8,7 +8,7 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::time_field::{TimeField, TimeFieldState};
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -396,6 +396,8 @@ fn open_meeting_form(
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit_form = form.clone();
         let sending = form.read(cx).sending;
+        // Closing would not stop the update, and its error would have no place to show.
+        let updating = sending && editing;
         let has_people = !form.read(cx).people.read(cx).chips().is_empty()
             || form
                 .read(cx)
@@ -412,6 +414,7 @@ fn open_meeting_form(
             .child(
                 Button::new("meeting-cancel")
                     .label(tr("common.cancel"))
+                    .disabled(updating)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
@@ -429,6 +432,9 @@ fn open_meeting_form(
                 tr("calls.meeting.new_title")
             })
             .w(px(DIALOG_WIDTH))
+            .keyboard(!updating)
+            .overlay_closable(!updating)
+            .close_button(!updating)
             .child(form.clone())
             .footer(footer)
     });
