@@ -183,6 +183,22 @@ impl PanelSessionRegistry {
         })
     }
 
+    /// Actors that ran the session and are going away (or are gone and not harvested yet), other
+    /// than `own`: a pane that resumes the session waits for them first.
+    fn retiring_elsewhere(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+        own: &agents::PanelInterruptHandle,
+    ) -> Vec<agents::PanelInterruptHandle> {
+        self.live_handles(agent_id, session_id)
+            .into_iter()
+            .filter(|handle| {
+                (handle.is_shutting_down() || handle.is_closed()) && !handle.same_session(own)
+            })
+            .collect()
+    }
+
     fn live_handles(&self, agent_id: &str, session_id: &str) -> Vec<agents::PanelInterruptHandle> {
         self.live
             .iter()
@@ -1863,12 +1879,9 @@ impl ConversationView {
         if let Some(session_id) = waited_session.as_deref() {
             for handle in cx
                 .default_global::<PanelSessionRegistry>()
-                .live_handles(&agent_id, session_id)
+                .retiring_elsewhere(&agent_id, session_id, &interrupt_handle)
             {
-                if (handle.is_shutting_down() || handle.is_closed())
-                    && !handle.same_session(&interrupt_handle)
-                    && !retiring.iter().any(|known| known.same_session(&handle))
-                {
+                if !retiring.iter().any(|known| known.same_session(&handle)) {
                     retiring.push(handle);
                 }
             }
@@ -3549,6 +3562,49 @@ mod tests {
         assert!(retire_result(Some("sid"), true, true, Vec::new()).is_empty());
         // A fresh session that never had an id names nothing.
         assert!(retire_result(None, false, false, Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn a_pane_resuming_a_session_waits_for_an_actor_another_pane_retires() {
+        use super::{PanelSessionRegistry, retire_in_background};
+        let _runtime = app_base::runtime::handle().enter();
+        // One-shot actors start no process until they are asked.
+        let start = || {
+            agents::PanelSession::start(agents::PanelSessionConfig {
+                profile: agents::AgentProfile {
+                    id: "one-shot".to_owned(),
+                    name: "One shot".to_owned(),
+                    command: "one-shot-agent {prompt}".to_owned(),
+                    ..agents::AgentProfile::default()
+                },
+                working_dir: ".".to_owned(),
+                system_prompt: String::new(),
+                resume_session_id: Some("sid".to_owned()),
+                model_override: None,
+                mcp: None,
+                mcp_config_directory: None,
+            })
+        };
+        let (other_pane, this_pane) = (start(), start());
+        let mut registry = PanelSessionRegistry::default();
+        registry.register_live("agent", "sid", other_pane.interrupt_handle());
+        registry.register_live("agent", "sid", this_pane.interrupt_handle());
+        let own = this_pane.interrupt_handle();
+        // Idle in another pane: nothing to wait for.
+        assert!(registry.retiring_elsewhere("agent", "sid", &own).is_empty());
+
+        // The other pane retires its actor while a running turn still holds the session object.
+        retire_in_background(&other_pane.interrupt_handle());
+        // Seen at once, before the background wait has run; never this pane's own actor.
+        let waited = registry.retiring_elsewhere("agent", "sid", &own);
+        assert_eq!(waited.len(), 1);
+        assert!(waited[0].same_session(&other_pane.interrupt_handle()));
+        assert!(
+            registry
+                .retiring_elsewhere("agent", "other", &own)
+                .is_empty()
+        );
+        drop((other_pane, this_pane));
     }
 
     #[test]
