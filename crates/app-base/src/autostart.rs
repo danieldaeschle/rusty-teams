@@ -5,9 +5,9 @@ pub const AUTOSTART_FLAG: &str = "--autostart";
 const BACKGROUND_META_KEY: &str = "startup.open_in_background";
 #[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 const ENTRY_ID: &str = "rusty-teams";
-/// The bundle id, so the login item in System Settings is named after the app.
+/// The bundle id. System Settings > Login Items lists the agent under the app.
 #[cfg(any(target_os = "macos", test))]
-const LAUNCH_AGENT_ID: &str = "org.rusty-teams.teams";
+const BUNDLE_ID: &str = "org.rusty-teams.teams";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StartupSettings {
@@ -96,15 +96,22 @@ fn entry_path() -> Option<std::path::PathBuf> {
 
 #[cfg(any(target_os = "macos", test))]
 fn launch_agent_label(account: Option<&str>) -> String {
-    store::account::scoped_for(LAUNCH_AGENT_ID, account).into_owned()
+    store::account::scoped_for(BUNDLE_ID, account).into_owned()
 }
 
 #[cfg(target_os = "macos")]
 fn entry(_name: &str) -> io::Result<String> {
+    let executable = std::env::current_exe()?;
+    // An app opened from Downloads without moving it runs from a copy that is gone after a restart.
+    if executable.to_string_lossy().contains("/AppTranslocation/") {
+        return Err(io::Error::other(
+            "move Rusty Teams to the Applications folder first",
+        ));
+    }
     let account = store::account::process();
     Ok(launch_agent(
         &launch_agent_label(account.name()),
-        &std::env::current_exe()?,
+        &executable,
         &account.arguments(),
     ))
 }
@@ -133,6 +140,8 @@ fn launch_agent(label: &str, executable: &Path, account: &[String]) -> String {
     <string>Aqua</string>
     <key>ProcessType</key>
     <string>Interactive</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <string>{BUNDLE_ID}</string>
 </dict>
 </plist>
 "#
@@ -334,6 +343,7 @@ mod tests {
         .concat();
         assert!(agent.contains(&format!("    <array>\n{arguments}    </array>\n")));
         assert!(agent.contains("<key>RunAtLoad</key>\n    <true/>"));
+        assert!(agent.contains("<string>org.rusty-teams.teams</string>\n</dict>"));
     }
 
     #[test]
