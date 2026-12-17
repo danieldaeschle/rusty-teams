@@ -11,7 +11,10 @@ use mcp::{
     SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::ServiceExt;
-use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
+    ReadResourceRequestParams, ServerResult,
+};
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
@@ -480,6 +483,117 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
     );
     let info = client.peer_info().unwrap();
     assert_eq!(info.server_info.as_ref().unwrap().name, "rusty-teams");
+}
+
+#[tokio::test]
+async fn serves_skills_over_the_skills_extension_and_resources() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+
+    let info = client.peer_info().unwrap();
+    assert!(info.capabilities.tools.is_some());
+    assert!(info.capabilities.resources.is_some());
+    let extensions = info.capabilities.extensions.as_ref().unwrap();
+    assert_eq!(
+        extensions.get("io.modelcontextprotocol/skills"),
+        Some(&serde_json::Map::new())
+    );
+
+    let listed = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/list",
+            Some(json!({})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(listed) = listed else {
+        panic!("expected custom result");
+    };
+    assert_eq!(listed.0["resultType"], "complete");
+    assert_eq!(listed.0["cacheScope"], "public");
+    let skills = listed.0["skills"].as_array().unwrap();
+    let names: Vec<&str> = skills
+        .iter()
+        .map(|skill| skill["frontmatter"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["teams-catch-up", "teams-writing-with-review"]);
+    let first = &skills[0];
+    let uri = first["uri"].as_str().unwrap();
+    assert_eq!(uri, "skill://teams-catch-up/SKILL.md");
+    assert_eq!(first["resources"][0]["uri"], uri);
+    let digest = first["resources"][0]["digest"].as_str().unwrap();
+    let size = first["resources"][0]["size"].as_u64().unwrap();
+
+    let got = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/get",
+            Some(json!({"uri": uri})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(got) = got else {
+        panic!("expected custom result");
+    };
+    assert_eq!(got.0["resultType"], "complete");
+    assert_eq!(got.0["skill"]["uri"], uri);
+
+    let unknown = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/get",
+            Some(json!({"uri": "skill://missing/SKILL.md"})),
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = unknown else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+
+    let resources = client.list_all_resources().await.unwrap();
+    let uris: Vec<&str> = resources
+        .iter()
+        .map(|resource| resource.uri.as_str())
+        .collect();
+    assert_eq!(
+        uris,
+        [
+            "skill://teams-catch-up/SKILL.md",
+            "skill://teams-writing-with-review/SKILL.md"
+        ]
+    );
+    assert_eq!(resources[0].mime_type.as_deref(), Some("text/markdown"));
+
+    let read = client
+        .read_resource(ReadResourceRequestParams::new(uri))
+        .await
+        .unwrap();
+    assert_eq!(read.contents.len(), 1);
+    let rmcp::model::ResourceContents::TextResourceContents {
+        uri: got_uri,
+        mime_type,
+        text,
+        ..
+    } = &read.contents[0]
+    else {
+        panic!("expected text resource");
+    };
+    assert_eq!(got_uri, uri);
+    assert_eq!(mime_type.as_deref(), Some("text/markdown"));
+    assert!(text.starts_with("---\nname: teams-catch-up\n"));
+    assert_eq!(text.len() as u64, size);
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(text.as_bytes());
+    assert_eq!(digest, format!("sha256:{:x}", hasher.finalize()));
+
+    let missing = client
+        .read_resource(ReadResourceRequestParams::new("skill://missing/SKILL.md"))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = missing else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
 }
 
 #[tokio::test]
