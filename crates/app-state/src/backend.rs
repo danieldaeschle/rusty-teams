@@ -1860,6 +1860,12 @@ mod tests {
             )),
             ConnectionState::UnsupportedAccount
         );
+        assert_eq!(
+            classify_session_error(&session::Error::LoginRequired(
+                session::OS_SSO_TOOK_PERSONAL_ACCOUNT.into()
+            )),
+            ConnectionState::UnsupportedAccount
+        );
         assert_eq!(live_state_for(StatusKind::Connected), LiveState::Live);
     }
 

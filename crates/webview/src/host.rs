@@ -92,6 +92,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
     let (state_sender, state) = watch::channel(HostState::default());
     let (window_sender, window_receiver) = mpsc::channel::<isize>();
     let failure_state = state_sender.clone();
+    let os_sso = config.os_sso;
     let spawned = std::thread::Builder::new()
         .name("webview2".into())
         .spawn(move || run(config, requests, state_sender, window_sender));
@@ -107,7 +108,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
             }
         }
     });
-    Arc::new(WebViewTransport::new(requests_sender, waker, state))
+    Arc::new(WebViewTransport::new(requests_sender, waker, state, os_sso))
 }
 
 fn run(
