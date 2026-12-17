@@ -18,6 +18,8 @@ Rusty Teams: a native Microsoft Teams client in Rust (GPUI). It must behave like
 
 Code under `cfg(windows)` is not compiled by tests on Linux or macOS. CI builds it on Windows. If you change it and cannot build it, say so in the PR.
 
+On a pull request the macOS check runs only when a changed file looks like macOS code (`.github/scripts/code_changed.py`); main checks every code change. If you change something that only macOS code uses elsewhere, run the Test workflow by hand on your branch (`workflow_dispatch` checks every platform) or say so in the PR.
+
 ## Rules
 
 - No data from a real Teams account in code, tests, logs or screenshots. Use `--demo`.

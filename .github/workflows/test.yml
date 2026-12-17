@@ -28,7 +28,7 @@ jobs:
   # and so does a failure here: the Rust jobs skip only on an explicit code=false.
   # On a pull request the macOS check also needs a change that looks like macOS code (macos=,
   # see code_changed.py), because hosted macOS runners are often out of capacity; main checks
-  # macOS on every code change, and macos-retry.yml reruns a check that never got a runner.
+  # macOS on every code change, and macos-retry.yml reruns once a check that never got a runner.
   changes:
     name: Code changed
     runs-on: ubuntu-latest
@@ -40,7 +40,8 @@ jobs:
       code: ${{ steps.check.outputs.code }}
       macos: ${{ steps.check.outputs.macos }}
     steps:
-      # crates/ for code_changed.py to read the changed files; vendor/ counts as macOS unread.
+      # The code for code_changed.py to read the changed files (all blobs below these paths
+      # download); vendor/ counts as macOS unread, and so does any file not checked out.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -48,6 +49,8 @@ jobs:
           sparse-checkout: |
             .github/scripts
             crates
+            scripts
+            tools
 
       - id: check
         env:

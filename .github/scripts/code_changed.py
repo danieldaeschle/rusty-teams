@@ -39,7 +39,11 @@ MACOS_PATH = re.compile(
     r"|^\.github/workflows/test\.yml$"
     r"|^\.github/scripts/code_changed\.py$"
 )
-MACOS_TEXT = re.compile(r'(?i)macos|darwin|target_vendor\s*=\s*"apple"')
+# The last part catches code for "neither Windows nor Linux", which only macOS compiles.
+MACOS_TEXT = re.compile(
+    r'(?i)macos|darwin|target_vendor\s*=\s*"apple"'
+    r'|not\(\s*any\([^)]*target_os\s*=\s*"linux"'
+)
 
 
 def needs_tests(paths: list[str]) -> bool:

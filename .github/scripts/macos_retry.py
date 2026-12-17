@@ -1,9 +1,10 @@
 """Reruns a Test run's macOS check that never got a runner (.github/workflows/macos-retry.yml).
 
 GitHub's hosted macOS runners are often out of capacity: the job waits about 15 minutes, then
-GitHub cancels it with "The job was not acquired by Runner". Only that job is rerun, up to
-MAX_ATTEMPTS attempts of the run, and only while the run is still the newest Test run of its
-branch: rerunning an older one would cancel the newer one through the workflow's concurrency.
+GitHub cancels it with "The job was not acquired by Runner". Only that job is rerun, once: the
+rerun is started with the workflow token, and GitHub does not start workflows for what that
+token does, so a second miss stays for a person to rerun. Only the newest Test run of its branch
+is rerun: rerunning an older one would cancel the newer one through the workflow's concurrency.
 A check cancelled for any other reason (a newer push, a timeout) stays as it is.
 """
 
@@ -15,7 +16,7 @@ import urllib.parse
 
 JOB = "macOS check"
 NOT_ACQUIRED = "was not acquired by Runner"
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 2
 
 
 def gh_api(*args: str) -> str:
@@ -36,15 +37,21 @@ def job_to_retry(jobs: list[dict], annotations, attempt: int, newest_run: bool) 
     return job["id"], f"{JOB} got no runner, rerunning it"
 
 
+def is_newest(runs: list[dict], run_id: int, head_repository: str) -> bool:
+    """Forks often share branch names such as `main`: only runs from the same repository count."""
+    same = [run for run in runs if (run.get("head_repository") or {}).get("full_name") == head_repository]
+    return bool(same) and max(same, key=lambda run: run["id"])["id"] == run_id
+
+
 def main() -> int:
     repository = os.environ["REPO"]
     run_id = int(os.environ["RUN_ID"])
     attempt = int(os.environ["ATTEMPT"])
     query = urllib.parse.urlencode(
-        {"branch": os.environ["BRANCH"], "event": os.environ["EVENT"], "per_page": 1}
+        {"branch": os.environ["BRANCH"], "event": os.environ["EVENT"], "per_page": 100}
     )
-    newest = json.loads(gh_api(f"repos/{repository}/actions/workflows/test.yml/runs?{query}"))
-    newest_run = [run["id"] for run in newest["workflow_runs"]] == [run_id]
+    runs = json.loads(gh_api(f"repos/{repository}/actions/workflows/test.yml/runs?{query}"))
+    newest_run = is_newest(runs["workflow_runs"], run_id, os.environ["HEAD_REPOSITORY"])
     jobs = json.loads(gh_api(f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"))["jobs"]
 
     def annotations(job_id: int) -> list[str]:
