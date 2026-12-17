@@ -40,11 +40,14 @@ impl UserInput {
 
     pub fn active_now(&self) -> bool {
         let now = Instant::now();
-        is_active(
-            latest_input(self.last_input(), system_idle(), now),
-            now,
-            IDLE_AFTER,
-        )
+        // Without a system idle time, input in the app's other windows goes unseen: never idle.
+        system_idle().is_none_or(|idle| {
+            is_active(
+                latest_input(self.last_input(), Some(idle), now),
+                now,
+                IDLE_AFTER,
+            )
+        })
     }
 }
 
