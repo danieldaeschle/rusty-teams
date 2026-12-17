@@ -11,6 +11,7 @@ use crate::app::App;
 use crate::error::{Error, Result};
 use crate::events::TabControl;
 use crate::native::NativeHttp;
+use crate::personal_account::OS_SSO_TOOK_PERSONAL_ACCOUNT;
 use crate::request::{ApiResponse, Method, Outcome, Request, WireRequest, WireResult};
 use crate::scope::Scope;
 use crate::trace::{self, Phase, RequestTrace, seconds};
@@ -421,6 +422,7 @@ impl Session {
                 detail: format!(" (token refresh failed in {reason})"),
             });
         }
+        self.check_os_sso_account()?;
         // A guest tenant's refusal does not heal by waiting, and a reload would reload the home org's tabs.
         let refused_guest = self.tenant().is_some()
             && search
@@ -476,6 +478,7 @@ impl Session {
                     if let Some(results) = found {
                         return Ok((results, Path::Page));
                     }
+                    self.check_os_sso_account()?;
                     if let Some(reason) = &round.refresh_error {
                         keep_refresh_error(&mut search.refresh_error, reason);
                     }
@@ -535,6 +538,14 @@ impl Session {
             scope: scope.to_string(),
             detail,
         })
+    }
+
+    /// Waiting cannot turn the personal account the OS picked into the work account.
+    fn check_os_sso_account(&self) -> Result<()> {
+        if self.transport.os_sso_took_personal_account() {
+            return Err(Error::LoginRequired(OS_SSO_TOOK_PERSONAL_ACCOUNT.into()));
+        }
+        Ok(())
     }
 
     async fn run_in_any_tab(
@@ -867,6 +878,62 @@ mod tests {
             *recorder.holds.lock().unwrap(),
             vec![(App::Teams, true), (App::Teams, false)]
         );
+    }
+
+    /// A tab that OS single sign-on sends to the terms of use of a personal account once loaded.
+    #[derive(Default)]
+    struct PersonalTermsPage {
+        wakes: AtomicUsize,
+    }
+
+    impl Transport for PersonalTermsPage {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(&self, _app: App, _with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+            Box::pin(async { Ok(Diagnosis::default()) })
+        }
+
+        fn os_sso_took_personal_account(&self) -> bool {
+            self.wakes.load(Ordering::SeqCst) > 0
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_personal_account_taken_by_os_sso_ends_the_token_wait_as_a_refusal() {
+        let page = Arc::new(PersonalTermsPage::default());
+        let session = Session::with_transport(page.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let started = Instant::now();
+        // The second request finds the page already there and does not reload it.
+        for _ in 0..2 {
+            let error = session
+                .request(
+                    Method::Get,
+                    "https://graph.microsoft.com/v1.0/me",
+                    &Scope::graph("User.Read"),
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&error, Error::LoginRequired(detail) if crate::is_consumer_token_refused(detail)),
+                "{error}"
+            );
+        }
+        assert_eq!(page.wakes.load(Ordering::SeqCst), 1);
+        assert!(started.elapsed() < session.config.login_page_wait);
     }
 
     #[tokio::test]
