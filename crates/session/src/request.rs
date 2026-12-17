@@ -116,6 +116,7 @@ impl Request {
     }
 
     /// Replaces `placeholder` in the body with a token for `resource` inside the page, so the token never leaves it.
+    /// The placeholder must occur exactly once in the body: see [`Request::token_placeholders_unambiguous`].
     pub fn with_body_token(mut self, resource: &str, scope: &str, placeholder: &str) -> Self {
         self.body_tokens.push(BodyToken {
             resource: resource.to_owned(),
@@ -123,6 +124,39 @@ impl Request {
             placeholder: placeholder.to_owned(),
         });
         self
+    }
+
+    /// True when each token placeholder occurs exactly once in what the page sends. The page
+    /// replaces every occurrence, so a second one can only have come with data from elsewhere,
+    /// such as a bot's card or a draft, and filling it in would hand the token to its author.
+    /// A placeholder that is empty, missing from the body, or shared by two body tokens is
+    /// refused as well. Requests without a placeholder are always fine.
+    pub fn token_placeholders_unambiguous(&self) -> bool {
+        if self.body_tokens.is_empty() && self.augloop.is_none() {
+            return true;
+        }
+        let body = self.body.as_ref().map(Value::to_string).unwrap_or_default();
+        let distinct = self.body_tokens.iter().enumerate().all(|(index, extra)| {
+            self.body_tokens[..index]
+                .iter()
+                .all(|earlier| earlier.placeholder != extra.placeholder)
+        });
+        let body_tokens_once = distinct
+            && self
+                .body_tokens
+                .iter()
+                .all(|extra| occurrences(&body, &extra.placeholder) == Some(1));
+        let augloop_once = self.augloop.as_ref().is_none_or(|exchange| {
+            exchange
+                .stages
+                .iter()
+                .flat_map(|stage| &stage.send)
+                .try_fold(0, |total, message| {
+                    occurrences(message, &exchange.placeholder).map(|count| total + count)
+                })
+                == Some(1)
+        });
+        body_tokens_once && augloop_once
     }
 
     /// Sent without an Authorization header, for pre-authenticated URLs such as upload sessions.
@@ -279,6 +313,11 @@ impl From<WireResult> for ApiResponse {
     }
 }
 
+/// How often `placeholder` occurs in `text`, counted like the page's `split`; `None` for an empty one.
+fn occurrences(text: &str, placeholder: &str) -> Option<usize> {
+    (!placeholder.is_empty()).then(|| text.matches(placeholder).count())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -361,6 +400,81 @@ mod tests {
         );
         assert_eq!(wire["bodyTokens"][0]["placeholder"], "@@t@@");
         assert_eq!(wire["body"], r#"{"token":"@@t@@"}"#);
+    }
+
+    fn with_spaces_token(body: Value) -> Request {
+        Request::with_body(Method::Post, "u", body).with_body_token(
+            "https://api.spaces.skype.com",
+            "user_impersonation",
+            "@@t@@",
+        )
+    }
+
+    #[test]
+    fn a_body_token_placeholder_must_occur_exactly_once() {
+        assert!(
+            with_spaces_token(json!({"token": "@@t@@", "value": {"x": 1}}))
+                .token_placeholders_unambiguous()
+        );
+        // A copy inside data from elsewhere, e.g. a bot's card, would get the token too.
+        assert!(
+            !with_spaces_token(json!({"token": "@@t@@", "value": {"x": "@@t@@"}}))
+                .token_placeholders_unambiguous()
+        );
+        assert!(
+            !with_spaces_token(json!({"token": "@@t@@", "value": {"x": "a@@t@@b"}}))
+                .token_placeholders_unambiguous()
+        );
+        // Escaped in the source JSON, it is still the plain text once serialized for the page.
+        let escaped: Value =
+            serde_json::from_str(r#"{"token":"@@t@@","value":"\u0040@t@@"}"#).unwrap();
+        assert!(!with_spaces_token(escaped).token_placeholders_unambiguous());
+        assert!(!with_spaces_token(json!({"token": "none"})).token_placeholders_unambiguous());
+        let without_body = Request::get("u").with_body_token("r", "s", "@@t@@");
+        assert!(!without_body.token_placeholders_unambiguous());
+        let empty =
+            Request::with_body(Method::Post, "u", json!({"a": 1})).with_body_token("r", "s", "");
+        assert!(!empty.token_placeholders_unambiguous());
+        let shared =
+            with_spaces_token(json!({"token": "@@t@@"})).with_body_token("r", "s", "@@t@@");
+        assert!(!shared.token_placeholders_unambiguous());
+        assert!(
+            Request::with_body(Method::Post, "u", json!({"a": "@@t@@"}))
+                .token_placeholders_unambiguous()
+        );
+    }
+
+    fn augloop_sending(messages: &[&str]) -> Request {
+        Request::augloop(
+            "wss://augloop.example/",
+            AugloopExchange {
+                stages: vec![AugloopStage {
+                    send: messages
+                        .iter()
+                        .map(|message| (*message).to_owned())
+                        .collect(),
+                    await_message_id: None,
+                }],
+                placeholder: "@@a@@".to_owned(),
+                done_marker: "done".to_owned(),
+                timeout_ms: 1,
+                keepalive_ms: 1,
+            },
+        )
+    }
+
+    #[test]
+    fn an_augloop_placeholder_must_occur_exactly_once() {
+        assert!(
+            augloop_sending(&[r#"{"authToken":"@@a@@"}"#, r#"{"text":"hi"}"#])
+                .token_placeholders_unambiguous()
+        );
+        // A draft that quotes the placeholder must not receive the token.
+        assert!(
+            !augloop_sending(&[r#"{"authToken":"@@a@@"}"#, r#"{"text":"@@a@@"}"#])
+                .token_placeholders_unambiguous()
+        );
+        assert!(!augloop_sending(&[r#"{"text":"hi"}"#]).token_placeholders_unambiguous());
     }
 
     #[test]
