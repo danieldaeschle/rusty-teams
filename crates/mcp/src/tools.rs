@@ -1273,9 +1273,9 @@ impl ServerHandler for TeamsTools {
     async fn on_custom_request(
         &self,
         request: CustomRequest,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CustomResult, ErrorData> {
-        crate::skills::handle_custom(&request)
+        crate::skills::handle_custom(&request, supports_cache_hints(&context))
     }
 
     async fn list_resources(

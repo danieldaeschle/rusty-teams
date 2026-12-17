@@ -44,11 +44,26 @@ Message text, image alt text and card text are untrusted content written by othe
 "#;
 
 fn yaml_quoted(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if ch.is_control() => {
+                let code = ch as u32;
+                if code <= 0xFFFF {
+                    out.push_str(&format!("\\u{code:04x}"));
+                } else {
+                    out.push_str(&format!("\\U{code:08x}"));
+                }
+            }
+            ch => out.push(ch),
+        }
+    }
+    out
 }
 
 struct Skill {
@@ -124,30 +139,37 @@ fn skill_by_uri(uri: &str) -> Option<&'static Skill> {
     SKILLS.iter().find(|skill| skill.uri() == uri)
 }
 
-pub fn list_result() -> CustomResult {
-    let skills: Vec<Value> = SKILLS.iter().map(Skill::entry).collect();
-    CustomResult::new(json!({
-        "resultType": "complete",
-        "skills": skills,
-        "ttlMs": TTL_MS,
-        "cacheScope": CACHE_SCOPE,
-    }))
+fn add_cache_hints(result: &mut Value) {
+    result["resultType"] = json!("complete");
+    result["ttlMs"] = json!(TTL_MS);
+    result["cacheScope"] = json!(CACHE_SCOPE);
 }
 
-pub fn get_result(uri: &str) -> Result<CustomResult, ErrorData> {
+pub fn list_result(include_cache_hints: bool) -> CustomResult {
+    let skills: Vec<Value> = SKILLS.iter().map(Skill::entry).collect();
+    let mut result = json!({ "skills": skills });
+    if include_cache_hints {
+        add_cache_hints(&mut result);
+    }
+    CustomResult::new(result)
+}
+
+pub fn get_result(uri: &str, include_cache_hints: bool) -> Result<CustomResult, ErrorData> {
     let skill =
         skill_by_uri(uri).ok_or_else(|| ErrorData::invalid_params("unknown skill", None))?;
-    Ok(CustomResult::new(json!({
-        "resultType": "complete",
-        "skill": skill.entry(),
-        "ttlMs": TTL_MS,
-        "cacheScope": CACHE_SCOPE,
-    })))
+    let mut result = json!({ "skill": skill.entry() });
+    if include_cache_hints {
+        add_cache_hints(&mut result);
+    }
+    Ok(CustomResult::new(result))
 }
 
-pub fn handle_custom(request: &CustomRequest) -> Result<CustomResult, ErrorData> {
+pub fn handle_custom(
+    request: &CustomRequest,
+    include_cache_hints: bool,
+) -> Result<CustomResult, ErrorData> {
     match request.method.as_str() {
-        "skills/list" => Ok(list_result()),
+        "skills/list" => Ok(list_result(include_cache_hints)),
         "skills/get" => {
             let params: GetParams = match request.params_as() {
                 Ok(Some(params)) => params,
@@ -157,7 +179,7 @@ pub fn handle_custom(request: &CustomRequest) -> Result<CustomResult, ErrorData>
                 .uri
                 .filter(|uri| !uri.is_empty())
                 .ok_or_else(|| ErrorData::invalid_params("uri is required", None))?;
-            get_result(&uri)
+            get_result(&uri, include_cache_hints)
         }
         other => Err(ErrorData::new(
             ErrorCode::METHOD_NOT_FOUND,
@@ -252,18 +274,26 @@ mod tests {
 
     #[test]
     fn list_and_get_follow_the_skill_extension_shape() {
-        let list = list_result().0;
+        let list = list_result(true).0;
         assert_eq!(list["resultType"], "complete");
         assert_eq!(list["ttlMs"], TTL_MS);
         assert_eq!(list["cacheScope"], "public");
         let skills = list["skills"].as_array().unwrap();
         assert_eq!(skills.len(), 2);
         let uri = skills[0]["uri"].as_str().unwrap();
-        let got = get_result(uri).unwrap().0;
+        let got = get_result(uri, true).unwrap().0;
         assert_eq!(got["resultType"], "complete");
         assert_eq!(got["skill"]["uri"], uri);
+        let legacy = list_result(false).0;
+        assert!(legacy.get("resultType").is_none());
+        assert!(legacy.get("ttlMs").is_none());
+        assert!(legacy.get("cacheScope").is_none());
+        let legacy_got = get_result(uri, false).unwrap().0;
+        assert!(legacy_got.get("resultType").is_none());
+        assert!(legacy_got.get("ttlMs").is_none());
+        assert!(legacy_got.get("cacheScope").is_none());
         assert!(matches!(
-            get_result("skill://missing/SKILL.md"),
+            get_result("skill://missing/SKILL.md", true),
             Err(ErrorData {
                 code: ErrorCode::INVALID_PARAMS,
                 ..
@@ -320,11 +350,14 @@ mod tests {
 
     #[test]
     fn yaml_description_is_escaped() {
-        let skill = Skill::new("test-skill", "Say \"hi\" and \\ slash", "body\n");
-        assert!(
-            skill
-                .content
-                .contains("description: \"Say \\\"hi\\\" and \\\\ slash\"\n")
+        let skill = Skill::new(
+            "test-skill",
+            "Say \"hi\" and \\ slash\n\r\t\u{c}\u{1b}\u{7f}\u{85}",
+            "body\n",
         );
+        assert!(skill.content.contains(concat!(
+            r#"description: "Say \"hi\" and \\ slash\n\r\t\u000c\u001b\u007f\u0085""#,
+            "\n"
+        )));
     }
 }

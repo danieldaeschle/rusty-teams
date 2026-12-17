@@ -526,8 +526,9 @@ async fn serves_skills_over_the_skills_extension_and_resources() {
     let ServerResult::CustomResult(listed) = listed else {
         panic!("expected custom result");
     };
-    assert_eq!(listed.0["resultType"], "complete");
-    assert_eq!(listed.0["cacheScope"], "public");
+    assert!(listed.0.get("resultType").is_none());
+    assert!(listed.0.get("ttlMs").is_none());
+    assert!(listed.0.get("cacheScope").is_none());
     let skills = listed.0["skills"].as_array().unwrap();
     let names: Vec<&str> = skills
         .iter()
@@ -551,7 +552,9 @@ async fn serves_skills_over_the_skills_extension_and_resources() {
     let ServerResult::CustomResult(got) = got else {
         panic!("expected custom result");
     };
-    assert_eq!(got.0["resultType"], "complete");
+    assert!(got.0.get("resultType").is_none());
+    assert!(got.0.get("ttlMs").is_none());
+    assert!(got.0.get("cacheScope").is_none());
     assert_eq!(got.0["skill"]["uri"], uri);
 
     let unknown = client
@@ -674,6 +677,20 @@ async fn skills_extension_is_declared_in_discover_with_cacheable_results() {
     assert_eq!(listed.0["resultType"], "complete");
     assert_eq!(listed.0["ttlMs"], 300_000);
     assert_eq!(listed.0["cacheScope"], "public");
+
+    let got = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/get",
+            Some(json!({"uri": "skill://teams-catch-up/SKILL.md"})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(got) = got else {
+        panic!("expected custom result");
+    };
+    assert_eq!(got.0["resultType"], "complete");
+    assert_eq!(got.0["ttlMs"], 300_000);
+    assert_eq!(got.0["cacheScope"], "public");
 
     let resources = client.list_resources(None).await.unwrap();
     assert_eq!(resources.ttl_ms, Some(300_000));
