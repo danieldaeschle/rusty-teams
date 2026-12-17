@@ -1354,3 +1354,56 @@ async fn acp_rejected_first_prompt_keeps_initial_context_and_system_prompt_pendi
     }
     session.shutdown();
 }
+
+/// An agent that never reads its stdin: a large prompt fills the pipe and the write stalls.
+const DEAF_AGENT_SCRIPT: &str = r#"
+import time
+# Long enough for the test, short enough that nothing waits on it for long.
+time.sleep(4)
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_and_wait_aborts_an_actor_stuck_on_a_write_and_reports_it_unconfirmed() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "claude", &python, DEAF_AGENT_SCRIPT);
+    let profile = AgentProfile {
+        id: "claude-deaf".to_owned(),
+        name: "Claude Deaf".to_owned(),
+        command: format!("\"{}\"", shim.display()),
+        output: OutputFormat::ClaudeStreamJson,
+        ..AgentProfile::default()
+    };
+    let mut session = PanelSession::start(PanelSessionConfig {
+        profile,
+        working_dir: dir.path().to_string_lossy().into_owned(),
+        system_prompt: String::new(),
+        resume_session_id: None,
+        model_override: None,
+        mcp: None,
+        mcp_config_directory: None,
+    });
+    let handle = session.interrupt_handle();
+    // Far more than any pipe buffer: the actor is stuck writing it, not reading commands.
+    let prompt = "x".repeat(8 * 1024 * 1024);
+    let asking = tokio::spawn(async move {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        session.ask(prompt.clone(), prompt, tx).await
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!handle.is_closed(), "the actor is stuck on its write");
+
+    let confirmed = tokio::time::timeout(
+        Duration::from_secs(8),
+        handle.shutdown_and_wait(Duration::from_millis(300)),
+    )
+    .await
+    .expect("the wait ends at the grace, before the 10 s write timeout");
+    assert!(!confirmed, "an aborted actor is not a confirmed stop");
+    assert!(handle.is_closed());
+    assert!(!handle.finished_cleanly());
+    let outcome = asking.await.unwrap();
+    assert!(matches!(outcome, PanelTurnOutcome::Failed { .. }));
+}
