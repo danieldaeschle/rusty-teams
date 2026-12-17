@@ -111,13 +111,26 @@ pub fn try_load_panel_sessions(store: &Store) -> Result<Vec<SavedPanelSession>, 
 }
 
 pub fn save_panel_sessions(store: &Store, sessions: &[SavedPanelSession]) -> Result<(), String> {
-    let json = panel_sessions_json(sessions)?;
+    save_panel_sessions_keeping(store, sessions, None)
+}
+
+/// Like [`save_panel_sessions`], and the record of `keep` (the one just written) is never the
+/// one the limit drops, even when the clock went back and others look newer.
+fn save_panel_sessions_keeping(
+    store: &Store,
+    sessions: &[SavedPanelSession],
+    keep: Option<(&str, &str)>,
+) -> Result<(), String> {
+    let json = panel_sessions_json(sessions, keep)?;
     store
         .set_meta(PANEL_SESSIONS_KEY, &json)
         .map_err(|error| error.to_string())
 }
 
-fn panel_sessions_json(sessions: &[SavedPanelSession]) -> Result<String, String> {
+fn panel_sessions_json(
+    sessions: &[SavedPanelSession],
+    keep: Option<(&str, &str)>,
+) -> Result<String, String> {
     let mut trimmed: Vec<SavedPanelSession> = sessions
         .iter()
         .cloned()
@@ -126,7 +139,16 @@ fn panel_sessions_json(sessions: &[SavedPanelSession]) -> Result<String, String>
             session
         })
         .collect();
-    trimmed.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    let kept = |session: &SavedPanelSession| {
+        keep.is_some_and(|(conversation_id, agent_id)| {
+            session.conversation_id == conversation_id && session.agent_id == agent_id
+        })
+    };
+    trimmed.sort_by(|left, right| {
+        kept(right)
+            .cmp(&kept(left))
+            .then(right.updated_at.cmp(&left.updated_at))
+    });
     trimmed.truncate(PANEL_SESSIONS_LIMIT);
     serde_json::to_string(&trimmed).map_err(|error| error.to_string())
 }
@@ -186,7 +208,15 @@ fn panel_generations_json(
         generation,
         updated_at: Utc::now(),
     });
-    generations.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+    // The fence just recorded is kept first, even when the clock went back and others look newer.
+    let kept = |entry: &PanelGeneration| {
+        entry.conversation_id == conversation_id && entry.agent_id == agent_id
+    };
+    generations.sort_by(|left, right| {
+        kept(right)
+            .cmp(&kept(left))
+            .then(right.updated_at.cmp(&left.updated_at))
+    });
     generations.truncate(PANEL_GENERATIONS_LIMIT);
     serde_json::to_string(&generations).map_err(|error| error.to_string())
 }
@@ -253,7 +283,11 @@ pub fn upsert_panel_session(
     };
     let committed = merge_panel_write(existing, fence, write);
     sessions.push(committed.clone());
-    save_panel_sessions(store, &sessions)?;
+    save_panel_sessions_keeping(
+        store,
+        &sessions,
+        Some((&committed.conversation_id, &committed.agent_id)),
+    )?;
     Ok(committed)
 }
 
@@ -402,7 +436,7 @@ pub fn reset_panel_session(
     // The cleared record and its fence are stored together or not at all: a fence without the
     // reset would reject the rolled-back generation, a reset without its fence would forget it
     // once the record is evicted.
-    let sessions_json = panel_sessions_json(&sessions)?;
+    let sessions_json = panel_sessions_json(&sessions, Some((conversation_id, agent_id)))?;
     let generations_json = panel_generations_json(store, conversation_id, agent_id, generation)?;
     store
         .set_metas(&[
@@ -851,6 +885,48 @@ mod tests {
         assert_eq!(stored.generation, 9);
         let fences = try_load_panel_generations(&store).unwrap();
         assert_eq!(panel_generation(&fences, "chat-1", "claude"), Some(9));
+    }
+
+    #[test]
+    fn new_chat_keeps_its_record_and_fence_when_the_clock_went_back() {
+        let store = Store::open_in_memory().unwrap();
+        // Both lists are full of entries dated after the reset (the clock moved back).
+        let future = Utc::now() + chrono::Duration::days(1);
+        let others: Vec<SavedPanelSession> = (0..PANEL_SESSIONS_LIMIT)
+            .map(|index| SavedPanelSession {
+                conversation_id: format!("other-{index}"),
+                agent_id: "claude".to_owned(),
+                session_id: None,
+                context_sent: false,
+                revision: 1,
+                generation: 0,
+                handoff_session_id: None,
+                turns: Vec::new(),
+                updated_at: future,
+            })
+            .collect();
+        save_panel_sessions(&store, &others).unwrap();
+        let fences: Vec<PanelGeneration> = (0..PANEL_GENERATIONS_LIMIT)
+            .map(|index| PanelGeneration {
+                conversation_id: format!("other-{index}"),
+                agent_id: "claude".to_owned(),
+                generation: 1,
+                updated_at: future,
+            })
+            .collect();
+        store
+            .set_meta(
+                PANEL_GENERATIONS_KEY,
+                &serde_json::to_string(&fences).unwrap(),
+            )
+            .unwrap();
+
+        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(stored.generation, 7);
+        let fences = try_load_panel_generations(&store).unwrap();
+        assert_eq!(panel_generation(&fences, "chat-1", "claude"), Some(7));
+        assert_eq!(fences.len(), PANEL_GENERATIONS_LIMIT);
     }
 
     #[test]

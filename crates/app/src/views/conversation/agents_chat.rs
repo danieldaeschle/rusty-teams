@@ -64,7 +64,7 @@ const HANDOFF_IN_PROGRESS: &str =
     "This chat's agent session is being opened in a terminal. Ask again once that has finished.";
 
 const RESET_IN_PROGRESS: &str =
-    "New chat is still being saved in another window. Ask again in a moment.";
+    "New chat is still being saved in another window. Try again in a moment.";
 
 const STOP_UNCONFIRMED: &str = "The agent's previous process for this chat could not be confirmed stopped, so its session was not reopened. Ask again to start a new session.";
 
@@ -171,6 +171,14 @@ impl PanelSessionRegistry {
                 .iter()
                 .any(|(_, resetting_pane)| *resetting_pane == pane)
         })
+    }
+
+    /// `generation` is the token of a New chat whose result has not arrived yet. The store may
+    /// already hold it (a pane restored its record), and it is newer than anything published.
+    fn is_pending_generation(&self, key: &(String, String), generation: u64) -> bool {
+        self.resets
+            .get(key)
+            .is_some_and(|state| state.pending.iter().any(|(token, _)| *token == generation))
     }
 
     /// Another pane's New chat for the key is not stored yet.
@@ -619,6 +627,14 @@ impl ConversationView {
             cx.notify();
             return;
         }
+        // Another pane's New chat for this chat and agent is not stored yet: it may clear the
+        // session this pane shows.
+        if self.reset_pending_elsewhere(cx) {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(RESET_IN_PROGRESS.to_owned(), None, cx)
+            });
+            return;
+        }
         self.harvest_closed_sessions(cx);
         if cx
             .default_global::<PanelSessionRegistry>()
@@ -644,7 +660,7 @@ impl ConversationView {
         }
         self.shutdown_live_session();
         // Every process that holds the session stops first, also one a pop-out runs.
-        let mut retiring = self.retiring_handles_for(Some(&session_id));
+        let mut retiring = self.retiring_handles_for(&agent_id, Some(&session_id));
         retiring.extend(
             cx.default_global::<PanelSessionRegistry>()
                 .live_handles(&agent_id, &session_id),
@@ -668,7 +684,7 @@ impl ConversationView {
                 unconfirmed.extend(waited.await.unwrap_or_else(|_| vec![session_id.clone()]));
                 let collected = this.update(cx, |this, cx| {
                     this.harvest_closed_sessions(cx);
-                    let mut open = this.retiring_handles_for(Some(&session_id));
+                    let mut open = this.retiring_handles_for(&agent_id, Some(&session_id));
                     open.extend(
                         cx.default_global::<PanelSessionRegistry>()
                             .live_handles(&agent_id, &session_id),
@@ -697,6 +713,7 @@ impl ConversationView {
                 this.harvest_closed_sessions(cx);
                 this.sync_reset_generation(cx);
                 let cleared = this.terminal_session_id().as_deref() != Some(session_id.as_str());
+                let reset_pending = this.reset_pending_elsewhere(cx);
                 let registry = cx.default_global::<PanelSessionRegistry>();
                 // This handoff ends here, whatever the outcome; nothing below waits, so no pane
                 // can start a turn on the session before the launch decision. A terminal that an
@@ -709,6 +726,13 @@ impl ConversationView {
                 }
                 if cleared || registry.retired.contains_key(&registry_key) {
                     // New chat cleared the session while its processes stopped.
+                    cx.notify();
+                    return;
+                }
+                if reset_pending {
+                    this.app.update(cx, |state, cx| {
+                        state.raise_notice(RESET_IN_PROGRESS.to_owned(), None, cx)
+                    });
                     cx.notify();
                     return;
                 }
@@ -1019,6 +1043,15 @@ impl ConversationView {
         registry.unconfirmed.extend(found);
     }
 
+    /// Another pane's New chat for this pane's chat and agent is not stored yet.
+    fn reset_pending_elsewhere(&self, cx: &Context<Self>) -> bool {
+        let Some(key) = &self.agents_chat.loaded_key else {
+            return false;
+        };
+        cx.try_global::<PanelSessionRegistry>()
+            .is_some_and(|registry| registry.reset_pending_elsewhere(key, cx.entity_id()))
+    }
+
     /// New chat ran for this pane's chat and agent in another pane of this app: drop the cleared
     /// transcript and session before asking or saving, as a commit of the reset would.
     fn sync_reset_generation(&mut self, cx: &Context<Self>) {
@@ -1030,7 +1063,12 @@ impl ConversationView {
             .try_global::<PanelSessionRegistry>()
             .and_then(|registry| {
                 let key = (chat_id.clone(), agent_id.clone());
-                if registry.reset_pending_in(&key, pane) {
+                // The pane's own reset is not settled, or it restored the record of a reset that
+                // is stored but not published yet: it holds a newer generation than the shared
+                // one and keeps it.
+                if registry.reset_pending_in(&key, pane)
+                    || registry.is_pending_generation(&key, self.agents_chat.store_generation)
+                {
                     return None;
                 }
                 registry.generations.get(&key).copied()
@@ -1056,15 +1094,22 @@ impl ConversationView {
 
     /// Handles of retired actors (still tearing down, or closed and not harvested yet) that ran
     /// `session_id`.
-    fn retiring_handles_for(&self, session_id: Option<&str>) -> Vec<agents::PanelInterruptHandle> {
+    fn retiring_handles_for(
+        &self,
+        agent_id: &str,
+        session_id: Option<&str>,
+    ) -> Vec<agents::PanelInterruptHandle> {
         let Some(session_id) = session_id else {
             return Vec::new();
         };
         self.agents_chat
             .retiring_sessions
             .iter()
-            // Closed ones too, as in `PanelSessionRegistry::live_handles`.
-            .filter(|(retired, _, _)| retired.as_deref() == Some(session_id))
+            // Closed ones too, as in `PanelSessionRegistry::live_handles`. Two agents can name
+            // their sessions alike: only this agent's count.
+            .filter(|(retired, agent, _)| {
+                agent == agent_id && retired.as_deref() == Some(session_id)
+            })
             .map(|(_, _, handle)| handle.clone())
             .collect()
     }
@@ -1874,7 +1919,7 @@ impl ConversationView {
         // A session shut down earlier may still be tearing down its process; the native session
         // it ran is not resumed again until that has finished.
         let waited_session = self.agents_chat.session_id.clone();
-        let mut retiring = self.retiring_handles_for(waited_session.as_deref());
+        let mut retiring = self.retiring_handles_for(&agent_id, waited_session.as_deref());
         // Also an actor another pane is shutting down that ran the same session.
         if let Some(session_id) = waited_session.as_deref() {
             for handle in cx
@@ -3677,10 +3722,18 @@ mod tests {
         registry.settle_reset(&key, 33, Some((33, 3)));
         assert_eq!(registry.generations[&key], 44);
 
+        // A pane that restored the stored record of a reset not published yet keeps it.
+        registry.begin_reset(key.clone(), 50, b);
+        assert!(registry.is_pending_generation(&key, 50));
+        assert!(!registry.is_pending_generation(&key, 44));
+        registry.settle_reset(&key, 50, Some((50, 5)));
+        assert!(!registry.is_pending_generation(&key, 50));
+        assert_eq!(registry.generations[&key], 50);
+
         // A failed reset publishes nothing: the panes keep what the store holds.
         registry.begin_reset(key.clone(), 55, a);
         registry.settle_reset(&key, 55, None);
-        assert_eq!(registry.generations[&key], 44);
+        assert_eq!(registry.generations[&key], 50);
         assert!(!registry.reset_pending_elsewhere(&key, c));
     }
 
