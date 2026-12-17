@@ -23,7 +23,10 @@ const THREADS_IN_FLIGHT: usize = 6;
 /// Profiles looked up so far; `None` when the directory does not know the id, such as a bot.
 static PROFILES: LazyLock<Mutex<HashMap<String, Option<UserProfile>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-static EXTERNAL: LazyLock<Mutex<HashMap<String, Option<String>>>> =
+/// Outsiders' organization names by user id.
+type Outsiders = HashMap<String, Option<String>>;
+/// Outsiders by the guest tenant (`None` is home) whose lookup met them; another org may know them.
+static EXTERNAL: LazyLock<Mutex<HashMap<Option<String>, Outsiders>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static TENANTS: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -302,6 +305,9 @@ impl<'a> NativeChats<'a> {
             match lookup.fetch_federated(&missing).await {
                 Ok(federated) => {
                     let mut external = EXTERNAL.lock().unwrap();
+                    let external = external
+                        .entry(self.session.tenant().map(str::to_owned))
+                        .or_default();
                     for profile in &federated {
                         external.insert(profile.user_id.clone(), profile.tenant_name.clone());
                     }
@@ -353,8 +359,12 @@ impl<'a> NativeChats<'a> {
 }
 
 /// Directory people for profiles found outside the own organization, remembered as external.
-pub fn remember_external(profiles: Vec<UserProfile>) -> Vec<graph::User> {
+pub fn remember_external(
+    guest_tenant: Option<&str>,
+    profiles: Vec<UserProfile>,
+) -> Vec<graph::User> {
     let mut external = EXTERNAL.lock().unwrap();
+    let external = external.entry(guest_tenant.map(str::to_owned)).or_default();
     let mut known = PROFILES.lock().unwrap();
     profiles
         .into_iter()
@@ -489,10 +499,18 @@ fn remember_tenants(thread: &Value) {
     }
 }
 
-/// People of other organizations the lookups met, with their organization's name when known.
-/// A chat member whose tenant is not `home_tenant` counts too.
-pub fn external_people(home_tenant: Option<&str>) -> Vec<(String, Option<String>)> {
-    let mut people: HashMap<String, Option<String>> = EXTERNAL.lock().unwrap().clone();
+/// People of other organizations the lookups of `guest_tenant`'s session met, with their
+/// organization's name when known. A chat member whose tenant is not `home_tenant` counts too.
+pub fn external_people(
+    guest_tenant: Option<&str>,
+    home_tenant: Option<&str>,
+) -> Vec<(String, Option<String>)> {
+    let mut people: Outsiders = EXTERNAL
+        .lock()
+        .unwrap()
+        .get(&guest_tenant.map(str::to_owned))
+        .cloned()
+        .unwrap_or_default();
     if let Some(home_tenant) = home_tenant {
         for (user_id, tenant) in TENANTS.lock().unwrap().iter() {
             if tenant != home_tenant {
@@ -594,7 +612,7 @@ mod tests {
             {"id": "8:orgid:tenant-test-home", "tenantId": "home"},
             {"id": "8:orgid:tenant-test-guest", "tenantId": "other"},
         ]}));
-        let people = super::external_people(Some("home"));
+        let people = super::external_people(None, Some("home"));
         assert!(
             people
                 .iter()
@@ -605,6 +623,32 @@ mod tests {
                 .iter()
                 .any(|(user_id, _)| user_id == "tenant-test-home")
         );
+    }
+
+    #[test]
+    fn an_outsider_met_in_a_guest_org_stays_internal_to_the_home_org() {
+        super::remember_external(
+            Some("guest-org"),
+            vec![chatsvc::UserProfile {
+                user_id: "scope-test-colleague".into(),
+                display_name: None,
+                email: None,
+                user_principal_name: None,
+                job_title: None,
+                department: None,
+                tenant_name: Some("Home Corp".into()),
+            }],
+        );
+        let met = |people: Vec<(String, Option<String>)>| {
+            people
+                .iter()
+                .any(|(user_id, _)| user_id == "scope-test-colleague")
+        };
+        assert!(met(super::external_people(
+            Some("guest-org"),
+            Some("guest-org")
+        )));
+        assert!(!met(super::external_people(None, Some("home"))));
     }
 
     #[test]

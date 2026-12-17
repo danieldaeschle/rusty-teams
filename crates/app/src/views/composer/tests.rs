@@ -2954,6 +2954,46 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_cloud_file_that_arrives_after_the_chat_turns_external_is_refused(cx: &mut TestAppContext) {
+        let (_, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+                let file = teams_core::CloudFile {
+                    name: "plan.pdf".into(),
+                    size: 10,
+                    web_url: "https://contoso.sharepoint.com/plan.pdf".into(),
+                    drive_id: None,
+                    item_id: None,
+                    last_opened: None,
+                };
+                let reference = teams_core::FileReference {
+                    attachment_id: "a1".into(),
+                    content_url: file.web_url.clone(),
+                    name: file.name.clone(),
+                };
+                composer.accept_cloud_file(file, reference, cx);
+                assert!(composer.tray.items().is_empty());
+                assert_eq!(
+                    composer.tray.notice(),
+                    Some(crate::i18n::tr("attachments.files_external").as_str())
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let mut html = String::from("<p><b>Header</b>");
