@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::error::{Error, Result};
-use crate::events::{TabControl, TabEvents};
+use crate::events::{CallReason, TabControl, TabEvents};
 use crate::request::Outcome;
 use crate::scope::Scope;
 use crate::session::{FETCH_SCRIPT, NOT_GRANTED_PREFIX, Session};
@@ -57,6 +57,28 @@ impl Session {
         force_refresh: bool,
         extra: Duration,
     ) -> Result<Value> {
+        self.run_with_token_with_reason(
+            app,
+            scope,
+            body,
+            args,
+            force_refresh,
+            extra,
+            CallReason::Normal,
+        )
+        .await
+    }
+
+    pub(crate) async fn run_with_token_with_reason(
+        &self,
+        app: App,
+        scope: &Scope,
+        body: &str,
+        args: &Value,
+        force_refresh: bool,
+        extra: Duration,
+        reason: CallReason,
+    ) -> Result<Value> {
         let marker_at = FETCH_SCRIPT
             .find(TOKEN_MARKER)
             .expect("fetch.js contains the token marker");
@@ -77,10 +99,14 @@ impl Session {
         );
         let expression = format!("({script})({payload})");
         // Right after launch the app tab can still hold a document without storage access; it settles within a second.
-        let outcome = match self.evaluate_in_allowing(app, &expression, extra).await {
+        let outcome = match self
+            .evaluate_in_allowing_with_reason(app, &expression, extra, reason)
+            .await
+        {
             Err(Error::Cdp(text)) if text.contains(LOADING_DOCUMENT_DENIAL) => {
                 tokio::time::sleep(LOADING_DOCUMENT_WAIT).await;
-                self.evaluate_in_allowing(app, &expression, extra).await
+                self.evaluate_in_allowing_with_reason(app, &expression, extra, reason)
+                    .await
             }
             outcome => outcome,
         }?

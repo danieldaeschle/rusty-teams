@@ -31,9 +31,18 @@ impl TabEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CallReason {
+    #[default]
+    Normal,
+    /// Native HTTP path asking the browser solely for an access token.
+    BackgroundTokenLookup,
+}
+
 pub struct TabCommand {
     pub method: String,
     pub params: Value,
+    pub reason: CallReason,
     reply: oneshot::Sender<Result<Value>>,
 }
 
@@ -96,10 +105,21 @@ impl Stream for TabEvents {
 
 impl TabControl {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.call_with_reason(method, params, CallReason::Normal)
+            .await
+    }
+
+    pub async fn call_with_reason(
+        &self,
+        method: &str,
+        params: Value,
+        reason: CallReason,
+    ) -> Result<Value> {
         let (reply, answer) = oneshot::channel();
         let command = TabCommand {
             method: method.to_owned(),
             params,
+            reason,
             reply,
         };
         self.commands
@@ -127,10 +147,23 @@ impl TabControl {
     }
 
     pub async fn evaluate_within(&self, expression: &str, timeout: Duration) -> Result<Value> {
-        let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
-        let result = tokio::time::timeout(timeout, self.call("Runtime.evaluate", params))
+        self.evaluate_within_with_reason(expression, timeout, CallReason::Normal)
             .await
-            .map_err(|_| Error::Cdp("Runtime.evaluate timed out".into()))??;
+    }
+
+    pub async fn evaluate_within_with_reason(
+        &self,
+        expression: &str,
+        timeout: Duration,
+        reason: CallReason,
+    ) -> Result<Value> {
+        let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
+        let result = tokio::time::timeout(
+            timeout,
+            self.call_with_reason("Runtime.evaluate", params, reason),
+        )
+        .await
+        .map_err(|_| Error::Cdp("Runtime.evaluate timed out".into()))??;
         if let Some(details) = result.get("exceptionDetails") {
             let text = details
                 .pointer("/exception/description")

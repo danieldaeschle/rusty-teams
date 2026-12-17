@@ -238,7 +238,15 @@ impl NativeHttp {
             let started = tokio::time::Instant::now();
             for app in App::ALL {
                 let Ok(Value::String(token)) = session
-                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
+                    .run_with_token_with_reason(
+                        app,
+                        scope,
+                        TOKEN_BODY,
+                        &json!({}),
+                        force_refresh,
+                        Duration::ZERO,
+                        crate::events::CallReason::BackgroundTokenLookup,
+                    )
                     .await
                 else {
                     continue;
