@@ -1250,6 +1250,9 @@ agents:
     session_folder_hint: "Agent'ın yapılandırma klasörü, örneğin CLAUDE_CONFIG_DIR ile başlatılan bir Claude profili için ~/.claude-work. ~ ve göreli yollar agent'ın ev klasöründen başlar."
     write_with: Şununla yaz
     rewrite_hint: Yazma kutusunda ve sohbet asistanı adasında yeniden yaz. Microsoft Copilot lisans gerektirir.
+    rewrite_hint_composer: "Yalnızca yazma kutusunda yeniden yazın. Microsoft Copilot için lisans gerekir."
+    show_agents: "Sohbetlerde Copilot yerine Ajanları göster"
+    show_agents_detail: "Sohbet başlığından bir Ajanlar paneli açın. Bununla yaz yalnızca yazma kutusu düğmesini değiştirir."
     answer_with: "%{name} ile yanıtla"
     new_action: Yeni eylem
     custom_agent: Özel agent
@@ -1711,6 +1714,23 @@ conversation:
     suggest_open: Açık konular neler?
     suggest_summary: Bu sohbeti özetle
     unavailable: "%{name} için oturum açmış bir hesap gerekir."
+  agents:
+    close: "Ajanları kapat"
+    choose_agent: "Bir ajan seçin"
+    failed: "%{name} yanıt veremedi:"
+    greeting: "Bu sohbet hakkında bir ajana sorun"
+    mcp_unavailable: "Teams araçları kullanılamıyor, bu nedenle bu yanıt yalnızca sohbet iletilerini kullanır: %{error}"
+    message_to: "Bu sohbet hakkında %{name} ajanına sor"
+    no_agents: "Henüz ajan ayarlanmadı. Ayarlar > Ajanlar bölümünden bir tane ekleyin."
+    note: "Yanıtlar bu panelde kalır. Sohbete hiçbir şey gönderilmez."
+    open: "Ajanları aç"
+    reading: "%{name} sohbeti okuyor ..."
+    stopped: "Ajan durduruldu."
+    suggest_decisions: "Hangi kararlar alındı?"
+    suggest_open: "Açık maddeler neler?"
+    suggest_summary: "Bu sohbeti özetle"
+    timed_out: "Ajan çok uzun sürdü ve durduruldu."
+    title: "Ajanlar"
   notes:
     text: Bu sohbet yalnızca sizin için...sizinle. Taslaklar için kullanın, kendinize dosya gönderin veya sohbet özelliklerini biraz daha yakından tanıyın.
     title: Burası sizin alanınız
