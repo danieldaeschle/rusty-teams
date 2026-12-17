@@ -246,7 +246,9 @@ pub fn open_session(session_id: &str, cx: &mut App) {
 }
 
 pub fn can_open_panel_session(agent_id: &str, session_id: Option<&str>, cx: &App) -> bool {
-    session_id.is_some_and(|id| !id.is_empty())
+    // An id the launcher rejects (an ACP id such as `session_42`) is not offered: the panel would
+    // stop its process first and then fail to open the terminal.
+    session_id.is_some_and(agents::can_open_session_id)
         && runs_handle(cx).is_some_and(|runs| runs.read(cx).settings().can_open_session(agent_id))
 }
 

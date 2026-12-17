@@ -442,6 +442,12 @@ fn resume_with_flag(
     )
 }
 
+/// A session id a terminal can be opened on: [`open_session_invocation`] accepts only plain ids,
+/// since some commands render the id inside a shell argument. Check it before stopping anything.
+pub fn can_open_session_id(session_id: &str) -> bool {
+    is_plain_session_id(session_id)
+}
+
 pub fn open_session_invocation(
     profile: &AgentProfile,
     action: &AgentAction,

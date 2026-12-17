@@ -530,11 +530,23 @@ pub(crate) fn wrap_environment(
     }
 }
 
+/// A relative host directory, resolved against the app's current directory; an absolute one
+/// (or one that cannot be resolved) as it is.
+fn absolute_host_dir(dir: &str) -> String {
+    let path = std::path::Path::new(dir);
+    if path.is_absolute() {
+        return dir.to_owned();
+    }
+    std::path::absolute(path)
+        .map(|absolute| absolute.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| dir.to_owned())
+}
+
 /// Resolves an absolute working directory suitable for JSON-RPC `cwd` fields.
 /// Under WSL, expands `~` inside the target distro so protocols like ACP receive a real Linux path.
 pub(crate) async fn resolve_session_cwd(environment: &Environment, working_dir: &str) -> String {
     match environment {
-        Environment::Host => expand_home(working_dir),
+        Environment::Host => absolute_host_dir(&expand_home(working_dir)),
         Environment::Wsl { .. } => {
             if working_dir.starts_with('/') {
                 return working_dir.to_owned();
@@ -672,6 +684,26 @@ mod tests {
             stdin: None,
         };
         assert!(!run_stop_invocation(&missing).await);
+    }
+
+    #[tokio::test]
+    async fn a_relative_host_directory_is_sent_as_an_absolute_one() {
+        let resolved = resolve_session_cwd(&Environment::Host, "./project").await;
+        assert!(std::path::Path::new(&resolved).is_absolute(), "{resolved}");
+        assert!(resolved.ends_with("project"), "{resolved}");
+        let here = std::env::current_dir().unwrap();
+        let absolute = here.to_string_lossy().into_owned();
+        assert_eq!(
+            resolve_session_cwd(&Environment::Host, &absolute).await,
+            absolute
+        );
+    }
+
+    #[test]
+    fn only_ids_the_launcher_accepts_can_be_opened_in_a_terminal() {
+        assert!(crate::can_open_session_id("3f2a-77c1"));
+        assert!(!crate::can_open_session_id("session_42"));
+        assert!(!crate::can_open_session_id(""));
     }
 
     #[test]

@@ -620,7 +620,7 @@ impl ConversationView {
         session_id: String,
         cx: &mut Context<Self>,
     ) {
-        if session_id.is_empty() || self.is_agents_chat_busy() {
+        if !agents::can_open_session_id(&session_id) || self.is_agents_chat_busy() {
             return;
         }
         // New chat in another pane cleared the session the button still showed.
