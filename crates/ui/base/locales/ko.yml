@@ -729,7 +729,6 @@ calls:
     audio_off_meeting: "이 모임에서는 오디오가 꺼져 있습니다"
     no_camera: "카메라를 찾을 수 없음"
     sharing_when_connected: "통화가 연결되면 공유가 시작됩니다"
-    no_share_sources: "공유할 수 있는 화면이나 창이 없습니다"
     no_windows: "창을 찾을 수 없음"
     lobby_waiting: "대기실에서 대기 중"
     include_computer_sound: "컴퓨터 소리 포함"
