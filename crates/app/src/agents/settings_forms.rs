@@ -232,6 +232,7 @@ impl AgentsSettings {
             placeholder_problem(&problems, &profile.id, &profile.open_session_command);
         let named_distro = matches!(profile.environment, Environment::Wsl { distro: Some(_) });
         let chat = profile.is_chat();
+        let acp = !chat && profile.output == OutputFormat::Acp;
         let status = match &self.probe {
             Probe::Idle => None,
             Probe::Running => Some((
@@ -259,6 +260,8 @@ impl AgentsSettings {
             }
             AgentBackend::Command => false,
         };
+        // The address changed after the key was typed, so it was not stored for the new one.
+        let key_left_behind = !key_saved && !form_state.api_key.read(cx).value().trim().is_empty();
         let model_problem = problems.iter().find_map(|problem| match problem {
             agents::SettingsProblem::EmptyModel { agent_id } if agent_id == &profile.id => {
                 Some(tr("agents.settings.choose_model"))
@@ -344,13 +347,13 @@ impl AgentsSettings {
                     .when(chat, |slot| {
                         slot.child(field(
                             tr("agents.settings.api_key"),
-                            text_field(&form_state.api_key, true, false, cx),
+                            text_field(&form_state.api_key, true, key_left_behind, cx),
                             Some(hint(if key_saved {
                                 tr("agents.settings.api_key_saved")
                             } else {
                                 tr("agents.settings.api_key_stored")
                             })),
-                            None,
+                            key_left_behind.then(|| tr("agents.settings.api_key_other_address")),
                         ))
                     })
                     .into_any_element(),
@@ -408,7 +411,10 @@ impl AgentsSettings {
                     .into_any_element(),
                 div()
                     .w_full()
-                    .when(!chat, |slot| {
+                    .when(acp, |slot| {
+                        slot.child(teams_tools_toggle(profile.uses_teams_mcp(), this.clone()))
+                    })
+                    .when(!chat && !acp, |slot| {
                         slot.child(field(
                             tr("agents.settings.mcp_flag"),
                             text_field(&form_state.mcp_flag, true, false, cx),
@@ -678,6 +684,35 @@ pub(super) fn agents_chat_toggle(shown: bool, settings: Entity<AgentsSettings>) 
             settings.update(cx, |this, cx| {
                 this.set_show_agents_instead_of_copilot(!shown, cx)
             })
+        })
+}
+
+fn teams_tools_toggle(on: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {
+    h_flex()
+        .id("acp-teams-tools")
+        .w_full()
+        .gap(px(12.))
+        .items_center()
+        .cursor_pointer()
+        .child(
+            v_flex()
+                .flex_1()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr("agents.settings.teams_tools")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr("agents.settings.teams_tools_detail")),
+                ),
+        )
+        .child(switch(on))
+        .on_click(move |_, window, cx| {
+            settings.update(cx, |this, cx| this.set_acp_teams_tools(!on, window, cx))
         })
 }
 

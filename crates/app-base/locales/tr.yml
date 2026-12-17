@@ -1176,6 +1176,7 @@ agents:
     api_key: API anahtarı
     api_key_saved: Bir anahtar kayıtlı. Değiştirmek için yenisini yazın. Ollama boş kalabilir.
     api_key_stored: Yerel uygulama veritabanında saklanır. Ollama boş kalabilir.
+    api_key_other_address: "Anahtarı yeniden girin: anahtar yazıldıktan sonra adres değişti."
     ask_extra: Ek talimat iste
     ask_extra_detail: Her çalıştırmadan önce pencere
     base_url: Temel URL
@@ -1198,6 +1199,8 @@ agents:
     loading_models: Modeller yükleniyor...
     mcp_flag: MCP yapılandırma bayrağı
     mcp_flag_hint: Teams MCP uç noktasını agent'a iletir. Boş = yok.
+    teams_tools: "Teams araçları"
+    teams_tools_detail: "Bu agent'ın mesaj eylemleri sohbetlerinizi okuyabilir ve yanıt taslakları hazırlayabilir."
     model: Model
     model_hint: Yüklenen bir modeli seçin veya bir kimlik yazın. Yeniden yüklemek için URL veya anahtar alanından çıkın.
     models_many: "%{count} model"
@@ -1639,6 +1642,10 @@ conversation:
     stop_unconfirmed: "Bu sohbet için agent'ın önceki işleminin durduğu doğrulanamadığından oturum yeniden açılmadı. Yeni bir oturum başlatmak için yeniden sorun."
     session_busy_elsewhere: "Başka bir pencere şu anda bu agent oturumunda yanıt veriyor. Bitmesini bekleyip tekrar deneyin."
     session_already_handed_off: "Bu agent oturumu zaten bir terminalde açıldı."
+    in_terminal_note: "Bu oturum bir terminalde açıldı. Yeni bir soru yeni bir oturum başlatır."
+    take_back: "Buradan devam et"
+    take_back_warning: "Önce terminaldeki oturumu kapatın. Aynı oturumu iki programın kullanması oturuma zarar verebilir."
+    take_back_confirm: "Kapatıldı, buradan devam et"
     session_replaced_elsewhere: "Başka bir pencere bu sohbet için yeni bir ajan oturumu başlattı. Onu açmak için Terminalde aç'a yeniden tıklayın."
     handoff_save_failed: "Agent sohbet aktarımı kaydedilemedi: %{error}"
     handoff_rollback_failed: "Aktarım geri alınamadığı için kayıtlı agent oturumu ayrılmış durumda kaldı (%{error}). Geri yüklemeyi yeniden denemek için sohbeti yeniden açın veya Terminalde aç'a tıklayın."
@@ -2638,6 +2645,7 @@ agent_run:
   interrupted: Yarıda kaldı - çalıştırma sırasında uygulama kapatıldı
   cancelled: Çalıştırma iptal edildi
   could_not_resume: Sürdürülemedi - %{reason}
+  stop_unconfirmed: "Agent işleminin durduğu doğrulanamadı; işlem hâlâ çalışıyor olabilir. Yeniden durdurmak için tekrar deneyin."
   delivered_to: "%{name} kişisine teslim edildi"
   delivered_text: Yanıt bir Teams taslağı olarak gelir.
   opened_in_terminal: Oturum bir terminalde açıldı - gönderim iptal edildi

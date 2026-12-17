@@ -52,11 +52,6 @@ fn save(store: &store::Store, wakeups: &[PendingWakeup]) {
 
 impl AgentRuns {
     pub fn schedule_wakeup(&mut self, wakeup: mcp::Wakeup, cx: &mut Context<Self>) {
-        // The MCP server admits only sessions in `app_sessions`; checked again here, so no wake is
-        // ever held for an ACP run.
-        if self.is_acp_session(&wakeup.session_id) {
-            return;
-        }
         let pending = PendingWakeup {
             session_id: wakeup.session_id,
             due_at: wakeup.due_at,
@@ -92,36 +87,14 @@ impl AgentRuns {
     }
 
     /// The sessions the Teams MCP server treats as started by the app: they may schedule wakeups,
-    /// a draft written in them is attributed to them, and feedback on it resumes them. ACP runs are
-    /// left out: their actions get no Teams MCP server, and their ids are chosen by the adapter
-    /// (two adapters may use the same one), so another client could claim them.
+    /// a draft written in them is attributed to them, and feedback on it resumes them. An ACP run
+    /// is one of them when it was given Teams tools and its adapter can load the session again.
     pub(super) fn app_sessions(&self) -> HashMap<String, Option<String>> {
-        let acp_sessions: HashSet<&str> = self
-            .runs
-            .iter()
-            .filter(|run| self.is_acp_run(run))
-            .map(|run| run.session_id.as_str())
-            .collect();
         self.runs
             .iter()
-            .filter(|run| run.launched && !acp_sessions.contains(run.session_id.as_str()))
+            .filter(|run| run.launched && can_be_resumed_by_mcp(run))
             .map(|run| (run.session_id.clone(), launched_agent(run)))
             .collect()
-    }
-
-    fn is_acp_run(&self, run: &AgentRun) -> bool {
-        self.settings
-            .agents
-            .iter()
-            .find(|agent| agent.id == run.agent_id)
-            .is_some_and(|agent| agent.output == agents::OutputFormat::Acp)
-    }
-
-    /// True when any run in `session_id` belongs to an ACP agent.
-    fn is_acp_session(&self, session_id: &str) -> bool {
-        self.runs
-            .iter()
-            .any(|run| run.session_id == session_id && self.is_acp_run(run))
     }
 
     pub(super) fn arm_wakeups(&mut self, cx: &mut Context<Self>) {
@@ -169,10 +142,6 @@ impl AgentRuns {
             return;
         }
         self.cancel_wakeup(&wakeup.session_id, cx);
-        // A wake saved for an ACP run (by an earlier version) is dropped, not delivered.
-        if self.is_acp_session(&wakeup.session_id) {
-            return;
-        }
         let step = tr_with("agent_run.woke_up", &[("reason", wakeup.reason.as_str())]);
         self.resume_session(&wakeup.session_id, wakeup.prompt_text(), step, cx);
     }
@@ -271,6 +240,9 @@ impl AgentRuns {
             }),
             launch_session_id: None,
             launched: false,
+            launched_as: None,
+            native_session_id: self.native_session_of(session_id),
+            unconfirmed_stop: false,
             ..origin
         };
         run.push_step(step);
@@ -304,6 +276,12 @@ impl AgentRuns {
     pub(super) fn save_wakeups(&self, cx: &App) {
         save(&self.app.read(cx).store, &self.wakeups);
     }
+}
+
+fn can_be_resumed_by_mcp(run: &AgentRun) -> bool {
+    run.launched_as.as_ref().is_none_or(|launched| {
+        !launched.acp || (launched.teams_mcp && run.native_session_id.is_some())
+    })
 }
 
 /// The agent family of a run, from the user's own profile, for the name on its draft cards.

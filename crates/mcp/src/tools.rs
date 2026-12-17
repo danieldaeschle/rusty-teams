@@ -90,10 +90,28 @@ pub struct TeamsTools {
     connection_id: String,
     writers: Arc<Mutex<Vec<String>>>,
     read_only: bool,
+    /// The app session the caller's token belongs to. Set, it replaces any `session_id` argument.
+    session: Option<String>,
     tool_router: ToolRouter<Self>,
 }
 
 impl TeamsTools {
+    /// The tools as the app session `session_id` sees them, see [`crate::tokens::Grant::Session`].
+    pub fn for_session(
+        hub: Arc<AgentHub>,
+        source: Arc<dyn TeamsSource>,
+        session_id: String,
+    ) -> Self {
+        TeamsTools {
+            session: Some(session_id),
+            ..Self::new(hub, source)
+        }
+    }
+
+    fn session_id(&self, claimed: Option<String>) -> Option<String> {
+        self.session.clone().or(claimed)
+    }
+
     pub fn read_only(hub: Arc<AgentHub>, source: Arc<dyn TeamsSource>) -> Self {
         let mut tools = Self::new(hub, source);
         tools.read_only = true;
@@ -363,6 +381,7 @@ impl TeamsTools {
             connection_id: uuid::Uuid::new_v4().to_string(),
             writers: Arc::default(),
             read_only: false,
+            session: None,
             tool_router: Self::tool_router(),
         }
     }
@@ -375,7 +394,7 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ListChatsParams>,
     ) -> Result<String, String> {
-        self.writer(params.session_id.as_deref());
+        self.writer(self.session_id(params.session_id).as_deref());
         let policy = self.hub.policy();
         let store = self.store()?;
         let limit = params
@@ -407,7 +426,7 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ListChannelsParams>,
     ) -> Result<String, String> {
-        self.writer(params.session_id.as_deref());
+        self.writer(self.session_id(params.session_id).as_deref());
         let policy = self.hub.policy();
         let store = self.store()?;
         let mut channels = Vec::new();
@@ -807,7 +826,8 @@ impl TeamsTools {
             params.mentions.unwrap_or_default(),
             params.images.unwrap_or_default(),
         );
-        let (reply_to_message_id, session_id) = (params.reply_to_message_id, params.session_id);
+        let reply_to_message_id = params.reply_to_message_id;
+        let session_id = self.session_id(params.session_id);
         let agent = self.agent(session_id.as_deref(), &client);
         let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
@@ -940,7 +960,8 @@ impl TeamsTools {
                 "emoji is not a reaction Teams supports, use a single common emoji".to_owned(),
             );
         }
-        let writer = Some(self.writer(params.session_id.as_deref()));
+        let session_id = self.session_id(params.session_id);
+        let writer = Some(self.writer(session_id.as_deref()));
         let direct = !self
             .hub
             .needs_review(&params.conversation_id, writer.as_deref());
@@ -950,9 +971,9 @@ impl TeamsTools {
                 conversation_id: params.conversation_id,
                 message_id: params.message_id,
                 emoji: emoji.to_owned(),
-                agent: self.agent(params.session_id.as_deref(), &client),
+                agent: self.agent(session_id.as_deref(), &client),
                 writer,
-                session_id: params.session_id,
+                session_id,
                 direct,
             })
             .map_err(failure)?;
@@ -1013,7 +1034,7 @@ impl TeamsTools {
     ) -> Result<String, String> {
         ensure_short(&[("reason", &params.reason)])?;
         let wakeup = self.hub.schedule_wakeup(
-            &params.session_id,
+            self.session.as_deref().unwrap_or(&params.session_id),
             Duration::from_secs(params.delay_seconds),
             &params.prompt,
             &params.reason,
@@ -1059,11 +1080,9 @@ impl TeamsTools {
         )])?;
         let draft = meeting_draft(&params, Utc::now())?;
         if self.hub.policy().review {
-            let proposal = self.hub.propose_meeting(
-                draft,
-                self.agent(params.session_id.as_deref(), &client),
-                params.session_id,
-            )?;
+            let session_id = self.session_id(params.session_id);
+            let agent = self.agent(session_id.as_deref(), &client);
+            let proposal = self.hub.propose_meeting(draft, agent, session_id)?;
             return Ok(render(
                 json!({ "state": "pending", "proposal_id": proposal.id }),
             ));

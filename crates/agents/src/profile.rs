@@ -123,12 +123,11 @@ impl AgentProfile {
         }
     }
 
-    /// True when message action runs of this agent reach the read-write Teams MCP server, through
-    /// a config flag. Never for ACP agents: their actions get no Teams MCP server (the chat Agents
-    /// panel's read-only endpoint is not this one), so they cannot schedule wakeups or take part
-    /// in draft revisions.
+    /// True when message action runs of this agent get the Teams tools. A CLI agent gets them
+    /// through this flag. For an ACP agent a non-empty flag only records that they are switched on
+    /// in Settings: they are passed over the protocol, and the flag never reaches its arguments.
     pub fn uses_teams_mcp(&self) -> bool {
-        !self.mcp_config_flag.is_empty() && self.output != OutputFormat::Acp
+        !self.mcp_config_flag.trim().is_empty()
     }
 
     pub fn is_command(&self) -> bool {

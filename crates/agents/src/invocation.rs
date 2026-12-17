@@ -44,18 +44,15 @@ pub struct McpEndpoint {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcpActionConfig {
-    /// Always `None` for message actions: an ACP action gets no Teams MCP server, so it cannot
-    /// write, react, schedule wakeups or be attributed a draft. The chat Agents panel passes its
-    /// read-only `/mcp-readonly` endpoint separately, through `PanelSessionConfig`.
+    /// The Teams tools of this run. Left `None` here, never the endpoint a CLI agent gets: the
+    /// app fills in one with a token of the run's own when it starts the run. The chat Agents
+    /// panel passes its read-only endpoint separately, through `PanelSessionConfig`.
     pub mcp: Option<McpEndpoint>,
     pub policy: AcpPermissionPolicy,
     pub environment: Environment,
     pub working_dir: String,
+    /// The adapter's own id of the session to load, which is not the app's.
     pub resume_session_id: Option<String>,
-    /// The session id the rendered prompt names (the app-generated one for a fresh run). An
-    /// adapter that assigns its own id gets that id substituted into the prompt before it is sent,
-    /// so tools such as `schedule_wakeup` are called with the id the run is registered under.
-    pub prompt_session_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,6 +257,9 @@ pub fn build_invocation(
         ..Values::default()
     };
     let is_acp = profile.output == OutputFormat::Acp;
+    if is_acp && !is_plain_session_id(session_id) {
+        return Err(InvocationError::InvalidSessionId);
+    }
     let names_prompt = |token: &String| placeholders_in(token).iter().any(|name| name == "prompt");
     // An ACP prompt goes over JSON-RPC only: a token that would render it (`{prompt}`, also
     // inside a token such as `--msg={prompt}`, in the command or in the action's extra
@@ -294,7 +294,6 @@ pub fn build_invocation(
         cleanup.push(path);
     }
     let stdin = (!uses_prompt_placeholder).then(|| prompt.to_string());
-    // ACP message actions never get the read-write Teams MCP credential (see `AcpActionConfig`).
     let acp = is_acp.then(|| AcpActionConfig {
         mcp: None,
         policy: if action.id == "build-this" {
@@ -305,7 +304,6 @@ pub fn build_invocation(
         environment: profile.environment.clone(),
         working_dir: working_dir.clone(),
         resume_session_id: None,
-        prompt_session_id: session_id.to_owned(),
     });
 
     match &profile.environment {
@@ -326,12 +324,11 @@ pub fn build_invocation(
         }
         Environment::Wsl { .. } => {
             // An ACP adapter's command line names no session, so the app stop helper could not
-            // find it: its processes are tagged with the (plain) session id instead.
+            // find it: its processes are tagged with the session id instead.
             let (mut args, stop) = if is_acp {
-                let marker = local_session_id(session_id);
                 (
-                    wsl_tracked_launch_args(&profile.environment, &marker),
-                    tracked_stop_invocation(&profile.environment, &marker),
+                    wsl_tracked_launch_args(&profile.environment, session_id),
+                    tracked_stop_invocation(&profile.environment, session_id),
                 )
             } else {
                 let mut args = wsl_prefix(&profile.environment);
@@ -375,15 +372,19 @@ pub fn wsl_stop_invocation(environment: &Environment, session_id: &str) -> Optio
         .then(|| app_stop_invocation(environment, session_id))
 }
 
-/// The stop for a message action run of `profile` launched as `session_id` that may have outlived
-/// the app: the app stop helper for CLI agents, the tagged-process stop for ACP agents (whose
-/// launch is tagged with the local form of the id, see [`build_invocation`]). `None` on the host.
-pub fn wsl_run_stop_invocation(profile: &AgentProfile, session_id: &str) -> Option<Invocation> {
-    if profile.output != OutputFormat::Acp {
-        return wsl_stop_invocation(&profile.environment, session_id);
+/// The stop for a message action run launched as `session_id` in `environment` that may have
+/// outlived the app: the app stop helper for CLI agents, the tagged-process stop for ACP agents
+/// (see [`build_invocation`]). `None` on the host.
+pub fn wsl_run_stop_invocation(
+    environment: &Environment,
+    acp: bool,
+    session_id: &str,
+) -> Option<Invocation> {
+    if !acp {
+        return wsl_stop_invocation(environment, session_id);
     }
-    (matches!(profile.environment, Environment::Wsl { .. }) && is_protocol_session_id(session_id))
-        .then(|| tracked_stop_invocation(&profile.environment, &local_session_id(session_id)))
+    (matches!(environment, Environment::Wsl { .. }) && is_plain_session_id(session_id))
+        .then(|| tracked_stop_invocation(environment, session_id))
 }
 
 /// An id an ACP adapter assigned: it is only ever sent as a JSON string, so anything printable and
@@ -394,39 +395,16 @@ fn is_protocol_session_id(session_id: &str) -> bool {
         && !session_id.chars().any(char::is_control)
 }
 
-/// A plain (`[A-Za-z0-9-]`) stand-in for a protocol session id, for file names and command
-/// tokens. A plain id is kept as it is; any other id is slugged and suffixed with a stable hash so
-/// two different ids never share a local name.
-fn local_session_id(session_id: &str) -> String {
-    if is_plain_session_id(session_id) {
-        return session_id.to_owned();
-    }
-    let slug: String = session_id
-        .chars()
-        .take(64)
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    // FNV-1a: stable across runs and platforms, unlike the std hasher.
-    let hash = session_id
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        });
-    format!("{slug}-{hash:016x}")
-}
-
 fn is_plain_session_id(session_id: &str) -> bool {
     !session_id.is_empty()
         && session_id
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || character == '-')
 }
+
+/// Kills process `$1`, with the process group it leads, when its command line names session `$2`.
+/// Exits 0 when the process is gone or is another one by now.
+const PROCESS_KILL_SCRIPT: &str = r#"if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null); else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) exit 0;; esac; kill -9 -- "-$1" 2>/dev/null || kill -9 "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
 
 pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invocation> {
     if !is_plain_session_id(session_id) {
@@ -449,7 +427,7 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
         program: "sh".to_string(),
         args: [
             "-c",
-            r#"grep -qaF -- "$2" "/proc/$1/cmdline" && kill -9 "$1""#,
+            PROCESS_KILL_SCRIPT,
             "sh",
             &process_id.to_string(),
             session_id,
@@ -466,31 +444,14 @@ pub fn supports_resume(profile: &AgentProfile) -> bool {
         && (profile.command.contains(SESSION_FLAG) || profile.output == OutputFormat::Acp)
 }
 
+/// `session_id` is the app's id of the session, which a CLI agent shares. An ACP adapter chooses
+/// its own: it is `native_session_id`, and only travels inside JSON-RPC.
 pub fn resume_invocation(
     profile: &AgentProfile,
     action: &AgentAction,
     prompt: &str,
     session_id: &str,
-    mcp: Option<&McpEndpoint>,
-    mcp_config_directory: Option<&Path>,
-) -> Result<RunPlan, InvocationError> {
-    resume_with_flag(
-        profile,
-        action,
-        prompt,
-        session_id,
-        RESUME_FLAG,
-        mcp,
-        mcp_config_directory,
-    )
-}
-
-fn resume_with_flag(
-    profile: &AgentProfile,
-    action: &AgentAction,
-    prompt: &str,
-    session_id: &str,
-    flag: &str,
+    native_session_id: Option<&str>,
     mcp: Option<&McpEndpoint>,
     mcp_config_directory: Option<&Path>,
 ) -> Result<RunPlan, InvocationError> {
@@ -498,24 +459,20 @@ fn resume_with_flag(
         return Err(InvocationError::CannotResume);
     }
     if profile.output == OutputFormat::Acp {
-        // An ACP adapter chooses its own session ids (for example `session_42`). That id only
-        // travels inside JSON-RPC, so it is checked as a protocol value; file names and rendered
-        // tokens get a separate local id that always passes the plain-id check.
-        if !is_protocol_session_id(session_id) {
+        let native = native_session_id.ok_or(InvocationError::CannotResume)?;
+        if !is_protocol_session_id(native) {
             return Err(InvocationError::InvalidSessionId);
         }
-        let local_id = local_session_id(session_id);
         let mut plan = build_invocation(
             profile,
             action,
             prompt,
-            &local_id,
+            session_id,
             mcp,
             mcp_config_directory,
         )?;
         if let Some(acp) = plan.acp.as_mut() {
-            acp.resume_session_id = Some(session_id.to_owned());
-            acp.prompt_session_id = session_id.to_owned();
+            acp.resume_session_id = Some(native.to_owned());
         }
         return Ok(plan);
     }
@@ -523,7 +480,7 @@ fn resume_with_flag(
         return Err(InvocationError::InvalidSessionId);
     }
     let resuming_profile = AgentProfile {
-        command: profile.command.replace(SESSION_FLAG, flag),
+        command: profile.command.replace(SESSION_FLAG, RESUME_FLAG),
         ..profile.clone()
     };
     build_invocation(
@@ -945,7 +902,8 @@ mod tests {
             distro: Some("Ubuntu".to_string()),
         };
         let action = AgentAction::answer_this("claude");
-        let plan = resume_invocation(&profile, &action, "go on", "sid-9", None, None).unwrap();
+        let plan =
+            resume_invocation(&profile, &action, "go on", "sid-9", None, None, None).unwrap();
         let expected_args: Vec<String> = [
             "-d",
             "Ubuntu",
@@ -995,6 +953,7 @@ mod tests {
             "sid-8",
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(plan.run.program, "claude");
@@ -1014,22 +973,24 @@ mod tests {
     }
 
     #[test]
-    fn acp_resume_keeps_the_adapter_id_for_the_protocol_and_a_plain_one_locally() {
-        let mut profile = AgentProfile::agy_host();
-        profile.output = OutputFormat::Acp;
+    fn acp_resume_loads_the_adapters_session_under_the_apps_id() {
+        let profile = acp_profile(Environment::Wsl { distro: None });
         let action = AgentAction::answer_this(&profile.id);
-        let plan = resume_invocation(&profile, &action, "x", "session_42", None, None).unwrap();
+        let resume =
+            |native| resume_invocation(&profile, &action, "x", "sid-1", native, None, None);
+        let plan = resume(Some("session_42")).unwrap();
+        assert!(plan.run.args.contains(&"RUSTY_TEAMS_RUN=sid-1".to_owned()));
+        assert_eq!(
+            plan.stop,
+            wsl_run_stop_invocation(&profile.environment, true, "sid-1")
+        );
         let acp = plan.acp.expect("ACP plan");
         assert_eq!(acp.resume_session_id.as_deref(), Some("session_42"));
-        assert_eq!(acp.prompt_session_id, "session_42");
-        let local = local_session_id("session_42");
-        assert!(is_plain_session_id(&local), "{local}");
-        assert_ne!(local, local_session_id("session-42"));
-        assert_eq!(local_session_id("plain-id-1"), "plain-id-1");
-        assert!(matches!(
-            resume_invocation(&profile, &action, "x", "bad\nid", None, None),
+        assert_eq!(resume(None), Err(InvocationError::CannotResume));
+        assert_eq!(
+            resume(Some("bad\nid")),
             Err(InvocationError::InvalidSessionId)
-        ));
+        );
     }
 
     #[test]
@@ -1041,6 +1002,7 @@ mod tests {
                 &action,
                 "x",
                 "a b; rm",
+                None,
                 None,
                 None
             ),
@@ -1074,6 +1036,7 @@ mod tests {
             &action,
             "go on",
             "sid-7",
+            None,
             None,
             None,
         )
@@ -1247,13 +1210,21 @@ mod tests {
 
         fn run_kill(process_id: u32, session_id: &str) {
             let invocation = kill_process_invocation(process_id, session_id).unwrap();
-            std::process::Command::new(invocation.program)
+            let status = std::process::Command::new(invocation.program)
                 .args(invocation.args)
                 .status()
                 .unwrap();
+            assert!(status.success(), "nothing is left to stop: {status}");
         }
 
-        #[cfg_attr(target_os = "macos", ignore = "the stop script reads /proc cmdline")]
+        #[test]
+        fn a_process_that_is_gone_counts_as_stopped() {
+            let mut child = spawn_sleeper("fake-session-0");
+            child.kill().unwrap();
+            child.wait().unwrap();
+            run_kill(child.id(), "fake-session-0");
+        }
+
         #[test]
         fn kills_a_process_whose_command_line_has_the_session_id() {
             let mut child = spawn_sleeper("fake-session-1");
@@ -1317,7 +1288,7 @@ mod tests {
     }
 
     #[test]
-    fn an_acp_action_never_gets_the_teams_mcp_server() {
+    fn an_acp_action_never_gets_the_endpoint_of_a_cli_agent() {
         // Even with a config flag, an endpoint and a config directory: no credential in the
         // session, no flag in the arguments, no config file written.
         let directory = tempfile::tempdir().unwrap();
@@ -1342,7 +1313,8 @@ mod tests {
                 &profile,
                 &action,
                 "p",
-                "session_42",
+                "sid-acp",
+                Some("session_42"),
                 Some(&endpoint()),
                 Some(directory.path()),
             )
@@ -1424,27 +1396,18 @@ mod tests {
         assert!(WSL_TRACKED_STOP_SCRIPT.contains(&format!("{WSL_RUN_MARKER}=$1")));
         // The stop rebuilt from the launch, and the one used after a restart, are the same.
         assert_eq!(wsl_tracked_stop(&plan.run), Some(stop.clone()));
-        assert_eq!(wsl_run_stop_invocation(&profile, "sid-5"), Some(stop));
-        // A resumed run is tagged with the local form of the adapter's id, and found by it.
-        let resumed = resume_invocation(&profile, &action, "p", "session_42", None, None).unwrap();
-        assert!(resumed.run.args.contains(&format!(
-            "RUSTY_TEAMS_RUN={}",
-            local_session_id("session_42")
-        )));
-        assert_eq!(
-            wsl_run_stop_invocation(&profile, "session_42"),
-            resumed.stop
-        );
+        let run_stop = |profile: &AgentProfile| {
+            let acp = profile.output == OutputFormat::Acp;
+            wsl_run_stop_invocation(&profile.environment, acp, "sid-5")
+        };
+        assert_eq!(run_stop(&profile), Some(stop));
         // CLI agents keep the app stop helper; host agents have none.
         let claude = AgentProfile::claude_wsl();
         assert_eq!(
-            wsl_run_stop_invocation(&claude, "sid-5"),
+            run_stop(&claude),
             wsl_stop_invocation(&claude.environment, "sid-5")
         );
-        assert_eq!(
-            wsl_run_stop_invocation(&acp_profile(Environment::Host), "sid-5"),
-            None
-        );
+        assert_eq!(run_stop(&acp_profile(Environment::Host)), None);
         let untagged = build_invocation(&claude, &action, "p", "sid-5", None, None).unwrap();
         assert_eq!(wsl_tracked_stop(&untagged.run), None);
         // A distro that happens to be called `env` does not hide the marker.
@@ -1463,7 +1426,7 @@ mod tests {
         let action = AgentAction::build_this("claude-host");
         assert!(!supports_resume(&profile));
         assert_eq!(
-            resume_invocation(&profile, &action, "go on", "sid", None, None),
+            resume_invocation(&profile, &action, "go on", "sid", None, None, None),
             Err(InvocationError::CannotResume)
         );
     }

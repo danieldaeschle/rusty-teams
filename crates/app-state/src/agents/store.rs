@@ -58,28 +58,8 @@ pub struct SavedPanelSession {
     /// carrying an older destination cannot overwrite a newer destination's saved record.
     #[serde(default)]
     pub destination_version: u64,
-    /// A terminal handoff whose detach is stored but whose launch was not confirmed yet, with
-    /// what undoing it needs. Left behind when the app quits (or a rollback write fails) between
-    /// the detach and the launch; the next load rolls it back instead of losing the session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_handoff: Option<PendingHandoff>,
     pub turns: Vec<SavedPanelTurn>,
     pub updated_at: DateTime<Utc>,
-}
-
-/// Rollback data of a terminal handoff that was stored but not confirmed launched.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingHandoff {
-    pub session_id: String,
-    /// The handoff marker the detach replaced, restored on rollback.
-    #[serde(default)]
-    pub previous_handoff_session_id: Option<String>,
-    /// True when the detach moved `session_id` out of the record (rollback may put it back while
-    /// the record still has no session).
-    #[serde(default)]
-    pub restore_session: bool,
-    #[serde(default)]
-    pub context_sent: bool,
 }
 
 /// What a write says about `handoff_session_id`.
@@ -361,7 +341,6 @@ pub fn find_panel_session(
         handoff_session_id: fence.handoff_session_id,
         destination: None,
         destination_version: 0,
-        pending_handoff: None,
         turns: Vec::new(),
         updated_at: Utc::now(),
     })
@@ -469,29 +448,18 @@ pub fn commit_panel_handoff(
             superseded: true,
         });
     }
-    let previous_handoff_session_id = existing.as_ref().and_then(|session| {
-        if session.generation == write.generation
-            && session.handoff_session_id.as_deref() != Some(expected_session_id)
-        {
-            session.handoff_session_id.clone()
-        } else {
-            None
-        }
-    });
-    let stored_context_sent = existing
-        .as_ref()
-        .is_some_and(|session| session.context_sent);
-    let mut committed = merge_panel_write(existing, fence, write);
+    let previous_handoff_session_id = match (&existing, &fence) {
+        (Some(session), _) => Some((session.generation, &session.handoff_session_id)),
+        // The transcript was evicted: only the fence still names the earlier handoff.
+        (None, Some(fence)) => Some((fence.generation, &fence.handoff_session_id)),
+        (None, None) => None,
+    }
+    .filter(|(generation, _)| *generation == write.generation)
+    .and_then(|(_, handed_off)| handed_off.clone())
+    .filter(|handed_off| handed_off != expected_session_id);
+    let committed = merge_panel_write(existing, fence, write);
     let fenced = committed.handoff_session_id.as_deref() == Some(expected_session_id);
     let detached_session = had_expected_session && fenced && committed.session_id.is_none();
-    if fenced {
-        committed.pending_handoff = Some(PendingHandoff {
-            session_id: expected_session_id.to_owned(),
-            previous_handoff_session_id: previous_handoff_session_id.clone(),
-            restore_session: detached_session,
-            context_sent: stored_context_sent,
-        });
-    }
     sessions.push(committed.clone());
     save_panel_sessions_with_fence(store, &sessions, &committed)?;
     Ok(PanelHandoffCommit {
@@ -554,71 +522,9 @@ pub fn rollback_panel_handoff(
         return Ok(Some(record.clone()));
     }
     record.handoff_session_id = previous_handoff_session_id.map(str::to_owned);
-    record.pending_handoff = None;
     if restore_session && record.session_id.is_none() {
         record.session_id = Some(session_id.to_owned());
         record.context_sent = record.context_sent || restore_context_sent;
-    }
-    record.revision += 1;
-    record.updated_at = Utc::now();
-    let updated = record.clone();
-    save_panel_sessions_with_fence(store, &sessions, &updated)?;
-    Ok(Some(updated))
-}
-
-/// The terminal for `session_id` launched: its handoff is complete and no longer rolled back on
-/// the next load.
-pub fn finish_panel_handoff(
-    store: &Store,
-    conversation_id: &str,
-    agent_id: &str,
-    session_id: &str,
-) -> Result<(), String> {
-    let _guard = PANEL_SESSIONS_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut sessions = try_load_panel_sessions(store)?;
-    let Some(record) = sessions.iter_mut().find(|session| {
-        session.conversation_id == conversation_id
-            && session.agent_id == agent_id
-            && session
-                .pending_handoff
-                .as_ref()
-                .is_some_and(|pending| pending.session_id == session_id)
-    }) else {
-        return Ok(());
-    };
-    record.pending_handoff = None;
-    save_panel_sessions_keeping(store, &sessions, Some((conversation_id, agent_id)))
-}
-
-/// Rolls back a handoff a previous run (or a failed rollback) left pending: its detach is
-/// stored but the terminal was never confirmed launched. Returns the updated record, or `None`
-/// when nothing was pending.
-pub fn recover_panel_handoff(
-    store: &Store,
-    conversation_id: &str,
-    agent_id: &str,
-) -> Result<Option<SavedPanelSession>, String> {
-    let _guard = PANEL_SESSIONS_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut sessions = try_load_panel_sessions(store)?;
-    let Some(record) = sessions
-        .iter_mut()
-        .find(|session| session.conversation_id == conversation_id && session.agent_id == agent_id)
-    else {
-        return Ok(None);
-    };
-    let Some(pending) = record.pending_handoff.take() else {
-        return Ok(None);
-    };
-    if record.handoff_session_id.as_deref() == Some(pending.session_id.as_str()) {
-        record.handoff_session_id = pending.previous_handoff_session_id;
-        if pending.restore_session && record.session_id.is_none() {
-            record.session_id = Some(pending.session_id);
-            record.context_sent = record.context_sent || pending.context_sent;
-        }
     }
     record.revision += 1;
     record.updated_at = Utc::now();
@@ -692,7 +598,6 @@ fn merge_panel_write(
             handoff_session_id,
             destination: write.destination,
             destination_version: write.destination_version,
-            pending_handoff: None,
             turns,
             updated_at: Utc::now(),
         };
@@ -741,7 +646,6 @@ fn merge_panel_write(
             handoff_session_id,
             destination: write.destination,
             destination_version: next_destination_version,
-            pending_handoff: None,
             turns,
             updated_at: Utc::now(),
         };
@@ -813,9 +717,6 @@ fn merge_panel_write(
             }
         }
     };
-    let pending_handoff = existing
-        .pending_handoff
-        .filter(|pending| handoff_session_id.as_deref() == Some(pending.session_id.as_str()));
     SavedPanelSession {
         conversation_id: write.conversation_id,
         agent_id: write.agent_id,
@@ -826,7 +727,6 @@ fn merge_panel_write(
         handoff_session_id,
         destination: write.destination,
         destination_version: existing.destination_version.max(write.destination_version),
-        pending_handoff,
         turns,
         updated_at: Utc::now(),
     }
@@ -869,7 +769,6 @@ pub fn reset_panel_session(
         handoff_session_id: None,
         destination: None,
         destination_version,
-        pending_handoff: None,
         turns: Vec::new(),
         updated_at: Utc::now(),
     };
@@ -925,7 +824,7 @@ pub fn save_runs(store: &Store, runs: &[AgentRun]) {
     let kept: Vec<&AgentRun> = runs
         .iter()
         .filter(|run| {
-            if skipped > 0 && run.is_finished() {
+            if skipped > 0 && run.is_finished() && !run.unconfirmed_stop {
                 skipped -= 1;
                 return false;
             }
@@ -1354,7 +1253,6 @@ mod tests {
                 handoff_session_id: None,
                 destination: None,
                 destination_version: 0,
-                pending_handoff: None,
                 turns: Vec::new(),
                 updated_at: future,
             })
@@ -1616,65 +1514,73 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_handoff_interrupted_before_launch_is_rolled_back_on_the_next_load() {
-        let store = Store::open_in_memory().unwrap();
-        let mut stored = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]);
-        stored.context_sent = true;
-        upsert_panel_session(&store, stored).unwrap();
-        let detach = || {
-            let mut detach = write(
-                0,
-                SessionIdWrite::Detach {
-                    expected: "sid-1".to_owned(),
-                },
-                &[],
-                &[],
-            );
-            detach.handoff = HandoffWrite::Set("sid-1".to_owned());
-            detach
-        };
-        let commit = commit_panel_handoff(&store, detach(), "sid-1").unwrap();
-        assert!(commit.fenced && commit.detached_session && !commit.superseded);
-        assert_eq!(
-            commit
-                .saved
-                .pending_handoff
-                .as_ref()
-                .map(|p| p.session_id.as_str()),
-            Some("sid-1")
+    fn detach(session_id: &str) -> PanelSessionWrite {
+        let mut detach = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: session_id.to_owned(),
+            },
+            &[],
+            &[],
         );
-        // An ordinary save keeps the pending handoff.
-        let saved = upsert_panel_session(
+        detach.handoff = HandoffWrite::Set(session_id.to_owned());
+        detach
+    }
+
+    #[test]
+    fn a_handoff_the_app_quit_in_stays_fenced_until_the_user_takes_the_session_back() {
+        let store = Store::open_in_memory().unwrap();
+        upsert_panel_session(
             &store,
-            write(0, SessionIdWrite::Keep, &[], &[turn("t1", "Q", "A")]),
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
         )
         .unwrap();
-        assert!(saved.pending_handoff.is_some());
+        commit_panel_handoff(&store, detach("sid-1"), "sid-1").unwrap();
 
-        // The app quit before launching: the next load restores the session and its context.
-        let recovered = recover_panel_handoff(&store, "chat-1", "claude")
-            .unwrap()
+        // Whether the terminal opened is not known any more: no load hands the session out.
+        let loaded = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(loaded.session_id, None);
+        assert_eq!(loaded.handoff_session_id.as_deref(), Some("sid-1"));
+
+        let taken =
+            rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-1", true, true, None)
+                .unwrap()
+                .unwrap();
+        assert_eq!(taken.session_id.as_deref(), Some("sid-1"));
+        assert!(taken.context_sent);
+        assert_eq!(taken.handoff_session_id, None);
+    }
+
+    #[test]
+    fn a_failed_launch_keeps_the_earlier_handoff_after_the_record_is_evicted() {
+        let store = Store::open_in_memory().unwrap();
+        for id in ["sid-1", "sid-2"] {
+            upsert_panel_session(
+                &store,
+                write(0, SessionIdWrite::Set(id.to_owned()), &[], &[]),
+            )
             .unwrap();
-        assert_eq!(recovered.session_id.as_deref(), Some("sid-1"));
-        assert!(recovered.context_sent);
-        assert_eq!(recovered.handoff_session_id, None);
-        assert_eq!(recovered.pending_handoff, None);
-        assert_eq!(
-            recover_panel_handoff(&store, "chat-1", "claude").unwrap(),
-            None
-        );
-
-        // A launched handoff is finished and never rolled back.
-        commit_panel_handoff(&store, detach(), "sid-1").unwrap();
-        finish_panel_handoff(&store, "chat-1", "claude", "sid-1").unwrap();
-        assert_eq!(
-            recover_panel_handoff(&store, "chat-1", "claude").unwrap(),
-            None
-        );
-        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
-        assert_eq!(stored.session_id, None);
-        assert_eq!(stored.handoff_session_id.as_deref(), Some("sid-1"));
+            if id == "sid-1" {
+                commit_panel_handoff(&store, detach(id), id).unwrap();
+            }
+        }
+        evict_all(&store);
+        let commit = commit_panel_handoff(&store, detach("sid-2"), "sid-2").unwrap();
+        assert_eq!(commit.previous_handoff_session_id.as_deref(), Some("sid-1"));
+        let restored = rollback_panel_handoff(
+            &store,
+            "chat-1",
+            "claude",
+            0,
+            "sid-2",
+            commit.detached_session,
+            true,
+            commit.previous_handoff_session_id.as_deref(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(restored.session_id.as_deref(), Some("sid-2"));
+        assert_eq!(restored.handoff_session_id.as_deref(), Some("sid-1"));
     }
 
     #[test]

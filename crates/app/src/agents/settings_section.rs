@@ -30,6 +30,8 @@ pub(super) enum Page {
     Action,
 }
 
+const ACP_TEAMS_TOOLS_FLAG: &str = "--mcp-config";
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Probe {
     Idle,
@@ -68,6 +70,7 @@ pub(super) struct AgentEdit {
     pub mcp_flag: String,
     pub base_url: String,
     pub model: String,
+    /// Set only by an edit of the key field itself.
     pub typed_key: String,
 }
 
@@ -237,7 +240,7 @@ impl AgentsSettings {
             mcp_flag: self.line_input(&profile.mcp_config_flag, window, cx, Self::commit_agent),
             base_url: self.line_input(&base_url, window, cx, Self::commit_agent),
             model: self.line_input(&model, window, cx, Self::commit_agent),
-            api_key: self.line_input("", window, cx, Self::commit_agent),
+            api_key: self.line_input("", window, cx, Self::commit_api_key),
             key_home,
         });
         let inputs = self
@@ -306,6 +309,20 @@ impl AgentsSettings {
     }
 
     pub(super) fn commit_agent(&mut self, cx: &mut Context<Self>) {
+        // The key field keeps showing what was typed, but that was for the address of that
+        // moment: an edit of another field must not store it for a new one.
+        self.commit_agent_with_key(String::new(), cx);
+    }
+
+    fn commit_api_key(&mut self, cx: &mut Context<Self>) {
+        let typed_key = self.agent_form.as_ref().map(|form| {
+            let typed = form.api_key.read(cx).value();
+            typed.trim().to_owned()
+        });
+        self.commit_agent_with_key(typed_key.unwrap_or_default(), cx);
+    }
+
+    fn commit_agent_with_key(&mut self, typed_key: String, cx: &mut Context<Self>) {
         let Some(form) = &self.agent_form else {
             return;
         };
@@ -318,7 +335,7 @@ impl AgentsSettings {
             mcp_flag: form.mcp_flag.read(cx).value().trim().to_owned(),
             base_url: form.base_url.read(cx).value().trim().to_owned(),
             model: form.model.read(cx).value().trim().to_owned(),
-            typed_key: form.api_key.read(cx).value().trim().to_owned(),
+            typed_key,
         };
         let mut key_home = form.key_home.clone();
         let mut effect = EditEffect::default();
@@ -462,7 +479,7 @@ impl AgentsSettings {
             runs.update_settings(
                 |settings| {
                     if let Some(agent) = settings.agents.iter_mut().find(|agent| agent.id == id) {
-                        agent.environment = environment;
+                        set_agent_environment(agent, environment);
                     }
                 },
                 cx,
@@ -479,7 +496,7 @@ impl AgentsSettings {
             runs.update_settings(
                 |settings| {
                     if let Some(agent) = settings.agents.iter_mut().find(|agent| agent.id == id) {
-                        agent.output = output;
+                        set_agent_output(agent, output);
                     }
                 },
                 cx,
@@ -487,6 +504,23 @@ impl AgentsSettings {
         });
         // An ACP agent is tested with a handshake, any other with `--version`.
         self.invalidate_probe(cx);
+    }
+
+    /// The Teams tools switch of an ACP agent. The flag's text is never put on an ACP command
+    /// line; it only says that the agent gets the tools.
+    pub(super) fn set_acp_teams_tools(
+        &mut self,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = &self.agent_form else {
+            return;
+        };
+        let flag = if on { ACP_TEAMS_TOOLS_FLAG } else { "" };
+        form.mcp_flag
+            .update(cx, |input, cx| input.set_value(flag, window, cx));
+        self.commit_agent(cx);
     }
 
     pub(super) fn set_action_agent(&mut self, agent_id: String, cx: &mut Context<Self>) {
@@ -577,8 +611,8 @@ impl AgentsSettings {
             return;
         };
         self.go_back(cx);
-        // Its process may still hold the read-only Teams MCP token the Agents panel gave it.
-        state::agent_api::revoke_read_only_holder(&id, cx);
+        // Its processes may still hold Teams tools tokens: they stop working now.
+        state::agent_api::revoke_agent_tokens(&id, cx);
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
                 |settings| {
@@ -731,6 +765,22 @@ impl AgentsSettings {
                 cx,
             )
         });
+    }
+}
+
+/// Another system is another agent: what the panel saved for the old one stays with it.
+fn set_agent_environment(agent: &mut AgentProfile, environment: Environment) {
+    if agent.environment != environment {
+        agent.environment = environment;
+        agent.destination_revision = agent.destination_revision.saturating_add(1);
+    }
+}
+
+/// So is another protocol: a session id of one means nothing to the other.
+fn set_agent_output(agent: &mut AgentProfile, output: OutputFormat) {
+    if agent.output != output {
+        agent.output = output;
+        agent.destination_revision = agent.destination_revision.saturating_add(1);
     }
 }
 
@@ -1213,8 +1263,11 @@ impl Render for AgentsSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentEdit, EditEffect, KeyHome, apply_agent_edit, move_item, unique_id};
-    use agents::{AgentBackend, AgentProfile};
+    use super::{
+        AgentEdit, EditEffect, KeyHome, apply_agent_edit, move_item, set_agent_environment,
+        set_agent_output, unique_id,
+    };
+    use agents::{AgentBackend, AgentProfile, Environment, OutputFormat};
 
     fn api_agent(base_url: &str, api_key: &str) -> AgentProfile {
         AgentProfile {
@@ -1290,6 +1343,19 @@ mod tests {
         let back = edit(&agent, "https://api.example.com/v1", "");
         apply_agent_edit(&mut agent, back, &mut home);
         assert_eq!(key_of(&agent), "sk-old");
+    }
+
+    #[test]
+    fn another_system_or_protocol_is_another_agent() {
+        let mut agent = AgentProfile::claude_host();
+        let revision = agent.destination_revision;
+        set_agent_environment(&mut agent, Environment::Host);
+        set_agent_output(&mut agent, OutputFormat::ClaudeStreamJson);
+        assert_eq!(agent.destination_revision, revision);
+        set_agent_environment(&mut agent, Environment::Wsl { distro: None });
+        assert_eq!(agent.destination_revision, revision + 1);
+        set_agent_output(&mut agent, OutputFormat::Acp);
+        assert_eq!(agent.destination_revision, revision + 2);
     }
 
     #[test]

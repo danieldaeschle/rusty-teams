@@ -176,7 +176,7 @@ pub async fn run_chat(
             biased;
             result = &mut stop, if stop_armed => {
                 if result.is_ok() {
-                    return RunOutcome { status: RunStatus::Stopped, exit_code: None };
+                    return RunOutcome { status: RunStatus::Stopped, exit_code: None, stop_unconfirmed: false };
                 }
                 stop_armed = false;
                 continue;
@@ -190,6 +190,7 @@ pub async fn run_chat(
                 return RunOutcome {
                     status: RunStatus::Completed { final_text: text },
                     exit_code: None,
+                    stop_unconfirmed: false,
                 };
             }
             Ok(ChatReply::Tools { text, calls }) => {
@@ -237,6 +238,7 @@ fn failed(message: String) -> RunOutcome {
             stderr_tail: Vec::new(),
         },
         exit_code: None,
+        stop_unconfirmed: false,
     }
 }
 

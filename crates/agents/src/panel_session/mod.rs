@@ -884,21 +884,16 @@ mod tests {
     }
 
     #[test]
-    fn acp_agents_never_count_as_teams_mcp_users() {
-        for flag in ["", "--mcp-config"] {
-            let acp = AgentProfile {
-                output: OutputFormat::Acp,
+    fn the_flag_says_whether_an_agent_gets_the_teams_tools() {
+        for output in [OutputFormat::Acp, OutputFormat::ClaudeStreamJson] {
+            let with = |flag: &str| AgentProfile {
+                output,
                 mcp_config_flag: flag.to_owned(),
                 ..AgentProfile::default()
             };
-            assert!(!acp.uses_teams_mcp(), "{flag}");
+            assert!(with("--mcp-config").uses_teams_mcp());
+            assert!(!with(" ").uses_teams_mcp());
         }
-        assert!(AgentProfile::claude_host().uses_teams_mcp());
-        let plain = AgentProfile {
-            mcp_config_flag: String::new(),
-            ..AgentProfile::default()
-        };
-        assert!(!plain.uses_teams_mcp());
     }
 
     #[test]

@@ -30,6 +30,9 @@ pub fn finished_run(id: u64) -> AgentRun {
         pending_prompt: None,
         sent_to: None,
         launch_session_id: None,
+        launched_as: None,
+        native_session_id: None,
+        unconfirmed_stop: false,
         launched: true,
     }
 }

@@ -1,62 +1,45 @@
-use agents::{AgentSettings, Invocation, RunPlan};
+use std::time::Duration;
+
+use agents::{AgentSettings, Invocation};
 
 use super::runs::AgentRun;
 use crate::runtime;
 
-pub fn orphan_stop(run: &AgentRun, plan: &RunPlan) -> Option<Invocation> {
-    plan.stop.clone().or_else(|| pid_kill(run))
-}
+/// How long the second attempt of a stop may take: a distro or PowerShell may still be starting.
+const RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub fn pid_kill(run: &AgentRun) -> Option<Invocation> {
-    let launched_as = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
-    run.process_id
-        .and_then(|process_id| agents::kill_process_invocation(process_id, launched_as))
-}
-
-pub fn startup_kill(settings: &AgentSettings, run: &AgentRun) -> Option<Invocation> {
-    let launched_as = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
-    settings
-        .agents
-        .iter()
-        .find(|agent| agent.id == run.agent_id)
-        .and_then(|agent| agents::wsl_run_stop_invocation(agent, launched_as))
-        .or_else(|| pid_kill(run))
-}
-
-pub fn kill_for(
-    run: &AgentRun,
-    plan: &RunPlan,
-    plan_for_launch_id: impl Fn(&AgentRun) -> Option<RunPlan>,
-) -> Option<Invocation> {
-    let Some(launch_session_id) = run
-        .launch_session_id
-        .clone()
-        .filter(|launch| *launch != run.session_id)
-    else {
-        return orphan_stop(run, plan);
+/// The command that ends the process `run` started, whatever became of its agent since: inside
+/// the distro for a WSL launch, by process id otherwise. `None` when there is nothing to stop.
+pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocation> {
+    let launch_id = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
+    let in_distro = match &run.launched_as {
+        Some(launched) => {
+            agents::wsl_run_stop_invocation(&launched.environment, launched.acp, launch_id)
+        }
+        // Saved before launches were recorded: a CLI run of the agent it names.
+        None => settings
+            .agents
+            .iter()
+            .find(|agent| agent.id == run.agent_id)
+            .and_then(|agent| {
+                agents::wsl_run_stop_invocation(&agent.environment, false, launch_id)
+            }),
     };
-    let launched = AgentRun {
-        session_id: launch_session_id,
-        ..run.clone()
+    in_distro.or_else(|| {
+        run.process_id
+            .and_then(|process_id| agents::kill_process_invocation(process_id, launch_id))
+    })
+}
+
+/// True when the stop, if one is needed, confirmed that the process is gone.
+pub async fn execute(stop: Option<Invocation>) -> bool {
+    let Some(stop) = stop else {
+        return true;
     };
-    let launched_plan = plan_for_launch_id(&launched)?;
-    for path in &launched_plan.cleanup {
-        let _ = std::fs::remove_file(path);
-    }
-    orphan_stop(&launched, &launched_plan)
-}
-
-pub fn orphan_kill(
-    run: &AgentRun,
-    plan_for_run: impl Fn(&AgentRun) -> Option<RunPlan>,
-) -> Option<Invocation> {
-    let plan = plan_for_run(run)?;
-    for path in &plan.cleanup {
-        let _ = std::fs::remove_file(path);
-    }
-    kill_for(run, &plan, plan_for_run)
-}
-
-pub async fn execute(stop: Invocation) {
-    let _ = runtime::spawn(async move { agents::run_stop_invocation(&stop).await }).await;
+    runtime::spawn(async move {
+        agents::run_stop_invocation(&stop).await
+            || agents::run_stop_invocation_within(&stop, RETRY_TIMEOUT).await
+    })
+    .await
+    .unwrap_or(false)
 }

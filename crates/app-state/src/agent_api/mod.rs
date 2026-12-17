@@ -66,10 +66,6 @@ pub struct AgentApi {
     source: Arc<AppSource>,
     store: Arc<Store>,
     token: String,
-    read_only_token: String,
-    /// Agents whose own processes were handed `read_only_token` (Agents panel sessions of CLI
-    /// agents). Deleting one of them rotates the token, so the deleted agent cannot keep reading.
-    read_only_holders: HashSet<String>,
     proposals: HashMap<String, ProposalEntry>,
     reactions: HashMap<(String, String), ReactionProposal>,
     reaction_excerpts: HashMap<String, String>,
@@ -93,8 +89,8 @@ pub fn endpoint_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/mcp")
 }
 
-pub fn read_only_endpoint_url(port: u16) -> String {
-    format!("http://127.0.0.1:{port}/mcp-readonly")
+fn agent_endpoint_url(port: u16, path: &str) -> String {
+    format!("http://127.0.0.1:{port}{path}")
 }
 
 fn demo_port(configured: Option<String>) -> u16 {
@@ -176,7 +172,6 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
     }
     let hub = AgentHub::new(store.clone(), policy, ui);
     let token = mcp::load_or_create_token(&store).unwrap_or_default();
-    let read_only_token = uuid::Uuid::new_v4().simple().to_string();
     let source = Arc::new(AppSource::new(store.clone()));
     let seen_proposals = pending::decode_seen(store.meta(SEEN_PROPOSALS_KEY).ok().flatten());
     let api = cx.new(|_| AgentApi {
@@ -184,8 +179,6 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         source,
         store,
         token,
-        read_only_token,
-        read_only_holders: HashSet::new(),
         proposals: HashMap::new(),
         reactions: HashMap::new(),
         reaction_excerpts: HashMap::new(),
@@ -241,51 +234,52 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     }
 }
 
-pub fn read_only_mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
-    let api = handle(cx)?.read(cx);
-    match api.status {
-        ServerStatus::Running(port) => Some(McpEndpoint {
-            url: read_only_endpoint_url(port),
-            token: api.read_only_token.clone(),
-        }),
-        _ => None,
-    }
-}
-
-/// Returns the read-only MCP endpoint only when the running MCP server is backed by `store`.
-/// A guest organization uses its own `Store`; omitting the endpoint prevents reading chats from
-/// the home organization while viewing a guest organization.
-pub fn read_only_mcp_endpoint_for(store: &Arc<Store>, cx: &App) -> Option<McpEndpoint> {
+/// The read-only endpoint for the Agents panel sessions of `agent_id`, with a token of its own.
+/// `None` unless the running MCP server is backed by `store`: a guest organization uses its own
+/// `Store`, and must not read the chats of the home organization.
+pub fn read_only_mcp_endpoint_for(
+    agent_id: &str,
+    store: &Arc<Store>,
+    cx: &App,
+) -> Option<McpEndpoint> {
     let api = handle(cx)?.read(cx);
     if !Arc::ptr_eq(&api.store, store) {
         return None;
     }
     match api.status {
         ServerStatus::Running(port) => Some(McpEndpoint {
-            url: read_only_endpoint_url(port),
-            token: api.read_only_token.clone(),
+            url: agent_endpoint_url(port, mcp::READ_ONLY_PATH),
+            token: api.hub.tokens().read_only(agent_id),
         }),
         _ => None,
     }
 }
 
-/// Records that `agent_id`'s process was given the read-only MCP token.
-pub fn note_read_only_holder(agent_id: &str, cx: &mut App) {
-    if let Some(api) = handle(cx) {
-        api.update(cx, |api, _| {
-            api.read_only_holders.insert(agent_id.to_owned());
-        });
+/// An endpoint with a new token for one run of `agent_id`. Whatever session id the agent sends,
+/// the server treats its calls as those of the app session `session_id`. Give the token back with
+/// [`revoke_token`] when the run ends.
+pub fn run_mcp_endpoint(agent_id: &str, session_id: &str, cx: &App) -> Option<McpEndpoint> {
+    let api = handle(cx)?.read(cx);
+    match api.status {
+        ServerStatus::Running(port) => Some(McpEndpoint {
+            url: agent_endpoint_url(port, mcp::RUN_PATH),
+            token: api.hub.tokens().for_run(agent_id, session_id),
+        }),
+        _ => None,
     }
 }
 
-/// Called when an agent is deleted: when its process ever held the read-only MCP token, the token
-/// is replaced and a running server restarts with the new one, so the old token stops working.
-/// Returns true when the token was rotated.
-pub fn revoke_read_only_holder(agent_id: &str, cx: &mut App) -> bool {
-    let Some(api) = handle(cx) else {
-        return false;
-    };
-    api.update(cx, |api, cx| api.revoke_read_only_holder(agent_id, cx))
+pub fn revoke_token(token: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.tokens().revoke(token);
+    }
+}
+
+/// Called when an agent is deleted: every token its processes still hold stops working at once.
+pub fn revoke_agent_tokens(agent_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.tokens().revoke_agent(agent_id);
+    }
 }
 
 pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
@@ -706,20 +700,6 @@ impl AgentApi {
         }
     }
 
-    fn revoke_read_only_holder(&mut self, agent_id: &str, cx: &mut Context<Self>) -> bool {
-        if !self.read_only_holders.remove(agent_id) {
-            return false;
-        }
-        self.read_only_token = uuid::Uuid::new_v4().simple().to_string();
-        // Other agents that held the old token get the new one with their next panel session.
-        self.read_only_holders.clear();
-        if !matches!(self.status, ServerStatus::Off) {
-            self.start_server(cx);
-        }
-        cx.notify();
-        true
-    }
-
     pub fn pending_proposals(&self) -> Vec<PendingProposal> {
         pending::collect(
             &self.proposals,
@@ -892,19 +872,14 @@ impl AgentApi {
         self.generation += 1;
         let generation = self.generation;
         let previous = self.server.take();
-        let (hub, source, token, read_only_token) = (
-            self.hub.clone(),
-            self.source.clone(),
-            self.token.clone(),
-            self.read_only_token.clone(),
-        );
+        let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
         let port = self.hub.policy().port;
         self.status = ServerStatus::Starting;
         let receiver = runtime::spawn(async move {
             if let Some(previous) = previous {
                 previous.shutdown().await;
             }
-            mcp::start(hub, source, port, token, read_only_token).await
+            mcp::start(hub, source, port, token).await
         });
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else {
@@ -984,29 +959,33 @@ mod tests {
                     api.status = super::ServerStatus::Running(43210);
                 });
             }
-            assert!(super::read_only_mcp_endpoint_for(&home_store, cx).is_some());
-            assert!(super::read_only_mcp_endpoint_for(&guest_store, cx).is_none());
+            assert!(super::read_only_mcp_endpoint_for("claude", &home_store, cx).is_some());
+            assert!(super::read_only_mcp_endpoint_for("claude", &guest_store, cx).is_none());
         });
     }
 
     #[gpui_kit::test]
-    fn deleting_an_agent_that_held_the_read_only_token_rotates_it(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn deleting_an_agent_takes_back_its_tokens_and_no_others(cx: &mut gpui_kit::TestAppContext) {
         let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
         cx.update(|cx| {
             super::init(store.clone(), true, cx);
-            let token =
-                |cx: &gpui_kit::App| super::handle(cx).unwrap().read(cx).read_only_token.clone();
-            let first = token(cx);
-            assert!(!super::revoke_read_only_holder("codex", cx));
-            assert_eq!(token(cx), first);
-            super::note_read_only_holder("claude", cx);
-            assert!(super::revoke_read_only_holder("claude", cx));
-            let second = token(cx);
-            assert_ne!(second, first);
-            assert!(!super::revoke_read_only_holder("claude", cx));
-            assert_eq!(token(cx), second);
+            super::handle(cx).unwrap().update(cx, |api, _| {
+                api.status = super::ServerStatus::Running(43210);
+            });
+            let read_only = |agent: &str, cx: &gpui_kit::App| {
+                super::read_only_mcp_endpoint_for(agent, &store, cx)
+                    .unwrap()
+                    .token
+            };
+            let (claude, codex) = (read_only("claude", cx), read_only("codex", cx));
+            assert_ne!(claude, codex);
+            let run = super::run_mcp_endpoint("claude", "s1", cx).unwrap();
+            assert!(run.url.ends_with("/mcp-run"));
+            assert_ne!(run.token, claude);
+
+            super::revoke_agent_tokens("claude", cx);
+            assert_ne!(read_only("claude", cx), claude);
+            assert_eq!(read_only("codex", cx), codex);
         });
     }
 }

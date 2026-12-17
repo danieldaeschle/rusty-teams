@@ -32,7 +32,7 @@ pub struct Restored {
     pub lanes: Lanes,
     pub resume_queue: Vec<u64>,
     pub interrupted: Vec<u64>,
-    pub kills: Vec<(String, Invocation)>,
+    pub kills: Vec<(u64, Invocation)>,
 }
 
 #[derive(Debug, Default)]
@@ -167,7 +167,7 @@ impl Lanes {
                 interrupted.push(info.id);
                 if let Some(kill) = &info.kill {
                     lanes.kill_started(&info.session_id);
-                    kills.push((info.session_id.clone(), kill.clone()));
+                    kills.push((info.id, kill.clone()));
                 }
             }
         }
@@ -350,12 +350,8 @@ mod tests {
         let restored = Lanes::restore(&infos, |id| id != 9);
         assert_eq!(restored.resume_queue, [5, 10]);
         assert_eq!(restored.interrupted, [6, 9]);
-        let sessions: Vec<&str> = restored
-            .kills
-            .iter()
-            .map(|(session, _)| session.as_str())
-            .collect();
-        assert_eq!(sessions, ["shared", "dead"]);
+        let killed: Vec<u64> = restored.kills.iter().map(|(id, _)| *id).collect();
+        assert_eq!(killed, [6, 9]);
         let lanes = restored.lanes;
         let shared = lanes.get("shared").unwrap();
         assert_eq!(shared.active, [5]);

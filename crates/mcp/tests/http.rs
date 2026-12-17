@@ -283,7 +283,6 @@ impl Harness {
             }),
             0,
             TOKEN.to_owned(),
-            "readonly-test-token".to_owned(),
         )
         .await
         .unwrap();
@@ -295,8 +294,22 @@ impl Harness {
     }
 
     async fn client(&self) -> RunningService<rmcp::RoleClient, ClientConfig> {
+        self.client_at(self.url(), TOKEN).await
+    }
+
+    /// A client of an agent run, with the token that run was given.
+    async fn run_client(&self, token: &str) -> RunningService<rmcp::RoleClient, ClientConfig> {
+        let url = format!("http://{}{}", self.server.addr, mcp::RUN_PATH);
+        self.client_at(url, token).await
+    }
+
+    async fn client_at(
+        &self,
+        url: String,
+        token: &str,
+    ) -> RunningService<rmcp::RoleClient, ClientConfig> {
         let transport = StreamableHttpClientTransport::from_config(
-            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(TOKEN),
+            StreamableHttpClientTransportConfig::with_uri(url).auth_header(token),
         );
         ClientConfig::default().serve(transport).await.unwrap()
     }
@@ -741,6 +754,46 @@ async fn write_is_refused_when_turned_off_or_out_of_scope() {
 }
 
 #[tokio::test]
+async fn a_run_token_writes_as_its_own_session_whatever_the_agent_claims() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([
+            ("mine".to_owned(), Some("copilot".to_owned())),
+            ("other".to_owned(), Some("claude".to_owned())),
+        ]));
+    // The other session may write in this chat without review.
+    harness.hub.grant_free_writing(
+        ALLOWED_CHAT,
+        chrono::Utc::now() + chrono::Duration::hours(1),
+        Some("session:other".to_owned()),
+        None,
+        false,
+    );
+    let token = harness.hub.tokens().for_run("acp", "mine");
+    let client = harness.run_client(&token).await;
+    let (is_error, text) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Hi", "session_id": "other"}),
+    )
+    .await;
+    assert!(!is_error, "{text}");
+    assert!(text.contains("pending"), "the review still applies: {text}");
+    let proposal = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
+    assert_eq!(proposal.session_id.as_deref(), Some("mine"));
+    assert_eq!(proposal.writer.as_deref(), Some("session:mine"));
+    assert_eq!(proposal.agent.as_deref(), Some("copilot"));
+
+    // Once the run ends its token is worth nothing, also on the connection it already has.
+    harness.hub.tokens().revoke(&token);
+    let after = client
+        .call_tool(rmcp::model::CallToolRequestParams::new("list_chats"))
+        .await;
+    assert!(after.is_err());
+}
+
+#[tokio::test]
 async fn a_second_server_on_the_same_port_reports_it_clearly() {
     let harness = Harness::start(true).await;
     let store = Arc::new(Store::open_in_memory().unwrap());
@@ -751,7 +804,6 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
         Arc::new(FakeSource { store }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
-        "readonly-test-token".to_owned(),
     )
     .await;
     let error = result.err().expect("port is taken");

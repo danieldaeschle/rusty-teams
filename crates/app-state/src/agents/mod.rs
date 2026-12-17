@@ -229,18 +229,17 @@ pub fn can_open_session(session_id: &str, cx: &App) -> bool {
         && runs_handle(cx).is_some_and(|runs| {
             let runs = runs.read(cx);
             runs.by_session(session_id)
-                .is_some_and(|run| runs.settings().can_open_session(&run.agent_id))
+                .is_some_and(|run| runs.can_open(run))
         })
 }
 
 pub fn open_session(session_id: &str, cx: &mut App) {
     let found = runs_handle(cx).and_then(|runs| {
-        let runs = runs.read(cx);
-        runs.by_session(session_id)
-            .map(|run| (run.clone(), runs.settings().clone()))
+        let run = runs.read(cx).by_session(session_id).cloned()?;
+        Some((runs, run))
     });
     match found {
-        Some((run, settings)) => open_run_session(&run, &settings, cx),
+        Some((runs, run)) => runs.update(cx, |runs, cx| runs.open_finished(&run, cx)),
         None => raise_notice(tr("agent_run.not_from_app"), cx),
     }
 }
@@ -271,7 +270,7 @@ fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
     let _ = spawn_open_session(
         &run.agent_id,
         &run.working_dir,
-        &run.session_id,
+        run.agent_session_id().unwrap_or_default(),
         settings,
         cx,
     );

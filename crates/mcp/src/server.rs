@@ -1,19 +1,27 @@
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use axum::Router;
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::Request;
 use axum::middleware::from_fn_with_state;
-use axum::routing::get;
+use axum::response::Response;
+use axum::routing::{any, get};
+use axum::{Extension, Router};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::auth::{AuthState, MAX_BODY_BYTES, healthz, require_auth};
+use crate::auth::{AuthState, MAX_BODY_BYTES, READ_ONLY_PATH, RUN_PATH, healthz, require_auth};
 use crate::hub::AgentHub;
 use crate::source::TeamsSource;
+use crate::tokens::{Grant, Issued};
 use crate::tools::TeamsTools;
+
+type McpService = StreamableHttpService<TeamsTools, LocalSessionManager>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
@@ -36,13 +44,73 @@ impl ServerHandle {
     }
 }
 
-fn server_config(auth: &AuthState, shutdown: &CancellationToken) -> StreamableHttpServerConfig {
+fn server_config(auth: &AuthState, stop: CancellationToken) -> StreamableHttpServerConfig {
     let mut config = StreamableHttpServerConfig::default()
         .with_allowed_hosts(auth.allowed_hosts())
         .with_allowed_origins(auth.allowed_origins());
-    config.cancellation_token = shutdown.child_token();
+    config.cancellation_token = stop;
     config.max_request_body_bytes = MAX_BODY_BYTES;
     config
+}
+
+/// One MCP service per agent token, so an agent sees only connections it opened itself and the
+/// tools behind them know whose token it was.
+#[derive(Clone)]
+struct AgentServices {
+    auth: AuthState,
+    source: Arc<dyn TeamsSource>,
+    shutdown: CancellationToken,
+    by_token: Arc<Mutex<HashMap<String, McpService>>>,
+}
+
+impl AgentServices {
+    fn service(&self, issued: Issued) -> McpService {
+        let mut by_token = self
+            .by_token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(service) = by_token.get(&issued.token) {
+            return service.clone();
+        }
+        let stop = self.shutdown.child_token();
+        let (hub, source) = (self.auth.hub.clone(), self.source.clone());
+        let service = StreamableHttpService::new(
+            move || {
+                let (hub, source) = (hub.clone(), source.clone());
+                Ok(match &issued.grant {
+                    Grant::ReadOnly => TeamsTools::read_only(hub, source),
+                    Grant::Session(id) => TeamsTools::for_session(hub, source, id.clone()),
+                })
+            },
+            Default::default(),
+            server_config(&self.auth, stop.clone()),
+        );
+        by_token.insert(issued.token.clone(), service.clone());
+        let by_token = self.by_token.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = issued.revoked.cancelled() => stop.cancel(),
+                () = stop.cancelled() => {}
+            }
+            by_token
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&issued.token);
+        });
+        service
+    }
+}
+
+async fn serve_agent(
+    State(services): State<AgentServices>,
+    Extension(issued): Extension<Issued>,
+    request: Request<Body>,
+) -> Response {
+    services
+        .service(issued)
+        .handle(request)
+        .await
+        .map(Body::new)
 }
 
 pub async fn start(
@@ -50,7 +118,6 @@ pub async fn start(
     source: Arc<dyn TeamsSource>,
     port: u16,
     token: String,
-    read_only_token: String,
 ) -> Result<ServerHandle, ServerError> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
@@ -64,28 +131,25 @@ pub async fn start(
     let auth = AuthState {
         port: addr.port(),
         token,
-        read_only_token,
+        hub: hub.clone(),
     };
     let shutdown = CancellationToken::new();
-    let service: StreamableHttpService<TeamsTools, LocalSessionManager> =
-        StreamableHttpService::new(
-            {
-                let hub = hub.clone();
-                let source = source.clone();
-                move || Ok(TeamsTools::new(hub.clone(), source.clone()))
-            },
-            Default::default(),
-            server_config(&auth, &shutdown),
-        );
-    let read_only_service: StreamableHttpService<TeamsTools, LocalSessionManager> =
-        StreamableHttpService::new(
-            move || Ok(TeamsTools::read_only(hub.clone(), source.clone())),
-            Default::default(),
-            server_config(&auth, &shutdown),
-        );
+    let agents = AgentServices {
+        auth: auth.clone(),
+        source: source.clone(),
+        shutdown: shutdown.clone(),
+        by_token: Arc::default(),
+    };
+    let service: McpService = StreamableHttpService::new(
+        move || Ok(TeamsTools::new(hub.clone(), source.clone())),
+        Default::default(),
+        server_config(&auth, shutdown.child_token()),
+    );
     let router = Router::new()
+        .route(READ_ONLY_PATH, any(serve_agent))
+        .route(RUN_PATH, any(serve_agent))
+        .with_state(agents)
         .nest_service("/mcp", service)
-        .nest_service("/mcp-readonly", read_only_service)
         .layer(from_fn_with_state(auth, require_auth))
         .route("/healthz", get(healthz));
     let graceful = shutdown.clone();
@@ -175,12 +239,12 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let (ui_tx, _ui_rx) = tokio::sync::mpsc::unbounded_channel();
         let hub = AgentHub::new(store.clone(), AgentPolicy::default(), ui_tx);
+        let read_only_token = hub.tokens().read_only("panel");
         let handle = start(
             hub,
             Arc::new(EmptySource(store)),
             0,
             "full-secret".to_owned(),
-            "readonly-secret".to_owned(),
         )
         .await
         .unwrap();
@@ -188,7 +252,7 @@ mod tests {
 
         let readonly = ToolSession::connect(&McpEndpoint {
             url: format!("http://127.0.0.1:{port}/mcp-readonly"),
-            token: "readonly-secret".to_owned(),
+            token: read_only_token.clone(),
         })
         .await
         .unwrap();
@@ -211,7 +275,7 @@ mod tests {
         // The read-only token must be rejected with 401 on the full /mcp endpoint.
         let full_with_readonly_token = reqwest::Client::new()
             .post(format!("http://127.0.0.1:{port}/mcp"))
-            .header("Authorization", "Bearer readonly-secret")
+            .header("Authorization", format!("Bearer {read_only_token}"))
             .header("Content-Type", "application/json")
             .body("{}")
             .send()

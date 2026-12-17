@@ -96,6 +96,7 @@ async fn execute_turn(
                 &action,
                 &full_prompt,
                 &session_id,
+                None,
                 config.mcp.as_ref(),
                 config.mcp_config_directory.as_deref(),
             )
