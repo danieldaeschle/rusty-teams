@@ -22,8 +22,8 @@ pub fn plan_read(
     if !window_active || covered || !chat_unread {
         return None;
     }
-    // Teams web skips the read horizon update for an idle client (shouldUpdateHorizon).
-    if !user_active && trigger == ReadTrigger::Incoming {
+    // Opening is a click: Teams marks it read without the idle check.
+    if !user_active && trigger != ReadTrigger::Open {
         return None;
     }
     Some(ReadPlan {
@@ -229,6 +229,10 @@ mod tests {
         );
         assert_eq!(
             plan_read(true, false, false, true, ReadTrigger::Activation),
+            None
+        );
+        assert_eq!(
+            plan_read(true, false, true, true, ReadTrigger::Activation),
             Some(ReadPlan {
                 clear_divider: true
             })
