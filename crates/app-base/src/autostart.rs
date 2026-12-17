@@ -140,6 +140,8 @@ fn launch_agent(label: &str, executable: &Path, account: &[String]) -> String {
     <string>Aqua</string>
     <key>ProcessType</key>
     <string>Interactive</string>
+    <key>AbandonProcessGroup</key>
+    <true/>
     <key>AssociatedBundleIdentifiers</key>
     <string>{BUNDLE_ID}</string>
 </dict>
@@ -343,6 +345,7 @@ mod tests {
         .concat();
         assert!(agent.contains(&format!("    <array>\n{arguments}    </array>\n")));
         assert!(agent.contains("<key>RunAtLoad</key>\n    <true/>"));
+        assert!(agent.contains("<key>AbandonProcessGroup</key>\n    <true/>"));
         assert!(agent.contains("<string>org.rusty-teams.teams</string>\n</dict>"));
     }
 
