@@ -22,6 +22,59 @@ env:
   RUST_TOOLCHAIN: 1.100.1
 
 jobs:
+  # Skips the Rust jobs when only docs, the site, the cask, packaging or other workflows
+  # changed (.github/scripts/code_changed.py). Skipped jobs report as skipped, which a
+  # required check accepts. Pushes to main without a usable "before" and manual runs test all,
+  # and so does a failure here: the Rust jobs skip only on an explicit code=false.
+  changes:
+    name: Code changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.check.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          files="$RUNNER_TEMP/changed.txt"
+          : > "$files"
+          # A rename lists its old path too, so moving code out of crates/ still tests.
+          case "$EVENT" in
+            pull_request)
+              # The API lists at most 3000 files; a list that long just runs everything.
+              for page in $(seq 1 30); do
+                batch="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[] | .filename, (.previous_filename // empty)')" || { : > "$files"; break; }
+                [ -n "$batch" ] || break
+                printf '%s\n' "$batch" >> "$files"
+              done
+              [ "$(wc -l < "$files")" -lt 3000 ] || : > "$files"
+              ;;
+            push)
+              # A force push compares from the merge base and can hide dropped code commits.
+              if [ "$FORCED" != "true" ] && [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ]; then
+                # compare lists at most 300 files; a full page may be cut short, so run all.
+                gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq '.files[] | .filename, (.previous_filename // empty)' > "$files" || : > "$files"
+                [ "$(wc -l < "$files")" -lt 300 ] || : > "$files"
+              fi
+              ;;
+          esac
+          python3 .github/scripts/code_changed.py < "$files" | tee -a "$GITHUB_OUTPUT"
+
   pr-gate:
     name: PR gate rules
     runs-on: ubuntu-latest
@@ -36,6 +89,8 @@ jobs:
 
   linux:
     name: Linux
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # webrtc-sys compiles its C++ against the hermetic libc++ inside the libwebrtc
@@ -66,6 +121,8 @@ jobs:
 
   windows:
     name: Windows
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -93,6 +150,8 @@ jobs:
 
   macos:
     name: macOS check
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
