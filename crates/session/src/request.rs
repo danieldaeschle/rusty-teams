@@ -216,7 +216,7 @@ pub struct ApiResponse {
 
 impl ApiResponse {
     pub fn is_success(&self) -> bool {
-        (200..400).contains(&self.status)
+        (200..300).contains(&self.status)
     }
 }
 
@@ -499,6 +499,20 @@ mod tests {
         assert_eq!(responses[0].status, 200);
         assert_eq!(responses[1].retry_after.as_deref(), Some("4"));
         assert!(!responses[1].is_success());
+    }
+
+    #[test]
+    fn redirects_are_not_a_success() {
+        let answer = |status| ApiResponse {
+            status,
+            body: Value::Null,
+            retry_after: None,
+        };
+        assert!(answer(200).is_success());
+        assert!(answer(204).is_success());
+        assert!(!answer(301).is_success());
+        assert!(!answer(302).is_success());
+        assert!(!answer(307).is_success());
     }
 
     #[test]

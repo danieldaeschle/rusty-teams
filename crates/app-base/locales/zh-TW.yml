@@ -661,7 +661,6 @@ calls:
     open_chat: "開啟聊天"
     remove_speed_dial: "從快速撥號移除"
   chrome:
-    no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
     audio_call: 語音通話
     call_options: 通話選項
@@ -684,6 +683,7 @@ calls:
     audio_off_meeting: 此會議已關閉音訊
     no_camera: 找不到攝影機
     sharing_when_connected: 連線後即會開始分享
+    no_share_sources: 沒有可分享的螢幕或視窗
     no_windows: 找不到視窗
     lobby_waiting: 正在大廳等候...
     include_computer_sound: 包含電腦音效
@@ -2385,7 +2385,6 @@ channel_dialog:
   private: "私人：僅限特定團隊成員存取"
   standard: "標準：團隊中的所有人皆可存取"
 chat_menu:
-  move_failed: "無法變更區段。"
   all_new_messages: "所有新訊息"
   desktop_match: "符合所有聊天的設定"
   desktop_off: "不要接收桌面通知"
@@ -2403,6 +2402,7 @@ chat_menu:
   manage_notifications: "管理通知"
   mark_read: "標示為已讀"
   mark_unread: "標示為未讀"
+  move_failed: "無法變更區段。"
   move_to_section: "移至區段"
   mute: "靜音"
   notification_mode: "聊天通知模式"

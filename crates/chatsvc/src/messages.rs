@@ -297,9 +297,15 @@ impl<T: MessageTransport> Messages<T> {
             .transport
             .send(Request::with_body(Method::Post, &url, body))
             .await?;
-        ensure_success(&answer)?;
-        crate::json_id::id_text(&answer.body["OriginalArrivalTime"]).ok_or_else(|| {
-            Error::UnexpectedAnswer("message post has no OriginalArrivalTime".into())
+        if !answer.is_success() {
+            return Err(post_failure(&answer));
+        }
+        posted_message_id(&answer).ok_or_else(|| {
+            Error::UnexpectedAnswer(format!(
+                "message post returned HTTP {} without a message id ({})",
+                answer.status,
+                response_shape(&answer.body)
+            ))
         })
     }
 
@@ -387,6 +393,97 @@ fn typing_body(active: bool) -> Value {
     })
 }
 
+/// Chatsvc normally answers with `OriginalArrivalTime`; a 201 can carry only a `Location`
+/// header, which the transports put in the body as `location`.
+fn posted_message_id(answer: &ApiResponse) -> Option<String> {
+    let fields = answer.body.as_object()?;
+    for name in ["OriginalArrivalTime", "id", "messageId"] {
+        let found = fields
+            .iter()
+            .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value))
+            .and_then(crate::json_id::id_text);
+        if let Some(id) = found {
+            return Some(id);
+        }
+    }
+    if answer.status != 201 {
+        return None;
+    }
+    fields
+        .iter()
+        .find_map(|(key, value)| {
+            key.eq_ignore_ascii_case("location")
+                .then(|| value.as_str())
+                .flatten()
+        })
+        .and_then(message_id_in_location)
+}
+
+fn message_id_in_location(location: &str) -> Option<String> {
+    let path = match url::Url::parse(location) {
+        Ok(url) => url.path().to_owned(),
+        Err(_) => location.split(['?', '#']).next()?.to_owned(),
+    };
+    let (_, segment) = path.trim_end_matches('/').rsplit_once("/messages/")?;
+    if segment.is_empty() || segment.contains('/') {
+        return None;
+    }
+    let decoded = percent_encoding::percent_decode_str(segment)
+        .decode_utf8()
+        .ok()?;
+    (!decoded.is_empty()).then(|| decoded.into_owned())
+}
+
+const MAX_SHAPE_KEYS: usize = 16;
+
+/// Response shape for an error message, with key names and sizes but never the content.
+fn response_shape(body: &Value) -> String {
+    match body {
+        Value::Object(fields) => {
+            let mut keys: Vec<String> = fields.keys().map(|key| short_key(key)).collect();
+            keys.sort_unstable();
+            let total = keys.len();
+            keys.truncate(MAX_SHAPE_KEYS);
+            let shown = keys.join(", ");
+            if total > MAX_SHAPE_KEYS {
+                format!(
+                    "object with keys [{shown}] and {} more",
+                    total - MAX_SHAPE_KEYS
+                )
+            } else {
+                format!("object with keys [{shown}]")
+            }
+        }
+        Value::Array(items) => format!("array of {} items", items.len()),
+        Value::String(text) => format!("string of {} characters", text.chars().count()),
+        Value::Null => "empty body".to_owned(),
+        Value::Bool(_) => "boolean".to_owned(),
+        Value::Number(_) => "number".to_owned(),
+    }
+}
+
+/// A failed message post is reported by status and response shape only; the body can hold
+/// private error text and is never copied into the notice.
+fn post_failure(answer: &ApiResponse) -> Error {
+    if answer.status == 403 && acl_check_failed(&answer.body) {
+        return Error::AccessDenied;
+    }
+    Error::Session(session::Error::Api {
+        status: answer.status,
+        url: "chatsvc".to_owned(),
+        message: format!("HTTP {} ({})", answer.status, response_shape(&answer.body)),
+        body: Box::new(Value::Null),
+    })
+}
+
+fn short_key(key: &str) -> String {
+    let mut short: String = key.chars().take(40).collect();
+    if key.chars().count() > 40 {
+        short.push('…');
+    }
+    short
+}
+
 pub(crate) fn ensure_success(answer: &ApiResponse) -> Result<()> {
     if answer.is_success() {
         Ok(())
@@ -425,7 +522,7 @@ mod acl_check_tests {
     use serde_json::json;
     use session::ApiResponse;
 
-    use super::{Error, acl_check_failed, ensure_success};
+    use super::{Error, acl_check_failed, ensure_success, post_failure};
 
     fn denied() -> serde_json::Value {
         json!({
@@ -457,5 +554,44 @@ mod acl_check_tests {
             retry_after: None,
         };
         assert!(matches!(ensure_success(&other), Err(Error::Session(_))));
+    }
+
+    #[test]
+    fn failed_message_posts_hide_the_error_text_and_keep_the_status() {
+        let failed = ApiResponse {
+            status: 302,
+            body: json!({"error": {"message": "private message text"}}),
+            retry_after: None,
+        };
+        let error = post_failure(&failed);
+        match &error {
+            Error::Session(session::Error::Api {
+                status, message, ..
+            }) => {
+                assert_eq!(status, &302);
+                assert!(message.contains("object with keys"));
+                assert!(!message.contains("private message text"));
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        let denied = ApiResponse {
+            status: 403,
+            body: denied(),
+            retry_after: None,
+        };
+        assert!(matches!(post_failure(&denied), Error::AccessDenied));
+    }
+
+    #[test]
+    fn a_redirect_is_not_a_success() {
+        let redirect = ApiResponse {
+            status: 302,
+            body: json!({"location": "https://teams.cloud.microsoft/api/chatsvc/amer/v1/x/messages"}),
+            retry_after: None,
+        };
+        assert!(matches!(
+            ensure_success(&redirect),
+            Err(Error::Session(session::Error::Api { status: 302, .. }))
+        ));
     }
 }

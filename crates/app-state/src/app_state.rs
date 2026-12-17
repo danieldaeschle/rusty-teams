@@ -156,6 +156,8 @@ impl Mode {
 pub struct AppState {
     /// The account whose session this state shows: its folders, browser and keyring entries.
     pub account: Account,
+    /// The cache the `--database` flag names. Such a run is not held to one instance per account.
+    pub database: Option<std::path::PathBuf>,
     /// The session's managed sign-in browser on Linux and macOS.
     pub browser: Option<Arc<dyn BrowserControl>>,
     /// The session's WebView2 sign-in host, which also hosts task module dialogs.
@@ -436,6 +438,7 @@ impl AppState {
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
         let mut state = AppState {
             account: Account::default(),
+            database: None,
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,

@@ -1,8 +1,11 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 
+use app_base::channel_files::DownloadSource;
 use app_base::format::Zone;
-use chrono::NaiveDate;
-use teams_core::ImageRef;
+use chrono::{DateTime, NaiveDate, Utc};
+use gpui_kit::{App, Window};
+use teams_core::{FileCard, ImageRef};
 
 use crate::format;
 use crate::rows::{MessageRow, Row};
@@ -17,12 +20,23 @@ pub struct GalleryItem {
     pub caption: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct ViewerRequest {
     pub conversation_id: String,
     pub conversation_title: String,
     pub items: Vec<GalleryItem>,
     pub index: usize,
+    /// Set when the only item is a picture file; the viewer downloads it itself.
+    pub file: Option<PictureFile>,
+}
+
+/// A picture stored in OneDrive or SharePoint. Its gallery item holds the thumbnail.
+#[derive(Clone)]
+pub struct PictureFile {
+    pub card: FileCard,
+    pub source: DownloadSource,
+    /// Saves the file to the Downloads folder.
+    pub download: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
 /// A chat video clip that is already on disk, ready for the in-app player.
@@ -38,7 +52,7 @@ pub struct VideoClipRequest {
     pub declared_size: Option<(u32, u32)>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub enum MediaViewerRequest {
     Image(ViewerRequest),
     Video(VideoClipRequest),
@@ -55,10 +69,10 @@ pub fn caption_of(row: &MessageRow) -> String {
         .join(" ")
 }
 
-pub fn viewer_time_label(row: &MessageRow, today: NaiveDate, offset: impl Into<Zone>) -> String {
+pub fn viewer_time_label(time: DateTime<Utc>, today: NaiveDate, offset: impl Into<Zone>) -> String {
     let offset = offset.into();
-    let label = format::post_time_label(row.created_at, today, offset);
-    if offset.at(row.created_at).date_naive() == today {
+    let label = format::post_time_label(time, today, offset);
+    if offset.at(time).date_naive() == today {
         app_base::ui_locale::tr_with("state.viewer.today_time", &[("time", &label)])
     } else {
         label
@@ -76,7 +90,7 @@ pub fn collect_gallery(
         .filter(|message| !message.deleted)
         .flat_map(|message| {
             let caption = caption_of(message);
-            let time = viewer_time_label(message, today, offset);
+            let time = viewer_time_label(message.created_at, today, offset);
             let pictures = message
                 .images
                 .iter()
@@ -120,7 +134,7 @@ pub fn video_clip_request(
         conversation_title,
         sender_id: message.sender_id.clone(),
         author: message.author.clone(),
-        time: viewer_time_label(message, today, offset),
+        time: viewer_time_label(message.created_at, today, offset),
         caption: caption_of(message),
         declared_size: image.width.zip(image.height),
     })
@@ -131,7 +145,7 @@ mod tests {
     use chrono::FixedOffset;
     use std::collections::HashMap;
 
-    use chrono::{TimeZone, Utc};
+    use chrono::TimeZone;
     use store::MessageRecord;
 
     use super::*;

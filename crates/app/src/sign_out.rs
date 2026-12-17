@@ -22,13 +22,14 @@ use crate::app_state::AppState;
 const MARKER_FILE: &str = "sign-out-pending";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
-const ACCOUNT_ENTRIES: [&str; 6] = [
+const ACCOUNT_ENTRIES: [&str; 7] = [
     app_base::orgs::ORGS_FILE,
     app_base::account_context::CONTEXT_FILE,
     app_base::account_context::OS_SSO_REFUSED_FILE,
     "images",
     "images-personal",
     "banners",
+    crate::views::image_viewer::PICTURE_FOLDER,
 ];
 /// The WebView2 profiles of both contexts, in the data folder (Windows has no managed
 /// Chromium profile). Must match `WEBVIEW_FOLDER` in `crates/app/src/main.rs`.
@@ -434,6 +435,7 @@ mod tests {
             "images",
             "images-personal",
             "banners",
+            "opened-pictures",
         ] {
             assert!(is_account_entry(name), "{name}");
         }
@@ -451,6 +453,7 @@ mod tests {
             "cachex.sqlite3",
             "cache.sqlite3.bak",
             "sign-out-pending",
+            "cache.opened-pictures",
         ] {
             assert!(!is_account_entry(name), "{name}");
         }
