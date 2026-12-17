@@ -235,7 +235,16 @@ pub(crate) fn spawn_with_pipe(
                     libc::CLOSE_RANGE_CLOEXEC as libc::c_int,
                 );
                 if marked != 0 {
-                    for fd in (BROWSER_WRITES + 1)..1024 {
+                    let mut limits = libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: 0,
+                    };
+                    let max_fd = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limits) == 0 {
+                        limits.rlim_cur.min(i32::MAX as libc::rlim_t) as libc::c_int
+                    } else {
+                        65_536
+                    };
+                    for fd in (BROWSER_WRITES + 1)..max_fd {
                         let flags = libc::fcntl(fd, libc::F_GETFD);
                         if flags >= 0 {
                             let _ = libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
