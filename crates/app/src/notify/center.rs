@@ -177,6 +177,7 @@ pub struct NotificationCenter {
     #[cfg(target_os = "linux")]
     desktop_withdraw: Vec<String>,
     /// Withdraw every retained desktop notification on the next sync (the switch was turned on).
+    #[cfg(target_os = "linux")]
     desktop_clear_history: bool,
     #[cfg(target_os = "linux")]
     desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
@@ -299,6 +300,7 @@ impl NotificationCenter {
             desktop_targets: Default::default(),
             #[cfg(target_os = "linux")]
             desktop_withdraw: Vec::new(),
+            #[cfg(target_os = "linux")]
             desktop_clear_history: false,
             #[cfg(target_os = "linux")]
             desktop_avatar_cache: HashMap::new(),
@@ -490,6 +492,7 @@ impl NotificationCenter {
                 platform::stop_flash(native);
             }
             self.hide_all(cx);
+            #[cfg(target_os = "linux")]
             if self.settings.all_off {
                 // Messages that already left the stack are still in the desktop's history.
                 self.desktop_clear_history = true;
