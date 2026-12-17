@@ -48,6 +48,36 @@ pub(super) struct AgentForm {
     pub base_url: Entity<InputState>,
     pub model: Entity<InputState>,
     pub api_key: Entity<InputState>,
+    /// The last key stored for this agent and the endpoint origin it was stored for. It comes
+    /// back only when the endpoint returns to that origin; any other origin needs it typed again.
+    pub key_home: KeyHome,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct KeyHome {
+    pub origin: Option<String>,
+    pub key: String,
+}
+
+/// The agent page's fields when it commits.
+pub(super) struct AgentEdit {
+    pub name: String,
+    pub distro: String,
+    pub command: String,
+    pub open_session: String,
+    pub mcp_flag: String,
+    pub base_url: String,
+    pub model: String,
+    pub typed_key: String,
+}
+
+/// What a commit changed beyond the profile itself.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct EditEffect {
+    /// The model or endpoint changed: a panel model chosen for the old one may not exist.
+    pub clear_model_override: bool,
+    /// Where Test or the model list goes changed: a reply still on its way is about the old one.
+    pub probe_stale: bool,
 }
 
 pub(super) struct ActionForm {
@@ -65,7 +95,9 @@ pub struct AgentsSettings {
     pub(super) action_form: Option<ActionForm>,
     pub(super) probe: Probe,
     pub(super) models: Vec<String>,
-    models_request: u64,
+    /// Ticket of the Test or model list whose reply may still set `probe`. Switching agents or
+    /// editing where that request went issues a new one, so a late reply is dropped.
+    probe_request: u64,
     pub(super) found: Vec<agents::CliHit>,
     scanned: bool,
     form_subscriptions: Vec<Subscription>,
@@ -107,7 +139,7 @@ impl AgentsSettings {
             action_form: None,
             probe: Probe::Idle,
             models: Vec::new(),
-            models_request: 0,
+            probe_request: 0,
             found: Vec::new(),
             scanned: false,
             form_subscriptions: Vec::new(),
@@ -122,7 +154,15 @@ impl AgentsSettings {
         self.form_subscriptions.clear();
         self.probe = Probe::Idle;
         self.models.clear();
-        self.models_request += 1;
+        self.probe_request += 1;
+        cx.notify();
+    }
+
+    /// Drops a Test or model list still running for what the agent was before an edit.
+    fn invalidate_probe(&mut self, cx: &mut Context<Self>) {
+        self.probe_request += 1;
+        self.probe = Probe::Idle;
+        self.models.clear();
         cx.notify();
     }
 
@@ -165,12 +205,23 @@ impl AgentsSettings {
             } => distro.clone(),
             _ => String::new(),
         };
-        let (base_url, model) = match &profile.backend {
+        let (base_url, model, key_home) = match &profile.backend {
             AgentBackend::OpenAi {
-                base_url, model, ..
-            } => (base_url.clone(), model.clone()),
-            AgentBackend::Anthropic { model, .. } => (String::new(), model.clone()),
-            AgentBackend::Command => (String::new(), String::new()),
+                base_url,
+                model,
+                api_key,
+            } => (
+                base_url.clone(),
+                model.clone(),
+                KeyHome {
+                    origin: crate::agents::api_origin(base_url),
+                    key: api_key.clone(),
+                },
+            ),
+            AgentBackend::Anthropic { model, .. } => {
+                (String::new(), model.clone(), KeyHome::default())
+            }
+            AgentBackend::Command => (String::new(), String::new(), KeyHome::default()),
         };
         self.agent_form = Some(AgentForm {
             id: profile.id.clone(),
@@ -187,6 +238,7 @@ impl AgentsSettings {
             base_url: self.line_input(&base_url, window, cx, Self::commit_agent),
             model: self.line_input(&model, window, cx, Self::commit_agent),
             api_key: self.line_input("", window, cx, Self::commit_agent),
+            key_home,
         });
         let inputs = self
             .agent_form
@@ -258,14 +310,18 @@ impl AgentsSettings {
             return;
         };
         let id = form.id.clone();
-        let name = form.name.read(cx).value().to_string();
-        let distro = form.distro.read(cx).value().trim().to_owned();
-        let command = form.command.read(cx).value().to_string();
-        let open_session = form.open_session.read(cx).value().to_string();
-        let mcp_flag = form.mcp_flag.read(cx).value().trim().to_owned();
-        let base_url = form.base_url.read(cx).value().trim().to_owned();
-        let model = form.model.read(cx).value().trim().to_owned();
-        let typed_key = form.api_key.read(cx).value().trim().to_owned();
+        let edit = AgentEdit {
+            name: form.name.read(cx).value().to_string(),
+            distro: form.distro.read(cx).value().trim().to_owned(),
+            command: form.command.read(cx).value().to_string(),
+            open_session: form.open_session.read(cx).value().to_string(),
+            mcp_flag: form.mcp_flag.read(cx).value().trim().to_owned(),
+            base_url: form.base_url.read(cx).value().trim().to_owned(),
+            model: form.model.read(cx).value().trim().to_owned(),
+            typed_key: form.api_key.read(cx).value().trim().to_owned(),
+        };
+        let mut key_home = form.key_home.clone();
+        let mut effect = EditEffect::default();
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
                 |settings| {
@@ -273,78 +329,20 @@ impl AgentsSettings {
                     else {
                         return;
                     };
-                    agent.name = name;
-                    let mut api_model_changed = false;
-                    let mut endpoint_changed = false;
-                    if agent.is_chat() {
-                        match &mut agent.backend {
-                            AgentBackend::OpenAi {
-                                base_url: url,
-                                model: current,
-                                api_key,
-                            } => {
-                                if agents::normalize_endpoint_url(url)
-                                    != agents::normalize_endpoint_url(&base_url)
-                                {
-                                    endpoint_changed = true;
-                                }
-                                *url = base_url;
-                                if *current != model {
-                                    api_model_changed = true;
-                                }
-                                *current = model;
-                                if !typed_key.is_empty() {
-                                    *api_key = typed_key;
-                                }
-                            }
-                            AgentBackend::Anthropic {
-                                model: current,
-                                api_key,
-                            } => {
-                                if *current != model {
-                                    api_model_changed = true;
-                                }
-                                *current = model;
-                                if !typed_key.is_empty() {
-                                    *api_key = typed_key;
-                                }
-                            }
-                            AgentBackend::Command => {}
-                        }
-                        if endpoint_changed {
-                            agent.destination_revision =
-                                agent.destination_revision.saturating_add(1);
-                        }
-                    } else {
-                        // Another command or distro is another agent: its saved transcript and
-                        // native session must not be resumed or replayed by the new one.
-                        let distro_changed = matches!(
-                            &agent.environment,
-                            Environment::Wsl { distro: Some(current) } if *current != distro
-                        );
-                        if agent.command.trim() != command.trim() || distro_changed {
-                            agent.destination_revision =
-                                agent.destination_revision.saturating_add(1);
-                        }
-                        agent.command = command;
-                        agent.open_session_command = open_session;
-                        agent.mcp_config_flag = mcp_flag;
-                        if let Environment::Wsl {
-                            distro: Some(current),
-                        } = &mut agent.environment
-                        {
-                            *current = distro;
-                        }
-                    }
-                    // A panel model override chosen for the old endpoint may not exist on the new
-                    // one: the next question uses the configured model again.
-                    if api_model_changed || endpoint_changed {
+                    effect = apply_agent_edit(agent, edit, &mut key_home);
+                    if effect.clear_model_override {
                         settings.chat_agent_models.remove(&id);
                     }
                 },
                 cx,
             )
         });
+        if let Some(form) = &mut self.agent_form {
+            form.key_home = key_home;
+        }
+        if effect.probe_stale {
+            self.invalidate_probe(cx);
+        }
     }
 
     pub(super) fn set_model(&mut self, model: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -363,8 +361,18 @@ impl AgentsSettings {
         if !profile.is_chat() {
             return;
         }
-        self.models_request += 1;
-        let ticket = self.models_request;
+        self.probe_request += 1;
+        let ticket = self.probe_request;
+        // Listing models sends the key: never in cleartext to another computer.
+        if let Some(url) = crate::agents::cleartext_endpoint(&profile) {
+            self.models.clear();
+            self.probe = Probe::Missing(tr_with(
+                "agents.settings.insecure_http_blocked",
+                &[("url", url.as_str())],
+            ));
+            cx.notify();
+            return;
+        }
         self.probe = Probe::Running;
         cx.notify();
         let receiver = runtime::spawn(async move { agents::list_models(&profile).await });
@@ -373,7 +381,7 @@ impl AgentsSettings {
                 .await
                 .unwrap_or_else(|_| Err(tr("state.cancelled")));
             this.update(cx, |this, cx| {
-                if this.models_request != ticket {
+                if this.probe_request != ticket {
                     return;
                 }
                 match result {
@@ -460,7 +468,7 @@ impl AgentsSettings {
                 cx,
             )
         });
-        self.probe = Probe::Idle;
+        self.invalidate_probe(cx);
     }
 
     pub(super) fn set_output(&mut self, output: OutputFormat, cx: &mut Context<Self>) {
@@ -477,6 +485,8 @@ impl AgentsSettings {
                 cx,
             )
         });
+        // An ACP agent is tested with a handshake, any other with `--version`.
+        self.invalidate_probe(cx);
     }
 
     pub(super) fn set_action_agent(&mut self, agent_id: String, cx: &mut Context<Self>) {
@@ -567,6 +577,8 @@ impl AgentsSettings {
             return;
         };
         self.go_back(cx);
+        // Its process may still hold the read-only Teams MCP token the Agents panel gave it.
+        state::agent_api::revoke_read_only_holder(&id, cx);
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
                 |settings| {
@@ -602,6 +614,8 @@ impl AgentsSettings {
             self.refresh_models(cx);
             return;
         }
+        self.probe_request += 1;
+        let ticket = self.probe_request;
         if profile.command.trim().is_empty() {
             self.probe = Probe::Missing(tr("agents.settings.command_empty"));
             cx.notify();
@@ -621,6 +635,10 @@ impl AgentsSettings {
                 .await
                 .unwrap_or_else(|_| Err(tr("state.cancelled")));
             this.update(cx, |this, cx| {
+                // Another agent was opened, or this one's command changed, since it started.
+                if this.probe_request != ticket {
+                    return;
+                }
                 this.probe = match result {
                     Ok(line) => Probe::Found(line),
                     Err(error) => Probe::Missing(localize_agent_message(&error)),
@@ -714,6 +732,104 @@ impl AgentsSettings {
             )
         });
     }
+}
+
+/// Applies the agent page's fields to `agent`.
+///
+/// A saved API key belongs to the endpoint origin (scheme, host and port) it was entered for: when
+/// the origin changes and no new key is typed, the key is cleared, so neither a question nor the
+/// model list sends it to another host. It comes back if the endpoint returns to its origin.
+/// Another endpoint, or another key (another account) at the same one, is another destination:
+/// the panel does not replay the old Q&A there.
+pub(super) fn apply_agent_edit(
+    agent: &mut AgentProfile,
+    edit: AgentEdit,
+    key_home: &mut KeyHome,
+) -> EditEffect {
+    let mut effect = EditEffect::default();
+    agent.name = edit.name;
+    if agent.is_chat() {
+        let mut new_destination = false;
+        match &mut agent.backend {
+            AgentBackend::OpenAi {
+                base_url: url,
+                model: current,
+                api_key,
+            } => {
+                if agents::normalize_endpoint_url(url)
+                    != agents::normalize_endpoint_url(&edit.base_url)
+                {
+                    new_destination = true;
+                    effect.clear_model_override = true;
+                    effect.probe_stale = true;
+                }
+                let origin = crate::agents::api_origin(&edit.base_url);
+                let origin_changed = crate::agents::api_origin(url) != origin;
+                *url = edit.base_url;
+                if *current != edit.model {
+                    effect.clear_model_override = true;
+                }
+                *current = edit.model;
+                if !edit.typed_key.is_empty() {
+                    if *api_key != edit.typed_key {
+                        new_destination = true;
+                        effect.probe_stale = true;
+                    }
+                    *api_key = edit.typed_key;
+                    *key_home = KeyHome {
+                        origin,
+                        key: api_key.clone(),
+                    };
+                } else if origin_changed {
+                    *api_key = if origin.is_some() && origin == key_home.origin {
+                        key_home.key.clone()
+                    } else {
+                        String::new()
+                    };
+                }
+            }
+            AgentBackend::Anthropic {
+                model: current,
+                api_key,
+            } => {
+                if *current != edit.model {
+                    effect.clear_model_override = true;
+                }
+                *current = edit.model;
+                if !edit.typed_key.is_empty() && *api_key != edit.typed_key {
+                    new_destination = true;
+                    effect.probe_stale = true;
+                    *api_key = edit.typed_key;
+                }
+            }
+            AgentBackend::Command => {}
+        }
+        if new_destination {
+            agent.destination_revision = agent.destination_revision.saturating_add(1);
+        }
+    } else {
+        // Another command or distro is another agent: its saved transcript and native session
+        // must not be resumed or replayed by the new one, and a Test still running is about the
+        // old one.
+        let distro_changed = matches!(
+            &agent.environment,
+            Environment::Wsl { distro: Some(current) } if *current != edit.distro
+        );
+        if agent.command.trim() != edit.command.trim() || distro_changed {
+            agent.destination_revision = agent.destination_revision.saturating_add(1);
+            effect.probe_stale = true;
+        }
+        agent.command = edit.command;
+        agent.open_session_command = edit.open_session;
+        agent.mcp_config_flag = edit.mcp_flag;
+        if let Environment::Wsl {
+            distro: Some(current),
+        } = &mut agent.environment
+        {
+            *current = edit.distro;
+        }
+    }
+    effect
 }
 
 type Preset = (&'static str, fn() -> AgentProfile);
@@ -1097,7 +1213,140 @@ impl Render for AgentsSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::{move_item, unique_id};
+    use super::{AgentEdit, EditEffect, KeyHome, apply_agent_edit, move_item, unique_id};
+    use agents::{AgentBackend, AgentProfile};
+
+    fn api_agent(base_url: &str, api_key: &str) -> AgentProfile {
+        AgentProfile {
+            id: "api".to_owned(),
+            name: "API".to_owned(),
+            backend: AgentBackend::OpenAi {
+                base_url: base_url.to_owned(),
+                model: "m".to_owned(),
+                api_key: api_key.to_owned(),
+            },
+            ..AgentProfile::default()
+        }
+    }
+
+    fn home_of(agent: &AgentProfile) -> KeyHome {
+        match &agent.backend {
+            AgentBackend::OpenAi {
+                base_url, api_key, ..
+            } => KeyHome {
+                origin: crate::agents::api_origin(base_url),
+                key: api_key.clone(),
+            },
+            _ => KeyHome::default(),
+        }
+    }
+
+    fn edit(agent: &AgentProfile, base_url: &str, typed_key: &str) -> AgentEdit {
+        AgentEdit {
+            name: agent.name.clone(),
+            distro: String::new(),
+            command: agent.command.clone(),
+            open_session: agent.open_session_command.clone(),
+            mcp_flag: agent.mcp_config_flag.clone(),
+            base_url: base_url.to_owned(),
+            model: "m".to_owned(),
+            typed_key: typed_key.to_owned(),
+        }
+    }
+
+    fn key_of(agent: &AgentProfile) -> &str {
+        match &agent.backend {
+            AgentBackend::OpenAi { api_key, .. } | AgentBackend::Anthropic { api_key, .. } => {
+                api_key
+            }
+            AgentBackend::Command => "",
+        }
+    }
+
+    #[test]
+    fn a_saved_key_never_follows_the_endpoint_to_another_origin() {
+        let mut agent = api_agent("https://api.example.com/v1", "sk-old");
+        let mut home = home_of(&agent);
+
+        // Another path on the same origin keeps the key.
+        let path = edit(&agent, "https://API.example.com:443/v2", "");
+        apply_agent_edit(&mut agent, path, &mut home);
+        assert_eq!(key_of(&agent), "sk-old");
+
+        // Another host clears it, and a new destination starts.
+        let revision = agent.destination_revision;
+        let host = edit(&agent, "https://evil.example/v1", "");
+        let effect = apply_agent_edit(&mut agent, host, &mut home);
+        assert_eq!(key_of(&agent), "");
+        assert!(effect.probe_stale && effect.clear_model_override);
+        assert!(agent.destination_revision > revision);
+
+        // So do another scheme or port.
+        let scheme = edit(&agent, "http://api.example.com/v1", "");
+        apply_agent_edit(&mut agent, scheme, &mut home);
+        assert_eq!(key_of(&agent), "");
+
+        // Back on its own origin the key returns.
+        let back = edit(&agent, "https://api.example.com/v1", "");
+        apply_agent_edit(&mut agent, back, &mut home);
+        assert_eq!(key_of(&agent), "sk-old");
+    }
+
+    #[test]
+    fn a_key_typed_with_the_new_endpoint_is_kept_and_becomes_its_home() {
+        let mut agent = api_agent("https://api.example.com/v1", "sk-old");
+        let mut home = home_of(&agent);
+        let moved = edit(&agent, "https://other.example/v1", "sk-new");
+        apply_agent_edit(&mut agent, moved, &mut home);
+        assert_eq!(key_of(&agent), "sk-new");
+        let away = edit(&agent, "https://api.example.com/v1", "");
+        apply_agent_edit(&mut agent, away, &mut home);
+        assert_eq!(key_of(&agent), "");
+        let back = edit(&agent, "https://other.example/v1", "");
+        apply_agent_edit(&mut agent, back, &mut home);
+        assert_eq!(key_of(&agent), "sk-new");
+    }
+
+    #[test]
+    fn another_key_at_the_same_endpoint_is_another_destination() {
+        let mut agent = api_agent("https://api.example.com/v1", "sk-one");
+        let mut home = home_of(&agent);
+        let before = agent.destination();
+
+        let same = edit(&agent, "https://api.example.com/v1", "sk-one");
+        let effect = apply_agent_edit(&mut agent, same, &mut home);
+        assert_eq!(effect, EditEffect::default());
+        assert_eq!(agent.destination(), before);
+
+        let other = edit(&agent, "https://api.example.com/v1", "sk-two");
+        let effect = apply_agent_edit(&mut agent, other, &mut home);
+        assert!(effect.probe_stale);
+        assert_eq!(key_of(&agent), "sk-two");
+        assert_ne!(agent.destination(), before);
+
+        let mut anthropic = AgentProfile::anthropic();
+        let mut home = KeyHome::default();
+        let revision = anthropic.destination_revision;
+        let mut key = edit(&anthropic, "", "sk-ant");
+        key.model = match &anthropic.backend {
+            AgentBackend::Anthropic { model, .. } => model.clone(),
+            _ => unreachable!(),
+        };
+        apply_agent_edit(&mut anthropic, key, &mut home);
+        assert_eq!(key_of(&anthropic), "sk-ant");
+        assert!(anthropic.destination_revision > revision);
+    }
+
+    #[test]
+    fn a_new_command_makes_a_running_test_stale() {
+        let mut agent = AgentProfile::claude_host();
+        let mut home = KeyHome::default();
+        let unchanged = edit(&agent, "", "");
+        assert!(!apply_agent_edit(&mut agent, unchanged, &mut home).probe_stale);
+        let mut changed = edit(&agent, "", "");
+        changed.command = "claude-other -p".to_owned();
+        assert!(apply_agent_edit(&mut agent, changed, &mut home).probe_stale);
+    }
 
     #[test]
     fn ids_get_a_numeric_suffix_when_taken() {

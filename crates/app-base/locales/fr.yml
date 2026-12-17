@@ -1191,6 +1191,7 @@ agents:
     extra_args_hint: "Ajoutés après la commande de l'agent."
     found: "Trouvé : %{line}"
     host: "Cet ordinateur"
+    insecure_http_blocked: "Modèles non chargés : %{url} utilise http:// non chiffré, ce qui exposerait la clé API sur le réseau. Utilisez https://, ou http:// uniquement vers cet ordinateur (localhost)."
     installed_models: "Modèles installés"
     installed_models_hint: "Chargés depuis le point de terminaison. Le choix remplit le champ Modèle."
     label: "Libellé"
@@ -1643,8 +1644,8 @@ conversation:
     handoff_rollback_failed: "La session d'agent enregistrée reste détachée car l'annulation du transfert a échoué (%{error}). Rouvrez la conversation ou cliquez sur Ouvrir dans le terminal pour réessayer de la restaurer."
     handoff_cancel_rollback_failed: "La session d'agent enregistrée reste détachée après l'annulation du transfert (%{error}). Rouvrez la conversation pour réessayer de la restaurer."
     history_save_failed: "Impossible d'enregistrer l'historique de la conversation d'agent : %{error}"
-    codex_profile_ignored: "Le panneau Agents exécute %{name} sans son profil Codex \"%{profile}\" : codex app-server n'accepte pas les profils. Choisissez le modèle dans le menu des modèles du panneau."
-    insecure_http_warning: "%{name} utilise http:// non chiffré (%{url}). Les identifiants et le contexte de la conversation Teams peuvent être visibles sur le réseau."
+    codex_profile_unsupported: "Non envoyé : le panneau Agents ne peut pas appliquer le profil Codex \"%{profile}\" de %{name} (codex app-server n'accepte pas les profils), la question pourrait donc aller à un autre modèle ou fournisseur. Utilisez un agent Codex dont la commande ne nomme aucun profil, et choisissez le modèle dans le menu des modèles du panneau."
+    insecure_http_blocked: "Non envoyé : %{name} utilise http:// non chiffré (%{url}), ce qui exposerait la clé API et la conversation Teams sur le réseau. Utilisez https://, ou http:// uniquement vers cet ordinateur (localhost)."
   notes:
     text: "Cette conversation est juste pour vous... avec vous. Utilisez-la pour vos brouillons, envoyez-vous des fichiers ou découvrez un peu mieux les fonctionnalités de la conversation."
     title: "Voici votre espace"

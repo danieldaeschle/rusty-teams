@@ -1191,6 +1191,7 @@ agents:
     extra_args_hint: "Dodawane po poleceniu agenta."
     found: "Znaleziono: %{line}"
     host: "Ten komputer"
+    insecure_http_blocked: "Nie wczytano modeli: %{url} używa nieszyfrowanego http://, przez co klucz API byłby widoczny w sieci. Użyj https:// albo http:// tylko do tego komputera (localhost)."
     installed_models: "Zainstalowane modele"
     installed_models_hint: "Wczytane z punktu końcowego. Wybór wypełnia pole Model."
     label: "Etykieta"
@@ -1643,8 +1644,8 @@ conversation:
     handoff_rollback_failed: "Zapisana sesja agenta pozostaje odłączona, ponieważ wycofanie przekazania nie powiodło się (%{error}). Otwórz czat ponownie lub kliknij Otwórz sesję w terminalu, aby spróbować przywrócić ją ponownie."
     handoff_cancel_rollback_failed: "Zapisana sesja agenta pozostaje odłączona po anulowaniu przekazania (%{error}). Otwórz czat ponownie, aby spróbować ją przywrócić."
     history_save_failed: "Nie udało się zapisać historii czatu agenta: %{error}"
-    codex_profile_ignored: "Panel Agentów uruchamia %{name} bez profilu Codex \"%{profile}\": codex app-server nie obsługuje profili. Wybierz model w menu modeli panelu."
-    insecure_http_warning: "%{name} używa nieszyfrowanego http:// (%{url}). Dane uwierzytelniające i kontekst czatu Teams mogą być widoczne w sieci."
+    codex_profile_unsupported: "Nie wysłano: panel Agentów nie może zastosować profilu Codex \"%{profile}\" agenta %{name} (codex app-server nie obsługuje profili), więc pytanie mogłoby trafić do innego modelu lub dostawcy. Użyj agenta Codex, którego polecenie nie wskazuje profilu, i wybierz model w menu modeli panelu."
+    insecure_http_blocked: "Nie wysłano: %{name} używa nieszyfrowanego http:// (%{url}), przez co klucz API i czat Teams byłyby widoczne w sieci. Użyj https:// albo http:// tylko do tego komputera (localhost)."
   notes:
     text: "Ten czat jest tylko dla Ciebie... z Tobą. Używaj go na wersje robocze, wysyłaj sobie pliki albo lepiej poznaj funkcje czatu."
     title: "To jest Twoje miejsce"
