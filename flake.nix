@@ -33,9 +33,8 @@
       package =
         pkgs:
         let
-          inherit (pkgs) rustPlatform;
-          isLinux = pkgs.stdenv.hostPlatform.isLinux;
-          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+          inherit (pkgs) rustPlatform stdenv;
+          inherit (stdenv.hostPlatform) isLinux isDarwin;
           # The libwebrtc artifact's hermetic libc++ needs clang 21 (check_clang_version in
           # vendor/webrtc-sys/build.rs). cargoBuildHook takes CC, CXX, HOST_CC and the linker
           # from the default stdenv, so it is rebuilt on the clang 21 one.
