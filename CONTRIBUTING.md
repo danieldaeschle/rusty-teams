@@ -54,7 +54,7 @@ Build setup is in the [README](README.md#build-from-source), the Windows cross b
 
 ## Translations
 
-App strings are `crates/app-base/locales/<code>.yml`. `en.yml` is the source. Copy it to a new code, translate the values, and leave the keys and `%{placeholders}` as they are. Keep each value on one line. A missing key stays English. Set `meta.native_name` to the language's own name (`Français`, not `French` and not `English`). Settings lists every language file compiled into the app, under that name, after the next build. German in this repository uses Swiss spelling (`ss`, never `ß`).
+App strings are `crates/app-base/locales/<code>.yml`. `en.yml` is the source. Copy it to a new code, translate the values, and leave the keys and `%{placeholders}` as they are. Keep each value on one line. A new language may start incomplete: add it to `PARTIAL_LOCALES` in `crates/app-base/src/ui_locale.rs`, and its missing keys stay English. Every other language has every key, and a test keeps it that way: **a change that adds a key to `en.yml` adds it to each complete language too.** Once a partial language has every key, the test asks you to take it off the list. Set `meta.native_name` to the language's own name (`Français`, not `French` and not `English`). Settings lists every language file compiled into the app, under that name, after the next build. German in this repository uses Swiss spelling (`ss`, never `ß`).
 
 ## Code
 
