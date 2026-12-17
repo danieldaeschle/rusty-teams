@@ -6,9 +6,9 @@ name: Packaging lint
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/packaging-lint.yml", "packaging/**"]
+    paths: [".github/workflows/packaging-lint.yml", "packaging/**", "site/install"]
   pull_request:
-    paths: [".github/workflows/packaging-lint.yml", "packaging/**"]
+    paths: [".github/workflows/packaging-lint.yml", "packaging/**", "site/install"]
   workflow_dispatch:
 
 permissions:
@@ -33,7 +33,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y shellcheck desktop-file-utils appstream
 
       - name: shellcheck
-        run: shellcheck packaging/env.sh packaging/linux/*.sh packaging/linux/AppRun
+        run: shellcheck packaging/env.sh packaging/linux/*.sh packaging/linux/AppRun site/install
 
       - name: Desktop entry and AppStream metadata
         run: |
