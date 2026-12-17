@@ -253,6 +253,17 @@ settings:
     sign_in_browser_detail: "Teams działa we własnym profilu tej przeglądarki, ukrytym po zalogowaniu. Automatycznie wybiera domyślną przeglądarkę, jeśli opiera się na Chromium lub Firefoksie. Zmiana uruchamia aplikację ponownie."
     sign_in_browser_port_note: "Ta przeglądarka utrzymuje otwarty lokalny port debugowania, przez który inne programy na tym komputerze mogą sterować Twoją sesją Teams. Przeglądarka oparta na Chromium tego unika."
     sign_in_browser_automatic: Automatycznie
+    sign_in_browser_other: Inna przeglądarka…
+    sign_in_browser_path: Ścieżka przeglądarki
+    sign_in_browser_path_detail: "Ścieżka do pliku wykonywalnego przeglądarki opartej na Firefoksie lub Chromium albo do pakietu .app macOS. Użyj jej dla przeglądarki na innym dysku lub poza skanowanymi folderami."
+    sign_in_browser_path_placeholder: Ścieżka do pliku wykonywalnego przeglądarki lub pakietu .app
+    sign_in_browser_path_use: Użyj tej przeglądarki
+    sign_in_browser_path_empty: Wpisz ścieżkę przeglądarki.
+    sign_in_browser_path_not_found: Nie znaleziono przeglądarki pod tą ścieżką.
+    sign_in_browser_path_not_executable: Pliku pod tą ścieżką nie można uruchomić.
+    sign_in_browser_path_unsupported: To nie jest obsługiwana przeglądarka oparta na Chromium lub Firefoksie.
+    sign_in_browser_path_save_failed: Nie udało się zapisać wyboru przeglądarki.
+    sign_in_browser_restart_failed: Nie udało się ponownie uruchomić aplikacji, aby użyć nowej przeglądarki.
     external_browser: Przeglądarka dla linków i logowania Google
     external_browser_detail: Nie zmienia przeglądarki sesji Teams.
     external_browser_system: Domyślna systemowa
