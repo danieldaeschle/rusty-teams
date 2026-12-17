@@ -453,6 +453,7 @@ mod tests {
             "cachex.sqlite3",
             "cache.sqlite3.bak",
             "sign-out-pending",
+            "cache.opened-pictures",
         ] {
             assert!(!is_account_entry(name), "{name}");
         }

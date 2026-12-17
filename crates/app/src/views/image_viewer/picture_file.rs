@@ -36,15 +36,32 @@ const DRAWN_MAX_SIDE: u32 = if cfg!(target_os = "linux") {
 };
 /// GPUI draws four bytes per pixel, whatever the file has. A tiny gray PNG can have 16384 x 16384.
 const DRAWN_MAX_BYTES: u64 = 256 * 1024 * 1024;
-/// In the account's data folder, so a sign-out removes it.
 pub const PICTURE_FOLDER: &str = "opened-pictures";
 const ABANDONED_AFTER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// In the account's data folder, so a sign-out removes it. A run with `--database` can go on during a
+/// sign-out and would fill the folder again, so it has one of its own beside its database. Like that
+/// database, it stays after a sign-out.
+fn picture_folder(account: &Account, database: Option<&Path>) -> Option<PathBuf> {
+    match database {
+        Some(database) => Some(database.with_extension(PICTURE_FOLDER)),
+        None => Some(account.data_local_dir()?.join(PICTURE_FOLDER)),
+    }
+}
+
+/// Where the viewer saves; `None` for the system's temporary files, as in the demo.
+fn save_folder(state: &AppState) -> Option<PathBuf> {
+    if state.mode.demo {
+        return None;
+    }
+    picture_folder(&state.account, state.database.as_deref())
+}
+
 /// Removes the pictures that were handed to another app, or left by a crash, a week after their last
 /// change: the other app may still have one open, or have saved into it.
-pub fn remove_opened_pictures(account: &Account) {
-    if let Some(folder) = account.data_local_dir() {
-        remove_abandoned(&folder.join(PICTURE_FOLDER), SystemTime::now());
+pub fn remove_opened_pictures(account: &Account, database: Option<&Path>) {
+    if let Some(folder) = picture_folder(account, database) {
+        remove_abandoned(&folder, SystemTime::now());
     }
 }
 
@@ -121,12 +138,8 @@ impl OpenFile {
         };
         let (demo, engine, parent) = {
             let state = app.read(cx);
-            let parent = state.account.data_local_dir();
-            (state.mode.demo, state.engine.clone(), parent)
+            (state.mode.demo, state.engine.clone(), save_folder(state))
         };
-        let parent = parent
-            .filter(|_| !demo)
-            .map(|folder| folder.join(PICTURE_FOLDER));
         if card.size.is_some_and(|size| size > PICTURE_MAX_BYTES) {
             open.phase = Phase::Refused(too_large_text(PICTURE_MAX_BYTES));
             return open;
@@ -322,11 +335,17 @@ fn save(bytes: &[u8], name: &str, parent: Option<&Path>) -> Option<SavedPicture>
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
+    use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     use image::ImageFormat;
+    use store::account::Account;
 
-    use super::{ABANDONED_AFTER, DRAWN_MAX_SIDE, drawn_size, frame_count, remove_abandoned, save};
+    use super::{
+        ABANDONED_AFTER, DRAWN_MAX_SIDE, PICTURE_FOLDER, drawn_size, frame_count, remove_abandoned,
+        save, save_folder,
+    };
+    use crate::app_state::{AppState, Mode};
 
     /// A 4x2 JPEG whose EXIF data asks for `orientation`.
     fn jpeg_with_orientation(orientation: u8) -> Vec<u8> {
@@ -416,6 +435,22 @@ mod tests {
         assert!(saved.original.exists());
         remove_abandoned(&folder, now + ABANDONED_AFTER + Duration::from_secs(60));
         assert!(!saved.original.exists());
+    }
+
+    #[test]
+    fn a_run_with_a_custom_database_saves_beside_it_and_not_in_the_folder_of_the_account() {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        state.account = Account::named("picture-folder-test").unwrap();
+        let data = state.account.data_local_dir().unwrap();
+        assert_eq!(save_folder(&state), Some(data.join(PICTURE_FOLDER)));
+        state.database = Some(data.join("cache.sqlite3"));
+        assert_eq!(
+            save_folder(&state),
+            Some(data.join("cache.opened-pictures"))
+        );
+        state.mode.demo = true;
+        assert_eq!(save_folder(&state), None);
     }
 
     /// A GIF of `frames` frames of one pixel on a canvas of `side` x `side`.
