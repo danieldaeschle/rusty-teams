@@ -127,11 +127,18 @@ fn day_name(weekday: Weekday) -> &'static str {
 
 fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Value {
     match &event.time_zone_name {
-        Some(time_zone_name) => json!({
-            "dateTime": local.format(GRAPH_TIME_FORMAT).to_string(),
-            "timeZone": time_zone_name,
-        }),
-        None => json!({
+        Some(time_zone_name)
+            if event.repeat != Repeat::Never
+                || crate::ical::resolve_tzid(time_zone_name)
+                    .and_then(|zone| local.and_local_timezone(zone).single())
+                    .is_some_and(|zoned| zoned.with_timezone(&Utc) == utc) =>
+        {
+            json!({
+                "dateTime": local.format(GRAPH_TIME_FORMAT).to_string(),
+                "timeZone": time_zone_name,
+            })
+        }
+        _ => json!({
             "dateTime": utc.format(GRAPH_TIME_FORMAT).to_string(),
             "timeZone": TIME_ZONE,
         }),
@@ -586,6 +593,42 @@ mod tests {
             repeat,
             details: String::new(),
             show_as: ShowAs::Busy,
+        }
+    }
+
+    #[test]
+    fn a_one_time_meeting_keeps_its_instant_when_the_mailbox_zone_differs() {
+        let event = zoned(Repeat::Never, local(2026, 10, 14, 11, 30), -7);
+        for body in [
+            new_event_body(&event),
+            new_event_body_with_join(&event, "https://teams.example.invalid/join"),
+        ] {
+            assert_eq!(
+                body["start"],
+                json!({"dateTime": "2026-10-14T18:30:00", "timeZone": "UTC"})
+            );
+            assert_eq!(
+                body["end"],
+                json!({"dateTime": "2026-10-14T19:00:00", "timeZone": "UTC"})
+            );
+        }
+        let matching = zoned(Repeat::Never, local(2026, 10, 14, 11, 30), 2);
+        assert_eq!(
+            new_event_body(&matching)["start"]["timeZone"],
+            "W. Europe Standard Time"
+        );
+    }
+
+    #[test]
+    fn a_one_time_meeting_keeps_either_instant_of_a_repeated_hour() {
+        for (offset, start_utc) in [(-4, "05:15:00"), (-5, "06:15:00")] {
+            let mut event = zoned(Repeat::Never, local(2026, 11, 1, 1, 15), offset);
+            event.time_zone_name = Some("Eastern Standard Time".into());
+            let body = new_event_body(&event);
+            assert_eq!(
+                body["start"],
+                json!({"dateTime": format!("2026-11-01T{start_utc}"), "timeZone": "UTC"})
+            );
         }
     }
 
