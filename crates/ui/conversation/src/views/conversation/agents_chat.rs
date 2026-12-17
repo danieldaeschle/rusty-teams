@@ -46,6 +46,31 @@ enum AgentsStop {
     Api(tokio::task::AbortHandle),
 }
 
+fn stop_request(stop: Option<AgentsStop>) {
+    match stop {
+        Some(AgentsStop::Cli(stop)) => {
+            let _ = stop.send(());
+        }
+        Some(AgentsStop::Api(handle)) => handle.abort(),
+        None => {}
+    }
+}
+
+#[derive(Default)]
+struct AgentsStopGuard(Option<AgentsStop>);
+
+impl AgentsStopGuard {
+    fn take(&mut self) -> Option<AgentsStop> {
+        self.0.take()
+    }
+}
+
+impl Drop for AgentsStopGuard {
+    fn drop(&mut self) {
+        stop_request(self.0.take());
+    }
+}
+
 #[derive(Default)]
 pub(super) struct AgentsChatPane {
     open: bool,
@@ -53,7 +78,8 @@ pub(super) struct AgentsChatPane {
     input: Option<Entity<InputState>>,
     scroll: ScrollHandle,
     generation: u64,
-    stop: Option<AgentsStop>,
+    stop: AgentsStopGuard,
+    active_agent: Option<agents::AgentProfile>,
     _input_events: Option<Subscription>,
 }
 
@@ -188,6 +214,7 @@ impl ConversationView {
     pub(super) fn toggle_agents_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.agents_chat.open = !self.agents_chat.open;
         if self.agents_chat.open {
+            self.agents_chat.active_agent = crate::agents::chat_agent_profile(cx);
             self.ensure_agents_input(window, cx);
             self.channel_details_open = false;
             self.find_panel = None;
@@ -207,13 +234,23 @@ impl ConversationView {
     }
 
     fn stop_agents_chat(&mut self) {
-        match self.agents_chat.stop.take() {
-            Some(AgentsStop::Cli(stop)) => {
-                let _ = stop.send(());
-            }
-            Some(AgentsStop::Api(handle)) => handle.abort(),
-            None => {}
+        stop_request(self.agents_chat.stop.take());
+    }
+
+    /// Resets the pane when its selected profile changes (id, backend or fallback agent).
+    pub(super) fn sync_agents_chat_agent(&mut self, cx: &mut Context<Self>) -> bool {
+        let current = crate::agents::chat_agent_profile(cx);
+        let changed = self.agents_chat.active_agent.as_ref() != current.as_ref()
+            && (self.agents_chat.open
+                || !self.agents_chat.turns.is_empty()
+                || self.agents_chat.active_agent.is_some());
+        if changed {
+            self.stop_agents_chat();
+            self.agents_chat.turns.clear();
+            self.agents_chat.generation += 1;
+            self.agents_chat.active_agent = current;
         }
+        changed
     }
 
     pub(super) fn reset_agents_chat(&mut self) {
@@ -245,6 +282,7 @@ impl ConversationView {
                 runs.update_settings(|settings| settings.chat_agent_id = agent_id.clone(), cx)
             });
         }
+        self.agents_chat.active_agent = crate::agents::chat_agent_profile(cx);
         self.stop_agents_chat();
         self.agents_chat.turns.clear();
         self.agents_chat.generation += 1;
@@ -281,6 +319,7 @@ impl ConversationView {
             return;
         };
         let failed = failed_answer(&profile.name);
+        self.agents_chat.active_agent = Some(profile.clone());
         let (chat, thread) = {
             let state = self.app.read(cx);
             (
@@ -288,7 +327,7 @@ impl ConversationView {
                 message_context::recent_thread(state, &chat_id),
             )
         };
-        let user_prompt = agents::build_chat_prompt(&chat, &thread, &history, &prompt);
+        let user_prompt = agents::build_chat_prompt(&chat_id, &chat, &thread, &history, &prompt);
         let endpoint = crate::agents::mcp_bridge::endpoint(cx);
         if profile.is_chat() {
             let (receiver, abort) = runtime::spawn_abortable(async move {
@@ -302,7 +341,7 @@ impl ConversationView {
                     Err(_) => Err(tr("conversation.agents.timed_out")),
                 }
             });
-            self.agents_chat.stop = Some(AgentsStop::Api(abort));
+            self.agents_chat.stop = AgentsStopGuard(Some(AgentsStop::Api(abort)));
             cx.spawn(async move |this, cx| {
                 let answer = match receiver.await {
                     Ok(Ok(text)) => Ok(text),
@@ -326,7 +365,7 @@ impl ConversationView {
         let cli_prompt = format!("{}\n\n{user_prompt}", agents::CHAT_ASK_SYSTEM);
         let action = agents::AgentAction::ask_chat(&profile.id);
         let (stop_sender, stop_receiver) = tokio::sync::oneshot::channel();
-        self.agents_chat.stop = Some(AgentsStop::Cli(stop_sender));
+        self.agents_chat.stop = AgentsStopGuard(Some(AgentsStop::Cli(stop_sender)));
         let receiver = runtime::spawn(async move {
             run_cli_question(
                 profile,

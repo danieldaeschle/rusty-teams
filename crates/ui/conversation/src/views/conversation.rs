@@ -1716,8 +1716,9 @@ impl ConversationView {
                 self.reset_agents_chat();
             }
         }
+        let agent_changed = self.sync_agents_chat_agent(cx);
         self.remeasure_rows_of(&changed, cx);
-        if snapshot_changed || any_running || mode_changed {
+        if snapshot_changed || any_running || mode_changed || agent_changed {
             cx.notify();
         }
     }
