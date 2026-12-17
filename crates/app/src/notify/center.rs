@@ -493,7 +493,7 @@ impl NotificationCenter {
             }
             self.hide_all(cx);
             #[cfg(target_os = "linux")]
-            if self.settings.all_off {
+            if self.settings.all_off && self.desktop.is_some() {
                 // Messages that already left the stack are still in the desktop's history.
                 self.desktop_clear_history = true;
                 self.desktop_history = Default::default();
