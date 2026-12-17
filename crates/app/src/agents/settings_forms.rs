@@ -260,8 +260,8 @@ impl AgentsSettings {
             }
             AgentBackend::Command => false,
         };
-        // The address changed after the key was typed, so it was not stored for the new one.
-        let key_left_behind = !key_saved && !form_state.api_key.read(cx).value().trim().is_empty();
+        // The key was entered for another address, so it is not used for this one.
+        let key_left_behind = !key_saved && !form_state.key_home.key.is_empty();
         let model_problem = problems.iter().find_map(|problem| match problem {
             agents::SettingsProblem::EmptyModel { agent_id } if agent_id == &profile.id => {
                 Some(tr("agents.settings.choose_model"))

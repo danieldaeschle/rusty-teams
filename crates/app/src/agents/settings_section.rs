@@ -81,6 +81,8 @@ pub(super) struct EditEffect {
     pub clear_model_override: bool,
     /// Where Test or the model list goes changed: a reply still on its way is about the old one.
     pub probe_stale: bool,
+    /// The endpoint moved to another origin: what the key field shows was typed for the old one.
+    pub typed_key_stale: bool,
 }
 
 pub(super) struct ActionForm {
@@ -238,7 +240,7 @@ impl AgentsSettings {
                 Self::commit_agent,
             ),
             mcp_flag: self.line_input(&profile.mcp_config_flag, window, cx, Self::commit_agent),
-            base_url: self.line_input(&base_url, window, cx, Self::commit_agent),
+            base_url: self.base_url_input(&base_url, window, cx),
             model: self.line_input(&model, window, cx, Self::commit_agent),
             api_key: self.line_input("", window, cx, Self::commit_api_key),
             key_home,
@@ -256,6 +258,35 @@ impl AgentsSettings {
             self.refresh_models(cx);
         }
         cx.notify();
+    }
+
+    /// The key field empties as soon as the address moves to another origin. Left filled, editing
+    /// one letter of the old key would store it for the new address and send it there.
+    fn base_url_input(
+        &mut self,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let value = value.to_owned();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+        self.form_subscriptions.push(cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let effect = this.commit_agent_with_key(String::new(), cx);
+                if effect.typed_key_stale
+                    && let Some(form) = &this.agent_form
+                {
+                    form.api_key
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            },
+        ));
+        input
     }
 
     fn watch_model_refresh(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) {
@@ -322,9 +353,9 @@ impl AgentsSettings {
         self.commit_agent_with_key(typed_key.unwrap_or_default(), cx);
     }
 
-    fn commit_agent_with_key(&mut self, typed_key: String, cx: &mut Context<Self>) {
+    fn commit_agent_with_key(&mut self, typed_key: String, cx: &mut Context<Self>) -> EditEffect {
         let Some(form) = &self.agent_form else {
-            return;
+            return EditEffect::default();
         };
         let id = form.id.clone();
         let edit = AgentEdit {
@@ -360,6 +391,7 @@ impl AgentsSettings {
         if effect.probe_stale {
             self.invalidate_probe(cx);
         }
+        effect
     }
 
     pub(super) fn set_model(&mut self, model: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -831,6 +863,7 @@ pub(super) fn apply_agent_edit(
                         key: api_key.clone(),
                     };
                 } else if origin_changed {
+                    effect.typed_key_stale = true;
                     *api_key = if origin.is_some() && origin == key_home.origin {
                         key_home.key.clone()
                     } else {
@@ -1263,11 +1296,18 @@ impl Render for AgentsSettings {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::{
-        AgentEdit, EditEffect, KeyHome, apply_agent_edit, move_item, set_agent_environment,
-        set_agent_output, unique_id,
+        AgentEdit, AgentsSettings, EditEffect, KeyHome, apply_agent_edit, move_item,
+        set_agent_environment, set_agent_output, unique_id,
     };
+    use crate::agents::AgentRuns;
+    use crate::app_state::{AppState, Mode};
     use agents::{AgentBackend, AgentProfile, Environment, OutputFormat};
+    use gpui_kit::component::input::InputState;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+    use store::Store;
 
     fn api_agent(base_url: &str, api_key: &str) -> AgentProfile {
         AgentProfile {
@@ -1323,15 +1363,16 @@ mod tests {
 
         // Another path on the same origin keeps the key.
         let path = edit(&agent, "https://API.example.com:443/v2", "");
-        apply_agent_edit(&mut agent, path, &mut home);
+        let effect = apply_agent_edit(&mut agent, path, &mut home);
         assert_eq!(key_of(&agent), "sk-old");
+        assert!(!effect.typed_key_stale);
 
         // Another host clears it, and a new destination starts.
         let revision = agent.destination_revision;
         let host = edit(&agent, "https://evil.example/v1", "");
         let effect = apply_agent_edit(&mut agent, host, &mut home);
         assert_eq!(key_of(&agent), "");
-        assert!(effect.probe_stale && effect.clear_model_override);
+        assert!(effect.probe_stale && effect.clear_model_override && effect.typed_key_stale);
         assert!(agent.destination_revision > revision);
 
         // So do another scheme or port.
@@ -1343,6 +1384,54 @@ mod tests {
         let back = edit(&agent, "https://api.example.com/v1", "");
         apply_agent_edit(&mut agent, back, &mut home);
         assert_eq!(key_of(&agent), "sk-old");
+    }
+
+    #[gpui_kit::test]
+    fn a_typed_key_leaves_the_field_when_the_address_moves(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let runs = cx.new(|cx| AgentRuns::new(app, cx));
+        // Plain HTTP to another computer is refused, so opening the page lists no models here.
+        runs.update(cx, |runs, cx| {
+            runs.update_settings(
+                |settings| settings.agents = vec![api_agent("http://api.example.com/v1", "")],
+                cx,
+            )
+        });
+        let saved_key = |cx: &mut VisualTestContext| {
+            runs.read_with(cx, |runs, _| key_of(&runs.settings().agents[0]).to_owned())
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| AgentsSettings::new(runs.clone(), cx));
+        let (base_url, api_key) = view.update_in(cx, |this, window, cx| {
+            this.open_agent("api", window, cx);
+            let form = this.agent_form.as_ref().unwrap();
+            (form.base_url.clone(), form.api_key.clone())
+        });
+        let set = |input: &Entity<InputState>, text: &str, cx: &mut VisualTestContext| {
+            let text = text.to_owned();
+            input.update_in(cx, |input, window, cx| input.replace_all(text, window, cx));
+            cx.run_until_parked();
+        };
+        let shown = |cx: &mut VisualTestContext| {
+            api_key.read_with(cx, |input, _| input.value().to_string())
+        };
+
+        set(&api_key, "sk-old", cx);
+        assert_eq!(saved_key(cx), "sk-old");
+        // Another path on the same server keeps it.
+        set(&base_url, "http://api.example.com/v2", cx);
+        assert_eq!(
+            (shown(cx).as_str(), saved_key(cx).as_str()),
+            ("sk-old", "sk-old")
+        );
+
+        // Another server: the field is empty, so an edit of it cannot store the old key there.
+        set(&base_url, "https://other.example/v1", cx);
+        assert_eq!((shown(cx).as_str(), saved_key(cx).as_str()), ("", ""));
+        set(&api_key, "sk-new", cx);
+        assert_eq!(saved_key(cx), "sk-new");
     }
 
     #[test]

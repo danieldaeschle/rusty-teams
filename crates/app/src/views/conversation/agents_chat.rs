@@ -14,8 +14,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::agents::store::{
     HandoffWrite, PanelSessionWrite, PanelTurnWrite, SavedPanelSession, SavedPanelTurn,
-    SessionIdWrite, commit_panel_handoff, find_panel_session, reset_panel_session,
-    rollback_panel_handoff, upsert_panel_session,
+    SessionIdWrite, commit_panel_handoff, find_panel_session, load_unconfirmed_panel_sessions,
+    reset_panel_session, rollback_panel_handoff, save_unconfirmed_panel_sessions,
+    upsert_panel_session,
 };
 use state::notice::errors::localize_agent_message;
 
@@ -108,8 +109,11 @@ struct PanelSessionRegistry {
     generations: HashMap<(String, String), u64>,
     /// The New chats of each `(chat id, agent id)` in this run, which `generations` follows.
     resets: HashMap<(String, String), ResetState>,
-    /// Their process could not be confirmed stopped: not even a terminal opens them.
+    /// Their process could not be confirmed stopped: not even a terminal opens them, nor does the
+    /// app after a restart (see [`Self::record_unconfirmed`]).
     unconfirmed: HashSet<(String, String)>,
+    /// Where `unconfirmed` is kept.
+    store: Option<Arc<store::Store>>,
     /// The session each live actor of any pane runs (one entry per actor), so a handoff can stop
     /// every process that holds the session.
     live: Vec<(String, String, agents::PanelInterruptHandle)>,
@@ -167,6 +171,45 @@ impl PanelSessionRegistry {
         self.handed_off.contains(&key)
             || self.handing_off.contains(&key)
             || self.unconfirmed.contains(&key)
+    }
+
+    /// Keeps `unconfirmed` in `store` from now on, together with what an earlier start of the app
+    /// left there.
+    fn follow_store(&mut self, store: &Arc<store::Store>) {
+        if self
+            .store
+            .as_ref()
+            .is_some_and(|known| Arc::ptr_eq(known, store))
+        {
+            return;
+        }
+        self.unconfirmed
+            .extend(load_unconfirmed_panel_sessions(store));
+        self.store = Some(Arc::clone(store));
+    }
+
+    fn record_unconfirmed(&mut self, found: impl IntoIterator<Item = (String, String)>) {
+        let known = self.unconfirmed.len();
+        self.unconfirmed.extend(found);
+        if self.unconfirmed.len() != known
+            && let Some(store) = &self.store
+        {
+            save_unconfirmed_panel_sessions(store, &self.unconfirmed);
+        }
+    }
+
+    /// Records the sessions the registered actors could not confirm stopped, and drops the actors
+    /// that have finished.
+    fn harvest(&mut self) {
+        let mut found = Vec::new();
+        self.live.retain(|(agent, session, handle)| {
+            let closed = handle.is_closed();
+            for session in unconfirmed_of(Some(session), handle) {
+                found.push((agent.clone(), session));
+            }
+            !closed
+        });
+        self.record_unconfirmed(found);
     }
 
     fn register_live(
@@ -445,8 +488,6 @@ struct LivePanelSession {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModelLoadPolicy {
-    /// Observer path: never retry a failed probe when the profile hasn't changed.
-    CacheHitOnly,
     /// Panel open / agent switch: retry a previously failed probe once, never duplicate a loading one.
     RetryFailed,
     /// Explicit Refresh click: always start a fresh probe.
@@ -521,6 +562,9 @@ pub(super) struct AgentsChatPane {
     /// and failed writes can evict only their own unconfirmed entry.
     session_snapshots: HashMap<(String, String), PanelSnapshot>,
     _input_events: Option<Subscription>,
+    /// The Ask field of every chat left with a question typed but not sent. It comes back with its
+    /// chat, and never shows in another one.
+    unsent: HashMap<String, (Entity<InputState>, Option<Subscription>)>,
 }
 
 /// What a restore shows for a key while writes for it are queued or after they commit.
@@ -1167,11 +1211,11 @@ impl ConversationView {
                 let cleared = this.terminal_session_id().as_deref() != Some(session_id.as_str());
                 let reset_pending = this.reset_pending_elsewhere(cx);
                 let registry = cx.default_global::<PanelSessionRegistry>();
-                for session in &unconfirmed {
-                    registry
-                        .unconfirmed
-                        .insert(PanelSessionRegistry::key(&agent_id, session));
-                }
+                registry.record_unconfirmed(
+                    unconfirmed
+                        .iter()
+                        .map(|session| PanelSessionRegistry::key(&agent_id, session)),
+                );
                 if cleared
                     || registry.retired.contains_key(&registry_key)
                     || registry.handed_off.contains(&registry_key)
@@ -1283,11 +1327,11 @@ impl ConversationView {
                         let _ = cx.update(|cx| {
                             let registry = cx.default_global::<PanelSessionRegistry>();
                             registry.handing_off.remove(&registry_key);
-                            for session in &unconfirmed {
-                                registry
-                                    .unconfirmed
-                                    .insert(PanelSessionRegistry::key(&agent_id, session));
-                            }
+                            registry.record_unconfirmed(
+                                unconfirmed
+                                    .iter()
+                                    .map(|session| PanelSessionRegistry::key(&agent_id, session)),
+                            );
                         });
                         None
                     }
@@ -1614,6 +1658,13 @@ impl ConversationView {
     }
 
     fn ensure_agents_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agents_chat.input.is_none()
+            && let Some(chat_id) = self.copilot_chat_id()
+            && let Some((input, events)) = self.agents_chat.unsent.remove(&chat_id)
+        {
+            self.agents_chat.input = Some(input);
+            self.agents_chat._input_events = events;
+        }
         if let Some(input) = &self.agents_chat.input {
             let placeholder = input_placeholder(cx);
             input.update(cx, |input, cx| {
@@ -1729,12 +1780,16 @@ impl ConversationView {
         if !self.agents_chat.open && self.agents_chat.loaded_key.is_none() {
             return false;
         }
+        let shown = self.agents_chat.loaded_key.clone();
         let changed = self.restore_agents_chat_if_needed(cx);
         if changed {
             self.agents_chat.placeholder_stale = true;
         }
-        if self.agents_chat.open {
-            self.ensure_agents_chat_models(ModelLoadPolicy::CacheHitOnly, cx);
+        // Only for another agent. Listing the models runs the agent's command, or sends its key,
+        // and an edit of the shown one arrives here letter by letter: its models are listed when
+        // the panel is opened again, or on Refresh.
+        if self.agents_chat.open && self.agents_chat.loaded_key != shown {
+            self.ensure_agents_chat_models(ModelLoadPolicy::RetryFailed, cx);
         }
         changed
     }
@@ -1765,10 +1820,9 @@ impl ConversationView {
             return;
         };
         if let Some(cached) = self.agents_chat.model_cache.get(&profile.id)
-            && cached.profile == profile
+            && lists_same_models(&cached.profile, &profile)
         {
             match policy {
-                ModelLoadPolicy::CacheHitOnly => return,
                 ModelLoadPolicy::RetryFailed
                     if !matches!(cached.state, AgentModelsState::Failed) =>
                 {
@@ -1920,15 +1974,11 @@ impl ConversationView {
                 }
                 !closed
             });
+        let store = self.app.read(cx).store.clone();
         let registry = cx.default_global::<PanelSessionRegistry>();
-        registry.live.retain(|(agent, session, handle)| {
-            let closed = handle.is_closed();
-            for session in unconfirmed_of(Some(session), handle) {
-                found.push((agent.clone(), session));
-            }
-            !closed
-        });
-        registry.unconfirmed.extend(found);
+        registry.follow_store(&store);
+        registry.record_unconfirmed(found);
+        registry.harvest();
     }
 
     /// Another pane's New chat for this pane's chat and agent is not stored yet.
@@ -2049,14 +2099,25 @@ impl ConversationView {
         let pane_id = cx.entity_id();
         cx.default_global::<PanelSessionRegistry>()
             .release_pane_active_turns(pane_id);
-        let input = self.agents_chat.input.take();
-        let events = self.agents_chat._input_events.take();
+        let mut unsent = std::mem::take(&mut self.agents_chat.unsent);
+        let shown_chat = self
+            .agents_chat
+            .loaded_key
+            .take()
+            .map(|(chat_id, _)| chat_id);
+        if let Some(input) = self.agents_chat.input.take()
+            && let Some(chat_id) = shown_chat.or_else(|| self.copilot_chat_id())
+            && !input.read(cx).value().trim().is_empty()
+        {
+            let events = self.agents_chat._input_events.take();
+            unsent.insert(chat_id, (input, events));
+        }
         let model_cache = std::mem::take(&mut self.agents_chat.model_cache);
         let persist_tx = self.agents_chat.persist_tx.take();
         let session_snapshots = std::mem::take(&mut self.agents_chat.session_snapshots);
         let retiring_sessions = std::mem::take(&mut self.agents_chat.retiring_sessions);
         self.agents_chat = AgentsChatPane {
-            input,
+            unsent,
             model_cache,
             retiring_sessions,
             next_model_probe_token: self.agents_chat.next_model_probe_token,
@@ -2065,7 +2126,6 @@ impl ConversationView {
             next_persist_seq: self.agents_chat.next_persist_seq,
             persist_tx,
             session_snapshots,
-            _input_events: events,
             ..AgentsChatPane::default()
         };
     }
@@ -2632,11 +2692,8 @@ impl ConversationView {
         pane.turns = turns;
     }
 
-    /// Retires a session New chat cleared while this view's answer was still streaming from it.
-    /// Returns its id so the settling turn does not adopt it again.
     /// The old process of the pane's session could not be confirmed stopped: the session is never
-    /// reopened in this run of the app, and the store forgets it, so the next question starts a
-    /// new one.
+    /// reopened, and the store forgets it, so the next question starts a new one.
     fn forget_unconfirmed_session(
         &mut self,
         chat_id: &str,
@@ -2645,8 +2702,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         cx.default_global::<PanelSessionRegistry>()
-            .unconfirmed
-            .insert(PanelSessionRegistry::key(agent_id, session_id));
+            .record_unconfirmed([PanelSessionRegistry::key(agent_id, session_id)]);
         let shows_key = self
             .agents_chat
             .loaded_key
@@ -2664,6 +2720,8 @@ impl ConversationView {
         self.persist_agents_chat_tracked(chat_id, agent_id, cx);
     }
 
+    /// Retires a session New chat cleared while this view's answer was still streaming from it.
+    /// Returns its id so the settling turn does not adopt it again.
     /// `ran` is the session the settling turn reports, which is the one its process holds.
     fn retire_session_after_turn(&mut self, ran: Option<&str>) -> Option<String> {
         let retired = self.agents_chat.retire_after_turn.take()?;
@@ -3063,6 +3121,17 @@ impl ConversationView {
             let session = agents::PanelSession::start(config);
             let interrupt = session.interrupt_handle();
             let stateful = session.is_stateful();
+            // Whether it could be stopped is known only when it has closed, which may be long
+            // after this pane last looked, or after the pane itself.
+            let closing = interrupt.clone();
+            cx.spawn(async move |this, cx| {
+                closing.wait_closed().await;
+                let harvested = this.update(cx, |this, cx| this.harvest_closed_sessions(cx));
+                if harvested.is_err() {
+                    cx.update(|cx| cx.default_global::<PanelSessionRegistry>().harvest());
+                }
+            })
+            .detach();
             self.agents_chat.live_session = Some(LivePanelSession {
                 chat_id: chat_id.clone(),
                 agent_id: agent_id.clone(),
@@ -4150,7 +4219,7 @@ impl ConversationView {
             .agents_chat
             .model_cache
             .get(&agent_id)
-            .filter(|entry| &entry.profile == profile);
+            .filter(|entry| lists_same_models(&entry.profile, profile));
         let loading = cached.is_some_and(|entry| matches!(entry.state, AgentModelsState::Loading));
         let options: &[agents::PanelModelOption] = match cached.map(|entry| &entry.state) {
             Some(AgentModelsState::Loaded(options)) => options.as_slice(),
@@ -4249,6 +4318,17 @@ impl ConversationView {
 
         (button_label, entries, refresh_choice)
     }
+}
+
+/// Whether the models listed for `listed` are those of `profile`: its name and how its session
+/// opens in a terminal do not matter.
+fn lists_same_models(listed: &agents::AgentProfile, profile: &agents::AgentProfile) -> bool {
+    let relevant = agents::AgentProfile {
+        name: listed.name.clone(),
+        open_session_command: listed.open_session_command.clone(),
+        ..profile.clone()
+    };
+    *listed == relevant
 }
 
 fn api_configured_model(profile: &agents::AgentProfile) -> Option<String> {
@@ -5336,6 +5416,103 @@ mod tests {
         // Keys are per agent.
         assert!(!registry.is_retired("other", "terminal"));
         assert!(!registry.is_retired("mine", "fresh"));
+    }
+
+    #[gpui_kit::test]
+    fn a_session_whose_process_may_still_run_stays_closed_after_a_restart(cx: &mut TestAppContext) {
+        use super::PanelSessionRegistry;
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (_handle, view, _runs, store) = agent_mode_view(cx);
+        upsert_panel_session(
+            &store,
+            PanelSessionWrite {
+                conversation_id: "chat".to_owned(),
+                agent_id: "mine".to_owned(),
+                generation: 0,
+                session_id: SessionIdWrite::Set("sid-orphan".to_owned()),
+                context_sent: true,
+                handoff: HandoffWrite::Keep,
+                destination: None,
+                destination_version: 0,
+                turns: Vec::new(),
+            },
+        )
+        .unwrap();
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.harvest_closed_sessions(cx);
+                cx.default_global::<PanelSessionRegistry>()
+                    .record_unconfirmed([
+                        PanelSessionRegistry::key("mine", "sid-orphan"),
+                        PanelSessionRegistry::key("mine", "sid-forgotten"),
+                    ]);
+                // The app starts again: only the store remembers.
+                cx.set_global(PanelSessionRegistry::default());
+                this.harvest_closed_sessions(cx);
+                let registry = cx.global::<PanelSessionRegistry>();
+                assert!(registry.is_retired("mine", "sid-orphan"));
+                assert!(registry.must_stop("mine", "sid-orphan"));
+                // No transcript names this one, so nothing would reopen it.
+                assert!(!registry.is_retired("mine", "sid-forgotten"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_question_stays_with_its_chat(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (handle, view, _runs, _store) = agent_mode_view(cx);
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                let question = |this: &ConversationView, cx: &gpui_kit::App| {
+                    let input = this.agents_chat.input.as_ref().unwrap();
+                    input.read(cx).value().to_string()
+                };
+                this.toggle_agents_chat(window, cx);
+                let chat = this.agents_chat.loaded_key.clone().unwrap().0;
+                let input = this.agents_chat.input.clone().unwrap();
+                input.update(cx, |input, cx| input.set_value("About Ada", window, cx));
+
+                // The panel opens in another chat.
+                this.reset_agents_chat(cx);
+                this.agents_chat.loaded_key = Some(("another".to_owned(), "mine".to_owned()));
+                assert!(this.agents_chat.input.is_none());
+                assert!(this.agents_chat.unsent.contains_key(&chat));
+                this.reset_agents_chat(cx);
+                assert_eq!(this.agents_chat.unsent.len(), 1);
+
+                // Back in the first one the question is there again.
+                this.toggle_agents_chat(window, cx);
+                assert_eq!(question(this, cx), "About Ada");
+                assert!(this.agents_chat.unsent.is_empty());
+
+                // An empty field is not kept.
+                let input = this.agents_chat.input.clone().unwrap();
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+                this.reset_agents_chat(cx);
+                assert!(this.agents_chat.unsent.is_empty());
+            })
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_renamed_agent_keeps_its_model_list_and_another_command_does_not() {
+        let listed = agents::AgentProfile::claude_host();
+        let renamed = agents::AgentProfile {
+            name: "Renamed".to_owned(),
+            open_session_command: "other {session}".to_owned(),
+            ..listed.clone()
+        };
+        assert!(super::lists_same_models(&listed, &renamed));
+        let changed = agents::AgentProfile {
+            command: "claude-other -p".to_owned(),
+            ..listed.clone()
+        };
+        assert!(!super::lists_same_models(&listed, &changed));
     }
 
     #[gpui_kit::test]

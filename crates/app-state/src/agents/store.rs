@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,6 +11,7 @@ use super::runs::AgentRun;
 
 const RUNS_KEY: &str = "agents.runs";
 const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
+const UNCONFIRMED_PANEL_SESSIONS_KEY: &str = "agents.panel_unconfirmed_sessions";
 const PANEL_GENERATIONS_KEY: &str = "agents.panel_generations";
 pub const RUNS_HISTORY_LIMIT: usize = 50;
 pub const PANEL_SESSIONS_LIMIT: usize = 50;
@@ -794,6 +796,35 @@ pub fn reset_panel_session(
         .map_err(|error| error.to_string())?;
     let sequence = RESET_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
     Ok((cleared, sequence))
+}
+
+/// The `(agent id, session id)` of the panel sessions whose process could not be confirmed stopped,
+/// as [`save_unconfirmed_panel_sessions`] left them. Those no saved transcript names any more are
+/// left out: nothing would reopen them.
+pub fn load_unconfirmed_panel_sessions(store: &Store) -> HashSet<(String, String)> {
+    let mut sessions: HashSet<(String, String)> = store
+        .meta(UNCONFIRMED_PANEL_SESSIONS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
+    if !sessions.is_empty()
+        && let Ok(saved) = try_load_panel_sessions(store)
+    {
+        sessions.retain(|(agent_id, session_id)| {
+            saved.iter().any(|record| {
+                let named = [&record.session_id, &record.handoff_session_id];
+                record.agent_id == *agent_id && named.contains(&&Some(session_id.clone()))
+            })
+        });
+    }
+    sessions
+}
+
+pub fn save_unconfirmed_panel_sessions(store: &Store, sessions: &HashSet<(String, String)>) {
+    if let Ok(json) = serde_json::to_string(sessions) {
+        let _ = store.set_meta(UNCONFIRMED_PANEL_SESSIONS_KEY, &json);
+    }
 }
 
 pub fn load_settings(store: &Store) -> AgentSettings {
