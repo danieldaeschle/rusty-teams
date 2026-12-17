@@ -19,3 +19,4 @@ Notifications had a timed pause and many per-kind switches, but no single switch
 ## Consequences
 
 - With the switch on, an incoming call does not ring, flash or show a card. It stays visible as a quiet banner under the title bar of the main window with Decline and Accept, so the user can still answer it while looking at the app. Nothing tells a user who is not looking at the window. This is deliberate ("completely"), but it is the sharpest edge of the setting.
+- The switch stops new output at once, but it cannot recall what was already handed on: a sound that is loading, or a desktop notification the Linux worker is already sending, can still appear in the instant the switch is turned on. Withdrawing the notifications already on screen follows right after. Closing that window would need cancellation inside the shared sound cache and the desktop worker, which this change leaves alone.
