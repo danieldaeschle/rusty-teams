@@ -751,9 +751,7 @@ impl NotificationCenter {
             .flatten();
         let source = source.clone();
         if let Some(model) = self.stack.get_mut(outcome.id) {
-            model.time = chrono::Local::now()
-                .format(crate::format::clock_format())
-                .to_string();
+            model.time = crate::format::clock_label(&chrono::Local::now());
             model.org = org;
             model.source = Some(source.clone());
         }
@@ -790,9 +788,7 @@ impl NotificationCenter {
         let now = Instant::now();
         let id = self.stack.push_org_message(message, now);
         if let Some(model) = self.stack.get_mut(id) {
-            model.time = chrono::Local::now()
-                .format(crate::format::clock_format())
-                .to_string();
+            model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
             self.play_notification_sound(cx);
@@ -821,9 +817,7 @@ impl NotificationCenter {
             self.stack
                 .push_status_change(user_id, &name, text, &conversation_id, Instant::now());
         if let Some(model) = self.stack.get_mut(id) {
-            model.time = chrono::Local::now()
-                .format(crate::format::clock_format())
-                .to_string();
+            model.time = crate::format::clock_label(&chrono::Local::now());
         }
         let user_id = user_id.to_owned();
         self.app
@@ -883,9 +877,7 @@ impl NotificationCenter {
             .stack
             .push_agent(toast, &run.conversation_id, &run.message_id, now);
         if let Some(model) = self.stack.get_mut(id) {
-            model.time = chrono::Local::now()
-                .format(crate::format::clock_format())
-                .to_string();
+            model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && !self.app.read(cx).mode.demo {
             self.play_notification_sound(cx);
@@ -971,9 +963,7 @@ impl NotificationCenter {
             Instant::now(),
         );
         if let Some(model) = self.stack.get_mut(id) {
-            model.time = chrono::Local::now()
-                .format(crate::format::clock_format())
-                .to_string();
+            model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && !self.demo_mode {
             self.play_notification_sound(cx);

@@ -426,7 +426,7 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDate;
+    use chrono::{NaiveDate, NaiveTime};
 
     use super::*;
 
@@ -530,6 +530,29 @@ mod tests {
         assert_eq!(style(hours_24, &system("en-US"), None).clock(), "%H:%M");
         // A 12-hour region keeps its own spelling.
         assert_eq!(style(hours_12, &system("en-AU"), None).clock(), "%-I:%M %P");
+    }
+
+    fn afternoon_in(prefs: RegionalPrefs, system: &SystemFormat) -> String {
+        let afternoon = NaiveTime::from_hms_opt(14, 30, 0).unwrap();
+        format::clock_label_in(Some(style(prefs, system, None)), &afternoon)
+    }
+
+    #[test]
+    fn a_korean_region_writes_the_meridiem_before_the_clock() {
+        // Windows always reports its clock, and Korean Windows defaults to 12 hours.
+        let windows = |twelve_hour| SystemFormat {
+            twelve_hour: Some(twelve_hour),
+            ..system("ko-KR")
+        };
+        let auto = RegionalPrefs::default();
+        let hours_12 = RegionalPrefs {
+            clock: ClockPreference::Hours12,
+            ..RegionalPrefs::default()
+        };
+        assert_eq!(afternoon_in(auto, &windows(true)), "오후 2:30");
+        assert_eq!(afternoon_in(auto, &windows(false)), "14:30");
+        assert_eq!(afternoon_in(hours_12, &system("ko-KR")), "오후 2:30");
+        assert_eq!(afternoon_in(hours_12, &system("de-AT")), "2:30 PM");
     }
 
     #[test]

@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 
-use app_base::format::{WeekdayWidth, Zone, weekday_name};
+use app_base::format::Zone;
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::open_link;
 use app_ui_kit::render::{Block, layout_blocks, render_blocks, strip_image_placeholders};
 use chatsvc::{
     CalendarEvent, CalendarSource, DialIn, EventAttendee, Reply, ResponseType, join_info_text,
 };
-use chrono::Datelike;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -1252,13 +1251,7 @@ fn peek_when_label(event: &CalendarEvent) -> String {
     let start = Zone::Local.at(event.start);
     let end = Zone::Local.at(event.end);
     if is_effective_all_day(event, *start.offset()) {
-        let day_label = |date: chrono::NaiveDate| {
-            format!(
-                "{} {}",
-                weekday_name(date.weekday(), WeekdayWidth::Short),
-                app_base::format::date_label(date)
-            )
-        };
+        let day_label = app_base::format::weekday_date_year_label;
         let (start, end) = all_day_dates(event, *start.offset());
         if end > start + chrono::Duration::days(1) {
             return format!(
@@ -1270,22 +1263,20 @@ fn peek_when_label(event: &CalendarEvent) -> String {
         }
         return format!("{} · {}", tr("calendar.peek.all_day"), day_label(start));
     }
-    let weekday = weekday_name(start.weekday(), WeekdayWidth::Short);
-    let date = app_base::format::date_label(start.date_naive());
-    let clock = app_base::format::clock_format();
+    let date = app_base::format::weekday_date_year_label(start.date_naive());
     if start.date_naive() == end.date_naive() {
         format!(
-            "{weekday} {date} {} - {}",
-            start.format(clock),
-            end.format(clock)
+            "{date} {} - {}",
+            app_base::format::clock_label(&start),
+            app_base::format::clock_label(&end)
         )
     } else {
         // Multi-day timed (Google-style): date + time on both sides.
         format!(
-            "{weekday} {date}, {} – {}, {}",
-            start.format(clock),
+            "{date}, {} – {}, {}",
+            app_base::format::clock_label(&start),
             app_base::format::date_label(end.date_naive()),
-            end.format(clock)
+            app_base::format::clock_label(&end)
         )
     }
 }

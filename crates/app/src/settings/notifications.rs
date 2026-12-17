@@ -1,5 +1,5 @@
 use crate::notify::pause::WeeklyPause;
-use app_base::format::{WeekdayWidth, clock_format, weekday_name};
+use app_base::format::{WeekdayWidth, clock_label, weekday_name};
 use chrono::NaiveTime;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -343,29 +343,20 @@ fn pause_time(app: &Entity<AppState>, pause: WeeklyPause, start: bool) -> impl I
         .filter(|&time| time != other)
         .map(|time| {
             let app = app.clone();
-            Choice::new(
-                time.format(clock_format()).to_string(),
-                time == current,
-                move |cx| {
-                    app.update(cx, |state, cx| {
-                        let mut wanted = state.weekly_pause;
-                        if start {
-                            wanted.start = time;
-                        } else {
-                            wanted.end = time;
-                        }
-                        state.set_weekly_pause(wanted, cx);
-                    });
-                },
-            )
+            Choice::new(clock_label(&time), time == current, move |cx| {
+                app.update(cx, |state, cx| {
+                    let mut wanted = state.weekly_pause;
+                    if start {
+                        wanted.start = time;
+                    } else {
+                        wanted.end = time;
+                    }
+                    state.set_weekly_pause(wanted, cx);
+                });
+            })
         })
         .collect();
-    select(
-        id,
-        current.format(clock_format()).to_string(),
-        false,
-        choices,
-    )
+    select(id, clock_label(&current), false, choices)
 }
 
 fn followed_rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
@@ -469,7 +460,7 @@ fn sound_row(
         h_flex()
             .gap(px(8.))
             .items_center()
-            .child(select(id, current.label(), !enabled, choices))
+            .child(select(id, alert_sound_label(current), !enabled, choices))
             .child(
                 text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {
                     preview_center.update(cx, |center, cx| {
