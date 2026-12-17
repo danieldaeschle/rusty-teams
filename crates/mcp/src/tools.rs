@@ -1224,11 +1224,23 @@ impl TeamsTools {
         if end <= start {
             return Err("end must be after start".to_owned());
         }
+        let with_details = policy.calendar_details;
         let meetings = self
             .source
-            .calendar(start, end, policy.calendar_details)
+            .calendar(start, end, with_details)
             .await
             .map_err(failure)?;
+        // The permission may have been revoked while the provider reads were running.
+        let current = self.hub.policy();
+        if !current.enabled || !current.calendar {
+            return Err(CALENDAR_DISABLED.to_owned());
+        }
+        if with_details && !current.calendar_details {
+            return Err(
+                "Calendar details are turned off (enable them in rusty-teams Settings > MCP)"
+                    .to_owned(),
+            );
+        }
         Ok(render(json!({ "meetings": meetings })))
     }
 
