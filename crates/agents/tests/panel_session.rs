@@ -194,9 +194,19 @@ while True:
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"userAgent": "codex/0.155.0"}})
     elif method == "initialized":
         continue
+    elif method == "config/read":
+        if os.path.exists(os.path.join(script_dir, "no-config-read")):
+            emit({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "unknown method"}})
+            continue
+        configured = "configured-default" if os.path.exists(os.path.join(script_dir, "configured")) else None
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"config": {"model": configured}, "origins": {}}})
+    elif method == "model/list":
+        emit({"jsonrpc": "2.0", "id": req_id, "result": {"data": [{"id": "other"}, {"id": "listed-default", "isDefault": True}]}})
     elif method == "thread/resume":
         with open(os.path.join(script_dir, "resume.log"), "a", encoding="utf-8") as fh:
             fh.write(params.get("threadId", "") + "\n")
+        # Without a model in the request, a reopened thread keeps the one it last used.
+        thread_model = params.get("model") or "last-used"
         if params.get("threadId") == "expired-thread":
             emit({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "thread not found"}})
         else:
@@ -212,6 +222,7 @@ while True:
             time.sleep(30)
         assert params.get("sandbox") == "read-only"
         assert params.get("approvalPolicy") == "untrusted"
+        thread_model = params.get("model") or "codex-own-default"
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"thread": {"id": thread_id}}})
     elif method == "turn/start":
         turn_counter += 1
@@ -220,7 +231,16 @@ while True:
         if prompt_log:
             with open(prompt_log, "a", encoding="utf-8") as fh:
                 fh.write(text + "\n")
+        thread_model = params.get("model") or thread_model
+        if "OVERSIZED_FRAME" in text:
+            # The answer to the question itself, just over the frame limit.
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"pad": "x" * (4 * 1024 * 1024)}})
+            continue
         emit({"jsonrpc": "2.0", "id": req_id, "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
+        if "WHICH_MODEL" in text:
+            emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "w1", "delta": thread_model}})
+            emit({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": "completed"}}})
+            continue
 
         if "UNPHASED_MULTI" in text:
             emit({"jsonrpc": "2.0", "method": "item/agentMessage/delta", "params": {"threadId": thread_id, "turnId": turn_id, "itemId": "u1", "delta": "First paragraph."}})
@@ -338,6 +358,9 @@ while True:
             "loadSession": "--no-load" not in sys.argv,
             "mcpCapabilities": {"http": True},
         }
+        if "--no-version" in sys.argv:
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"agentCapabilities": capabilities}})
+            continue
         if "--close" in sys.argv:
             capabilities["sessionCapabilities"] = {"close": {}}
         emit({
@@ -347,6 +370,8 @@ while True:
         })
     elif method == "session/load":
         session_id = params.get("sessionId") or session_id
+        with open(os.path.join(script_dir, "load.log"), "a", encoding="utf-8") as fh:
+            fh.write(session_id + "\n")
         session_cwd = params.get("cwd") or os.getcwd()
         mcp_urls = [s.get("url") for s in params.get("mcpServers", [])]
         if "with-history" in session_id:
@@ -426,6 +451,10 @@ while True:
             memory.append(text)
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"sid={session_id}|model={current_model}|prompt={text}"}}}})
             emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            continue
+        if "OVERSIZED_FRAME" in text:
+            # The answer to the question itself, just over the frame limit.
+            emit({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn", "pad": "x" * (4 * 1024 * 1024)}})
             continue
         if "NO_STOP_REASON" in text:
             emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "half"}}}})
@@ -1243,6 +1272,12 @@ async fn acp_oneshot_message_actions_enforce_answer_vs_build_permissions_and_sto
     .await
     .unwrap();
     drop(stop_tx_drop);
+    // The agent is released only after everything that reacts to the drop has run. This runtime has
+    // one thread and lets every other ready task run before a yield returns: first the one waiting
+    // for the stop, then, if that closed the turn's command channel, the turn itself.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
     std::fs::write(dir.path().join("release"), b"").unwrap();
     let drop_out = tokio::time::timeout(Duration::from_secs(10), running)
         .await
@@ -1621,6 +1656,13 @@ async fn the_acp_test_button_runs_the_configured_command_handshake_not_version()
         Ok("ACP v1")
     );
 
+    let unversioned = AgentProfile {
+        command: format!("\"{}\" serve --no-version", shim.display()),
+        ..profile.clone()
+    };
+    let error = agents::probe_acp_agent(&unversioned).await.unwrap_err();
+    assert!(error.contains("protocol version"), "{error}");
+
     let missing = AgentProfile {
         command: "rusty-teams-no-such-acp-server serve".to_owned(),
         ..profile
@@ -1683,7 +1725,7 @@ async fn acp_permission_requested_after_stop_is_answered_cancelled() {
 }
 
 #[tokio::test]
-async fn acp_reopened_session_gets_the_system_prompt_unless_it_answered_before() {
+async fn acp_reopened_session_gets_the_full_context_unless_it_answered_before() {
     let Some(python) = python_binary() else {
         return;
     };
@@ -1725,10 +1767,11 @@ async fn acp_reopened_session_gets_the_system_prompt_unless_it_answered_before()
         }
     };
     // Allocated but never asked (its first question was stopped before it was sent): loading it
-    // replays nothing, so the instructions still go with the next question.
+    // replays nothing, so the instructions and the full context still go with the next question.
     let empty = ask_resumed("acp-empty-1").await;
     assert!(empty.contains("SYSTEM_RULE_READ_ONLY"), "{empty}");
-    assert!(empty.contains("SHORT"), "{empty}");
+    assert!(empty.contains("FRESH"), "{empty}");
+    assert!(!empty.contains("SHORT"), "{empty}");
     // A session that answered before replays its history and keeps the short prompt.
     let answered = ask_resumed("acp-with-history-1").await;
     assert!(!answered.contains("SYSTEM_RULE_READ_ONLY"), "{answered}");
@@ -1736,6 +1779,7 @@ async fn acp_reopened_session_gets_the_system_prompt_unless_it_answered_before()
     // An update about another session during the load is not this session's history.
     let foreign = ask_resumed("acp-foreign-replay-1").await;
     assert!(foreign.contains("SYSTEM_RULE_READ_ONLY"), "{foreign}");
+    assert!(foreign.contains("FRESH"), "{foreign}");
 }
 
 fn acp_session_config(
@@ -1997,10 +2041,13 @@ async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_s
     };
 
     // The reopened session comes back on another model: Default sets the default again.
-    let (restored, _) = ask_reopened("--restores-model", "acp-saved-1").await;
+    let (restored, _) = ask_reopened("--restores-model", "acp-with-history-1").await;
     match restored {
         PanelTurnOutcome::Completed { final_text, .. } => {
-            assert!(final_text.contains("sid=acp-saved-1"), "{final_text}");
+            assert!(
+                final_text.contains("sid=acp-with-history-1"),
+                "{final_text}"
+            );
             assert!(final_text.contains("model=gpt-5-mini"), "{final_text}");
             assert!(final_text.contains("SHORT"), "{final_text}");
         }
@@ -2020,16 +2067,236 @@ async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_s
         }
         other => panic!("expected a fresh completion, got {other:?}"),
     }
+}
 
-    // The agent dies instead of answering: startup fails, it never reports a ready session.
-    let (died, events) = ask_reopened("--restores-model --die-on-set-model", "acp-saved-3").await;
-    assert!(matches!(died, PanelTurnOutcome::Failed { .. }), "{died:?}");
+#[tokio::test]
+async fn acp_session_lost_while_restoring_the_default_model_is_not_loaded_again() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT);
+    let mut session = PanelSession::start(acp_session_config(
+        dir.path(),
+        &shim,
+        "--restores-model --die-on-set-model",
+        Some("acp-saved-3"),
+    ));
+    // The agent dies instead of switching the model: startup fails, it never reports a ready
+    // session, and the saved one is given up.
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let died = session.ask("q".to_owned(), "q".to_owned(), tx).await;
+    assert!(
+        matches!(
+            died,
+            PanelTurnOutcome::Failed {
+                session_id: None,
+                ..
+            }
+        ),
+        "{died:?}"
+    );
+    let events = drained(&mut rx);
     assert!(
         !events
             .iter()
             .any(|event| matches!(event, PanelSessionEvent::SessionReady(_))),
         "{events:?}"
     );
+    assert!(events.contains(&PanelSessionEvent::SessionReset));
+    // The next question starts fresh instead of failing the same way.
+    let (tx, _rx) = mpsc::unbounded_channel();
+    match session
+        .ask("SHORT".to_owned(), "FRESH ECHO_PROMPT".to_owned(), tx)
+        .await
+    {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(final_text.contains("FRESH"), "{final_text}");
+        }
+        other => panic!("expected a fresh completion, got {other:?}"),
+    }
+    let loads = std::fs::read_to_string(dir.path().join("load.log")).unwrap();
+    assert_eq!(loads.lines().collect::<Vec<_>>(), ["acp-saved-3"]);
+    session.shutdown();
+}
+
+#[tokio::test]
+async fn codex_default_model_is_restored_on_a_reopened_thread() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let model_of = |flags: &'static str, config: &'static str, saved: Option<&'static str>| {
+        let python = python.clone();
+        async move {
+            let dir = tempfile::tempdir().unwrap();
+            // What the fixture answers to `config/read`.
+            std::fs::write(dir.path().join(config), "").unwrap();
+            let shim = write_shim(dir.path(), "codex", &python, FAKE_CODEX_SCRIPT);
+            let mut session = PanelSession::start(PanelSessionConfig {
+                profile: AgentProfile {
+                    id: "codex-model".to_owned(),
+                    name: "Codex Model".to_owned(),
+                    command: format!("\"{}\" {flags}", shim.display()),
+                    output: OutputFormat::Text,
+                    ..AgentProfile::default()
+                },
+                working_dir: dir.path().to_string_lossy().into_owned(),
+                system_prompt: String::new(),
+                resume_session_id: saved.map(str::to_owned),
+                model_override: None,
+                mcp: None,
+                mcp_config_directory: None,
+            });
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let outcome = session
+                .ask("WHICH_MODEL".to_owned(), "WHICH_MODEL".to_owned(), tx)
+                .await;
+            session.shutdown();
+            match outcome {
+                PanelTurnOutcome::Completed { final_text, .. } => final_text,
+                other => panic!("expected completion, got {other:?}"),
+            }
+        }
+    };
+    // The profile's own model comes first, then the user's Codex configuration, then the default
+    // Codex lists: never the model the thread was last used with.
+    let saved = Some("saved-thread");
+    for (flags, config, resumed, expected) in [
+        ("-m from-profile", "configured", saved, "from-profile"),
+        ("", "configured", saved, "configured-default"),
+        ("", "unconfigured", saved, "listed-default"),
+        // A Codex that cannot say what its default is: the thread is still reopened as it was.
+        ("", "no-config-read", saved, "last-used"),
+        // A fresh thread starts on the default by itself, and on the profile's model when named.
+        ("", "configured", None, "codex-own-default"),
+        ("--model=from-profile", "configured", None, "from-profile"),
+    ] {
+        assert_eq!(
+            model_of(flags, config, resumed).await,
+            expected,
+            "{flags} {config}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answer_over_the_frame_limit_fails_the_turn_instead_of_leaving_it_waiting() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let acp = acp_session_config(
+        dir.path(),
+        &write_shim(dir.path(), "agy", &python, FAKE_ACP_SCRIPT),
+        "",
+        None,
+    );
+    let codex_shim = write_shim(dir.path(), "codex", &python, FAKE_CODEX_SCRIPT);
+    let mut codex = acp.clone();
+    codex.profile.command = format!("\"{}\"", codex_shim.display());
+    codex.profile.output = OutputFormat::Text;
+    for config in [acp, codex] {
+        let mut session = PanelSession::start(config);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(30),
+            session.ask(
+                "OVERSIZED_FRAME".to_owned(),
+                "OVERSIZED_FRAME".to_owned(),
+                tx,
+            ),
+        )
+        .await
+        .expect("the turn must not wait for an answer it already threw away");
+        match outcome {
+            PanelTurnOutcome::Failed { message, .. } => {
+                assert!(message.contains("larger than"), "{message}");
+            }
+            other => panic!("expected a failed turn, got {other:?}"),
+        }
+        session.shutdown();
+    }
+}
+
+/// A one-shot CLI that cannot resume: it closes its output, waits to be released and then fails.
+const FAILING_RESUME_SCRIPT: &str = r#"
+import os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, "runs.log"), "a", encoding="utf-8") as fh:
+    fh.write(("resume" if "--resume" in sys.argv else "fresh") + "\n")
+if "--resume" in sys.argv:
+    os.close(1)
+    open(os.path.join(here, "output-closed"), "w").close()
+    for _ in range(400):
+        if os.path.exists(os.path.join(here, "release")):
+            break
+        time.sleep(0.05)
+    sys.exit(1)
+print("fresh answer")
+"#;
+
+#[tokio::test]
+async fn a_question_stopped_while_its_resume_fails_is_not_asked_again() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    for stop in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("cli.py");
+        std::fs::write(&script, FAILING_RESUME_SCRIPT).unwrap();
+        // Python itself, not a shim: a shell in between would hold the output open.
+        let mut session = PanelSession::start(PanelSessionConfig {
+            profile: AgentProfile {
+                id: "cli".to_owned(),
+                name: "CLI".to_owned(),
+                command: format!(
+                    "\"{}\" \"{}\" --session-id {{session_id}} {{prompt}}",
+                    python.display(),
+                    script.display()
+                ),
+                output: OutputFormat::Text,
+                ..AgentProfile::default()
+            },
+            working_dir: dir.path().to_string_lossy().into_owned(),
+            system_prompt: String::new(),
+            resume_session_id: Some("saved-1".to_owned()),
+            model_override: None,
+            mcp: None,
+            mcp_config_directory: None,
+        });
+        assert_eq!(session.protocol(), PanelProtocol::CliOneShot);
+        let handle = session.interrupt_handle();
+        let release = async {
+            wait_for_marker(dir.path(), "output-closed").await;
+            if stop {
+                handle.interrupt();
+            }
+            std::fs::write(dir.path().join("release"), b"").unwrap();
+        };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (outcome, ()) = tokio::time::timeout(Duration::from_secs(40), async {
+            tokio::join!(session.ask("q".to_owned(), "q".to_owned(), tx), release)
+        })
+        .await
+        .expect("the turn ends");
+        let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
+        let runs: Vec<&str> = runs.lines().collect();
+        if stop {
+            assert!(
+                matches!(outcome, PanelTurnOutcome::Interrupted { .. }),
+                "{outcome:?}"
+            );
+            assert_eq!(runs, ["resume"]);
+        } else {
+            // Without a Stop, the failed resume falls back to a fresh run.
+            assert!(
+                matches!(outcome, PanelTurnOutcome::Completed { .. }),
+                "{outcome:?}"
+            );
+            assert_eq!(runs, ["resume", "fresh"]);
+        }
+        session.shutdown();
+    }
 }
 
 #[tokio::test]

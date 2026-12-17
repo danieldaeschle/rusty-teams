@@ -103,8 +103,9 @@ pub fn normalize_endpoint_url(base_url: &str) -> String {
 
 impl AgentProfile {
     /// Stable recipient fingerprint for API-backed profiles (`None` for local CLI profiles).
-    /// Editing an API profile's endpoint in place changes it (also when the edit returns to an
-    /// earlier URL), so saved Teams-derived Q&A history is never replayed to another server.
+    /// Editing an API profile's endpoint or account in place changes it (also when the edit returns
+    /// to an earlier URL), so saved Teams-derived Q&A history is never replayed to another server
+    /// or account.
     pub fn destination(&self) -> Option<String> {
         match &self.backend {
             // Revision 0 keeps transcripts saved before revisions existed.
@@ -119,7 +120,10 @@ impl AgentProfile {
                     revision => format!("openai#{revision}:{url}"),
                 })
             }
-            AgentBackend::Anthropic { .. } => Some("anthropic".to_owned()),
+            AgentBackend::Anthropic { .. } => Some(match self.destination_revision {
+                0 => "anthropic".to_owned(),
+                revision => format!("anthropic#{revision}"),
+            }),
         }
     }
 
@@ -352,5 +356,20 @@ mod tests {
             ..AgentProfile::default()
         };
         assert_eq!(edited_cli.destination().as_deref(), Some("cli#1"));
+    }
+
+    #[test]
+    fn another_anthropic_account_is_another_destination() {
+        let anthropic = |destination_revision| AgentProfile {
+            backend: AgentBackend::Anthropic {
+                model: "m".to_owned(),
+                api_key: "k".to_owned(),
+            },
+            destination_revision,
+            ..AgentProfile::default()
+        };
+        // Revision 0 still matches the transcripts saved before revisions existed.
+        assert_eq!(anthropic(0).destination().as_deref(), Some("anthropic"));
+        assert_eq!(anthropic(3).destination().as_deref(), Some("anthropic#3"));
     }
 }

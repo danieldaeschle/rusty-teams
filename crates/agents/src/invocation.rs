@@ -19,9 +19,10 @@ const APP_STOP_SCRIPT: &str = r#"gone() { [ -e "/proc/$1" ] || return 0; st=; re
 /// gone. Each match is frozen (`SIGSTOP`, so it cannot fork away) and then killed. The scan is
 /// repeated until one finds nothing, at least twice 0.3 s apart so a launch that was still
 /// starting is caught too. Exits 0 only then: a missing `tr` or `grep`, an empty marker, a process
-/// still running two seconds after `kill -9`, or matches left after five rounds is a failure, so
-/// the caller never takes a stop as confirmed when it was not.
-const WSL_TRACKED_STOP_SCRIPT: &str = r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" && { kill -STOP "$p" 2>/dev/null; ps="$ps $p"; }; done; if [ -z "$ps" ]; then [ "$r" -gt 0 ] && exit "$fail"; elif [ "$r" -ge 5 ]; then exit 1; fi; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#;
+/// still running two seconds after `kill -9`, or a match left after five rounds is a failure, so
+/// the caller never takes a stop as confirmed when it was not. The scan after the last round only
+/// looks: what it finds is left running, never frozen and forgotten.
+const WSL_TRACKED_STOP_SCRIPT: &str = r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" || continue; [ "$r" -ge 5 ] && exit 1; kill -STOP "$p" 2>/dev/null; ps="$ps $p"; done; [ -z "$ps" ] && [ "$r" -gt 0 ] && exit "$fail"; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#;
 /// The environment variable that tags every process of one WSL agent launch.
 const WSL_RUN_MARKER: &str = "RUSTY_TEAMS_RUN";
 const SESSION_FLAG: &str = "--session-id {session_id}";
@@ -1263,6 +1264,40 @@ mod tests {
             assert!(stop(&other_marker).success());
             assert!(other.wait().is_ok_and(|status| !status.success()));
             assert!(!stop("").success());
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_tracked_stop_never_freezes_a_process_it_will_not_kill() {
+            let marker = uuid::Uuid::new_v4().to_string();
+            let mut agent = std::process::Command::new("env")
+                .arg(format!("{WSL_RUN_MARKER}={marker}"))
+                .args(["sleep", "30"])
+                .spawn()
+                .unwrap();
+            // Wait for `env` to become the tagged `sleep`.
+            let environ = format!("/proc/{}/environ", agent.id());
+            while !std::fs::read(&environ)
+                .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(&marker))
+            {
+                std::thread::yield_now();
+            }
+            // Signals that are only recorded: the process outlives every round, as one that keeps
+            // starting others would.
+            let script = format!(
+                "kill() {{ echo \"$1 $2\"; }}; sleep() {{ :; }}; {WSL_TRACKED_STOP_SCRIPT}"
+            );
+            let output = std::process::Command::new("sh")
+                .args(["-c", &script, "sh", &marker])
+                .output()
+                .unwrap();
+            agent.kill().unwrap();
+            agent.wait().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let signals = String::from_utf8_lossy(&output.stdout).into_owned();
+            let sent = |signal: &str| signals.lines().filter(|l| l.starts_with(signal)).count();
+            assert_eq!(sent("-STOP"), 5, "{signals}");
+            assert_eq!(sent("-9"), 5, "{signals}");
         }
 
         #[test]

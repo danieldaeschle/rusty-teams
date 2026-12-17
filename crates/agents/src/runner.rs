@@ -38,9 +38,16 @@ pub enum RunStatus {
 pub struct RunOutcome {
     pub status: RunStatus,
     pub exit_code: Option<i32>,
+    /// An ACP agent may still run inside its WSL distro: the stop that ends it there failed. The
+    /// run must not be taken as over for anything that needs its session or working directory.
+    pub stop_unconfirmed: bool,
 }
 
 pub(crate) fn command_for(invocation: &Invocation) -> Command {
+    #[cfg(test)]
+    if let Some(redirected) = crate::panel_session::wsl_teardown_tests::redirected(invocation) {
+        return command_for(&redirected);
+    }
     let program = crate::catalog::resolve_program(&invocation.program)
         .unwrap_or_else(|| PathBuf::from(&invocation.program));
     let mut command = Command::new(program);
@@ -127,6 +134,7 @@ fn failed(message: String, stderr_tail: Vec<String>, exit_code: Option<i32>) -> 
             stderr_tail,
         },
         exit_code,
+        stop_unconfirmed: false,
     }
 }
 
@@ -277,7 +285,11 @@ async fn run_plan(
                     }
                     stdin_task.abort();
                     stderr_task.abort();
-                    return RunOutcome { status: RunStatus::Stopped, exit_code: None };
+                    return RunOutcome {
+                        status: RunStatus::Stopped,
+                        exit_code: None,
+                        stop_unconfirmed: false,
+                    };
                 }
                 stop_armed = false;
             }
@@ -299,6 +311,7 @@ async fn run_plan(
         (Some(0), Some(final_text)) => RunOutcome {
             status: RunStatus::Completed { final_text },
             exit_code,
+            stop_unconfirmed: false,
         },
         _ => {
             let message = failure_message

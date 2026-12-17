@@ -1,27 +1,23 @@
-use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::process::Stdio;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::mpsc;
 
-use crate::invocation::{Invocation, mcp_config_argument, write_mcp_config, wsl_stop_invocation};
+use crate::invocation::{Invocation, mcp_config_argument, write_mcp_config};
+use crate::panel_session::lifecycle::{AgentChild, resumable_session, settle_turn};
 use crate::panel_session::policy::{
     allowed_claude_tools_csv, disallowed_claude_tools_csv, friendly_tool_step,
     is_allowed_claude_tool,
 };
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    PendingCancel, SessionCommand, drain_queued_cancel, kill_child_process,
-    normalized_model_override, race_callback_write, read_bounded_line, spawn_stderr_collector,
-    wrap_environment,
+    PendingCancel, SessionCommand, drain_queued_cancel, normalized_model_override,
+    race_callback_write, read_bounded_line, wrap_environment,
 };
-use crate::profile::{AgentProfile, Environment};
-use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
+use crate::profile::AgentProfile;
 use crate::template::split_command;
 
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
@@ -61,13 +57,12 @@ impl Drop for ProcessFiles {
 }
 
 struct ClaudeProcess {
-    child: Child,
+    agent: AgentChild,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     line_buf: Vec<u8>,
-    stderr_tail: Arc<Mutex<VecDeque<String>>>,
-    stderr_task: tokio::task::JoinHandle<()>,
-    /// Session ID passed on the command line at spawn time; kept immutable for `wsl_stop_invocation`.
+    /// Session ID passed on the command line at spawn time, which the process may hold besides the
+    /// one it reports.
     launch_session_id: String,
     session_id: String,
     resumed: bool,
@@ -77,29 +72,14 @@ struct ClaudeProcess {
     /// stopped before it was sent.
     awaiting_first_question: bool,
     files: ProcessFiles,
-    environment: Environment,
 }
 
 impl ClaudeProcess {
     async fn shutdown(mut self) {
         let _ = self.stdin.shutdown().await;
-        if tokio::time::timeout(Duration::from_secs(2), self.child.wait())
-            .await
-            .is_err()
-        {
-            kill_child_process(&mut self.child).await;
-            if let Some(stop) = wsl_stop_invocation(&self.environment, &self.launch_session_id) {
-                // Killing the Windows launcher does not stop the agent inside WSL: only the helper
-                // does. Try it twice; if it still fails, the session is not reopened.
-                if !run_stop_invocation(&stop).await
-                    && !run_stop_invocation_within(&stop, Duration::from_secs(5)).await
-                {
-                    super::note_stop_unconfirmed(&self.launch_session_id);
-                    super::note_stop_unconfirmed(&self.session_id);
-                }
-            }
-        }
-        self.stderr_task.abort();
+        self.agent
+            .finish(&[&self.launch_session_id, &self.session_id])
+            .await;
         drop(self.files);
     }
 }
@@ -229,21 +209,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         "--tools=".to_owned(),
     ];
     let invocation = wrap_environment(&profile.environment, "~", program, args);
-    let mut command = command_for(&invocation);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
-    let (Some(mut stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        kill_child_process(&mut child).await;
-        return Err("cannot attach to Claude Code pipes".to_owned());
-    };
-    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let (agent, mut stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
     let request_id = "list-models";
     let init = json!({
         "type": "control_request",
@@ -264,13 +230,9 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
             .map_err(|_| "Claude Code timed out listing models".to_owned())?
             .map_err(|error| format!("failed reading from Claude Code: {error}"))?;
             let Some(line) = line else {
-                let tail = stderr_tail
-                    .lock()
-                    .ok()
-                    .and_then(|lines| lines.back().cloned());
-                return Err(
-                    tail.unwrap_or_else(|| "Claude Code exited before listing models".to_owned())
-                );
+                return Err(agent
+                    .last_stderr()
+                    .unwrap_or_else(|| "Claude Code exited before listing models".to_owned()));
             };
             let Ok(value) = serde_json::from_str::<Value>(&line) else {
                 continue;
@@ -297,8 +259,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
     .await;
 
     let _ = stdin.shutdown().await;
-    kill_child_process(&mut child).await;
-    stderr_task.abort();
+    agent.kill(&[]).await;
     result
 }
 
@@ -340,44 +301,26 @@ fn parse_claude_models(response: Option<&Value>) -> Vec<PanelModelOption> {
     options
 }
 
-fn spawn_claude(
+async fn spawn_claude(
     config: &PanelSessionConfig,
     session_id: String,
     resume: bool,
 ) -> Result<ClaudeProcess, String> {
     // Dropping `files` on any early return below removes the config again.
     let (invocation, files) = build_claude_panel_invocation(config, &session_id, resume)?;
-    let mut command = command_for(&invocation);
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
-
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        return Err("cannot attach to Claude Code pipes".to_owned());
-    };
-
-    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
+    let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
 
     Ok(ClaudeProcess {
-        child,
+        agent,
         stdin,
         stdout: BufReader::new(stdout),
         line_buf: Vec::new(),
-        stderr_tail,
-        stderr_task,
         launch_session_id: session_id.clone(),
         session_id,
         resumed: resume,
         has_initialized: false,
         awaiting_first_question: !resume,
         files,
-        environment: config.profile.environment.clone(),
     })
 }
 
@@ -406,27 +349,18 @@ pub(crate) async fn run_actor(
                 } else {
                     drain_queued_cancel(&mut commands, active_session_id.as_deref())
                 };
-                match pending {
-                    PendingCancel::None => {}
-                    PendingCancel::Interrupt => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_session_id.clone(),
-                        });
-                        continue;
+                if !matches!(pending, PendingCancel::None) {
+                    let should_exit = matches!(pending, PendingCancel::Shutdown);
+                    let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                    if should_exit && let Some(proc) = process.take() {
+                        proc.shutdown().await;
                     }
-                    PendingCancel::Shutdown => {
-                        let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                        let _ = done.send(PanelTurnOutcome::Interrupted {
-                            partial_text: String::new(),
-                            session_id: active_session_id.clone(),
-                        });
-                        if let Some(proc) = process.take() {
-                            proc.shutdown().await;
-                        }
+                    let outcome = PanelTurnOutcome::interrupted(String::new());
+                    settle_turn(outcome, &mut active_session_id, &events, done);
+                    if should_exit {
                         break;
                     }
+                    continue;
                 }
                 let (outcome, should_exit) = execute_turn(
                     &config,
@@ -439,7 +373,7 @@ pub(crate) async fn run_actor(
                     &mut commands,
                 )
                 .await;
-                let _ = done.send(outcome);
+                settle_turn(outcome, &mut active_session_id, &events, done);
                 if should_exit {
                     break;
                 }
@@ -459,6 +393,8 @@ pub(crate) async fn run_actor(
     }
 }
 
+/// Answers one question. The caller fills in the session to resume (`settle_turn`), from
+/// `active_session_id`.
 #[allow(clippy::too_many_arguments)]
 async fn execute_turn(
     config: &PanelSessionConfig,
@@ -472,26 +408,19 @@ async fn execute_turn(
 ) -> (PanelTurnOutcome, bool) {
     loop {
         if process.is_none() {
-            if active_session_id
-                .as_deref()
-                .is_some_and(super::stop_unconfirmed)
-            {
-                // An earlier process of this session may still run inside WSL: never resume it
-                // in a second process. Start a fresh session instead.
-                *active_session_id = None;
-                let _ = events.send(PanelSessionEvent::SessionReset);
-            }
-            let (session_id, resume) = match active_session_id.clone() {
+            // A session an earlier process may still hold inside WSL is never resumed in a second
+            // one: a fresh session starts instead.
+            let (session_id, resume) = match resumable_session(active_session_id, events) {
                 Some(existing) => (existing, true),
                 None => (crate::new_session_id(), false),
             };
-            match spawn_claude(config, session_id, resume) {
+            match spawn_claude(config, session_id, resume).await {
                 Ok(spawned) => *process = Some(spawned),
                 Err(message) => {
                     return (
                         PanelTurnOutcome::Failed {
                             message,
-                            session_id: active_session_id.clone(),
+                            session_id: None,
                         },
                         false,
                     );
@@ -512,11 +441,11 @@ async fn execute_turn(
                 final_text,
                 session_id,
             } => {
-                *active_session_id = Some(session_id.clone());
+                *active_session_id = Some(session_id);
                 return (
                     PanelTurnOutcome::Completed {
                         final_text,
-                        session_id: Some(session_id),
+                        session_id: None,
                     },
                     false,
                 );
@@ -530,13 +459,7 @@ async fn execute_turn(
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
-                return (
-                    PanelTurnOutcome::Interrupted {
-                        partial_text,
-                        session_id: resumable_session(active_session_id, events),
-                    },
-                    false,
-                );
+                return (PanelTurnOutcome::interrupted(partial_text), false);
             }
             SingleTurn::Shutdown {
                 partial_text,
@@ -546,13 +469,7 @@ async fn execute_turn(
                 if let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
-                return (
-                    PanelTurnOutcome::Interrupted {
-                        partial_text,
-                        session_id: resumable_session(active_session_id, events),
-                    },
-                    true,
-                );
+                return (PanelTurnOutcome::interrupted(partial_text), true);
             }
             SingleTurn::Failed {
                 message,
@@ -577,30 +494,13 @@ async fn execute_turn(
                 return (
                     PanelTurnOutcome::Failed {
                         message,
-                        session_id: resumable_session(active_session_id, events),
+                        session_id: None,
                     },
                     false,
                 );
             }
         }
     }
-}
-
-/// The session a turn reports for resuming. One whose process could not be confirmed stopped is
-/// forgotten instead (the app is told with `SessionReset`), so nobody resumes it beside the
-/// orphaned process.
-fn resumable_session(
-    active_session_id: &mut Option<String>,
-    events: &mpsc::UnboundedSender<PanelSessionEvent>,
-) -> Option<String> {
-    if active_session_id
-        .as_deref()
-        .is_some_and(super::stop_unconfirmed)
-    {
-        *active_session_id = None;
-        let _ = events.send(PanelSessionEvent::SessionReset);
-    }
-    active_session_id.clone()
 }
 
 enum SingleTurn {
@@ -920,12 +820,7 @@ async fn run_single_turn(
                             _ => {}
                         }
                     }
-                    _ => {
-                        let tail_message = proc
-                            .stderr_tail
-                            .lock()
-                            .ok()
-                            .and_then(|tail| tail.back().cloned());
+                    ended => {
                         if interrupt_requested {
                             let partial = if !streamed_text.is_empty() {
                                 streamed_text
@@ -939,8 +834,12 @@ async fn run_single_turn(
                                 keep_process: false,
                             };
                         }
-                        let message = tail_message
-                            .unwrap_or_else(|| "Claude Code exited before answering".to_owned());
+                        let message = match ended {
+                            Err(error) => format!("failed reading from Claude Code: {error}"),
+                            Ok(_) => proc.agent.last_stderr().unwrap_or_else(|| {
+                                "Claude Code exited before answering".to_owned()
+                            }),
+                        };
                         return SingleTurn::Failed {
                             message,
                             had_output,

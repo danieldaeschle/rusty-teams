@@ -2,8 +2,11 @@ pub(crate) mod acp;
 mod claude;
 mod codex;
 mod jsonrpc;
+mod lifecycle;
 mod oneshot;
 pub mod policy;
+#[cfg(test)]
+pub(crate) mod wsl_teardown_tests;
 
 use std::collections::HashSet;
 use std::collections::VecDeque;
@@ -22,7 +25,7 @@ use crate::invocation::{
     wsl_tracked_launch_args,
 };
 use crate::profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
-use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
+use crate::runner::{command_for, run_stop_invocation};
 use crate::template::split_command;
 
 pub(crate) const STDERR_TAIL_LINES: usize = 20;
@@ -97,21 +100,50 @@ impl PanelTurnOutcome {
             | Self::Failed { session_id, .. } => session_id.as_deref(),
         }
     }
+
+    /// The same outcome, reporting `session` as the one to resume.
+    pub(crate) fn with_session(mut self, session: Option<String>) -> Self {
+        match &mut self {
+            Self::Completed { session_id, .. }
+            | Self::Interrupted { session_id, .. }
+            | Self::Failed { session_id, .. } => *session_id = session,
+        }
+        self
+    }
+
+    /// A turn the user stopped. The session is filled in when the turn is settled.
+    pub(crate) fn interrupted(partial_text: String) -> Self {
+        Self::Interrupted {
+            partial_text,
+            session_id: None,
+        }
+    }
 }
 
-type UnconfirmedSessions = Arc<Mutex<HashSet<String>>>;
+/// What a session actor could not confirm stopped (the WSL stop helper failed or timed out).
+#[derive(Debug, Default)]
+struct UnconfirmedStops {
+    /// The native sessions such a process may still hold. They must not be reopened.
+    sessions: HashSet<String>,
+    /// A process that had no known session yet (stopped while it was starting a fresh one).
+    unnamed: bool,
+}
+
+type SharedUnconfirmedStops = Arc<Mutex<UnconfirmedStops>>;
 
 tokio::task_local! {
-    /// The native sessions of a session actor whose agent process could not be confirmed stopped
-    /// (the WSL stop helper failed or timed out). They must not be reopened.
-    static STOP_UNCONFIRMED: UnconfirmedSessions;
+    static STOP_UNCONFIRMED: SharedUnconfirmedStops;
 }
 
-/// Records, for the actor running this task, that a process of `session_id` may still run.
-pub(crate) fn note_stop_unconfirmed(session_id: &str) {
-    let _ = STOP_UNCONFIRMED.try_with(|sessions| {
-        if let Ok(mut sessions) = sessions.lock() {
-            sessions.insert(session_id.to_owned());
+/// Records, for the actor running this task, that a process which may hold `sessions` (none when
+/// it had no known session yet) may still run.
+pub(crate) fn note_stop_unconfirmed(sessions: &[&str]) {
+    let _ = STOP_UNCONFIRMED.try_with(|stops| {
+        if let Ok(mut stops) = stops.lock() {
+            stops.unnamed |= sessions.is_empty();
+            stops
+                .sessions
+                .extend(sessions.iter().map(|session| (*session).to_owned()));
         }
     });
 }
@@ -119,10 +151,10 @@ pub(crate) fn note_stop_unconfirmed(session_id: &str) {
 /// True when this actor could not confirm that a process of `session_id` stopped.
 pub(crate) fn stop_unconfirmed(session_id: &str) -> bool {
     STOP_UNCONFIRMED
-        .try_with(|sessions| {
-            sessions
+        .try_with(|stops| {
+            stops
                 .lock()
-                .is_ok_and(|sessions| sessions.contains(session_id))
+                .is_ok_and(|stops| stops.sessions.contains(session_id))
         })
         .unwrap_or(false)
 }
@@ -150,7 +182,7 @@ pub struct PanelInterruptHandle {
     commands: mpsc::UnboundedSender<SessionCommand>,
     closed: tokio::sync::watch::Receiver<bool>,
     abort: tokio::task::AbortHandle,
-    stop_unconfirmed: UnconfirmedSessions,
+    stop_unconfirmed: SharedUnconfirmedStops,
     shutting_down: Arc<AtomicBool>,
 }
 
@@ -178,16 +210,22 @@ impl PanelInterruptHandle {
     }
 
     /// True once the actor finished its own teardown. False while it runs, and also after it was
-    /// aborted or panicked: then its process-tree kill and stop helper may not have run.
+    /// aborted or panicked: then its process-tree kill and stop helper may not have run. False too
+    /// when it could not confirm the stop of a process that had no session id yet, which
+    /// [`Self::unconfirmed_sessions`] cannot name.
     pub fn finished_cleanly(&self) -> bool {
         *self.closed.borrow()
+            && self
+                .stop_unconfirmed
+                .lock()
+                .is_ok_and(|stops| !stops.unnamed)
     }
 
     /// Native sessions whose agent process this actor could not confirm stopped.
     pub fn unconfirmed_sessions(&self) -> Vec<String> {
         self.stop_unconfirmed
             .lock()
-            .map(|sessions| sessions.iter().cloned().collect())
+            .map(|stops| stops.sessions.iter().cloned().collect())
             .unwrap_or_default()
     }
 
@@ -203,9 +241,10 @@ impl PanelInterruptHandle {
     ///
     /// Returns true when the actor finished its own teardown and confirmed every process stopped.
     /// False after an abort (by this or another caller), which skips the process-tree kill and the
-    /// stop helper, or when a WSL stop helper failed ([`Self::unconfirmed_sessions`] names the
-    /// sessions). Claude, Codex and ACP agents in WSL have a stop helper that ends the agent
-    /// inside the distro; for other agents a clean finish means the launcher process was killed.
+    /// stop helper, or when a WSL stop helper failed, whether or not the agent had a session yet
+    /// ([`Self::unconfirmed_sessions`] names the known ones). Claude, Codex and ACP agents in WSL
+    /// have a stop helper that ends the agent inside the distro; for other agents a clean finish
+    /// means the launcher process was killed.
     pub async fn shutdown_and_wait(&self, grace: Duration) -> bool {
         self.shutdown();
         if tokio::time::timeout(grace, self.wait_closed())
@@ -233,7 +272,7 @@ pub struct PanelSession {
     commands: mpsc::UnboundedSender<SessionCommand>,
     session_id: Option<String>,
     closed: tokio::sync::watch::Receiver<bool>,
-    stop_unconfirmed: UnconfirmedSessions,
+    stop_unconfirmed: SharedUnconfirmedStops,
     shutting_down: Arc<AtomicBool>,
     _task: tokio::task::JoinHandle<()>,
 }
@@ -251,7 +290,7 @@ impl PanelSession {
         let session_id = config.resume_session_id.clone();
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
         let (closed_tx, closed_rx) = tokio::sync::watch::channel(false);
-        let stop_unconfirmed = UnconfirmedSessions::default();
+        let stop_unconfirmed = SharedUnconfirmedStops::default();
         let actor_flag = Arc::clone(&stop_unconfirmed);
         let task = tokio::spawn(async move {
             STOP_UNCONFIRMED
@@ -348,19 +387,9 @@ impl PanelSession {
         }
         match done_rx.await {
             Ok(outcome) => {
-                match outcome.session_id() {
-                    Some(id) => self.session_id = Some(id.to_owned()),
-                    // A failed or stopped turn without a session means the actor forgot a session
-                    // it could not reopen: do not hand that id out again.
-                    None if matches!(
-                        outcome,
-                        PanelTurnOutcome::Failed { .. } | PanelTurnOutcome::Interrupted { .. }
-                    ) =>
-                    {
-                        self.session_id = None;
-                    }
-                    None => {}
-                }
+                // Without a session, the actor forgot one it could not reopen (or the agent keeps
+                // none): do not hand an earlier id out again.
+                self.session_id = outcome.session_id().map(str::to_owned);
                 outcome
             }
             Err(_) => PanelTurnOutcome::Failed {
@@ -706,51 +735,67 @@ pub(crate) fn spawn_stderr_collector(
     (stderr_tail, task)
 }
 
-/// Cancel-safe bounded line reader (up to `MAX_LINE_BYTES`) so `tokio::select!` cannot lose
-/// partial data from lines larger than the `BufReader` buffer and a rogue agent cannot OOM the app.
+/// Reads one protocol frame. Cancel-safe, so `tokio::select!` cannot lose partial data from lines
+/// larger than the `BufReader` buffer, and bounded, so a rogue agent cannot OOM the app. A frame
+/// over `MAX_LINE_BYTES` is an error, not a shortened line: it may be the answer somebody waits
+/// for. The stream is in the middle of it then, so the process must not be used any further.
 pub(crate) async fn read_bounded_line(
     reader: &mut BufReader<ChildStdout>,
     buffer: &mut Vec<u8>,
 ) -> std::io::Result<Option<String>> {
-    read_bounded_line_with_limit(reader, buffer, MAX_LINE_BYTES).await
+    read_line(reader, buffer, MAX_LINE_BYTES, Oversized::Fail).await
 }
 
+/// Reads one line of diagnostic output, cut off after `max_bytes`. Cancel-safe.
 pub(crate) async fn read_bounded_line_with_limit<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     buffer: &mut Vec<u8>,
     max_bytes: usize,
 ) -> std::io::Result<Option<String>> {
+    read_line(reader, buffer, max_bytes, Oversized::Truncate).await
+}
+
+/// What to do with a line longer than the limit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Oversized {
+    Truncate,
+    Fail,
+}
+
+/// `buffer` holds the line read so far, across cancelled calls: with [`Oversized::Fail`] at most
+/// one byte more than `max_bytes`, which is how an oversized line is told from one that just fits.
+async fn read_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buffer: &mut Vec<u8>,
+    max_bytes: usize,
+    oversized: Oversized,
+) -> std::io::Result<Option<String>> {
+    let capacity = max_bytes + usize::from(oversized == Oversized::Fail);
     loop {
         let available = reader.fill_buf().await?;
-        if available.is_empty() {
-            if buffer.is_empty() {
-                return Ok(None);
-            }
+        let at_end = available.is_empty();
+        if at_end && buffer.is_empty() {
+            return Ok(None);
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let line_end = newline.unwrap_or(available.len());
+        let room = capacity.saturating_sub(buffer.len());
+        buffer.extend_from_slice(&available[..line_end.min(room)]);
+        let consumed = newline.map_or(available.len(), |position| position + 1);
+        reader.consume(consumed);
+        if oversized == Oversized::Fail && buffer.len() > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("the agent sent a message larger than {max_bytes} bytes"),
+            ));
+        }
+        if newline.is_some() || at_end {
             let mut completed = std::mem::take(buffer);
             if completed.last() == Some(&b'\r') {
                 completed.pop();
             }
             return Ok(Some(String::from_utf8_lossy(&completed).into_owned()));
         }
-        if let Some(newline_pos) = available.iter().position(|byte| *byte == b'\n') {
-            let take = newline_pos + 1;
-            if buffer.len() < max_bytes {
-                let remaining = max_bytes - buffer.len();
-                buffer.extend_from_slice(&available[..newline_pos.min(remaining)]);
-            }
-            reader.consume(take);
-            let mut completed = std::mem::take(buffer);
-            if completed.last() == Some(&b'\r') {
-                completed.pop();
-            }
-            return Ok(Some(String::from_utf8_lossy(&completed).into_owned()));
-        }
-        let len = available.len();
-        if buffer.len() < max_bytes {
-            let remaining = max_bytes - buffer.len();
-            buffer.extend_from_slice(&available[..len.min(remaining)]);
-        }
-        reader.consume(len);
     }
 }
 
@@ -776,55 +821,40 @@ pub(crate) async fn kill_child_process(child: &mut Child) {
     let _ = child.wait().await;
 }
 
-/// Runs the in-distro stop of a WSL agent (`wsl_tracked_stop`) after its launcher is gone: the
-/// Linux agent can outlive the Windows `wsl.exe`. When it cannot be confirmed (the helper failed
-/// twice), `session_id` is recorded as unconfirmed so it is not reopened. No-op without a stop.
-pub(crate) async fn stop_in_distro(stop: Option<&Invocation>, session_id: Option<&str>) {
-    let Some(stop) = stop else {
-        return;
-    };
-    if !run_stop_invocation(stop).await
-        && !run_stop_invocation_within(stop, Duration::from_secs(5)).await
-        && let Some(session_id) = session_id
-    {
-        note_stop_unconfirmed(session_id);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::run_stop_invocation;
+    use crate::panel_session::lifecycle::stop_in_distro;
 
     #[tokio::test]
     async fn a_stop_helper_that_cannot_run_is_not_a_confirmed_stop() {
-        let missing = Invocation {
+        assert!(!run_stop_invocation(&missing_helper()).await);
+    }
+
+    fn missing_helper() -> Invocation {
+        Invocation {
             program: "rusty-teams-no-such-stop-helper".to_owned(),
             args: Vec::new(),
             cwd: None,
             stdin: None,
-        };
-        assert!(!run_stop_invocation(&missing).await);
+        }
     }
 
     #[tokio::test]
-    async fn a_failed_distro_stop_leaves_the_session_unconfirmed() {
-        let missing = Invocation {
-            program: "rusty-teams-no-such-stop-helper".to_owned(),
-            args: Vec::new(),
-            cwd: None,
-            stdin: None,
-        };
-        let sessions = UnconfirmedSessions::default();
+    async fn a_failed_distro_stop_is_recorded_with_and_without_a_session() {
+        let missing = missing_helper();
+        let stops = SharedUnconfirmedStops::default();
         STOP_UNCONFIRMED
-            .scope(Arc::clone(&sessions), async {
-                stop_in_distro(Some(&missing), Some("s-failed")).await;
-                stop_in_distro(None, Some("s-host")).await;
+            .scope(Arc::clone(&stops), async {
+                assert!(stop_in_distro(None, &["s-host"]).await);
+                assert!(!stop_in_distro(Some(&missing), &["s-launch", "s-reported"]).await);
+                assert!(stop_unconfirmed("s-launch") && stop_unconfirmed("s-reported"));
+                assert!(!stop_unconfirmed("s-host"));
+                assert!(!stops.lock().unwrap().unnamed);
+                assert!(!stop_in_distro(Some(&missing), &[]).await);
             })
             .await;
-        let sessions = sessions.lock().unwrap();
-        assert!(sessions.contains("s-failed"));
-        assert!(!sessions.contains("s-host"));
+        assert!(stops.lock().unwrap().unnamed);
     }
 
     #[test]
@@ -940,6 +970,25 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn an_oversized_protocol_frame_is_an_error_and_one_that_fits_is_not() {
+        async fn read(payload: &[u8], buffered: usize) -> std::io::Result<Option<String>> {
+            let mut reader = BufReader::with_capacity(buffered, std::io::Cursor::new(payload));
+            read_line(&mut reader, &mut Vec::new(), 8, Oversized::Fail).await
+        }
+        // Whether the frame arrives whole or in pieces, ends in a newline or with the stream.
+        for buffered in [3, 64] {
+            assert_eq!(
+                read(b"12345678\nrest", buffered).await.unwrap().as_deref(),
+                Some("12345678")
+            );
+            for oversized in [&b"123456789\nrest"[..], b"123456789", b"1234567890123\n"] {
+                let error = read(oversized, buffered).await.unwrap_err();
+                assert!(error.to_string().contains("larger than 8 bytes"), "{error}");
+            }
+        }
     }
 
     #[test]
