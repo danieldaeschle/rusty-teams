@@ -206,7 +206,6 @@ pub struct MenuActions {
     forward_multiple: Option<Action>,
     copy_link: Option<Action>,
     copy: Action,
-    copy_label: String,
     translate: Option<Action>,
     translate_label: SharedString,
     save: Option<Action>,
@@ -232,7 +231,6 @@ impl MenuActions {
             forward_multiple: menu.forward_multiple.clone(),
             copy_link: menu.copy_link.clone(),
             copy: menu.copy.clone(),
-            copy_label: tr("message_menu.copy_text"),
             translate: menu.translate.clone(),
             translate_label: menu.translate_label.clone(),
             save: menu.save.clone(),
@@ -258,8 +256,6 @@ impl MenuActions {
             actions.copy = Rc::new(move |_, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             });
-        } else {
-            actions.copy_label = tr("message_menu.copy_message");
         }
         actions
     }
@@ -338,7 +334,7 @@ impl MenuActions {
             popup = popup.item(item(tr("common.copy_link"), IconName::Link, copy_link));
         }
         popup = popup.item(item(
-            self.copy_label.clone(),
+            tr("message_menu.copy_text"),
             IconName::Copy,
             self.copy.clone(),
         ));

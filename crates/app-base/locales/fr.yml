@@ -2333,7 +2333,6 @@ members:
 message_menu:
   agents: "Agents"
   copy_text: "Copier le texte"
-  copy_message: "Copier le message"
   edit: "Modifier"
   manage_actions: "Gérer les actions..."
   mark_unread: "Marquer comme non lu"

@@ -2335,7 +2335,6 @@ members:
 message_menu:
   agents: "Agenten"
   copy_text: "Text kopieren"
-  copy_message: "Nachricht kopieren"
   edit: "Bearbeiten"
   manage_actions: "Aktionen verwalten..."
   mark_unread: "Als ungelesen markieren"
