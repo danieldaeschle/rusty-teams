@@ -8,6 +8,7 @@ mod browser;
 mod config;
 mod devtools;
 mod error;
+mod firefox_exceptions;
 mod host;
 mod http;
 mod launch;

@@ -498,7 +498,7 @@ mod tests {
     /// Languages that still lack keys, which then show in English. Every other language has
     /// every key of `en.yml`, so a change that adds a key translates it into each of them. Once
     /// a language here is complete, the test below asks to take it off, and it stays complete.
-    const PARTIAL_LOCALES: [&str; 7] = ["es", "it", "ja", "nl", "pt-BR", "tr", "uk"];
+    const PARTIAL_LOCALES: [&str; 5] = ["es", "ja", "nl", "pt-BR", "tr"];
 
     #[test]
     fn locale_files_share_placeholders_and_complete_languages_stay_complete() {

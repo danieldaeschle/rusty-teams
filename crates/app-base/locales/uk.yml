@@ -121,6 +121,7 @@ settings:
     theme: ТЕМА
     appearance_and_sound: ВИГЛЯД І ЗВУК
     sound: ЗВУК
+    spellcheck: "ПЕРЕВІРКА ОРФОГРАФІЇ"
     access: "ДОСТУП"
     audio_devices: "АУДІОПРИСТРОЇ"
     camera: "КАМЕРА"
@@ -239,6 +240,7 @@ settings:
     ask_where_to_save_detail: Показує діалог збереження для кожного завантажуваного файлу. Якщо вимкнено, зберігає в папку «Завантаження»
     sign_in_browser: Браузер для сеансу Teams
     sign_in_browser_detail: "Teams працює в окремому профілі цього браузера, прихованому після входу. «Автоматично» бере ваш типовий браузер, якщо він на основі Chromium або Firefox. Зміна перезапускає застосунок."
+    sign_in_browser_port_note: "Цей браузер залишає відкритим локальний порт налагодження, який інші програми на цьому комп’ютері можуть використовувати для керування сеансом Teams. Браузер на основі Chromium цього не робить."
     sign_in_browser_automatic: Автоматично
     external_browser: Відкривати посилання та вхід у Google за допомогою
     external_browser_detail: Не змінює браузер для сеансу Teams.
@@ -253,7 +255,22 @@ settings:
     behavior_auto: Автоматично перекладати всі повідомлення
     behavior_never: Ніколи не перекладати
     never_translate: Ніколи не перекладати повідомлення цими мовами
+    spellcheck: "Перевірка орфографії"
+    spellcheck_detail: "Підкреслювати слова з помилками в полі введення"
+    spellcheck_languages: "Мови"
+    spellcheck_languages_detail: "Словники, яких немає в системі, завантажуються з GitHub (wooorm/dictionaries)"
+    spellcheck_download_failed: "Не вдалося завантажити: %{languages}"
+    spellcheck_downloading: "%{language} (завантаження...)"
   notifications:
+    weekly_pause: "Щотижнева пауза"
+    pause_detail: "Призупиняти сповіщення на цьому пристрої у вибраний місцевий час."
+    pause_days: "Дні початку паузи"
+    pause_start: "Час початку"
+    pause_end: "Час завершення"
+    next_day: "Завершується наступного дня"
+    scheduled_now: "Призупинено за розкладом"
+    end_manual: "Завершити ручну паузу"
+    schedule_error: "Не вдалося зберегти щотижневу паузу."
     flash_taskbar: Блимати на панелі завдань, коли надходять сповіщення
     flash_taskbar_detail: "Для нових повідомлень, поки ви не відкриєте вікно"
     play_sounds: Відтворювати звуки зі сповіщеннями
@@ -412,8 +429,10 @@ settings:
 rail:
   activity: Дії
   chat: Чат
+  chat_short: "Чат"
   teams: Команди
   calendar: Календар
+  calendar_short: "Календар"
   calls: Виклики
   agents: Агенти
   shortcut_activity: Відкрити «Дії»
@@ -483,6 +502,7 @@ notify:
   join: Приєднатися
   snooze: Відкласти
   reply_placeholder: Відповідь ...
+  test_message: "Це тестове сповіщення."
   mention: Згадка
   new_count: "Нових: %{count}"
   hint_send: надіслати
@@ -565,6 +585,9 @@ calls:
     no_calls: Викликів ще немає
     video_starts_once_connected: Відео ввімкнеться, щойно виклик з’єднається
     call_transferred: Виклик переадресовано
+    call_transferred_to: "Виклик переадресовано: %{name}"
+    hand_raised: "Вашу руку піднято"
+    pick_background_picture: "Виберіть зображення JPG або PNG"
     transfer_failed: Переадресація не вдалася
     recording_join_failed: Служба запису не змогла приєднатися
     echo_test_failed: Не вдалося розпочати тестовий виклик
@@ -595,6 +618,7 @@ calls:
     camera_effects_failed: Не вдалося ввімкнути ефекти камери. Поки вибрано фон, ваше відео приховано.
     camera_stopped: "Камеру зупинено: %{detail}"
     screen_share_stopped: "Демонстрацію екрана зупинено: %{detail}"
+    share_stopped_group_call: "Демонстрацію екрана зупинено, коли виклик став груповим"
     admit_failed: Не вдалося впустити цю людину
     admit_all_failed: Не вдалося впустити всіх
     deny_failed: Не вдалося відхилити цю людину
@@ -830,6 +854,7 @@ calls:
     call_ended: "Виклик завершено"
     call_cancelled: "Виклик скасовано"
     call_failed: "Помилка виклику: %{message}"
+    unexpected_stop: "Виклик несподівано зупинився"
     peer_declined: "%{name}: виклик відхилено"
     no_answer: "Немає відповіді"
     peer_unavailable: "%{name}: недоступно"
@@ -1032,6 +1057,9 @@ calendar:
     email_guests: Написати гостям
     canceled_prefix: "Скасовано: "
     no_title: (Без назви)
+    forward: "Переслати"
+    forward_occurrence: "Переслати цю подію"
+    forward_series: "Переслати серію"
   view:
     title: Календар
     today: Сьогодні
@@ -1094,6 +1122,12 @@ calendar:
     m12: Грудень
   dialog:
     request_cancelled: "Запит скасовано."
+  forward:
+    title: "Переслати нараду"
+    series_title: "Переслати серію"
+    note_placeholder: "Додати примітку (необов’язково)"
+    err_no_people: "Додайте принаймні одну людину."
+    err_read_only: "Режим лише читання: нараду не переслано"
 agents:
   start:
     new_session: Новий сеанс
@@ -1354,6 +1388,19 @@ shortcuts:
   search: "Пошук за дією або клавішами"
   empty: "Немає відповідних комбінацій клавіш"
   title: Комбінації клавіш
+  key:
+    shift: "Shift"
+    up: "Вгору"
+    down: "Вниз"
+    enter: "Enter"
+    space: "Пробіл"
+    page_up: "Page Up"
+    page_down: "Page Down"
+    home: "Home"
+    end: "End"
+    plus: "Плюс"
+    minus: "Мінус"
+    escape: "Esc"
   group:
     general: Загальні
     navigation: Навігація
@@ -1413,6 +1460,10 @@ shortcuts:
     reset_zoom_on_shared_content: "Скинути масштаб демонстрованого вмісту"
     schedule_send: "Запланувати надсилання"
     search_and_switch_chats: "Шукати й перемикати чати"
+    scroll_messages_up_one_page: "Прокрутити повідомлення на одну сторінку вгору"
+    scroll_messages_down_one_page: "Прокрутити повідомлення на одну сторінку вниз"
+    scroll_messages_to_the_top: "Прокрутити повідомлення до початку"
+    scroll_messages_to_the_bottom: "Прокрутити повідомлення до кінця"
     send_expanded_compose_box: "Надіслати (розгорнуте поле введення)"
     set_presence_status_to_available: "Встановити стан «На місці»"
     set_presence_status_to_away: "Встановити стан «Не на місці»"
@@ -1556,6 +1607,16 @@ conversation:
   notes:
     text: "Цей чат лише для вас... і з вами. Пишіть тут чернетки, надсилайте собі файли або ближче знайомтеся з можливостями чату."
     title: "Це ваш простір"
+  drop:
+    one_file: "1 файл"
+    files: "Файли: %{count}"
+    attach_to: "Відпустіть, щоб прикріпити до %{title}"
+    chat_detail: "%{files}. Зображення потраплять у повідомлення, інші файли — у ваш OneDrive."
+    channel_detail: "%{files}. Зображення потраплять у повідомлення, інші файли — у «Файли» каналу."
+    upload_to: "Відпустіть, щоб вивантажити до %{title}"
+    library_detail: "%{files}. Файли потраплять у папку, яку ви відкрили."
+    new_chat: "Відпустіть, щоб прикріпити до нового чату"
+    new_chat_detail: "%{files}. Зображення потраплять у повідомлення. Файли можна буде додати, коли чат з’явиться."
   notice:
     add_person: "Спершу додайте хоча б одну людину"
     create_failed: "Не вдалося створити чат."
@@ -1572,6 +1633,7 @@ conversation:
     message_not_found: "Не вдалося знайти повідомлення"
     no_access: "Немає доступу до цього чату"
     not_connected: "немає з’єднання"
+    posted_without_banner: "Опубліковано, але Teams не прийняв банер."
     not_connected_nothing_sent: "З’єднання ще немає: нічого не надіслано"
     not_sent: "Не надіслано: %{error}"
     reaction_failed: "Не вдалося додати реакцію: %{error}"
@@ -1594,6 +1656,7 @@ conversation:
     search_transcript: "Пошук у стенограмі"
   shared:
     folder_name: "Назва папки"
+    not_uploaded: "%{name} не вивантажено"
   jump_to_newest: "Перейти до найновіших"
   select_chat: "Виберіть чат або канал"
   loading_older: "Завантаження старіших повідомлень"
@@ -1602,7 +1665,12 @@ conversation:
   no_posts: "У цьому каналі ще немає дописів"
 proposal:
   send_and_allow: Надіслати й дозволити на
+  duration_minutes: "%{minutes} хв"
+  duration_hours: "%{hours} год"
+  duration_hours_minutes: "%{hours} год %{minutes} хв"
   free_writing: "%{agent} пише тут без перевірки до %{time}"
+  free_writing_request: "%{agent} просить писати тут без перевірки протягом %{duration}"
+  free_writing_request_reason: "%{agent} просить писати тут без перевірки протягом %{duration}: %{reason}"
   just_now: щойно
   minutes_ago: "%{count} хв тому"
   hours_ago: "%{count} год тому"
@@ -1611,14 +1679,29 @@ proposal:
   proposes_reply: "%{agent} пропонує відповідь"
   outdated: "Відповідь %{agent} застаріла — ви відповіли о %{time}"
   could_not_send: "Не вдалося надіслати — %{reason}"
+  read_only: "режим лише читання"
+  not_connected: "ще не підключено"
   mentions: "Згадки: %{names}"
   edit: Змінити
   discard: Відхилити
+  request_changes: "Запросити зміни"
+  request_changes_placeholder: "Що має змінити %{agent}?"
+  send_feedback: "Надіслати %{agent}"
+  revision_waiting: "Очікування, поки %{agent} перепише: %{feedback}"
 composer:
   emoji_gifs_stickers: "Емодзі, GIF і стікери"
   placeholder: Введіть повідомлення
   message_to: "Повідомлення для %{name}"
   reply_in_thread: Відповісти в гілці
+  spelling:
+    finding_suggestions: "Пошук пропозицій..."
+    no_suggestions: "Немає пропозицій"
+    add_to_dictionary: "Додати до словника"
+  menu:
+    cut: "Вирізати"
+    copy: "Копіювати"
+    paste: "Вставити"
+    select_all: "Вибрати все"
   attach:
     attach_failed: "Не вдалося вкласти %{name}."
     button: "Вкласти файл"
@@ -1662,6 +1745,22 @@ composer:
     image: "Зображення"
   format:
     automatic: "Автоматично"
+    color_eucalyptus: "Евкаліпт"
+    color_faded_jade: "Приглушений нефрит"
+    color_fun_blue: "Веселий синій"
+    color_goldenrod: "Золотарник"
+    color_kobi_red: "Червоний кобі"
+    color_mantis: "Богомол"
+    color_pale_rose: "Блідо-рожевий"
+    color_pear: "Грушевий"
+    color_periwinkle_grey: "Барвінково-сірий"
+    color_primrose: "Примула"
+    color_red: "Червоний"
+    color_regent_blue: "Синій Реджент-стріт"
+    color_rose_bud: "Бутон троянди"
+    color_sunglow: "Сонячне сяйво"
+    color_tuscan_orange: "Тосканський помаранчевий"
+    color_tyrian_purple: "Тірський пурпур"
     no_highlight: "Без виділення"
     size_large: "Великий"
     size_medium: "Середній"
@@ -1742,6 +1841,7 @@ composer:
     switch_hint: "Іншу модель можна вибрати у розділі Параметри > Агенти, «Писати за допомогою»."
     text_only: "%{name} переписує лише текст. Спершу приберіть із повідомлення зображення й таблиці."
     with: "Переписати за допомогою %{name}"
+    writing: "%{name} пише ..."
   schedule:
     bad_time: "Введіть час у форматі 14:30."
     blocked_blank: "Поки що нема чого планувати"
@@ -1798,6 +1898,7 @@ composer:
 fun_picker:
   popular: Популярні
   recent: Нещодавно використані
+  custom: "Власні"
   all_emojis: Усі емодзі
   search_emoji: Пошук емодзі
   search_gifs: Пошук GIF
@@ -2253,6 +2354,10 @@ chat_menu:
   leave_n: "Інші учасники (%{count}) побачать, що ви вийшли. Повернутися можна, лише якщо хтось вас додасть."
   leave_one: "Інший учасник побачить, що ви вийшли. Повернутися можна, лише якщо хтось вас додасть."
   leave_title: "Вийти з «%{title}»?"
+  let_agents_write: "Дозволити агенту писати тут"
+  let_agents_write_hint: "Без перевірки, на"
+  until_end_of_day: "До кінця дня"
+  stop_agents_writing: "Зупинити (до %{time})"
   manage_notifications: "Керувати сповіщеннями"
   mark_read: "Позначити як прочитане"
   mark_unread: "Позначити як непрочитане"
@@ -2273,6 +2378,7 @@ emoji_popup:
   select: "вибрати"
 forward:
   action: "Переслати"
+  sent_to: "Переслано: %{title}"
   attachment: "Вкладення"
   message_placeholder: "Додайте повідомлення (необов’язково)"
   not_connected: "Немає з’єднання"
@@ -2416,6 +2522,7 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  copy_links: "Копіювати посилання (%{count})"
   create_hint: "Enter — створити, Esc — скасувати"
   empty_library: "Файлів ще немає. Вивантажте або перетягніть файли сюди."
   empty_messages: "У цьому каналі ще не ділилися файлами чи посиланнями."
@@ -2434,6 +2541,7 @@ shared_tab:
   saved: "Збережено"
   size: "Розмір"
 switcher:
+  message_in_conversation: "у %{conversation}"
   group_channels: "Канали"
   group_chat_subtitle: "Груповий чат, учасників: %{count}"
   group_chats: "Чати"
@@ -2476,6 +2584,12 @@ window_zoom:
 agent_run:
   queued: "У черзі"
   starting: "Запуск"
+  api_retry_message: "API не відповідає — повторна спроба (%{message})"
+  api_retry_minutes: "API не відповідає — повторна спроба через %{count} хв"
+  api_retry_seconds: "API не відповідає — повторна спроба через %{count} с"
+  mcp_unavailable: "Сервер MCP не запущено — агент не може відповісти"
+  mcp_tools_unavailable: "Інструменти MCP недоступні: %{error}"
+  mcp_off: "Сервер MCP вимкнено — запропонувати відповідь неможливо"
   stopping: "Зупинка"
   done: "Готово"
   done_line: "Готово — %{line}"
@@ -2497,6 +2611,7 @@ agent_run:
   not_from_app: "Цей сеанс запущено не з цього застосунку, відкрийте його у своєму терміналі"
   wsl_distro: "WSL — %{distro}"
   wakes_up: "Пробудження о %{time} — %{reason}"
+  revision_requested: "Запитано зміни — %{feedback}"
   woke_up: "Пробуджено — %{reason}"
   age_now: "зараз"
   age_minutes: "%{n} хв"
@@ -2588,6 +2703,7 @@ errors:
   agent:
     no_pipes: "не вдалося під’єднатися до каналів процесу"
     no_result: "завершено без результату"
+    too_many_tool_calls: "зупинено після надто великої кількості викликів інструментів"
     no_answer: "немає відповіді протягом 10 секунд"
     not_chat_api: "цей агент — команда, а не чат-API"
     is_command: "цей агент — команда"
@@ -2611,6 +2727,7 @@ errors:
     port_busy: "порт %{port} уже хтось прослуховує"
     port_taken: "порт %{port} зайнятий іншою програмою чи користувачем"
     start_timeout: "chrome не відкрив порт налагодження %{port} за %{seconds} с"
+    pipe_timeout: "браузер не відповів у своєму приватному каналі налагодження за %{seconds} с"
     stop_timeout: "chrome на порту %{port} не закрився за %{seconds} с"
     session_taken: "браузер на порту %{port} утримує сеанс WebDriver іншого процесу"
     http: "http: %{error}"
