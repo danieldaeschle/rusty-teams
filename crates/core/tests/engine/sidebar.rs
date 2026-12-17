@@ -1125,6 +1125,33 @@ async fn a_read_chat_has_no_first_unread_message() {
     engine.fetch_newer(CHAT).await.unwrap();
     assert!(engine.first_unread_message_id(CHAT).is_none());
 }
+
+#[tokio::test]
+async fn reading_a_chat_stores_the_time_its_receipt_sends() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(vec![
+        message(1, 5, "<p>old</p>"),
+        message(2, 7, "<p>new</p>"),
+    ]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine.refresh_sidebar().await.unwrap();
+
+    engine.mark_read(CHAT).await.unwrap();
+
+    let newest = base() + Duration::minutes(7);
+    let calls = fake.calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with(&format!(
+            "read horizon {CHAT} {};",
+            newest.timestamp_millis()
+        ))),
+        "{calls:?}"
+    );
+    let chat = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(chat.last_read_at, Some(newest));
+}
+
 #[tokio::test]
 async fn mark_unread_from_a_message_backs_up_one_millisecond() {
     let fake = Arc::new(Fake::default());
