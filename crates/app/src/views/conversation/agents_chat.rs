@@ -133,6 +133,8 @@ pub(super) struct AgentsChatPane {
     retiring_sessions: Vec<(Option<String>, agents::PanelInterruptHandle)>,
     /// The epoch in which Open in terminal waits for the panel's process to exit.
     handoff_pending: Option<u64>,
+    /// Agents already told that the panel runs them without their Codex profile.
+    profile_notices: HashSet<String>,
     model_cache: HashMap<String, CachedAgentModels>,
     next_model_probe_token: u64,
     sent_initial_context: bool,
@@ -689,10 +691,12 @@ impl ConversationView {
         let persist_tx = self.agents_chat.persist_tx.take();
         let session_snapshots = std::mem::take(&mut self.agents_chat.session_snapshots);
         let retiring_sessions = std::mem::take(&mut self.agents_chat.retiring_sessions);
+        let profile_notices = std::mem::take(&mut self.agents_chat.profile_notices);
         self.agents_chat = AgentsChatPane {
             input,
             model_cache,
             retiring_sessions,
+            profile_notices,
             next_model_probe_token: self.agents_chat.next_model_probe_token,
             generation: self.agents_chat.generation + 1,
             next_turn_token: self.agents_chat.next_turn_token + 1,
@@ -1175,6 +1179,18 @@ impl ConversationView {
         });
         if needs_new_live {
             self.shutdown_live_session();
+            // `codex app-server` takes no profile. Say so once instead of silently answering with
+            // a different model or provider than the profile names.
+            if let Some(ignored) = agents::ignored_panel_profile(&profile)
+                && self.agents_chat.profile_notices.insert(agent_id.clone())
+            {
+                let message = format!(
+                    "The Agents panel runs {} without its Codex profile \"{ignored}\": codex app-server does not accept profiles. Pick the model in the panel's model menu.",
+                    profile.name
+                );
+                self.app
+                    .update(cx, |state, cx| state.raise_notice(message, None, cx));
+            }
             let config = agents::PanelSessionConfig {
                 profile: profile.clone(),
                 working_dir: agents::ANSWER_WORKING_DIR.to_owned(),

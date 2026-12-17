@@ -301,6 +301,27 @@ pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
     PanelProtocol::CliOneShot
 }
 
+/// The Codex profile (`-p`/`--profile`) the panel cannot apply. `codex app-server` accepts no
+/// profile, on the command line or per thread, so the panel runs without it; the caller tells the
+/// user instead of silently using another model or provider than the one the profile names.
+pub fn ignored_panel_profile(profile: &AgentProfile) -> Option<String> {
+    if !profile.is_command() || detect_panel_protocol(profile) != PanelProtocol::CodexAppServer {
+        return None;
+    }
+    let tokens = split_command(&profile.command);
+    tokens
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(index, token)| {
+            let name = match token.as_str() {
+                "-p" | "--profile" => tokens.get(index + 1)?.clone(),
+                _ => token.strip_prefix("--profile=")?.to_owned(),
+            };
+            (!name.is_empty() && !name.starts_with('-')).then_some(name)
+        })
+}
+
 /// True when the profile runs a stateful session (persistent process or `--resume`).
 pub fn is_stateful_panel_profile(profile: &AgentProfile) -> bool {
     if !profile.is_command() {
@@ -555,6 +576,27 @@ pub(crate) async fn kill_child_process(child: &mut Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codex_profile_the_panel_cannot_apply_is_named() {
+        let mut profile = AgentProfile::codex_host();
+        assert_eq!(ignored_panel_profile(&profile), None);
+        for command in [
+            "codex exec --profile work {prompt}",
+            "codex -p work exec {prompt}",
+            "codex exec --profile=work {prompt}",
+        ] {
+            profile.command = command.to_owned();
+            assert_eq!(
+                ignored_panel_profile(&profile).as_deref(),
+                Some("work"),
+                "{command}"
+            );
+        }
+        profile.command = "codex exec --profile".to_owned();
+        assert_eq!(ignored_panel_profile(&profile), None);
+        assert_eq!(ignored_panel_profile(&AgentProfile::claude_host()), None);
+    }
 
     #[tokio::test]
     async fn bounded_line_reader_caps_unterminated_and_oversized_lines() {

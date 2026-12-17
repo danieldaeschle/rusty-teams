@@ -305,6 +305,44 @@ impl JsonRpcWriter {
 mod tests {
     use super::*;
 
+    /// A process that never reads its stdin, so a large enough write fills the pipe and stalls.
+    fn non_reading_child() -> Option<tokio::process::Child> {
+        let python = ["python3", "python"].into_iter().find_map(|name| {
+            let path = crate::catalog::resolve_program(name)?;
+            std::process::Command::new(&path)
+                .arg("--version")
+                .output()
+                .is_ok_and(|out| out.status.success())
+                .then_some(path)
+        })?;
+        tokio::process::Command::new(python)
+            .args(["-c", "import time; time.sleep(60)"])
+            .stdin(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .ok()
+    }
+
+    #[tokio::test]
+    async fn a_stalled_write_poisons_the_writer_for_every_later_write() {
+        let Some(mut child) = non_reading_child() else {
+            eprintln!("skipping: python3/python not available");
+            return;
+        };
+        let mut writer = JsonRpcWriter::new(child.stdin.take().unwrap());
+        // Far larger than any pipe buffer: the write cannot finish while nobody reads.
+        let payload = json!({ "data": "x".repeat(8 * 1024 * 1024) });
+        let stalled = writer
+            .send_notification_with_timeout("big", payload, Duration::from_millis(300))
+            .await;
+        assert_eq!(stalled.unwrap_err(), "timed out writing to agent stdin");
+        assert!(writer.is_poisoned());
+        // Part of the frame may be on the pipe: nothing is appended to it, not even a tiny write.
+        let next = writer.send_notification("small", Value::Null).await;
+        assert!(next.unwrap_err().contains("unusable"));
+        let _ = child.kill().await;
+    }
+
     #[test]
     fn parses_requests_notifications_and_responses() {
         assert_eq!(

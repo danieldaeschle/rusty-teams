@@ -33,8 +33,8 @@ pub use panel_session::policy::{
 };
 pub use panel_session::{
     PanelInterruptHandle, PanelModelOption, PanelProtocol, PanelSession, PanelSessionConfig,
-    PanelSessionEvent, PanelTurnOutcome, detect_panel_protocol, is_stateful_panel_profile,
-    list_panel_models,
+    PanelSessionEvent, PanelTurnOutcome, detect_panel_protocol, ignored_panel_profile,
+    is_stateful_panel_profile, list_panel_models,
 };
 pub use parse::{OutputParser, RunEvent, parse_line};
 pub use profile::{AgentBackend, AgentProfile, Environment, OutputFormat};
