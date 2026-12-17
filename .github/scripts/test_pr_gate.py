@@ -149,7 +149,11 @@ class GateTests(unittest.TestCase):
             self.assertIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
 
     def test_engine_code_needs_no_screenshot(self):
-        for path in ("crates/core/src/engine.rs", "crates/app-state/src/agents/runs/wakeups.rs"):
+        for path in (
+            "crates/core/src/engine.rs",
+            "crates/app-state/src/agents/runs/wakeups.rs",
+            "crates/app/src/notify/center.rs",
+        ):
             self.assertNotIn("Screenshot", missing_keys(make(files=[ChangedFile(path, 10, 2)])), path)
 
     def test_ui_change_without_visible_change(self):
