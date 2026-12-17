@@ -444,6 +444,7 @@ pub(super) fn card_button(
 fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Option<String>) {
     let agent = agent_label(entry.proposal.agent.as_deref());
     match &entry.status {
+        ProposalStatus::Uploading => (tr("common.sending"), theme::accent_text(), None),
         ProposalStatus::Pending => (
             match entry.proposal.subject {
                 Some(_) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
@@ -479,6 +480,7 @@ pub fn render(
     now: DateTime<Utc>,
     cx: &App,
 ) -> Div {
+    let uploading = entry.status == ProposalStatus::Uploading;
     let stale = matches!(entry.status, ProposalStatus::Stale { .. });
     let failed = matches!(entry.status, ProposalStatus::Failed { .. });
     let (title, title_color, age) = header_text(entry, now);
@@ -540,15 +542,69 @@ pub fn render(
             .child(subject)
     });
     let labels = entry.mention_labels.clone();
+    let documents = entry.proposal.files.iter().map(|file| {
+        let name = file.name.clone();
+        let size = crate::format::file_size_label(file.bytes.len() as u64);
+        let tooltip = file.path.as_ref().unwrap_or(&file.name).clone();
+        let folder = file
+            .path
+            .as_ref()
+            .and_then(|path| path.strip_suffix(name.as_str()))
+            .map(|folder| {
+                div()
+                    .w_full()
+                    .truncate()
+                    .text_ellipsis_start()
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(theme::text_muted())
+                    .child(folder.to_owned())
+            });
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.))
+            .py(px(2.))
+            .child(super::attachments::file_badge(
+                teams_core::FileKind::from_name(&name),
+                22.,
+            ))
+            .child(
+                div()
+                    .id(ElementId::Name(format!("proposal-file-{name}").into()))
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_color(theme::text())
+                            .child(name),
+                    )
+                    .children(folder)
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.))
+                    .text_color(theme::text_muted())
+                    .child(size),
+            )
+    });
     let body = div()
         .id("proposal-text")
         .w_full()
         .max_h(px(BODY_LINE_HEIGHT * BODY_MAX_LINES))
+        .overflow_hidden()
         .overflow_y_scroll()
         .text_size(px(14.))
         .line_height(px(BODY_LINE_HEIGHT))
         .when(stale, |body| body.opacity(0.6))
-        .child(render_blocks(&entry.body, "proposal-body", false, cx))
+        .children(documents)
+        .when(!entry.proposal.text.is_empty(), |body| {
+            body.child(render_blocks(&entry.body, "proposal-body", false, cx))
+        })
         .when(!labels.is_empty(), |body| {
             body.tooltip(move |window, cx| {
                 Tooltip::new(tr_with(
@@ -638,9 +694,10 @@ pub fn render(
         .child(header.flex_none())
         .children(quote.map(|quote| quote.flex_none()))
         .children(subject.map(|subject| subject.flex_none()))
-        .child(body.flex_shrink(1.).min_h_0().overflow_hidden())
+        .child(body.flex_shrink(1.).min_h_0())
         .children(images.map(|images| images.flex_none()))
         .map(|card| match feedback {
+            _ if uploading => card,
             Some(field) => card.child(feedback_row(
                 field,
                 agent_label(entry.proposal.agent.as_deref()),
@@ -683,6 +740,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
                 })
                 .collect(),
             images: Vec::new(),
+            files: Vec::new(),
             free_writing_ask: None,
             agent: None,
             writer: None,

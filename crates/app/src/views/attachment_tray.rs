@@ -389,6 +389,37 @@ impl AttachmentTray {
         ids
     }
 
+    /// Keep explicitly attached files as documents even if their bytes look like an image.
+    pub fn add_document(&mut self, name: String, bytes: Arc<Vec<u8>>) -> Option<UploadJob> {
+        let id = *self.add_pending(std::slice::from_ref(&name)).first()?;
+        let position = self.items.len() - 1;
+        Some(self.start_file(position, id, name, bytes, false))
+    }
+
+    fn start_file(
+        &mut self,
+        position: usize,
+        id: u64,
+        name: String,
+        bytes: Arc<Vec<u8>>,
+        sent_as_file: bool,
+    ) -> UploadJob {
+        let item = &mut self.items[position];
+        item.name = name.clone();
+        item.size = bytes.len() as u64;
+        item.kind = ItemKind::File {
+            bytes: bytes.clone(),
+            upload: UploadState::Uploading(0),
+            sent_as_file,
+        };
+        UploadJob {
+            id,
+            name,
+            bytes,
+            kind: JobKind::Upload,
+        }
+    }
+
     /// Returns the upload to start when the item turned out to be a file.
     pub fn finish_reading(
         &mut self,
@@ -422,21 +453,7 @@ impl AttachmentTray {
                 None
             }
             Classification::File { sent_as_file } => {
-                let bytes = Arc::new(loaded.bytes);
-                let item = &mut self.items[position];
-                item.name = name.clone();
-                item.size = size;
-                item.kind = ItemKind::File {
-                    bytes: bytes.clone(),
-                    upload: UploadState::Uploading(0),
-                    sent_as_file,
-                };
-                Some(UploadJob {
-                    id,
-                    name,
-                    bytes,
-                    kind: JobKind::Upload,
-                })
+                Some(self.start_file(position, id, name, Arc::new(loaded.bytes), sent_as_file))
             }
         }
     }
@@ -1493,6 +1510,25 @@ pub(crate) mod tests {
         gif.extend_from_slice(&[10, 0, 20, 0]);
         assert_eq!(LoadedFile::new(gif).dimensions, Some((10, 20)));
         assert_eq!(LoadedFile::new(b"%PDF".to_vec()).dimensions, None);
+    }
+
+    #[test]
+    fn editing_an_explicit_file_keeps_its_bytes_and_waits_for_upload() {
+        let mut tray = AttachmentTray::default();
+        let bytes = std::sync::Arc::new(png(8, 8));
+        let job = tray
+            .add_document("figure.png".into(), bytes.clone())
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&bytes, &job.bytes));
+        assert!(tray.blocks_send());
+        assert!(tray.image(job.id).is_none());
+        tray.finish_upload(job.id, UploadResult::Failed);
+        assert!(tray.blocks_send());
+        let retry = tray.retry(job.id).unwrap();
+        assert_eq!(retry.bytes, bytes);
+        tray.finish_upload(job.id, done("figure.png"));
+        assert!(!tray.blocks_send());
+        assert_eq!(tray.outgoing_files()[0].reference.name, "figure.png");
     }
 
     #[test]

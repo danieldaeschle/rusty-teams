@@ -62,6 +62,10 @@ impl ConversationView {
             .collect();
             return (!bars.is_empty()).then(|| div().flex_none().children(bars).into_any_element());
         };
+        if !entry.proposal.files.is_empty() && !agent_api::owns_store(&self.app.read(cx).store, cx)
+        {
+            return None;
+        }
         let quote = entry
             .proposal
             .reply_to_message_id
@@ -72,9 +76,21 @@ impl ConversationView {
                 format!("{}: {excerpt}", preview.author)
             });
         let view = cx.entity();
+        // An MCP client may replace a draft between rendering and the click.
+        let allow_id = entry.proposal.id.clone();
         let action = |handler: fn(&mut Self, &mut Window, &mut Context<Self>)| -> CardAction {
             let view = view.clone();
-            Rc::new(move |window, cx| view.update(cx, |this, cx| handler(this, window, cx)))
+            let id = entry.proposal.id.clone();
+            Rc::new(move |window, cx| {
+                view.update(cx, |this, cx| {
+                    if this
+                        .pending_proposal(cx)
+                        .is_some_and(|(_, entry)| entry.proposal.id == id)
+                    {
+                        handler(this, window, cx);
+                    }
+                })
+            })
         };
         let allow_view = view.clone();
         let actions = CardActions {
@@ -82,7 +98,14 @@ impl ConversationView {
             edit: action(Self::edit_proposal),
             discard: action(Self::discard_proposal),
             allow: Rc::new(move |minutes, window, cx| {
-                allow_view.update(cx, |this, cx| this.send_and_allow(minutes, window, cx))
+                allow_view.update(cx, |this, cx| {
+                    if this
+                        .pending_proposal(cx)
+                        .is_some_and(|(_, entry)| entry.proposal.id == allow_id)
+                    {
+                        this.send_and_allow(minutes, window, cx);
+                    }
+                })
             }),
             request_changes: action(Self::open_feedback),
         };
@@ -238,6 +261,10 @@ impl ConversationView {
             self.edit_proposal(window, cx);
             return;
         }
+        if !entry.proposal.files.is_empty() {
+            crate::agent_direct::send_message(&self.app, entry, cx);
+            return;
+        }
         let target = entry
             .proposal
             .reply_to_message_id
@@ -263,11 +290,77 @@ impl ConversationView {
         agent_api::resolve_proposal(&conversation_id, Outcome::Sent, cx);
     }
 
+    /// The composer uploads right away and replaces what it holds.
+    fn check_file_edit(
+        &self,
+        entry: &ProposalEntry,
+        destination: Destination,
+        cx: &App,
+    ) -> Result<(), String> {
+        let state = self.app.read(cx);
+        if state.mode.read_only || !agent_api::owns_store(&state.store, cx) {
+            return Err(tr("proposal.read_only"));
+        }
+        if !state.mode.demo
+            && state
+                .engine
+                .as_ref()
+                .is_none_or(|engine| !agent_api::owns_store(engine.store(), cx))
+        {
+            return Err(tr("proposal.not_connected"));
+        }
+        let reply = entry.proposal.reply_to_message_id.as_deref();
+        let answered = reply.and_then(|id| self.reply_target(id, cx));
+        if destination == Destination::Channel && reply.is_some() && answered.is_none() {
+            return Err(tr("agent_run.message_gone"));
+        }
+        let root = answered.map(|(record, _)| record.reply_to_id.unwrap_or(record.message_id));
+        if let Some(open) = self.open_thread_root()
+            && root.as_ref() != Some(&open)
+        {
+            return Err(tr("proposal.return_to_posts"));
+        }
+        let composer = if self.in_feed()
+            && let Some(root) = &root
+        {
+            if self.reply_root.as_ref() != Some(root) && self.reply_drafts.contains_key(root) {
+                return Err(tr("proposal.composer_busy"));
+            }
+            self.reply_composer.as_ref()
+        } else {
+            Some(&self.composer)
+        };
+        if composer.is_some_and(|composer| {
+            let composer = composer.read(cx);
+            composer.is_editing() || !composer.is_empty(cx)
+        }) {
+            return Err(tr("proposal.composer_busy"));
+        }
+        Ok(())
+    }
+
     fn edit_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
+        if entry.status == agent_api::ProposalStatus::Uploading {
+            return;
+        }
         let reply_to = entry.proposal.reply_to_message_id.as_deref();
+        let state = self.app.read(cx);
+        let destination = Destination::of(Some(&conversation_id), &state.store);
+        let uploads = !entry.proposal.files.is_empty() || needs_upload(&entry, destination);
+        if uploads {
+            if let Err(reason) = self.check_file_edit(&entry, destination, cx) {
+                self.show_notice(&reason, cx);
+                return;
+            }
+            // A newer draft took its place and its card is about to show.
+            if !agent_api::take_for_edit(&entry.proposal, cx) {
+                return;
+            }
+        }
+        let quotes = reply_to.is_some_and(|id| self.reply_target(id, cx).is_some());
         if let Some(message_id) = reply_to {
             self.begin_reply(message_id, window, cx);
         } else if self.in_feed() {
@@ -283,10 +376,16 @@ impl ConversationView {
         let mentions = proposal_card::mentions(&entry);
         let pictures = picture_files(&entry);
         composer.update(cx, |composer, cx| {
+            if uploads && !quotes {
+                composer.set_reply(None, cx);
+            }
             composer.load_proposal(&entry.proposal.text, &mentions, pictures, window, cx);
+            composer.add_proposal_files(&entry.proposal.files, cx);
             composer.focus(window, cx);
         });
-        agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
+        if !uploads {
+            agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
+        }
     }
 
     fn discard_proposal(&mut self, _: &mut Window, cx: &mut Context<Self>) {
