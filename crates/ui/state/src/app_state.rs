@@ -273,6 +273,8 @@ pub struct AppState {
     pub chat_list_width: crate::chat_list_width::ChatListWidth,
     /// The account's organizations and the one this window shows.
     pub orgs: app_base::orgs::Orgs,
+    /// This state reads a guest organization's cache, not the home organization's.
+    pub is_guest_org: bool,
     /// Chats with new messages per org that is not open, for the account menu badge.
     pub org_unread: HashMap<String, HashSet<String>>,
     /// Tenant ids of the other orgs that refuse to renew their session until the user signs in.
@@ -601,6 +603,7 @@ impl AppState {
             start_on_channels: false,
             chat_list_width,
             orgs: app_base::orgs::Orgs::default(),
+            is_guest_org: false,
             org_unread: HashMap::new(),
             org_sign_in: HashSet::new(),
             org_live_blocked: HashSet::new(),

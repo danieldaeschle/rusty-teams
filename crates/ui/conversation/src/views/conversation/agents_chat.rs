@@ -325,7 +325,7 @@ impl ConversationView {
             (
                 message_context::chat_title(state, &chat_id),
                 message_context::recent_thread(state, &chat_id),
-                state.orgs.active_guest().is_some(),
+                state.is_guest_org,
             )
         };
         let user_prompt = agents::build_chat_prompt(&chat_id, &chat, &thread, &history, &prompt);

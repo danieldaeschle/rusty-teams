@@ -56,6 +56,7 @@ impl GuestSetup {
             state.account = self.account.clone();
             state.database = self.database.clone();
             state.orgs = orgs;
+            state.is_guest_org = true;
             state.org_unread = org_unread;
             state.org_sign_in = org_sign_in;
             state.org_live_blocked = org_live_blocked;
