@@ -2646,6 +2646,8 @@ agent_run:
   cancelled: "L'esecuzione è stata annullata"
   could_not_resume: "Impossibile riprendere - %{reason}"
   stop_unconfirmed: "Non è stato possibile confermare l'arresto del processo dell'agente, che potrebbe essere ancora in esecuzione. Riprova per arrestarlo di nuovo."
+  agent_changed: "L'agente è stato modificato da quando ha avviato questa sessione, quindi non può continuarla."
+  still_working: "L'agente sta ancora lavorando in questa sessione. Arrestalo prima o attendi che abbia finito."
   delivered_to: "Consegnato a %{name}"
   delivered_text: La risposta apparirà come bozza in Teams.
   opened_in_terminal: "Sessione aperta nel terminale - invio annullato"

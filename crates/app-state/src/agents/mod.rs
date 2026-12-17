@@ -178,13 +178,7 @@ pub fn retry_run(run_id: u64, cx: &mut App) {
     let Some(runs) = runs_handle(cx) else {
         return;
     };
-    let retried = runs.update(cx, |runs, cx| runs.retry(run_id, cx));
-    if let Err(error) = retried {
-        raise_notice(
-            tr_with("agent_run.could_not_start", &[("error", error.as_str())]),
-            cx,
-        );
-    }
+    runs.update(cx, |runs, cx| runs.retry_when_stopped(run_id, cx));
 }
 
 pub fn delegate(request: StartRequest, cx: &mut App) {
@@ -266,14 +260,8 @@ pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) -> boo
 
 /// `settings` are the ones `AgentRuns` holds, as `can_open_session` reads them, so the button
 /// and the click agree. They are passed in: `AgentRuns` may be updating when this runs.
-fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
-    let _ = spawn_open_session(
-        &run.agent_id,
-        &run.working_dir,
-        run.agent_session_id().unwrap_or_default(),
-        settings,
-        cx,
-    );
+fn open_run_session(run: &AgentRun, session_id: &str, settings: &AgentSettings, cx: &mut App) {
+    let _ = spawn_open_session(&run.agent_id, &run.working_dir, session_id, settings, cx);
 }
 
 fn spawn_open_session(

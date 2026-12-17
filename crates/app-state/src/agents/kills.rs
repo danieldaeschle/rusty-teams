@@ -78,6 +78,7 @@ mod tests {
             environment: agents::Environment::Host,
             acp: true,
             teams_mcp: false,
+            destination: None,
         });
         assert_eq!(stop_of(&run), expected(ProcessMark::Unknown));
         run.process_identity = Some("123".to_owned());

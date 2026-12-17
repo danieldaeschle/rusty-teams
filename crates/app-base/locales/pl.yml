@@ -2646,6 +2646,8 @@ agent_run:
   cancelled: "Uruchomienie zostało anulowane"
   could_not_resume: "Nie udało się wznowić - %{reason}"
   stop_unconfirmed: "Nie udało się potwierdzić zatrzymania procesu agenta; może nadal działać. Spróbuj ponownie, aby zatrzymać go jeszcze raz."
+  agent_changed: "Agent został zmieniony od czasu rozpoczęcia tej sesji, więc nie może jej kontynuować."
+  still_working: "Agent nadal pracuje w tej sesji. Najpierw go zatrzymaj lub poczekaj, aż skończy."
   delivered_to: "Dostarczono do: %{name}"
   delivered_text: "Odpowiedź pojawi się jako wersja robocza w Teams."
   opened_in_terminal: "Sesję otwarto w terminalu - wysyłanie anulowane"

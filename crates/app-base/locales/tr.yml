@@ -2646,6 +2646,8 @@ agent_run:
   cancelled: Çalıştırma iptal edildi
   could_not_resume: Sürdürülemedi - %{reason}
   stop_unconfirmed: "Agent işleminin durduğu doğrulanamadı; işlem hâlâ çalışıyor olabilir. Yeniden durdurmak için tekrar deneyin."
+  agent_changed: "Agent bu oturumu başlattıktan sonra değiştirildiği için oturuma devam edemiyor."
+  still_working: "Agent bu oturumda hâlâ çalışıyor. Önce onu durdurun veya bitirmesini bekleyin."
   delivered_to: "%{name} kişisine teslim edildi"
   delivered_text: Yanıt bir Teams taslağı olarak gelir.
   opened_in_terminal: Oturum bir terminalde açıldı - gönderim iptal edildi

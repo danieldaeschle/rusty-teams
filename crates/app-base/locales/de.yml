@@ -2646,6 +2646,8 @@ agent_run:
   cancelled: "Die Ausführung wurde abgebrochen"
   could_not_resume: "Fortsetzen nicht möglich - %{reason}"
   stop_unconfirmed: "Es konnte nicht bestätigt werden, dass der Agentenprozess beendet ist; er läuft möglicherweise noch. Versuchen Sie es erneut, um ihn noch einmal zu beenden."
+  agent_changed: "Der Agent wurde geändert, seit er diese Sitzung gestartet hat, und kann sie daher nicht fortsetzen."
+  still_working: "Der Agent arbeitet noch in dieser Sitzung. Beenden Sie ihn zuerst, oder warten Sie, bis er fertig ist."
   delivered_to: "An %{name} übergeben"
   delivered_text: "Die Antwort kommt als Teams-Entwurf an."
   opened_in_terminal: "Sitzung in einem Terminal geöffnet - Senden abgebrochen"

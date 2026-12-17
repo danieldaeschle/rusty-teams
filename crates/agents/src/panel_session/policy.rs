@@ -520,7 +520,6 @@ mod tests {
         assert!(is_path_inside_root("src/lib.rs", &existing));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_path_is_checked_exactly_as_the_agent_wrote_it() {
         let dir = tempfile::tempdir().unwrap();

@@ -72,6 +72,9 @@ pub struct LaunchedAs {
     pub acp: bool,
     /// The run was handed Teams tools of its own, bound to its session.
     pub teams_mcp: bool,
+    /// [`AgentProfile::destination`] of the agent that was started.
+    #[serde(default)]
+    pub destination: Option<String>,
 }
 
 /// What [`AgentRuns::spawn`] starts.
@@ -90,6 +93,7 @@ impl Launch {
                 environment: profile.environment.clone(),
                 acp: profile.output == agents::OutputFormat::Acp,
                 teams_mcp: profile.uses_teams_mcp(),
+                destination: profile.destination(),
             },
         }
     }
@@ -260,13 +264,17 @@ fn can_resume(settings: &AgentSettings, run: &AgentRun) -> bool {
 }
 
 /// The run's session can only be continued by the protocol, and on the system, that started it.
+/// For ACP it must be the same adapter too: the id is the adapter's own, and another one may know
+/// another session by it.
 fn launched_like(run: &AgentRun, profile: &AgentProfile) -> bool {
     let acp = profile.output == agents::OutputFormat::Acp;
     match &run.launched_as {
         Some(launched) => {
             launched.acp == acp
                 && launched.environment == profile.environment
-                && (!acp || run.native_session_id.is_some())
+                && (!acp
+                    || (run.native_session_id.is_some()
+                        && launched.destination == profile.destination()))
         }
         None => !acp,
     }
@@ -553,6 +561,9 @@ impl AgentRuns {
             .iter()
             .find(|profile| profile.id == run.agent_id)
             .ok_or_else(|| tr("agent_run.agent_gone"))?;
+        if !launched_like(run, profile) {
+            return Err(tr("agent_run.agent_changed"));
+        }
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
             ..action
@@ -581,47 +592,35 @@ impl AgentRuns {
         self.resuming.insert(run_id);
         let session_id = run.session_id.clone();
         let stop = kills::launch_stop(&self.settings, &run);
-        match self.resume_plan(&run, cx) {
-            Ok(launch) => {
-                cx.spawn(async move |this, cx| {
-                    let stopped = kills::execute(stop).await;
-                    this.update(cx, |runs, cx| {
-                        runs.note_stop(run_id, stopped, cx);
-                        let still_resuming = runs.resuming.contains(&run_id)
-                            && runs.get(run_id).is_some_and(AgentRun::is_running);
-                        if still_resuming && stopped {
+        cx.spawn(async move |this, cx| {
+            let stopped = kills::execute(stop).await;
+            this.update(cx, |runs, cx| {
+                runs.note_stop(run_id, stopped, cx);
+                let still_resuming = runs.resuming.contains(&run_id)
+                    && runs.get(run_id).is_some_and(AgentRun::is_running);
+                if still_resuming {
+                    // Planned only now: the agent may have been edited or deleted meanwhile.
+                    let planned = if stopped {
+                        runs.resume_plan(&run, cx).map_err(|reason| {
+                            tr_with("agent_run.could_not_resume", &[("reason", reason.as_str())])
+                        })
+                    } else {
+                        Err(tr("agent_run.stop_unconfirmed"))
+                    };
+                    match planned {
+                        Ok(launch) => {
                             runs.finish_kill(&session_id, cx);
                             runs.spawn(run_id, launch, cx);
                             return;
                         }
-                        for path in &launch.plan.cleanup {
-                            let _ = std::fs::remove_file(path);
-                        }
-                        if still_resuming {
-                            runs.finish(
-                                run_id,
-                                Some(failed_outcome(tr("agent_run.stop_unconfirmed"))),
-                                cx,
-                            );
-                        }
-                        runs.finish_kill(&session_id, cx);
-                    })
-                    .ok();
-                })
-                .detach();
-            }
-            Err(reason) => {
-                self.finish(
-                    run_id,
-                    Some(failed_outcome(tr_with(
-                        "agent_run.could_not_resume",
-                        &[("reason", reason.as_str())],
-                    ))),
-                    cx,
-                );
-                self.run_kill(run_id, stop, cx);
-            }
-        }
+                        Err(message) => runs.finish(run_id, Some(failed_outcome(message)), cx),
+                    }
+                }
+                runs.finish_kill(&session_id, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Records whether the process of `run_id` is known to be gone.
@@ -639,16 +638,23 @@ impl AgentRuns {
         self.persist(cx);
     }
 
-    /// Stops again every process of `session_id` whose stop was not confirmed, then calls `then`
-    /// with whether all of them are gone. Nothing starts on the session meanwhile.
+    /// Stops again every process of `session_id` whose stop was not confirmed, or is still under
+    /// way, then calls `then` with whether all of them are gone. Nothing starts on the session
+    /// meanwhile.
     fn confirm_stops(
         &mut self,
         session_id: &str,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
     ) {
+        let stopping = self.lanes.has_kills_pending(session_id);
         let stops: Vec<(u64, Option<agents::Invocation>)> = self
-            .unconfirmed_of(session_id)
+            .runs
+            .iter()
+            .filter(|run| run.session_id == session_id)
+            .filter(|run| {
+                run.unconfirmed_stop || (stopping && run.is_finished() && run.process_id.is_some())
+            })
             .map(|run| (run.id, kills::launch_stop(&self.settings, run)))
             .collect();
         self.lanes.kill_started(session_id);
@@ -710,12 +716,41 @@ impl AgentRuns {
             .find_map(|run| run.native_session_id.clone())
     }
 
+    /// The run that says how the agent was started for the session of `run`: itself, or for one
+    /// that has not started yet, the last one before it that did.
+    fn started_run_of<'a>(&'a self, run: &'a AgentRun) -> &'a AgentRun {
+        if run.launched_as.is_some() {
+            return run;
+        }
+        self.runs
+            .iter()
+            .rev()
+            .find(|earlier| earlier.session_id == run.session_id && earlier.launched_as.is_some())
+            .unwrap_or(run)
+    }
+
     /// True when "Open session" can do something for this run.
     pub fn can_open(&self, run: &AgentRun) -> bool {
+        let started = self.started_run_of(run);
         self.settings.can_open_session(&run.agent_id)
-            && run
-                .agent_session_id()
-                .is_some_and(|session_id| !run.is_acp() || agents::can_open_session_id(session_id))
+            && started.agent_session_id().is_some_and(|session_id| {
+                !started.is_acp()
+                    || (agents::can_open_session_id(session_id) && self.agent_unchanged(started))
+            })
+    }
+
+    /// The agent that started the session of `run` is still the one its settings describe.
+    fn agent_unchanged(&self, run: &AgentRun) -> bool {
+        self.settings
+            .agents
+            .iter()
+            .find(|agent| agent.id == run.agent_id)
+            .is_some_and(|agent| launched_like(run, agent))
+    }
+
+    fn open_terminal(&self, run: &AgentRun, cx: &mut App) {
+        let session_id = self.started_run_of(run).agent_session_id();
+        open_run_session(run, session_id.unwrap_or_default(), &self.settings, cx);
     }
 
     pub fn for_conversation<'a>(
@@ -1023,15 +1058,22 @@ impl AgentRuns {
         .detach();
     }
 
-    /// Opens a finished session in a terminal, once no process of it can still be running.
+    /// Opens a session in a terminal, once no process of it can still be running. Refused while
+    /// the agent works in it: two processes must not write to one session.
     pub fn open_finished(&mut self, run: &AgentRun, cx: &mut Context<Self>) {
+        let working = self
+            .runs
+            .iter()
+            .any(|other| other.session_id == run.session_id && other.is_running());
+        if working {
+            raise_notice(tr("agent_run.still_working"), cx);
+            return;
+        }
         if self.lanes.has_kills_pending(&run.session_id) {
             self.open_deferred.insert(run.id);
             return;
         }
-        self.open_when_stopped(run, cx, |runs, run, cx| {
-            open_run_session(run, &runs.settings, cx);
-        });
+        self.open_when_stopped(run, cx, |runs, run, cx| runs.open_terminal(run, cx));
     }
 
     fn open_when_stopped(
@@ -1059,7 +1101,7 @@ impl AgentRuns {
     }
 
     fn open_and_cancel_now(&mut self, run: &AgentRun, cx: &mut Context<Self>) {
-        open_run_session(run, &self.settings, cx);
+        self.open_terminal(run, cx);
         let waiting = self.lanes.drain_waiting(&run.session_id);
         for run_id in &waiting {
             if let Some(waiting_run) = self.run_mut(*run_id) {
@@ -1146,6 +1188,10 @@ impl AgentRuns {
             .iter()
             .find(|profile| profile.id == run.agent_id)
             .ok_or_else(|| tr("agent_run.agent_gone"))?;
+        let started = self.started_run_of(run);
+        if run.sent_to.is_some() && started.is_acp() && !launched_like(started, profile) {
+            return Err(tr("agent_run.agent_changed"));
+        }
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
             ..action
@@ -1530,7 +1576,45 @@ impl AgentRuns {
         self.stop(run_id, cx);
     }
 
-    pub fn retry(&mut self, run_id: u64, cx: &mut Context<Self>) -> Result<u64, String> {
+    /// Starts the run again once its process is known to be gone. Until then, and when it cannot
+    /// be stopped, the old run stays on screen and nothing starts beside it.
+    pub fn retry_when_stopped(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        let Some(run) = self.get(run_id).cloned() else {
+            raise_notice(tr("agent_run.run_gone"), cx);
+            return;
+        };
+        let settled = !self.lanes.has_kills_pending(&run.session_id)
+            && self.unconfirmed_of(&run.session_id).next().is_none();
+        if settled {
+            self.retry_or_say_why(run_id, cx);
+            return;
+        }
+        self.confirm_stops(&run.session_id, cx, move |runs, confirmed, cx| {
+            // Dismissed, or retried by another click, while the stop was under way.
+            let handled = runs
+                .get(run_id)
+                .is_none_or(|now| now.dismissed != run.dismissed);
+            if handled {
+                return;
+            }
+            if confirmed {
+                runs.retry_or_say_why(run_id, cx);
+            } else {
+                raise_notice(tr("agent_run.stop_unconfirmed"), cx);
+            }
+        });
+    }
+
+    fn retry_or_say_why(&mut self, run_id: u64, cx: &mut Context<Self>) {
+        if let Err(error) = self.retry(run_id, cx) {
+            raise_notice(
+                tr_with("agent_run.could_not_start", &[("error", error.as_str())]),
+                cx,
+            );
+        }
+    }
+
+    fn retry(&mut self, run_id: u64, cx: &mut Context<Self>) -> Result<u64, String> {
         let run = self
             .get(run_id)
             .cloned()
@@ -1632,6 +1716,7 @@ pub(super) mod tests {
                 environment: agents::Environment::Host,
                 acp: true,
                 teams_mcp,
+                destination: None,
             }),
             native_session_id: native.map(str::to_owned),
             ..finished_run(id)
@@ -1708,6 +1793,14 @@ pub(super) mod tests {
         assert!(!launched_like(&acp_run(1, true, Some("s")), &cli));
         assert!(launched_like(&finished_run(1), &cli));
         assert!(!launched_like(&finished_run(1), &acp));
+        // Settings counts every edit of the command: another adapter may know another session by
+        // the same id. A CLI agent is told the app's own id, which nothing else uses.
+        let edited = |profile: &AgentProfile| AgentProfile {
+            destination_revision: 1,
+            ..profile.clone()
+        };
+        assert!(!launched_like(&acp_run(1, true, Some("s")), &edited(&acp)));
+        assert!(launched_like(&finished_run(1), &edited(&cli)));
         let moved = AgentProfile {
             environment: agents::Environment::Wsl { distro: None },
             ..acp
@@ -1728,6 +1821,7 @@ pub(super) mod tests {
                 environment: wsl("Then"),
                 acp: true,
                 teams_mcp: false,
+                destination: None,
             }),
             ..finished_run(1)
         };
@@ -1746,18 +1840,7 @@ pub(super) mod tests {
         let (app, runs) = setup(cx, "sh -c 'true' --session-id {session_id}");
         let blocked = cx.update(|cx| {
             runs.update(cx, |runs, cx| {
-                let mut lost = finished_run(1);
-                lost.agent_id = "fake".to_owned();
-                // No such distro (and no `wsl.exe` outside Windows): the stop cannot succeed.
-                lost.launched_as = Some(LaunchedAs {
-                    environment: agents::Environment::Wsl {
-                        distro: Some("rusty-teams-no-such-distro".to_owned()),
-                    },
-                    acp: false,
-                    teams_mcp: false,
-                });
-                lost.unconfirmed_stop = true;
-                runs.runs.push(lost);
+                runs.runs.push(unstoppable_run(1));
                 runs.next_id = 2;
                 runs.start_with(
                     "ask",
@@ -1789,6 +1872,186 @@ pub(super) mod tests {
             assert!(runs.get(1).unwrap().unconfirmed_stop);
             let stored = run_store::load_runs(&app.read(cx).store);
             assert!(stored.iter().any(|run| run.id == 1 && run.unconfirmed_stop));
+        });
+    }
+
+    /// A run whose process cannot be stopped: no such distro (and no `wsl.exe` outside Windows).
+    fn unstoppable_run(id: u64) -> AgentRun {
+        AgentRun {
+            agent_id: "fake".to_owned(),
+            action_id: "ask".to_owned(),
+            message_id: "m1".to_owned(),
+            launched_as: Some(LaunchedAs {
+                environment: agents::Environment::Wsl {
+                    distro: Some("rusty-teams-no-such-distro".to_owned()),
+                },
+                acp: false,
+                teams_mcp: false,
+                destination: None,
+            }),
+            unconfirmed_stop: true,
+            ..finished_run(id)
+        }
+    }
+
+    fn wait_for_kills(cx: &mut TestAppContext, runs: &Entity<AgentRuns>, session_id: &str) {
+        for _ in 0..2000 {
+            cx.run_until_parked();
+            if !cx.update(|cx| runs.read(cx).lanes.has_kills_pending(session_id)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the stop did not end");
+    }
+
+    #[gpui_kit::test]
+    fn a_retry_waits_for_the_old_process_to_be_gone(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "definitely-not-a-program");
+        let retry = |cx: &mut TestAppContext, id| {
+            cx.update(|cx| runs.update(cx, |runs, cx| runs.retry_when_stopped(id, cx)));
+            wait_for_kills(cx, &runs, &format!("session-{id}"));
+        };
+        cx.update(|cx| {
+            runs.update(cx, |runs, _| {
+                runs.runs.push(unstoppable_run(1));
+                // Nothing of this one is left, so its stop is confirmed.
+                runs.runs.push(AgentRun {
+                    launched_as: None,
+                    ..unstoppable_run(2)
+                });
+                runs.next_id = 3;
+            })
+        });
+        retry(cx, 1);
+        cx.update(|cx| {
+            let runs = runs.read(cx);
+            assert_eq!(runs.runs.len(), 2, "nothing starts beside the old process");
+            let old = runs.get(1).unwrap();
+            assert!(old.unconfirmed_stop && !old.dismissed);
+        });
+        retry(cx, 2);
+        cx.update(|cx| {
+            let runs = runs.read(cx);
+            assert!(runs.get(2).unwrap().dismissed);
+            assert!(runs.get(3).is_some());
+        });
+        wait_until_finished(cx, &runs, 3);
+    }
+
+    #[gpui_kit::test]
+    fn a_session_is_not_opened_while_its_agent_works_in_it(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let finished = acp_run(1, true, Some("native-1"));
+                let mut queued = AgentRun {
+                    launched_as: None,
+                    native_session_id: None,
+                    session_id: finished.session_id.clone(),
+                    pending_prompt: Some("next".to_owned()),
+                    state: RunState::Running,
+                    ..acp_run(2, true, None)
+                };
+                runs.settings.agents.push(AgentProfile {
+                    id: "acp".to_owned(),
+                    output: agents::OutputFormat::Acp,
+                    open_session_command: "terminal {session_id}".to_owned(),
+                    ..AgentProfile::default()
+                });
+                runs.runs.extend([finished.clone(), queued.clone()]);
+                // Known to the agent by the id of the run before it, not by the app's.
+                assert!(runs.can_open(&queued));
+                let started = runs.started_run_of(&queued);
+                assert_eq!(started.agent_session_id(), Some("native-1"));
+                runs.lanes.kill_started(&finished.session_id);
+                runs.open_finished(&finished, cx);
+                assert!(runs.open_deferred.is_empty(), "refused, not only put off");
+                queued.state = RunState::Done;
+                queued.pending_prompt = None;
+                runs.runs[1] = queued;
+                runs.open_finished(&finished, cx);
+                assert!(runs.open_deferred.contains(&1));
+                // Another adapter would not know the session, or know another one by its id.
+                runs.settings
+                    .agents
+                    .last_mut()
+                    .unwrap()
+                    .destination_revision = 1;
+                assert!(!runs.can_open(&finished));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_session_is_not_continued_by_an_agent_changed_meanwhile(cx: &mut TestAppContext) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let mut acp = AgentProfile {
+                    id: "acp".to_owned(),
+                    command: "adapter".to_owned(),
+                    output: agents::OutputFormat::Acp,
+                    ..AgentProfile::default()
+                };
+                let origin = AgentRun {
+                    action_id: "ask".to_owned(),
+                    ..acp_run(1, true, Some("native-1"))
+                };
+                let next = AgentRun {
+                    launched_as: None,
+                    sent_to: Some(SessionTarget {
+                        session_id: origin.session_id.clone(),
+                        working_dir: String::new(),
+                        inbox: None,
+                    }),
+                    session_id: origin.session_id.clone(),
+                    ..AgentRun {
+                        id: 2,
+                        ..origin.clone()
+                    }
+                };
+                runs.settings.agents.push(acp.clone());
+                runs.runs.extend([origin.clone(), next.clone()]);
+                assert!(runs.launch_plan(&next, "go on", cx).is_ok());
+                assert!(runs.resume_plan(&origin, cx).is_ok());
+                acp.destination_revision = 1;
+                *runs.settings.agents.last_mut().unwrap() = acp;
+                let changed = Some(tr("agent_run.agent_changed"));
+                assert_eq!(runs.launch_plan(&next, "go on", cx).err(), changed);
+                assert_eq!(runs.resume_plan(&origin, cx).err(), changed);
+                runs.settings.agents.pop();
+                let gone = Some(tr("agent_run.agent_gone"));
+                assert_eq!(runs.resume_plan(&origin, cx).err(), gone);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_agent_deleted_during_the_recovery_is_not_started_again(cx: &mut TestAppContext) {
+        let (app, _runs) = setup(cx, "definitely-not-a-program --session-id {session_id}");
+        let reloaded = cx.update(|cx| {
+            run_store::save_runs(&app.read(cx).store, &[running_run(5)]);
+            cx.new(|cx| AgentRuns::new(app.clone(), cx))
+        });
+        cx.update(|cx| {
+            reloaded.update(cx, |runs, cx| {
+                if !runs.resuming.contains(&5) {
+                    runs.resume_next(cx);
+                }
+                assert!(runs.resuming.contains(&5));
+                runs.update_settings(|settings| settings.agents.clear(), cx);
+            })
+        });
+        wait_until_finished(cx, &reloaded, 5);
+        cx.update(|cx| {
+            let run = reloaded.read(cx).get(5).unwrap();
+            let gone = tr("agent_run.agent_gone");
+            assert!(matches!(
+                &run.state,
+                RunState::Failed { message, .. } if message.contains(&gone)
+            ));
+            assert!(run.launched_as.is_none());
         });
     }
 

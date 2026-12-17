@@ -2646,6 +2646,8 @@ agent_run:
   cancelled: "The run was cancelled"
   could_not_resume: "Could not resume - %{reason}"
   stop_unconfirmed: "The agent's process could not be confirmed stopped and may still be running. Retry to stop it again."
+  agent_changed: "The agent was changed since it started this session, so it cannot continue it."
+  still_working: "The agent is still working in this session. Stop it first, or wait until it is done."
   delivered_to: "Delivered to %{name}"
   delivered_text: "The reply arrives as a Teams draft."
   opened_in_terminal: "Session opened in a terminal - send cancelled"

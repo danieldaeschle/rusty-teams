@@ -2646,6 +2646,8 @@ agent_run:
   cancelled: "執行已取消"
   could_not_resume: "無法繼續 - %{reason}"
   stop_unconfirmed: "無法確認代理程式的處理程序已停止，它可能仍在執行。請重試以再次停止。"
+  agent_changed: "代理程式在開始此工作階段後已變更，因此無法繼續該工作階段。"
+  still_working: "代理程式仍在此工作階段中工作。請先停止它，或等待它完成。"
   delivered_to: "已傳送給 %{name}"
   delivered_text: "回覆已送達並存為 Teams 草稿。"
   opened_in_terminal: "已在終端機開啟工作階段 - 已取消傳送"
