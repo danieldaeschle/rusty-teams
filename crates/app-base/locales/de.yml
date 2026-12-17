@@ -1644,7 +1644,7 @@ conversation:
     session_already_handed_off: "Diese Agenten-Sitzung wurde bereits in einem Terminal geöffnet."
     in_terminal_note: "Diese Sitzung wurde in einem Terminal geöffnet. Eine neue Frage startet eine neue Sitzung."
     take_back: "Hier fortsetzen"
-    take_back_warning: "Schließen Sie zuerst die Sitzung im Terminal. Zwei Programme in einer Sitzung können sie beschädigen."
+    take_back_warning: "Schliessen Sie zuerst die Sitzung im Terminal. Zwei Programme in einer Sitzung können sie beschädigen."
     take_back_confirm: "Sie ist geschlossen, hier fortsetzen"
     session_replaced_elsewhere: "Ein anderes Fenster hat eine neue Agentensitzung für diesen Chat gestartet. Klicke erneut auf „Im Terminal öffnen“, um diese zu öffnen."
     handoff_save_failed: "Die Übergabe des Agenten-Chats konnte nicht gespeichert werden: %{error}"
