@@ -1095,11 +1095,11 @@ impl LocalVideo {
         let timeline = self.timeline.clone();
         let reported = self.missing_camera_reported.clone();
         let updates = self.updates.clone();
-        let hub = self.hub.clone();
+        let report_key = self.hub.camera_key_reporter();
         move |check| {
             // A menu pick that keeps the capture reports a list but no new open.
-            if check.capture_key.is_some() {
-                hub.set_camera_key(check.capture_key);
+            if let Some(key) = check.capture_key {
+                report_key(key);
             }
             if let Ok(mut target) = target.lock() {
                 *target = Some(if check.saved_missing {
@@ -1116,7 +1116,7 @@ impl LocalVideo {
     }
 
     fn capture_camera(&mut self, choice: &DeviceChoice) -> Result<Capture> {
-        self.hub.set_camera_key(None);
+        self.hub.reset_camera_key();
         self.camera_target = Arc::default();
         let mut sink = self.camera_sink();
         Ok(match self.mode {
@@ -1203,7 +1203,7 @@ impl LocalVideo {
         self.camera_generation.fetch_add(1, Ordering::SeqCst);
         self.camera_preview = false;
         self.camera.capture = None;
-        self.hub.set_camera_key(None);
+        self.hub.reset_camera_key();
         self.blur.set_cutout(None);
         if let Some(lines) = &self.lines {
             let _ = Self::set_active(&lines.camera.sender(), false);
@@ -1659,6 +1659,36 @@ mod tests {
             "a capture without a Stop button must not keep running"
         );
         peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_late_camera_check_cannot_replace_or_revive_the_live_key() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        let choice = DeviceChoice::SystemDefault;
+        let check = |key: &str| CameraCheck {
+            capture_key: Some(key.into()),
+            saved_missing: false,
+            cameras: Vec::new(),
+        };
+        video.preview_camera(&choice).unwrap();
+        let old = video.camera_checked(choice.clone(), Arc::default());
+        video.refresh_camera_capture(&choice).unwrap();
+        video.camera_checked(choice.clone(), Arc::default())(check("new"));
+        old(check("old"));
+        assert_eq!(video.hub.camera_key().as_deref(), Some("new"));
+
+        video.refresh_camera_capture(&choice).unwrap();
+        let stopped = video.camera_checked(choice, Arc::default());
+        video.stop_camera();
+        stopped(check("stopped"));
+        assert_eq!(video.hub.camera_key(), None);
     }
 
     #[tokio::test]

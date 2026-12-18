@@ -224,6 +224,15 @@ mod tests {
 
     #[gpui_kit::test]
     fn system_unmute_follows_the_meeting_it_muted_across_resume(cx: &mut TestAppContext) {
+        check_system_unmute(cx, false);
+    }
+
+    #[gpui_kit::test]
+    fn a_breakout_move_keeps_system_mute_ownership_of_the_parked_meeting(cx: &mut TestAppContext) {
+        check_system_unmute(cx, true);
+    }
+
+    fn check_system_unmute(cx: &mut TestAppContext, move_to_room: bool) {
         use calling::MuteCommand;
 
         let (app, mut first) = in_meeting(cx);
@@ -243,11 +252,43 @@ mod tests {
             state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
             state.apply_call_update(2, connected(), cx);
             state.apply_call_update(2, CallUpdate::Muted(false), cx);
+            let active = if move_to_room {
+                let mut target = state.call.as_ref().unwrap().meeting_target.clone().unwrap();
+                target.thread_id = "19:meeting_room@thread.v2".into();
+                state.begin_breakout_move(
+                    calling::BreakoutMove {
+                        target,
+                        room_name: "Room 1".into(),
+                        returning: false,
+                    },
+                    cx,
+                );
+                let (handle, _room) = call_channel();
+                state.next_demo_call = Some(handle);
+                let ended = || {
+                    CallUpdate::State(CallState::Ended {
+                        reason: EndReason::Dropped,
+                    })
+                };
+                state.apply_call_update(2, ended(), cx);
+                state.apply_call_update(3, connected(), cx);
+                assert!(state.call.as_ref().unwrap().model.breakout.is_some());
+                // Only the main meeting can be parked to resume the first one.
+                state.return_to_main_meeting(cx);
+                let (handle, main) = call_channel();
+                state.next_demo_call = Some(handle);
+                state.apply_call_update(3, ended(), cx);
+                second = main;
+                state.apply_call_update(4, connected(), cx);
+                4
+            } else {
+                2
+            };
             while second.try_recv_command().is_some() {}
 
             state.resume_meeting(1, cx);
-            state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
-            state.apply_call_update(2, CallUpdate::HeldForSwitch, cx);
+            state.apply_call_update(active, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(active, CallUpdate::HeldForSwitch, cx);
             assert_eq!(first.try_recv_command(), mute);
             assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
             state.apply_call_update(1, CallUpdate::Muted(true), cx);

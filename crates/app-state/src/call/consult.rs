@@ -159,6 +159,7 @@ impl AppState {
         let Some(mut ended) = self.held_call.take() else {
             return;
         };
+        self.stop_system_mic();
         if let Some(thread) = ended.chat_thread() {
             crate::agent_api::clear_captions(thread, cx);
         }

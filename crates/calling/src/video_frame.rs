@@ -75,7 +75,7 @@ impl VideoPicture {
 }
 
 pub struct VideoHub {
-    camera_key: Mutex<Option<String>>,
+    camera_key: Mutex<(u64, Option<String>)>,
     frames: Mutex<HashMap<VideoKey, Arc<VideoPicture>>>,
     pending: AtomicBool,
     notify: UnboundedSender<CallUpdate>,
@@ -93,11 +93,24 @@ impl VideoHub {
 
     /// The device behind the self-view, independent of later default changes.
     pub fn camera_key(&self) -> Option<String> {
-        self.camera_key.lock().expect("camera key lock").clone()
+        self.camera_key.lock().expect("camera key lock").1.clone()
     }
 
-    pub(crate) fn set_camera_key(&self, key: Option<String>) {
-        *self.camera_key.lock().expect("camera key lock") = key;
+    /// Invalidate outstanding checks even if a stopped capture is still in its callback.
+    pub(crate) fn reset_camera_key(&self) {
+        let mut slot = self.camera_key.lock().expect("camera key lock");
+        *slot = (slot.0.wrapping_add(1), None);
+    }
+
+    pub(crate) fn camera_key_reporter(self: &Arc<Self>) -> impl FnOnce(String) + Send + 'static {
+        let generation = self.camera_key.lock().expect("camera key lock").0;
+        let hub = self.clone();
+        move |key| {
+            let mut slot = hub.camera_key.lock().expect("camera key lock");
+            if slot.0 == generation {
+                slot.1 = Some(key);
+            }
+        }
     }
 
     pub fn publish(&self, key: VideoKey, picture: VideoPicture) {

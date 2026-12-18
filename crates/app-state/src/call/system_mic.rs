@@ -99,7 +99,7 @@ impl AppState {
 
     /// Ends the watcher once no call is left.
     pub(super) fn stop_system_mic(&mut self) {
-        if self.call.is_none() {
+        if self.call.is_none() && self.held_call.is_none() {
             self.system_mic = SystemMic::default();
         }
     }
