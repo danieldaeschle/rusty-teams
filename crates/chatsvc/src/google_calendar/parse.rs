@@ -120,6 +120,8 @@ fn parse_event(
         web_link: text(entry, "htmlLink"),
         calendar_name: None,
         categories: Vec::new(),
+        reminder: None,
+        allow_time_proposals: None,
     })
 }
 
