@@ -109,7 +109,7 @@ impl<R: Remote> SyncEngine<R> {
             }
             page = self.remote.chats_at(&link).await?;
         }
-        crate::native::refresh_saved_profiles();
+        crate::native::refresh_saved_profiles(self.remote.guest_tenant());
         self.store.remove_chats(&hidden_ids)?;
         kept_ids.extend(
             self.refresh_notes_chat(states.as_deref(), &my_user_id)

@@ -39,8 +39,12 @@ static ROSTERS: LazyLock<Mutex<HashMap<String, (String, Vec<NativeMember>)>>> =
 /// Profiles that came from the store and were not fetched in this run.
 static STALE_PROFILES: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
-/// Set after each sync: the next profile lookup refetches `STALE_PROFILES`, so the first sync stays fast.
-static PROFILES_REFRESH: AtomicBool = AtomicBool::new(false);
+/// Failed lookups to retry, by guest tenant (`None` is home), so another org cannot take them.
+static RETRIES: LazyLock<Mutex<HashMap<Option<String>, HashSet<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Orgs whose sync ended: their next lookup refetches `STALE_PROFILES` and its `RETRIES`.
+static REFRESH_DUE: LazyLock<Mutex<HashSet<Option<String>>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 /// Set when `ROSTERS` or `PROFILES` changed since the last save.
 static CACHES_DIRTY: AtomicBool = AtomicBool::new(false);
 /// The store is read once per process; later syncs keep the caches in memory.
@@ -277,15 +281,15 @@ impl<'a> NativeChats<'a> {
     }
 
     async fn learn_profiles(&self, user_ids: &[String]) {
-        let stale = take_stale_profiles();
         let scope = self.session.tenant();
+        let stale = take_stale_profiles(scope);
         let unknown = profiles_to_learn(scope, user_ids, &stale);
         if unknown.is_empty() {
             return;
         }
         let lookup = UserProfiles::new(self.session);
         let Ok(mut profiles) = lookup.fetch(&unknown).await else {
-            STALE_PROFILES.lock().unwrap().extend(stale);
+            retry_later(scope, stale);
             return;
         };
         let missing: Vec<String> = unknown
@@ -321,7 +325,7 @@ impl<'a> NativeChats<'a> {
             for user_id in &missing {
                 known.entry(user_id.clone()).or_insert(None);
             }
-            STALE_PROFILES.lock().unwrap().extend(missing);
+            retry_later(scope, missing);
         } else {
             mark_unfound(&mut known, unknown, &stale);
         }
@@ -466,17 +470,33 @@ fn read_caches(store: &Store) {
     }
 }
 
-/// Asks the next profile lookup to refetch the profiles loaded from the store.
-pub fn refresh_saved_profiles() {
-    PROFILES_REFRESH.store(true, Ordering::Relaxed);
+/// Asks this org's next profile lookup to refetch saved profiles and retry its failed ones.
+pub fn refresh_saved_profiles(guest_tenant: Option<&str>) {
+    REFRESH_DUE
+        .lock()
+        .unwrap()
+        .insert(guest_tenant.map(str::to_owned));
 }
 
-fn take_stale_profiles() -> Vec<String> {
-    if PROFILES_REFRESH.swap(false, Ordering::Relaxed) {
-        STALE_PROFILES.lock().unwrap().drain().collect()
-    } else {
-        Vec::new()
+fn take_stale_profiles(scope: Option<&str>) -> Vec<String> {
+    let scope = scope.map(str::to_owned);
+    if !REFRESH_DUE.lock().unwrap().remove(&scope) {
+        return Vec::new();
     }
+    let mut stale: Vec<String> = STALE_PROFILES.lock().unwrap().drain().collect();
+    if let Some(retries) = RETRIES.lock().unwrap().remove(&scope) {
+        stale.extend(retries);
+    }
+    stale
+}
+
+fn retry_later(scope: Option<&str>, user_ids: Vec<String>) {
+    RETRIES
+        .lock()
+        .unwrap()
+        .entry(scope.map(str::to_owned))
+        .or_default()
+        .extend(user_ids);
 }
 
 fn merge_missing<V>(known: &mut HashMap<String, V>, saved: HashMap<String, V>) {
@@ -577,6 +597,9 @@ fn profile_email(user_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Tests that take saved profiles would otherwise take each other's.
+    static STALE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn only_membership_events_break_a_matching_roster_version() {
         use serde_json::json;
@@ -767,7 +790,24 @@ mod tests {
     }
 
     #[test]
+    fn one_org_cannot_take_another_orgs_failed_lookup_retry() {
+        let _stale = STALE_LOCK.lock().unwrap();
+        let (a, b) = (Some("retry-test-org-a"), Some("retry-test-org-b"));
+        let guest = "retry-test-guest".to_owned();
+        super::retry_later(a, vec![guest.clone()]);
+        super::refresh_saved_profiles(b);
+        assert!(!super::take_stale_profiles(b).contains(&guest));
+        assert!(
+            super::take_stale_profiles(a).is_empty(),
+            "the retry waits for its own org's sync"
+        );
+        super::refresh_saved_profiles(a);
+        assert!(super::take_stale_profiles(a).contains(&guest));
+    }
+
+    #[test]
     fn saved_rosters_and_profiles_come_back_and_garbage_is_ignored() {
+        let _stale = STALE_LOCK.lock().unwrap();
         let store = store::Store::open_in_memory().unwrap();
         super::ROSTERS.lock().unwrap().insert(
             "19:cache-test@thread.v2".into(),
@@ -792,13 +832,13 @@ mod tests {
             .remove("19:cache-test@thread.v2");
         super::PROFILES.lock().unwrap().remove("cache-test-bot");
         super::read_caches(&store);
-        super::refresh_saved_profiles();
+        super::refresh_saved_profiles(None);
         assert!(
-            super::take_stale_profiles()
+            super::take_stale_profiles(None)
                 .iter()
                 .any(|id| id == "cache-test-bot")
         );
-        assert!(super::take_stale_profiles().is_empty());
+        assert!(super::take_stale_profiles(None).is_empty());
         let rosters = super::ROSTERS.lock().unwrap();
         let (version, members) = &rosters["19:cache-test@thread.v2"];
         assert_eq!(
