@@ -1,7 +1,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::ser::Serializer;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ui_locale::{tr, tr_with};
 
@@ -14,12 +15,49 @@ const MAX_EXTENSION_BYTES: usize = 32;
 const DEMO_DIRECTORY: &str = "rusty-teams-demo";
 const ASK_KEY: &str = "ask_where_to_save_files";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
+/// Finished entries kept in memory and in the saved history; active downloads are never pruned.
+pub const MAX_HISTORY_ENTRIES: usize = 50;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadState {
     Saving(u8),
     Saved(PathBuf),
     Failed(String),
+}
+
+impl Serialize for DownloadState {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            DownloadState::Saving(percent) => {
+                serializer.serialize_newtype_variant("DownloadState", 0, "Saving", percent)
+            }
+            DownloadState::Saved(path) => serializer.serialize_newtype_variant(
+                "DownloadState",
+                1,
+                "Saved",
+                path.to_string_lossy().as_ref(),
+            ),
+            DownloadState::Failed(reason) => {
+                serializer.serialize_newtype_variant("DownloadState", 2, "Failed", reason)
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DownloadState {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        enum Wire {
+            Saving(u8),
+            Saved(String),
+            Failed(String),
+        }
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Saving(percent) => DownloadState::Saving(percent),
+            Wire::Saved(path) => DownloadState::Saved(PathBuf::from(path)),
+            Wire::Failed(reason) => DownloadState::Failed(reason),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +213,28 @@ impl Downloads {
             source: source.to_owned(),
             state: DownloadState::Saving(0),
         });
+        self.prune_history();
         true
+    }
+
+    fn prune_history(&mut self) {
+        let mut excess = self
+            .entries
+            .iter()
+            .filter(|entry| !matches!(entry.state, DownloadState::Saving(_)))
+            .count()
+            .saturating_sub(MAX_HISTORY_ENTRIES);
+        if excess == 0 {
+            return;
+        }
+        self.entries.retain(|entry| {
+            if excess > 0 && !matches!(entry.state, DownloadState::Saving(_)) {
+                excess -= 1;
+                false
+            } else {
+                true
+            }
+        });
     }
 
     pub fn set_progress(&mut self, key: &DownloadKey, percent: u8) {
@@ -205,6 +264,7 @@ impl Downloads {
             }
             Err(reason) => DownloadState::Failed(reason),
         };
+        self.prune_history();
     }
 }
 
@@ -414,10 +474,10 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
 
 impl PartFile {
     /// Writes a uniquely named `<target>.XXXXXX.part` next to `target` (same folder, so the rename
-    /// stays on one filesystem). `finish` renames it over `target` only if `target` already existed
-    /// here (the user confirmed the overwrite); otherwise it claims a free name. Dropping it
-    /// unfinished deletes it.
-    pub fn create_at(target: &Path) -> std::io::Result<Self> {
+    /// stays on one filesystem). `finish` renames it over `target` only when `replace` is set (the
+    /// user confirmed the overwrite); otherwise it claims a free name. Dropping it unfinished
+    /// deletes it.
+    pub fn create_at(target: &Path, replace: bool) -> std::io::Result<Self> {
         let name = target
             .file_name()
             .ok_or_else(|| std::io::Error::other("the target has no file name"))?;
@@ -440,8 +500,7 @@ impl PartFile {
         Ok(PartFile {
             file,
             target: target.to_path_buf(),
-            // An existing target here means the user confirmed "replace" in the OS dialog.
-            replace: target.exists(),
+            replace,
         })
     }
 
@@ -495,7 +554,7 @@ impl PartFile {
 }
 
 pub fn write_demo_file(target: &Path) -> std::io::Result<PathBuf> {
-    let mut part = PartFile::create_at(target)?;
+    let mut part = PartFile::create_at(target, false)?;
     part.write(DEMO_CONTENT)?;
     part.finish()
 }
@@ -845,7 +904,7 @@ mod tests {
     fn part_file_is_renamed_on_finish() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
-        let mut part = PartFile::create_at(&target).unwrap();
+        let mut part = PartFile::create_at(&target, false).unwrap();
         part.write(b"hi").unwrap();
         assert_eq!(part_files(directory.path()), 1);
         assert_eq!(part.finish().unwrap(), target);
@@ -857,7 +916,7 @@ mod tests {
     fn a_missing_download_folder_is_created() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("Downloads").join("a.txt");
-        let mut part = PartFile::create_at(&target).unwrap();
+        let mut part = PartFile::create_at(&target, false).unwrap();
         part.write(b"hi").unwrap();
         assert_eq!(part.finish().unwrap(), target);
     }
@@ -882,8 +941,8 @@ mod tests {
         let target = directory.path().join("a.txt");
         let theirs = directory.path().join("a.txt.part");
         std::fs::write(&theirs, b"mine").unwrap();
-        let mut first = PartFile::create_at(&target).unwrap();
-        let mut second = PartFile::create_at(&target).unwrap();
+        let mut first = PartFile::create_at(&target, false).unwrap();
+        let mut second = PartFile::create_at(&target, false).unwrap();
         first.write(b"first").unwrap();
         second.write(b"second").unwrap();
         let first_path = first.finish().unwrap();
@@ -902,7 +961,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
-        let mut part = PartFile::create_at(&target).unwrap();
+        let mut part = PartFile::create_at(&target, false).unwrap();
         part.write(b"hi").unwrap();
         drop(part);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
@@ -912,7 +971,7 @@ mod tests {
     #[test]
     fn a_failed_download_claims_no_name() {
         let directory = tempfile::tempdir().unwrap();
-        let mut part = PartFile::create_at(&directory.path().join("a.txt")).unwrap();
+        let mut part = PartFile::create_at(&directory.path().join("a.txt"), false).unwrap();
         part.write(b"hi").unwrap();
         drop(part);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
@@ -923,10 +982,71 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
-        let mut part = PartFile::create_at(&target).unwrap();
+        let mut part = PartFile::create_at(&target, true).unwrap();
         part.write(b"new").unwrap();
         assert_eq!(part.finish().unwrap(), target);
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn unconfirmed_existing_target_is_not_overwritten() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::write(&target, b"old").unwrap();
+        let mut part = PartFile::create_at(&target, false).unwrap();
+        part.write(b"new").unwrap();
+        assert_eq!(part.finish().unwrap(), directory.path().join("a (1).txt"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(
+            std::fs::read(directory.path().join("a (1).txt")).unwrap(),
+            b"new"
+        );
+    }
+
+    #[test]
+    fn history_keeps_active_downloads_and_the_newest_finished_entries() {
+        let mut downloads = Downloads::default();
+        for index in 0..MAX_HISTORY_ENTRIES + 3 {
+            let key = DownloadKey::new("chat", &format!("m{index}"), "url");
+            assert!(downloads.begin(&key, "file", "source"));
+            downloads.finish(&key, Ok(PathBuf::from(format!("/tmp/f{index}"))));
+        }
+        let active = DownloadKey::new("chat", "active", "url");
+        assert!(downloads.begin(&active, "active", "source"));
+        assert_eq!(downloads.entries().len(), MAX_HISTORY_ENTRIES + 1);
+        assert!(downloads.entry(&active).is_some());
+        assert!(
+            downloads
+                .entry(&DownloadKey::new("chat", "m0", "url"))
+                .is_none()
+        );
+        assert!(
+            downloads
+                .entry(&DownloadKey::new(
+                    "chat",
+                    &format!("m{}", MAX_HISTORY_ENTRIES + 2),
+                    "url"
+                ))
+                .is_some()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_saved_paths_do_not_break_history_serialization() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let entry = DownloadEntry {
+            key: DownloadKey::new("chat", "m1", "url"),
+            name: "a.txt".to_owned(),
+            source: "Design".to_owned(),
+            state: DownloadState::Saved(PathBuf::from(OsString::from_vec(vec![
+                b'/', b't', b'm', b'p', b'/', 0xff,
+            ]))),
+        };
+        let json = serde_json::to_string(&[entry]).unwrap();
+        let restored: Vec<DownloadEntry> = serde_json::from_str(&json).unwrap();
+        assert!(matches!(restored[0].state, DownloadState::Saved(_)));
     }
 }

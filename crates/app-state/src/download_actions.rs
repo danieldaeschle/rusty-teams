@@ -34,9 +34,10 @@ async fn save_file(
     card: &FileCard,
     target: &Path,
     source: &DownloadSource,
+    replace: bool,
     events: &UnboundedSender<DownloadEvent>,
 ) -> Result<PathBuf, String> {
-    let mut part = PartFile::create_at(target).map_err(|error| short_error(&error))?;
+    let mut part = PartFile::create_at(target, replace).map_err(|error| short_error(&error))?;
     let write = |bytes: &[u8]| part.write(bytes);
     let progress = |percent| {
         let _ = events.send(DownloadEvent::Progress(percent));
@@ -80,6 +81,7 @@ impl AppState {
         card: FileCard,
         source: DownloadSource,
         target: PathBuf,
+        replace: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         let source_title = selection_for(&self.sidebar, &key.conversation_id)
@@ -88,6 +90,7 @@ impl AppState {
         if !self.downloads.begin(&key, &card.name, &source_title) {
             return false;
         }
+        self.prune_download_requests();
         self.download_requests.insert(
             key.clone(),
             DownloadRequest {
@@ -126,7 +129,7 @@ impl AppState {
         };
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
         drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &target, &source, &sender).await;
+            let outcome = save_file(&engine, &card, &target, &source, replace, &sender).await;
             let _ = sender.send(DownloadEvent::Finished(outcome));
         }));
         cx.spawn(async move |this, cx| {
@@ -155,6 +158,7 @@ impl AppState {
     ) -> bool {
         let started = self.downloads.begin(&key, name, source);
         if started {
+            self.prune_download_requests();
             self.notify_downloads(cx);
         }
         started
@@ -180,9 +184,18 @@ impl AppState {
         self.downloads.finish(key, outcome);
         if saved {
             self.download_requests.remove(key);
+        }
+        self.prune_download_requests();
+        if saved {
             self.persist_downloads();
         }
         self.notify_downloads(cx);
+    }
+
+    fn prune_download_requests(&mut self) {
+        let downloads = &self.downloads;
+        self.download_requests
+            .retain(|key, _| downloads.entry(key).is_some());
     }
 
     fn persist_downloads(&self) {

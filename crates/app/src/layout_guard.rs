@@ -3647,6 +3647,48 @@ mod frames {
         assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_none());
     }
 
+    #[gpui_kit::test]
+    fn downloads_dialog_fits_minimum_window_with_long_history(cx: &mut TestAppContext) {
+        use crate::downloads::DownloadKey;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(640.), px(480.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                for index in 0..15 {
+                    let key = DownloadKey::new(
+                        "chat-1",
+                        &format!("m{index}"),
+                        &format!("https://example.invalid/{index}.pdf"),
+                    );
+                    state.begin_download(key.clone(), &format!("{index}.pdf"), "Design", cx);
+                    state.finish_download(
+                        &key,
+                        Ok(std::path::PathBuf::from(format!("/tmp/{index}.pdf"))),
+                        cx,
+                    );
+                }
+                state.open_downloads(cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("downloads dialog");
+        assert!(f32::from(dialog.top()) >= 0., "dialog top is off-screen");
+        assert!(
+            f32::from(dialog.bottom()) <= 480.,
+            "dialog bottom is off-screen"
+        );
+        let close = visual
+            .debug_bounds("downloads-close")
+            .expect("downloads close button");
+        assert!(f32::from(close.top()) >= 0.);
+        assert!(f32::from(close.bottom()) <= 480.);
+    }
+
     const NAV_LABEL_SIZES: [(f32, f32); 3] = [(960., 640.), (1280., 800.), (1920., 1080.)];
 
     fn nav_label_violations(visual: &mut VisualTestContext) -> Vec<(String, String)> {

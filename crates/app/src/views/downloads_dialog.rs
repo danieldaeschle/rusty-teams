@@ -70,6 +70,7 @@ impl DownloadsDialog {
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
         h_flex()
+            .flex_none()
             .w_full()
             .items_center()
             .gap(px(SECTION_GAP))
@@ -180,16 +181,29 @@ impl DownloadsDialog {
                     .into_any_element()
             }
             DownloadState::Saved(path) => {
-                let path = path.clone();
-                action_button(
-                    format!("downloads-reveal-{index}"),
-                    IconName::FolderOpen,
-                    tr("downloads.show_in_folder"),
-                    move |_, _, cx| reveal_download(&path, cx),
-                )
-                .into_any_element()
+                let open_path = path.clone();
+                let reveal_path = path.clone();
+                h_flex()
+                    .flex_none()
+                    .gap(px(4.))
+                    .child(action_button(
+                        format!("downloads-open-{index}"),
+                        IconName::ExternalLink,
+                        tr("common.open"),
+                        move |_, _, cx| open_download(&open_path, cx),
+                    ))
+                    .child(action_button(
+                        format!("downloads-reveal-{index}"),
+                        IconName::FolderOpen,
+                        tr("downloads.show_in_folder"),
+                        move |_, _, cx| reveal_download(&reveal_path, cx),
+                    ))
+                    .into_any_element()
             }
             DownloadState::Failed(_) => {
+                if self.app.read(cx).download_request(&entry.key).is_none() {
+                    return div().flex_none().into_any_element();
+                }
                 let key = entry.key.clone();
                 action_button(
                     format!("downloads-retry-{index}"),
@@ -224,6 +238,8 @@ impl DownloadsDialog {
         v_flex()
             .id("downloads-rows")
             .w_full()
+            .flex_1()
+            .min_h_0()
             .max_h(px(LIST_MAX_HEIGHT))
             .gap(px(2.))
             .overflow_y_scrollbar()
@@ -234,6 +250,14 @@ impl DownloadsDialog {
                     .map(|(index, entry)| self.row(entry, index, cx)),
             )
             .into_any_element()
+    }
+}
+
+fn open_download(path: &Path, cx: &mut App) {
+    if path.exists() {
+        cx.open_with_system(path);
+    } else {
+        reveal_download(path, cx);
     }
 }
 
@@ -269,6 +293,7 @@ impl Render for DownloadsDialog {
             .top_0()
             .left_0()
             .size_full()
+            .p(px(CARD_MARGIN))
             .flex()
             .items_center()
             .justify_center()
@@ -292,7 +317,6 @@ impl Render for DownloadsDialog {
                     .w(px(CARD_WIDTH))
                     .max_w(relative(1.))
                     .max_h(relative(1.))
-                    .m(px(CARD_MARGIN))
                     .p(px(CARD_PADDING))
                     .gap(px(SECTION_GAP))
                     .rounded(px(CARD_RADIUS))

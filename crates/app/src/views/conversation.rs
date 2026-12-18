@@ -810,14 +810,15 @@ impl ConversationView {
                 };
                 let name = downloads::free_name(&directory, &card.name);
                 if !ask {
-                    self.start_download(key, card, source, directory.join(name), cx);
+                    self.start_download(key, card, source, directory.join(name), false, cx);
                     return;
                 }
                 let receiver = cx.prompt_for_new_path(&directory, Some(&name));
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(target))) = receiver.await {
                         this.update(cx, |this, cx| {
-                            this.start_download(key, card, source, target, cx)
+                            let replace = target.exists();
+                            this.start_download(key, card, source, target, replace, cx)
                         })
                         .ok();
                     }
@@ -833,10 +834,11 @@ impl ConversationView {
         card: FileCard,
         source: DownloadSource,
         target: PathBuf,
+        replace: bool,
         cx: &mut Context<Self>,
     ) {
         self.app.update(cx, |state, cx| {
-            state.start_download(key, card, source, target, cx);
+            state.start_download(key, card, source, target, replace, cx);
         });
     }
 
