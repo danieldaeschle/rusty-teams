@@ -42,6 +42,66 @@ valid_baseline() {
   ' "$1"
 }
 
+# Read the main command, not a desktop action or an argument to some other
+# program. Gear Lever prefixes its command with env assignments and uses
+# shlex quoting. Inspect the text only; never run an external desktop entry.
+launches_appimage() {
+  awk -v image="$appimage" '
+    function starts_command(line, word,    tail) {
+      if (index(line, word) != 1) return 0
+      tail = substr(line, length(word) + 1)
+      return tail == "" || tail ~ /^[ \t]/
+    }
+    # Return the boundary of one NAME=value word. Quoted pieces can be
+    # adjacent to unquoted pieces, even on the name side of the equals sign.
+    function assignment_end(line,    i, size, c, quote, has_name, has_equals) {
+      size = length(line)
+      for (i = 1; i <= size; i++) {
+        c = substr(line, i, 1)
+        # Desktop escapes and field codes can change argument boundaries.
+        if (c == "\\") return 0
+        if (c == "%") {
+          # %% in a value expands to a literal percent, not another word.
+          if (!has_equals || substr(line, i + 1, 1) != "%") return 0
+          i++
+          continue
+        }
+        if (quote != "") {
+          if (c == quote) { quote = ""; continue }
+        } else {
+          if (c == "\"" || c == "\047") { quote = c; continue }
+          if (c ~ /[ \t]/) return has_equals ? i : 0
+        }
+        if (!has_equals) {
+          if (c == "=" && has_name) has_equals = 1
+          else if (c ~ /[a-zA-Z_]/ || (has_name && c ~ /[0-9]/)) has_name = 1
+          else return 0
+        }
+      }
+      return 0
+    }
+    { sub(/\r$/, "") }
+    # GIO also treats horizontally padded headers as group boundaries.
+    /^[ \t]*\[/ { main = ($0 ~ /^[ \t]*\[Desktop Entry\][ \t]*$/); next }
+    main && /^Exec=/ {
+      line = substr($0, 6); sub(/^[ \t]+/, "", line)
+      if (sub(/^((\/usr\/bin\/)?env|"(\/usr\/bin\/)?env"|\047(\/usr\/bin\/)?env\047)[ \t]+/, "", line)) {
+        # env treats even an absolute path containing "=" as another assignment.
+        if (index(image, "=")) { found = 0; next }
+        # Skip only the leading end-of-options delimiter, not env options.
+        sub(/^(--|"--"|\047--\047)[ \t]+/, "", line)
+        while ((end = assignment_end(line)) != 0) {
+          line = substr(line, end); sub(/^[ \t]+/, "", line)
+        }
+      }
+      single = image; gsub(/\047/, "\047\"\047\"\047", single)
+      found = starts_command(line, "\"" image "\"") || starts_command(line, "\047" single "\047") ||
+              (image !~ /[ \t"\047]/ && starts_command(line, image))
+    }
+    END { exit !found }
+  ' "$1"
+}
+
 integrate() {
   case "${RUSTY_TEAMS_NO_DESKTOP_INTEGRATION:-}" in
     1 | true | yes) return 0 ;;
@@ -78,7 +138,7 @@ integrate() {
     if [ ! -f "$f" ] || [ "$f" = "$apps/$DESK_ID.desktop" ]; then
       continue
     fi
-    if grep '^Exec=' "$f" 2>/dev/null | grep -Fq "$appimage"; then
+    if launches_appimage "$f" 2>/dev/null; then
       external=1
       break
     fi
