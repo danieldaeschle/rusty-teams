@@ -16,7 +16,7 @@ use crate::markdown::escape_html;
 use crate::mentions::MentionInput;
 use crate::spans::{FontSize, Span, pasted_html_to_spans};
 use crate::stored::MentionInfo;
-use crate::table::{Cell, TABLE_MARK, Table, markdown_table};
+use crate::table::{TABLE_MARK, Table, markdown_table};
 
 /// The official client sends a link whose text is its own URL with the text cut to this many
 /// characters, the last one an ellipsis; the full URL stays in `href` and `title`.
@@ -527,8 +527,11 @@ fn custom_emoji_key(name: &str, source: &str) -> Option<String> {
     Some(key)
 }
 
-fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
-    let mut builder = SpanLines::default();
+fn cell_content(spans: &[Span], pasted: bool) -> (String, Vec<Mark>) {
+    let mut builder = SpanLines {
+        pasted,
+        ..SpanLines::default()
+    };
     builder.walk(spans, &LineKind::Text, &[]);
     let mut text = String::new();
     let mut marks = Vec::new();
@@ -555,6 +558,9 @@ struct SpanLines<'a> {
     mentions: Vec<(usize, usize, MentionInput)>,
     /// The sources of the images kept as an `IMAGE_SLOT` each, `None` when images are dropped.
     images: Option<Vec<String>>,
+    /// Clipboard HTML: colours snap to the Teams palettes or go, as the Teams compose box
+    /// pastes them.
+    pasted: bool,
 }
 
 impl SpanLines<'_> {
@@ -636,9 +642,32 @@ impl SpanLines<'_> {
                     background,
                     children,
                 } => {
+                    // Teams snaps each element's colour before nesting applies: a colour
+                    // that goes leaves the outer one, one that stays replaces it.
+                    let pasted = self.pasted;
+                    let color = color.and_then(|color| {
+                        if pasted {
+                            paste_colors::text_color(color)
+                        } else {
+                            Some(color)
+                        }
+                    });
+                    let background = background.and_then(|background| {
+                        if pasted {
+                            paste_colors::highlight(background)
+                        } else {
+                            Some(background)
+                        }
+                    });
                     let mut colored = marks.to_vec();
-                    colored.extend(color.map(MarkKind::Color));
-                    colored.extend(background.map(MarkKind::Highlight));
+                    if let Some(color) = color {
+                        colored.retain(|mark| !matches!(mark, MarkKind::Color(_)));
+                        colored.push(MarkKind::Color(color));
+                    }
+                    if let Some(background) = background {
+                        colored.retain(|mark| !matches!(mark, MarkKind::Highlight(_)));
+                        colored.push(MarkKind::Highlight(background));
+                    }
                     self.walk(children, kind, &colored)
                 }
                 Span::Code(text) => self.append(text, kind, &with(MarkKind::Code)),
@@ -749,7 +778,11 @@ impl SpanLines<'_> {
                 } => {
                     let rows = rows
                         .iter()
-                        .map(|row| row.iter().map(|cell| cell_content(cell)).collect())
+                        .map(|row| {
+                            row.iter()
+                                .map(|cell| cell_content(cell, self.pasted))
+                                .collect()
+                        })
                         .collect();
                     self.lines.push(table_line(
                         Table::from_rich_rows(rows).with_header_rows(*header_rows),
@@ -825,36 +858,6 @@ fn fetchable_image(src: &str) -> bool {
         .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
 }
 
-/// Colours snap to the Teams palettes or go, as in the Teams compose box, table cells
-/// included: a page's background is no highlight, and a dark page's light text no font colour.
-fn snap_pasted_colors(draft: &mut Draft) {
-    draft.marks = std::mem::take(&mut draft.marks)
-        .into_iter()
-        .filter_map(|mut mark| {
-            mark.kind = match mark.kind {
-                MarkKind::Color(color) => MarkKind::Color(paste_colors::text_color(color)?),
-                MarkKind::Highlight(color) => MarkKind::Highlight(paste_colors::highlight(color)?),
-                kind => kind,
-            };
-            Some(mark)
-        })
-        .collect();
-    draft.normalize_marks();
-    for kind in &mut draft.lines {
-        let LineKind::Table(table) = kind else {
-            continue;
-        };
-        for row in 0..table.rows.len() {
-            for column in 0..table.rows[row].len() {
-                let cell = Cell::new(row, column);
-                let mut cell_draft = table.cell_draft(cell);
-                snap_pasted_colors(&mut cell_draft);
-                table.set_cell_draft(cell, &cell_draft);
-            }
-        }
-    }
-}
-
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
         Draft::from_lines(&markdown_lines(text, &mut std::iter::empty()))
@@ -887,12 +890,12 @@ impl Draft {
     pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
         let mut builder = SpanLines {
             images: Some(Vec::new()),
+            pasted: true,
             ..SpanLines::default()
         };
         builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
         let images = builder.images.take().unwrap_or_default();
-        let mut draft = Draft::from_lines(&builder.finish());
-        snap_pasted_colors(&mut draft);
+        let draft = Draft::from_lines(&builder.finish());
         let formatted = !images.is_empty()
             || draft.lines.iter().any(|kind| *kind != LineKind::Text)
             || draft.marks.iter().any(|mark| {

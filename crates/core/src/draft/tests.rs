@@ -1330,6 +1330,20 @@ fn a_pasted_page_background_is_not_a_highlight() {
     }
 }
 
+/// An inner colour that Teams keeps wins over the outer one; one it drops leaves the outer.
+#[test]
+fn a_pasted_inner_colour_wins_over_the_outer_one() {
+    let link = "<a href=\"https://example.com\">link</a> ";
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"color:#FDC030\">a<span style=\"color:#ff0000\">b</span>\
+             <span style=\"color:#000000\">c</span></span>"
+        )),
+        "<a href=\"https://example.com\">link</a> <span style=\"color:#FDC030;\">a</span>\
+         <span style=\"color:#CD5937;\">b</span><span style=\"color:#FDC030;\">c</span>"
+    );
+}
+
 #[test]
 fn pasted_table_cells_snap_their_colours_too() {
     let html = pasted_html(
