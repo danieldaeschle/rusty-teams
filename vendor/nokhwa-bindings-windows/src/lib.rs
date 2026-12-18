@@ -38,9 +38,36 @@ fn rounded_rate(ratio: u64) -> u32 {
     ((numerator + denominator / 2) / denominator) as u32
 }
 
+// rusty-teams patch: return the activation object itself, never an index into
+// a second enumeration that may have changed after a hotplug.
+fn find_device<T, D, E>(
+    devices: Vec<T>,
+    mut matching_descriptor: impl FnMut(&T) -> Result<Option<D>, E>,
+) -> Result<Option<(T, D)>, E> {
+    for device in devices {
+        if let Some(descriptor) = matching_descriptor(&device)? {
+            return Ok(Some((device, descriptor)));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::rounded_rate;
+
+    #[test]
+    fn a_shifted_link_activates_the_matching_object_or_nothing() {
+        let select = |devices| {
+            super::find_device(devices, |link: &&str| {
+                Ok::<_, ()>((*link == "B").then_some("Camera B"))
+            })
+            .unwrap()
+        };
+        assert_eq!(select(vec!["A", "B", "C"]), Some(("B", "Camera B")));
+        assert_eq!(select(vec!["B", "C"]), Some(("B", "Camera B")));
+        assert_eq!(select(vec!["A", "C"]), None);
+    }
 
     fn ratio(numerator: u64, denominator: u64) -> u64 {
         (numerator << 32) | denominator
@@ -67,16 +94,10 @@ pub mod wmf {
     };
     use once_cell::sync::OnceCell;
     use std::ffi::c_void;
-    use std::{
-        borrow::Cow,
-        cell::Cell,
-        mem::MaybeUninit,
-        time::Duration,
-    };
+    use std::{borrow::Cow, cell::Cell, mem::MaybeUninit, time::Duration};
     use windows::Win32::Media::DirectShow::{CameraControl_Flags_Auto, CameraControl_Flags_Manual};
     use windows::Win32::Media::MediaFoundation::{
-        MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
-        MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+        MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     };
     use windows::{
         core::{Interface, GUID, PWSTR},
@@ -92,14 +113,13 @@ pub mod wmf {
                 },
                 KernelStreaming::GUID_NULL,
                 MediaFoundation::{
-                    IMFActivate, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample, IMFSourceReader,
-                    MFCreateAttributes, MFCreateSourceReaderFromMediaSource, MFEnumDeviceSources,
-                    MFShutdown, MFStartup, MFSTARTUP_NOSOCKET, MF_API_VERSION,
+                    IMFActivate, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample,
+                    IMFSourceReader, MFCreateAttributes, MFCreateSourceReaderFromMediaSource,
+                    MFEnumDeviceSources, MFShutdown, MFStartup, MFSTARTUP_NOSOCKET, MF_API_VERSION,
                     MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
                     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
                     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_MT_FRAME_RATE,
-                    MF_MT_FRAME_SIZE,
-                    MF_MT_SUBTYPE, MF_READWRITE_DISABLE_CONVERTERS,
+                    MF_MT_FRAME_SIZE, MF_MT_SUBTYPE, MF_READWRITE_DISABLE_CONVERTERS,
                 },
             },
             System::Com::{CoIncrementMTAUsage, CoTaskMemFree},
@@ -454,107 +474,87 @@ pub mod wmf {
 
     impl MediaFoundationDevice {
         pub fn new(index: CameraIndex) -> Result<Self, NokhwaError> {
-            match index {
+            // rusty-teams patch: declared first, so it also ends last when opening fails.
+            let session = MfSession::start()?;
+            let devices = query_activate_pointers(&session)?;
+            let missing = || NokhwaError::OpenDeviceError(index.to_string(), "No device".into());
+            let (activate, device_descriptor) = match &index {
                 CameraIndex::Index(i) => {
-                    // rusty-teams patch: declared first, so it also ends last when opening fails.
-                    let session = MfSession::start()?;
-                    let activate = match query_activate_pointers(&session)?
-                        .into_iter()
-                        .nth(i as usize)
-                    {
-                        Some(activate) => activate,
-                        None => {
-                            return Err(NokhwaError::OpenDeviceError(
-                                index.to_string(),
-                                "No device".to_string(),
-                            ))
-                        }
-                    };
-                    let device_descriptor = activate_to_descriptors(index.clone(), &activate)?;
-                    let camera = match unsafe { activate.ActivateObject::<IMFMediaSource>() } {
-                        Ok(source) => CameraSource { activate, source },
-                        Err(why) => {
-                            return Err(NokhwaError::OpenDeviceError(
-                                index.to_string(),
-                                why.to_string(),
-                            ))
-                        }
-                    };
+                    let device = devices.into_iter().nth(*i as usize).ok_or_else(missing)?;
+                    let descriptor = activate_to_descriptors(index.clone(), &device)?;
+                    (device, descriptor)
+                }
+                CameraIndex::String(link) => super::find_device(devices, |device| {
+                    let descriptor = activate_to_descriptors(index.clone(), device)?;
+                    Ok::<_, NokhwaError>(
+                        descriptor
+                            .misc()
+                            .eq_ignore_ascii_case(link)
+                            .then_some(descriptor),
+                    )
+                })?
+                .ok_or_else(missing)?,
+            };
+            let source = unsafe { activate.ActivateObject::<IMFMediaSource>() }
+                .map_err(|why| NokhwaError::OpenDeviceError(index.to_string(), why.to_string()))?;
+            let camera = CameraSource { activate, source };
 
-                    let source_reader_attr = {
-                        let attr = match {
-                            let mut attr: Option<IMFAttributes> = None;
+            let source_reader_attr = {
+                let attr = match {
+                    let mut attr: Option<IMFAttributes> = None;
 
-                            if let Err(why) = unsafe { MFCreateAttributes(&mut attr, 3) } {
-                                return Err(NokhwaError::StructureError {
-                                    structure: "MFCreateAttributes".to_string(),
-                                    error: why.to_string(),
-                                });
-                            }
-                            attr
-                        } {
-                            Some(imf_attr) => imf_attr,
-                            None => {
-                                return Err(NokhwaError::StructureError {
-                                    structure: "MFCreateAttributes".to_string(),
-                                    error: "Attributee Alloc Failure".to_string(),
-                                });
-                            }
-                        };
+                    if let Err(why) = unsafe { MFCreateAttributes(&mut attr, 3) } {
+                        return Err(NokhwaError::StructureError {
+                            structure: "MFCreateAttributes".to_string(),
+                            error: why.to_string(),
+                        });
+                    }
+                    attr
+                } {
+                    Some(imf_attr) => imf_attr,
+                    None => {
+                        return Err(NokhwaError::StructureError {
+                            structure: "MFCreateAttributes".to_string(),
+                            error: "Attributee Alloc Failure".to_string(),
+                        });
+                    }
+                };
 
-                        if let Err(why) = unsafe {
-                            attr.SetUINT32(&MF_READWRITE_DISABLE_CONVERTERS, u32::from(true))
-                        } {
-                            return Err(NokhwaError::SetPropertyError {
-                                property: "MF_READWRITE_DISABLE_CONVERTERS".to_string(),
-                                value: u32::from(true).to_string(),
-                                error: why.to_string(),
-                            });
-                        }
+                if let Err(why) =
+                    unsafe { attr.SetUINT32(&MF_READWRITE_DISABLE_CONVERTERS, u32::from(true)) }
+                {
+                    return Err(NokhwaError::SetPropertyError {
+                        property: "MF_READWRITE_DISABLE_CONVERTERS".to_string(),
+                        value: u32::from(true).to_string(),
+                        error: why.to_string(),
+                    });
+                }
 
-                        attr
-                    };
+                attr
+            };
 
-                    let source_reader = match unsafe {
-                        MFCreateSourceReaderFromMediaSource(&camera.source, &source_reader_attr)
-                    } {
-                        Ok(sr) => sr,
-                        Err(why) => {
-                            return Err(NokhwaError::StructureError {
-                                structure: "MFCreateSourceReaderFromMediaSource".to_string(),
-                                error: why.to_string(),
-                            })
-                        }
-                    };
-
-                    Ok(MediaFoundationDevice {
-                        is_open: Cell::new(false),
-                        device_specifier: device_descriptor,
-                        device_format: CameraFormat::default(),
-                        source_reader,
-                        stream_epoch: None,
-                        stream_ended: false,
-                        _camera: camera,
-                        _session: session,
+            let source_reader = match unsafe {
+                MFCreateSourceReaderFromMediaSource(&camera.source, &source_reader_attr)
+            } {
+                Ok(sr) => sr,
+                Err(why) => {
+                    return Err(NokhwaError::StructureError {
+                        structure: "MFCreateSourceReaderFromMediaSource".to_string(),
+                        error: why.to_string(),
                     })
                 }
-                CameraIndex::String(s) => {
-                    let devicelist = query_media_foundation_descriptors()?;
-                    let mut id_eq = None;
+            };
 
-                    for mfdev in devicelist {
-                        if mfdev.misc() == s {
-                            id_eq = Some(mfdev.index().as_index()?);
-                            break;
-                        }
-                    }
-
-                    match id_eq {
-                        Some(index) => Self::new(CameraIndex::Index(index)),
-                        None => Err(NokhwaError::OpenDeviceError(s, "Not Found".to_string())),
-                    }
-                }
-            }
+            Ok(MediaFoundationDevice {
+                is_open: Cell::new(false),
+                device_specifier: device_descriptor,
+                device_format: CameraFormat::default(),
+                source_reader,
+                stream_epoch: None,
+                stream_ended: false,
+                _camera: camera,
+                _session: session,
+            })
         }
         //
         // pub fn with_string(unique_id: &[u16]) -> Result<Self, NokhwaError> {

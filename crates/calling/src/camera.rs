@@ -638,7 +638,7 @@ fn resolve_from(choice: &DeviceChoice, infos: Vec<nokhwa::utils::CameraInfo>) ->
     let known: Vec<String> = infos.iter().map(nokhwa::utils::CameraInfo::misc).collect();
     let (index, windows_target) = index_for_choice(&target, &infos);
     let capture_key = match &index {
-        // AVFoundation opens a stable ID even when the list uses numeric indices.
+        // AVFoundation and Media Foundation can list by index but open by stable ID.
         CameraIndex::String(key) => Some(key.clone()),
         CameraIndex::Index(_) => infos
             .iter()
@@ -658,64 +658,49 @@ fn resolve_from(choice: &DeviceChoice, infos: Vec<nokhwa::utils::CameraInfo>) ->
     }
 }
 
+#[cfg(any(windows, test))]
+fn windows_camera_index(
+    choice: &DeviceChoice,
+    infos: &[nokhwa::utils::CameraInfo],
+) -> (CameraIndex, String) {
+    let found = match choice {
+        DeviceChoice::SystemDefault => infos.first(),
+        DeviceChoice::Device(key) => infos
+            .iter()
+            .find(|info| {
+                let link = info.misc();
+                (!link.is_empty() && link.eq_ignore_ascii_case(key))
+                    || info.human_name().eq_ignore_ascii_case(key)
+            })
+            .or_else(|| {
+                let index = CameraIndex::Index(key.parse().ok()?);
+                infos.iter().find(|info| info.index() == &index)
+            }),
+    };
+    if let Some(info) = found {
+        let link = info.misc();
+        if link.trim().is_empty() {
+            return (info.index().clone(), info.human_name());
+        }
+        // Each format probe may enumerate again after a hotplug.
+        return (CameraIndex::String(link.clone()), link);
+    }
+    match choice {
+        DeviceChoice::SystemDefault => (CameraIndex::Index(0), String::new()),
+        DeviceChoice::Device(key) => match key.parse() {
+            Ok(number) => (CameraIndex::Index(number), String::new()),
+            Err(_) => (CameraIndex::String(key.clone()), key.clone()),
+        },
+    }
+}
+
 fn index_for_choice(
     choice: &DeviceChoice,
     infos: &[nokhwa::utils::CameraInfo],
 ) -> (CameraIndex, String) {
     #[cfg(windows)]
     {
-        let queried = infos;
-        match choice {
-            DeviceChoice::SystemDefault => {
-                let tune_target = queried
-                    .first()
-                    .map(|info| {
-                        let misc = info.misc();
-                        if misc.trim().is_empty() {
-                            info.human_name()
-                        } else {
-                            misc
-                        }
-                    })
-                    .unwrap_or_default();
-                let index = queried
-                    .first()
-                    .map_or(CameraIndex::Index(0), |info| info.index().clone());
-                return (index, tune_target);
-            }
-            DeviceChoice::Device(key) => {
-                if let Some(found) = queried.iter().find(|info| {
-                    let misc = info.misc();
-                    (!misc.is_empty() && misc.eq_ignore_ascii_case(key))
-                        || info.human_name().eq_ignore_ascii_case(key)
-                }) {
-                    let misc = found.misc();
-                    let tune_target = if misc.trim().is_empty() {
-                        found.human_name()
-                    } else {
-                        misc
-                    };
-                    return (found.index().clone(), tune_target);
-                }
-                // Backward compatibility for previously saved numeric indices ("0", "1").
-                if let Ok(number) = key.parse::<u32>() {
-                    let tune_target = queried
-                        .iter()
-                        .find(|info| *info.index() == CameraIndex::Index(number))
-                        .map(|info| {
-                            let misc = info.misc();
-                            if misc.trim().is_empty() {
-                                info.human_name()
-                            } else {
-                                misc
-                            }
-                        })
-                        .unwrap_or_default();
-                    return (CameraIndex::Index(number), tune_target);
-                }
-                return (CameraIndex::String(key.clone()), key.clone());
-            }
-        }
+        windows_camera_index(choice, infos)
     }
     #[cfg(target_os = "macos")]
     {
@@ -1726,6 +1711,37 @@ mod tests {
     }
 
     #[test]
+    fn windows_opens_the_same_link_after_an_earlier_camera_disconnects() {
+        let listed = |keys: &[&str]| {
+            keys.iter()
+                .enumerate()
+                .map(|(index, key)| {
+                    nokhwa::utils::CameraInfo::new(
+                        &format!("Camera {key}"),
+                        "",
+                        key,
+                        CameraIndex::Index(index as u32),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = listed(&["A", "B", "C"]);
+        let after = listed(&["B", "C"]);
+        let expected = (CameraIndex::String("B".into()), "B".into());
+        for choice in [saved("b"), saved("Camera B"), saved("1")] {
+            assert_eq!(windows_camera_index(&choice, &before), expected);
+        }
+        assert_eq!(
+            windows_camera_index(&DeviceChoice::SystemDefault, &after),
+            expected
+        );
+        assert_eq!(
+            windows_camera_index(&DeviceChoice::SystemDefault, &[]).0,
+            CameraIndex::Index(0)
+        );
+    }
+
+    #[test]
     fn a_missing_saved_camera_reports_the_device_selected_for_the_open() {
         let info = nokhwa::utils::CameraInfo::new("Camera", "", "camera-a", CameraIndex::Index(7));
         let expected = camera_device(info.clone()).key;
@@ -2410,8 +2426,8 @@ mod tests {
 
     #[test]
     fn camera_choices_map_to_indices_or_names() {
-        // macOS opens the default camera by its unique id.
-        #[cfg(not(target_os = "macos"))]
+        // macOS and Windows open listed cameras by stable id.
+        #[cfg(not(any(windows, target_os = "macos")))]
         assert!(matches!(
             resolve_camera(&DeviceChoice::SystemDefault).index,
             CameraIndex::Index(_)
