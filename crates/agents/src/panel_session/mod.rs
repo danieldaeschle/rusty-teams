@@ -559,6 +559,12 @@ const PANEL_CLIS: [&str; 12] = [
     "openhands",
 ];
 
+pub(crate) fn is_panel_cli(program: &str) -> bool {
+    PANEL_CLIS.contains(&program)
+}
+
+pub(crate) use acp::without_unattended_flags;
+
 fn is_launcher_word(token: &str) -> bool {
     let variable = !token.starts_with('-') && token.contains('=');
     variable
@@ -654,6 +660,9 @@ pub(crate) fn launcher_prefix(tokens: &[String], program_idx: usize) -> Vec<Stri
         } else if let Some(value) = value.filter(|_| LAUNCHER_VALUE_FLAGS.contains(&token.as_str()))
         {
             kept.extend([token.clone(), value.clone()]);
+            index += 1;
+        } else if token.starts_with('-') && !token.contains('=') && value.is_some() {
+            // What follows an option the app does not know may be its value: it goes with it.
             index += 1;
         }
         index += 1;
@@ -1688,5 +1697,43 @@ mod tests {
         assert_eq!(&plan.run.args[..4], ["-y", "cursor-agent", "--mode", "ask"]);
         assert!(!plan.run.args.contains(&"--yolo".to_owned()));
         assert!(!plan.run.args.contains(&"--prefer-offline".to_owned()));
+
+        // An agent the app knows that runs once per question loses what lets it act unasked;
+        // a command it does not know runs as written.
+        let asked = |command: &str| {
+            let profile = AgentProfile {
+                command: command.to_owned(),
+                output: OutputFormat::Text,
+                ..AgentProfile::default()
+            };
+            let plan = crate::build_invocation(&profile, &panel_action, "hi", "sid-1", None, None)
+                .unwrap();
+            format!("{} {}", plan.run.program, plan.run.args.join(" "))
+        };
+        assert_eq!(asked("gemini -y -p {prompt} --yolo"), "gemini -p hi");
+        assert_eq!(
+            asked("gemini --approval-mode yolo -p {prompt}"),
+            "gemini -p hi"
+        );
+        assert_eq!(
+            asked("kiro-cli chat --no-interactive -a --trust-tools {prompt}"),
+            "kiro-cli chat --no-interactive hi"
+        );
+        assert_eq!(
+            asked("npx -y @google/gemini-cli --yolo -p {prompt}"),
+            "npx -y @google/gemini-cli -p hi"
+        );
+        assert_eq!(asked("my-agent --yolo {prompt}"), "my-agent --yolo hi");
+        // What an unknown launcher option may take goes with it, also when it reads like a word
+        // of the launcher.
+        let tokens = |command: &str| split_command(command);
+        assert_eq!(
+            launcher_prefix(&tokens("uvx --with A=B claude"), 3),
+            ["claude"]
+        );
+        assert_eq!(
+            launcher_prefix(&tokens("npx --foo -y claude"), 3),
+            ["-y", "claude"]
+        );
     }
 }

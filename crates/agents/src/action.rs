@@ -41,13 +41,16 @@ const LEGACY_BUILD_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat
 
 const CURSOR_PROGRAMS: [&str; 2] = ["cursor-agent", "agent"];
 /// Cursor CLI options that let it act without asking, or choose another mode than the panel's.
-const CURSOR_UNATTENDED_FLAGS: [&str; 6] = [
+const CURSOR_UNATTENDED_FLAGS: [&str; 8] = [
     "--approve-mcps",
     "--force",
     "-f",
     "--yolo",
     "--auto-review",
     "--plan",
+    // A cloud agent works on its own machine, with its own rights.
+    "--cloud",
+    "-c",
 ];
 
 pub(crate) fn is_cursor_unattended_flag(program: &str, flag: &str) -> bool {
@@ -158,9 +161,22 @@ impl AgentAction {
     /// The command of `profile`, split, as this action runs it.
     pub(crate) fn command_tokens(&self, profile: &AgentProfile) -> Vec<String> {
         let tokens = crate::template::split_command(&profile.command);
-        if self.is_chat_panel() && CURSOR_PROGRAMS.contains(&program_of(&profile.command).as_str())
-        {
+        if !self.is_chat_panel() {
+            return tokens;
+        }
+        let (program_idx, program) = crate::panel_session::unwrap_launcher_command(&tokens);
+        if CURSOR_PROGRAMS.contains(&program.as_str()) {
             read_only_cursor(tokens)
+        } else if crate::panel_session::is_panel_cli(&program) {
+            // An agent the app knows, run once per question (`gemini -p {prompt} --yolo`): without
+            // the options that let it act unasked.
+            let mut kept: Vec<String> = tokens.first().cloned().into_iter().collect();
+            kept.extend(crate::panel_session::launcher_prefix(&tokens, program_idx));
+            let own = tokens.into_iter().skip(program_idx + 1).collect();
+            kept.extend(crate::panel_session::without_unattended_flags(
+                &program, own,
+            ));
+            kept
         } else {
             tokens
         }

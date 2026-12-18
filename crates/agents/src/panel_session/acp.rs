@@ -232,9 +232,18 @@ const UNATTENDED_VALUE_FLAGS: [&str; 5] = [
     "--trust-tools",
 ];
 
-/// The arguments of an ACP agent without the options that switch its permission requests off: the
-/// panel answers those, and can only refuse what it is asked.
-fn without_unattended_flags(program: &str, args: Vec<String>) -> Vec<String> {
+/// The same for the short forms and the options of one program only, and whether they take a
+/// value: another program's `-y` or `-a` is its own (`gemini --help`, `kiro-cli chat --help`).
+const PROGRAM_UNATTENDED_FLAGS: [(&[&str], &str, bool); 3] = [
+    (&["gemini", "qwen"], "-y", false),
+    (&["gemini", "qwen"], "--allowed-tools", true),
+    (&["kiro-cli", "kiro", "q"], "-a", false),
+];
+
+/// The arguments of an agent without the options that switch its permission requests off. The
+/// panel answers those of an ACP agent, and can only refuse what it is asked; an agent that runs
+/// once per question has nobody to ask, and then does not act.
+pub(crate) fn without_unattended_flags(program: &str, args: Vec<String>) -> Vec<String> {
     let mut kept = Vec::with_capacity(args.len());
     let mut args = args.into_iter().peekable();
     while let Some(token) = args.next() {
@@ -245,11 +254,17 @@ fn without_unattended_flags(program: &str, args: Vec<String>) -> Vec<String> {
         let name = token
             .split_once('=')
             .map_or(token.as_str(), |(name, _)| name);
-        if UNATTENDED_VALUE_FLAGS.contains(&name) {
+        let own = PROGRAM_UNATTENDED_FLAGS
+            .iter()
+            .find(|(programs, flag, _)| programs.contains(&program) && *flag == name)
+            .map(|(_, _, valued)| *valued);
+        if UNATTENDED_VALUE_FLAGS.contains(&name) || own == Some(true) {
             if name == token {
-                args.next_if(|value| !value.starts_with('-'));
+                // The prompt is never an option's value.
+                args.next_if(|value| !value.starts_with('-') && !value.contains("{prompt}"));
             }
         } else if !UNATTENDED_FLAGS.contains(&name)
+            && own.is_none()
             && !crate::action::is_cursor_unattended_flag(program, name)
         {
             kept.push(token);
@@ -2171,6 +2186,11 @@ mod tests {
                 "-y @github/copilot --acp --stdio --disable-builtin-mcps --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)",
             ),
             ("kiro-cli acp --trust-all-tools", "acp"),
+            ("kiro-cli acp -a --agent x", "acp --agent x"),
+            // The short forms of one program.
+            ("gemini --acp -y -m pro", "--acp -m pro"),
+            ("gemini --acp --allowed-tools shell,write", "--acp"),
+            ("qwen --acp -y", "--acp"),
             // Another program's `-f` is its own, and what follows `--` is not an option.
             ("goose acp -f conf", "acp -f conf"),
             ("wrapper run -- --yolo", "run -- --yolo"),
