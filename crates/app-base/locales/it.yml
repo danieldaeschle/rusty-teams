@@ -1288,6 +1288,11 @@ status:
   clear_after: Cancella messaggio di stato dopo
   show_when_messaged: Mostra quando le persone mi inviano messaggi
   clear_message: Cancella messaggio
+downloads:
+  title: "Download"
+  empty: "I file delle chat e dei canali che scarichi vengono visualizzati qui."
+  show_in_folder: "Mostra nella cartella"
+  failed: "Salvataggio non riuscito: %{reason}"
 status_menu:
   guest_org: "%{name} (Ospite)"
   org_sign_in: Si è verificato un problema con questa organizzazione. Passa a questo account per saperne di più.

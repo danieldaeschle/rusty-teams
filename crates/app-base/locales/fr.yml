@@ -1288,6 +1288,11 @@ status:
   clear_after: "Effacer le message d'état après"
   show_when_messaged: Afficher quand des personnes m'écrivent
   clear_message: Effacer le message
+downloads:
+  title: "Téléchargements"
+  empty: "Les fichiers des chats et des canaux que vous téléchargez apparaissent ici."
+  show_in_folder: "Afficher dans le dossier"
+  failed: "Échec de l’enregistrement : %{reason}"
 status_menu:
   guest_org: "%{name} (Invité)"
   org_sign_in: Un problème est survenu avec cette organisation. Changez de compte pour en savoir plus.
