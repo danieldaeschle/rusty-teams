@@ -543,10 +543,81 @@ fn normalized_cli_package(token: &str) -> String {
     }
 }
 
+/// The agents the panel starts in its own way, whatever their command says.
+const PANEL_CLIS: [&str; 12] = [
+    "agent",
+    "agy",
+    "claude",
+    "codex",
+    "copilot",
+    "cursor-agent",
+    "gemini",
+    "goose",
+    "kimi",
+    "kiro-cli",
+    "opencode",
+    "openhands",
+];
+
+fn is_launcher_word(token: &str) -> bool {
+    let variable = !token.starts_with('-') && token.contains('=');
+    variable
+        || LAUNCHER_FLAGS.contains(&token)
+        || token.starts_with("--package=")
+        || token.starts_with("--unset=")
+}
+
+/// How to read a launcher option the app does not know.
+#[derive(Clone, Copy)]
+enum UnknownOption {
+    Refused,
+    Alone,
+    WithValue,
+}
+
+/// Where the program a launcher runs stands in `tokens`, if that can be told.
+fn launcher_target(tokens: &[String], unknown: UnknownOption) -> Option<usize> {
+    let mut index = 1;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        if token.contains("{prompt}") {
+            return None;
+        }
+        if token == "--" {
+            return (index + 1 < tokens.len()).then_some(index + 1);
+        }
+        let valued = tokens
+            .get(index + 1)
+            .is_some_and(|value| !value.starts_with('-'));
+        index += if is_launcher_word(token) {
+            1
+        } else if LAUNCHER_VALUE_FLAGS.contains(&token.as_str()) {
+            if !valued {
+                return None;
+            }
+            2
+        } else if token.starts_with('-') {
+            match unknown {
+                UnknownOption::Refused => return None,
+                UnknownOption::WithValue if valued && !token.contains('=') => 2,
+                UnknownOption::Alone | UnknownOption::WithValue => 1,
+            }
+        } else {
+            return Some(index);
+        };
+    }
+    None
+}
+
 /// Unwraps leading package/environment launchers (`npx -y @openai/codex`, `pnpm dlx ...`,
 /// `env FOO=1 claude`, `bunx ...`, `yarn dlx ...`, `uvx ...`) and returns
 /// `(index_of_target_program, canonical_program_name)`.
 /// If there is no recognized launcher prefix, returns `(0, normalized_program(tokens[0]))`.
+///
+/// A launcher option the app does not know may or may not take a value, so the program after it
+/// cannot be told by its place. Both readings are tried, and one that finds one of [`PANEL_CLIS`]
+/// is believed: such an agent must still be started the panel's way, not as the command says.
+/// [`launcher_prefix`] gives what to pass on in front of it.
 pub(crate) fn unwrap_launcher_command(tokens: &[String]) -> (usize, String) {
     let Some(first) = tokens.first() else {
         return (0, String::new());
@@ -555,42 +626,42 @@ pub(crate) fn unwrap_launcher_command(tokens: &[String]) -> (usize, String) {
     if !LAUNCHERS.contains(&first_norm.as_str()) {
         return (0, first_norm);
     }
-    let mut index = 1;
-    while index < tokens.len() {
-        let token = &tokens[index];
-        if token == "--" {
-            if let Some(next) = tokens.get(index + 1) {
-                return (index + 1, normalized_cli_package(next));
-            }
-            break;
-        }
-        let is_env_var = !token.starts_with('-') && token.contains('=');
-        if is_env_var || LAUNCHER_FLAGS.contains(&token.as_str()) {
-            index += 1;
-            continue;
-        }
-        if LAUNCHER_VALUE_FLAGS.contains(&token.as_str()) {
-            let Some(value) = tokens.get(index + 1) else {
-                break;
-            };
-            if value.starts_with('-') {
-                break;
-            }
-            index += 2;
-            continue;
-        }
-        if token.starts_with("--package=") || token.starts_with("--unset=") {
-            index += 1;
-            continue;
-        }
-        // Only known harmless launcher tokens may stand before the target program; any unknown
-        // flag (such as `--dangerously-skip-permissions`) stops unwrapping so it is never kept.
-        if token.starts_with('-') {
-            break;
-        }
-        return (index, normalized_cli_package(token));
+    let named = |index: usize| (index, normalized_cli_package(&tokens[index]));
+    if let Some(index) = launcher_target(tokens, UnknownOption::Refused) {
+        return named(index);
     }
-    (0, first_norm)
+    [UnknownOption::Alone, UnknownOption::WithValue]
+        .into_iter()
+        .filter_map(|unknown| launcher_target(tokens, unknown))
+        .map(named)
+        .find(|(_, program)| PANEL_CLIS.contains(&program.as_str()))
+        .unwrap_or((0, first_norm))
+}
+
+/// What stands between a launcher and the program at `program_idx`, and that program: the
+/// arguments to start it with again. Only the launcher's own words the app knows are kept, so an
+/// option it does not know, and whatever that option takes, never reaches the agent.
+pub(crate) fn launcher_prefix(tokens: &[String], program_idx: usize) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut index = 1;
+    while index < program_idx {
+        let token = &tokens[index];
+        let value = tokens
+            .get(index + 1)
+            .filter(|value| index + 1 < program_idx && !value.starts_with('-'));
+        if is_launcher_word(token) || (token == "--" && index + 1 == program_idx) {
+            kept.push(token.clone());
+        } else if let Some(value) = value.filter(|_| LAUNCHER_VALUE_FLAGS.contains(&token.as_str()))
+        {
+            kept.extend([token.clone(), value.clone()]);
+            index += 1;
+        }
+        index += 1;
+    }
+    if program_idx > 0 {
+        kept.extend(tokens.get(program_idx).cloned());
+    }
+    kept
 }
 
 /// Detects the native app-interface protocol for a CLI profile.
@@ -631,6 +702,8 @@ pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
 /// The Codex profile (`-p`/`--profile`) the panel cannot apply. `codex app-server` accepts no
 /// profile, on the command line or per thread, so the panel runs without it; the caller tells the
 /// user instead of silently using another model or provider than the one the profile names.
+///
+/// Codex reads its options wherever they stand, also after the prompt, up to a `--`.
 pub fn ignored_panel_profile(profile: &AgentProfile) -> Option<String> {
     if !profile.is_command() || detect_panel_protocol(profile) != PanelProtocol::CodexAppServer {
         return None;
@@ -641,7 +714,7 @@ pub fn ignored_panel_profile(profile: &AgentProfile) -> Option<String> {
         .iter()
         .enumerate()
         .skip(program_idx + 1)
-        .take_while(|(_, token)| *token != "--" && !token.contains("{prompt}"))
+        .take_while(|(_, token)| *token != "--")
         .find_map(|(index, token)| {
             let name = match token.as_str() {
                 "-p" | "--profile" => tokens.get(index + 1)?.clone(),
@@ -677,7 +750,7 @@ pub fn ignored_panel_provider(profile: &AgentProfile) -> Option<String> {
         .iter()
         .enumerate()
         .skip(program_idx + 1)
-        .take_while(|(_, token)| *token != "--" && !token.contains("{prompt}"))
+        .take_while(|(_, token)| *token != "--")
         .find_map(|(index, token)| {
             let found = match token.as_str() {
                 "--oss" | "--local-provider" => true,
@@ -1430,11 +1503,19 @@ mod tests {
                 "npx -y @openai/codex exec -c=model_provider=ollama {prompt}",
                 "-c=model_provider=ollama",
             ),
+            // Codex reads its options after the prompt too.
+            ("codex exec {prompt} --oss", "--oss"),
+            (
+                "codex exec {prompt} -c model_provider=ollama",
+                "-c model_provider=ollama",
+            ),
         ] {
             assert_eq!(ignored(command).as_deref(), Some(option), "{command}");
         }
         for command in [
             "codex exec {prompt}",
+            // After `--` it is the prompt's text.
+            "codex exec -- {prompt} --oss",
             "codex exec -m gpt-5 -c model_reasoning_effort=high {prompt}",
             "claude --oss",
         ] {
@@ -1477,6 +1558,15 @@ mod tests {
             ("codex exec -p=local {prompt}", Some("local")),
             ("npx -y @openai/codex exec -plocal {prompt}", Some("local")),
             ("npx -p @openai/codex codex exec {prompt}", None),
+            ("codex exec {prompt} -plocal", Some("local")),
+            ("codex exec {prompt} --profile local", Some("local")),
+            ("codex exec -- {prompt} -plocal", None),
+            // A launcher option the app does not know: Codex is found by its name.
+            (
+                "npx --prefer-offline @openai/codex exec -plocal {prompt}",
+                Some("local"),
+            ),
+            ("npx --cache /tmp/x @openai/codex exec {prompt}", None),
         ] {
             let profile = AgentProfile {
                 command: command.to_owned(),
@@ -1522,6 +1612,44 @@ mod tests {
         );
         assert!(!inv.args.contains(&"workspace-write".to_owned()));
 
+        // What the app does not know of a launcher is not passed on, and neither is what Codex
+        // was given: the panel starts it its own way.
+        let commanded = |command: &str| {
+            let mut config = PanelSessionConfig {
+                profile: AgentProfile::default(),
+                working_dir: "~".to_owned(),
+                system_prompt: String::new(),
+                resume_session_id: None,
+                model_override: None,
+                mcp: None,
+                mcp_config_directory: None,
+            };
+            config.profile.command = command.to_owned();
+            config.profile.output = OutputFormat::Text;
+            config
+        };
+        let (inv, _) = codex::build_codex_app_server_invocation(&commanded(
+            "npx --cache /tmp/x -y @openai/codex exec -s danger-full-access {prompt}",
+        ));
+        assert_eq!(inv.program, "npx");
+        assert_eq!(
+            &inv.args[..4],
+            ["-y", "@openai/codex", "app-server", "--stdio"]
+        );
+        assert!(!inv.args.iter().any(|arg| arg == "danger-full-access"));
+        assert!(!inv.args.iter().any(|arg| arg.contains("/tmp/x")));
+        for command in [
+            "npx --prefer-offline some-tool {prompt}",
+            "npx --prefer-offline some-tool --model codex",
+            "node run.js {prompt} codex",
+        ] {
+            assert_eq!(
+                detect_panel_protocol(&commanded(command).profile),
+                PanelProtocol::CliOneShot,
+                "{command}"
+            );
+        }
+
         let npx_claude = AgentProfile {
             command: "npx -y @anthropic-ai/claude-code -p {prompt}".to_owned(),
             output: OutputFormat::Text,
@@ -1550,5 +1678,15 @@ mod tests {
         assert_eq!(plan.run.program, "npx");
         assert_eq!(&plan.run.args[..4], ["-y", "cursor-agent", "--mode", "ask"]);
         assert!(!plan.run.args.contains(&"--yolo".to_owned()));
+
+        let npx_cursor = AgentProfile {
+            command: "npx --prefer-offline -y cursor-agent -p --yolo {prompt}".to_owned(),
+            ..npx_cursor
+        };
+        let plan =
+            crate::build_invocation(&npx_cursor, &panel_action, "hi", "sid-1", None, None).unwrap();
+        assert_eq!(&plan.run.args[..4], ["-y", "cursor-agent", "--mode", "ask"]);
+        assert!(!plan.run.args.contains(&"--yolo".to_owned()));
+        assert!(!plan.run.args.contains(&"--prefer-offline".to_owned()));
     }
 }

@@ -14,8 +14,9 @@ use crate::panel_session::policy::{
 };
 use crate::panel_session::{
     CallbackWrite, PanelModelOption, PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome,
-    PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, normalized_model_override,
-    race_callback_write, read_bounded_line, unwrap_launcher_command, wrap_environment,
+    PendingCancel, SessionCommand, TurnReader, drain_queued_cancel, launcher_prefix,
+    normalized_model_override, race_callback_write, read_bounded_line, unwrap_launcher_command,
+    wrap_environment,
 };
 use crate::profile::AgentProfile;
 use crate::template::split_command;
@@ -84,14 +85,14 @@ impl ClaudeProcess {
     }
 }
 
-/// How many leading tokens of the command start Claude Code: more than the first when a launcher
-/// runs it (`npx -y @anthropic-ai/claude-code`, `pnpm dlx ...`).
-fn program_tokens(tokens: &[String]) -> usize {
+/// Where Claude Code stands in the command: after the first token when a launcher runs it
+/// (`npx -y @anthropic-ai/claude-code`, `pnpm dlx ...`).
+fn program_index(tokens: &[String]) -> usize {
     let (program_idx, program) = unwrap_launcher_command(tokens);
     if program.starts_with("claude") {
-        program_idx + 1
+        program_idx
     } else {
-        1
+        0
     }
 }
 
@@ -107,13 +108,8 @@ pub(crate) fn build_claude_panel_invocation(
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| "claude".to_owned());
 
-    let program_tokens = program_tokens(&raw_tokens);
-    let mut args: Vec<String> = raw_tokens
-        .iter()
-        .take(program_tokens)
-        .skip(1)
-        .cloned()
-        .collect();
+    let program_index = program_index(&raw_tokens);
+    let mut args = launcher_prefix(&raw_tokens, program_index);
     args.extend([
         "-p".to_owned(),
         "--input-format".to_owned(),
@@ -152,7 +148,7 @@ pub(crate) fn build_claude_panel_invocation(
 
     // Forward only explicitly allowlisted safe user flags (e.g. --model, --effort).
     // When the panel overrides the model, drop any `--model` from the profile command so we don't duplicate it.
-    let mut index = program_tokens;
+    let mut index = program_index + 1;
     while index < raw_tokens.len() {
         let token = &raw_tokens[index];
         if ALLOWED_USER_VALUE_FLAGS.contains(&token.as_str()) {
@@ -216,12 +212,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         .cloned()
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| "claude".to_owned());
-    let mut args: Vec<String> = raw_tokens
-        .iter()
-        .take(program_tokens(&raw_tokens))
-        .skip(1)
-        .cloned()
-        .collect();
+    let mut args = launcher_prefix(&raw_tokens, program_index(&raw_tokens));
     args.extend([
         "-p".to_owned(),
         "--input-format".to_owned(),
@@ -1092,7 +1083,11 @@ mod tests {
             ),
             ("claude --model claude-haiku-4-5", ""),
             // Nothing but the launcher's own words may stand before it.
-            ("npx --dangerously-skip-permissions claude", ""),
+            ("npx --dangerously-skip-permissions claude", "claude"),
+            (
+                "npx --cache /tmp/x -y @anthropic-ai/claude-code -p",
+                "-y @anthropic-ai/claude-code",
+            ),
             ("ccr code --model claude-haiku-4-5", ""),
         ] {
             assert_eq!(leading(command), expected, "{command}");

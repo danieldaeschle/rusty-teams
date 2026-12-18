@@ -77,9 +77,9 @@ fn takes_claude_flags(profile: &AgentProfile) -> bool {
 /// out and asks for the read-only `ask` mode (`agent --help` describes all of these).
 fn read_only_cursor(tokens: Vec<String>) -> Vec<String> {
     let (program_idx, _) = crate::panel_session::unwrap_launcher_command(&tokens);
-    let prefix_len = (program_idx + 1).min(tokens.len());
-    let mut tokens = tokens.into_iter();
-    let mut kept: Vec<String> = tokens.by_ref().take(prefix_len).collect();
+    let mut kept: Vec<String> = tokens.first().cloned().into_iter().collect();
+    kept.extend(crate::panel_session::launcher_prefix(&tokens, program_idx));
+    let mut tokens = tokens.into_iter().skip(program_idx + 1);
     kept.extend(["--mode", "ask"].map(String::from));
     while let Some(token) = tokens.next() {
         // What follows is the prompt, whatever it looks like.

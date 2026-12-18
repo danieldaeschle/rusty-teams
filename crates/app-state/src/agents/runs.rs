@@ -1211,16 +1211,26 @@ impl AgentRuns {
 
     /// Rejects a continuation (`sent_to`) whose action now points to a different or incompatible
     /// backend (for example an ACP session reassigned to an API agent or another CLI profile).
+    ///
+    /// An API agent keeps no session: what continues one of its runs (feedback on its draft, a
+    /// wakeup) is a new request to the same agent, as before. A session that a command started is
+    /// never continued by an API agent, which would get the message without having the session.
     fn validate_continuation(&self, run: &AgentRun, profile: &AgentProfile) -> Result<(), String> {
         if run.sent_to.is_none() {
             return Ok(());
         }
         let started = self.started_run_of(run);
-        let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
-        if profile.is_chat() || (acp && !launched_like(started, profile)) {
-            return Err(tr("agent_run.agent_changed"));
+        let compatible = if profile.is_chat() {
+            started.launched_as.is_none() && started.agent_id == profile.id
+        } else {
+            let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
+            !acp || launched_like(started, profile)
+        };
+        if compatible {
+            Ok(())
+        } else {
+            Err(tr("agent_run.agent_changed"))
         }
-        Ok(())
     }
 
     fn launch_plan(&self, run: &AgentRun, prompt: &str, cx: &App) -> Result<Launch, String> {
@@ -3390,6 +3400,39 @@ pub(super) mod tests {
 
                 // Opening the rejected continuation uses the originating agent (`acp-a`), not `acp-b`.
                 assert!(runs.can_open(&failed_cont));
+
+                // An API agent's own run is continued by a new request to it: feedback on its
+                // draft and its wakeups arrive that way. Another agent's session never is.
+                let api = runs.settings.agents.last().unwrap().clone();
+                assert!(api.is_chat());
+                let api_origin = AgentRun {
+                    agent_id: api.id.clone(),
+                    session_id: "app-sid-2".to_owned(),
+                    launched: true,
+                    launched_as: None,
+                    ..finished_run(5)
+                };
+                let follow_up = |id, session_id: &str| AgentRun {
+                    agent_id: api.id.clone(),
+                    session_id: session_id.to_owned(),
+                    launched: false,
+                    launched_as: None,
+                    sent_to: Some(SessionTarget {
+                        session_id: session_id.to_owned(),
+                        working_dir: String::new(),
+                        inbox: None,
+                    }),
+                    ..finished_run(id)
+                };
+                runs.runs.push(api_origin);
+                assert_eq!(
+                    runs.validate_continuation(&follow_up(6, "app-sid-2"), &api),
+                    Ok(())
+                );
+                assert_eq!(
+                    runs.validate_continuation(&follow_up(7, "app-sid-1"), &api),
+                    Err(tr("agent_run.agent_changed"))
+                );
 
                 runs.retry(2, cx).unwrap()
             })
