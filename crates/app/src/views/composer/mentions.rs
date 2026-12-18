@@ -156,6 +156,12 @@ impl Composer {
         let Some(engine) = engine else {
             return;
         };
+        // Not awaited: the picker shows the known agents now, a newly added one on a later keystroke.
+        drop(runtime::spawn({
+            let engine = engine.clone();
+            let conversation_id = conversation_id.clone();
+            async move { engine.refresh_chat_apps(&conversation_id).await }
+        }));
         self.lookup = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MENTION_DEBOUNCE).await;
             let task_query = query.clone();

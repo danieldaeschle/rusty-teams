@@ -232,32 +232,52 @@ impl<R: Remote> SyncEngine<R> {
         Ok(candidates)
     }
 
-    /// Read again after a while, so an app added to the chat shows up. A failed or slow lookup keeps the last known list.
+    /// The `@` picker shows the known list at once; `refresh_chat_apps` keeps it current.
+    /// Only a chat without a list yet waits for the lookup.
     async fn mentionable_apps(&self, chat_id: &str) -> Vec<ChatApp> {
         if chat_id == NOTES_CHAT_ID {
             return Vec::new();
         }
-        // Held during the lookup: the next keystroke waits for the same answer instead of missing it.
-        let slot = locked(&self.chat_apps_due)
-            .entry(chat_id.to_owned())
-            .or_default()
-            .clone();
-        let mut due = slot.lock().await;
-        if due.is_none_or(|due| due <= tokio::time::Instant::now()) {
-            let lookup = tokio::time::timeout(CHAT_APPS_TIMEOUT, self.remote.chat_apps(chat_id));
-            let wait = match lookup.await {
-                Ok(Ok(apps)) => {
-                    locked(&self.chat_apps).insert(chat_id.to_owned(), apps);
-                    CHAT_APPS_TTL
-                }
-                _ => CHAT_APPS_RETRY,
-            };
-            *due = Some(tokio::time::Instant::now() + wait);
+        if let Some(apps) = locked(&self.chat_apps).get(chat_id).cloned() {
+            return apps;
         }
+        self.read_chat_apps(chat_id).await;
         locked(&self.chat_apps)
             .get(chat_id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Reads a chat's apps again once they are due, so an app added to the chat shows up.
+    /// The composer starts it in the background when the `@` picker opens.
+    pub async fn refresh_chat_apps(&self, chat_id: &str) {
+        if chat_id != NOTES_CHAT_ID
+            && matches!(self.resolve_stored(chat_id), Ok(Conversation::Chat))
+        {
+            self.read_chat_apps(chat_id).await;
+        }
+    }
+
+    /// A failed or slow lookup keeps the last known list and is tried again sooner.
+    async fn read_chat_apps(&self, chat_id: &str) {
+        let slot = locked(&self.chat_apps_due)
+            .entry(chat_id.to_owned())
+            .or_default()
+            .clone();
+        // Held during the lookup: a caller that comes meanwhile waits for the same answer instead of asking again.
+        let mut due = slot.lock().await;
+        if due.is_some_and(|due| due > tokio::time::Instant::now()) {
+            return;
+        }
+        let lookup = tokio::time::timeout(CHAT_APPS_TIMEOUT, self.remote.chat_apps(chat_id));
+        let wait = match lookup.await {
+            Ok(Ok(apps)) => {
+                locked(&self.chat_apps).insert(chat_id.to_owned(), apps);
+                CHAT_APPS_TTL
+            }
+            _ => CHAT_APPS_RETRY,
+        };
+        *due = Some(tokio::time::Instant::now() + wait);
     }
 
     /// A stored message does not keep the app id of a bot mention, and Teams sends it.
@@ -267,6 +287,13 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
     ) -> Vec<MentionInput> {
         let mut mentions = mentions.to_vec();
+        if mentions
+            .iter()
+            .any(|mention| matches!(mention.target, MentionTarget::Bot { app_id: None, .. }))
+        {
+            // An agent added since the list was read is found once it is due again.
+            self.refresh_chat_apps(chat_id).await;
+        }
         for mention in &mut mentions {
             if let MentionTarget::Bot { bot_id, app_id } = &mut mention.target
                 && app_id.is_none()

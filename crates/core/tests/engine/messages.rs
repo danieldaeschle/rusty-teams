@@ -814,9 +814,40 @@ async fn a_slow_or_failed_app_lookup_keeps_people_and_the_known_bots() {
 
     *fake.apps_delay.lock().unwrap() = std::time::Duration::from_secs(60);
     tokio::time::advance(std::time::Duration::from_secs(301)).await;
+    let started = tokio::time::Instant::now();
     let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
     assert_eq!(candidate_names(&found), with_bot);
+    assert_eq!(
+        started.elapsed(),
+        std::time::Duration::ZERO,
+        "a known list shows at once"
+    );
+    assert_eq!(
+        calls(),
+        2,
+        "the picker itself does not read a known list again"
+    );
+
+    engine.refresh_chat_apps(CHAT).await;
     assert_eq!(calls(), 3);
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(
+        candidate_names(&found),
+        with_bot,
+        "a slow refresh keeps the list"
+    );
+
+    *fake.apps_delay.lock().unwrap() = std::time::Duration::ZERO;
+    fake.apps
+        .lock()
+        .unwrap()
+        .push(chat_app("app-notes", "Notes Agent", &["bot-2"]));
+    engine.refresh_chat_apps(CHAT).await;
+    assert_eq!(calls(), 3, "a failed refresh waits before the next try");
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    engine.refresh_chat_apps(CHAT).await;
+    let found = engine.mention_candidates(CHAT, "notes", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Notes Agent"]);
 }
 #[tokio::test]
 async fn a_slow_app_lookup_in_one_chat_does_not_hold_up_another() {
