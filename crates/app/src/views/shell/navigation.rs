@@ -139,14 +139,26 @@ impl AppShell {
             return;
         }
         if self.transient_open(cx) {
+            // Back only closes the view on top and returns to the place it covered. Forward
+            // leaves it open when there is nowhere to go.
+            let place = match direction {
+                Direction::Back => self.history.current().cloned(),
+                Direction::Forward => {
+                    let mut history = std::mem::take(&mut self.history);
+                    let place = history.step(direction, |place| self.place_exists(place, cx));
+                    self.history = history;
+                    let Some(place) = place else {
+                        return;
+                    };
+                    cx.notify();
+                    Some(place)
+                }
+            };
             // Closing reopens a conversation below: that is no new visit.
             self.stepping = true;
             self.close_transient(cx);
-            if direction == Direction::Back {
-                self.return_after_close(window, cx);
-                return;
-            }
-            self.stepping = false;
+            self.show_after_close(place, window, cx);
+            return;
         }
         let mut history = std::mem::take(&mut self.history);
         let place = history.step(direction, |place| self.place_exists(place, cx));
@@ -157,18 +169,27 @@ impl AppShell {
         }
     }
 
-    /// Back only closes the view on top, then returns to the place it covered: Saved opens in
-    /// Chats, and closing a new chat over Calendar leaves Calendar. The close's own reactions are
-    /// deferred, so the place is shown one turn later, after them.
-    fn return_after_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let place = self.history.current().cloned();
+    /// Shows the place once the view on top has closed: Back returns to the place it covered (Saved
+    /// opens in Chats, closing a new chat over Calendar leaves Calendar), Forward to the next one.
+    /// The close's own reactions are deferred, some twice (the selection event, then the tab change
+    /// that leaves Calendar), so the place is shown two turns later, after them, and nothing is
+    /// recorded until then. A place that is gone by then leaves the history at what is shown.
+    fn show_after_close(
+        &mut self,
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.defer_in(window, move |_, window, cx| {
             cx.defer_in(window, move |this, window, cx| {
                 this.stepping = false;
-                if let Some(place) = place
-                    && this.place_exists(&place, cx)
-                {
-                    this.show_place(place, window, cx);
+                match place.filter(|place| this.place_exists(place, cx)) {
+                    Some(place) => this.show_place(place, window, cx),
+                    None => {
+                        if let Some(shown) = this.current_place(cx) {
+                            this.history.settle(shown);
+                        }
+                    }
                 }
                 cx.notify();
             });
