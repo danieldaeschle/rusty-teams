@@ -171,16 +171,6 @@ async fn hide_removes_the_chat_and_unhide_brings_it_back() {
 async fn leave_removes_the_chat() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
-    fake.set_chat_messages(vec![message(1, 5, "<p>confidential roadmap</p>")]);
-    engine.fetch_newer(CHAT).await.unwrap();
-    assert_eq!(
-        engine
-            .store()
-            .search_messages("confidential", None, 10)
-            .unwrap()
-            .len(),
-        1
-    );
     let mut events = engine.subscribe();
 
     engine.leave_chat(CHAT).await.unwrap();
@@ -189,44 +179,7 @@ async fn leave_removes_the_chat() {
         &format!("remove member {CHAT} {ME}")
     );
     assert!(engine.sidebar().unwrap().chats.is_empty());
-    assert!(engine.store().messages(CHAT, None, 10).unwrap().is_empty());
-    assert!(
-        engine
-            .store()
-            .search_messages("confidential", None, 10)
-            .unwrap()
-            .is_empty()
-    );
     assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
-}
-
-#[tokio::test]
-async fn remove_chat_history_purges_cached_messages_and_search_index() {
-    let fake = Arc::new(Fake::default());
-    let engine = chat_engine(&fake, small_pages()).await;
-    fake.set_chat_messages(vec![message(1, 5, "<p>ephemeral secret</p>")]);
-    engine.fetch_newer(CHAT).await.unwrap();
-    assert_eq!(
-        engine
-            .store()
-            .search_messages("ephemeral", None, 10)
-            .unwrap()
-            .len(),
-        1
-    );
-
-    engine.remove_chat_history(CHAT).await.unwrap();
-
-    assert!(engine.sidebar().unwrap().chats.is_empty());
-    assert!(engine.store().messages(CHAT, None, 10).unwrap().is_empty());
-    assert!(
-        engine
-            .store()
-            .search_messages("ephemeral", None, 10)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(engine.store().sync_state(CHAT).unwrap().is_none());
 }
 #[tokio::test]
 async fn a_new_group_picture_is_uploaded_set_and_shown_without_a_download() {

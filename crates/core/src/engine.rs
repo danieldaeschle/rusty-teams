@@ -851,16 +851,19 @@ impl<R: Remote> SyncEngine<R> {
                 record.links_json.clone_from(&cached.links_json);
             }
         }
-        let to_upsert: Vec<MessageRecord> = records
-            .iter()
-            .filter(|record| existing.get(&record.message_id) != Some(*record))
-            .cloned()
-            .collect();
-        if !to_upsert.is_empty() {
-            if keep_newer {
-                let kept = self.store.upsert_older_messages(&to_upsert)?;
-                records.retain(|record| !kept.contains(&record.message_id));
-            } else {
+        if keep_newer {
+            // Even a copy equal to the initial read may have changed concurrently. Let the
+            // Store apply its freshness decision in the write transaction to every preview
+            // candidate. Unchanged rows are still skipped by the conditional SQL upsert.
+            let kept = self.store.upsert_older_messages(&records)?;
+            records.retain(|record| !kept.contains(&record.message_id));
+        } else {
+            let to_upsert: Vec<MessageRecord> = records
+                .iter()
+                .filter(|record| existing.get(&record.message_id) != Some(*record))
+                .cloned()
+                .collect();
+            if !to_upsert.is_empty() {
                 self.store.upsert_messages(&to_upsert)?;
             }
         }

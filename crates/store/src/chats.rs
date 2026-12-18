@@ -152,37 +152,6 @@ impl Store {
         )?)
     }
 
-    /// Removes the chat and its cached conversation state (messages, FTS5 search entries, sync
-    /// state and read horizons) in a single transaction. The unsent draft is kept, as before.
-    pub fn purge_conversation(&self, conversation_id: &str) -> Result<()> {
-        let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
-        transaction.execute(
-            "DELETE FROM message_search
-             WHERE rowid IN (SELECT id FROM search_keys WHERE conversation_id = ?1)",
-            [conversation_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM search_keys WHERE conversation_id = ?1",
-            [conversation_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM messages WHERE conversation_id = ?1",
-            [conversation_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM sync_state WHERE conversation_id = ?1",
-            [conversation_id],
-        )?;
-        transaction.execute(
-            "DELETE FROM read_horizons WHERE conversation_id = ?1",
-            [conversation_id],
-        )?;
-        transaction.execute("DELETE FROM chats WHERE id = ?1", [conversation_id])?;
-        transaction.commit()?;
-        Ok(())
-    }
-
     pub fn mark_chat_read(&self, chat_id: &str, read_at: DateTime<Utc>) -> Result<()> {
         let connection = self.lock()?;
         connection.execute(

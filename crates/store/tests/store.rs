@@ -712,6 +712,35 @@ fn file_database_uses_wal_persists_and_migrates_once() {
 }
 
 #[test]
+fn additive_indexes_keep_the_previous_schema_version_and_stored_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("cache.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 38);
+        store.upsert_messages(&[message("c", "m1", 1)]).unwrap();
+    }
+    let connection = rusqlite_open(&path);
+    connection
+        .execute_batch("DROP INDEX messages_by_thread; DROP INDEX messages_by_call_event")
+        .unwrap();
+    drop(connection);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.schema_version().unwrap(), 38);
+    assert_eq!(reopened.message_count("c").unwrap(), 1);
+    drop(reopened);
+    let connection = rusqlite_open(&path);
+    let indexes: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('messages_by_thread', 'messages_by_call_event')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 2);
+}
+
+#[test]
 fn newer_schema_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("cache.sqlite3");
@@ -2547,91 +2576,4 @@ fn avatar_ids_needing_fetch_handles_missing_stale_boundary_and_fresh_rows() {
         store.avatar_ids_needing_fetch(&ids, at(10)).unwrap(),
         vec!["missing", "stale"]
     );
-}
-
-#[test]
-fn purge_conversation_removes_messages_fts5_and_sync_state_but_keeps_the_draft() {
-    let store = Store::open_in_memory().unwrap();
-    let mut target = chat("target", "Secret Project", Some(at(10)));
-    target.members = vec![MemberRecord {
-        user_id: Some("user-ada".to_owned()),
-        display_name: "Ada".to_owned(),
-    }];
-    let mut other = chat("other", "Public Project", Some(at(10)));
-    other.members = vec![MemberRecord {
-        user_id: Some("user-bob".to_owned()),
-        display_name: "Bob".to_owned(),
-    }];
-    store.upsert_chats(&[target, other]).unwrap();
-
-    let mut target_msg = message("target", "m1", 10);
-    target_msg.body_html = "<p>classified launchpad blueprint</p>".to_owned();
-    let mut other_msg = message("other", "m2", 10);
-    other_msg.body_html = "<p>classified launchpad notes</p>".to_owned();
-    store.upsert_messages(&[target_msg, other_msg]).unwrap();
-
-    let sync = SyncState {
-        newest_seen: Some(at(10)),
-        oldest_loaded: Some(at(10)),
-        has_more: false,
-        older_cursor: Some("cursor".to_owned()),
-        delta_link: None,
-    };
-    store.set_sync_state("target", &sync).unwrap();
-    store.set_sync_state("other", &sync).unwrap();
-
-    let horizons = [horizon("8:orgid:ada", 10, Some(10))];
-    store.set_read_horizons("target", &horizons).unwrap();
-    store.set_read_horizons("other", &horizons).unwrap();
-
-    let make_draft = |id: &str| store::DraftRecord {
-        conversation_id: id.to_owned(),
-        payload: "draft body".to_owned(),
-        preview: "draft body".to_owned(),
-        images: vec![store::AttachmentImage {
-            name: "clip.png".to_owned(),
-            format: "png".to_owned(),
-            bytes: vec![9, 8, 7],
-            width: Some(10),
-            height: Some(10),
-        }],
-        updated_at: at(11),
-    };
-    store.save_draft(&make_draft("target")).unwrap();
-    store.save_draft(&make_draft("other")).unwrap();
-
-    assert_eq!(
-        store.search_messages("launchpad", None, 10).unwrap().len(),
-        2
-    );
-
-    store.purge_conversation("target").unwrap();
-
-    // Target conversation is completely gone.
-    assert!(store.chat("target").unwrap().is_none());
-    assert!(store.messages("target", None, 10).unwrap().is_empty());
-    assert!(store.sync_state("target").unwrap().is_none());
-    assert!(store.read_horizons("target").unwrap().is_empty());
-    // The unsent draft survives, as it did before the purge existed.
-    let target_draft = store.draft("target").unwrap().unwrap();
-    assert_eq!(target_draft.images.len(), 1);
-    let hits = store.search_messages("launchpad", None, 10).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].conversation_id, "other");
-    assert!(
-        store
-            .search_messages("launchpad", Some("target"), 10)
-            .unwrap()
-            .is_empty()
-    );
-    let title_hits = store.search_conversations("Secret", 10).unwrap();
-    assert!(title_hits.is_empty());
-
-    // Other conversation is completely untouched.
-    assert_eq!(store.chat("other").unwrap().unwrap().members.len(), 1);
-    assert_eq!(store.messages("other", None, 10).unwrap().len(), 1);
-    assert!(store.sync_state("other").unwrap().is_some());
-    assert_eq!(store.read_horizons("other").unwrap().len(), 1);
-    let other_draft = store.draft("other").unwrap().unwrap();
-    assert_eq!(other_draft.images.len(), 1);
 }

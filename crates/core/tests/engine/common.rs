@@ -682,11 +682,6 @@ impl Remote for Handle {
         Ok(())
     }
 
-    async fn clear_chat_history(&self, chat_id: &str, cleared_until_ms: i64) -> Result<()> {
-        self.record(format!("clear history {chat_id} {cleared_until_ms}"));
-        Ok(())
-    }
-
     async fn add_chat_members(
         &self,
         chat_id: &str,
