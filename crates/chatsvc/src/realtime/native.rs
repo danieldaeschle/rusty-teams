@@ -462,7 +462,10 @@ impl NativeTrouter {
                         } => self.retry = 0,
                         // Someone waits for proof: reconnect now, the new socket gives it.
                         _ = self.liveness.asked() => self.retry = 0,
-                        _ = self.output.closed() => return,
+                        _ = self.output.closed() => {
+                            self.unregister().await;
+                            return;
+                        },
                     }
                 }
             }
@@ -740,14 +743,14 @@ impl NativeTrouter {
                     self.forward(&callback.to_string());
                     return Ok(());
                 }
-                send(
+                let acknowledged = send(
                     connection,
                     format!(
                         "3:::{}",
                         json!({"id": request_id, "status": 200, "headers": {}, "body": ""})
                     ),
                 )
-                .await?;
+                .await;
                 let body = serde_json::from_str::<Value>(&raw_body).ok();
                 if self.config.forward_callbacks
                     && body
@@ -756,11 +759,12 @@ impl NativeTrouter {
                 {
                     let callback = json!({"channel": "callback", "requestId": request_id, "path": "", "contentEncoding": null, "body": raw_body});
                     self.forward(&callback.to_string());
-                    return Ok(());
+                    return acknowledged;
                 }
                 if let Some(payload) = notification_payload(&path, body.as_ref(), now_ms()) {
                     self.forward(&payload.to_string());
                 }
+                acknowledged?;
             }
             _ => {}
         }
@@ -960,7 +964,10 @@ mod tests {
             fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
                 Box::pin(async { Ok(()) })
             }
-            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+            fn diagnose(
+                &self,
+                _apps: &'static [session::App],
+            ) -> BoxFuture<'_, session::Result<Diagnosis>> {
                 Box::pin(async { Ok(Diagnosis::default()) })
             }
         }
@@ -1036,6 +1043,27 @@ mod tests {
                 _replies: replies_sender,
                 _activity: activity_sender,
             }
+        }
+
+        #[tokio::test]
+        async fn notification_is_forwarded_after_failed_acknowledgment() {
+            let mut rig = rig(Duration::ZERO).await;
+            rig.connection.socket.close(None).await.unwrap();
+            let body = json!({"resourceType": "NewMessage", "resource": {
+                "messagetype": "RichText/Html", "id": "177",
+                "conversationLink": "https://example.test/conversations/19%3Aabc%40thread.v2"
+            }});
+            let frame = format!("3:::{}", json!({"id": 1, "url": "messaging", "body": body}));
+            assert!(
+                rig.trouter
+                    .on_frame(&mut rig.connection, &frame)
+                    .await
+                    .is_err()
+            );
+            assert!(matches!(
+                rig._events.try_recv(),
+                Ok(RealtimeEvent::Message(_))
+            ));
         }
 
         #[tokio::test]
@@ -1134,7 +1162,10 @@ mod tests {
             fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
                 Box::pin(async { Ok(()) })
             }
-            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+            fn diagnose(
+                &self,
+                _apps: &'static [session::App],
+            ) -> BoxFuture<'_, session::Result<Diagnosis>> {
                 Box::pin(async { Ok(Diagnosis::default()) })
             }
         }

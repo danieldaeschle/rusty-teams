@@ -64,6 +64,24 @@ async fn cancelling_refresh_activity_mid_flight_resets_refreshing_flag() {
 }
 
 #[tokio::test]
+async fn overlapping_activity_refresh_requests_one_follow_up() {
+    let fake = Arc::new(Fake::default());
+    let (entered, release) = gate();
+    *fake.pause_activity_feed.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+
+    let first = {
+        let engine = engine.clone();
+        tokio::spawn(async move { engine.refresh_activity().await })
+    };
+    entered.notified().await;
+    engine.refresh_activity().await;
+    release.notify_one();
+    first.await.unwrap();
+    assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 2);
+}
+
+#[tokio::test]
 async fn cancelling_load_older_chats_mid_flight_clears_loading_flag() {
     let fake = Arc::new(Fake::default());
     *fake.chats.lock().unwrap() = vec![

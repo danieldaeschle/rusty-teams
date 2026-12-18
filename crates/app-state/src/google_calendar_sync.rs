@@ -62,9 +62,12 @@ pub async fn fetch_google_events(
                     }
                     all.extend(events);
                 }
-                Err(error) => crate::diagnostics::record(format!(
-                    "calls: google calendar {calendar_id} not loaded: {error}"
-                )),
+                Err(error) => {
+                    crate::diagnostics::record(format!(
+                        "calls: google calendar {calendar_id} not loaded: {error}"
+                    ));
+                    remember_account_error(&mut account_errors, error.to_string());
+                }
             }
         }
     }
@@ -233,7 +236,10 @@ pub fn localize_error(message: &str) -> String {
     } else {
         detail.to_owned()
     };
-    app_base::ui_locale::tr_with("state.calendar.google_refresh_failed", &[("error", &detail)])
+    app_base::ui_locale::tr_with(
+        "state.calendar.google_refresh_failed",
+        &[("error", &detail)],
+    )
 }
 
 #[cfg(test)]

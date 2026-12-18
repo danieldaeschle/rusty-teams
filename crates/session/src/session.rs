@@ -489,7 +489,7 @@ impl Session {
                     refusals = if refused { refusals + 1 } else { 0 };
                     let login_pending = self
                         .transport
-                        .diagnose()
+                        .diagnose(self.config.apps)
                         .await
                         .is_ok_and(|diagnosis| diagnosis.login_pending);
                     on_login_page_since = if login_pending {
@@ -509,7 +509,7 @@ impl Session {
                 );
             }
         }
-        let diagnosis = self.transport.diagnose().await?;
+        let diagnosis = self.transport.diagnose(self.config.apps).await?;
         if diagnosis.login_pending {
             return Err(Error::LoginRequired("sign in in the browser window".into()));
         }
@@ -803,7 +803,7 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+        fn diagnose(&self, _apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
             Box::pin(async { Ok(Diagnosis::default()) })
         }
 

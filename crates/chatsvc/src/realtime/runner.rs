@@ -293,6 +293,20 @@ impl Runner {
         mut attached: Attached,
         stop: &mut oneshot::Receiver<oneshot::Sender<()>>,
     ) -> DriveEnd {
+        let output = self.output.clone();
+        let result = tokio::select! {
+            biased;
+            done = &mut *stop => DriveEnd::Stopped(done.ok()),
+            _ = output.closed() => DriveEnd::Stopped(None),
+            ended = self.drive_until_tab_lost(&mut attached) => ended,
+        };
+        if matches!(result, DriveEnd::Stopped(_)) {
+            attached.shutdown().await;
+        }
+        result
+    }
+
+    async fn drive_until_tab_lost(&mut self, attached: &mut Attached) -> DriveEnd {
         let mut tick = interval(self.config.ensure_interval);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         tick.tick().await;
@@ -322,14 +336,6 @@ impl Runner {
                 Some(reply) = self.callbacks.replies.recv() => {
                     let expression = reply_expression(&self.script.global_name, &reply);
                     let _ = attached.control.evaluate(&expression).await;
-                }
-                done = &mut *stop => {
-                    attached.shutdown().await;
-                    return DriveEnd::Stopped(done.ok());
-                }
-                _ = self.output.closed() => {
-                    attached.shutdown().await;
-                    return DriveEnd::Stopped(None);
                 }
             }
         }
@@ -390,6 +396,90 @@ fn is_auth_failure(detail: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stop_interrupts_page_ensure_and_runs_both_cleanup_steps() {
+        use session::{BoxFuture, Diagnosis, OpenedTab, SessionConfig, TabChannel, Transport};
+        struct WaitingTransport(Arc<Notify>);
+        impl Transport for WaitingTransport {
+            fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(&self, _: App, _: bool) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+                Box::pin(async {
+                    self.0.notify_one();
+                    std::future::pending().await
+                })
+            }
+            fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+
+        let entered = Arc::new(Notify::new());
+        let session = Session::with_transport(
+            Arc::new(WaitingTransport(entered.clone())),
+            SessionConfig::for_personal(),
+        )
+        .await
+        .unwrap();
+        let config = RealtimeConfig::personal();
+        let script = PageScript::new(&config);
+        let (output, _events) = mpsc::unbounded_channel();
+        let (callback_output, _callbacks) = mpsc::unbounded_channel();
+        let (_replies, replies) = mpsc::unbounded_channel();
+        let (_activity, activity) = watch::channel(false);
+        let mut runner = Runner::new(
+            session,
+            config,
+            script,
+            String::new(),
+            output,
+            CallbackPipes {
+                output: callback_output,
+                replies,
+            },
+            activity,
+            Arc::new(Notify::new()),
+        );
+
+        let TabChannel {
+            control,
+            events,
+            mut commands,
+            event_sink: _event_sink,
+        } = TabChannel::new(true);
+        let attached = Attached {
+            control,
+            events: events.unwrap(),
+            script_identifier: "worker-script".into(),
+            stop_expression: "worker.stop()".into(),
+        };
+        let (stop, mut receiver) = oneshot::channel();
+        let task = tokio::spawn(async move { runner.drive(attached, &mut receiver).await });
+        tokio::time::timeout(Duration::from_secs(2), entered.notified())
+            .await
+            .unwrap();
+        let (done, _finished) = oneshot::channel();
+        stop.send(done).unwrap();
+        let cleanup = async {
+            let command = commands.recv().await.unwrap();
+            assert_eq!(command.method, "Runtime.evaluate");
+            assert_eq!(command.params["expression"], "worker.stop()");
+            command.respond(Ok(json!({"result": {"value": null}})));
+            let command = commands.recv().await.unwrap();
+            assert_eq!(command.method, "Page.removeScriptToEvaluateOnNewDocument");
+            assert_eq!(command.params["identifier"], "worker-script");
+            command.respond(Ok(json!({})));
+            assert!(matches!(task.await.unwrap(), DriveEnd::Stopped(Some(_))));
+        };
+        tokio::time::timeout(Duration::from_secs(2), cleanup)
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn only_top_level_navigations_trigger_ensure() {

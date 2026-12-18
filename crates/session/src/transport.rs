@@ -27,7 +27,8 @@ pub trait Transport: Send + Sync {
     /// Reloads the app so it fetches tokens again.
     fn wake(&self, app: App) -> BoxFuture<'_, Result<()>>;
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>>;
+    /// Reports whether a tab for the session's configured apps is available.
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>>;
 
     /// Whether the transport accepts raw CDP methods. WebDriver BiDi does not, so session-level
     /// CDP work such as the MSAL cookie must stay off it.
@@ -100,14 +101,13 @@ impl Transport for CdpTransport {
         })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async move {
             let targets = list_targets(&self.endpoint).await?;
             Ok(Diagnosis {
                 login_pending: has_login_tab(&targets),
-                app_tab_open: App::ALL
+                app_tab_open: apps
                     .iter()
-                    .chain(App::PERSONAL.iter())
                     .any(|&app| find_app_tab(&targets, app).is_some()),
             })
         })
@@ -125,21 +125,26 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 1024];
-            let _ = socket.read(&mut buf).await;
-            let body = r#"[{"type":"page","url":"https://teams.live.com/v2/","webSocketDebuggerUrl":"ws://127.0.0.1/1"}]"#;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"[{"type":"page","url":"https://teams.live.com/v2/","webSocketDebuggerUrl":"ws://127.0.0.1/1"}]"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
         });
         let transport = CdpTransport::new(&endpoint);
-        let diagnosis = transport.diagnose().await.unwrap();
+        let diagnosis = transport.diagnose(&App::PERSONAL).await.unwrap();
         assert!(diagnosis.app_tab_open);
         assert!(!diagnosis.login_pending);
+        let work = transport.diagnose(&App::ALL).await.unwrap();
+        assert!(!work.app_tab_open);
+        assert!(!work.login_pending);
         server.await.unwrap();
     }
 }

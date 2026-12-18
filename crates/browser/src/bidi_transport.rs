@@ -120,12 +120,12 @@ impl Transport for BidiTransport {
         })
     }
 
-    fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+    fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
         Box::pin(async move {
             let contexts = self.contexts().await?;
             Ok(Diagnosis {
                 login_pending: contexts.iter().any(|context| is_login_url(&context.url)),
-                app_tab_open: App::ALL
+                app_tab_open: apps
                     .iter()
                     .any(|&app| contexts.iter().any(|context| is_app_url(app, &context.url))),
             })

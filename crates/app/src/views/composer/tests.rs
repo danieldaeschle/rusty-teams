@@ -625,7 +625,10 @@ mod keys {
             fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
                 panic!("cached emoji must not reload a tab")
             }
-            fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            fn diagnose(
+                &self,
+                _apps: &'static [session::App],
+            ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
                 panic!("cached emoji must not need a browser")
             }
         }

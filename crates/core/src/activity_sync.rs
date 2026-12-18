@@ -171,7 +171,7 @@ impl<'a> ActivityRefreshGuard<'a> {
         let mut guard = state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.begin_refresh().then_some(ActivityRefreshGuard {
+        guard.begin_refresh().then(|| ActivityRefreshGuard {
             state,
             active: true,
         })

@@ -219,13 +219,38 @@ impl GoogleCalendar {
 
     async fn json_result(url: &str, response: reqwest::Response) -> Result<Value> {
         let status = response.status().as_u16();
-        let body = response
-            .json::<Value>()
-            .await
-            .unwrap_or_else(|_| Value::Null);
+        let body = response.json::<Value>().await;
         if !(200..300).contains(&status) {
-            return Err(Error::Session(session::Error::api(status, url, body)));
+            return Err(Error::Session(session::Error::api(
+                status,
+                url,
+                body.unwrap_or(Value::Null),
+            )));
         }
-        Ok(body)
+        body.map_err(|error| Error::UnexpectedAnswer(error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn truncated_success_body_is_an_error() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = socket.read(&mut request).await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{")
+                .await
+                .unwrap();
+        });
+        let response = http_client().get(&url).send().await.unwrap();
+        assert!(GoogleCalendar::json_result(&url, response).await.is_err());
+        server.await.unwrap();
     }
 }

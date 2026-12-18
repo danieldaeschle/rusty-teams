@@ -219,19 +219,20 @@ impl Realtime {
         self.resend.notify_one();
     }
 
-    /// Deletes the registration and closes the socket.
+    /// Requests socket closure and registration cleanup. If the wait expires, the
+    /// runner keeps ownership of its endpoint/page cleanup and finishes asynchronously.
     pub async fn stop(self) {
         self.stop_within(STOP_TIMEOUT).await;
     }
 
     async fn stop_within(mut self, limit: Duration) {
         if let Some(stop) = self.stop.take() {
-            let (done, finished) = oneshot::channel();
-            if stop.send(done).is_ok() && tokio::time::timeout(limit, finished).await.is_err() {
-                self.task.abort();
-            }
+            let (done, _finished) = oneshot::channel();
+            let _ = stop.send(done);
         }
-        let _ = self.task.await;
+        // On timeout, dropping the JoinHandle detaches the task so its runner
+        // can finish bounded teardown instead of abandoning remote cleanup.
+        let _ = tokio::time::timeout(limit, &mut self.task).await;
     }
 }
 
@@ -248,33 +249,23 @@ impl Stream for Realtime {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     use super::*;
 
-    struct DropFlag(Arc<AtomicBool>);
-
-    impl Drop for DropFlag {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
     #[tokio::test]
-    async fn stop_aborts_a_stuck_task_after_timeout() {
+    async fn stop_returns_at_deadline_but_retains_deferred_cleanup() {
         let (_output, events) = mpsc::unbounded_channel();
         let (_callback_output, callbacks) = mpsc::unbounded_channel();
         let (reply_sender, _replies) = mpsc::unbounded_channel();
         let (activity, _activity_receiver) = watch::channel(false);
         let resend = Arc::new(Notify::new());
         let (stop, mut stop_receiver) = oneshot::channel::<oneshot::Sender<()>>();
-        let aborted = Arc::new(AtomicBool::new(false));
-        let flag = aborted.clone();
+        let (release, cleanup) = oneshot::channel();
+        let (cleaned, finished) = oneshot::channel();
         let task = tokio::spawn(async move {
-            let _guard = DropFlag(flag);
-            // Receive the stop request but hang forever without replying on `done`.
-            let _done = (&mut stop_receiver).await;
-            std::future::pending::<()>().await;
+            let done = (&mut stop_receiver).await.unwrap();
+            cleanup.await.unwrap();
+            let _ = done.send(());
+            cleaned.send(()).unwrap();
         });
         let realtime = Realtime {
             host: String::new(),
@@ -294,7 +285,11 @@ mod tests {
             realtime.stop_within(Duration::from_millis(50)),
         )
         .await
-        .expect("stop returned promptly after aborting stuck task");
-        assert!(aborted.load(Ordering::SeqCst));
+        .expect("stop returned promptly while cleanup was pending");
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), finished)
+            .await
+            .expect("deferred cleanup ran")
+            .unwrap();
     }
 }
