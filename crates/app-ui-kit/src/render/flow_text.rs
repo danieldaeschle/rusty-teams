@@ -775,7 +775,6 @@ impl Element for FlowText {
         cx: &mut App,
     ) {
         let participant = &request.participant;
-        let selected_before = TextSelection::selected_text(window, cx);
         let runs: Vec<TextSelectionRun> = prepaint
             .fragments
             .iter()
@@ -790,9 +789,6 @@ impl Element for FlowText {
             })
             .collect();
         let projection = participant.handle.update_runs(&runs, cx);
-        if selected_before != TextSelection::selected_text(window, cx) {
-            window.refresh();
-        }
         self.paint_pills(&prepaint.fragments, window);
 
         let color = Theme::global(cx).tokens.colors.selection;
