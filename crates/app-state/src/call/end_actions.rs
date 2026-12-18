@@ -25,7 +25,8 @@ impl AppState {
         match (screen.kind, screen.meeting_target, screen.conversation_id) {
             (CallKind::Test, _, _) => self.start_test_call(cx),
             (CallKind::Meeting, Some(target), _)
-                if target.message_id.is_none() && target.meeting_data.is_none() =>
+                if real_post(target.message_id.as_deref()).is_none()
+                    && target.meeting_data.is_none() =>
             {
                 self.rejoin_without_post(target, screen.title, cx)
             }
@@ -65,6 +66,8 @@ impl AppState {
             return self.rejoin_meeting(target, title, cx);
         };
         let thread_id = target.thread_id.clone();
+        // A join opened (and maybe closed) or a call placed meanwhile makes this lookup stale.
+        let generation = (self.prejoin_count, self.call_count);
         let receiver =
             crate::runtime::spawn(async move {
                 calling::meeting::fetch_live_meeting(&session, &thread_id)
@@ -75,12 +78,19 @@ impl AppState {
             let lookup = receiver.await.unwrap_or_else(|_| Err(String::new()));
             this.update(cx, |state, cx| {
                 // Another call or join started while the lookup ran: it wins.
-                if state.call.is_some() || state.prejoin.is_some() {
+                if state.call.is_some()
+                    || state.prejoin.is_some()
+                    || (state.prejoin_count, state.call_count) != generation
+                {
                     return;
                 }
                 match lookup {
                     Ok(meeting) => {
-                        state.apply_live_meeting(target.thread_id.clone(), meeting, cx);
+                        // "No meeting" from this lookup must not drop a post that a newer
+                        // refresh put there meanwhile.
+                        if meeting.is_some() {
+                            state.apply_live_meeting(target.thread_id.clone(), meeting, cx);
+                        }
                         let target = state.organizer_running_meeting(&target).unwrap_or(target);
                         state.rejoin_meeting(target, title, cx);
                     }
@@ -105,9 +115,7 @@ impl AppState {
             .running_meeting(&target.thread_id)
             .filter(|meeting| organized_by(meeting, &target.organizer_id))
             .and_then(|meeting| meeting.target())?;
-        running.message_id = running
-            .message_id
-            .filter(|id| !id.trim().is_empty() && id.trim() != "0");
+        running.message_id = real_post(running.message_id.as_deref()).map(str::to_owned);
         Some(running)
     }
 
@@ -154,6 +162,13 @@ impl AppState {
         cx.emit(AppEvent::Call);
         cx.notify();
     }
+}
+
+/// A post id that names a post: empty and "0" (a join without a post) do not.
+fn real_post(message_id: Option<&str>) -> Option<&str> {
+    message_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "0")
 }
 
 #[cfg(test)]
@@ -248,6 +263,17 @@ mod tests {
                 .insert(CHANNEL.to_owned(), running("someone"));
         });
         assert_eq!(rejoin_post(&app, cx), None);
+    }
+
+    #[test]
+    fn a_zero_post_id_is_no_post() {
+        assert_eq!(super::real_post(Some("0")), None);
+        assert_eq!(super::real_post(Some(" ")), None);
+        assert_eq!(super::real_post(None), None);
+        assert_eq!(
+            super::real_post(Some("1790000000000")),
+            Some("1790000000000")
+        );
     }
 
     #[gpui_kit::test]
