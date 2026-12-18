@@ -38,6 +38,7 @@ use super::call_toolbar::{
     tool_face, tool_trigger,
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
+use super::title_bar::TITLE_BAR_HEIGHT;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
@@ -68,7 +69,10 @@ const NAME_PLATE_BACKGROUND: f32 = 0.6;
 const COMPACT_PLATE_BELOW: f32 = 200.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
-const SHARE_MENU_MAX_HEIGHT: f32 = 460.;
+/// The share menu never gets shorter than this, even in a small call window.
+const SHARE_MENU_MIN_HEIGHT: f32 = 460.;
+/// Space the share menu leaves free: the title bar and call header above it, a margin below.
+const SHARE_MENU_RESERVED_HEIGHT: f32 = TITLE_BAR_HEIGHT + HEADER_HEIGHT + 2. * ISLAND_GAP + 24.;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
@@ -734,13 +738,24 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
     })
 }
 
-fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+/// A fixed height showed about four windows and hid the rest below a scrollbar that only
+/// appears while scrolling, so the menu takes the height the call window has.
+fn share_menu_max_height(window_height: f32) -> f32 {
+    (window_height - SHARE_MENU_RESERVED_HEIGHT).max(SHARE_MENU_MIN_HEIGHT)
+}
+
+fn share_items(
+    popup: PopupMenu,
+    app: &Entity<AppState>,
+    model: &CallModel,
+    window_height: f32,
+) -> PopupMenu {
     let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
     for item in share_switch_items(app) {
         popup = popup.item(item);
     }
     popup = popup
-        .max_h(px(SHARE_MENU_MAX_HEIGHT))
+        .max_h(px(share_menu_max_height(window_height)))
         .scrollable(true)
         .separator();
     if model.uses_portal_picker() {
@@ -889,8 +904,9 @@ fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> A
     let open_app = app.clone();
     let model = model.clone();
     tool_trigger("call-share", face)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            share_items(popup, &app, &model)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, _| {
+            let window_height = f32::from(window.viewport_size().height);
+            share_items(popup, &app, &model, window_height)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -1931,9 +1947,22 @@ mod tests {
     use store::Store;
 
     use super::{
-        TileSize, mic_processing_items, music_mode_item, name_plate_metrics, share_switch_items,
+        SHARE_MENU_MIN_HEIGHT, TileSize, mic_processing_items, music_mode_item, name_plate_metrics,
+        share_menu_max_height, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
+
+    /// A tall call window lists more windows to share instead of about four; a small one keeps
+    /// the old height and scrolls.
+    #[test]
+    fn the_share_menu_grows_with_the_call_window() {
+        assert_eq!(share_menu_max_height(400.), SHARE_MENU_MIN_HEIGHT);
+        assert_eq!(
+            share_menu_max_height(1000.),
+            1000. - super::SHARE_MENU_RESERVED_HEIGHT
+        );
+        assert!(share_menu_max_height(1000.) > SHARE_MENU_MIN_HEIGHT);
+    }
 
     /// The element took the picture's shape before, so a tall one ran out of the tile.
     #[gpui_kit::test]
