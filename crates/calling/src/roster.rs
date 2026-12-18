@@ -236,6 +236,12 @@ impl Roster {
             .is_some_and(|(seq, floor)| seq < floor)
     }
 
+    pub(crate) fn advances_snapshot(&self, snapshot: &Value) -> bool {
+        snapshot["sequenceNumber"]
+            .as_u64()
+            .is_some_and(|seq| self.snapshot_sequence.is_none_or(|floor| seq > floor))
+    }
+
     /// A conversation answer lists everyone present; deltas only ever name who changed.
     pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
         if self.stale_snapshot(snapshot) {

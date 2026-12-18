@@ -71,18 +71,29 @@ pub(super) async fn promote_escalation(
     {
         control.defer(CallCommand::StartPortalShare(kind));
     }
-    if s.next.as_ref().is_some_and(|pending| {
-        pending.connected
-            && (pending.offered.is_some() || pending.retargeted)
-            && (!pending.recovery || pending.session.connected())
-    }) && let Some(pending) = s.next.take()
+    if let Some(pending) = &s.next
+        && pending.connected
+        && (pending.offered.is_some() || pending.retargeted)
+        && (!pending.recovery || pending.session.connected())
     {
         // Both event queues can be ready in the same select! turn. The original's
         // Connected notification may still be queued when the replacement wins.
-        if pending.recovery && s.current.connected() {
-            cancel_replacement(pending, &mut s.negotiator, timeline);
-            return Ok(DriveStep::Next);
+        if pending.recovery {
+            if s.current.connected() {
+                original_recovered(s, timeline, control, state);
+                return Ok(DriveStep::Next);
+            }
+            if s.reconnect_deadline.is_some_and(|at| at <= Instant::now()) {
+                let detail = "media recovery timed out";
+                timeline.record("callback recovery", detail);
+                inner.emit(crate::engine::EngineEvent::CallbackRecovery(detail));
+                return media_ticks::on_reconnect_timeout(
+                    s, inner, options, timeline, recording, live, control, state, report,
+                )
+                .await;
+            }
         }
+        let pending = s.next.take().expect("connected peer ready for promotion");
         timeline.record(
             "escalation",
             "new peer connection connected, old one dropped",
@@ -1084,11 +1095,7 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
-            if !snapshot
-                && body["participants"].is_object()
-                && !s.roster.stale_snapshot(&body)
-                && let Some(detail) = recovery.roster_push(body["type"] == "MultiPartyEndpoint")
-            {
+            if !snapshot && let Some(detail) = recovery.roster_push(&s.roster, &body) {
                 timeline.record("callback recovery", detail);
                 inner.emit(crate::engine::EngineEvent::CallbackRecovery(detail));
             }
@@ -1637,21 +1644,14 @@ pub(super) async fn on_peer_event(
         PeerEvent::Connection(connection) => {
             timeline.record("PeerConnection state", format!("{connection:?}"));
             match connection {
-                PeerConnectionState::Connected if s.current.connected() => {
-                    // A natural reconnect wins over our speculative replacement. A
-                    // planned mixer switch is independent of the route change.
-                    if let Some(pending) = s.next.take_if(|pending| pending.recovery) {
-                        cancel_replacement(pending, &mut s.negotiator, timeline);
-                    }
-                    if clear_restart_after_connected(
-                        &mut s.restart_requested,
-                        &mut s.restart_attempted,
-                        &mut s.reconnect_deadline,
-                    ) {
-                        timeline.record("ICE restart", "peer reconnected");
-                    }
-                    s.restart_at = None;
-                    if s.callee_gate.media_connected() {
+                PeerConnectionState::Connected => {
+                    if s.current.connected() {
+                        original_recovered(s, timeline, control, state);
+                    } else if s.callee_gate.media_connected()
+                        && matches!(state, CallState::Connecting)
+                    {
+                        // Record a short-lived first connection, but don't announce
+                        // a stale reconnect to the UI during an ongoing outage.
                         advance(state, CallSignal::MediaConnected, control);
                     }
                     if report.peer_connected_ms.is_none() {
@@ -1747,6 +1747,29 @@ pub(super) async fn on_peer_event(
     }
 
     Ok(DriveStep::Stay)
+}
+
+pub(super) fn original_recovered(
+    s: &mut DriveState,
+    timeline: &Timeline,
+    control: &CallControl,
+    state: &mut CallState,
+) {
+    // A planned mixer switch is independent of the route change.
+    if let Some(pending) = s.next.take_if(|pending| pending.recovery) {
+        cancel_replacement(pending, &mut s.negotiator, timeline);
+    }
+    if clear_restart_after_connected(
+        &mut s.restart_requested,
+        &mut s.restart_attempted,
+        &mut s.reconnect_deadline,
+    ) {
+        timeline.record("ICE restart", "peer reconnected");
+    }
+    s.restart_at = None;
+    if s.callee_gate.media_connected() {
+        advance(state, CallSignal::MediaConnected, control);
+    }
 }
 
 fn on_peer_failed(

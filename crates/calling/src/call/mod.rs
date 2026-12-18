@@ -859,6 +859,11 @@ async fn drive(
                 .await?
             }
             DriveWake::RestartIce => {
+                // The live peer can recover before its Connected event wins select!.
+                if session.current.connected() {
+                    signaling_loop::original_recovered(&mut session, timeline, control, state);
+                    continue;
+                }
                 // A reconnected endpoint may still be in the callback refresh debounce.
                 // The ICE answer must go to the new socket, not the previous one.
                 let links = inner.refresh_route(session.links.call_id());

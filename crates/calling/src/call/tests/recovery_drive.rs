@@ -151,6 +151,8 @@ enum Outcome {
     Escalate,
     MissedMute,
     Promote,
+    RecoveredBeforeOffer,
+    LateReplacement,
     OriginalRecovered,
     ReplacementFailed,
     Timeout,
@@ -202,6 +204,7 @@ async fn run_meeting(outcome: Outcome) {
     let (mut handle, mut control) = crate::control::call_channel();
     let mut live = Live::default();
     let mut state = CallState::Connecting;
+    let mut report = CallReport::default();
     let timeline = Timeline::new(false);
     let mut started = false;
     let mut sent_answer = None;
@@ -213,6 +216,10 @@ async fn run_meeting(outcome: Outcome) {
     let mut stale_original = false;
     let before_tick = |s: &mut setup::DriveState, state: &CallState| {
         if finished {
+            assert!(
+                outcome != Outcome::LateReplacement,
+                "expired recovery continued"
+            );
             return;
         }
         if !started {
@@ -224,7 +231,14 @@ async fn run_meeting(outcome: Outcome) {
             s.media_links.insert("callLeg".into(), LEG.into());
             s.media_links
                 .insert("mediaRenegotiation".into(), OFFER.into());
-            queue_connections(&mut s.current, &[PeerConnectionState::Connected]);
+            if outcome == Outcome::RecoveredBeforeOffer {
+                queue_connections(
+                    &mut s.current,
+                    &[PeerConnectionState::Connected, PeerConnectionState::Failed],
+                );
+            } else {
+                queue_connections(&mut s.current, &[PeerConnectionState::Connected]);
+            }
             if outcome == Outcome::Escalate {
                 let (tx, rx) = mpsc::unbounded_channel();
                 s.callbacks = rx;
@@ -270,6 +284,22 @@ async fn run_meeting(outcome: Outcome) {
             }
             return;
         }
+        if outcome == Outcome::RecoveredBeforeOffer {
+            assert!(s.next.is_none());
+            if matches!(state, CallState::Reconnecting { .. }) {
+                assert!(s.restart_requested);
+                deadline = s.reconnect_deadline;
+                // Delay the notification until after the restart wake.
+                s.current.scripted_state = Some(PeerConnectionState::Connected);
+            } else if deadline.is_some() {
+                assert!(matches!(state, CallState::Connected { .. }));
+                assert!(!s.restart_requested && !s.restart_attempted);
+                assert!(s.reconnect_deadline.is_none());
+                finished = true;
+                handle.commands.send(CallCommand::Hangup).unwrap();
+            }
+            return;
+        }
         if deadline.is_none()
             && matches!(state, CallState::Connected { .. })
             && s.current.connected()
@@ -283,6 +313,12 @@ async fn run_meeting(outcome: Outcome) {
                 *deadline.get_or_insert(s.reconnect_deadline.unwrap()),
                 s.reconnect_deadline.unwrap()
             );
+            if outcome == Outcome::LateReplacement && next.connected {
+                // The connection event won select! just as the window expired.
+                s.reconnect_deadline = Some(Instant::now());
+                finished = true;
+                return;
+            }
             if outcome == Outcome::Timeout {
                 if retrying {
                     assert!(next.offered.is_some());
@@ -341,7 +377,7 @@ async fn run_meeting(outcome: Outcome) {
                     );
                     return;
                 }
-                let peer = if outcome == Outcome::Promote {
+                let peer = if matches!(outcome, Outcome::Promote | Outcome::LateReplacement) {
                     &mut next.session
                 } else {
                     &mut s.current
@@ -399,12 +435,34 @@ async fn run_meeting(outcome: Outcome) {
             &mut live,
             &mut control,
             &mut state,
-            &mut CallReport::default(),
+            &mut report,
             before_tick,
         ),
     )
     .await;
-    if outcome == Outcome::MissedMute {
+    if outcome == Outcome::LateReplacement {
+        assert_eq!(
+            state,
+            CallState::Ended {
+                reason: crate::state::EndReason::Dropped
+            }
+        );
+        assert_eq!(live.peers.len(), 2);
+        assert_ne!(
+            live.peers[0].connection_state(),
+            PeerConnectionState::Closed
+        );
+    } else if outcome == Outcome::RecoveredBeforeOffer {
+        assert!(report.peer_connected_ms.is_some());
+        assert_eq!(live.peers.len(), 1);
+        assert!(
+            !tab.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.contains("newOffer"))
+        );
+    } else if outcome == Outcome::MissedMute {
         assert_eq!(live.peers.len(), 1);
     } else if finished {
         assert_eq!(live.peers.len(), if retrying { 3 } else { 2 });
@@ -490,6 +548,16 @@ async fn drive_repairs_a_missed_mute_after_empty_refresh_without_touching_media(
 #[tokio::test]
 async fn drive_promotes_answered_replacement_repairs_its_leg_and_renews_roster() {
     run_meeting(Outcome::Promote).await;
+}
+
+#[tokio::test]
+async fn drive_records_queued_connection_and_skips_offer_when_failed_peer_recovers() {
+    run_meeting(Outcome::RecoveredBeforeOffer).await;
+}
+
+#[tokio::test]
+async fn drive_drops_meeting_instead_of_promoting_after_reconnect_deadline() {
+    run_meeting(Outcome::LateReplacement).await;
 }
 
 #[tokio::test]
