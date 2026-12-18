@@ -38,6 +38,11 @@ pub trait Launcher: Send + Sync {
         None
     }
 
+    /// The PID of the running browser, to bring its window forward.
+    fn window_pid(&self, _port: u16) -> Option<u32> {
+        None
+    }
+
     /// Gives `pid` until `term_at` to quit by itself, then SIGTERM, and waits until `give_up`.
     fn stop_pid(
         &self,
@@ -619,6 +624,16 @@ impl Launcher for SystemLauncher {
             return None;
         }
         crate::process::browser_pid(self.config.platform, port)
+    }
+
+    fn window_pid(&self, port: u16) -> Option<u32> {
+        if self.config.uses_pipe() {
+            return self
+                .pipe_child()
+                .filter(|child| child.alive())
+                .map(|child| child.pid());
+        }
+        self.browser_pid(port)?.parse().ok()
     }
 
     fn stop_pid(
