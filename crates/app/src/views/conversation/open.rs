@@ -7,7 +7,7 @@ use crate::app_state::{Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
 use crate::data::{existing_one_on_one, is_one_on_one, others};
 use crate::notice::short_error;
-use crate::people::{local_names, resolve_names};
+use crate::people::{local_names, stored_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 use store::MessageRecord;
 use teams_core::{AdaptiveCard, JumpPlan, LinkPreview, WindowDirection, is_notes_chat};
 
+/// How long an opened conversation may take to build its rows before the skeleton shows.
+const SKELETON_AFTER: Duration = Duration::from_millis(150);
+
 impl ConversationView {
     pub(super) fn open(
         &mut self,
@@ -29,6 +32,7 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let started = Instant::now();
         if self
             .find_panel
             .as_ref()
@@ -88,6 +92,9 @@ impl ConversationView {
             sync: SyncProgress::default(),
             detached: None,
             window_request: None,
+            opening: true,
+            divider_read: false,
+            changed_while_opening: false,
         });
         let state = self.app.read(cx);
         self.opened_offline = state.engine.is_none() && !state.mode.demo;
@@ -100,9 +107,21 @@ impl ConversationView {
         self.notice = None;
         self.scheduled_failure = None;
         self.app.update(cx, |state, cx| state.refresh_scheduled(cx));
-        self.rebuild(true, cx);
-        self.start_fetch(cx);
-        self.mark_read(ReadTrigger::Open, cx);
+        // A channel parses up to 300 posts: build them off the UI thread. Until they land the
+        // timeline stays empty, so nothing of the previous conversation shows or can be acted
+        // on, and shows the skeleton only when the build is slow. `finish_open` runs once they
+        // land.
+        self.apply_rows(Vec::new(), true, cx);
+        self.rebuild_in_background(cx);
+        self.skeleton_if_slow(cx);
+        // The badge clears on the click. A fetch that follows counts as `Incoming`, as it does in
+        // `start_fetch`, so the divider goes once it has placed the scroll position.
+        let trigger = if self.fetch_follows(cx) {
+            ReadTrigger::Incoming
+        } else {
+            ReadTrigger::Open
+        };
+        self.mark_read(trigger, cx);
         self.refresh_pin_previews(cx);
         self.pinned_posts_expanded = false;
         self.details_people_expanded = false;
@@ -127,10 +146,60 @@ impl ConversationView {
         }
         self.hovered_message = None;
         self.pointer_on = PointerOn::default();
+        app_base::diagnostics::record_if_slow("conversation open", started.elapsed());
+    }
+    /// The part of `open` that needs the conversation's rows on screen.
+    fn finish_open(&mut self, cx: &mut Context<Self>) {
+        self.start_fetch(cx);
         // A meeting panel must not consume navigation meant for the main window.
         if self.pinned_thread.is_none() {
             self.apply_pending_jump(cx);
         }
+    }
+    /// Shows the loading skeleton when the opened conversation's rows take longer than
+    /// [`SKELETON_AFTER`], so fast opens do not flash it.
+    fn skeleton_if_slow(&mut self, cx: &mut Context<Self>) {
+        // Each open has its own generation, so the timer of an earlier open of the same
+        // conversation does nothing.
+        let generation = self.sync_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SKELETON_AFTER).await;
+            this.update(cx, |view, cx| {
+                if view.is_opening() && view.sync_generation == generation {
+                    view.apply_rows(placeholder_rows(), true, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+    /// `start_fetch` has a source to fetch from.
+    fn fetch_follows(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        state.engine.is_some() || state.mode.demo_sync.is_some()
+    }
+    /// Removes the "New" divider from the rows on screen without building them again.
+    fn drop_divider(&mut self, cx: &mut Context<Self>) {
+        if let Some(current) = self.current.as_mut() {
+            current.first_unread = None;
+        }
+        let index = {
+            let mut rows = self.rows.borrow_mut();
+            let index = rows.iter_mut().position(|row| match row {
+                Row::Message(message) => std::mem::take(&mut message.new_marker),
+                _ => false,
+            });
+            assign_series(&mut rows);
+            index
+        };
+        if let Some(index) = index {
+            self.scroller.update(cx, |scroller, cx| {
+                scroller.remeasure_items(index.saturating_sub(1)..index + 1, cx)
+            });
+        }
+    }
+    pub(super) fn is_opening(&self) -> bool {
+        self.current.as_ref().is_some_and(|current| current.opening)
     }
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
@@ -305,6 +374,10 @@ impl ConversationView {
         cx.notify();
     }
     pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
+        // A jump needs the rows; `finish_open` applies it once they land.
+        if self.is_opening() {
+            return;
+        }
         let Some(current) = self.current.as_ref() else {
             return;
         };
@@ -769,7 +842,7 @@ impl ConversationView {
     }
     pub(super) fn rebuild_plan(&self, reset: bool, cx: &App) -> Option<RebuildPlan> {
         let current = self.current.as_ref()?;
-        let limit = if reset {
+        let limit = if reset || current.opening {
             current.loaded_limit
         } else {
             current
@@ -780,13 +853,16 @@ impl ConversationView {
             ViewMode::Thread(root_id) => Some(root_id.clone()),
             ViewMode::Flat | ViewMode::ThreadList => None,
         };
+        // An opening conversation fetches as soon as these rows land (`finish_open`), so an
+        // empty cache builds the placeholders now instead of an empty timeline in between.
+        let syncing_messages = current.sync.messages || current.opening && self.fetch_follows(cx);
         Some(RebuildPlan {
             conversation_id: current.selection.conversation_id().to_owned(),
             is_chat: matches!(current.selection, Selection::Chat(_)),
             mode: current.mode.clone(),
             limit,
             loading_post: thread_root.is_some() && thread_root == self.loading_post
-                || self.pinned_thread.is_some() && current.sync.messages,
+                || self.pinned_thread.is_some() && syncing_messages,
             thread_root,
             window: current.detached.as_ref().map(|detached| {
                 (
@@ -796,7 +872,7 @@ impl ConversationView {
                     detached.newer_cursor.is_some(),
                 )
             }),
-            syncing_messages: current.sync.messages,
+            syncing_messages,
             can_load_older: self.app.read(cx).engine.is_some(),
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
@@ -812,7 +888,8 @@ impl ConversationView {
             .chain(forward_sender_ids(records))
             .filter(|user_id| !context.names.contains_key(user_id))
             .collect();
-        for (user_id, name) in resolve_names(self.app.read(cx), &unnamed_ids) {
+        // `context.names` already holds every name the sidebar knows, so only the cache is left.
+        for (user_id, name) in stored_names(&self.app.read(cx).store, &unnamed_ids) {
             context.names.entry(user_id).or_insert(name);
         }
         for record in records {
@@ -836,6 +913,11 @@ impl ConversationView {
     ) {
         let records = loaded.records;
         let current = self.current.as_mut().expect("checked by the plan");
+        let opening = std::mem::take(&mut current.opening);
+        let divider_read = std::mem::take(&mut current.divider_read);
+        let changed_while_opening = std::mem::take(&mut current.changed_while_opening);
+        let reset = reset || opening;
+        let syncing_messages = plan.syncing_messages || current.sync.messages;
         let first_unread = current.first_unread.clone();
         let posts_new_after = current.posts_new_after;
         current.loaded_limit = plan.limit;
@@ -847,7 +929,7 @@ impl ConversationView {
         let in_feed = current.mode == ViewMode::ThreadList;
         let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);
         let appear_live =
-            !built.placeholders && !in_feed && plan.window.is_none() && !current.sync.messages;
+            !built.placeholders && !in_feed && plan.window.is_none() && !syncing_messages;
         let mut rows = built.rows;
         let local: Vec<MessageRow> = if plan.window.is_some() {
             Vec::new()
@@ -904,6 +986,21 @@ impl ConversationView {
         if self.is_detached() {
             self.scroller
                 .update(cx, |scroller, _| scroller.stop_following());
+        }
+        if opening {
+            if divider_read {
+                self.drop_divider(cx);
+            }
+            self.finish_open(cx);
+            if changed_while_opening {
+                self.rebuild_in_background(cx);
+            }
+        }
+    }
+    /// Builds the rows of an opening conversation now, for an action that needs them.
+    pub(super) fn land_opening_rows(&mut self, cx: &mut Context<Self>) {
+        if self.is_opening() {
+            self.rebuild(true, cx);
         }
     }
     pub(super) fn apply_rows(
@@ -992,7 +1089,8 @@ impl ConversationView {
         let Some(current) = self.current.as_mut() else {
             return;
         };
-        if current.fetched {
+        // An opening conversation fetches once its rows land (`finish_open`).
+        if current.fetched || current.opening {
             return;
         }
         current.fetched = true;
@@ -1047,7 +1145,7 @@ impl ConversationView {
             (None, None) => {}
         }
         self.schedule_progress(generation, cx);
-        self.rebuild(false, cx);
+        self.rebuild_in_background(cx);
         self.mark_read(ReadTrigger::Incoming, cx);
         self.refresh_receipts(generation, cx);
     }
@@ -1422,9 +1520,12 @@ impl ConversationView {
         });
         if plan.clear_divider
             && let Some(current) = self.current.as_mut()
-            && current.first_unread.take().is_some()
         {
-            self.rebuild(false, cx);
+            if current.opening {
+                current.divider_read = true;
+            } else if current.first_unread.take().is_some() {
+                self.rebuild(false, cx);
+            }
         }
     }
     pub(super) fn request_older(&mut self, cx: &mut Context<Self>) {
@@ -1505,7 +1606,13 @@ impl ConversationView {
                         "chat: older page, {} messages",
                         records.len()
                     ));
-                    current.loaded_limit = current.loaded_count + records.len();
+                    let grown = current.loaded_count + records.len();
+                    // While the chat opens again nothing is counted yet.
+                    current.loaded_limit = if current.opening {
+                        current.loaded_limit.max(grown)
+                    } else {
+                        grown
+                    };
                     self.anchor_older(cx);
                 }
             }

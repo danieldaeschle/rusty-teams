@@ -714,6 +714,7 @@ impl ConversationView {
         if self.draft_active {
             return;
         }
+        self.land_opening_rows(cx);
         let key = self
             .rows
             .borrow()
