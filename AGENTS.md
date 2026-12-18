@@ -55,4 +55,4 @@ The body follows the PR template: `## Summary` shown first (a few sentences, a B
 6. Scope: no planning folders in the diff (`openspec/`, `.specify/`, `.kiro/`). A `vendor/` change says why in the summary.
 7. At most 5 open PRs, drafts included.
 8. Title: `type(scope): message`. Type is one of `feat fix perf refactor docs test chore ci build`, the scope is lowercase, no emoji. Write it from the user's view. It becomes the release note line.
-9. After opening, check the PR gate's comment, or run `python3 .github/scripts/pr_gate.py --dry-run <PR number>`. If it prints anything but "ready for review", the gate has made the PR a draft: add what it lists, then mark the PR ready for review again.
+9. After opening, check the PR gate's comment, or run `python3 .github/scripts/pr_gate.py --dry-run <PR number>`. If it lists anything, add it; if the PR is a draft, mark it ready for review again.
