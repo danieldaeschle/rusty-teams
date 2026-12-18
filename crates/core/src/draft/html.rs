@@ -1,7 +1,8 @@
 use super::*;
 
+use super::AUTOLINK_TRAILING;
 use super::lines::numbered_marker;
-use super::shortcuts::{bare_url_at, fence_language, valid_inner};
+use super::shortcuts::{autolink_prefix, bare_url_at, fence_language, valid_inner};
 
 use super::FENCE;
 use super::MARKDOWN_INDENT;
@@ -422,6 +423,7 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
     while let Some(character) = source[at..].chars().next() {
         let rest = &source[at..];
         if autolink
+            && !no_link_at(source, at, &mut scans)
             && let Some(length) = bare_url_at(rest, previous)
             && let Some(url) = link_url(&rest[..length])
         {
@@ -461,8 +463,9 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
 /// asks from ever later positions, which keeps a line of many openers linear.
 #[derive(Default)]
 struct NextMatch {
+    searched: bool,
     from: usize,
-    found: Option<Option<usize>>,
+    found: Option<usize>,
 }
 
 impl NextMatch {
@@ -471,15 +474,25 @@ impl NextMatch {
         from: usize,
         search: impl FnOnce(usize) -> Option<usize>,
     ) -> Option<usize> {
-        match self.found {
-            Some(found) if self.from <= from && found.is_none_or(|found| found >= from) => found,
-            _ => {
-                let found = search(from);
-                self.from = from;
-                self.found = Some(found);
-                found
-            }
+        let known =
+            self.searched && self.from <= from && self.found.is_none_or(|found| found >= from);
+        if !known {
+            self.searched = true;
+            self.from = from;
+            self.found = search(from);
         }
+        self.found
+    }
+    /// The next character at or after `from` that `matches`.
+    fn char_at_or_after(
+        &mut self,
+        source: &str,
+        from: usize,
+        matches: impl Fn(char) -> bool,
+    ) -> Option<usize> {
+        self.at_or_after(from, |from| {
+            source[from..].find(matches).map(|offset| from + offset)
+        })
     }
 }
 
@@ -491,6 +504,58 @@ struct Scans {
     url_end: NextMatch,
     /// An `_` that closes italics.
     underscore_closer: NextMatch,
+    /// Whitespace: where a bare URL's word ends.
+    word_end: NextMatch,
+    /// A custom emoji placeholder.
+    custom_emoji: NextMatch,
+    /// A character that cannot be in a URL scheme.
+    scheme_end: NextMatch,
+    /// A character an autolink keeps at its end: not trailing punctuation or `)`.
+    kept_at_end: NextMatch,
+}
+
+/// A bare URL at `at` that `link_url` is sure to refuse, found without scanning its whole
+/// word: a long word of such URLs would otherwise be scanned once per URL.
+fn no_link_at(source: &str, at: usize, scans: &mut Scans) -> bool {
+    let Some(prefix) = autolink_prefix(&source[at..]) else {
+        return false;
+    };
+    let word_end = scans
+        .word_end
+        .char_at_or_after(source, at, char::is_whitespace)
+        .unwrap_or(source.len());
+    // A custom emoji is not trailing punctuation, so it ends up in the URL.
+    if scans
+        .custom_emoji
+        .char_at_or_after(source, at, |character| character == CUSTOM_EMOJI_MARK)
+        .is_some_and(|emoji| emoji < word_end)
+    {
+        return true;
+    }
+    if prefix != "www." {
+        return false;
+    }
+    // `www.a:b` reads as the scheme `www.a`, unless a port follows the colon or the colon is
+    // trailing punctuation dropped from the URL.
+    let Some(colon) = scans
+        .scheme_end
+        .char_at_or_after(source, at, |character| {
+            !(character.is_ascii_alphanumeric() || "+.-".contains(character))
+        })
+        .filter(|&end| source[end..].starts_with(':'))
+    else {
+        return false;
+    };
+    let after = colon + 1;
+    if source[after..].starts_with(|character: char| character.is_ascii_digit()) {
+        return false;
+    }
+    scans
+        .kept_at_end
+        .char_at_or_after(source, after, |character| {
+            !AUTOLINK_TRAILING.contains(character) && character != ')'
+        })
+        .is_some_and(|kept| kept < word_end)
 }
 
 /// A format starting at `at` in `source`: its inner text, the bytes it spans, its kind.
@@ -510,18 +575,20 @@ fn inline_at<'a>(
         // `[label](url)`: a label without `]` or a line break, a URL without `)` or
         // whitespace, both not empty.
         let label_start = at + 1;
-        let label_end = scans.label_end.at_or_after(label_start, |from| {
-            source[from..].find([']', '\n']).map(|offset| from + offset)
-        })?;
+        let label_end = scans
+            .label_end
+            .char_at_or_after(source, label_start, |character| {
+                character == ']' || character == '\n'
+            })?;
         if label_end == label_start || !source[label_end..].starts_with("](") {
             return None;
         }
         let url_start = label_end + 2;
-        let url_end = scans.url_end.at_or_after(url_start, |from| {
-            source[from..]
-                .find(|character: char| character == ')' || character.is_whitespace())
-                .map(|offset| from + offset)
-        })?;
+        let url_end = scans
+            .url_end
+            .char_at_or_after(source, url_start, |character| {
+                character == ')' || character.is_whitespace()
+            })?;
         if url_end == url_start || !source[url_end..].starts_with(')') {
             return None;
         }
