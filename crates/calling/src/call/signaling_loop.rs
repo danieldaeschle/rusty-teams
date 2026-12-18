@@ -72,12 +72,14 @@ pub(super) async fn promote_escalation(
         control.defer(CallCommand::StartPortalShare(kind));
     }
     if s.next.as_ref().is_some_and(|pending| {
-        pending.connected && (pending.offered.is_some() || pending.retargeted)
+        pending.connected
+            && (pending.offered.is_some() || pending.retargeted)
+            && (!pending.recovery || pending.session.connected())
     }) && let Some(pending) = s.next.take()
     {
         // Both event queues can be ready in the same select! turn. The original's
         // Connected notification may still be queued when the replacement wins.
-        if pending.recovery && s.current.peer.connection_state() == PeerConnectionState::Connected {
+        if pending.recovery && s.current.connected() {
             cancel_replacement(pending, &mut s.negotiator, timeline);
             return Ok(DriveStep::Next);
         }
@@ -1390,13 +1392,11 @@ pub(super) async fn on_callback(
             RejectedOffer::None => {}
         },
         Ok(CallEvent::MediaAcknowledgement(ack)) => {
-            if let Some(pending) = s.next.as_mut() {
+            // Only a peer that sent a mediaAnswer expects an acknowledgement.
+            // A locally offered replacement gets its links in the answer.
+            if let Some(pending) = s.next.as_mut().filter(|p| p.answered.is_some()) {
                 pending.leg_links.extend(ack.links);
-                if pending.answered.is_some() {
-                    // Server-initiated mixer leg switch sends mediaAcknowledgement
-                    // instead of retargetCompletion; switch as soon as ICE connects.
-                    pending.retargeted = true;
-                }
+                pending.retargeted = true;
             } else if !ack.links.is_empty() {
                 let old_request = s
                     .media_links
@@ -1637,7 +1637,7 @@ pub(super) async fn on_peer_event(
         PeerEvent::Connection(connection) => {
             timeline.record("PeerConnection state", format!("{connection:?}"));
             match connection {
-                PeerConnectionState::Connected => {
+                PeerConnectionState::Connected if s.current.connected() => {
                     // A natural reconnect wins over our speculative replacement. A
                     // planned mixer switch is independent of the route change.
                     if let Some(pending) = s.next.take_if(|pending| pending.recovery) {

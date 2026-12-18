@@ -188,7 +188,10 @@ pub(super) async fn escalate(
     )
     .await
     {
-        Ok(pending) => {
+        Ok(mut pending) => {
+            // The mixer may assign callLeg only in its acceptance. Recovery
+            // calls start_escalation directly with the original leg's links.
+            pending.leg_links.clone_from(acceptance_links);
             timeline.record("escalation", "new peer connection, new offer sent");
             if let Some(media) = &pending.offered {
                 timeline.record_sdp("local offer", &media.signaled.sdp);

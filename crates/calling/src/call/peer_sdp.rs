@@ -10,10 +10,22 @@ pub(super) enum PeerEvent {
 
 pub(super) struct PeerSession {
     pub(super) peer: PeerConnection,
+    #[cfg(test)]
+    pub(super) scripted_state: Option<PeerConnectionState>,
     pub(super) held_camera_mid: Option<String>,
     pub(super) events: mpsc::UnboundedReceiver<PeerEvent>,
     pub(super) data_channel: Option<DataChannel>,
     pub(super) gathered: Gathered,
+}
+
+impl PeerSession {
+    pub(super) fn connected(&self) -> bool {
+        #[cfg(test)]
+        if let Some(state) = self.scripted_state {
+            return state == PeerConnectionState::Connected;
+        }
+        self.peer.connection_state() == PeerConnectionState::Connected
+    }
 }
 
 #[derive(Clone, Default)]
@@ -215,6 +227,8 @@ pub(super) fn open_peer(
     })));
     Ok(PeerSession {
         peer,
+        #[cfg(test)]
+        scripted_state: None,
         held_camera_mid: None,
         events,
         data_channel,
