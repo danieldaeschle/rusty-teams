@@ -76,12 +76,22 @@ impl PeekTarget {
         {
             return Some(only);
         }
-        starting.into_iter().find(|event| {
-            self.subjects
-                .iter()
-                .any(|subject| subject.trim() == event.subject.trim())
-        })
+        // Activity collapses the whitespace of its preview, so compare both sides the same way.
+        // Two events with the same subject at the same time are ambiguous: open neither.
+        let subjects: Vec<String> = self.subjects.iter().map(|s| subject_key(s)).collect();
+        let mut named = starting
+            .into_iter()
+            .filter(|event| subjects.contains(&subject_key(&event.subject)));
+        match (named.next(), named.next()) {
+            (Some(event), None) => Some(event),
+            _ => None,
+        }
     }
+}
+
+/// A subject as Activity shows it: whitespace collapsed to single spaces.
+fn subject_key(subject: &str) -> String {
+    subject.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl CalendarWeek {
@@ -274,6 +284,12 @@ impl AppState {
         if self.calendar_week.visible {
             self.load_calendar_week(cx);
         }
+    }
+
+    /// Another dialog opens over the calendar: the card still waiting from Activity must not pop
+    /// up over it once the week loads.
+    pub fn drop_calendar_event_peek_target(&mut self) {
+        self.calendar_week.drop_peek_target();
     }
 
     fn open_peek_target(&mut self, cx: &mut Context<Self>) {
@@ -1160,6 +1176,49 @@ mod tests {
             target.find(std::slice::from_ref(&other), |_| true),
             Some(&other)
         );
+    }
+
+    #[test]
+    fn an_activity_subject_matches_the_event_whatever_its_spacing() {
+        let review = event("Design  review ", CalendarSource::Outlook, 9);
+        let standup = event("Standup", CalendarSource::Outlook, 9);
+        let events = [review.clone(), standup];
+        // Activity collapses the preview's whitespace; the calendar keeps the original.
+        let target = super::PeekTarget {
+            start: review.start,
+            subjects: vec!["Design review".into()],
+            after_request: 0,
+        };
+        assert_eq!(target.find(&events, |_| true), Some(&review));
+        // A cached week trusts only the subject.
+        assert_eq!(
+            target.find(std::slice::from_ref(&review), |_| false),
+            Some(&review)
+        );
+        // Two events with the same subject at the same time: neither is the one asked for.
+        let twin = event("Design review", CalendarSource::Google, 9);
+        let events = [review, twin];
+        assert_eq!(target.find(&events, |_| true), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_new_meeting_dialog_drops_the_card_waiting_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["Later".into()], cx);
+                state.open_calendar(cx);
+                state.drop_calendar_event_peek_target();
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                state.calendar_week.events = vec![late];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
     }
 
     #[gpui_kit::test]
