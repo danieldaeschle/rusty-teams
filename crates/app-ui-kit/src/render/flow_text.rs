@@ -11,7 +11,9 @@ use super::blocks::CODE_PADDING;
 use super::hooks::open_profile_link;
 use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
-use super::selectable::{HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM};
+use super::selectable::{
+    HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM, horizontal_extent,
+};
 
 const WRAP_TOLERANCE: f32 = 0.5;
 
@@ -606,21 +608,20 @@ impl FlowText {
                     continue;
                 }
                 let offset = painted.fragment.range.start;
-                let (Some(from), Some(to)) = (
-                    painted.layout.position_for_index(start - offset),
-                    painted.layout.position_for_index(end - offset),
-                ) else {
+                let Some((from, to)) =
+                    horizontal_extent(start - offset..end - offset, &painted.layout)
+                else {
                     continue;
                 };
                 let left = if start == pill.range.start {
-                    from.x - px(PILL_OUTSET)
+                    from - px(PILL_OUTSET)
                 } else {
-                    from.x
+                    from
                 };
                 let right = if end == pill.range.end {
-                    to.x + px(PILL_OUTSET)
+                    to + px(PILL_OUTSET)
                 } else {
-                    to.x
+                    to
                 };
                 let area = Bounds::from_corners(
                     point(left, painted.bounds.top() + px(PILL_INSET_Y)),
@@ -817,10 +818,9 @@ impl Element for FlowText {
             }
             previous_end = Some(end_index);
             copied.push_str(&self.text[start_index..end_index].replace(CODE_PADDING, ""));
-            let (Some(from), Some(to)) = (
-                painted.layout.position_for_index(range.start),
-                painted.layout.position_for_index(end_index - offset),
-            ) else {
+            let Some((from, to)) =
+                horizontal_extent(range.start..end_index - offset, &painted.layout)
+            else {
                 continue;
             };
             let line = &prepaint.lines[painted.fragment.line];
@@ -831,13 +831,9 @@ impl Element for FlowText {
                     .get(index + 1)
                     .is_some_and(|next| next.fragment.line != painted.fragment.line)
                 && ranges.iter().skip(index + 1).any(Option::is_some);
-            let right = if reaches_line_end {
-                bounds.right()
-            } else {
-                to.x
-            };
+            let right = if reaches_line_end { bounds.right() } else { to };
             window.paint_quad(fill(
-                Bounds::from_corners(point(from.x, top), point(right, top + line.height)),
+                Bounds::from_corners(point(from, top), point(right, top + line.height)),
                 color,
             ));
         }

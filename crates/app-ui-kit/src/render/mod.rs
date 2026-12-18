@@ -4,6 +4,8 @@ mod flow_text;
 pub mod hooks;
 pub mod link_menu;
 mod link_tooltip;
+#[cfg(test)]
+mod rtl_tests;
 mod selectable;
 pub(crate) mod syntax;
 

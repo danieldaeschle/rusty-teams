@@ -67,6 +67,7 @@ pub struct SelectableRichText {
     pills: Vec<Pill>,
     inline_images: Vec<(Range<usize>, Resource)>,
     emoji_glyphs: Vec<Range<usize>>,
+    right_to_left: bool,
 }
 
 impl SelectableRichText {
@@ -84,7 +85,22 @@ impl SelectableRichText {
             pills: Vec::new(),
             inline_images: Vec::new(),
             emoji_glyphs: Vec::new(),
+            right_to_left: false,
         }
+    }
+
+    pub fn right_to_left(mut self, right_to_left: bool) -> Self {
+        self.right_to_left = right_to_left;
+        self
+    }
+
+    fn direction_alignment(&self, window: &Window) -> Option<TextStyleRefinement> {
+        (self.right_to_left && window.text_style().text_align == TextAlign::Left).then(|| {
+            TextStyleRefinement {
+                text_align: Some(TextAlign::Right),
+                ..Default::default()
+            }
+        })
     }
 
     pub fn links(mut self, links: Vec<(Range<usize>, String)>) -> Self {
@@ -129,13 +145,8 @@ fn paint_inline_images(
 ) -> Vec<Range<usize>> {
     let mut painted = Vec::new();
     let line_height = layout.line_height();
-    let left = layout.bounds().left();
     for (range, resource) in images {
-        let Some(line) = pill_lines(text, range.clone(), left, |index| {
-            layout.position_for_index(index)
-        })
-        .into_iter()
-        .next() else {
+        let Some(line) = range_lines(text, range.clone(), layout).into_iter().next() else {
             continue;
         };
         let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
@@ -179,7 +190,6 @@ fn paint_emoji_glyphs(
     cx: &mut App,
 ) {
     let line_height = layout.line_height();
-    let left = layout.bounds().left();
     let style = window.text_style();
     let font_size = style.font_size.to_pixels(window.rem_size());
     let side = line_height.min(px(INLINE_IMAGE_SIZE));
@@ -204,11 +214,7 @@ fn paint_emoji_glyphs(
             .shape_line(REFERENCE.into(), font_size, &[run(REFERENCE.len())], None);
     let scaled_size = font_size * emoji_scale(reference.width, side);
     for range in ranges {
-        let Some(line) = pill_lines(text, range.clone(), left, |index| {
-            layout.position_for_index(index)
-        })
-        .into_iter()
-        .next() else {
+        let Some(line) = range_lines(text, range.clone(), layout).into_iter().next() else {
             continue;
         };
         let emoji = SharedString::from(text[range.clone()].to_string());
@@ -224,12 +230,8 @@ fn paint_emoji_glyphs(
 
 fn paint_pills(pills: &[Pill], text: &str, layout: &TextLayout, window: &mut Window) {
     let line_height = layout.line_height();
-    let bounds = layout.bounds();
     for pill in pills {
-        let lines = pill_lines(text, pill.range.clone(), bounds.left(), |index| {
-            layout.position_for_index(index)
-        });
-        for line in lines {
+        for line in range_lines(text, pill.range.clone(), layout) {
             let line = Bounds::from_corners(
                 point(line.left - px(PILL_OUTSET), line.top + px(PILL_INSET_Y)),
                 point(
@@ -258,6 +260,22 @@ struct PillLine {
     left: Pixels,
     right: Pixels,
     top: Pixels,
+}
+
+fn range_lines(text: &str, range: Range<usize>, layout: &TextLayout) -> Vec<PillLine> {
+    match layout.reordered_bounds_for_range(range.clone()) {
+        Some(stretches) => stretches
+            .into_iter()
+            .map(|bounds| PillLine {
+                left: bounds.left(),
+                right: bounds.right(),
+                top: bounds.top(),
+            })
+            .collect(),
+        None => pill_lines(text, range, layout.bounds().left(), |index| {
+            layout.position_for_index(index)
+        }),
+    }
 }
 
 fn pill_lines(
@@ -310,6 +328,40 @@ fn link_at(
         .iter()
         .find(|(range, _)| range.contains(&index))
         .map(|(_, url)| url.clone())
+}
+
+fn selected_bounds(range: Range<usize>, layout: &TextLayout) -> Vec<Bounds<Pixels>> {
+    layout
+        .reordered_bounds_for_range(range.clone())
+        .or_else(|| {
+            let start = layout.position_for_index(range.start)?;
+            let end = layout.position_for_index(range.end)?;
+            Some(selection_quads(
+                start,
+                end,
+                layout.bounds(),
+                layout.line_height(),
+            ))
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn horizontal_extent(
+    range: Range<usize>,
+    layout: &TextLayout,
+) -> Option<(Pixels, Pixels)> {
+    match layout.reordered_bounds_for_range(range.clone()) {
+        Some(stretches) => stretches
+            .into_iter()
+            .map(|bounds| (bounds.left(), bounds.right()))
+            .reduce(|(left, right), (next_left, next_right)| {
+                (left.min(next_left), right.max(next_right))
+            }),
+        None => Some((
+            layout.position_for_index(range.start)?.x,
+            layout.position_for_index(range.end)?.x,
+        )),
+    }
 }
 
 fn selection_quads(
@@ -385,8 +437,10 @@ impl Element for SelectableRichText {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let handle = &participant.handle;
-        self.styled_text
-            .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        window.with_text_style(self.direction_alignment(window), |window| {
+            self.styled_text
+                .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        });
         let slop = Edges {
             left: px(HIT_SLOP),
             right: px(HIT_SLOP),
@@ -441,26 +495,22 @@ impl Element for SelectableRichText {
                     .replace(CODE_PADDING, "")
                     .replace(EMOJI_PLACEHOLDER, ""),
             );
-            let (Some(start), Some(end)) = (
-                layout.position_for_index(range.start),
-                layout.position_for_index(end_index),
-            ) else {
-                continue;
-            };
-            for quad in selection_quads(start, end, layout.bounds(), layout.line_height()) {
+            for quad in selected_bounds(range.start..end_index, &layout) {
                 window.paint_quad(fill(quad, color));
             }
         }
         *participant.copied.borrow_mut() = copied;
-        self.styled_text.paint(
-            global_id,
-            inspector_id,
-            bounds,
-            &mut (),
-            &mut (),
-            window,
-            cx,
-        );
+        window.with_text_style(self.direction_alignment(window), |window| {
+            self.styled_text.paint(
+                global_id,
+                inspector_id,
+                bounds,
+                &mut (),
+                &mut (),
+                window,
+                cx,
+            );
+        });
         let pictured = paint_inline_images(&self.inline_images, &self.text, &layout, window, cx);
         // An emoji with a bundled picture is drawn from the font only until the picture loads.
         let glyphs: Vec<_> = self

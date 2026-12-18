@@ -480,10 +480,8 @@ fn bubble(
     };
     let meta_inline = has_text(row) && padded_blocks.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
-    // line, so the time goes to the bottom left there instead of over the first letters. A list keeps
-    // the right: its marker column sits at the left.
-    let meta_left = meta_inline
-        && matches!(row.blocks.last(), Some(Block::Paragraph(inline)) if inline.is_rtl());
+    // line, so the time goes to the bottom left there instead of over the first letters.
+    let meta_left = meta_inline && row.blocks.last().is_some_and(Block::ends_rtl);
     if let Some(jumbo) = jumbo {
         content = content.child(jumbo_row(&row.key, jumbo, own, directory, cx));
     } else if has_text(row) {

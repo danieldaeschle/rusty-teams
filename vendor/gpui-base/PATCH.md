@@ -6,7 +6,7 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 
 | File | Change | Why |
 |---|---|---|
-| `Cargo.toml` | empty `[workspace]` table at the end | `cargo test --manifest-path vendor/gpui-base/Cargo.toml` works inside the app workspace (and nested worktrees) |
+| `Cargo.toml` | empty `[workspace]` table and a `[patch.crates-io]` entry for `../gpui-pre` at the end | `cargo test --manifest-path vendor/gpui-base/Cargo.toml` works inside the app workspace (and nested worktrees) |
 | `src/input/editor/decorations.rs` | `TextDecoration.font_family`, `with_font_family()`, `FontOverride` (family, weight, style), `font_override_spans()` reading `font_family` + `style.font_weight` / `style.font_style`, `adjust_range_for_edit` made `pub(crate)`, doc on layering | font per byte range; first collection / item wins per property |
 | `src/input/editor/display_map/text_wrapper.rs` | `font_overrides` on `TextWrapper`, `split_run_by_font_overrides()`, `set_font_overrides()` / `adjust_font_overrides()`, `measured_wrap_boundaries` measures by range, shared `changed_ranges()` / `rewrap_rows_of()` | soft wrap measures mono / bold / italic ranges in their own font |
 | `src/input/editor/display_map/wrap_map.rs`, `display_map.rs`, `mod.rs` | pass-through for `set_font_overrides`, export `split_run_by_font_overrides` | plumbing |
@@ -40,6 +40,8 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 | `src/tooltip.rs` | `TooltipRequest::while_alive(Weak<()>)`; the overlay drops content whose trigger token is gone, checked on render and on the next frame | the trigger's element state is dropped only after a frame without it, so the check runs one frame later |
 | `src/root.rs` | `Root::content_sized()` / `is_content_sized()` | marks a window opened at its content's size (toasts, call cards), so a plugin's client-side frame grows the window instead of cutting the content |
 | `src/scrollbar.rs` | a press on the bar also needs the bar's hitbox hovered, not only its bounds | a popover drawn over a scrollbar (the profile card) occludes it; without the check a press to select card text jumped or dragged the list behind |
+| `src/text_boundary.rs` | Arabic and Hebrew letters, digits and marks are word characters | A double click selected one letter |
+| `src/text_selection.rs`, `src/selectable_text.rs` | text with a right-to-left line is selected by text index (`TextLayout::reordered_caret_index`) instead of by testing each character against the two points; a point that belongs to a neighbor (another table cell or fragment) counts by its side, not by the text direction; multi-click takes its points from `reordered_selection_points`; the highlight uses `reordered_bounds_for_range` | In mixed text the two ends of a word can share one x, so a double click on an Arabic word selected nothing |
 
 ## Limits
 
