@@ -67,8 +67,8 @@ pub(super) const DISABLED_OPACITY: f32 = 0.4;
 const TILE_RADIUS: f32 = 12.;
 const NAME_PLATE_BACKGROUND: f32 = 0.6;
 const COMPACT_PLATE_BELOW: f32 = 200.;
-/// The badge row (8 + 24 px) above a compact name plate (4 + 22 px) with a 4 px gap. A shorter
-/// tile carries its badges inside the name plate.
+/// The badge row (8 + 24 px) above a compact name plate (22 + 4 px), 4 px apart, rounded up for
+/// the plate's text. A shorter tile carries its badges inside the name plate.
 const BADGES_ABOVE_PLATE_MIN: f32 = 64.;
 /// Gap between an avatar and the name below it.
 const AVATAR_NAME_GAP: f32 = 12.;
@@ -78,8 +78,6 @@ const CAPTION_LINE: f32 = 21.;
 /// Room kept free above and below the avatar and its name.
 const AVATAR_TILE_MARGIN: f32 = 8.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
-pub const CALL_TILE_NAME_TAG: &str = "call-tile/name";
-pub const CALL_TILE_BADGES_TAG: &str = "call-tile/badges";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
 /// The share menu keeps at least this much height for the list in a very short window.
 const SHARE_MENU_FLOOR_HEIGHT: f32 = 200.;
@@ -152,7 +150,7 @@ fn hand_badge(position: usize, own: bool) -> Div {
         })
 }
 
-/// The hand inside a name plate: an icon and the position, as in the People panel.
+/// As in the People panel: the hand icon and the position, without the word.
 fn compact_hand_badge(position: usize, own: bool) -> Div {
     let text = hsla(0., 0., 0.08, 1.);
     h_flex()
@@ -168,6 +166,19 @@ fn compact_hand_badge(position: usize, own: bool) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .child(icon(IconName::Hand, 11., text))
         .when(!own, |badge| badge.child(position.to_string()))
+}
+
+/// Spotlight or pin inside a name plate: the chip's icon without its label.
+fn compact_focus_chip(glyph: IconName, background: Hsla, foreground: Hsla) -> Div {
+    div()
+        .flex_none()
+        .size(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(background)
+        .child(icon(glyph, 11., foreground))
 }
 
 fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
@@ -203,8 +214,9 @@ fn badges_above_plate(size: TileSize) -> bool {
     size.height >= BADGES_ABOVE_PLATE_MIN
 }
 
-/// Raised hand, spotlight and pin, in that order. `compact` sizes the hand for a name plate.
+/// Raised hand, spotlight and pin, in that order. `compact` sizes them for a name plate.
 fn badges(extras: &TileExtras, compact: bool) -> Option<Div> {
+    let dark = hsla(0., 0., 0.08, 1.);
     (extras.hand.is_some() || extras.spotlight || extras.pinned).then(|| {
         h_flex()
             .flex_none()
@@ -217,21 +229,27 @@ fn badges(extras: &TileExtras, compact: bool) -> Option<Div> {
                     hand_badge(position, extras.own)
                 }
             }))
-            .when(extras.spotlight, |row| row.child(spotlight_chip()))
-            .when(extras.pinned, |row| row.child(pin_chip()))
+            .when(extras.spotlight, |row| {
+                row.child(if compact {
+                    compact_focus_chip(IconName::Star, theme::amber(), dark)
+                } else {
+                    spotlight_chip()
+                })
+            })
+            .when(extras.pinned, |row| {
+                row.child(if compact {
+                    compact_focus_chip(IconName::Frame, hsla(0., 0., 0., 0.6), theme::white())
+                } else {
+                    pin_chip()
+                })
+            })
     })
 }
 
 fn tile_overlays(size: TileSize, extras: &TileExtras) -> Vec<AnyElement> {
     let badges = badges(extras, false)
         .filter(|_| badges_above_plate(size))
-        .map(|row| {
-            row.absolute()
-                .top(px(8.))
-                .left(px(8.))
-                .debug_selector(|| CALL_TILE_BADGES_TAG.into())
-                .into_any_element()
-        });
+        .map(|row| row.absolute().top(px(8.)).left(px(8.)).into_any_element());
     let reaction = extras
         .reaction
         .clone()
@@ -338,23 +356,32 @@ fn name_plate_metrics(size: TileSize) -> NamePlate {
     }
 }
 
-/// The name at the bottom left of a tile. On a tile too short for a badge row the badges come
-/// first in the plate.
-fn name_plate(size: TileSize, name: &str, extras: &TileExtras) -> Div {
+fn name_plate(
+    size: TileSize,
+    name: &str,
+    caption: Option<AnyElement>,
+    muted: bool,
+    extras: &TileExtras,
+) -> Div {
     let plate = name_plate_metrics(size);
-    let badges = badges(extras, true).filter(|_| !badges_above_plate(size));
-    // Badges and name share the plate, so it may take the tile's width.
-    let width_share = if badges.is_some() {
+    let short = !badges_above_plate(size);
+    let badges = badges(extras, true).filter(|_| short);
+    let width_share = if badges.is_some() || caption.is_some() {
         1.
     } else {
         plate.max_width_share
     };
+    let mut max_width = (size.width - 3. * plate.inset) * width_share;
+    // On a short tile the plate reaches the height of the mute badge in the top right corner.
+    if muted && short {
+        max_width =
+            max_width.min(size.width - plate.inset - MUTE_BADGE_INSET - MUTE_BADGE_SIZE - 4.);
+    }
     h_flex()
         .absolute()
-        .debug_selector(|| CALL_TILE_NAME_TAG.into())
         .left(px(plate.inset))
         .bottom(px(plate.inset))
-        .max_w(px(((size.width - 3. * plate.inset) * width_share).max(0.)))
+        .max_w(px(max_width.max(0.)))
         .gap(px(4.))
         .items_center()
         .px(px(plate.padding_x))
@@ -366,6 +393,7 @@ fn name_plate(size: TileSize, name: &str, extras: &TileExtras) -> Div {
         .text_color(theme::white())
         .children(badges)
         .child(div().min_w_0().truncate().child(name.to_owned()))
+        .children(caption.map(|caption| div().flex_none().child(caption)))
 }
 
 /// Whether the avatar, its ring, the name and the caption fit stacked in the tile.
@@ -420,7 +448,7 @@ fn video_tile(
                 })
                 .rounded(px(TILE_RADIUS)),
         )
-        .child(name_plate(size, name, extras))
+        .child(name_plate(size, name, None, muted, extras))
         .when(muted, |tile| tile.child(mute_badge()))
         .children(tile_overlays(size, extras))
 }
@@ -435,7 +463,24 @@ fn tile(
     extras: &TileExtras,
 ) -> Div {
     let badge = mute_badge();
-    let stacked = name_fits_below_avatar(size, caption.is_some());
+    let (below, plate) = if name_fits_below_avatar(size, caption.is_some()) {
+        let below = v_flex()
+            .items_center()
+            .gap(px(2.))
+            .max_w(px(size.width - 16.))
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name.to_owned()),
+            )
+            .children(caption);
+        (Some(below), None)
+    } else {
+        (None, Some(name_plate(size, name, caption, muted, extras)))
+    };
     v_flex()
         .relative()
         .w(px(size.width))
@@ -446,24 +491,8 @@ fn tile(
         .rounded(px(12.))
         .bg(theme::row_hover())
         .child(speaking_ring(avatar, speaking))
-        .when(stacked, |tile| {
-            tile.child(
-                v_flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .max_w(px(size.width - 16.))
-                    .child(
-                        div()
-                            .max_w_full()
-                            .truncate()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name.to_owned()),
-                    )
-                    .children(caption),
-            )
-        })
-        .when(!stacked, |tile| tile.child(name_plate(size, name, extras)))
+        .children(below)
+        .children(plate)
         .when(muted, |tile| tile.child(badge))
         .children(tile_overlays(size, extras))
 }
