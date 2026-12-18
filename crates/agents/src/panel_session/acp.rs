@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::invocation::{Invocation, McpEndpoint, RunPlan};
 use crate::panel_session::jsonrpc::{
-    INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
+    IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt, interrupt_write_limit,
     parse_incoming,
 };
 use crate::panel_session::lifecycle::{
@@ -1530,7 +1530,7 @@ async fn run_single_turn(
                 .send_notification_with_timeout(
                     "session/cancel",
                     json!({ "sessionId": proc.session_id }),
-                    INTERRUPT_WRITE_TIMEOUT,
+                    interrupt_write_limit(interrupt_deadline),
                 )
                 .await
                 .is_err()

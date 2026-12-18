@@ -853,10 +853,16 @@ pub fn save_panel_processes(store: &Store, processes: &HashMap<&String, &PanelPr
     }
 }
 
-pub fn save_unconfirmed_panel_sessions(store: &Store, sessions: &HashSet<(String, String)>) {
-    if let Ok(json) = serde_json::to_string(sessions) {
-        let _ = store.set_meta(UNCONFIRMED_PANEL_SESSIONS_KEY, &json);
-    }
+/// False when they could not be saved.
+pub fn save_unconfirmed_panel_sessions(
+    store: &Store,
+    sessions: &HashSet<(String, String)>,
+) -> bool {
+    serde_json::to_string(sessions).is_ok_and(|json| {
+        store
+            .set_meta(UNCONFIRMED_PANEL_SESSIONS_KEY, &json)
+            .is_ok()
+    })
 }
 
 pub fn load_settings(store: &Store) -> AgentSettings {

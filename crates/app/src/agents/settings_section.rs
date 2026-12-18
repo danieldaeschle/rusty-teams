@@ -53,6 +53,10 @@ pub(super) struct AgentForm {
     /// The last key stored for this agent and the endpoint origin it was stored for. It comes
     /// back only when the endpoint returns to that origin; any other origin needs it typed again.
     pub key_home: KeyHome,
+    /// The MCP flag the agent had when its ACP Teams tools switch was turned off. Turning the
+    /// switch on again brings it back: a launch of the same agent as another output passes it
+    /// to the command, and the switch's own flag is not what that command takes.
+    pub mcp_flag_before_off: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -244,6 +248,7 @@ impl AgentsSettings {
             model: self.line_input(&model, window, cx, Self::commit_agent),
             api_key: self.line_input("", window, cx, Self::commit_api_key),
             key_home,
+            mcp_flag_before_off: None,
         });
         let inputs = self
             .agent_form
@@ -546,10 +551,20 @@ impl AgentsSettings {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(form) = &self.agent_form else {
+        let Some(form) = &mut self.agent_form else {
             return;
         };
-        let flag = if on { ACP_TEAMS_TOOLS_FLAG } else { "" };
+        let current = form.mcp_flag.read(cx).value().trim().to_owned();
+        let flag = if on {
+            form.mcp_flag_before_off
+                .take()
+                .unwrap_or_else(|| ACP_TEAMS_TOOLS_FLAG.to_owned())
+        } else {
+            if !current.is_empty() {
+                form.mcp_flag_before_off = Some(current);
+            }
+            String::new()
+        };
         form.mcp_flag
             .update(cx, |input, cx| input.set_value(flag, window, cx));
         self.commit_agent(cx);

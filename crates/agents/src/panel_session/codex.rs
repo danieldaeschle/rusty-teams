@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 
 use crate::invocation::{Invocation, McpEndpoint};
 use crate::panel_session::jsonrpc::{
-    INTERRUPT_WRITE_TIMEOUT, IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt,
+    IncomingMessage, JsonRpcWriter, WaitError, WriteInterrupt, interrupt_write_limit,
     parse_incoming,
 };
 use crate::panel_session::lifecycle::{
@@ -834,7 +834,7 @@ async fn run_single_turn(
                         "threadId": proc.thread_id,
                         "turnId": active_turn,
                     }),
-                    INTERRUPT_WRITE_TIMEOUT,
+                    interrupt_write_limit(interrupt_deadline),
                 )
                 .await
                 .is_err()

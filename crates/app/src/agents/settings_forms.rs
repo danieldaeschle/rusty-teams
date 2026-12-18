@@ -688,6 +688,7 @@ pub(super) fn agents_chat_toggle(shown: bool, settings: Entity<AgentsSettings>) 
 }
 
 fn teams_tools_toggle(on: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {
+    let switch_settings = settings.clone();
     h_flex()
         .id("acp-teams-tools")
         .w_full()
@@ -710,7 +711,22 @@ fn teams_tools_toggle(on: bool, settings: Entity<AgentsSettings>) -> Stateful<Di
                         .child(tr("agents.settings.teams_tools_detail")),
                 ),
         )
-        .child(switch(on))
+        .child(
+            // The switch is what the keyboard reaches. A click on it is its own, not the row's.
+            div()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    Switch::new("acp-teams-tools-switch")
+                        .checked(on)
+                        .accessibility_label(tr("agents.settings.teams_tools"))
+                        .on_click(move |checked, window, cx| {
+                            let checked = *checked;
+                            switch_settings.update(cx, |this, cx| {
+                                this.set_acp_teams_tools(checked, window, cx)
+                            })
+                        }),
+                ),
+        )
         .on_click(move |_, window, cx| {
             settings.update(cx, |this, cx| this.set_acp_teams_tools(!on, window, cx))
         })

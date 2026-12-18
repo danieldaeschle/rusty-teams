@@ -7,6 +7,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::mpsc;
 
 use crate::invocation::{Invocation, mcp_config_argument, write_mcp_config};
+use crate::panel_session::jsonrpc::interrupt_write_limit;
 use crate::panel_session::lifecycle::{AgentChild, resumable_session, settle_turn};
 use crate::panel_session::policy::{
     allowed_claude_tools_csv, disallowed_claude_tools_csv, friendly_tool_step,
@@ -23,7 +24,6 @@ use crate::template::split_command;
 
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-const INTERRUPT_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Strict allowlist of user-configured Claude flags forwarded into read-only panel sessions.
 /// Dangerous flags such as `--dangerously-skip-permissions`, `--settings`, and `--add-dir`
@@ -667,7 +667,8 @@ async fn run_single_turn(
             let request_id = format!("interrupt-{}", *control_seq);
             *control_seq += 1;
             let payload = build_interrupt_request(&request_id);
-            if write_json_line_with_timeout(&mut proc.stdin, &payload, INTERRUPT_WRITE_TIMEOUT)
+            let limit = interrupt_write_limit(interrupt_deadline);
+            if write_json_line_with_timeout(&mut proc.stdin, &payload, limit)
                 .await
                 .is_err()
             {

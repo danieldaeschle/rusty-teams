@@ -119,6 +119,12 @@ struct PanelSessionRegistry {
     /// What an earlier start of the app left behind, while it is being stopped. No pane asks on
     /// these sessions meanwhile, but they are not lost.
     recovering: HashMap<String, PanelProcesses>,
+    /// What an earlier start left behind and could not be stopped, while its sessions could not
+    /// be saved as unconfirmed either. It stays among the saved processes: the next start has
+    /// to know of them one way or the other.
+    left_unmarked: HashMap<String, PanelProcesses>,
+    /// `unconfirmed` holds something its last save did not store.
+    unconfirmed_unsaved: bool,
     /// Where `unconfirmed`, `actors` and `recovering` are kept.
     store: Option<Arc<store::Store>>,
     /// The session each live actor of any pane runs (one entry per actor), so a handoff can stop
@@ -275,11 +281,14 @@ impl PanelSessionRegistry {
             return;
         };
         if !confirmed {
-            self.record_unconfirmed(
+            let saved = self.record_unconfirmed(
                 left.session_ids
                     .iter()
                     .map(|session| Self::key(&left.agent_id, session)),
             );
+            if !saved {
+                self.left_unmarked.insert(actor.to_owned(), left);
+            }
         }
         self.save_processes();
     }
@@ -322,20 +331,23 @@ impl PanelSessionRegistry {
                 .actors
                 .iter()
                 .chain(&self.recovering)
+                .chain(&self.left_unmarked)
                 .filter(|(_, known)| !known.processes.is_empty() && !known.session_ids.is_empty())
                 .collect();
             save_panel_processes(store, &lasting);
         }
     }
 
-    fn record_unconfirmed(&mut self, found: impl IntoIterator<Item = (String, String)>) {
+    /// Returns whether all of `unconfirmed` is saved now. Without a store nothing is.
+    fn record_unconfirmed(&mut self, found: impl IntoIterator<Item = (String, String)>) -> bool {
         let known = self.unconfirmed.len();
         self.unconfirmed.extend(found);
-        if self.unconfirmed.len() != known
+        if (self.unconfirmed.len() != known || self.unconfirmed_unsaved)
             && let Some(store) = &self.store
         {
-            save_unconfirmed_panel_sessions(store, &self.unconfirmed);
+            self.unconfirmed_unsaved = !save_unconfirmed_panel_sessions(store, &self.unconfirmed);
         }
+        !self.unconfirmed_unsaved
     }
 
     /// Records the sessions the registered actors could not confirm stopped, and drops the actors
@@ -1834,9 +1846,8 @@ impl ConversationView {
                         return;
                     }
                     let prompt = input.read(cx).value().trim().to_owned();
-                    if !prompt.is_empty() {
+                    if !prompt.is_empty() && this.ask_agents_chat(prompt, cx) {
                         input.update(cx, |input, cx| input.set_value("", window, cx));
-                        this.ask_agents_chat(prompt, cx);
                     }
                 }
             },
@@ -2778,6 +2789,10 @@ impl ConversationView {
         let cleared_elsewhere = committed.generation != pane.store_generation;
         let handed_off =
             pane.session_id.is_some() && committed.handoff_session_id == pane.session_id;
+        // Only the fence of the record is left (`find_panel_session`): newer records pushed it
+        // out, nobody cleared it. That is no empty transcript to follow. The pane keeps what it
+        // shows and the session it runs, as it does when nothing at all is stored.
+        let evicted = committed.revision == 0 && !cleared_elsewhere;
         if cleared_elsewhere {
             pane.store_generation = committed.generation;
         }
@@ -2804,6 +2819,7 @@ impl ConversationView {
         let running = pane.turns.iter().any(|turn| turn.answer.is_running());
         if !cleared_elsewhere
             && !handed_off
+            && !evicted
             && pane.session_id.is_some()
             && pane.session_id == pane.stored_session_id
             && committed.session_id != pane.session_id
@@ -2828,6 +2844,9 @@ impl ConversationView {
             pane.detached_session = None;
         }
         pane.handoff_session_id = committed.handoff_session_id.clone();
+        if evicted {
+            return;
+        }
 
         // Committed turns in the store's order, keeping the live copy (which may carry rendered
         // blocks). A turn the store has not seen (still running, failed, or saved by a write that
@@ -3032,14 +3051,17 @@ impl ConversationView {
         cx.notify();
     }
 
-    fn ask_agents_chat(&mut self, prompt: String, cx: &mut Context<Self>) {
+    /// Asks the agent. False when the question was not taken for now (a New chat that is still
+    /// saved, a session on its way to a terminal or busy in another window): whoever typed it
+    /// keeps it and can ask again.
+    fn ask_agents_chat(&mut self, prompt: String, cx: &mut Context<Self>) -> bool {
         let Some(chat_id) = self.copilot_chat_id() else {
-            return;
+            return false;
         };
         // Every entry point (Enter, a suggested prompt) waits while the session goes to a
         // terminal, so the panel never starts a turn on the session the terminal opens.
         if self.agents_chat.handoff_pending == Some(self.agents_chat.generation) {
-            return;
+            return false;
         }
         self.restore_agents_chat_if_needed(cx);
         // Turns New chat cleared in another pane must not reach the prompt.
@@ -3067,7 +3089,7 @@ impl ConversationView {
                 tr("conversation.agents.no_agents"),
                 cx,
             );
-            return;
+            return true;
         };
         let agent_id = profile.id.clone();
         let model_override = crate::agents::chat_agent_model(&agent_id, cx);
@@ -3104,7 +3126,7 @@ impl ConversationView {
                 tr(RESET_IN_PROGRESS_KEY),
                 cx,
             );
-            return;
+            return false;
         }
 
         // `codex app-server` takes no profile: the question would go to whatever model and
@@ -3123,7 +3145,7 @@ impl ConversationView {
                 ),
                 cx,
             );
-            return;
+            return true;
         }
 
         // Nor does it take the provider a command picks, which may be a model on this computer.
@@ -3141,7 +3163,7 @@ impl ConversationView {
                 ),
                 cx,
             );
-            return;
+            return true;
         }
 
         if profile.is_chat() {
@@ -3155,7 +3177,7 @@ impl ConversationView {
                     crate::agents::cleartext_blocked_message(&effective_profile, &url),
                     cx,
                 );
-                return;
+                return true;
             }
             self.ask_api_agent(
                 effective_profile,
@@ -3169,7 +3191,7 @@ impl ConversationView {
                 &turn_id,
                 cx,
             );
-            return;
+            return true;
         }
 
         // Another window cleared this session (New chat) or handed it to a terminal, or its old
@@ -3200,7 +3222,7 @@ impl ConversationView {
                     tr(RECOVERING_KEY),
                     cx,
                 );
-                return;
+                return false;
             }
             let in_handoff = [
                 saved.session_id.as_deref(),
@@ -3221,7 +3243,7 @@ impl ConversationView {
                     tr(HANDOFF_IN_PROGRESS_KEY),
                     cx,
                 );
-                return;
+                return false;
             }
             if let Some(stored_sid) = saved.session_id
                 && !registry.is_retired(&agent_id, &stored_sid)
@@ -3253,7 +3275,7 @@ impl ConversationView {
                 tr(HANDOFF_IN_PROGRESS_KEY),
                 cx,
             );
-            return;
+            return false;
         }
         if let Some(session_id) = self.agents_chat.session_id.clone()
             && cx
@@ -3267,7 +3289,7 @@ impl ConversationView {
                 tr(RECOVERING_KEY),
                 cx,
             );
-            return;
+            return false;
         }
         let pane_id = cx.entity_id();
         // A question that starts the chat's first native session reserves the start, so a sibling
@@ -3300,7 +3322,7 @@ impl ConversationView {
                 tr(SESSION_BUSY_ELSEWHERE_KEY),
                 cx,
             );
-            return;
+            return false;
         }
         if let Some(session_id) = self.agents_chat.session_id.clone()
             && cx
@@ -3693,6 +3715,7 @@ impl ConversationView {
             }
         })
         .detach();
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3912,6 +3935,8 @@ impl ConversationView {
                 // The agent could not resume the saved session. Record the detach so a save
                 // clears it, but only while the store still holds that session.
                 if let Some(previous) = self.agents_chat.session_id.take() {
+                    // Nor does a pane that opens now take it from what this one published.
+                    self.forget_started_session(chat_id, agent_id, &previous, cx);
                     self.agents_chat.detached_session = Some(previous);
                     // Saved now: the turn may still fail, and a failed turn saves nothing.
                     self.persist_agents_chat_tracked(chat_id, agent_id, cx);
@@ -4109,6 +4134,27 @@ impl ConversationView {
         );
     }
 
+    /// The agent could not resume `session_id`: it is no longer what a sibling pane starts with.
+    /// Another session a sibling published since stays.
+    fn forget_started_session(
+        &self,
+        chat_id: &str,
+        agent_id: &str,
+        session_id: &str,
+        cx: &mut App,
+    ) {
+        let key =
+            PanelSessionRegistry::start_key(chat_id, agent_id, self.agents_chat.store_generation);
+        let registry = cx.default_global::<PanelSessionRegistry>();
+        if registry
+            .started
+            .get(&key)
+            .is_some_and(|started| started.session_id == session_id)
+        {
+            registry.started.remove(&key);
+        }
+    }
+
     fn adopt_started_session(&mut self, chat_id: &str, agent_id: &str, cx: &mut App) {
         let pane = &mut self.agents_chat;
         if pane.session_id.is_some() || pane.detached_session.is_some() {
@@ -4222,9 +4268,9 @@ impl ConversationView {
                         .cursor_pointer()
                         .hover(|chip| chip.bg(theme::row_hover()))
                         .child(tr(prompt))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.ask_agents_chat(tr(prompt), cx)),
-                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ask_agents_chat(tr(prompt), cx);
+                        }))
                 }));
         let content = if self.agents_chat.turns.is_empty() {
             v_flex()
@@ -5232,6 +5278,17 @@ mod tests {
                     ]
                 );
 
+                // Newer records pushed this one out of the store, and only its fence is left:
+                // the pane keeps its turns and its session.
+                let before = ids(this);
+                this.reconcile_with_commit(SavedPanelSession {
+                    revision: 0,
+                    context_sent: false,
+                    ..record(0, None, &[])
+                });
+                assert_eq!(ids(this), before);
+                assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid"));
+
                 // New chat in another view: the old native session is dropped with its turns.
                 // The answer still streaming is not cut off: its session is retired when it settles
                 // and is not adopted again.
@@ -6006,6 +6063,19 @@ mod tests {
                 cx.default_global::<super::PanelSessionRegistry>()
                     .handed_off
                     .insert(super::PanelSessionRegistry::key("mine", "sid-1"));
+                this.adopt_started_session("chat", "mine", cx);
+                assert_eq!(this.agents_chat.session_id, None);
+
+                // Nor a session the agent could not resume since. Another one, which a sibling
+                // published meanwhile, stays.
+                cx.default_global::<super::PanelSessionRegistry>()
+                    .handed_off
+                    .clear();
+                this.forget_started_session("chat", "mine", "sid-0", cx);
+                this.adopt_started_session("chat", "mine", cx);
+                assert_eq!(this.agents_chat.session_id.as_deref(), Some("sid-1"));
+                sibling(this);
+                this.forget_started_session("chat", "mine", "sid-1", cx);
                 this.adopt_started_session("chat", "mine", cx);
                 assert_eq!(this.agents_chat.session_id, None);
             });

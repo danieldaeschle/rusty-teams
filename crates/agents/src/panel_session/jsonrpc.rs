@@ -11,6 +11,15 @@ use crate::panel_session::{PanelTurnOutcome, SessionCommand};
 pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const INTERRUPT_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long the interrupt of a turn may take to write: [`INTERRUPT_WRITE_TIMEOUT`], and not past
+/// `deadline`, the end of the time the agent has to stop. Stop can be asked while a reply to the
+/// agent is written and be told only later, close to that end.
+pub(crate) fn interrupt_write_limit(deadline: Option<tokio::time::Instant>) -> Duration {
+    deadline.map_or(INTERRUPT_WRITE_TIMEOUT, |deadline| {
+        INTERRUPT_WRITE_TIMEOUT.min(deadline.saturating_duration_since(tokio::time::Instant::now()))
+    })
+}
+
 pub enum WriteInterrupt {
     Interrupted { should_exit: bool },
     Failed(String),
@@ -345,6 +354,18 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .ok()
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_is_not_written_past_the_end_of_the_stop() {
+        let now = tokio::time::Instant::now();
+        assert_eq!(interrupt_write_limit(None), INTERRUPT_WRITE_TIMEOUT);
+        let far = now + INTERRUPT_WRITE_TIMEOUT * 2;
+        assert_eq!(interrupt_write_limit(Some(far)), INTERRUPT_WRITE_TIMEOUT);
+        let near = now + Duration::from_millis(20);
+        assert!(interrupt_write_limit(Some(near)) <= Duration::from_millis(20));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert_eq!(interrupt_write_limit(Some(near)), Duration::ZERO);
     }
 
     #[tokio::test]

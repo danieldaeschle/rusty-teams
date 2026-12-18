@@ -246,6 +246,14 @@ impl AgentRun {
         self.ended_at = Some(Utc::now());
     }
 
+    /// The state [`Self::mark_stop_unconfirmed`] leaves.
+    fn failed_with_stop_unconfirmed(&self) -> bool {
+        matches!(
+            &self.state,
+            RunState::Failed { message, .. } if *message == tr("agent_run.stop_unconfirmed")
+        )
+    }
+
     fn mark_stop_unconfirmed(&mut self) {
         let message = tr("agent_run.stop_unconfirmed");
         self.current_step = message.clone();
@@ -631,7 +639,7 @@ impl AgentRuns {
     }
 
     /// Records whether the process of `run_id` is known to be gone.
-    fn note_stop(&mut self, run_id: u64, confirmed: bool, cx: &App) {
+    fn note_stop(&mut self, run_id: u64, confirmed: bool, cx: &mut Context<Self>) {
         let Some(run) = self.run_mut(run_id) else {
             return;
         };
@@ -640,14 +648,27 @@ impl AgentRuns {
             return;
         }
         run.unconfirmed_stop = !confirmed;
+        let mut failed_now = false;
         if confirmed {
             // Gone: another process may get its id.
             run.process_id = None;
             run.process_identity = None;
+            // A run that failed only because its stop was not confirmed is a stopped one now.
+            // Whatever else it failed with stays.
+            if run.failed_with_stop_unconfirmed() {
+                run.current_step = tr("agents.run.stopped");
+                run.state = RunState::Stopped;
+            }
         } else if run.state == RunState::Stopped {
             run.mark_stop_unconfirmed();
+            failed_now = true;
         }
         self.persist(cx);
+        if failed_now {
+            // A stopped run was not announced when it ended. Its failure is, like any other.
+            cx.emit(AgentRunsEvent::Finished(run_id));
+        }
+        cx.notify();
     }
 
     /// Stops again every process of `session_id` whose stop was not confirmed, or is still under
@@ -1261,36 +1282,67 @@ impl AgentRuns {
                             .is_none_or(|sent_to| Some(sent_to) == destination.as_ref())
                 })
         } else {
-            // A session an API agent answered in is no session a command knows: it would be
-            // handed a follow-up to a conversation it never had. Runs saved before the address
-            // was have no mark and pass, like command sessions saved before the launch was.
-            // The last run that was started counts, as for an API agent above: where a command
-            // ran after the API agent, the session is the command's.
-            let from_api = self
-                .runs
-                .iter()
-                .rev()
-                .find(|earlier| {
-                    earlier.id != run.id && earlier.session_id == run.session_id && earlier.launched
-                })
-                .is_some_and(|earlier| {
-                    earlier.launched_as.is_none() && earlier.api_destination.is_some()
-                });
-            let started = self.started_run_of(run);
-            let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
-            // A command's session is on the system that started it: another distribution, say
-            // after the default one changed, has no such session and must not get the prompt.
-            let same_system = started
-                .launched_as
-                .as_ref()
-                .is_none_or(|launched| launched.environment == profile.environment.resolved());
-            !from_api && same_system && (!acp || launched_like(started, profile))
+            self.command_continues(run, Some(run.id), profile)
         };
         if compatible {
             Ok(())
         } else {
             Err(tr("agent_run.agent_changed"))
         }
+    }
+
+    /// The command `profile` can continue the session of `run`. `continuing` is the run that is
+    /// to do it, which says nothing about the session yet.
+    fn command_continues(
+        &self,
+        run: &AgentRun,
+        continuing: Option<u64>,
+        profile: &AgentProfile,
+    ) -> bool {
+        // A session an API agent answered in is no session a command knows: it would be
+        // handed a follow-up to a conversation it never had. Runs saved before the address
+        // was have no mark and pass, like command sessions saved before the launch was.
+        // The last run that was started counts, as for an API agent: where a command ran
+        // after the API agent, the session is the command's.
+        let from_api = self
+            .runs
+            .iter()
+            .rev()
+            .find(|earlier| {
+                Some(earlier.id) != continuing
+                    && earlier.session_id == run.session_id
+                    && earlier.launched
+            })
+            .is_some_and(|earlier| {
+                earlier.launched_as.is_none() && earlier.api_destination.is_some()
+            });
+        let started = self.started_run_of(run);
+        let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
+        // A command's session is on the system that started it: another distribution, say
+        // after the default one changed, has no such session and must not get the prompt.
+        let same_system = started
+            .launched_as
+            .as_ref()
+            .is_none_or(|launched| launched.environment == profile.environment.resolved());
+        !from_api && same_system && (!acp || launched_like(started, profile))
+    }
+
+    /// The runs of the agent, newest first, whose session a new message to the agent as it is
+    /// now could continue. A session the agent was edited away from is left out: the launch
+    /// would refuse it (`validate_continuation`), after the user picked it.
+    pub fn continuable_for_agent(&self, agent_id: &str) -> Vec<&AgentRun> {
+        let Some(profile) = self
+            .settings
+            .agents
+            .iter()
+            .find(|profile| profile.id == agent_id)
+        else {
+            return Vec::new();
+        };
+        self.for_agent(agent_id)
+            .into_iter()
+            .filter(|run| profile.is_chat() || self.command_continues(run, None, profile))
+            .collect()
     }
 
     fn launch_plan(&self, run: &AgentRun, prompt: &str, cx: &App) -> Result<Launch, String> {
@@ -3637,6 +3689,50 @@ pub(super) mod tests {
                     ..finished_run(7)
                 });
                 assert_eq!(follows(runs, "app-sid-3", &command), Ok(()));
+                // A session the API agent answered in first and a command ran in since is the
+                // command's: what it was started as is saved with its run.
+                let mut api_first = finished_run(8);
+                api_first.session_id = "app-sid-4".to_owned();
+                api_first.agent_id = api.id.clone();
+                api_first.launched = true;
+                api_first.launched_as = None;
+                api_first.api_destination = api.destination();
+                let mut command_since = finished_run(9);
+                command_since.session_id = "app-sid-4".to_owned();
+                command_since.agent_id = command.id.clone();
+                command_since.launched = true;
+                command_since.launched_as = Some(LaunchedAs {
+                    environment: agents::Environment::Host,
+                    acp: false,
+                    teams_mcp: false,
+                    destination: command.destination(),
+                    launch_marker: None,
+                });
+                runs.runs.push(api_first);
+                assert_eq!(follows(runs, "app-sid-4", &command), changed);
+                runs.runs.push(command_since);
+                assert_eq!(follows(runs, "app-sid-4", &command), Ok(()));
+
+                // The session picker offers what the launch would take: the ACP agent's own
+                // session, and not after the agent was edited to another command.
+                let offered = |runs: &AgentRuns| {
+                    runs.continuable_for_agent("acp-a")
+                        .iter()
+                        .map(|run| run.id)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(offered(runs), [1]);
+                let edit = |runs: &mut AgentRuns, revision: u64| {
+                    runs.settings
+                        .agents
+                        .iter_mut()
+                        .find(|profile| profile.id == "acp-a")
+                        .unwrap()
+                        .destination_revision = revision;
+                };
+                edit(runs, acp_profile.destination_revision + 1);
+                assert!(offered(runs).is_empty());
+                edit(runs, acp_profile.destination_revision);
 
                 runs.retry(2, cx).unwrap()
             })
