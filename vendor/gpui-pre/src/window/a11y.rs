@@ -221,6 +221,12 @@ impl A11y {
         self.active_this_frame
     }
 
+    /// Acts as if an assistive technology connected; the next frame builds a tree.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn activate_for_test(&self) {
+        self.active_flag.store(true, Ordering::SeqCst);
+    }
+
     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
         self.focus_ids.insert(node_id, focus_id);
     }
@@ -246,9 +252,9 @@ impl A11y {
             // later focus on a node-less element logs again.
             self.last_focus_without_node = None;
             self.nodes.set_focus(node_id);
-        } else {
+        } else if self.nodes.focus.is_none() {
             // The element registered a focus handle and an id, but never got a
-            // node because it has no role.
+            // node because it has no role, and no outer element stands in for it.
             if let Some(focus_id) = self.focus_ids.get(&node_id).copied() {
                 self.note_focus_without_node(focus_id, "it has an id but no role");
             }

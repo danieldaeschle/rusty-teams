@@ -791,6 +791,13 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Report this element to assistive technology as the focused one while
+    /// `focus_handle` has focus, for a control whose focus lives in an inner element.
+    fn a11y_focused_by(mut self, focus_handle: &FocusHandle) -> Self {
+        self.interactivity().a11y_focus_source = Some(focus_handle.clone());
+        self
+    }
+
     /// Set whether this element is a tab stop.
     ///
     /// When false, the element remains in tab-index order but cannot be reached via keyboard navigation.
@@ -2196,6 +2203,7 @@ pub struct Interactivity {
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
     pub(crate) report_active_descendant_focus: bool,
+    pub(crate) a11y_focus_source: Option<FocusHandle>,
     pub(crate) override_role: Option<accesskit::Role>,
     pub(crate) aria: AriaProperties,
 
@@ -2343,6 +2351,16 @@ impl Interactivity {
                         .a11y
                         .note_focus_without_node(focus_handle.id, "it has no element id");
                 }
+            }
+        }
+
+        if let (Some(source), Some(global_id)) = (self.a11y_focus_source.as_ref(), global_id)
+            && window.a11y.is_active()
+        {
+            let node_id = global_id.accesskit_node_id();
+            window.a11y.set_focusable(node_id, source.id);
+            if source.is_focused(window) {
+                window.a11y.set_focus(node_id);
             }
         }
 

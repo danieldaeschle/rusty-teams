@@ -316,6 +316,37 @@ mod keys {
         assert_eq!(value, "X");
     }
 
+    // Dictation apps such as Spokenly paste only when the focused element is a text field.
+    #[gpui_kit::test]
+    fn accessibility_reports_the_message_box_as_focused(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, composer) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, mode));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Composer::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let tree = cx
+            .update_window(handle, |_, window, cx| {
+                window.activate_a11y_for_test();
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+                window.render_frame(cx);
+                window.debug_a11y_tree_json()
+            })
+            .unwrap()
+            .expect("an accessibility tree");
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let focused = tree["gpui_focus"].as_str().expect("a focused node");
+        let role = &tree["nodes"][focused]["aria"]["role"];
+        assert_eq!(role, "MultilineTextInput", "{tree:#}");
+    }
+
     struct Typist<'a> {
         cx: &'a mut TestAppContext,
         handle: gpui_kit::AnyWindowHandle,
