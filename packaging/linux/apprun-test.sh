@@ -194,6 +194,36 @@ done
 rm -rf "$XDG_DATA_HOME"
 "$APPDIR/AppRun" >/dev/null
 
+# Seeing the AppImage in an argument, a longer name, or a desktop action
+# does not mean that this entry starts it from the menu.
+ext="$XDG_DATA_HOME/applications/custom.desktop"
+for other in "Exec=/bin/echo \"$APPIMAGE\"" "Exec=\"$APPIMAGE.previous\"" \
+  "Exec=env NOTE=\"$APPIMAGE\" /bin/echo" \
+  "$(printf 'Exec=/bin/echo\n[Desktop Action Inspect]\nExec="%s"' "$APPIMAGE")"; do
+  printf '[Desktop Entry]\nType=Application\nName=Other\n%s\n' "$other" >"$ext"
+  "$APPDIR/AppRun" >/dev/null
+  [[ -f "$DESKTOP" ]] || fail "unrelated launcher suppressed Rusty Teams: $other"
+done
+
+# Gear Lever prepends env and shell-quotes paths with spaces. Extra flags
+# belong to the external entry; AppRun must leave that entry intact.
+for command in "\"$APPIMAGE\" --demo" "env THEME=dark DESKTOPINTEGRATION=1 '$APPIMAGE' %U"; do
+  printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s\n' "$command" >"$ext"
+  cp "$ext" "$TMP/custom-before"
+  "$APPDIR/AppRun" >/dev/null
+  [[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for $command"
+  cmp -s "$ext" "$TMP/custom-before" || fail "altered external launcher"
+  rm "$ext"
+  "$APPDIR/AppRun" >/dev/null
+done
+
+# A desktop entry copied with DOS line endings is still loadable by GIO.
+printf '[Desktop Entry]\r\nType=Application\r\nName=Custom\r\nExec="%s"\r\n' "$APPIMAGE" >"$ext"
+"$APPDIR/AppRun" >/dev/null
+[[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for a CRLF desktop entry"
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
+
 # 6. External AppImage integrator: if another .desktop file in $XDG_DATA_HOME/applications
 #    already launches this AppImage (e.g. AppImageLauncher's appimagekit-*.desktop), AppRun removes
 #    its own duplicate .desktop entry while keeping the hicolor icons installed.
