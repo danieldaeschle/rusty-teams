@@ -386,6 +386,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             app_menu::bind_keys(cx);
             bind_keys(cx);
+            views::keyboard_layout::follow_layout_changes(cx);
             let mut events = None;
             let guests = session.guests();
             let state = cx.new(|_| {

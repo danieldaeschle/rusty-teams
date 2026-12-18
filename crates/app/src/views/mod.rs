@@ -68,6 +68,7 @@ pub mod image_viewer;
 pub mod image_viewer_host;
 pub mod join_dialog;
 pub mod jumbo_emoji;
+pub mod keyboard_layout;
 mod last_views;
 pub mod lightbox;
 pub mod link_preview;
