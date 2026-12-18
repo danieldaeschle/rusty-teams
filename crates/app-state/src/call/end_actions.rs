@@ -165,37 +165,25 @@ mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::Store;
 
-    use super::super::end_screen::{CallEndScreen, EndCause};
-    use super::super::model::CallKind;
     use crate::app_state::{AppState, Mode};
 
     const CHANNEL: &str = "19:channel@thread.tacv2";
 
-    fn dropped_channel_meeting(cx: &mut TestAppContext) -> Entity<AppState> {
+    fn app(cx: &mut TestAppContext) -> Entity<AppState> {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let mode = Mode {
-            demo: true,
-            ..Mode::default()
-        };
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
-        app.update(cx, |state, _| {
-            state.call_end = Some(CallEndScreen {
-                cause: EndCause::Dropped,
-                kind: CallKind::Meeting,
-                title: "General".to_owned(),
-                conversation_id: Some(CHANNEL.to_owned()),
-                meeting_target: Some(MeetingTarget {
-                    thread_id: CHANNEL.to_owned(),
-                    message_id: None,
-                    tenant_id: "tenant".to_owned(),
-                    organizer_id: "me".to_owned(),
-                    meeting_data: None,
-                }),
-                peer: None,
-            });
-        });
-        app
+        cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())))
+    }
+
+    /// The meeting a channel meeting we started is joined again with, before its post arrived.
+    fn left_target() -> MeetingTarget {
+        MeetingTarget {
+            thread_id: CHANNEL.to_owned(),
+            message_id: None,
+            tenant_id: "tenant".to_owned(),
+            organizer_id: "me".to_owned(),
+            meeting_data: None,
+        }
     }
 
     fn running(organizer: &str) -> LiveMeeting {
@@ -211,54 +199,60 @@ mod tests {
         }
     }
 
-    fn rejoined_post(app: &Entity<AppState>, cx: &mut TestAppContext) -> Option<String> {
-        app.update(cx, |state, cx| state.retry_call_end(cx));
+    /// What a rejoin joins, without starting a call: `None` when no running meeting of ours is
+    /// known (the lookup or a new start follows), else the post id of the one found.
+    fn rejoin_post(app: &Entity<AppState>, cx: &mut TestAppContext) -> Option<Option<String>> {
         app.read_with(cx, |state, _| {
-            let call = state.call.as_ref().expect("rejoined");
-            let target = call.meeting_target.as_ref().expect("meeting target");
-            assert_eq!(target.thread_id, CHANNEL);
-            target.message_id.clone()
+            state
+                .organizer_running_meeting(&left_target())
+                .map(|target| {
+                    assert_eq!(target.thread_id, CHANNEL);
+                    target.message_id
+                })
         })
     }
 
     #[gpui_kit::test]
     fn rejoining_before_the_post_arrived_joins_our_running_meeting(cx: &mut TestAppContext) {
-        let app = dropped_channel_meeting(cx);
+        let app = app(cx);
         app.update(cx, |state, _| {
             state
                 .live_meetings
                 .insert(CHANNEL.to_owned(), running("ME"));
         });
-        assert_eq!(rejoined_post(&app, cx).as_deref(), Some("1790000000000"));
+        assert_eq!(
+            rejoin_post(&app, cx),
+            Some(Some("1790000000000".to_owned()))
+        );
     }
 
     #[gpui_kit::test]
     fn rejoining_while_the_live_state_has_no_post_yet_keeps_waiting_for_it(
         cx: &mut TestAppContext,
     ) {
-        let app = dropped_channel_meeting(cx);
+        let app = app(cx);
         app.update(cx, |state, _| {
             let mut meeting = running("me");
             meeting.message_id = Some("0".to_owned());
             state.live_meetings.insert(CHANNEL.to_owned(), meeting);
         });
-        assert_eq!(rejoined_post(&app, cx), None);
+        assert_eq!(rejoin_post(&app, cx), Some(None));
     }
 
     #[gpui_kit::test]
     fn rejoining_does_not_enter_a_meeting_someone_else_runs(cx: &mut TestAppContext) {
-        let app = dropped_channel_meeting(cx);
+        let app = app(cx);
         app.update(cx, |state, _| {
             state
                 .live_meetings
                 .insert(CHANNEL.to_owned(), running("someone"));
         });
-        assert_eq!(rejoined_post(&app, cx), None);
+        assert_eq!(rejoin_post(&app, cx), None);
     }
 
     #[gpui_kit::test]
     fn rejoining_without_a_running_meeting_starts_it_again(cx: &mut TestAppContext) {
-        let app = dropped_channel_meeting(cx);
-        assert_eq!(rejoined_post(&app, cx), None);
+        let app = app(cx);
+        assert_eq!(rejoin_post(&app, cx), None);
     }
 }

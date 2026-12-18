@@ -204,34 +204,47 @@ impl AppState {
             return;
         };
         let thread_id = channel_id.to_owned();
+        let generation = self.prejoin_count;
         self.meet_now_pending = true;
         let receiver = runtime::spawn(async move { engine.my_tenant_id().await });
         cx.spawn(async move |this, cx| {
             let tenant_id = receiver.await.ok().and_then(Result::ok);
             this.update(cx, |state, cx| {
-                state.meet_now_pending = false;
-                match tenant_id {
-                    Some(tenant_id) => state.join_resolved_meeting(
-                        MeetingTarget {
-                            thread_id,
-                            message_id: None,
-                            tenant_id,
-                            organizer_id,
-                            meeting_data: None,
-                        },
-                        JoinMode::Prejoin,
-                        cx,
-                    ),
-                    None => state.raise_notice(
-                        app_base::ui_locale::tr("calls.notice.meet_now_failed"),
-                        None,
-                        cx,
-                    ),
-                }
+                let target = tenant_id.map(|tenant_id| MeetingTarget {
+                    thread_id,
+                    message_id: None,
+                    tenant_id,
+                    organizer_id,
+                    meeting_data: None,
+                });
+                state.finish_channel_meeting_lookup(generation, target, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The tenant lookup of "Meet now" in a channel ended. A call or another prejoin that
+    /// started meanwhile wins: the lookup is dropped instead of replacing it.
+    fn finish_channel_meeting_lookup(
+        &mut self,
+        generation: u64,
+        target: Option<MeetingTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        self.meet_now_pending = false;
+        if self.call.is_some() || self.prejoin_count != generation {
+            cx.notify();
+            return;
+        }
+        match target {
+            Some(target) => self.join_resolved_meeting(target, JoinMode::Prejoin, cx),
+            None => self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.meet_now_failed"),
+                None,
+                cx,
+            ),
+        }
     }
 
     pub fn start_meet_now(&mut self, cx: &mut Context<Self>) {
@@ -329,6 +342,44 @@ mod tests {
             assert_eq!(join.target.message_id, None);
             assert_eq!(join.conversation_id.as_deref(), Some(channel));
             assert!(state.call.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_late_channel_meeting_lookup_does_not_replace_another_prejoin(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        let lookup_target = |thread_id: &str| calling::MeetingTarget {
+            thread_id: thread_id.to_owned(),
+            message_id: None,
+            tenant_id: "demo-tenant".to_owned(),
+            organizer_id: "demo-organizer".to_owned(),
+            meeting_data: None,
+        };
+        let first = "19:first@thread.tacv2";
+        let other = "19:other@thread.tacv2";
+        app.update(cx, |state, cx| {
+            // Meet now in the first channel waits for the tenant; meanwhile another prejoin opens.
+            let generation = state.prejoin_count;
+            state.start_channel_meeting(other, cx);
+            state.meet_now_pending = true;
+            state.finish_channel_meeting_lookup(generation, Some(lookup_target(first)), cx);
+            assert!(!state.meet_now_pending);
+            let join = &state.prejoin.as_ref().expect("prejoin").join;
+            assert_eq!(join.target.thread_id, other);
+        });
+        app.update(cx, |state, cx| {
+            state.prejoin = None;
+            let generation = state.prejoin_count;
+            state.meet_now_pending = true;
+            state.finish_channel_meeting_lookup(generation, Some(lookup_target(first)), cx);
+            let join = &state.prejoin.as_ref().expect("prejoin").join;
+            assert_eq!(join.target.thread_id, first);
         });
     }
 
