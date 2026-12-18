@@ -1100,3 +1100,10 @@ fn a_pasted_table_with_broken_cell_formats_or_ragged_rows_is_fitted() {
     assert!(table.cell_marks(crate::table::Cell::new(0, 1)).is_empty());
     assert!(draft.to_html().contains("<b>é</b>"));
 }
+
+#[test]
+fn an_empty_or_reversed_mark_range_stays_empty_instead_of_growing_to_a_character() {
+    assert_eq!(range_within("é", &(1..1)), None);
+    assert_eq!(range_within("😀", &(2..1)), None);
+    assert_eq!(range_within("é", &(1..2)), Some(0..2));
+}

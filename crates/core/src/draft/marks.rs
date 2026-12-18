@@ -321,6 +321,9 @@ impl Draft {
 /// A mark range from outside the draft (clipboard metadata, a stored message) fitted to the
 /// text it belongs to: inside it and on whole characters, or `None` when nothing is left.
 pub(crate) fn range_within(text: &str, range: &Range<usize>) -> Option<Range<usize>> {
+    if range.is_empty() {
+        return None;
+    }
     let mut start = range.start.min(text.len());
     while !text.is_char_boundary(start) {
         start -= 1;
