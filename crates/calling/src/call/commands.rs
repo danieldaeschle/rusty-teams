@@ -113,7 +113,6 @@ pub(super) async fn on_command(
                 None,
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
@@ -173,27 +172,19 @@ pub(super) async fn on_command(
                     ),
                     true,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
             }
         }
-        Some(CallCommand::SetMicSettings(settings)) if !s.audio_disabled => {
-            let device_track_changed = s.mic_settings.ml_noise_suppression()
-                != settings.ml_noise_suppression()
-                || s.mic_settings.device_track_options() != settings.device_track_options();
+        Some(CallCommand::SetMicSettings(settings)) => {
             s.mic_settings = settings;
             if let Some(audio) = live.audio.as_ref() {
-                s.track = audio.device_track(s.mic_settings).clone();
+                audio.set_mic_settings(settings);
             }
-            if s.mic.pending() && s.software_audio.is_none() {
-                // The call below would open the microphone now; `settle_microphone` does it later
-                // with these settings.
-                if let Err(error) = swap_audio_track(&s.current.peer, &s.track) {
-                    timeline.record("microphone track not swapped", error.to_string());
-                }
-                crate::noise_stage::apply_for_outgoing(s.mic_settings, true);
+            if s.audio_disabled || (s.mic.pending() && s.software_audio.is_none()) {
+                // The call below would open the microphone now. A listen-only call never opens it,
+                // and for a pending one `settle_microphone` does it later with these settings.
                 return Ok(DriveStep::Stay);
             }
             sync_software_audio(
@@ -210,16 +201,11 @@ pub(super) async fn on_command(
                     &s.local_video,
                     live.audio.as_ref(),
                 ),
-                device_track_changed,
+                false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
-        }
-        Some(CallCommand::SetMicSettings(settings)) => {
-            s.mic_settings = settings;
-            crate::noise_stage::apply_for_outgoing(s.mic_settings, false);
         }
         Some(CallCommand::SelectOutput(choice)) => {
             if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
@@ -538,7 +524,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -569,7 +554,6 @@ pub(super) async fn on_command(
                         ),
                         false,
                         &mut s.software_audio,
-                        s.mic_settings,
                         control,
                         timeline,
                     );
@@ -629,7 +613,6 @@ pub(super) async fn on_command(
                             ),
                             false,
                             &mut s.software_audio,
-                            s.mic_settings,
                             control,
                             timeline,
                         );
@@ -723,7 +706,6 @@ pub(super) async fn on_command(
                             ),
                             false,
                             &mut s.software_audio,
-                            s.mic_settings,
                             control,
                             timeline,
                         );
@@ -754,7 +736,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -781,7 +762,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -809,7 +789,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -832,7 +811,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -858,7 +836,6 @@ pub(super) async fn on_command(
                 ),
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );

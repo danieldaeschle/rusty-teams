@@ -878,6 +878,8 @@ impl AppState {
                 call.pictures.apply(&call.video, cx);
                 drop_stopped_media(call, cx);
             }
+            // Mic settings changed during the consult call reached only that call.
+            self.send_call_command(CallCommand::SetMicSettings(self.call_mic));
         }
         self.stop_system_mic();
         match (next_move, end_screen) {

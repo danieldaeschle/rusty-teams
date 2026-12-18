@@ -105,6 +105,8 @@ impl AppState {
         if call.consult.is_none() {
             return;
         }
+        // Mic settings changed during the consult call reached only that call.
+        send_to(held, CallCommand::SetMicSettings(self.call_mic));
         send_to(held, CallCommand::Hold(false));
         send_to(call, CallCommand::Hangup);
     }
@@ -428,11 +430,41 @@ mod tests {
         });
         assert_eq!(
             held_control.try_recv_command(),
+            Some(CallCommand::SetMicSettings(calling::MicSettings::default()))
+        );
+        assert_eq!(
+            held_control.try_recv_command(),
             Some(CallCommand::Hold(false))
         );
         assert_eq!(
             consult_control.try_recv_command(),
             Some(CallCommand::Hangup)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn mic_settings_changed_during_the_consult_reach_the_held_call_when_it_is_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, mut held_control, mut consult_control) = consulting(cx);
+        let changed = calling::MicSettings {
+            auto_gain: false,
+            ..calling::MicSettings::default()
+        };
+        cx.update(|cx| app.update(cx, |state, cx| state.set_call_mic(changed, cx)));
+        assert_eq!(
+            consult_control.try_recv_command(),
+            Some(CallCommand::SetMicSettings(changed))
+        );
+        assert_eq!(held_control.try_recv_command(), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(CONSULT_ID, ended(), cx)
+            })
+        });
+        assert_eq!(
+            held_control.try_recv_command(),
+            Some(CallCommand::SetMicSettings(changed))
         );
     }
 

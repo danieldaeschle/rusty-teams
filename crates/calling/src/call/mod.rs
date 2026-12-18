@@ -1807,6 +1807,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_opus_send_quality_of_an_incoming_call_stays_out_of_our_answer() {
+        let offer =
+            from_teams_offer(include_str!("../../tests/fixtures/teams_p2p_offer.sdp")).unwrap();
+        let opus = offer
+            .browser_sdp
+            .lines()
+            .find(|line| line.starts_with("a=fmtp:102 "))
+            .unwrap();
+        assert!(opus.contains("maxaveragebitrate=48000") && opus.contains("useinbandfec=1"));
+        assert!(opus.contains("maxplaybackrate=16000"), "Teams' own limit");
+
+        let peer = devices::shared_factory()
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        peer.set_remote_description(parse_sdp(&offer.browser_sdp, SdpType::Offer).unwrap())
+            .await
+            .unwrap();
+        let answer = peer.create_answer(AnswerOptions::default()).await.unwrap();
+        peer.close();
+        assert!(answer.to_string().contains(" opus/48000/2"));
+        assert!(!answer.to_string().contains("maxaveragebitrate"));
+    }
+
+    #[tokio::test]
     async fn ice_restart_rotates_credentials_on_established_media_legs() {
         use libwebrtc::audio_source::native::NativeAudioSource;
         use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;

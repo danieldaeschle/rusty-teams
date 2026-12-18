@@ -141,7 +141,7 @@ pub(super) fn apply_mute(
     control: &CallControl,
 ) -> bool {
     let effect = MuteEffect::for_muted(command.target(currently_muted));
-    audio.set_device_tracks_enabled(effect.track_enabled);
+    audio.set_track_enabled(effect.track_enabled);
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(effect.muted);
     }
@@ -166,7 +166,7 @@ pub(super) fn silence_for_server_mute(
     control: &CallControl,
 ) {
     let effect = MuteEffect::for_muted(true);
-    audio.set_device_tracks_enabled(effect.track_enabled);
+    audio.set_track_enabled(effect.track_enabled);
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(true);
     }
@@ -181,7 +181,7 @@ pub(super) fn silence_for_hold(
 ) {
     let silent = on_hold || muted;
     if let Some(audio) = audio {
-        audio.set_device_tracks_enabled(MuteEffect::for_muted(silent).track_enabled);
+        audio.set_track_enabled(MuteEffect::for_muted(silent).track_enabled);
     }
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(silent);
@@ -257,13 +257,11 @@ pub(super) fn sync_software_audio(
     wanted: Option<SoftwareAudioPlan>,
     restart: bool,
     software_audio: &mut Option<SoftwareAudio>,
-    mic_settings: MicSettings,
     control: &CallControl,
     timeline: &Timeline,
 ) {
     let running = software_audio.as_ref().map(|audio| audio.plan);
     if running == wanted && !restart {
-        crate::noise_stage::apply_for_outgoing(mic_settings, software_audio.is_none());
         return;
     }
     if running.is_some() {
@@ -274,7 +272,6 @@ pub(super) fn sync_software_audio(
     let Some(plan) = wanted else {
         restore_device_track(factory, input, peer, device_track, timeline);
         control.send(CallUpdate::ShareSound(false));
-        crate::noise_stage::apply_for_outgoing(mic_settings, true);
         return;
     };
     let started = SoftwareAudio::start(
@@ -323,7 +320,6 @@ pub(super) fn sync_software_audio(
             control.send(CallUpdate::Notice(notice.into()));
         }
     }
-    crate::noise_stage::apply_for_outgoing(mic_settings, software_audio.is_none());
 }
 
 pub(super) async fn record_track(
