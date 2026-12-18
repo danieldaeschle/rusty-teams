@@ -72,11 +72,10 @@ const COMPACT_PLATE_BELOW: f32 = 200.;
 const BADGES_ABOVE_PLATE_MIN: f32 = 64.;
 /// Gap between an avatar and the name below it.
 const AVATAR_NAME_GAP: f32 = 12.;
-/// One line of the 14 px name and of the 12 px caption below an avatar.
-const NAME_LINE: f32 = 24.;
-const CAPTION_LINE: f32 = 21.;
-/// Room kept free above and below the avatar and its name.
-const AVATAR_TILE_MARGIN: f32 = 8.;
+/// One line of the 14 px name below an avatar, and of the 12 px caption with its 2 px gap, at
+/// GPUI's default line height of 1.618.
+const NAME_LINE: f32 = 23.;
+const CAPTION_LINE: f32 = 22.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
 /// The share menu keeps at least this much height for the list in a very short window.
@@ -379,6 +378,7 @@ fn name_plate(
     }
     h_flex()
         .absolute()
+        .overflow_hidden()
         .left(px(plate.inset))
         .bottom(px(plate.inset))
         .max_w(px(max_width.max(0.)))
@@ -393,15 +393,14 @@ fn name_plate(
         .text_color(theme::white())
         .children(badges)
         .child(div().min_w_0().truncate().child(name.to_owned()))
-        .children(caption.map(|caption| div().flex_none().child(caption)))
+        .children(caption.map(|caption| div().min_w_0().overflow_hidden().child(caption)))
 }
 
 /// Whether the avatar, its ring, the name and the caption fit stacked in the tile.
 fn name_fits_below_avatar(size: TileSize, caption: bool) -> bool {
     let ring = 2. * (RING_GAP + RING_WIDTH);
     let caption = if caption { CAPTION_LINE } else { 0. };
-    size.height
-        >= size.avatar + ring + AVATAR_NAME_GAP + NAME_LINE + caption + 2. * AVATAR_TILE_MARGIN
+    size.height >= size.avatar + ring + AVATAR_NAME_GAP + NAME_LINE + caption
 }
 
 /// Wider than any tile.
@@ -2200,13 +2199,16 @@ mod tests {
         assert!(!name_fits_below_avatar(short, false));
         let tall = TileSize::sixteen_by_nine(640.);
         assert!(name_fits_below_avatar(tall, true));
-        let between = TileSize {
-            width: 160.,
-            height: 120.,
-            avatar: 47.,
-        };
+        let between = TileSize::sixteen_by_nine(160.);
         assert!(name_fits_below_avatar(between, false));
         assert!(!name_fits_below_avatar(between, true));
+        // A share gallery tile, whose name fitted below the avatar before.
+        let share_gallery = TileSize {
+            width: 186.,
+            height: 104.6,
+            avatar: 43.9,
+        };
+        assert!(name_fits_below_avatar(share_gallery, false));
     }
 
     #[test]
