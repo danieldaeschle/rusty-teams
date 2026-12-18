@@ -116,6 +116,8 @@ pub enum BackendEvent {
     /// Microsoft refused the open guest org's tokens while the home org still signs in.
     GuestOrgRefused(String),
     OrgMessage(crate::org_watch::OrgMessage),
+    /// The guest account was removed from this org (AADSTS50020): drop it from the org list.
+    OrgGone(String),
     /// Another org refuses to renew its session (`needed`), or works again.
     OrgSignIn {
         org_id: String,
@@ -157,6 +159,7 @@ impl BackendEvent {
             BackendEvent::GuestOrgRefused(_) => "GuestOrgRefused".into(),
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
             BackendEvent::OrgSignIn { .. } => "OrgSignIn".into(),
+            BackendEvent::OrgGone(_) => "OrgGone".into(),
             BackendEvent::SwitchToPersonal => "SwitchToPersonal".into(),
             BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),
@@ -295,6 +298,10 @@ fn connection_after_sync(live_refused: bool, renewal: &RenewalWait) -> Connectio
     } else {
         ConnectionState::Online
     }
+}
+
+fn account_removed(error: &teams_core::Error) -> bool {
+    matches!(error, teams_core::Error::Graph(graph::Error::Session(inner)) if inner.account_removed())
 }
 
 fn refresh_refused(error: &teams_core::Error) -> bool {
@@ -902,6 +909,20 @@ async fn refresh_loop(
             Err(error) => {
                 clock.record(resync, started, false, false);
                 sync_failing = true;
+                if let Some((tenant, _)) = &open_guest
+                    && account_removed(&error)
+                {
+                    crate::diagnostics::record(format!(
+                        "orgs: the guest org removed the account: {error}"
+                    ));
+                    let _ = events.send(BackendEvent::OrgGone(tenant.clone()));
+                    // No more refreshes: the org stays open only until its call is done. The other
+                    // loops of this org (live updates, the call's events) run on until it closes.
+                    while !events.is_closed() {
+                        tokio::time::sleep(CONNECT_RETRY).await;
+                    }
+                    return;
+                }
                 // The plain sign-in window shows the home org's Teams and closes again, so the guest org needs its own.
                 if let Some((tenant, home)) = &open_guest
                     && refresh_refused(&error)
