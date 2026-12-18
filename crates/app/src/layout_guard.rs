@@ -1093,6 +1093,22 @@ mod frames {
         visual.dispatch_action(GoBack);
         assert!(state.read_with(&visual, |state, _| !state.new_chat));
         assert_eq!(shown(&mut visual).tab, "calendar");
+        // Forward with nowhere to go leaves the new chat open.
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoForward);
+        visual.run_until_parked();
+        assert!(state.read_with(&visual, |state, _| state.new_chat));
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual).tab, "calendar");
+        // Forward over a new chat closes it and lands on the next place, Calendar.
+        visual.dispatch_action(GoBack);
+        assert_eq!(shown(&mut visual).conversation_id.as_deref(), Some(chat));
+        state.update(&mut visual, |state, cx| state.start_new_chat(cx));
+        visual.run_until_parked();
+        visual.dispatch_action(GoForward);
+        assert!(state.read_with(&visual, |state, _| !state.new_chat));
+        assert_eq!(shown(&mut visual).tab, "calendar");
     }
 
     #[gpui_kit::test]
