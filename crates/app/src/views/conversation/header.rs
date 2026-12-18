@@ -299,25 +299,31 @@ impl ConversationView {
         let draggable = self.popped_out && cfg!(target_os = "linux");
         let overflow = self.header_overflows();
         // Measured only while every button shows, see `HeaderFit`.
-        let fit = self.header_chat_id().filter(|_| !overflow).map(|chat_id| {
-            if self.header_fit.measure_for(chat_id) {
-                window.request_animation_frame();
-            }
-            &self.header_fit
-        });
+        let fit = self
+            .foldable_chat_id()
+            .filter(|_| !overflow)
+            .map(|chat_id| {
+                if self.header_fit.measure(chat_id) {
+                    window.request_animation_frame();
+                }
+                &self.header_fit
+            });
         let inline_tabs = tabs.map(|tabs| {
+            let tabs = match fit {
+                Some(fit) => h_flex()
+                    .relative()
+                    .h_full()
+                    .flex_none()
+                    .child(tabs)
+                    .child(fit.record_tabs())
+                    .into_any_element(),
+                None => tabs,
+            };
             h_flex()
                 .relative()
                 .h_full()
                 .flex_1()
-                .child(
-                    h_flex()
-                        .relative()
-                        .h_full()
-                        .flex_none()
-                        .child(tabs)
-                        .children(fit.map(HeaderFit::record_tabs)),
-                )
+                .child(tabs)
                 .when(draggable, |row| row.child(drag_area(div().flex_1())))
                 .children(fit.map(HeaderFit::record_tabs_slot))
         });

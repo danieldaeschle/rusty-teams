@@ -22,6 +22,7 @@ use crate::views::widgets::{icon, menu_icon, symbol};
 
 pub const CHAT_HEADER_MORE_TAG: &str = "chat-header-more";
 pub const CHAT_HEADER_TITLE_TAG: &str = "chat-header/title";
+pub const CHAT_HEADER_FIND_TAG: &str = "chat-header/find";
 pub const CHANNEL_HEADER_MORE_TAG: &str = "channel-header-more";
 const SCHEDULE_MEETING_LABEL: &str = "conversation.header.schedule_meeting";
 const BUTTON_SIZE: f32 = 32.;
@@ -29,7 +30,7 @@ const HEADER_COMPACT_WIDTH: f32 = 480.;
 const COUNT_GLYPH: f32 = 16.;
 
 impl ConversationView {
-    pub(super) fn header_chat_id(&self) -> Option<&str> {
+    fn header_chat_id(&self) -> Option<&str> {
         match &self.current.as_ref()?.selection {
             Selection::Chat(chat_id) if !self.draft_active => Some(chat_id),
             _ => None,
@@ -40,6 +41,7 @@ impl ConversationView {
         self.header_chat_id().filter(|_| !self.pinned)?;
         Some(
             Button::new("chat-find")
+                .debug_selector(|| CHAT_HEADER_FIND_TAG.into())
                 .icon(IconName::Search)
                 .ghost()
                 .size(px(BUTTON_SIZE))
@@ -86,18 +88,26 @@ impl ConversationView {
         )
     }
 
+    /// The chat whose header can fold its buttons into the More menu.
+    pub(super) fn foldable_chat_id(&self) -> Option<&str> {
+        self.header_chat_id()
+            .filter(|_| !self.popped_out && !self.pinned)
+    }
+
     pub(super) fn header_overflows(&self) -> bool {
         let width = self.header_width.get();
-        let Some(chat_id) = self.header_chat_id() else {
+        let Some(chat_id) = self.foldable_chat_id() else {
             return false;
         };
+        let title = self
+            .current
+            .as_ref()
+            .map_or("", |current| current.title.as_str());
         width > 0.
-            && !self.popped_out
-            && !self.pinned
             && (width < HEADER_COMPACT_WIDTH
                 || self
                     .header_fit
-                    .needed_width(chat_id)
+                    .needed_width(chat_id, title)
                     .is_some_and(|needed| width < needed))
     }
 

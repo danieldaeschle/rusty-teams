@@ -39,6 +39,7 @@ mod absence;
 mod appear_tracker;
 mod header;
 mod header_fit;
+pub(crate) use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod jump;
 mod notes_space;
 mod open;

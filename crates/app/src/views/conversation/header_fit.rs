@@ -1,21 +1,25 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::*;
 
 use super::{HEADER_GAP, HEADER_PADDING};
+use crate::views::channel_tabs::header_title_width;
 
 /// The title keeps at least this much room before the chat header folds its buttons into the
-/// More menu.
-pub(super) const TITLE_MIN_WIDTH: f32 = 120.;
+/// More menu. A shorter title keeps its own width.
+pub(crate) const TITLE_MIN_WIDTH: f32 = 120.;
 
 /// What the chat header needs to show every button and still leave the title readable.
 ///
-/// Measured only while the header shows every button, so the folded header keeps the width the
-/// full one needs and does not flip back and forth.
+/// Measured only while the header shows every button, so a folded header keeps the width the
+/// full one needs and does not flip back and forth. Each chat keeps its own width, so going back
+/// to a chat folds its header from the first frame.
 #[derive(Default)]
 pub(super) struct HeaderFit {
-    chat_id: RefCell<Option<String>>,
+    measuring: RefCell<Option<String>>,
+    needed: RefCell<HashMap<String, f32>>,
     header_left: Rc<Cell<f32>>,
     title: Rc<Cell<f32>>,
     tabs_slot: Rc<Cell<f32>>,
@@ -24,24 +28,31 @@ pub(super) struct HeaderFit {
 }
 
 impl HeaderFit {
-    /// Width the header needs to show every button, or `None` before `chat_id` was measured.
-    pub(super) fn needed_width(&self, chat_id: &str) -> Option<f32> {
-        if self.chat_id.borrow().as_deref() != Some(chat_id) || self.content_end.get() <= 0. {
-            return None;
+    /// Width the header of `chat_id` needs to show every button, or `None` before it was drawn
+    /// in full once.
+    pub(super) fn needed_width(&self, chat_id: &str, title: &str) -> Option<f32> {
+        if self.measuring.borrow().as_deref() == Some(chat_id) && self.content_end.get() > 0. {
+            let content = self.content_end.get() - self.header_left.get() + HEADER_PADDING;
+            let tab_slack = (self.tabs_slot.get() - self.tabs.get()).max(0.);
+            self.needed
+                .borrow_mut()
+                .insert(chat_id.to_owned(), content - self.title.get() - tab_slack);
         }
-        let content = self.content_end.get() - HEADER_GAP - self.header_left.get() + HEADER_PADDING;
-        let tab_slack = (self.tabs_slot.get() - self.tabs.get()).max(0.);
-        Some(content - self.title.get() - tab_slack + TITLE_MIN_WIDTH)
+        let title_room = header_title_width(title).min(TITLE_MIN_WIDTH);
+        self.needed
+            .borrow()
+            .get(chat_id)
+            .map(|without_title| without_title + title_room)
     }
 
     /// Marks the coming measurements as belonging to `chat_id`. True when that is a change, so
     /// the caller draws once more with the new widths.
-    pub(super) fn measure_for(&self, chat_id: &str) -> bool {
-        let mut measured = self.chat_id.borrow_mut();
-        if measured.as_deref() == Some(chat_id) {
+    pub(super) fn measure(&self, chat_id: &str) -> bool {
+        let mut measuring = self.measuring.borrow_mut();
+        if measuring.as_deref() == Some(chat_id) {
             return false;
         }
-        *measured = Some(chat_id.to_owned());
+        *measuring = Some(chat_id.to_owned());
         self.content_end.set(0.);
         true
     }
@@ -63,13 +74,14 @@ impl HeaderFit {
     }
 
     /// A zero-width last child: its left edge is where the header's content ends, also when the
-    /// content runs past the header.
+    /// content runs past the header. The negative margin takes back the header's gap before it.
     pub(super) fn content_end_marker(&self) -> impl IntoElement {
         div()
             .relative()
             .flex_none()
             .w(px(0.))
             .h_full()
+            .ml(px(-HEADER_GAP))
             .child(record(&self.content_end, |bounds| f32::from(bounds.left())))
     }
 }
@@ -93,42 +105,58 @@ fn record(cell: &Rc<Cell<f32>>, measure: fn(Bounds<Pixels>) -> f32) -> impl Into
 
 #[cfg(test)]
 mod tests {
-    use super::{HEADER_GAP, HEADER_PADDING, HeaderFit, TITLE_MIN_WIDTH};
+    use super::{HEADER_PADDING, HeaderFit, TITLE_MIN_WIDTH};
 
-    fn fit(left: f32, title: f32, tabs_slot: f32, tabs: f32, end: f32) -> HeaderFit {
-        let fit = HeaderFit::default();
-        fit.measure_for("chat");
-        fit.header_left.set(left);
+    const LONG_TITLE: &str = "Release planning for the next quarter";
+
+    fn drawn(fit: &HeaderFit, chat_id: &str, title: f32, tabs_slot: f32, tabs: f32, end: f32) {
+        fit.measure(chat_id);
+        fit.header_left.set(100.);
         fit.title.set(title);
         fit.tabs_slot.set(tabs_slot);
         fit.tabs.set(tabs);
         fit.content_end.set(end);
-        fit
     }
 
     #[test]
-    fn a_squeezed_title_counts_as_its_minimum() {
-        let fit = fit(100., 0., 150., 150., 800. + HEADER_GAP);
+    fn a_squeezed_title_still_gets_its_minimum() {
+        let fit = HeaderFit::default();
+        drawn(&fit, "chat", 0., 150., 150., 800.);
         let content = 800. - 100. + HEADER_PADDING;
-        assert_eq!(fit.needed_width("chat"), Some(content + TITLE_MIN_WIDTH));
+        assert_eq!(
+            fit.needed_width("chat", LONG_TITLE),
+            Some(content + TITLE_MIN_WIDTH)
+        );
     }
 
     #[test]
-    fn room_the_tabs_took_from_spare_width_is_not_needed() {
-        let fit = fit(0., 200., 400., 150., 900. + HEADER_GAP);
-        let content = 900. + HEADER_PADDING;
+    fn spare_room_the_tabs_took_is_not_needed() {
+        let fit = HeaderFit::default();
+        drawn(&fit, "chat", 200., 400., 150., 900.);
+        let content = 900. - 100. + HEADER_PADDING;
         assert_eq!(
-            fit.needed_width("chat"),
+            fit.needed_width("chat", LONG_TITLE),
             Some(content - 200. - 250. + TITLE_MIN_WIDTH)
         );
     }
 
     #[test]
-    fn another_chat_has_no_width_until_it_was_drawn() {
-        let fit = fit(0., 200., 0., 0., 500.);
-        assert_eq!(fit.needed_width("other"), None);
-        assert!(fit.measure_for("other"));
-        assert_eq!(fit.needed_width("other"), None);
-        assert!(!fit.measure_for("other"));
+    fn a_short_title_needs_only_its_own_width() {
+        let fit = HeaderFit::default();
+        drawn(&fit, "chat", 0., 0., 0., 600.);
+        let long = fit.needed_width("chat", LONG_TITLE).expect("measured");
+        let short = fit.needed_width("chat", "Ann").expect("measured");
+        assert!(short < long, "{short} is not below {long}");
+    }
+
+    #[test]
+    fn each_chat_keeps_its_own_width() {
+        let fit = HeaderFit::default();
+        drawn(&fit, "first", 0., 0., 0., 600.);
+        let first = fit.needed_width("first", LONG_TITLE);
+        assert!(fit.measure("second"));
+        assert_eq!(fit.needed_width("second", LONG_TITLE), None);
+        assert!(!fit.measure("second"));
+        assert_eq!(fit.needed_width("first", LONG_TITLE), first);
     }
 }
