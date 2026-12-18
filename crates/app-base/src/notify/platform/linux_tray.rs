@@ -382,13 +382,29 @@ fn tray_icons(bases: &[image::RgbaImage], dot: Option<[u8; 4]>) -> Vec<Icon> {
             let distance = ((column as f32 + 0.5 - center).powi(2)
                 + (row as f32 + 0.5 - center).powi(2))
             .sqrt();
-            if distance <= radius {
-                *pixel = image::Rgba(color);
+            // A hard cutoff steps visibly at 22 px, where the radius is under 5 px.
+            let coverage = (radius - distance + 0.5).clamp(0.0, 1.0);
+            if coverage > 0.0 {
+                *pixel = blend_dot(color, *pixel, coverage);
             }
         }
         icons.push(argb_icon(size, with_dot.as_raw()));
     }
     icons
+}
+
+/// `coverage` of `dot` over `pixel`, source-over on straight alpha. The dot sits where the
+/// icon is transparent, and a per-channel lerp there pulls the edge towards the empty pixel's
+/// black, which the panel then composites as a dark fringe. `coverage` is above zero, so the
+/// result's alpha is too.
+fn blend_dot(dot: [u8; 4], pixel: image::Rgba<u8>, coverage: f32) -> image::Rgba<u8> {
+    let under = pixel.0[3] as f32 / 255.0 * (1.0 - coverage);
+    let alpha = coverage + under;
+    let mix = |channel: usize| {
+        let weighted = dot[channel] as f32 * coverage + pixel.0[channel] as f32 * under;
+        (weighted / alpha).round() as u8
+    };
+    image::Rgba([mix(0), mix(1), mix(2), (alpha * 255.0).round() as u8])
 }
 
 fn argb_icon(size: u32, rgba: &[u8]) -> Icon {
@@ -530,6 +546,54 @@ mod tests {
             assert_eq!(busy.data[..top_half], plain.data[..top_half]);
             assert_ne!(dot_pixel(busy), dot_pixel(plain));
         }
+    }
+
+    #[test]
+    fn the_edge_of_the_dot_blends_into_the_icon() {
+        let bases = tray_bases(crate::appearance::AppIcon::RustyTeams.png()).unwrap();
+        let plain = tray_icons(&bases, None);
+        let colour = presence_dot(TrayPresenceKind::Available).unwrap();
+        let flat = [colour[3], colour[0], colour[1], colour[2]];
+        let available = tray_icons(&bases, Some(colour));
+        for (icon, plain) in available.iter().zip(&plain) {
+            let mut edges = 0;
+            for (pixel, under) in icon.data.chunks_exact(4).zip(plain.data.chunks_exact(4)) {
+                // A hard cutoff leaves every pixel either untouched or exactly the dot colour.
+                if pixel == under || pixel == flat.as_slice() {
+                    continue;
+                }
+                for channel in 0..4 {
+                    let low = under[channel].min(flat[channel]);
+                    let high = under[channel].max(flat[channel]);
+                    assert!(
+                        (low..=high).contains(&pixel[channel]),
+                        "{} is outside {low}..={high} at {}",
+                        pixel[channel],
+                        icon.width
+                    );
+                }
+                edges += 1;
+            }
+            assert!(edges > 0, "nothing blended at {}", icon.width);
+        }
+    }
+
+    #[test]
+    fn the_dot_keeps_its_colour_where_the_icon_is_empty() {
+        // The corner is transparent, where a per-channel lerp would pull the edge towards the
+        // empty pixel's black and hand the panel a dark fringe to composite.
+        let empty = vec![image::RgbaImage::new(22, 22)];
+        let colour = presence_dot(TrayPresenceKind::Available).unwrap();
+        let icon = tray_icons(&empty, Some(colour)).remove(0);
+        let mut ramp = 0;
+        for pixel in icon.data.chunks_exact(4) {
+            if pixel[0] == 0 {
+                continue;
+            }
+            assert_eq!(&pixel[1..], &colour[..3], "at alpha {}", pixel[0]);
+            ramp += usize::from(pixel[0] < 0xff);
+        }
+        assert!(ramp > 0, "the edge is not ramped");
     }
 
     #[test]
