@@ -91,14 +91,23 @@ fn office_scheme_for(url: &Url) -> Option<&'static str> {
         ":p:" => return Some("ms-powerpoint"),
         _ => {}
     }
-    let (_, extension) = last.rsplit_once('.')?;
+    // `Doc.aspx?file=plan.docx` carries the file name in the query.
+    let query_file = url
+        .query_pairs()
+        .find_map(|(key, value)| (key == "file").then(|| value.into_owned()));
+    [Some(last), query_file.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(office_scheme_for_file_name)
+}
+
+fn office_scheme_for_file_name(file_name: &str) -> Option<&'static str> {
+    let (_, extension) = file_name.rsplit_once('.')?;
     match extension.to_ascii_lowercase().as_str() {
-        "doc" | "docx" | "docm" | "dot" | "dotx" | "dotm" | "rtf" => Some("ms-word"),
-        "xls" | "xlsx" | "xlsm" | "xlsb" | "xlt" | "xltx" | "xltm" | "csv" => Some("ms-excel"),
-        "ppt" | "pptx" | "pptm" | "pps" | "ppsx" | "ppsm" | "pot" | "potx" | "potm" => {
-            Some("ms-powerpoint")
-        }
-        "vsd" | "vsdx" | "vsdm" => Some("ms-visio"),
+        "doc" | "docx" | "docm" | "dotx" | "dotm" => Some("ms-word"),
+        "xls" | "xlsx" | "xlsm" | "xlsb" | "xltx" | "xltm" => Some("ms-excel"),
+        "ppt" | "pptx" | "pptm" | "ppsx" | "ppsm" | "potx" | "potm" => Some("ms-powerpoint"),
+        "vsdx" | "vsdm" => Some("ms-visio"),
         _ => None,
     }
 }
@@ -163,6 +172,38 @@ mod tests {
                 "https://onedrive.live.com/view/deck.pptx",
                 "ms-powerpoint:ofe|u|https://onedrive.live.com/view/deck.pptx",
             ),
+            (
+                "https://sharepoint.com/a.docx",
+                "ms-word:ofe|u|https://sharepoint.com/a.docx",
+            ),
+            (
+                "https://onedrive.com/a.xlsx",
+                "ms-excel:ofe|u|https://onedrive.com/a.xlsx",
+            ),
+            (
+                "https://www.onedrive.com/a.pptx",
+                "ms-powerpoint:ofe|u|https://www.onedrive.com/a.pptx",
+            ),
+            (
+                "https://contoso.sharepoint.com/:w:/r/x.xlsx",
+                "ms-word:ofe|u|https://contoso.sharepoint.com/:w:/r/x.xlsx",
+            ),
+            (
+                "https://contoso.sharepoint.com/a.docx?x=1#top",
+                "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx?x=1#top",
+            ),
+            (
+                "https://contoso.sharepoint.com/sites/t/_layouts/15/Doc.aspx?sourcedoc=%7B1%7D&file=Plan.XLSX",
+                "ms-excel:ofe|u|https://contoso.sharepoint.com/sites/t/_layouts/15/Doc.aspx?sourcedoc=%7B1%7D&file=Plan.XLSX",
+            ),
+            (
+                "HTTPS://CONTOSO.SharePoint.com/A.DOCX",
+                "ms-word:ofe|u|https://contoso.sharepoint.com/A.DOCX",
+            ),
+            (
+                "https://contoso.sharepoint.com/flow.vsdx",
+                "ms-visio:ofe|u|https://contoso.sharepoint.com/flow.vsdx",
+            ),
         ] {
             assert_eq!(office_app_url(link).as_deref(), Some(expected), "{link}");
         }
@@ -181,6 +222,9 @@ mod tests {
             "https://contoso.sharepoint.com/a.pdf",
             "https://contoso.sharepoint.com/sites/team",
             "https://contoso.sharepoint.com/:f:/s/team/folder",
+            "https://contoso.sharepoint.com/a.docx#x|u|\\\\203.0.113.5\\s\\a.docx",
+            "https://contoso.sharepoint.com./a.docx",
+            "https://contoso.sharepoint.com/Doc.aspx?file=a.pdf",
             "https://contoso.sharepoint.com/a.docx?x=|u|\\\\203.0.113.5\\s\\a.docx",
             "https://contoso.sharepoint.com/a|u|b.docx",
             "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",

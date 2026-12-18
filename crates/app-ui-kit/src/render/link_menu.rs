@@ -15,19 +15,18 @@ const WINDOW_MARGIN: f32 = 8.;
 
 fn fill_link_menu(popup: PopupMenu, url: String) -> PopupMenu {
     let open_url = url.clone();
-    let popup = popup.item(
+    let mut popup = popup.item(
         PopupMenuItem::new(tr("common.open_link"))
             .icon(menu_icon(IconName::ExternalLink))
             .on_click(move |_, _, cx| open_link(&open_url, cx)),
     );
-    let popup = match app_base::open_link::office_app_url(&url) {
-        Some(office_url) => popup.item(
+    if let Some(office_url) = app_base::open_link::office_app_url(&url) {
+        popup = popup.item(
             PopupMenuItem::new(tr("common.open_in_app"))
                 .icon(menu_icon(IconName::AppWindow))
                 .on_click(move |_, _, cx| open_link(&office_url, cx)),
-        ),
-        None => popup,
-    };
+        );
+    }
     popup.item(
         PopupMenuItem::new(tr("common.copy_link"))
             .icon(menu_icon(IconName::Link))
