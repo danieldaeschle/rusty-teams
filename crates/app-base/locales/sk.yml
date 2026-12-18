@@ -1900,6 +1900,7 @@ fun_picker:
   popular: Obľúbené
   recent: Nedávno použité
   custom: Vlastné
+  all_emojis: Všetky emoji
   category:
     smileys: Smajlíky a emócie
     people: Ľudia a telo
@@ -1910,7 +1911,6 @@ fun_picker:
     objects: Objekty
     symbols: Symboly
     flags: Vlajky
-  all_emojis: Všetky emoji
   search_emoji: Hľadať emoji
   search_gifs: Hľadať GIF-y
   search_stickers: Hľadať nálepky
