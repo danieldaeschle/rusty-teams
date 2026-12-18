@@ -213,6 +213,7 @@
       if (event.name === 'trouter.connected') {
         try {
           await register(event.args[0].surl);
+          if (state.closed) return;
           state.ready = true;
           transmitActivity(false);
           state.retry = 0;
@@ -310,16 +311,21 @@
     resendActivity: () => transmitActivity(false),
     reply: (id, status, body) => answer(id, status, body),
     stop: async () => {
+      // Close local resources synchronously, before waiting for deregistration.
+      // A replacement worker must be free to create its own endpoint immediately.
+      shutdown();
+      try {
+        if (sessionStorage.getItem(EPID_KEY) === state.epid) sessionStorage.removeItem(EPID_KEY);
+      } catch (error) {}
       let unregistered = null;
       if (state.token) {
         try {
           const response = await fetch(`${REGISTRAR}/${state.epid}`, {
-            method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'}});
+            method: 'DELETE', headers: {Authorization: 'Bearer ' + state.token, 'X-MS-Migration': 'True'},
+            signal: AbortSignal.timeout(10000)});
           unregistered = response.status;
         } catch (error) {}
       }
-      shutdown();
-      try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
       return {unregistered};
     },
   };

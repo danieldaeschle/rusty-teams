@@ -31,6 +31,7 @@ const WORK_UA: &str = "ua: 'TeamsCDL'";
 const PERSONAL_UA: &str = "ua: 'SkypeSpaces'";
 const WORK_PLATFORM: &str = "platform: 'chrome'";
 const PERSONAL_PLATFORM: &str = "platform: 'edgeChromium'";
+const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The page worker with this instance's names baked in.
@@ -39,6 +40,7 @@ pub(super) struct PageScript {
     pub global_name: String,
     pub binding_name: String,
     pub worker_source: String,
+    generation: String,
 }
 
 impl PageScript {
@@ -72,13 +74,41 @@ impl PageScript {
             global_name: names.global.clone(),
             binding_name: names.binding.clone(),
             worker_source,
+            generation: uuid::Uuid::new_v4().to_string(),
         }
+    }
+
+    fn owner_property(&self) -> String {
+        format!("window.{}Owner", self.global_name)
+    }
+
+    fn generation_matches(&self) -> String {
+        format!("{} === '{}'", self.owner_property(), self.generation)
+    }
+
+    fn ensure_guard(&self) -> String {
+        format!("if (!({})) return null;", self.generation_matches())
+    }
+
+    /// Only attaching a runner claims ownership. A late ensure must not create
+    /// another worker after its runner has stopped or a replacement has attached.
+    fn attach_source(&self) -> String {
+        format!(
+            "(() => {{ if (window.top !== window || !location.origin.startsWith('https://teams.')) return; if (!({matches}) && window.{name}) void window.{name}.stop(); {owner} = '{generation}'; {worker} }})();",
+            matches = self.generation_matches(),
+            name = self.global_name,
+            owner = self.owner_property(),
+            generation = self.generation,
+            worker = self.worker_source,
+        )
     }
 
     fn ensure_body(&self) -> String {
         format!(
-            "{}\nreturn window.{}.ensure({{token, host: args.host, activity: args.activity}});",
-            self.worker_source, self.global_name
+            "{}\n{}\nreturn window.{}.ensure({{token, host: args.host, activity: args.activity}});",
+            self.ensure_guard(),
+            self.worker_source,
+            self.global_name
         )
     }
 
@@ -86,11 +116,13 @@ impl PageScript {
     /// The token is never returned to Rust (ADR 0031).
     fn personal_ensure_body(&self) -> String {
         format!(
-            "const auth = (async () => {{\n\
+            "{guard}\n\
+            const auth = (async () => {{\n\
              const args = {{url: 'https://teams.live.com/', method: 'GET', headers: {{}}}};\n\
              {script}\n\
              }})();\n\
              const authResult = await auth;\n\
+             {guard}\n\
              if (!authResult || !authResult.status || authResult.status >= 400) \
              return {{error: 'personal_authz_http_' + (authResult && authResult.status ? authResult.status : 0)}};\n\
              const cached = window.__rustyTeamsPersonalSkype;\n\
@@ -98,6 +130,7 @@ impl PageScript {
              {worker}\n\
              return window.{name}.ensure({{token: cached.token, host: args.host, activity: args.activity}});",
             script = PERSONAL_TOKEN_SCRIPT,
+            guard = self.ensure_guard(),
             worker = self.worker_source,
             name = self.global_name,
         )
@@ -120,7 +153,9 @@ impl PageScript {
 
     fn stop_expression(&self) -> String {
         format!(
-            "window.{name} ? window.{name}.stop() : null",
+            "(() => {{ if (!({matches})) return null; {owner} = null; return window.{name} ? window.{name}.stop() : null; }})()",
+            matches = self.generation_matches(),
+            owner = self.owner_property(),
             name = self.global_name
         )
     }
@@ -143,28 +178,59 @@ pub(super) async fn attach(
     script: &PageScript,
     app: App,
 ) -> crate::error::Result<Attached> {
-    let (control, events) = session.subscribe(app).await?;
-    control.enable_events().await?;
-    control.add_binding(&script.binding_name).await?;
-    let script_identifier = control.inject_script(&script.worker_source).await?;
-    Ok(Attached {
+    attach_within(session, script, app, ATTACH_TIMEOUT).await
+}
+
+async fn attach_within(
+    session: &Session,
+    script: &PageScript,
+    app: App,
+    limit: Duration,
+) -> crate::error::Result<Attached> {
+    let deadline = tokio::time::Instant::now() + limit;
+    let timed_out = |_| session::Error::Cdp("realtime page attachment timed out".into());
+    let (control, events) = tokio::time::timeout_at(deadline, session.subscribe(app))
+        .await
+        .map_err(timed_out)??;
+    tokio::time::timeout_at(deadline, control.enable_events())
+        .await
+        .map_err(timed_out)??;
+    tokio::time::timeout_at(deadline, control.add_binding(&script.binding_name))
+        .await
+        .map_err(timed_out)??;
+    let source = script.attach_source();
+    let script_identifier = tokio::time::timeout_at(deadline, control.preload_script(&source))
+        .await
+        .map_err(timed_out)??;
+    let attached = Attached {
         control,
         events,
         script_identifier,
         stop_expression: script.stop_expression(),
-    })
+    };
+    let evaluated = tokio::time::timeout_at(deadline, attached.control.evaluate(&source))
+        .await
+        .map_err(timed_out)
+        .and_then(|result| result);
+    if let Err(error) = evaluated {
+        // The script identifier is already known, so a failed current-document
+        // evaluation cannot skip removal of the registered preload.
+        attached.shutdown().await;
+        return Err(error.into());
+    }
+    Ok(attached)
 }
 
 impl Attached {
     pub(super) async fn shutdown(self) {
         let _ = tokio::time::timeout(
             STOP_STEP_TIMEOUT,
-            self.control.evaluate(&self.stop_expression),
+            self.control.remove_injected_script(&self.script_identifier),
         )
         .await;
         let _ = tokio::time::timeout(
             STOP_STEP_TIMEOUT,
-            self.control.remove_injected_script(&self.script_identifier),
+            self.control.evaluate(&self.stop_expression),
         )
         .await;
     }
@@ -467,16 +533,104 @@ mod tests {
         stop.send(done).unwrap();
         let cleanup = async {
             let command = commands.recv().await.unwrap();
-            assert_eq!(command.method, "Runtime.evaluate");
-            assert_eq!(command.params["expression"], "worker.stop()");
-            command.respond(Ok(json!({"result": {"value": null}})));
-            let command = commands.recv().await.unwrap();
             assert_eq!(command.method, "Page.removeScriptToEvaluateOnNewDocument");
             assert_eq!(command.params["identifier"], "worker-script");
             command.respond(Ok(json!({})));
+            let command = commands.recv().await.unwrap();
+            assert_eq!(command.method, "Runtime.evaluate");
+            assert_eq!(command.params["expression"], "worker.stop()");
+            command.respond(Ok(json!({"result": {"value": null}})));
             assert!(matches!(task.await.unwrap(), DriveEnd::Stopped(Some(_))));
         };
         tokio::time::timeout(Duration::from_secs(2), cleanup)
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn generation_guards_late_ensures_and_replacement_cleanup() {
+        let script = PageScript::new(&RealtimeConfig::personal());
+        let next = PageScript::new(&RealtimeConfig::personal());
+        assert_ne!(script.generation, next.generation);
+        let work_guard = script.ensure_guard();
+        assert!(script.ensure_body().starts_with(&work_guard));
+        let personal = script.personal_ensure_body();
+        let after_auth = personal
+            .split("const authResult = await auth;")
+            .nth(1)
+            .unwrap();
+        assert!(after_auth.trim_start().starts_with(&work_guard));
+        let stop = script.stop_expression();
+        assert!(stop.contains(&script.generation_matches()));
+        assert!(stop.find("Owner = null;").unwrap() < stop.find(".stop()").unwrap());
+        assert!(
+            script
+                .attach_source()
+                .contains(&script.generation_matches())
+        );
+        assert!(!next.generation_matches().contains(&script.generation));
+    }
+
+    #[tokio::test]
+    async fn attachment_timeout_removes_registered_preload_before_stopping_worker() {
+        use session::{BoxFuture, Diagnosis, OpenedTab, SessionConfig, TabChannel, Transport};
+        struct OneTab(std::sync::Mutex<Option<OpenedTab>>);
+        impl Transport for OneTab {
+            fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(&self, _: App, _: bool) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+                Box::pin(async { Ok(self.0.lock().unwrap().take()) })
+            }
+            fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+
+        let TabChannel {
+            control,
+            events,
+            mut commands,
+            event_sink: _event_sink,
+        } = TabChannel::new(true);
+        let session = Session::with_transport(
+            Arc::new(OneTab(std::sync::Mutex::new(Some((control, events))))),
+            SessionConfig::for_personal(),
+        )
+        .await
+        .unwrap();
+        let script = PageScript::new(&RealtimeConfig::personal());
+        let expected_stop = script.stop_expression();
+        let task = tokio::spawn(async move {
+            attach_within(&session, &script, App::Personal, Duration::from_millis(100)).await
+        });
+        let cleanup = async {
+            for method in ["Runtime.enable", "Page.enable", "Runtime.addBinding"] {
+                let command = commands.recv().await.unwrap();
+                assert_eq!(command.method, method);
+                command.respond(Ok(json!({})));
+            }
+            let command = commands.recv().await.unwrap();
+            assert_eq!(command.method, "Page.addScriptToEvaluateOnNewDocument");
+            command.respond(Ok(json!({"identifier":"worker-script"})));
+            let stuck = commands.recv().await.unwrap();
+            assert_eq!(stuck.method, "Runtime.evaluate");
+            // Keep the command unanswered until the setup deadline expires.
+            let remove = commands.recv().await.unwrap();
+            assert_eq!(remove.method, "Page.removeScriptToEvaluateOnNewDocument");
+            assert_eq!(remove.params["identifier"], "worker-script");
+            remove.respond(Ok(json!({})));
+            let stop = commands.recv().await.unwrap();
+            assert_eq!(stop.method, "Runtime.evaluate");
+            assert_eq!(stop.params["expression"], expected_stop);
+            stop.respond(Ok(json!({"result":{"value":null}})));
+            drop(stuck);
+            assert!(task.await.unwrap().is_err());
+        };
+        tokio::time::timeout(Duration::from_secs(3), cleanup)
             .await
             .unwrap();
     }
@@ -531,7 +685,8 @@ mod tests {
     #[test]
     fn ensure_body_embeds_the_worker_once_before_the_call() {
         let ensure_body = PageScript::new(&RealtimeConfig::default()).ensure_body();
-        assert!(ensure_body.starts_with("(() => {"));
+        assert!(ensure_body.starts_with("if (!("));
+        assert!(ensure_body.contains("(() => {"));
         assert!(ensure_body.trim_end().ends_with(
             "window.__chatsvcTrouter.ensure({token, host: args.host, activity: args.activity});"
         ));
@@ -561,9 +716,15 @@ mod tests {
                 .worker_source
                 .contains("const FORWARD_CALLBACKS = true;")
         );
-        assert_eq!(
-            script.stop_expression(),
-            "window.__callingTrouter ? window.__callingTrouter.stop() : null"
+        assert!(
+            script
+                .stop_expression()
+                .contains("window.__callingTrouterOwner = null;")
+        );
+        assert!(
+            script
+                .stop_expression()
+                .contains("window.__callingTrouter.stop()")
         );
         let default_script = PageScript::new(&RealtimeConfig::default());
         assert!(default_script.worker_source.contains(FORWARD_CALLBACKS_OFF));
