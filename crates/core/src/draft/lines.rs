@@ -1,6 +1,7 @@
 use super::*;
 
 use super::BULLETS;
+use super::marks::range_within;
 use super::shortcuts::fence_language;
 
 use std::ops::Range;
@@ -635,10 +636,14 @@ impl Draft {
         let length_before_markers = self.text.len();
         for (position, line) in lines.iter().enumerate() {
             let first_and_kept = position == 0 && !line_was_empty;
-            if first_and_kept || line.kind == self.lines[index + position] {
+            let kind = match &line.kind {
+                LineKind::Table(table) => LineKind::Table(table.fitted()),
+                kind => kind.clone(),
+            };
+            if first_and_kept || kind == self.lines[index + position] {
                 continue;
             }
-            self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
+            self.set_line_kind(index + position, kind, line.number, 0);
         }
         let end =
             (range.start + joined.len() + self.text.len()).saturating_sub(length_before_markers);
@@ -946,18 +951,4 @@ fn outdent_list(kind: &LineKind) -> LineKind {
         0 => kind.exit_list(),
         depth => kind.with_depth(depth - 1),
     }
-}
-
-/// A mark range from outside the draft (clipboard metadata, a stored message) fitted to the
-/// line it belongs to: inside the content and on whole characters, or `None` when nothing is left.
-fn range_within(content: &str, range: &Range<usize>) -> Option<Range<usize>> {
-    let mut start = range.start.min(content.len());
-    while !content.is_char_boundary(start) {
-        start -= 1;
-    }
-    let mut end = range.end.min(content.len());
-    while !content.is_char_boundary(end) {
-        end += 1;
-    }
-    (start < end).then_some(start..end)
 }

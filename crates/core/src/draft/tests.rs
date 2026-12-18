@@ -1075,3 +1075,28 @@ fn pasted_marks_outside_their_line_or_inside_a_character_are_fitted_to_the_text(
     assert_eq!(draft.to_html(), "x<b>éé</b><br>a<b>b</b>");
     assert_eq!(Draft::from_lines(&lines).plain_text(), "éé\nab");
 }
+
+#[test]
+fn a_pasted_table_with_broken_cell_formats_or_ragged_rows_is_fitted() {
+    let lines: Vec<DraftLine> = serde_json::from_str(
+        r#"[{"kind":{"Table":{"rows":[["é","b"],["c"]],"marks":[[[{"range":{"start":1,"end":2},"kind":"Bold"}],[{"range":{"start":5,"end":1},"kind":"Italic"}]]],"header_rows":9}},"number":null,"content":"\uFFFB","marks":[]}]"#,
+    )
+    .unwrap();
+    let draft = Draft::from_lines(&lines);
+    let table = draft
+        .lines()
+        .iter()
+        .find_map(|kind| match kind {
+            LineKind::Table(table) => Some(table),
+            _ => None,
+        })
+        .expect("table line");
+    assert_eq!(table.rows, [["é", "b"], ["c", ""]]);
+    assert_eq!(table.header_rows(), 2);
+    assert_eq!(
+        table.cell_marks(crate::table::Cell::new(0, 0))[0].range,
+        0..2
+    );
+    assert!(table.cell_marks(crate::table::Cell::new(0, 1)).is_empty());
+    assert!(draft.to_html().contains("<b>é</b>"));
+}

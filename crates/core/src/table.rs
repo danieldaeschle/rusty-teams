@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::draft::{CUSTOM_EMOJI_MARK, Draft, Mark};
+use crate::draft::{CUSTOM_EMOJI_MARK, Draft, Mark, range_within};
 use crate::markdown::escape_html;
 
 pub const TABLE_MARK: char = '\u{FFFB}';
@@ -114,6 +114,36 @@ impl Table {
             marks: Vec::new(),
             header_rows: 0,
         }
+    }
+
+    /// A table from outside the draft (clipboard metadata, a stored message) rebuilt so its
+    /// rows are equally wide and each cell format lies on whole characters of its cell.
+    pub fn fitted(&self) -> Table {
+        let rows = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(row, texts)| {
+                texts
+                    .iter()
+                    .enumerate()
+                    .map(|(column, text)| {
+                        let marks = self
+                            .cell_marks(Cell::new(row, column))
+                            .iter()
+                            .filter_map(|mark| {
+                                Some(Mark {
+                                    range: range_within(text, &mark.range)?,
+                                    kind: mark.kind.clone(),
+                                })
+                            })
+                            .collect();
+                        (text.clone(), marks)
+                    })
+                    .collect()
+            })
+            .collect();
+        Table::from_rich_rows(rows).with_header_rows(self.header_rows)
     }
 
     pub fn with_header_rows(mut self, header_rows: usize) -> Table {

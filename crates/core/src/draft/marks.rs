@@ -317,3 +317,17 @@ impl Draft {
         self.marks = merged;
     }
 }
+
+/// A mark range from outside the draft (clipboard metadata, a stored message) fitted to the
+/// text it belongs to: inside it and on whole characters, or `None` when nothing is left.
+pub(crate) fn range_within(text: &str, range: &Range<usize>) -> Option<Range<usize>> {
+    let mut start = range.start.min(text.len());
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = range.end.min(text.len());
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    (start < end).then_some(start..end)
+}
