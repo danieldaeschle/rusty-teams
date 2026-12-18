@@ -99,6 +99,15 @@ pub struct ChannelRecord {
     pub unread: bool,
 }
 
+/// A cached "Recording is ready" event: one finished recording of a meeting chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRecording {
+    pub message_id: String,
+    pub created_at: DateTime<Utc>,
+    pub url: String,
+    pub name: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MessageRecord {
     pub conversation_id: String,

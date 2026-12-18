@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use store::{MessageRecord, Store};
+use store::{MessageRecord, SavedRecording, Store};
 
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>> + Send + 'a>>;
 
@@ -27,8 +27,10 @@ pub struct Meeting {
     pub organizer: Option<String>,
     pub join_url: Option<String>,
     pub meeting_chat_id: Option<String>,
-    /// Set by `list_meetings` from the cached meeting chat; null when it cannot tell.
+    /// Set by `list_meetings` from the cached meeting chat; null when it did not check.
     pub has_transcript: Option<bool>,
+    /// The newest finished recording of this occurrence, for `get_transcript`.
+    pub recording_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -198,6 +200,15 @@ pub trait TeamsSource: Send + Sync + 'static {
     }
 
     fn transcript<'a>(&'a self, _meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
+        Box::pin(async { Err(SourceError::Unsupported("transcript")) })
+    }
+
+    /// The transcript of one recording of the meeting chat, when it has several.
+    fn recording_transcript<'a>(
+        &'a self,
+        _meeting_chat_id: &'a str,
+        _recording: SavedRecording,
+    ) -> SourceFuture<'a, Transcript> {
         Box::pin(async { Err(SourceError::Unsupported("transcript")) })
     }
 

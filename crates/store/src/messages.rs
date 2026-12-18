@@ -4,7 +4,9 @@ use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, Row, params, params_from_iter};
 
 use crate::error::Result;
-use crate::models::{MessageImportance, MessageRecord, RecentScope, UNKNOWN_USER_NAME};
+use crate::models::{
+    MessageImportance, MessageRecord, RecentScope, SavedRecording, UNKNOWN_USER_NAME,
+};
 use crate::search::index_message;
 use crate::store::Store;
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
@@ -148,24 +150,61 @@ impl Store {
         ))
     }
 
-    /// Whether a cached "Recording is ready" event of the conversation, with a recording link,
-    /// arrived between `from` and `to`.
-    pub fn has_saved_recording(
+    /// The cached "Recording is ready" events of the conversation that carry a recording link,
+    /// newest first; with `window`, only those that arrived in it.
+    pub fn saved_recordings(
         &self,
         conversation_id: &str,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
-    ) -> Result<bool> {
+        window: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    ) -> Result<Vec<SavedRecording>> {
+        let (from, to) = window.map_or((i64::MIN, i64::MAX), |(from, to)| {
+            (to_millis(from), to_millis(to))
+        });
+        self.query_saved_recordings(
+            "created_at BETWEEN ?2 AND ?3",
+            params![conversation_id, from, to],
+        )
+    }
+
+    /// The cached "Recording is ready" event `message_id` of the conversation, if it is one.
+    pub fn saved_recording(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<Option<SavedRecording>> {
+        Ok(self
+            .query_saved_recordings("message_id = ?2", params![conversation_id, message_id])?
+            .into_iter()
+            .next())
+    }
+
+    fn query_saved_recordings(
+        &self,
+        filter: &str,
+        parameters: impl rusqlite::Params,
+    ) -> Result<Vec<SavedRecording>> {
         let connection = self.read()?;
-        Ok(connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages
-             WHERE conversation_id = ?1 AND deleted = 0 AND created_at BETWEEN ?2 AND ?3
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT message_id, created_at, json_extract(call_event_json, '$.recording.url'),
+                    json_extract(call_event_json, '$.recording.name')
+             FROM messages
+             WHERE conversation_id = ?1 AND deleted = 0 AND {filter}
                AND call_event_json IS NOT NULL AND json_valid(call_event_json)
                AND json_extract(call_event_json, '$.phase') = 'RecordingSaved'
-               AND json_extract(call_event_json, '$.recording.url') IS NOT NULL)",
-            params![conversation_id, to_millis(from), to_millis(to)],
-            |row| row.get(0),
-        )?)
+               AND json_extract(call_event_json, '$.recording.url') IS NOT NULL
+             ORDER BY created_at DESC, message_id DESC"
+        ))?;
+        let recordings = statement
+            .query_map(parameters, |row| {
+                Ok(SavedRecording {
+                    message_id: row.get(0)?,
+                    created_at: from_millis(row.get(1)?),
+                    url: row.get(2)?,
+                    name: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(recordings)
     }
 
     /// The call events of the conversation that name `user_id`, over the whole cached history.

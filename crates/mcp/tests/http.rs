@@ -20,7 +20,8 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{Value, json};
 use store::{
-    ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, Store, TeamRecord,
+    ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, SavedRecording,
+    Store, TeamRecord,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -191,6 +192,7 @@ impl TeamsSource for FakeSource {
             join_url: Some("https://teams.example/join".to_owned()),
             meeting_chat_id: Some(chat_id.to_owned()),
             has_transcript: None,
+            recording_id: None,
         };
         let meetings = vec![
             meeting("Sprint review", 9, MEETING_CHAT),
@@ -250,6 +252,25 @@ impl TeamsSource for FakeSource {
                     start_seconds: 1.0,
                     end_seconds: 4.5,
                     text: "Welcome everyone".to_owned(),
+                }],
+            })
+        })
+    }
+
+    fn recording_transcript<'a>(
+        &'a self,
+        _meeting_chat_id: &'a str,
+        recording: SavedRecording,
+    ) -> SourceFuture<'a, Transcript> {
+        Box::pin(async move {
+            Ok(Transcript {
+                recording_name: recording.name,
+                created_at: None,
+                turns: vec![TranscriptTurn {
+                    speaker: "Ada Example".to_owned(),
+                    start_seconds: 0.0,
+                    end_seconds: 1.0,
+                    text: format!("Recording {}", recording.message_id),
                 }],
             })
         })
@@ -405,6 +426,11 @@ fn seed(store: &Store) {
                 MEETING_CHAT,
                 "r1",
                 Utc.with_ymd_and_hms(2026, 10, 7, 10, 20, 0).unwrap(),
+            ),
+            recording_event(
+                MEETING_CHAT,
+                "r0",
+                Utc.with_ymd_and_hms(2026, 9, 30, 10, 20, 0).unwrap(),
             ),
             recording_event(
                 LIVE_MEETING_CHAT,
@@ -1094,16 +1120,48 @@ async fn list_meetings_flags_meetings_with_a_finished_recording() {
     assert!(!is_error, "{body}");
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["meetings"][0]["has_transcript"], true);
+    assert_eq!(body["meetings"][0]["recording_id"], "r1");
     // Only an older occurrence of the live sync was recorded.
     assert_eq!(body["meetings"][1]["has_transcript"], false);
+    assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
     // A recorded meeting whose chat the user did not allow tells nothing.
     assert_eq!(body["meetings"][2]["has_transcript"], Value::Null);
+    assert_eq!(body["meetings"][2]["recording_id"], Value::Null);
 
     let harness = Harness::start_with(true, true, false).await;
     let client = harness.client().await;
     let (_, body) = call(&client, "list_meetings", window).await;
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["meetings"][0]["has_transcript"], Value::Null);
+}
+
+#[tokio::test]
+async fn get_transcript_reads_the_recording_of_one_occurrence() {
+    let harness = Harness::start_with(true, true, true).await;
+    let client = harness.client().await;
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": MEETING_CHAT, "recording_id": "r0"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["turns"][0]["text"], "Recording r0");
+    assert_eq!(body["recording_id"], "r0");
+    assert_eq!(body["created_at"], "2026-09-30T10:20:00+00:00");
+
+    // A recording of another meeting chat, or a message that is no recording, is refused.
+    for recording_id in ["r2", "m1"] {
+        let (is_error, text) = call(
+            &client,
+            "get_transcript",
+            json!({"meeting_chat_id": MEETING_CHAT, "recording_id": recording_id}),
+        )
+        .await;
+        assert!(is_error);
+        assert!(text.contains("not a finished recording"), "{text}");
+    }
 }
 
 #[tokio::test]

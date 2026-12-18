@@ -63,6 +63,8 @@ const MAX_PROPOSAL_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PROPOSAL_IMAGE_EDGE: u32 = 8192;
 const MAX_PROPOSAL_IMAGE_PIXELS: u64 = 40_000_000;
 const MAX_PENDING_REACTIONS: usize = 20;
+const UNKNOWN_RECORDING: &str =
+    "recording_id is not a finished recording of this meeting chat (take it from list_meetings)";
 /// How long after a meeting ends its "Recording is ready" event still counts for it.
 const RECORDING_GRACE_HOURS: i64 = 6;
 const PEOPLE_SCAN_MESSAGES: usize = 2000;
@@ -239,6 +241,8 @@ pub struct ListMeetingsParams {
 pub struct GetTranscriptParams {
     /// Meeting chat id as returned by list_meetings (meeting_chat_id).
     pub meeting_chat_id: String,
+    /// One recording of that chat, as returned by list_meetings (recording_id). Without it: the newest recording.
+    pub recording_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1053,7 +1057,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "List the user's calendar meetings in a time window, oldest first. Returns title, start, end (RFC 3339), all_day, organizer, join_url, meeting_chat_id (use it with get_transcript) and has_transcript: true when the cached meeting chat holds a finished recording of this occurrence, false when it does not (or is not cached yet), null when transcripts access is off or the chat is not allowed. For a recurring meeting, get_transcript returns the newest recording of its chat. Defaults to today and the next 7 days."
+        description = "List the user's calendar meetings in a time window, oldest first. Returns title, start, end (RFC 3339), all_day, organizer, join_url, meeting_chat_id (use it with get_transcript) has_transcript and recording_id. has_transcript is true when the cached meeting chat holds a finished recording of this occurrence, false when it does not or the chat is not cached yet, and null when it was not checked: transcripts access is off, or the meeting chat is not among the chats allowed in rusty-teams Settings > MCP. recording_id names that recording: the occurrences of a recurring meeting share one meeting_chat_id, so pass recording_id to get_transcript to get this occurrence. Defaults to today and the next 7 days."
     )]
     async fn list_meetings(
         &self,
@@ -1075,16 +1079,20 @@ impl TeamsTools {
         if policy.transcripts {
             let store = self.store()?;
             for meeting in &mut meetings {
-                meeting.has_transcript = meeting
+                let until = meeting.end + chrono::Duration::hours(RECORDING_GRACE_HOURS);
+                let recordings = meeting
                     .meeting_chat_id
                     .as_deref()
                     .filter(|chat_id| self.readable_kind(&store, chat_id).is_ok())
                     .and_then(|chat_id| {
-                        let until = meeting.end + chrono::Duration::hours(RECORDING_GRACE_HOURS);
                         store
-                            .has_saved_recording(chat_id, meeting.start, until)
+                            .saved_recordings(chat_id, Some((meeting.start, until)))
                             .ok()
                     });
+                meeting.has_transcript = recordings.as_ref().map(|found| !found.is_empty());
+                meeting.recording_id = recordings
+                    .and_then(|found| found.into_iter().next())
+                    .map(|recording| recording.message_id);
             }
         }
         Ok(render(json!({ "meetings": meetings })))
@@ -1092,28 +1100,64 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Get the spoken text of a meeting by its meeting_chat_id: the finished transcript turns (speaker, start_seconds, end_seconds, text) once the recording is processed, and live_captions while the user is in the meeting right now."
+        description = "Get the spoken text of a meeting by its meeting_chat_id: the finished transcript turns (speaker, start_seconds, end_seconds, text) once the recording is processed, and live_captions while the user is in the meeting right now. A recurring meeting has one chat for all its occurrences: pass recording_id from list_meetings for one occurrence, otherwise you get the newest recording."
     )]
     async fn get_transcript(
         &self,
         Parameters(params): Parameters<GetTranscriptParams>,
     ) -> Result<String, String> {
-        ensure_short(&[("meeting_chat_id", &params.meeting_chat_id)])?;
+        ensure_short(&[
+            ("meeting_chat_id", &params.meeting_chat_id),
+            (
+                "recording_id",
+                params.recording_id.as_deref().unwrap_or_default(),
+            ),
+        ])?;
         let policy = self.hub.policy();
         if !policy.enabled || !policy.transcripts {
             return Err(TRANSCRIPTS_DISABLED.to_owned());
         }
         let store = self.store()?;
-        self.readable_kind(&store, &params.meeting_chat_id)?;
-        let live_captions = self.hub.live_captions(&params.meeting_chat_id);
-        match self.source.transcript(&params.meeting_chat_id).await {
-            Ok(transcript) => Ok(render(json!({
-                "meeting_chat_id": params.meeting_chat_id,
-                "recording_name": transcript.recording_name,
-                "created_at": transcript.created_at,
-                "turns": transcript.turns,
-                "live_captions": live_captions,
-            }))),
+        let chat_id = params.meeting_chat_id.as_str();
+        self.readable_kind(&store, chat_id)?;
+        let chosen = match params.recording_id.as_deref() {
+            Some(recording_id) => Some(
+                store
+                    .saved_recording(chat_id, recording_id)
+                    .map_err(failure)?
+                    .ok_or_else(|| UNKNOWN_RECORDING.to_owned())?,
+            ),
+            None => None,
+        };
+        let live_captions = self.hub.live_captions(chat_id);
+        let fetched = match chosen.clone() {
+            Some(recording) => self.source.recording_transcript(chat_id, recording).await,
+            None => self.source.transcript(chat_id).await,
+        };
+        match fetched {
+            Ok(transcript) => {
+                // The newest stored recording of that name, when the chat did not say which one.
+                let recording = chosen.or_else(|| {
+                    store
+                        .saved_recordings(chat_id, None)
+                        .ok()?
+                        .into_iter()
+                        .find(|stored| stored.name == transcript.recording_name)
+                });
+                let created_at = transcript.created_at.or_else(|| {
+                    recording
+                        .as_ref()
+                        .map(|stored| timestamp(stored.created_at))
+                });
+                Ok(render(json!({
+                    "meeting_chat_id": params.meeting_chat_id,
+                    "recording_id": recording.map(|stored| stored.message_id),
+                    "recording_name": transcript.recording_name,
+                    "created_at": created_at,
+                    "turns": transcript.turns,
+                    "live_captions": live_captions,
+                })))
+            }
             Err(_) if !live_captions.is_empty() => Ok(render(json!({
                 "meeting_chat_id": params.meeting_chat_id,
                 "turns": [],
