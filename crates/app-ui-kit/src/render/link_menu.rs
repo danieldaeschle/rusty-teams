@@ -15,17 +15,24 @@ const WINDOW_MARGIN: f32 = 8.;
 
 fn fill_link_menu(popup: PopupMenu, url: String) -> PopupMenu {
     let open_url = url.clone();
-    popup
-        .item(
-            PopupMenuItem::new(tr("common.open_link"))
-                .icon(menu_icon(IconName::ExternalLink))
-                .on_click(move |_, _, cx| open_link(&open_url, cx)),
-        )
-        .item(
-            PopupMenuItem::new(tr("common.copy_link"))
-                .icon(menu_icon(IconName::Link))
-                .on_click(move |_, _, cx| copy_link(&url, cx)),
-        )
+    let popup = popup.item(
+        PopupMenuItem::new(tr("common.open_link"))
+            .icon(menu_icon(IconName::ExternalLink))
+            .on_click(move |_, _, cx| open_link(&open_url, cx)),
+    );
+    let popup = match app_base::open_link::office_app_url(&url) {
+        Some(office_url) => popup.item(
+            PopupMenuItem::new(tr("common.open_in_app"))
+                .icon(menu_icon(IconName::AppWindow))
+                .on_click(move |_, _, cx| open_link(&office_url, cx)),
+        ),
+        None => popup,
+    };
+    popup.item(
+        PopupMenuItem::new(tr("common.copy_link"))
+            .icon(menu_icon(IconName::Link))
+            .on_click(move |_, _, cx| copy_link(&url, cx)),
+    )
 }
 
 /// Gives an element that stands for one link, such as a link preview card, the link menu on
@@ -426,6 +433,30 @@ mod tests {
     #[gpui_kit::test]
     fn a_text_link_has_a_link_menu(cx: &mut TestAppContext) {
         link_menu_opens_and_acts(cx, || selectable("example link", Some((0, URL))));
+    }
+
+    #[gpui_kit::test]
+    fn a_sharepoint_document_link_can_open_in_its_office_app(cx: &mut TestAppContext) {
+        let (mut visual, _) = open(cx, || {
+            selectable(
+                "plan",
+                Some((0, "https://contoso.sharepoint.com/sites/team/plan.docx")),
+            )
+        });
+        right_click(&mut visual, FIRST_WORD);
+        assert_eq!(
+            menu_labels(&mut visual),
+            [
+                tr("common.open_link"),
+                tr("common.open_in_app"),
+                tr("common.copy_link")
+            ]
+        );
+        click_item(&mut visual, 1);
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("ms-word:ofe|u|https://contoso.sharepoint.com/sites/team/plan.docx")
+        );
     }
 
     #[gpui_kit::test]

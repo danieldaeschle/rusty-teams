@@ -51,6 +51,58 @@ fn web_document(document: &str) -> Option<Url> {
     .then_some(parsed)
 }
 
+/// Hosts whose documents the Office apps can open from a link: the domain itself or any subdomain.
+const DOCUMENT_HOSTS: [&str; 3] = ["sharepoint.com", "onedrive.com", "onedrive.live.com"];
+
+/// The `ms-word:ofe|u|<document>` form of a SharePoint or OneDrive document link, so the
+/// matching Office app opens it for editing. `None` when the host is not one of
+/// [`DOCUMENT_HOSTS`] or the link does not say which app it belongs to.
+pub fn office_app_url(raw: &str) -> Option<String> {
+    let url = Url::parse(raw.trim()).ok()?;
+    let host = url.host_str()?;
+    let on_document_host = DOCUMENT_HOSTS.iter().any(|suffix| {
+        host == *suffix
+            || host
+                .strip_suffix(suffix)
+                .is_some_and(|rest| rest.ends_with('.'))
+    });
+    // Office splits the text on `|`, so a `|` anywhere in the document could add an argument.
+    if url.scheme() != "https"
+        || !on_document_host
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.as_str().contains('|')
+    {
+        return None;
+    }
+    let scheme = office_scheme_for(&url)?;
+    openable_url(&format!("{scheme}:ofe|u|{}", url.as_str()))
+}
+
+/// SharePoint share links name the app in the first path segment (`/:w:/r/...`); other links
+/// end in the file name.
+fn office_scheme_for(url: &Url) -> Option<&'static str> {
+    let mut segments = url.path_segments()?;
+    let first = segments.next().unwrap_or_default();
+    let last = segments.next_back().unwrap_or(first);
+    match first {
+        ":w:" => return Some("ms-word"),
+        ":x:" => return Some("ms-excel"),
+        ":p:" => return Some("ms-powerpoint"),
+        _ => {}
+    }
+    let (_, extension) = last.rsplit_once('.')?;
+    match extension.to_ascii_lowercase().as_str() {
+        "doc" | "docx" | "docm" | "dot" | "dotx" | "dotm" | "rtf" => Some("ms-word"),
+        "xls" | "xlsx" | "xlsm" | "xlsb" | "xlt" | "xltx" | "xltm" | "csv" => Some("ms-excel"),
+        "ppt" | "pptx" | "pptm" | "pps" | "ppsx" | "ppsm" | "pot" | "potx" | "potm" => {
+            Some("ms-powerpoint")
+        }
+        "vsd" | "vsdx" | "vsdm" => Some("ms-visio"),
+        _ => None,
+    }
+}
+
 pub fn is_openable_url(raw: &str) -> bool {
     openable_url(raw).is_some()
 }
@@ -85,6 +137,57 @@ mod tests {
             "ms-word:ofe|ofc|u|https://contoso.sharepoint.com/a.docx",
         ] {
             assert!(is_openable_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn document_links_open_in_their_office_app_for_editing() {
+        for (link, expected) in [
+            (
+                "https://contoso.sharepoint.com/sites/team/Shared%20Documents/plan.docx",
+                "ms-word:ofe|u|https://contoso.sharepoint.com/sites/team/Shared%20Documents/plan.docx",
+            ),
+            (
+                "https://contoso-my.sharepoint.com/personal/a/Documents/b.XLSX?web=1",
+                "ms-excel:ofe|u|https://contoso-my.sharepoint.com/personal/a/Documents/b.XLSX?web=1",
+            ),
+            (
+                "https://contoso.sharepoint.com/:p:/r/sites/team/_layouts/15/Doc.aspx?sourcedoc=%7B1%7D",
+                "ms-powerpoint:ofe|u|https://contoso.sharepoint.com/:p:/r/sites/team/_layouts/15/Doc.aspx?sourcedoc=%7B1%7D",
+            ),
+            (
+                "https://contoso.sharepoint.com/:x:/s/team/EAbc",
+                "ms-excel:ofe|u|https://contoso.sharepoint.com/:x:/s/team/EAbc",
+            ),
+            (
+                "https://onedrive.live.com/view/deck.pptx",
+                "ms-powerpoint:ofe|u|https://onedrive.live.com/view/deck.pptx",
+            ),
+        ] {
+            assert_eq!(office_app_url(link).as_deref(), Some(expected), "{link}");
+        }
+    }
+
+    #[test]
+    fn other_hosts_and_unknown_documents_get_no_office_link() {
+        for link in [
+            "https://example.com/a.docx",
+            "https://evilsharepoint.com/a.docx",
+            "https://sharepoint.com.evil.io/a.docx",
+            "https://sharepoint.com@evil.io/a.docx",
+            "https://user:pw@contoso.sharepoint.com/a.docx",
+            "http://contoso.sharepoint.com/a.docx",
+            "https://live.com/a.docx",
+            "https://contoso.sharepoint.com/a.pdf",
+            "https://contoso.sharepoint.com/sites/team",
+            "https://contoso.sharepoint.com/:f:/s/team/folder",
+            "https://contoso.sharepoint.com/a.docx?x=|u|\\\\203.0.113.5\\s\\a.docx",
+            "https://contoso.sharepoint.com/a|u|b.docx",
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",
+            "file:///C:/a.docx",
+            "",
+        ] {
+            assert_eq!(office_app_url(link), None, "{link}");
         }
     }
 
