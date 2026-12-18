@@ -30,7 +30,7 @@ struct PreviewRoster {
     complete: bool,
     snapshot_sequence: Option<u64>,
     count_sequence: Option<u64>,
-    last_count: usize,
+    last_count: Option<usize>,
 }
 
 impl PreviewRoster {
@@ -139,11 +139,12 @@ impl PreviewRoster {
             };
         }
         if self.complete || total.is_some() {
-            self.last_count = attendance.count;
+            self.last_count = Some(attendance.count);
             self.count_sequence = self.count_sequence.max(sequence);
         } else {
-            // A partial list can supply names, but cannot supersede a headcount.
-            attendance.count = self.last_count;
+            // A partial list alone isn't a headcount. Once we have one, the
+            // confirmed attendees are a lower bound, not a new saved total.
+            attendance.count = self.last_count.map_or(0, |last| last.max(attendance.count));
         }
         if attendance.people.len() > attendance.count {
             attendance.people.clear();
@@ -559,6 +560,34 @@ mod tests {
         let mut admitted = admitted;
         admitted["participants"] = json!({});
         assert_eq!(roster.update(&admitted, false, ME).unwrap().count, 3);
+    }
+
+    #[test]
+    fn a_partial_list_can_confirm_more_people_than_the_last_headcount() {
+        let mut roster = PreviewRoster::default();
+        let count = json!({"sequenceNumber":5,"participantCounts":{"totalParticipants":2}});
+        roster.update(&count, true, ME).unwrap();
+        let names = json!({"sequenceNumber":6, "participants":{
+            "a":{"state":"active","details":{"displayName":"Ana"}},
+            "b":{"state":"active","details":{"displayName":"Bo"}}
+        }});
+        roster.update(&names, false, ME).unwrap();
+        let arrival = json!({"sequenceNumber":7, "participants":{
+            "c":{"state":"active","details":{"displayName":"Cam"}}
+        }});
+        let attendance = roster.update(&arrival, false, ME).unwrap();
+        assert_eq!(attendance.count, 3);
+        assert_eq!(attendance.people.len(), 3);
+        let departure = json!({"sequenceNumber":8,"participants":{"c":null}});
+        assert_eq!(roster.update(&departure, false, ME).unwrap().count, 2);
+
+        let mut roster = PreviewRoster::default();
+        roster.update(
+            &json!({"participantCounts":{"totalParticipants":0}}),
+            true,
+            ME,
+        );
+        assert_eq!(roster.update(&arrival, false, ME).unwrap().count, 1);
     }
 
     #[test]
