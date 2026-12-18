@@ -56,15 +56,17 @@ fn find_case_insensitive(haystack: &str, query_lower: &str) -> Option<(bool, boo
             start..start + query_lower.len(),
         ));
     }
-    let mut lower = String::with_capacity(haystack.len());
+    // Whole-string lowercasing handles contextual Greek final sigma. Its
+    // byte length matches the ordinary lowercase sigma, so each character's
+    // lowercase width also maps the full-string result back to its source.
+    let lower = haystack.to_lowercase();
+    let mut lower_start = 0;
     let mut mapping: Vec<(Range<usize>, Range<usize>)> = Vec::new();
     for (orig_start, ch) in haystack.char_indices() {
         let orig_end = orig_start + ch.len_utf8();
-        let lower_start = lower.len();
-        for lower_ch in ch.to_lowercase() {
-            lower.push(lower_ch);
-        }
-        mapping.push((lower_start..lower.len(), orig_start..orig_end));
+        let lower_end = lower_start + ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        mapping.push((lower_start..lower_end, orig_start..orig_end));
+        lower_start = lower_end;
     }
     let match_start = lower.find(query_lower)?;
     let match_end = match_start + query_lower.len();
@@ -401,6 +403,7 @@ mod tests {
             "İstanbul;0-demo-1".to_owned(),
             "ẞ_test;0-demo-2".to_owned(),
             "Party_Time;0-demo-3".to_owned(),
+            "ΟΣ;0-demo-4".to_owned(),
             "malformed_no_object_id".to_owned(),
         ];
         let find_custom = |query: &str, prefix: &str| {
@@ -435,5 +438,9 @@ mod tests {
         let (key, highlight) = find_custom("ß", "ẞ_test");
         let name = chatsvc::custom_emoji(&key).unwrap().name;
         assert_eq!(name.get(highlight), Some("ẞ"));
+
+        let (key, highlight) = find_custom("ΟΣ", "ΟΣ");
+        let name = chatsvc::custom_emoji(&key).unwrap().name;
+        assert_eq!(name.get(highlight), Some("ΟΣ"));
     }
 }

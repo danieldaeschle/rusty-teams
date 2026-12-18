@@ -2175,6 +2175,8 @@ impl AppState {
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
+                let waiting = self.directory.waiting_presence_ids();
+                self.request_presence(waiting, cx);
                 if std::mem::take(&mut self.custom_emoji_deferred) {
                     // Release any pending shortcode and the picker's loading indicator.
                     cx.emit(AppEvent::CustomEmoji);
