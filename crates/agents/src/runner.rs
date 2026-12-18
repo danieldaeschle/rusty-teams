@@ -261,9 +261,10 @@ async fn run_plan(
             );
         }
     };
-    // In the chat panel the next question may use the same session and folder: nothing this run
-    // started may be left. A message action may leave something running on purpose.
-    let tree = in_panel_session().then(|| ProcessTree::of(&child));
+    // What the run starts, for its end. In the chat panel the next question may use the same
+    // session and folder, so nothing may be left then. A message action that succeeded may leave
+    // something running on purpose; Stop ends everything for both.
+    let tree = ProcessTree::of(&child, in_panel_session());
     announce_start(&child, &events).await;
     let process = PanelProcess::started(&child, &plan.run).await;
     let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -333,6 +334,8 @@ async fn run_plan(
     // It can also go and leave a process behind that keeps the output open.
     let mut reading = true;
     let mut exited = None;
+    // False when the end of the agent's own process could not be seen.
+    let mut gone = true;
     let drained = tokio::time::sleep(OUTPUT_GRACE);
     tokio::pin!(drained);
     let ended = loop {
@@ -349,12 +352,17 @@ async fn run_plan(
                 Err(error) => break Ended::Unreadable(error.to_string()),
             },
             status = child.wait(), if exited.is_none() => {
+                gone = status.is_ok();
                 exited = Some(status.ok().and_then(|status| status.code()));
                 drained.as_mut().reset(tokio::time::Instant::now() + OUTPUT_GRACE);
             }
             () = &mut drained, if exited.is_some() => {
                 let unfinished = String::from_utf8_lossy(&line_buf);
                 if !unfinished.is_empty() {
+                    // Counted like a line that was read to its end.
+                    if let Err(error) = turn.count(unfinished.len()) {
+                        break Ended::Unreadable(error.to_string());
+                    }
                     handle_events(parser.feed(&unfinished));
                 }
                 reading = false;
@@ -369,9 +377,11 @@ async fn run_plan(
     let exit_code = match ended {
         Ended::Exited(exit_code) => exit_code,
         Ended::Stopped | Ended::Unreadable(_) => {
-            kill_child_process(&mut child).await;
-            let tree_ended = end_tree(tree.as_ref(), &[]).await;
-            let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended;
+            let gone = kill_child_process(&mut child).await;
+            // Also when the agent itself is gone already and only left something that keeps its
+            // output open: its id is no longer known then, its tree still is.
+            let tree_ended = end_tree(Some(&tree), &[]).await;
+            let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended && gone;
             process.ended(stopped);
             stdin_task.abort();
             stderr_task.abort();
@@ -405,8 +415,8 @@ async fn run_plan(
             // What a message action left running on purpose (a server it built) stays. In the chat
             // panel the next question may use the same session, so nothing of this one may.
             let stopped = !in_panel_session() || {
-                let tree_ended = end_tree(tree.as_ref(), &[]).await;
-                stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended
+                let tree_ended = end_tree(Some(&tree), &[]).await;
+                stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended && gone
             };
             process.ended(stopped);
             RunOutcome {
@@ -423,7 +433,7 @@ async fn run_plan(
                     None => "exited without a result".to_string(),
                 });
             // The launcher may have ended without the agent it started in the distro.
-            let tree_ended = end_tree(tree.as_ref(), &[]).await;
+            let tree_ended = !in_panel_session() || (end_tree(Some(&tree), &[]).await && gone);
             let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended;
             process.ended(stopped);
             RunOutcome {

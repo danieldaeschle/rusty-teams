@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use agents::{
     ChatMessage, ChatReply, McpEndpoint, RunEvent, RunOutcome, RunStatus, RunUpdate, ToolSpec,
@@ -245,30 +246,43 @@ pub async fn run_chat(
     failed("stopped after too many tool calls".to_owned())
 }
 
+/// How long Stop waits for a call that may write and was sent already. The tools are served by
+/// this app, so one that takes longer does not answer at all, and Stop must not hang on it.
+const WRITE_WAIT_ON_STOP: Duration = Duration::from_secs(30);
+
 /// The result of the tool call `asked`, or `None` when Stop came first: no later call of the reply
-/// is started then. A call that only reads is dropped on Stop. One that may write is waited for:
-/// the run ends, and its session is free for the next run, only once what the call writes is
-/// there. Dropped half way, its draft could arrive later and replace the one of a newer run.
+/// is started then, and after Stop `asked` is not started either. A call that only reads is
+/// dropped on Stop. One that may write and was started is waited for: the run ends, and its
+/// session is free for the next run, only once what the call writes is there. Dropped half way,
+/// its draft could arrive later and replace the one of a newer run.
 async fn call_or_stop(
     asked: impl Future<Output = String>,
     writes: bool,
     stop: &mut oneshot::Receiver<()>,
     stop_armed: &mut bool,
 ) -> Option<String> {
+    if *stop_armed {
+        match stop.try_recv() {
+            Ok(()) => return None,
+            Err(oneshot::error::TryRecvError::Closed) => *stop_armed = false,
+            Err(oneshot::error::TryRecvError::Empty) => {}
+        }
+    }
     tokio::pin!(asked);
     tokio::select! {
+        // The call first: Stop is looked at only once the call is on its way.
         biased;
+        result = &mut asked => Some(result),
         stopped = &mut *stop, if *stop_armed => {
             if stopped.is_ok() {
                 if writes {
-                    asked.await;
+                    let _ = tokio::time::timeout(WRITE_WAIT_ON_STOP, asked).await;
                 }
                 return None;
             }
             *stop_armed = false;
             Some(asked.await)
         }
-        result = &mut asked => Some(result),
     }
 }
 
@@ -372,24 +386,43 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
 
+        // Stop comes while the call is on its way.
         for writes in [true, false] {
             let written = Arc::new(AtomicBool::new(false));
+            let (stop_sender, mut stop) = oneshot::channel();
             let call = {
                 let written = Arc::clone(&written);
                 async move {
+                    stop_sender.send(()).unwrap();
                     tokio::time::sleep(Duration::from_millis(50)).await;
                     written.store(true, Ordering::SeqCst);
                     "done".to_owned()
                 }
             };
-            let (stop_sender, mut stop) = oneshot::channel();
-            stop_sender.send(()).unwrap();
             let mut stop_armed = true;
             let result = call_or_stop(call, writes, &mut stop, &mut stop_armed).await;
             // Stopped either way, and no later call follows.
             assert_eq!(result, None);
             assert_eq!(written.load(Ordering::SeqCst), writes);
         }
+
+        // Stop came before the call: it is not started, whatever it does.
+        let started = Arc::new(AtomicBool::new(false));
+        let call = {
+            let started = Arc::clone(&started);
+            async move {
+                started.store(true, Ordering::SeqCst);
+                "done".to_owned()
+            }
+        };
+        let (stop_sender, mut stop) = oneshot::channel();
+        stop_sender.send(()).unwrap();
+        let mut stop_armed = true;
+        assert_eq!(
+            call_or_stop(call, true, &mut stop, &mut stop_armed).await,
+            None
+        );
+        assert!(!started.load(Ordering::SeqCst));
 
         // Without Stop the call's result comes back, also when the Stop button is gone.
         let (stop_sender, mut stop) = oneshot::channel::<()>();

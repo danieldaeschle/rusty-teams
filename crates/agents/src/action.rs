@@ -141,7 +141,10 @@ fn rejects_claude_flags(command: &str) -> bool {
 fn takes_claude_flags(profile: &AgentProfile) -> bool {
     profile.output == OutputFormat::ClaudeStreamJson
         || profile.mcp_config_flag.trim() == "--mcp-config"
-        || profile.command.to_ascii_lowercase().contains("claude")
+        // By the program, not by any word of the command: `llm -m claude-sonnet` is not it.
+        || program_of(&profile.command)
+            .to_ascii_lowercase()
+            .contains("claude")
 }
 
 /// The Cursor command for the chat panel. `--print` alone may write files and run commands, and
@@ -478,6 +481,15 @@ mod tests {
             ..AgentProfile::default()
         };
         assert_eq!(AgentAction::ask_chat("x").extra_args_for(&generic), "");
+        // A model of that name does not make the program Claude Code.
+        let names_a_model = AgentProfile {
+            command: "llm -m claude-sonnet {prompt}".to_string(),
+            ..generic.clone()
+        };
+        assert_eq!(
+            AgentAction::ask_chat("x").extra_args_for(&names_a_model),
+            ""
+        );
         // The actions' own flags are the user's to change: they stay as they were.
         assert_eq!(
             AgentAction::answer_this("x").extra_args_for(&generic),

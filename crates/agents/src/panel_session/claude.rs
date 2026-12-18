@@ -76,12 +76,21 @@ struct ClaudeProcess {
 }
 
 impl ClaudeProcess {
-    async fn shutdown(mut self) {
-        let _ = self.stdin.shutdown().await;
-        self.agent
-            .finish(&[&self.launch_session_id, &self.session_id])
-            .await;
-        drop(self.files);
+    async fn shutdown(self) {
+        let Self {
+            agent,
+            mut stdin,
+            launch_session_id,
+            session_id,
+            files,
+            ..
+        } = self;
+        let _ = stdin.shutdown().await;
+        // Dropped, not only shut down: that alone leaves the pipe open, and Claude Code would
+        // wait for its end until it is killed.
+        drop(stdin);
+        agent.finish(&[&launch_session_id, &session_id]).await;
+        drop(files);
     }
 }
 

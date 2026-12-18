@@ -432,12 +432,12 @@ async fn maybe_select_read_only_mode(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Option<Value>, String> {
     if policy != AcpPermissionPolicy::PanelReadOnly {
-        return Ok(());
+        return Ok(None);
     }
     let Some(mode) = find_read_only_mode(session_result) else {
-        return Ok(());
+        return Ok(None);
     };
     let (method, params) = match mode {
         ReadOnlyMode::ConfigOption { config_id, value } => (
@@ -469,8 +469,8 @@ async fn maybe_select_read_only_mode(
     .await
     {
         // An adapter may decline the mode switch; the permission policy still applies.
-        Ok(_) => Ok(()),
-        Err(error) if error.is_rejection() && !writer.is_poisoned() => Ok(()),
+        Ok(answer) => Ok(Some(answer)),
+        Err(error) if error.is_rejection() && !writer.is_poisoned() => Ok(None),
         // A failed write (including a permission reply sent while waiting) or a dead transport
         // leaves the session unusable.
         Err(error) => Err(error.into()),
@@ -926,9 +926,10 @@ async fn spawn_and_initialize(
             // fresh session of the command says about its models. A throwaway one tells: with
             // Default picked the reopened session can be set back to that model, and with a
             // model picked it is known whether the agent offers any (a reopened session may not
-            // repeat them). It gets no Teams tools.
+            // repeat them). It gets no Teams tools. An agent that refuses it (one session for
+            // each process, say) is not failed for that: nothing is known then, as before.
             if reopen_id.is_some() && known_default_model(&config.profile).is_none() {
-                let (probe_id, probe_result) = create_new_session(
+                let probe = create_new_session(
                     &mut writer,
                     &mut stdout_reader,
                     &mut line_buf,
@@ -938,13 +939,20 @@ async fn spawn_and_initialize(
                     policy,
                     None,
                 )
-                .await?;
-                remember_default_model(&config.profile, &probe_result);
-                if close_supported {
-                    // Not waited for: its answer, when it comes, is skipped like any other.
-                    writer
-                        .send_request("session/close", json!({ "sessionId": probe_id }))
-                        .await?;
+                .await;
+                match probe {
+                    Ok((probe_id, probe_result)) => {
+                        remember_default_model(&config.profile, &probe_result);
+                        if close_supported {
+                            // Not waited for: its answer, when it comes, is skipped like any
+                            // other.
+                            writer
+                                .send_request("session/close", json!({ "sessionId": probe_id }))
+                                .await?;
+                        }
+                    }
+                    Err(error) if error.is_rejection() && !writer.is_poisoned() => {}
+                    Err(error) => return Err(error),
                 }
             }
 
@@ -1043,12 +1051,14 @@ async fn spawn_and_initialize(
                         policy,
                         None,
                     )
-                    .await?;
+                    .await
+                    // Without a session the agent is of no use, whatever its reason.
+                    .map_err(|error| WaitError::Transport(error.into()))?;
                     (created_id, result, true)
                 }
             };
 
-            maybe_select_read_only_mode(
+            let mode_answer = maybe_select_read_only_mode(
                 &mut writer,
                 &mut stdout_reader,
                 &mut line_buf,
@@ -1059,13 +1069,25 @@ async fn spawn_and_initialize(
                 None,
             )
             .await?;
+            // A mode can come with a model of its own: the options the switch answers with are
+            // what the session is on now, and what the model is picked against.
+            let options_after_mode =
+                mode_answer.and_then(|answer| answer.get("configOptions").cloned());
+            let mode_changed_options = options_after_mode.is_some();
+            let mut session_result = session_result;
+            if let (Some(options), Some(result)) =
+                (options_after_mode, session_result.as_object_mut())
+            {
+                result.insert("configOptions".to_owned(), options);
+            }
 
             if let Some(model) = model_override {
                 // An agent known to offer no models is never given one: it could bring it back
                 // with a reopened session without saying so, and Default would then not be its
                 // default. A reopened session may just not repeat its models, so only a fresh
-                // one, or what a fresh one of this command said before, counts. That is always
-                // known here: before a session is reopened a throwaway one is asked.
+                // one, or what a fresh one of this command said before, counts. That is known
+                // here unless the agent refused the throwaway session it was asked with before
+                // this one was reopened.
                 let offers_none = !has_models(&session_result)
                     && (started_fresh
                         || matches!(
@@ -1091,6 +1113,23 @@ async fn spawn_and_initialize(
                 .await?;
             } else if started_fresh {
                 remember_default_model(&config.profile, &session_result);
+            } else if mode_changed_options
+                && let Some(DefaultModel::Named(default)) = known_default_model(&config.profile)
+            {
+                // The reopened session was set back to the default before the mode switch, which
+                // may have changed the model again. Nothing is sent when it is still on it.
+                maybe_select_model(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &session_id,
+                    &session_result,
+                    &default,
+                    &stderr_tail,
+                    policy,
+                    None,
+                )
+                .await?;
             }
 
             let awaiting_first_prompt = started_fresh || !replayed_history;
@@ -1133,7 +1172,7 @@ async fn create_new_session(
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
     policy: AcpPermissionPolicy,
     allowed_root: Option<&str>,
-) -> Result<(String, Value), String> {
+) -> Result<(String, Value), WaitError> {
     let new_id = writer
         .send_request(
             "session/new",
@@ -1157,7 +1196,7 @@ async fn create_new_session(
         .get("sessionId")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| "ACP agent returned no sessionId".to_owned())?;
+        .ok_or_else(|| WaitError::Transport("ACP agent returned no sessionId".to_owned()))?;
     Ok((session_id, result))
 }
 

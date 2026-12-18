@@ -13,8 +13,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::invocation::{Invocation, wsl_tracked_stop};
 use crate::panel_session::jsonrpc::WaitError;
 use crate::panel_session::{
-    PanelProcess, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
-    note_stop_unconfirmed, spawn_stderr_collector, stop_unconfirmed,
+    PanelProcess, PanelSessionEvent, PanelTurnOutcome, SessionCommand, in_panel_session,
+    kill_child_process, note_stop_unconfirmed, spawn_stderr_collector, stop_unconfirmed,
 };
 use crate::process_tree::ProcessTree;
 use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
@@ -53,7 +53,7 @@ impl AgentChild {
         let mut child = command
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
-        let tree = Some(ProcessTree::of(&child));
+        let tree = Some(ProcessTree::of(&child, in_panel_session()));
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -80,19 +80,17 @@ impl AgentChild {
     /// Ends an agent whose stdin was closed: it may exit by itself for [`EXIT_GRACE`], then it is
     /// killed. Returns whether the stop is confirmed (see [`stop_in_distro`]).
     pub(super) async fn finish(mut self, sessions: &[&str]) -> bool {
-        if tokio::time::timeout(EXIT_GRACE, self.child.wait())
-            .await
-            .is_err()
-        {
-            return self.kill(sessions).await;
+        match tokio::time::timeout(EXIT_GRACE, self.child.wait()).await {
+            Ok(Ok(_)) => self.stop_leftovers(sessions, true).await,
+            // Still there, or not known to be gone.
+            _ => self.kill(sessions).await,
         }
-        self.stop_leftovers(sessions).await
     }
 
     /// Kills the agent now. Returns whether the stop is confirmed (see [`stop_in_distro`]).
     pub(super) async fn kill(mut self, sessions: &[&str]) -> bool {
-        kill_child_process(&mut self.child).await;
-        self.stop_leftovers(sessions).await
+        let gone = kill_child_process(&mut self.child).await;
+        self.stop_leftovers(sessions, gone).await
     }
 
     /// The last line the agent wrote to stderr, usually why it ended.
@@ -103,9 +101,14 @@ impl AgentChild {
             .and_then(|lines| lines.back().cloned())
     }
 
-    async fn stop_leftovers(&self, sessions: &[&str]) -> bool {
+    /// `gone`: the agent's own process was seen to end.
+    async fn stop_leftovers(&self, sessions: &[&str], gone: bool) -> bool {
+        if !gone {
+            note_stop_unconfirmed(sessions);
+        }
         let tree_ended = end_tree(self.tree.as_ref(), sessions).await;
-        let confirmed = stop_in_distro(self.wsl_stop.as_ref(), sessions).await && tree_ended;
+        let confirmed =
+            stop_in_distro(self.wsl_stop.as_ref(), sessions).await && tree_ended && gone;
         self.process.ended(confirmed);
         self.stderr_task.abort();
         confirmed

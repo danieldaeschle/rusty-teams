@@ -422,11 +422,18 @@ async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, String> {
     Ok(value)
 }
 
+/// How much of a server's error text is kept: it is shown in the panel and saved with the run,
+/// and a server may send megabytes.
+const MAX_API_ERROR_CHARS: usize = 600;
+
 fn api_error(value: &Value) -> Option<String> {
-    value["error"]["message"]
+    let message = value["error"]["message"]
         .as_str()
-        .or_else(|| value["error"].as_str())
-        .map(str::to_owned)
+        .or_else(|| value["error"].as_str())?;
+    Some(match message.char_indices().nth(MAX_API_ERROR_CHARS) {
+        Some((end, _)) => format!("{}...", &message[..end]),
+        None => message.to_owned(),
+    })
 }
 
 pub(crate) fn parse_openai(value: &Value) -> Result<ChatReply, String> {
@@ -523,6 +530,16 @@ fn model_names(value: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_server_error_is_cut_and_a_short_one_kept() {
+        let short = json!({ "error": { "message": "model not found" } });
+        assert_eq!(api_error(&short).as_deref(), Some("model not found"));
+        let long = json!({ "error": "é".repeat(MAX_API_ERROR_CHARS * 10) });
+        let kept = api_error(&long).unwrap();
+        assert_eq!(kept.chars().count(), MAX_API_ERROR_CHARS + 3);
+        assert!(kept.ends_with("..."));
+    }
 
     #[test]
     fn openai_text_and_tool_calls_parse() {

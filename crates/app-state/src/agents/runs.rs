@@ -1264,13 +1264,18 @@ impl AgentRuns {
             // A session an API agent answered in is no session a command knows: it would be
             // handed a follow-up to a conversation it never had. Runs saved before the address
             // was have no mark and pass, like command sessions saved before the launch was.
-            let from_api = self.runs.iter().any(|earlier| {
-                earlier.id != run.id
-                    && earlier.session_id == run.session_id
-                    && earlier.launched
-                    && earlier.launched_as.is_none()
-                    && earlier.api_destination.is_some()
-            });
+            // The last run that was started counts, as for an API agent above: where a command
+            // ran after the API agent, the session is the command's.
+            let from_api = self
+                .runs
+                .iter()
+                .rev()
+                .find(|earlier| {
+                    earlier.id != run.id && earlier.session_id == run.session_id && earlier.launched
+                })
+                .is_some_and(|earlier| {
+                    earlier.launched_as.is_none() && earlier.api_destination.is_some()
+                });
             let started = self.started_run_of(run);
             let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
             // A command's session is on the system that started it: another distribution, say

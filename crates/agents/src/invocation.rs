@@ -261,6 +261,36 @@ fn never_an_option(prompt: &str) -> String {
     }
 }
 
+/// The options that take the prompt or the session as their value in the commands agents document.
+const PROTOCOL_VALUE_OPTIONS: [&str; 8] = [
+    "--prompt",
+    "-p",
+    "--message",
+    "--msg",
+    "-m",
+    "--session-id",
+    "--session",
+    "--resume",
+];
+
+/// `tokens` without those `dropped` picks (what would put the prompt or the session into the
+/// arguments of an ACP agent), and without the option such a token was the value of: left alone,
+/// `--prompt` would take the next argument for its value, or keep the adapter from starting.
+fn without_protocol_values(tokens: Vec<String>, dropped: impl Fn(&String) -> bool) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for token in tokens {
+        if !dropped(&token) {
+            kept.push(token);
+        } else if kept
+            .last()
+            .is_some_and(|option| PROTOCOL_VALUE_OPTIONS.contains(&option.as_str()))
+        {
+            kept.pop();
+        }
+    }
+    kept
+}
+
 pub fn build_invocation(
     profile: &AgentProfile,
     action: &AgentAction,
@@ -288,13 +318,17 @@ pub fn build_invocation(
     // An ACP prompt goes over JSON-RPC only: a token that would render it (`{prompt}`, also
     // inside a token such as `--msg={prompt}`, in the command or in the action's extra
     // arguments) is dropped, so Teams content never lands in the process arguments.
-    let raw_tokens: Vec<String> = action
-        .command_tokens(profile)
-        .into_iter()
-        .filter(|token| !is_acp || token != "{session_id}")
-        .chain(split_command(action.extra_args_for(profile)))
-        .filter(|token| !is_acp || !names_prompt(token))
-        .collect();
+    let command_tokens = action.command_tokens(profile);
+    let extra_tokens = split_command(action.extra_args_for(profile));
+    let raw_tokens: Vec<String> = if is_acp {
+        let mut kept = without_protocol_values(command_tokens, |token| {
+            token == "{session_id}" || names_prompt(token)
+        });
+        kept.extend(without_protocol_values(extra_tokens, names_prompt));
+        kept
+    } else {
+        command_tokens.into_iter().chain(extra_tokens).collect()
+    };
     if raw_tokens.is_empty() {
         return Err(InvocationError::EmptyCommand);
     }
@@ -421,6 +455,11 @@ pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc
 /// on Debian and Ubuntu, takes no `--` after `-9`, and only the leader would be ended.
 const PROCESS_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
 
+/// Ends what process `$1` left running in the group it led, once it is gone itself. The system
+/// gives its id to a new process only when that group is empty, so the group is its own for as
+/// long as no process has the id.
+const LEFT_GROUP_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null"#;
+
 /// How a process saved by an earlier launch is told from another one that got its id since.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessMark<'a> {
@@ -464,7 +503,7 @@ pub fn kill_process_invocation(process_id: u32, mark: ProcessMark) -> Option<Inv
     let (script, expected) = match mark {
         ProcessMark::Identity(identity) => (
             format!(
-                r#"{PROCESS_IDENTITY_FUNCTION}; i=$(identity "$1"); if [ -z "$i" ]; then ! kill -0 "$1" 2>/dev/null; exit; fi; [ "$i" = "$2" ] || exit 0; {PROCESS_KILL}"#
+                r#"{PROCESS_IDENTITY_FUNCTION}; i=$(identity "$1"); if [ -z "$i" ]; then kill -0 "$1" 2>/dev/null && exit 1; {LEFT_GROUP_KILL}; exit 0; fi; [ "$i" = "$2" ] || exit 0; {PROCESS_KILL}"#
             ),
             identity,
         ),
@@ -1496,6 +1535,16 @@ mod tests {
         );
         assert!(!plan.run.args.iter().any(|arg| arg.contains(prompt)));
         assert_eq!(plan.run.stdin.as_deref(), Some(prompt));
+        // The option a dropped value belonged to goes with it: alone it would take the next
+        // argument for its value, or keep the adapter from starting.
+        profile.command =
+            "kiro-cli acp --prompt {prompt} --session-id {session_id} --model m".to_owned();
+        action.extra_args = "-p {prompt} --keep".to_owned();
+        let plan = build_invocation(&profile, &action, prompt, "sid-acp", None, None).unwrap();
+        assert_eq!(
+            plan.run.args,
+            ["acp", "--model", "m", "--keep"].map(String::from)
+        );
         // A CLI profile still renders the placeholder where it stands.
         let mut cli = AgentProfile::cursor_host();
         cli.command = "agent --msg={prompt}".to_owned();

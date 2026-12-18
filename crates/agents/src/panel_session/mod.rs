@@ -453,9 +453,11 @@ impl PanelSession {
             })
             .is_err()
         {
+            // What the actor made of its session is not known: none is handed out.
+            self.session_id = None;
             return PanelTurnOutcome::Failed {
                 message: "the agent session is closed".to_owned(),
-                session_id: self.session_id.clone(),
+                session_id: None,
             };
         }
         match done_rx.await {
@@ -465,10 +467,14 @@ impl PanelSession {
                 self.session_id = outcome.session_id().map(str::to_owned);
                 outcome
             }
-            Err(_) => PanelTurnOutcome::Failed {
-                message: "the agent session stopped unexpectedly".to_owned(),
-                session_id: self.session_id.clone(),
-            },
+            Err(_) => {
+                // The actor may have given the session up just before it ended.
+                self.session_id = None;
+                PanelTurnOutcome::Failed {
+                    message: "the agent session stopped unexpectedly".to_owned(),
+                    session_id: None,
+                }
+            }
         }
     }
 
@@ -1129,12 +1135,18 @@ pub(crate) async fn resolve_session_cwd(
             if let Ok(Ok(output)) = tokio::time::timeout(WSL_CWD_TIMEOUT, command.output()).await
                 && output.status.success()
             {
-                let resolved = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-                if !resolved.is_empty() {
-                    return Ok(resolved);
+                // Only the line end `pwd` adds goes: a folder name may end in a space.
+                let printed = String::from_utf8_lossy(&output.stdout);
+                let resolved = printed.strip_suffix('\n').unwrap_or(&printed);
+                let resolved = resolved.strip_suffix('\r').unwrap_or(resolved);
+                if resolved.starts_with('/') {
+                    return Ok(resolved.to_owned());
                 }
             }
-            working_dir.to_owned()
+            // The protocol needs the full path: a relative one would name another folder there.
+            return Err(format!(
+                "the working folder {working_dir} could not be found in the distribution"
+            ));
         }
     })
 }
@@ -1209,15 +1221,24 @@ impl TurnReader {
         max_bytes: usize,
     ) -> std::io::Result<Option<String>> {
         let line = read_line(reader, buffer, max_bytes, Oversized::Fail).await?;
+        if let Some(line) = &line {
+            self.count(line.len())?;
+        }
+        Ok(line)
+    }
+
+    /// Counts a line of `bytes` towards what the turn may send. Also for one that was taken from
+    /// the buffer without its end, when the output stayed open after the agent was gone.
+    pub(crate) fn count(&mut self, bytes: usize) -> std::io::Result<()> {
         // What keeping a line takes counts too, or a flood of tiny ones would cost next to nothing.
-        self.received += line.as_ref().map_or(0, |line| line.len() + LINE_OVERHEAD);
+        self.received += bytes + LINE_OVERHEAD;
         if self.received > MAX_TURN_BYTES {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!("the agent sent more than {MAX_TURN_BYTES} bytes for one question"),
             ));
         }
-        Ok(line)
+        Ok(())
     }
 }
 
@@ -1274,7 +1295,8 @@ async fn read_line<R: tokio::io::AsyncBufRead + Unpin>(
     }
 }
 
-pub(crate) async fn kill_child_process(child: &mut Child) {
+/// Kills `child`, with what it started. False when its end could not be seen.
+pub(crate) async fn kill_child_process(child: &mut Child) -> bool {
     // The agent leads its own process group on Unix (`command_for`): end its descendants too.
     #[cfg(unix)]
     if let Some(process_id) = child.id() {
@@ -1293,7 +1315,7 @@ pub(crate) async fn kill_child_process(child: &mut Child) {
         crate::runner::run_stop_invocation(&invocation).await;
     }
     let _ = child.kill().await;
-    let _ = child.wait().await;
+    child.wait().await.is_ok()
 }
 
 #[cfg(test)]

@@ -331,6 +331,7 @@ session_cwd = os.getcwd()
 mcp_urls = []
 mode_set = None
 current_model = None
+new_sessions = 0
 memory = []
 prompt_log = os.environ.get("FAKE_PROMPT_LOG", "")
 script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -407,6 +408,10 @@ while True:
             result["configOptions"] = [model_option(current_model)]
         emit({"jsonrpc": "2.0", "id": req_id, "result": result})
     elif method == "session/new":
+        new_sessions += 1
+        if "--refuse-first-new" in sys.argv and new_sessions == 1:
+            emit({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": "one session only"}})
+            continue
         if "--hang-new" in sys.argv:
             marker("acp-new-reached")
             time.sleep(30)
@@ -447,6 +452,11 @@ while True:
     elif method == "session/set_config_option":
         if params.get("configId") == "mode":
             mode_set = params.get("value")
+            if "--mode-changes-model" in sys.argv:
+                # The mode comes with a model of its own, which the answer names.
+                current_model = "claude-sonnet-4.6"
+                emit({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": [model_option(current_model)]}})
+                continue
         elif params.get("configId") == "model":
             if "--die-on-set-model" in sys.argv:
                 sys.exit(1)
@@ -2099,6 +2109,30 @@ async fn acp_read_only_mode_offered_only_as_a_config_option_is_selected() {
 }
 
 #[tokio::test]
+async fn acp_model_is_picked_against_what_the_mode_switch_left() {
+    let Some(python) = python_binary() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
+    // A fresh session starts on gpt-5-mini, and the read-only mode moves it to another model.
+    // The picked model is the one the session started on: it must be set again.
+    let flags = "--config-modes --mode-changes-model";
+    let mut config = acp_session_config(dir.path(), &shim, flags, None);
+    config.model_override = Some("gpt-5-mini".to_owned());
+    let mut session = PanelSession::start(config);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let asked = "ECHO_PROMPT".to_owned();
+    match session.ask(asked.clone(), asked, tx).await {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(final_text.contains("model=gpt-5-mini"), "{final_text}");
+        }
+        other => panic!("expected completion, got {other:?}"),
+    }
+    session.shutdown();
+}
+
+#[tokio::test]
 async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_started() {
     let Some(python) = python_binary() else {
         return;
@@ -2242,6 +2276,39 @@ async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_s
             assert!(message.contains("offers no models"), "{message}");
         }
         other => panic!("expected a refused model, got {other:?}"),
+    }
+
+    // An agent that refuses the throwaway session is not failed for it: its session is reopened
+    // and set to the model that was picked, as when nothing is asked first.
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
+    let saved = Some("acp-with-history-7");
+    let flags = "--restores-model --refuse-first-new";
+    let mut config = acp_session_config(dir.path(), &shim, flags, saved);
+    config.model_override = Some("gpt-5-mini".to_owned());
+    let mut session = PanelSession::start(config);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let reopened = tokio::time::timeout(
+        Duration::from_secs(30),
+        session.ask(
+            "SHORT ECHO_PROMPT".to_owned(),
+            "FRESH ECHO_PROMPT".to_owned(),
+            tx,
+        ),
+    )
+    .await
+    .expect("startup must not hang");
+    session.shutdown();
+    match reopened {
+        PanelTurnOutcome::Completed { final_text, .. } => {
+            assert!(
+                final_text.contains("sid=acp-with-history-7"),
+                "{final_text}"
+            );
+            assert!(final_text.contains("model=gpt-5-mini"), "{final_text}");
+            assert!(final_text.contains("SHORT"), "{final_text}");
+        }
+        other => panic!("expected the reopened session, got {other:?}"),
     }
 }
 

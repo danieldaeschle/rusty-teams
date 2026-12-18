@@ -137,10 +137,10 @@ struct PanelSessionRegistry {
     /// Recently rolled-back handoffs keyed by `(chat id, agent id)` -> `(generation, session_id)`
     /// so sibling panes that loaded the temporary detach refresh their session before asking.
     rolled_back_handoffs: HashMap<(String, String), (u64, String)>,
-    /// The address each agent was last seen with, and its version: one more for every edit of
-    /// the address, however many panes see the edit. A save from before an edit names an older
+    /// The address the agent of a `(chat id, agent id)` was last seen with there, and its
+    /// version: one more for every edit of the address, however many panes see the edit. A save from before an edit names an older
     /// version and is not taken (see `merge_panel_session`).
-    destination_versions: HashMap<String, (Option<String>, u64)>,
+    destination_versions: HashMap<(String, String), (Option<String>, u64)>,
 }
 
 impl Global for PanelSessionRegistry {}
@@ -188,17 +188,21 @@ impl PanelSessionRegistry {
         (agent_id.to_owned(), session_id.to_owned())
     }
 
-    /// The version for a pane that held `held` for another address and now sees `destination`.
-    /// Every pane that sees the same edit gets the same version. With one of its own each, the
-    /// store would take the completed answer of the pane with the lower one for a save from
-    /// before the edit, and drop it.
+    /// The version for a pane of `chat_id` that held `held` for another address and now sees
+    /// `destination`. Every pane of the chat that sees the same edit gets the same version. With
+    /// one of its own each, the store would take the completed answer of the pane with the lower
+    /// one for a save from before the edit, and drop it. Counted per chat, like the saved record:
+    /// the version another chat was saved with says nothing about this one, and a pane that
+    /// took it over would be ahead of the panes that show the chat already.
     fn destination_changed_to(
         &mut self,
+        chat_id: &str,
         agent_id: &str,
         destination: &Option<String>,
         held: u64,
     ) -> u64 {
-        let next = match self.destination_versions.get(agent_id) {
+        let key = (chat_id.to_owned(), agent_id.to_owned());
+        let next = match self.destination_versions.get(&key) {
             // Another pane saw this edit first.
             Some((seen, version)) if seen == destination && *version > held => *version,
             known => known
@@ -207,18 +211,20 @@ impl PanelSessionRegistry {
                 .saturating_add(1),
         };
         self.destination_versions
-            .insert(agent_id.to_owned(), (destination.clone(), next));
+            .insert(key, (destination.clone(), next));
         next
     }
 
-    /// The version for a pane whose saved chat is for `destination`, at `held`.
+    /// The version for a pane whose saved record of `chat_id` is for `destination`, at `held`.
     fn destination_version(
         &mut self,
+        chat_id: &str,
         agent_id: &str,
         destination: &Option<String>,
         held: u64,
     ) -> u64 {
-        let version = match self.destination_versions.get(agent_id) {
+        let key = (chat_id.to_owned(), agent_id.to_owned());
+        let version = match self.destination_versions.get(&key) {
             Some((seen, version)) if seen == destination => (*version).max(held),
             // Another address was seen since this chat was saved: the agent was edited back to
             // this one, which is an edit like any other.
@@ -226,7 +232,7 @@ impl PanelSessionRegistry {
             _ => held,
         };
         self.destination_versions
-            .insert(agent_id.to_owned(), (destination.clone(), version));
+            .insert(key, (destination.clone(), version));
         version
     }
 
@@ -2510,6 +2516,7 @@ impl ConversationView {
             let next_ver = cx
                 .default_global::<PanelSessionRegistry>()
                 .destination_changed_to(
+                    &chat_id,
                     &profile.id,
                     &expected_destination,
                     self.agents_chat.destination_version,
@@ -2552,6 +2559,7 @@ impl ConversationView {
                 let next_ver = cx
                     .default_global::<PanelSessionRegistry>()
                     .destination_changed_to(
+                        &chat_id,
                         &profile.id,
                         &expected_destination,
                         record.destination_version,
@@ -2578,6 +2586,7 @@ impl ConversationView {
         self.agents_chat.destination_version = cx
             .default_global::<PanelSessionRegistry>()
             .destination_version(
+                &chat_id,
                 &profile.id,
                 &expected_destination,
                 self.agents_chat.destination_version,
@@ -4776,26 +4785,44 @@ mod tests {
         let (x, y) = (Some("x".to_owned()), Some("y".to_owned()));
         let mut registry = PanelSessionRegistry::default();
         // Two panes show the agent at X, as saved.
-        assert_eq!(registry.destination_version("api", &x, 0), 0);
-        assert_eq!(registry.destination_version("api", &x, 0), 0);
+        assert_eq!(registry.destination_version("chat", "api", &x, 0), 0);
+        assert_eq!(registry.destination_version("chat", "api", &x, 0), 0);
         // The address is edited to Y: both see it, one after the other.
-        assert_eq!(registry.destination_changed_to("api", &y, 0), 1);
-        assert_eq!(registry.destination_changed_to("api", &y, 0), 1);
-        // A chat that is opened only now and was saved for X sees the same edit.
-        assert_eq!(registry.destination_changed_to("api", &y, 0), 1);
+        assert_eq!(registry.destination_changed_to("chat", "api", &y, 0), 1);
+        assert_eq!(registry.destination_changed_to("chat", "api", &y, 0), 1);
+        // A pane that opens the chat only now, saved for X, sees the same edit.
+        assert_eq!(registry.destination_changed_to("chat", "api", &y, 0), 1);
         // Back to X is another edit, also for a pane that was hidden while Y was there and
         // still holds what it had for X: its saves from then stay older than this.
-        assert_eq!(registry.destination_changed_to("api", &x, 1), 2);
-        assert_eq!(registry.destination_changed_to("api", &x, 1), 2);
-        assert_eq!(registry.destination_version("api", &x, 0), 2);
+        assert_eq!(registry.destination_changed_to("chat", "api", &x, 1), 2);
+        assert_eq!(registry.destination_changed_to("chat", "api", &x, 1), 2);
+        assert_eq!(registry.destination_version("chat", "api", &x, 0), 2);
         // Edited back while no pane looked: a chat saved for Y is newer than what was seen.
-        assert_eq!(registry.destination_version("api", &y, 1), 3);
+        assert_eq!(registry.destination_version("chat", "api", &y, 1), 3);
         // After a restart nothing is known but what the chat was saved with.
         let mut registry = PanelSessionRegistry::default();
-        assert_eq!(registry.destination_version("api", &y, 3), 3);
-        assert_eq!(registry.destination_changed_to("api", &x, 3), 4);
+        assert_eq!(registry.destination_version("chat", "api", &y, 3), 3);
+        assert_eq!(registry.destination_changed_to("chat", "api", &x, 3), 4);
         // Another agent has its own.
-        assert_eq!(registry.destination_version("other", &x, 0), 0);
+        assert_eq!(registry.destination_version("chat", "other", &x, 0), 0);
+    }
+
+    #[test]
+    fn a_chat_saved_with_a_higher_version_does_not_move_the_panes_of_another() {
+        let y = Some("y".to_owned());
+        let mut registry = PanelSessionRegistry::default();
+        // Two panes show chat A, saved at 12.
+        assert_eq!(registry.destination_version("a", "api", &y, 12), 12);
+        assert_eq!(registry.destination_version("a", "api", &y, 12), 12);
+        // One of them visits chat B, saved for the same address at 37, and comes back.
+        assert_eq!(registry.destination_version("b", "api", &y, 37), 37);
+        // It is where the pane that stayed is: a save of either is as new as the other's.
+        assert_eq!(registry.destination_version("a", "api", &y, 12), 12);
+        // An edit seen in chat B counts for chat B.
+        let x = Some("x".to_owned());
+        assert_eq!(registry.destination_changed_to("b", "api", &x, 37), 38);
+        assert_eq!(registry.destination_changed_to("a", "api", &x, 12), 13);
+        assert_eq!(registry.destination_changed_to("a", "api", &x, 12), 13);
     }
 
     fn turn(question: &str, answer: AgentsAnswer) -> AgentsChatTurn {
