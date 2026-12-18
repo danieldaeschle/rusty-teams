@@ -74,10 +74,6 @@ pub(super) async fn on_command(
             if s.consent_pending && !mute.target(s.muted) {
                 control.send(CallUpdate::Notice(CONSENT_FIRST_NOTICE.into()));
             } else {
-                if !mute.target(s.muted) && !s.local_hold && !s.hold_asked() {
-                    // Before the unmute below sends the microphone again.
-                    super::mic_start::arm_capture_hook(s, live);
-                }
                 s.muted = apply_mute(
                     mute,
                     s.muted,
@@ -110,14 +106,13 @@ pub(super) async fn on_command(
                 &s.factory,
                 options,
                 &s.input,
-                s.mic_silent(),
+                s.muted || s.local_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
                 None,
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
@@ -165,7 +160,7 @@ pub(super) async fn on_command(
                     &s.factory,
                     options,
                     &s.input,
-                    s.mic_silent(),
+                    s.muted || s.local_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -177,29 +172,26 @@ pub(super) async fn on_command(
                     ),
                     true,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
             }
         }
-        Some(CallCommand::SetMicSettings(settings)) if !s.audio_disabled => {
+        Some(CallCommand::SetMicSettings(settings)) => {
             s.mic_settings = settings;
-            if s.mic.pending() && s.software_audio.is_none() {
-                // The call below would open the microphone now; `settle_microphone` does it later
-                // with these settings.
-                if s.mic_silent() {
-                    crate::noise_stage::prepare_for(s.mic_settings);
-                } else {
-                    crate::noise_stage::apply_for_outgoing(s.mic_settings, true);
-                }
+            if let Some(audio) = live.audio.as_ref() {
+                audio.set_mic_settings(settings);
+            }
+            if s.audio_disabled || (s.mic.pending() && s.software_audio.is_none()) {
+                // The call below would open the microphone now. A listen-only call never opens it,
+                // and for a pending one `settle_microphone` does it later with these settings.
                 return Ok(DriveStep::Stay);
             }
             sync_software_audio(
                 &s.factory,
                 options,
                 &s.input,
-                s.mic_silent(),
+                s.muted || s.local_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -211,14 +203,9 @@ pub(super) async fn on_command(
                 ),
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
-        }
-        // Listen-only: the call sends no microphone, so the hook is another call's.
-        Some(CallCommand::SetMicSettings(settings)) => {
-            s.mic_settings = settings;
         }
         Some(CallCommand::SelectOutput(choice)) => {
             if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
@@ -525,7 +512,7 @@ pub(super) async fn on_command(
                     &s.factory,
                     options,
                     &s.input,
-                    s.mic_silent(),
+                    s.muted || s.local_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -537,7 +524,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -556,7 +542,7 @@ pub(super) async fn on_command(
                         &s.factory,
                         options,
                         &s.input,
-                        s.mic_silent(),
+                        s.muted || s.local_hold,
                         s.remote_audio.clone(),
                         &s.current.peer,
                         &s.track,
@@ -568,7 +554,6 @@ pub(super) async fn on_command(
                         ),
                         false,
                         &mut s.software_audio,
-                        s.mic_settings,
                         control,
                         timeline,
                     );
@@ -616,7 +601,7 @@ pub(super) async fn on_command(
                             &s.factory,
                             options,
                             &s.input,
-                            s.mic_silent(),
+                            s.muted || s.local_hold,
                             s.remote_audio.clone(),
                             &s.current.peer,
                             &s.track,
@@ -628,7 +613,6 @@ pub(super) async fn on_command(
                             ),
                             false,
                             &mut s.software_audio,
-                            s.mic_settings,
                             control,
                             timeline,
                         );
@@ -710,7 +694,7 @@ pub(super) async fn on_command(
                             &s.factory,
                             options,
                             &s.input,
-                            s.mic_silent(),
+                            s.muted || s.local_hold,
                             s.remote_audio.clone(),
                             &s.current.peer,
                             &s.track,
@@ -722,7 +706,6 @@ pub(super) async fn on_command(
                             ),
                             false,
                             &mut s.software_audio,
-                            s.mic_settings,
                             control,
                             timeline,
                         );
@@ -741,7 +724,7 @@ pub(super) async fn on_command(
                     &s.factory,
                     options,
                     &s.input,
-                    s.mic_silent(),
+                    s.muted || s.local_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -753,7 +736,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -768,7 +750,7 @@ pub(super) async fn on_command(
                     &s.factory,
                     options,
                     &s.input,
-                    s.mic_silent(),
+                    s.muted || s.local_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -780,7 +762,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -796,7 +777,7 @@ pub(super) async fn on_command(
                     &s.factory,
                     options,
                     &s.input,
-                    s.mic_silent(),
+                    s.muted || s.local_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -808,7 +789,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -819,7 +799,7 @@ pub(super) async fn on_command(
                     &s.factory,
                     options,
                     &s.input,
-                    s.mic_silent(),
+                    s.muted || s.local_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -831,7 +811,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -845,7 +824,7 @@ pub(super) async fn on_command(
                 &s.factory,
                 options,
                 &s.input,
-                s.mic_silent(),
+                s.muted || s.local_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -857,7 +836,6 @@ pub(super) async fn on_command(
                 ),
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );

@@ -10,6 +10,8 @@ use tokio::time::interval;
 
 use crate::audio::{ClipGenerator, FRAME_SAMPLES, SAMPLE_RATE, SineGenerator};
 use crate::devices::{self, DeviceChoice};
+use crate::mic_processing::MicSettings;
+use crate::noise_stage::HookCall;
 
 const TONE_AMPLITUDE: f32 = 0.3;
 const SOURCE_QUEUE_MS: u32 = 100;
@@ -50,6 +52,7 @@ pub struct AudioSetup {
     platform_acquired: bool,
     pub adm_state: String,
     feeder: Option<(JoinHandle<()>, Arc<AtomicBool>)>,
+    hook: HookCall,
 }
 
 fn device_count_text(count: Option<i16>) -> String {
@@ -63,12 +66,10 @@ impl AudioSetup {
         tone_hz: f32,
         input: &DeviceChoice,
         output: &DeviceChoice,
+        mic: MicSettings,
     ) -> Self {
+        let hook = HookCall::new(mic);
         let platform_acquired = mode == AudioMode::Platform && factory.acquire_platform_adm();
-        if platform_acquired && factory.platform_adm_ref_count() <= 1 {
-            // A device listing at the last hangup can have kept `stop` from doing this.
-            crate::noise_stage::clear();
-        }
         let (recording_devices, playout_devices) = if platform_acquired {
             (
                 Some(factory.recording_devices()),
@@ -123,6 +124,7 @@ impl AudioSetup {
                 platform_acquired,
                 adm_state,
                 feeder: None,
+                hook,
             };
         }
         let generator = match mode {
@@ -155,11 +157,25 @@ impl AudioSetup {
             platform_acquired,
             adm_state,
             feeder: Some((task, running)),
+            hook,
         }
     }
 
+    /// The only place that switches the microphone track on or off. The capture hook has this
+    /// call's mic settings before the first frame goes out, and a silent call lets go of it.
     pub fn set_track_enabled(&self, enabled: bool) {
+        let sends = enabled && self.uses_devices();
+        if sends {
+            self.hook.set_sending(true);
+        }
         self.track.set_enabled(enabled);
+        if !sends {
+            self.hook.set_sending(false);
+        }
+    }
+
+    pub fn set_mic_settings(&self, mic: MicSettings) {
+        self.hook.set_mic(mic);
     }
 
     /// Opens the speaker before the answer arrives, so applying the answer does not wait for it.
@@ -184,17 +200,13 @@ impl AudioSetup {
             running.store(false, Ordering::SeqCst);
             let _ = task.await;
         }
-        // A held call next to a consult call goes on with the same devices and capture hook.
+        // A held call next to a consult call goes on with the same devices.
         if self.platform_acquired {
             if self.factory.platform_adm_ref_count() <= 1 {
                 self.factory.set_adm_recording_enabled(false);
                 self.factory.set_adm_playout_enabled(false);
             }
             self.factory.release_platform_adm();
-        }
-        // Counted after the release, so of two calls that end together the last one clears it.
-        if self.factory.platform_adm_ref_count() <= 0 {
-            crate::noise_stage::clear();
         }
     }
 }

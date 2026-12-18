@@ -40,5 +40,5 @@ This replaces the processing column of the table in ADR 0027, its "one device tr
 
 - There is one device track, and a mic switch no longer swaps tracks during a call.
 - Both paths run the same `GainStage`, so a gain bug shows up in both.
-- Nothing in WebRTC covers for a hook that is not armed: the far end then gets the microphone with echo cancellation only. All calls share the hook, so only a call that sends its microphone sets it, and it sets it before its device track sends: when the call starts, on resume, on unmute, when computer sound ends, and on every pass of the call loop. A muted or held call leaves it to the call that sends.
+- Nothing in WebRTC covers for a hook that is not armed: the far end then gets the microphone with echo cancellation only. All calls share the hook. It does what the call wants that started to send its microphone last, and goes back to another call that sends when that one is muted, held or over. `AudioSetup` is the only place that switches the device track on, and it sets the hook first.
 - A quiet microphone climbs to its level in the first seconds of the first call. Later calls start at the gain the last one learned, up to 12 dB.

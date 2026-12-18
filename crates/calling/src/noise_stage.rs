@@ -22,7 +22,7 @@ const SLOW_FRAME_LIMIT: u32 = 5;
 static PROTOTYPE: Mutex<Option<DfTract>> = Mutex::new(None);
 static PREPARE: Once = Once::new();
 static HOOK_STAGE: Mutex<HookStage> = Mutex::new(HookStage::new());
-static HOOK_INSTALL: Mutex<()> = Mutex::new(());
+static HOOK_CALLS: Mutex<HookCalls> = Mutex::new(HookCalls::new());
 /// Both stages in one value, so the audio thread never sees half of a change.
 static HOOK_WORK: AtomicU8 = AtomicU8::new(0);
 static OVERLOADED: AtomicBool = AtomicBool::new(false);
@@ -117,11 +117,10 @@ struct HookWork {
 }
 
 impl HookWork {
-    fn wanted(settings: MicSettings, device_track_outgoing: bool) -> HookWork {
-        let on_device_track = settings.uses_device_track() && device_track_outgoing;
+    fn wanted(settings: MicSettings) -> HookWork {
         HookWork {
-            gain: on_device_track && settings.auto_gain,
-            noise: on_device_track && settings.ml_noise_suppression(),
+            gain: settings.uses_device_track() && settings.auto_gain,
+            noise: settings.uses_device_track() && settings.ml_noise_suppression(),
         }
     }
 
@@ -219,45 +218,139 @@ fn capture_hook(channel_index: usize, samples: &mut [f32]) {
     stage.process(channel_index, samples, work, overloaded());
 }
 
-fn install_hook(work: HookWork) {
-    // Two calls can do this at once, and the flags must match the hook.
-    let _guard = HOOK_INSTALL
+/// The calls that share the one capture hook.
+struct HookCalls {
+    next_id: u64,
+    /// Of the calls that send, the one that started last comes last.
+    calls: Vec<HookEntry>,
+}
+
+struct HookEntry {
+    id: u64,
+    work: HookWork,
+    sends: bool,
+}
+
+impl HookCalls {
+    const fn new() -> Self {
+        HookCalls {
+            next_id: 0,
+            calls: Vec::new(),
+        }
+    }
+
+    fn join(&mut self, work: HookWork) -> u64 {
+        self.next_id += 1;
+        self.calls.push(HookEntry {
+            id: self.next_id,
+            work,
+            sends: false,
+        });
+        self.next_id
+    }
+
+    fn leave(&mut self, id: u64) {
+        self.calls.retain(|call| call.id != id);
+    }
+
+    fn set_work(&mut self, id: u64, work: HookWork) {
+        if let Some(call) = self.calls.iter_mut().find(|call| call.id == id) {
+            call.work = work;
+        }
+    }
+
+    fn set_sending(&mut self, id: u64, sends: bool) {
+        let Some(index) = self.calls.iter().position(|call| call.id == id) else {
+            return;
+        };
+        if self.calls[index].sends != sends {
+            let mut call = self.calls.remove(index);
+            call.sends = sends;
+            self.calls.push(call);
+        }
+    }
+
+    /// What the hook has to do now. `None` leaves it as it is, because no call sends.
+    fn work(&self) -> Option<HookWork> {
+        if self.calls.is_empty() {
+            return Some(HookWork::default());
+        }
+        let sending = self.calls.iter().rfind(|call| call.sends);
+        sending.map(|call| call.work)
+    }
+}
+
+/// One call's place at the capture hook. All calls share the hook, and it does what the call wants
+/// that started to send its device track last. When that call goes silent or ends, the hook goes
+/// back to another call that sends. 16 kHz headsets, DeepFilterNet's warm-up and overloaded CPUs
+/// fall back to WebRTC noise suppression inside the hook.
+pub(crate) struct HookCall {
+    id: u64,
+}
+
+impl HookCall {
+    pub(crate) fn new(settings: MicSettings) -> Self {
+        prepare_for(settings);
+        let id = change_hook(|calls| {
+            if calls.calls.is_empty() {
+                // The software chain of the last call can have set this after that call left.
+                OVERLOADED.store(false, Ordering::Relaxed);
+            }
+            calls.join(HookWork::wanted(settings))
+        });
+        HookCall { id }
+    }
+
+    pub(crate) fn set_mic(&self, settings: MicSettings) {
+        prepare_for(settings);
+        change_hook(|calls| calls.set_work(self.id, HookWork::wanted(settings)));
+    }
+
+    pub(crate) fn set_sending(&self, sends: bool) {
+        change_hook(|calls| calls.set_sending(self.id, sends));
+    }
+}
+
+impl Drop for HookCall {
+    fn drop(&mut self) {
+        change_hook(|calls| calls.leave(self.id));
+    }
+}
+
+/// Changes the calls and the hook under one lock, so a call that ends cannot undo what the next
+/// one set.
+fn change_hook<T>(change: impl FnOnce(&mut HookCalls) -> T) -> T {
+    let mut calls = HOOK_CALLS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if work == HookWork::armed() {
-        return;
+    let changed = change(&mut calls);
+    if let Some(work) = calls.work()
+        && work != HookWork::armed()
+    {
+        HOOK_WORK.store(work.bits(), Ordering::Relaxed);
+        let armed = work != HookWork::default();
+        webrtc_sys::noise_hook::set_capture_hook(armed.then_some(capture_hook));
     }
-    HOOK_WORK.store(work.bits(), Ordering::Relaxed);
-    let armed = work != HookWork::default();
-    webrtc_sys::noise_hook::set_capture_hook(armed.then_some(capture_hook));
+    if calls.calls.is_empty() {
+        // After the hook is off, so later frames do not fill the new stage.
+        OVERLOADED.store(false, Ordering::Relaxed);
+        *HOOK_STAGE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = HookStage::new();
+    }
+    changed
 }
 
-/// Arms the capture hook while the platform ADM device track is outgoing, with the stages the two
-/// mic switches ask for. 16 kHz headsets, DeepFilterNet's warm-up and overloaded CPUs fall back to
-/// WebRTC noise suppression inside the hook.
-pub fn apply_for_outgoing(settings: MicSettings, device_track_outgoing: bool) {
-    prepare_for(settings);
-    install_hook(HookWork::wanted(settings, device_track_outgoing));
-}
-
-/// Loads DeepFilterNet if the settings want it, and leaves the hook as it is.
-pub fn prepare_for(settings: MicSettings) {
+fn prepare_for(settings: MicSettings) {
     if settings.ml_noise_suppression() {
         prepare();
     }
 }
 
-/// True once the hook ran over its frame budget and switched itself off for this call.
+/// True once DeepFilterNet ran over its frame budget. WebRTC noise suppression then takes over until
+/// the last call is gone.
 pub fn overloaded() -> bool {
     OVERLOADED.load(Ordering::Relaxed)
-}
-
-pub fn clear() {
-    install_hook(HookWork::default());
-    OVERLOADED.store(false, Ordering::Relaxed);
-    if let Ok(mut stage) = HOOK_STAGE.lock() {
-        *stage = HookStage::new();
-    }
 }
 
 #[derive(Default)]
@@ -358,7 +451,8 @@ impl NoiseStage {
         let _ = self.process_ml_only(channel_index, samples);
     }
 
-    /// Reports and remembers for this call when frames keep running over their budget.
+    /// Reports when frames keep running over their budget, and remembers it until the last call is
+    /// gone.
     pub fn over_budget(&mut self, elapsed: Duration) -> bool {
         let over = self.budget.record(elapsed);
         if over {
@@ -504,26 +598,21 @@ pub(crate) mod tests {
 
     #[test]
     fn the_hook_follows_the_two_mic_switches_on_the_outgoing_device_track() {
-        let work = |auto_gain, noise_suppression, music_mode, outgoing| {
+        let work = |auto_gain, noise_suppression, music_mode| {
             let settings = MicSettings {
                 auto_gain,
                 noise_suppression,
                 music_mode,
                 ..MicSettings::default()
             };
-            let work = HookWork::wanted(settings, outgoing);
+            let work = HookWork::wanted(settings);
             (work.gain, work.noise)
         };
-        assert_eq!(work(true, true, false, true), (true, true));
-        assert_eq!(work(true, false, false, true), (true, false));
-        assert_eq!(work(false, true, false, true), (false, true));
-        assert_eq!(work(false, false, false, true), (false, false));
-        assert_eq!(work(true, true, true, true), (false, false), "music mode");
-        assert_eq!(
-            work(true, true, false, false),
-            (false, false),
-            "the software chain has its own stages"
-        );
+        assert_eq!(work(true, true, false), (true, true));
+        assert_eq!(work(true, false, false), (true, false));
+        assert_eq!(work(false, true, false), (false, true));
+        assert_eq!(work(false, false, false), (false, false));
+        assert_eq!(work(true, true, true), (false, false), "music mode");
     }
 
     #[test]
@@ -592,27 +681,75 @@ pub(crate) mod tests {
         }
     }
 
+    const BOTH: HookWork = HookWork {
+        gain: true,
+        noise: true,
+    };
+    const GAIN_ONLY: HookWork = HookWork {
+        gain: true,
+        noise: false,
+    };
+
     #[test]
-    fn the_hook_is_armed_again_after_another_call_and_on_overload_until_hangup() {
+    fn the_hook_follows_the_call_that_started_to_send_last() {
+        let mut calls = HookCalls::new();
+        let first = calls.join(BOTH);
+        assert_eq!(calls.work(), None, "a silent call leaves the hook alone");
+        calls.set_sending(first, true);
+        assert_eq!(calls.work(), Some(BOTH));
+
+        // A consult call with other settings, next to the first call on hold.
+        let consult = calls.join(GAIN_ONLY);
+        assert_eq!(calls.work(), Some(BOTH), "it does not send yet");
+        calls.set_sending(first, false);
+        calls.set_sending(consult, true);
+        assert_eq!(calls.work(), Some(GAIN_ONLY));
+        calls.set_work(first, HookWork::default());
+        assert_eq!(calls.work(), Some(GAIN_ONLY), "the first call is on hold");
+        calls.set_work(first, BOTH);
+
+        // The first call is back before the consult call has handled its hangup.
+        calls.set_sending(first, true);
+        calls.set_sending(consult, true);
+        calls.set_work(consult, GAIN_ONLY);
+        assert_eq!(calls.work(), Some(BOTH));
+        calls.leave(consult);
+        assert_eq!(calls.work(), Some(BOTH));
+    }
+
+    #[test]
+    fn the_hook_goes_back_to_the_other_call_that_sends() {
+        let mut calls = HookCalls::new();
+        let first = calls.join(BOTH);
+        let second = calls.join(GAIN_ONLY);
+        calls.set_sending(first, true);
+        calls.set_sending(second, true);
+        assert_eq!(calls.work(), Some(GAIN_ONLY));
+        calls.set_sending(second, false);
+        assert_eq!(calls.work(), Some(BOTH));
+        calls.set_sending(second, true);
+        calls.leave(second);
+        assert_eq!(calls.work(), Some(BOTH));
+        calls.set_sending(first, false);
+        assert_eq!(calls.work(), None);
+        calls.leave(first);
+        assert_eq!(calls.work(), Some(HookWork::default()));
+    }
+
+    #[test]
+    fn a_call_that_sends_sets_the_hook_and_keeps_it_while_muted() {
         let auto = MicSettings::default();
-        clear();
-        apply_for_outgoing(auto, true);
-        assert_eq!(HookWork::armed(), HookWork::wanted(auto, true));
-
-        // A consult call shares computer sound, then the held call resumes.
-        apply_for_outgoing(auto, false);
-        assert_eq!(HookWork::armed(), HookWork::default());
-        apply_for_outgoing(auto, true);
-        assert_eq!(HookWork::armed(), HookWork::wanted(auto, true));
-
-        OVERLOADED.store(true, Ordering::Relaxed);
-        apply_for_outgoing(auto, true);
-        // The fallback WebRTC noise suppression runs inside the hook.
-        assert!(HookWork::armed().noise);
-        assert!(overloaded());
-
-        clear();
-        assert!(!overloaded());
-        assert_eq!(HookWork::armed(), HookWork::default());
+        let call = HookCall::new(auto);
+        call.set_sending(true);
+        assert_eq!(HookWork::armed(), HookWork::wanted(auto));
+        let gain_only = MicSettings {
+            noise_suppression: false,
+            ..auto
+        };
+        call.set_mic(gain_only);
+        assert_eq!(HookWork::armed(), GAIN_ONLY);
+        call.set_sending(false);
+        assert_eq!(HookWork::armed(), GAIN_ONLY);
+        // Nothing about the hook after the call: other tests hold a place at it too.
     }
 }

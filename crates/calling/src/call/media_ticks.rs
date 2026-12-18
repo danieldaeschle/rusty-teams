@@ -368,7 +368,7 @@ pub(super) async fn on_device_settle(
                     &s.factory,
                     options,
                     &s.input,
-                    s.mic_silent(),
+                    s.muted || s.local_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -380,7 +380,6 @@ pub(super) async fn on_device_settle(
                     ),
                     true,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -466,7 +465,7 @@ pub(super) async fn on_next_peer_timeout(
                 &s.factory,
                 options,
                 &s.input,
-                s.mic_silent(),
+                s.muted || s.local_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -478,7 +477,6 @@ pub(super) async fn on_next_peer_timeout(
                 ),
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );

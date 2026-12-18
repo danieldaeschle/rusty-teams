@@ -17,7 +17,7 @@ pub(super) fn report_stopped_share(
         &s.factory,
         options,
         &s.input,
-        s.mic_silent(),
+        s.muted || s.local_hold,
         s.remote_audio.clone(),
         &s.current.peer,
         &s.track,
@@ -29,7 +29,6 @@ pub(super) fn report_stopped_share(
         ),
         false,
         &mut s.software_audio,
-        s.mic_settings,
         control,
         timeline,
     );
@@ -173,7 +172,7 @@ pub(super) async fn promote_escalation(
                 &s.factory,
                 options,
                 &s.input,
-                s.mic_silent(),
+                s.muted || s.local_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -185,7 +184,6 @@ pub(super) async fn promote_escalation(
                 ),
                 true,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
@@ -597,17 +595,8 @@ pub(super) async fn on_callback(
                         match pending.change {
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
-                                let silent = s.mic_silent();
-                                if !silent {
-                                    // Before the call below sends the microphone again.
-                                    mic_start::arm_capture_hook(s, live);
-                                }
-                                silence_for_hold(
-                                    silent,
-                                    s.muted,
-                                    live.audio.as_ref(),
-                                    s.software_audio.as_ref(),
-                                );
+                                // A mute that came while the answer was on its way counts.
+                                mic_start::silence_sent_audio(s, live, control);
                                 control.send(CallUpdate::Hold(HoldState::from_flags(
                                     s.local_hold,
                                     s.remote_hold,
@@ -1478,7 +1467,7 @@ pub(super) async fn on_callback(
                         &s.factory,
                         options,
                         &s.input,
-                        s.mic_silent(),
+                        s.muted || s.local_hold,
                         s.remote_audio.clone(),
                         &s.current.peer,
                         &s.track,
@@ -1490,7 +1479,6 @@ pub(super) async fn on_callback(
                         ),
                         false,
                         &mut s.software_audio,
-                        s.mic_settings,
                         control,
                         timeline,
                     );
@@ -1688,7 +1676,7 @@ pub(super) async fn on_peer_event(
                     &s.factory,
                     options,
                     &s.input,
-                    s.mic_silent(),
+                    s.muted || s.local_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -1700,7 +1688,6 @@ pub(super) async fn on_peer_event(
                     ),
                     true,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -1949,7 +1936,7 @@ pub(super) async fn on_next_peer(
                         &s.factory,
                         options,
                         &s.input,
-                        s.mic_silent(),
+                        s.muted || s.local_hold,
                         s.remote_audio.clone(),
                         &s.current.peer,
                         &s.track,
@@ -1961,7 +1948,6 @@ pub(super) async fn on_next_peer(
                         ),
                         false,
                         &mut s.software_audio,
-                        s.mic_settings,
                         control,
                         timeline,
                     );

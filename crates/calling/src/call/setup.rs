@@ -54,8 +54,6 @@ pub(super) struct DriveState {
     pub(super) media_links: BTreeMap<String, String>,
     pub(super) remote: RemoteCall,
     pub(super) muted: bool,
-    /// At the last `settle_microphone`, a mute or hold still waited and silenced the unmuted call.
-    pub(super) waiting_silences: bool,
     pub(super) server_mute_cleared: bool,
     pub(super) stats_tick: tokio::time::Interval,
     pub(super) speaking_sources: Vec<u32>,
@@ -125,12 +123,6 @@ pub(super) struct DriveState {
 }
 
 impl DriveState {
-    /// The call does not send its microphone: muted, on hold, a hold is on its way, or a waiting
-    /// command silences it. Such a call leaves the shared capture hook to the call that sends.
-    pub(super) fn mic_silent(&self) -> bool {
-        self.muted || self.local_hold || self.hold_asked() || self.waiting_silences
-    }
-
     /// A hold is on its way to the other side.
     pub(super) fn hold_asked(&self) -> bool {
         let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
@@ -235,7 +227,14 @@ pub(super) async fn prepare(
         .await?;
     let mut input = options.input.clone();
     let mut output = options.output.clone();
-    let audio = AudioSetup::start(&factory, options.audio, options.tone_hz, &input, &output);
+    let audio = AudioSetup::start(
+        &factory,
+        options.audio,
+        options.tone_hz,
+        &input,
+        &output,
+        options.mic,
+    );
     audio.set_track_enabled(false);
     let mic = match warm_microphone {
         _ if !audio.microphone_pending => MicStart::settled(),
@@ -615,13 +614,10 @@ pub(super) async fn prepare(
     let silence_waits = control.silence_waits(initial.muted);
     let mut muted = initial.muted;
     let mut server_mute_cleared = false;
-    let audio = live.audio.as_ref().expect("audio set above");
-    let sends = initial.track_enabled && !silence_waits;
-    if sends && audio.uses_devices() {
-        // Before the track below sends.
-        crate::noise_stage::apply_for_outgoing(mic_settings, true);
-    }
-    audio.set_track_enabled(sends);
+    live.audio
+        .as_ref()
+        .expect("audio set above")
+        .set_track_enabled(initial.track_enabled && !silence_waits);
     if muted {
         control.send(CallUpdate::Muted(true));
     }
@@ -703,22 +699,13 @@ pub(super) async fn prepare(
     let mut share_sound_wanted = false;
     let mut audio_disabled = false;
     let mut remote_audio: Option<RtcAudioTrack> = None;
-    // A mute or hold that came during the requests above waits, and silences the call.
-    let waiting_silences = control.silence_waits(muted) && !muted;
-    let silent = muted || waiting_silences;
-    if mic.pending() {
-        // Music mode opens its own capture once the device is open, see `settle_microphone`.
-        if silent {
-            crate::noise_stage::prepare_for(mic_settings);
-        } else {
-            crate::noise_stage::apply_for_outgoing(mic_settings, true);
-        }
-    } else {
+    // Music mode opens its own capture once the device is open, see `settle_microphone`.
+    if !mic.pending() {
         sync_software_audio(
             &factory,
             options,
             &input,
-            silent,
+            muted,
             None,
             &current.peer,
             &track,
@@ -730,7 +717,6 @@ pub(super) async fn prepare(
             ),
             false,
             &mut software_audio,
-            mic_settings,
             control,
             timeline,
         );
@@ -822,7 +808,6 @@ pub(super) async fn prepare(
         media_links,
         remote,
         muted,
-        waiting_silences,
         server_mute_cleared,
         stats_tick,
         speaking_sources,
