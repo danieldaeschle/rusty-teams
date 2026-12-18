@@ -18,6 +18,7 @@ Teams web calling bundle 344777 (`sendToUpdateConversationLinks`,
 callbacks but treats the participant list in the response as a full roster.
 MultiPartyEndpoint callbacks also cover the entire list. After a meeting
 reconnect, if the response has no list, repeat only the conversation request
-once after two seconds unless a full callback arrives first. This delay and
+once after two seconds. Even a newer full callback can have been queued
+before the gap, so it updates the roster without cancelling the retry. This delay and
 retry are local choices. The service may still return no list; keep applying
 participant deltas without joining again or replacing working media.

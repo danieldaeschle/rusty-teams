@@ -111,20 +111,17 @@ impl Recovery {
             return None;
         }
         let full = body["type"] == "MultiPartyEndpoint";
-        // A queued duplicate may still fill in details, but cannot establish
-        // that the list covers the gap. Compare before applying the push.
+        // Even an advancing callback may have been queued before message loss.
+        // Report it, but only a refresh response can satisfy the snapshot request.
         if full && !roster.advances_snapshot(body) {
             return None;
         }
         let first = std::mem::take(&mut self.report_delta);
-        if full {
-            let waiting = self.want_snapshot || self.roster_due.is_some() || first;
-            self.want_snapshot = false;
-            self.roster_due = None;
-            waiting.then_some("received full endpoint roster")
+        first.then_some(if full {
+            "received full endpoint roster"
         } else {
-            first.then_some("roster deltas resumed")
-        }
+            "roster deltas resumed"
+        })
     }
 
     pub(super) fn observe_leg(&mut self, leg: Option<&str>) {
@@ -415,8 +412,8 @@ mod tests {
         assert!(recovery.roster_push(&roster, &delta).is_some());
         assert!(recovery.roster_due.is_some());
         let full = json!({"type":"MultiPartyEndpoint","sequenceNumber":1,"participants":{}});
-        assert!(recovery.roster_push(&roster, &full).is_some());
-        assert!(recovery.roster_due.is_none());
+        assert!(recovery.roster_push(&roster, &full).is_none());
+        assert!(recovery.roster_due.take().is_some());
         let mut events = Vec::new();
         recovery.finish(
             Refresh {
@@ -439,6 +436,10 @@ mod tests {
         let mut recovery = Recovery::default();
         recovery.reconnect(true);
         assert!(recovery.roster_push(&roster, &full).is_none());
+        // A previously unseen list overtook the disconnect notification.
+        full["sequenceNumber"] = json!(6);
+        assert!(recovery.roster_push(&roster, &full).is_some());
+        roster.apply(&full);
         recovery.due = None;
         recovery.finish(
             Refresh {
@@ -454,13 +455,27 @@ mod tests {
             assert!(recovery.roster_push(&roster, &full).is_none());
             assert_eq!(recovery.roster_due, Some(retry));
         }
-        full["sequenceNumber"] = json!(6);
+        full["sequenceNumber"] = json!(7);
+        recovery.roster_push(&roster, &full);
+        roster.apply(&full);
+        assert_eq!(recovery.roster_due.take(), Some(retry));
+        assert!(!roster.entries()[0].muted);
+        full["sequenceNumber"] = json!(8);
         full["participants"]["a"]["endpoints"]["ep"]["endpointState"]["state"]["isMuted"] =
             json!(true);
-        assert!(recovery.roster_push(&roster, &full).is_some());
-        assert!(recovery.roster_due.is_none());
-        assert!(roster.apply(&full));
+        let snapshot = recovery
+            .finish(
+                Refresh {
+                    snapshot: Some(full),
+                    failed: false,
+                    roster_only: true,
+                },
+                |_| {},
+            )
+            .unwrap();
+        assert!(roster.apply_snapshot(&snapshot));
         assert!(roster.entries()[0].muted);
+        assert!(recovery.roster_due.is_none());
     }
 
     #[test]

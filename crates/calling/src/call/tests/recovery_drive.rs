@@ -351,7 +351,11 @@ async fn run_meeting(outcome: Outcome) {
             if next.recovery_answer.is_some()
                 && s.callbacks.is_empty()
                 && !connected
-                && s.roster.members().iter().any(|m| m.mri == "joined-1")
+                // A retried link refresh may already have replaced joined-1.
+                // Only Promote asserts the exact adoption/keep-alive sequence.
+                && s.roster.members().iter().any(|m| {
+                    m.mri == "joined-1" || (outcome != Outcome::Promote && m.mri.starts_with("joined-"))
+                })
             {
                 assert_eq!(next.recovery_answer, sent_answer);
                 assert_eq!(s.media_links["callLeg"], LEG);
