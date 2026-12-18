@@ -1270,9 +1270,13 @@ fn oversized_table_cells_with_emoji_and_many_newlines_paste_quickly_and_without_
         {"range": {"start": 0, "end": 3}, "kind": {"CustomEmoji": "team-party;demo-party"}},
         {"range": {"start": 0, "end": 3}, "kind": {"CustomEmoji": "team-party;demo-party"}},
     ]);
+    // An emoji whose name holds a newline, in a cell that also holds an object mark.
+    let named = serde_json::json!([
+        {"range": {"start": 9, "end": 12}, "kind": {"CustomEmoji": "team\nparty;demo-party"}},
+    ]);
     let lines = table_line_json(
         serde_json::json!([long_row, ["z"]]),
-        serde_json::json!([[[], emoji]]),
+        serde_json::json!([[[], emoji, named]]),
     );
     let started = std::time::Instant::now();
     let mut draft = Draft::plain("");
@@ -1286,8 +1290,7 @@ fn oversized_table_cells_with_emoji_and_many_newlines_paste_quickly_and_without_
         .collect();
     assert!(
         first.starts_with(&format!(
-            // The emoji cell goes through `plain_text`, which drops object marks.
-            "0\t:team-party:{}x\tab c d\t3",
+            "0\t:team-party:{}x\ta b c:team party:d\t3",
             " ".repeat(50_000)
         )),
         "{shown:?}"
