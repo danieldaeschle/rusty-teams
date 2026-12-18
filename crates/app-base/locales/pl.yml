@@ -848,6 +848,7 @@ calls:
     someone: "Ktoś"
     is_sharing: "%{name} udostępnia"
     is_sharing_whiteboard: "%{name} udostępnia tablicę"
+    is_sharing_document: "%{name} udostępnia dokument"
     ringing: "Dzwonienie"
     calling: "Dzwonienie..."
     left: "Opuszczono"

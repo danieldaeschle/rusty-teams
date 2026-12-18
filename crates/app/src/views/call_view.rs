@@ -524,8 +524,10 @@ fn share_stage_element(
     if call.share_stage.popped && call.model.screen_sharer.is_some() {
         return Some(popped_placeholder(app));
     }
-    render_stage(app, state, StageMode::Docked, Corners::default())
-        .or_else(|| whiteboard_stage(app, &call.model))
+    if call.model.screen_sharer.is_some() {
+        return render_stage(app, state, StageMode::Docked, Corners::default());
+    }
+    whiteboard_stage(app, &call.model)
 }
 
 pub(super) fn camera_button(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {

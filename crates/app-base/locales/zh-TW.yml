@@ -848,6 +848,7 @@ calls:
     someone: "某人"
     is_sharing: "%{name} 正在分享"
     is_sharing_whiteboard: "%{name} 正在共用白板"
+    is_sharing_document: "%{name} 正在共用文件"
     ringing: "響鈴中"
     calling: "撥號中..."
     left: "已離開"
