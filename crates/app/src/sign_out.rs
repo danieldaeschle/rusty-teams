@@ -169,6 +169,11 @@ fn marker_path(account: &Account) -> Option<PathBuf> {
         .map(|folder| folder.join(MARKER_FILE))
 }
 
+/// Whether a sign-out waits for the next start to remove the account's files.
+pub fn is_pending(account: &Account) -> bool {
+    marker_path(account).is_some_and(|marker| marker.exists())
+}
+
 /// Runs at start, before the store, the orgs and the sign-in browser open: after a sign-out,
 /// removes the session and the account's files of both contexts. Linux and macOS find their
 /// sign-in browser profiles themselves, Windows the WebView2 folders.

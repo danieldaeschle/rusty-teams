@@ -124,6 +124,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 - Settings > General > Teams session browser picks another one.
 - The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
+- `--import-sign-in <profile folder>` copies the Microsoft sign-in of a Chromium profile into the work sign-in profile of the account (`--account` picks another), so the app starts signed in. Close Rusty Teams first. Only the `login.microsoftonline.com` cookies are copied. The profile must belong to the same browser as the sign-in browser, which can only decrypt cookies of its own brand. Example on Linux: `teams --import-sign-in "$HOME/.config/google-chrome/Profile 1"`; on macOS the folder is `~/Library/Application Support/Google/Chrome/Profile 1`. A session the tenant binds to another device or browser still asks for sign-in. Import the account the app was signed in with, or sign out first.
 - On macOS, if clicking Chrome in the Dock opens no window after Rusty Teams starts, quit both apps and run `open --env TEAMS_CHROME_FIRST=1 -a "Rusty Teams"`. For that run, Rusty Teams starts Google Chrome hidden before its own headless Chrome if Chrome is closed. This can restore personal tabs. The two profiles stay separate.
 - On macOS, the Firefox Dock icon can activate the headless Teams session without opening a window. Run `open -n -a Firefox` to open your regular Firefox window, or pick a different Teams session browser under Settings > General.
 

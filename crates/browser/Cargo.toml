@@ -16,6 +16,7 @@ log = "0.4"
 rusqlite.workspace = true
 serde_json.workspace = true
 session.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
