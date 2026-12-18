@@ -25,6 +25,36 @@ use crate::error::{Error, Result};
 use crate::video_quality::VideoQuality;
 
 const RETRY_PAUSE: Duration = Duration::from_millis(20);
+
+// A driver can outlive Capture's bounded stop wait. Keep the device claimed
+// on the worker until the camera itself drops, without blocking other devices.
+static OPEN_CAMERAS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct CameraClaim(String);
+
+impl CameraClaim {
+    fn acquire(mut key: String) -> Option<Self> {
+        if cfg!(windows) {
+            key.make_ascii_lowercase();
+        }
+        let mut open = OPEN_CAMERAS.lock().unwrap_or_else(|err| err.into_inner());
+        if open.contains(&key) {
+            return None;
+        }
+        open.push(key.clone());
+        Some(Self(key))
+    }
+}
+
+impl Drop for CameraClaim {
+    fn drop(&mut self) {
+        OPEN_CAMERAS
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .retain(|key| key != &self.0);
+    }
+}
+
 /// The most one failed read adds to the time without frames, so a laptop that slept during a read
 /// does not look like a stalled camera.
 const FAILED_READ_LIMIT: Duration = Duration::from_secs(1);
@@ -637,12 +667,55 @@ struct V4l2Capability {
     reserved: [u32; 3],
 }
 
+/// A device approved by the preview. Linux can reuse the same /dev/videoN
+/// after unplugging, so also remember the node that existed at capture time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraBinding {
+    pub key: String,
+    #[cfg(target_os = "linux")]
+    node: Option<(u64, u64)>,
+}
+
+impl CameraBinding {
+    pub fn for_capture(key: String) -> Option<Self> {
+        // A Media Foundation list position is not an identity across opens.
+        if key.is_empty() || (cfg!(windows) && legacy_index(&key).is_some()) {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        let node = if let Ok(index) = key.parse::<u32>() {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = std::fs::metadata(format!("/dev/video{index}")).ok()?;
+            Some((metadata.dev(), metadata.ino()))
+        } else {
+            None
+        };
+        Some(Self {
+            key,
+            #[cfg(target_os = "linux")]
+            node,
+        })
+    }
+
+    fn still_present(&self) -> bool {
+        Self::for_capture(self.key.clone()).as_ref() == Some(self)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CameraStart {
+    Off,
+    Saved,
+    Preview(CameraBinding),
+}
+
 /// An ordinary selection follows the system default if missing. A preview
 /// alongside a live camera may open only the device its guard approved.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CameraSelection {
     Saved(DeviceChoice),
     Exact(String),
+    Bound(CameraBinding),
 }
 
 impl From<&DeviceChoice> for CameraSelection {
@@ -656,10 +729,13 @@ impl CameraSelection {
         let key = match self {
             Self::Saved(choice) => return resolve_from(&choice, query()),
             Self::Exact(key) => key,
+            Self::Bound(binding) => binding.key,
         };
         // Do not re-enumerate or reinterpret a numeric AVFoundation uniqueID.
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         let index = CameraIndex::String(key.clone());
+        #[cfg(windows)]
+        let index = windows_preview_index(&key);
         #[cfg(not(any(windows, target_os = "macos")))]
         let index = index_for_key(&key, &[]);
         ResolvedCamera {
@@ -716,6 +792,11 @@ fn resolve_from(choice: &DeviceChoice, infos: Vec<nokhwa::utils::CameraInfo>) ->
             cameras,
         },
     }
+}
+
+#[cfg(any(windows, test))]
+fn windows_preview_index(key: &str) -> CameraIndex {
+    legacy_index(key).map_or_else(|| CameraIndex::String(key.to_owned()), CameraIndex::Index)
 }
 
 #[cfg(any(windows, test))]
@@ -1377,6 +1458,18 @@ fn start_camera_with(
         }
     };
     Capture::spawn_thread("camera", move |stop| {
+        let binding = match &choice {
+            CameraSelection::Bound(binding) => Some(binding.clone()),
+            _ => None,
+        };
+        let replaced = || {
+            binding
+                .as_ref()
+                .is_some_and(|binding| !binding.still_present())
+        };
+        if replaced() {
+            return fail("preview camera disconnected".into());
+        }
         // Queried before the open: a camera that vanished is gone afterwards.
         let ResolvedCamera {
             index,
@@ -1384,15 +1477,26 @@ fn start_camera_with(
             masked,
             check,
         } = choice.resolve(query_infos);
+        let key = check
+            .capture_key
+            .clone()
+            .unwrap_or_else(|| index.to_string());
         report_check(&thread_checked, &stop, check);
         if stop.load(Ordering::SeqCst) {
             // Replaced or stopped while listing: the camera stays closed.
             return;
         }
+        let Some(_claim) = CameraClaim::acquire(key) else {
+            return fail("camera still in use".into());
+        };
         let (mut camera, label) = match open(index.clone(), quality) {
             Ok(opened) => opened,
             Err(error) => return fail(failure_detail(&error.to_string(), &masked)),
         };
+        // Format probes can reopen the device. Check again before sending a frame.
+        if replaced() {
+            return fail("preview camera disconnected".into());
+        }
         let tuning = tune_uvc_controls(&index, &windows_target);
         stats.set_format(&label);
         // Steps of an earlier capture.
@@ -1784,6 +1888,50 @@ mod tests {
     }
 
     #[test]
+    fn a_bound_join_does_not_query_a_replacement_default_or_retry_after_failure() {
+        let binding = CameraBinding::for_capture("preview".into()).unwrap();
+        let (opened_tx, opened) = std::sync::mpsc::channel();
+        let (failed_tx, failed) = std::sync::mpsc::channel();
+        let _capture = start_camera_with(
+            CameraSelection::Bound(binding),
+            VideoQuality::Auto,
+            Arc::new(BlurSettings::default()),
+            CameraCaptureStats::new(),
+            |_| {},
+            |_| {},
+            move |reason| failed_tx.send(reason).unwrap(),
+            |_| {},
+            || panic!("a changed default must not be consulted"),
+            move |index, _| {
+                opened_tx.send(index).unwrap();
+                Err(nokhwa::NokhwaError::GeneralError("disconnected".into()))
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            opened.recv_timeout(Duration::from_secs(5)).unwrap(),
+            CameraIndex::String("preview".into())
+        );
+        assert!(
+            failed
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .contains("disconnected")
+        );
+    }
+
+    #[test]
+    fn windows_index_only_preview_uses_a_position_and_links_stay_links() {
+        assert_eq!(windows_preview_index("1"), CameraIndex::Index(1));
+        assert_eq!(
+            windows_preview_index("usb-link"),
+            CameraIndex::String("usb-link".into())
+        );
+        #[cfg(windows)]
+        assert!(CameraBinding::for_capture("1".into()).is_none());
+    }
+
+    #[test]
     fn windows_opens_the_same_link_after_an_earlier_camera_disconnects() {
         let listed = |keys: &[&str]| {
             keys.iter()
@@ -1902,6 +2050,15 @@ mod tests {
             Err(RecvTimeoutError::Disconnected),
             "a stopped capture must not report its check"
         );
+    }
+
+    #[test]
+    fn a_worker_still_in_the_driver_blocks_only_its_own_camera() {
+        let first = CameraClaim::acquire("test-front".into()).unwrap();
+        assert!(CameraClaim::acquire("test-front".into()).is_none());
+        assert!(CameraClaim::acquire("test-rear".into()).is_some());
+        drop(first);
+        assert!(CameraClaim::acquire("test-front".into()).is_some());
     }
 
     #[test]

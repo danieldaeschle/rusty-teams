@@ -423,16 +423,22 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
-    if inner.config.wait_for_background
-        && (options.start_camera || accept_mode == AcceptMode::Video)
-    {
+    let start_camera = options.start_camera;
+    if inner.config.wait_for_background && (start_camera || accept_mode == AcceptMode::Video) {
         let background = control
             .take_background()?
             .unwrap_or(BackgroundChoice::Pending);
         apply_background(background, &local_video, control, timeline);
     }
-    let mut camera_choice = options.camera.clone();
-    if options.start_camera {
+    let camera_choice = match control.preview_camera.take() {
+        Some(binding) => {
+            let choice = DeviceChoice::Device(binding.key.clone());
+            local_video.bind_preview_camera(binding);
+            choice
+        }
+        _ => options.camera.clone(),
+    };
+    if start_camera {
         match local_video.preview_camera(&camera_choice) {
             Ok(()) => control.send(CallUpdate::Camera(true)),
             Err(error) => timeline.record("camera preview failed", error.to_string()),
@@ -882,7 +888,7 @@ pub(super) async fn prepare(
     }
     // A failed setup preview leaves the button off, so the video call queues nothing.
     let mut start_camera_pending =
-        queued_camera_holds(options.start_camera, local_video.camera_previewing());
+        queued_camera_holds(start_camera, local_video.camera_previewing());
     let mut share_pending: Option<ShareSource> = None;
     let mut portal_pending: Option<ShareKind> = None;
     let mut glare_resend: Option<GlareResend> = None;

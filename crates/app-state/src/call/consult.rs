@@ -8,11 +8,19 @@ use crate::app_state::{AppEvent, AppState};
 
 const CONSULT_REPORT_NOTE: &str = "consult call, the first call is on hold";
 
-pub(super) fn send_to(call: &ActiveCall, command: CallCommand) {
+pub(super) fn send_to(call: &ActiveCall, command: CallCommand) -> bool {
     if let Some(report) = &call.report {
         report.borrow_mut().command(&command);
     }
-    let _ = call.commands.send(command);
+    call.commands.send(command).is_ok()
+}
+
+fn caption_thread_to_clear<'a>(
+    ended: &'a ActiveCall,
+    active: Option<&ActiveCall>,
+) -> Option<&'a str> {
+    let thread = ended.chat_thread()?;
+    (active.and_then(ActiveCall::chat_thread) != Some(thread)).then_some(thread)
 }
 
 impl AppState {
@@ -160,7 +168,7 @@ impl AppState {
             return;
         };
         self.stop_system_mic();
-        if let Some(thread) = ended.chat_thread() {
+        if let Some(thread) = caption_thread_to_clear(&ended, self.call.as_ref()) {
             crate::agent_api::clear_captions(thread, cx);
         }
         ended.pictures.clear(cx);
@@ -232,6 +240,27 @@ mod tests {
             since: Instant::now(),
         }));
         model
+    }
+
+    #[gpui_kit::test]
+    fn ending_a_held_meeting_preserves_the_active_caption_thread(cx: &mut TestAppContext) {
+        let (app, _held, _active) = consulting(cx);
+        app.update(cx, |state, _| {
+            let held = state.held_call.as_mut().unwrap();
+            let active = state.call.as_mut().unwrap();
+            for call in [&mut *held, &mut *active] {
+                call.model.kind = crate::call::CallKind::Meeting;
+                call.conversation_id = Some("channel".into());
+            }
+            assert_eq!(super::caption_thread_to_clear(held, Some(active)), None);
+            held.model.meeting_chat = Some("meeting".into());
+            assert_eq!(
+                super::caption_thread_to_clear(held, Some(active)),
+                Some("meeting")
+            );
+            active.model.meeting_chat = Some("meeting".into());
+            assert_eq!(super::caption_thread_to_clear(held, Some(active)), None);
+        });
     }
 
     #[gpui_kit::test]

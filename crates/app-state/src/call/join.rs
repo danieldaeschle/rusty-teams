@@ -63,7 +63,12 @@ impl AppState {
             JoinMode::Prejoin => self.stage_meeting_join(join, cx),
             JoinMode::Direct => {
                 let options = self.join_options.clone();
-                self.connect_meeting(join, &options, None, cx)
+                let camera = if options.camera_on {
+                    calling::camera::CameraStart::Saved
+                } else {
+                    calling::camera::CameraStart::Off
+                };
+                self.connect_meeting(join, &options, None, camera, cx)
             }
         }
     }

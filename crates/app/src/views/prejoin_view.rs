@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::{CameraSelection, list_cameras, preview_camera_key};
+use calling::camera::{CameraBinding, CameraSelection, list_cameras, preview_camera_key};
 use calling::devices::{AudioDevice, DeviceLists, list_devices, shared_factory};
 use calling::{DeviceChoice, DeviceEntry, VideoKey, VideoQuality, camera_entries};
 use gpui_kit::assets::IconName;
@@ -100,6 +100,7 @@ pub struct PrejoinView {
     input: DeviceChoice,
     output: DeviceChoice,
     source: PreviewSource,
+    shared_binding: Option<CameraBinding>,
     tick: u32,
     _subscription: Subscription,
     _media_subscription: Option<Subscription>,
@@ -192,6 +193,7 @@ impl PrejoinView {
             input,
             output,
             source: PreviewSource::Off,
+            shared_binding: None,
             tick: 0,
             _subscription: subscription,
             _media_subscription: media_subscription,
@@ -212,6 +214,11 @@ impl PrejoinView {
                 if this
                     .update(cx, |view, cx| {
                         view.preview.tick(Instant::now());
+                        // A pick that keeps the live capture may finish without
+                        // a Camera update. Recheck a suspended preview then.
+                        if view.source == PreviewSource::InUse {
+                            view.sync_preview(cx);
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -264,12 +271,9 @@ impl PrejoinView {
                 .spawn(async { (list_cameras(), list_devices(&shared_factory())) })
                 .await;
             this.update(cx, |view, cx| {
-                if let Some(camera) = view
-                    .app
-                    .update(cx, |state, _| state.adopt_camera_list(&cameras))
-                {
-                    view.camera = camera;
-                }
+                view.camera = view.app.update(cx, |state, _| {
+                    state.adopt_preview_camera_list(&view.camera, &cameras)
+                });
                 view.cameras = camera_entries(&cameras);
                 view.devices = devices;
                 view.sync_preview(cx);
@@ -290,16 +294,18 @@ impl PrejoinView {
             Some(join) if join.separate_window => (&join.background, join.quality),
             _ => (&state.call_background, state.call_video_quality),
         };
+        let (live_key, live_binding) = state
+            .call
+            .as_ref()
+            .map(|call| call.video.camera_identity())
+            .unwrap_or_default();
         let source = if pending.is_none() || !self.options.camera_on {
             PreviewSource::Off
         } else if state.live_camera_starting() {
             PreviewSource::InUse
         } else {
             preview_source(
-                state
-                    .call
-                    .as_ref()
-                    .map(|call| (&call.model, call.video.camera_key())),
+                state.call.as_ref().map(|call| (&call.model, live_key)),
                 &self.camera,
                 &self.cameras,
                 || {
@@ -313,6 +319,7 @@ impl PrejoinView {
                 quality,
             )
         };
+        self.shared_binding = live_binding;
         if self
             .preview
             .sync_background(&state.call_backgrounds, background)
@@ -330,6 +337,7 @@ impl PrejoinView {
         }
         match &source {
             PreviewSource::Capture(camera, quality) if !self.demo => {
+                self.preview.stop(cx);
                 self.preview.start(camera.clone(), *quality)
             }
             _ => self.preview.stop(cx),
@@ -382,12 +390,18 @@ impl PrejoinView {
     }
 
     fn join(&mut self, cx: &mut Context<Self>) {
+        let binding = match self.source {
+            PreviewSource::LiveCall => self.shared_binding.clone(),
+            PreviewSource::Capture(..) => self.preview.binding(),
+            PreviewSource::Off | PreviewSource::InUse => None,
+        };
         self.preview.stop(cx);
         let options = self.options.clone();
         self.app.update(cx, |state, cx| {
             state.set_preview_devices(
                 self.pending_id,
                 self.camera.clone(),
+                binding,
                 self.input.clone(),
                 self.output.clone(),
             );

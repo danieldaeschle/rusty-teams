@@ -21,6 +21,7 @@ fn switchable(call: &ActiveCall) -> bool {
         // A closed room needs the active call's return-to-main handler.
         && call.model.breakout.is_none()
         && call.pending_move.is_none()
+        && !call.pending_leave
         && call.consult.is_none()
 }
 
@@ -71,10 +72,13 @@ impl AppState {
     }
 
     pub fn leave_held_meeting(&mut self, id: u64) {
-        if let Some(held) = self.held_call.as_ref().filter(|held| {
-            held.id == id && held.model.kind == CallKind::Meeting && self.meeting_switch.is_none()
+        if let Some(held) = self.held_call.as_mut().filter(|held| {
+            held.id == id
+                && held.model.kind == CallKind::Meeting
+                && !held.pending_leave
+                && self.meeting_switch.is_none()
         }) {
-            send_to(held, CallCommand::Hangup);
+            held.pending_leave = send_to(held, CallCommand::Hangup);
         }
     }
 
@@ -314,7 +318,13 @@ mod tests {
             state.join_chat_meeting("demo-chat-meeting-retro", cx);
             let id = state.prejoin.as_ref().unwrap().id;
             let device = |name: &str| calling::DeviceChoice::Device(name.into());
-            state.set_preview_devices(id, device("camera-b"), device("mic-b"), device("speaker-b"));
+            state.set_preview_devices(
+                id,
+                device("camera-b"),
+                None,
+                device("mic-b"),
+                device("speaker-b"),
+            );
             join_preview(state, cx);
             state.save_call_camera(device("camera-a"));
             state.save_call_input(device("mic-a"));
@@ -468,8 +478,15 @@ mod tests {
             assert_eq!(state.call.as_ref().unwrap().id, 2);
             assert_eq!(state.held_call.as_ref().unwrap().id, 1);
             state.leave_held_meeting(2);
+            assert!(state.can_resume_meeting(1));
             state.leave_held_meeting(1);
             assert_eq!(first.try_recv_command(), Some(CallCommand::Hangup));
+            assert!(!state.can_resume_meeting(1));
+            state.resume_meeting(1, cx);
+            state.leave_held_meeting(1);
+            assert_eq!(second.try_recv_command(), None);
+            assert_eq!(first.try_recv_command(), None);
+            assert!(state.meeting_switch.is_none());
             state.apply_call_update(
                 1,
                 CallUpdate::State(CallState::Ended {

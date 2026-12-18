@@ -219,8 +219,12 @@ pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<A
             .child(
                 Button::new("leave-held-meeting")
                     .label(tr("common.leave"))
+                    .disabled(held.pending_leave)
                     .on_click(move |_, _, cx| {
-                        leave.update(cx, |state, _| state.leave_held_meeting(id))
+                        leave.update(cx, |state, cx| {
+                            state.leave_held_meeting(id);
+                            cx.notify();
+                        })
                     }),
             )
             .into_any_element(),

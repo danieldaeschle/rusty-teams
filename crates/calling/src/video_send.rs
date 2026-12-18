@@ -18,8 +18,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::background::BackgroundPicture;
 use crate::blur::BlurSettings;
 use crate::camera::{
-    CameraCaptureStats, CameraCheck, CameraDevice, MISSING_CAMERA_DETAIL,
-    camera_present_or_default, camera_restart_needed, missing_camera_changed, start_camera,
+    CameraBinding, CameraCaptureStats, CameraCheck, CameraDevice, CameraSelection,
+    MISSING_CAMERA_DETAIL, camera_present_or_default, camera_restart_needed,
+    missing_camera_changed, start_camera,
 };
 use crate::capture::Capture;
 use crate::control::{CallCommand, CallUpdate};
@@ -72,6 +73,7 @@ impl VideoMode {
 
 /// Where a captured frame goes: the encoder source and, for the self view, the UI hub.
 pub struct LocalSink {
+    camera_generation: Option<u64>,
     source: NativeVideoSource,
     self_view: Option<(Arc<VideoHub>, VideoKey, FrameGate)>,
     mirror: Option<Arc<BlurSettings>>,
@@ -81,6 +83,9 @@ pub struct LocalSink {
 
 impl LocalSink {
     pub fn new(source: NativeVideoSource, hub: Option<(Arc<VideoHub>, VideoKey)>) -> Self {
+        let camera_generation = hub.as_ref().and_then(|(hub, key)| {
+            (*key == VideoKey::LocalCamera).then(|| hub.camera_generation())
+        });
         let self_view = hub.map(|(hub, key)| {
             let fps = if matches!(key, VideoKey::LocalScreen) {
                 SCREEN_FPS
@@ -90,6 +95,7 @@ impl LocalSink {
             (hub, key, FrameGate::new(fps))
         });
         LocalSink {
+            camera_generation,
             source,
             self_view,
             mirror: None,
@@ -142,7 +148,10 @@ impl LocalSink {
             {
                 picture.flip_horizontally();
             }
-            hub.publish(key.clone(), picture);
+            hub.publish_if(key.clone(), picture, || {
+                self.camera_generation
+                    .is_none_or(|generation| generation == hub.camera_generation())
+            });
         }
     }
 }
@@ -215,6 +224,7 @@ pub struct LocalVideo {
     blur: Arc<BlurSettings>,
     share_fps: Arc<AtomicU32>,
     camera_preview: bool,
+    preview_binding: Option<CameraBinding>,
     quality: VideoQuality,
     camera_stats: Arc<CameraCaptureStats>,
     timeline: Option<Timeline>,
@@ -255,6 +265,7 @@ impl LocalVideo {
             blur: Arc::new(BlurSettings::default()),
             share_fps: Arc::new(AtomicU32::new(SCREEN_SHARE_FPS)),
             camera_preview: false,
+            preview_binding: None,
             quality: VideoQuality::default(),
             camera_stats: CameraCaptureStats::new(),
             timeline: None,
@@ -995,6 +1006,23 @@ impl LocalVideo {
         }
     }
 
+    // Quality changes and hold/resume can reopen capture before the user
+    // chooses another camera. Keep the preview binding across those opens.
+    pub(crate) fn bind_preview_camera(&mut self, binding: CameraBinding) {
+        self.preview_binding = Some(binding);
+    }
+
+    pub(crate) fn release_preview_camera(&mut self) {
+        self.preview_binding = None;
+    }
+
+    fn camera_selection(&self, choice: &DeviceChoice) -> CameraSelection {
+        match &self.preview_binding {
+            Some(binding) => CameraSelection::Bound(binding.clone()),
+            None => choice.into(),
+        }
+    }
+
     pub fn preview_camera(&mut self, choice: &DeviceChoice) -> Result<()> {
         if !self.is_available() {
             return Err(Error::Webrtc("video is switched off".into()));
@@ -1129,7 +1157,7 @@ impl LocalVideo {
                 let failed = self.camera_failure();
                 let checked = self.camera_checked(choice.clone(), self.camera_target.clone());
                 start_camera(
-                    choice,
+                    self.camera_selection(choice),
                     self.quality,
                     self.blur.clone(),
                     self.camera_stats.clone(),
@@ -1207,7 +1235,6 @@ impl LocalVideo {
         if let Some(lines) = &self.lines {
             let _ = Self::set_active(&lines.camera.sender(), false);
         }
-        self.hub.forget(&VideoKey::LocalCamera);
     }
 
     pub fn accept_portal(&mut self, generation: u64) -> bool {
@@ -1658,6 +1685,49 @@ mod tests {
             "a capture without a Stop button must not keep running"
         );
         peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_quality_restart_keeps_the_previews_default_until_an_explicit_pick() {
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        let binding = CameraBinding::for_capture("first-default".into()).unwrap();
+        video.bind_preview_camera(binding.clone());
+        let choice = DeviceChoice::SystemDefault;
+        video.preview_camera(&choice).unwrap();
+        video.refresh_camera_capture(&choice).unwrap();
+        assert_eq!(
+            video.camera_selection(&choice),
+            CameraSelection::Bound(binding)
+        );
+        video.release_preview_camera();
+        assert_eq!(
+            video.camera_selection(&choice),
+            CameraSelection::Saved(choice)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retired_sink_cannot_repopulate_the_replacement_self_view() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender.clone());
+        let video = LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Pattern,
+            hub.clone(),
+            sender,
+        );
+        let mut retired = video.camera_sink();
+        hub.reset_camera_key();
+        retired.push(I420Buffer::new(16, 16));
+        assert!(hub.drain().is_empty());
+        video.camera_sink().push(I420Buffer::new(16, 16));
+        assert_eq!(hub.drain()[0].0, VideoKey::LocalCamera);
     }
 
     #[tokio::test]

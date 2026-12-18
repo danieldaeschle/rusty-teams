@@ -27,6 +27,15 @@ after Join or Resume is confirmed the source ignores new room moves as
 it would while parked. Keep breakout rooms active so RoomClosed can
 return the participant to the main meeting.
 
+Carry the camera used by the second preview through the hold wait. A change
+of system default must not put a different camera on air. A capture worker
+keeps its device claim until the driver releases the camera, even if the
+bounded stop wait expires.
+
+Leave makes the held meeting unavailable for Resume immediately. On Linux,
+if the system switch muted a meeting and was released while it was parked,
+wait for media to resume before unmuting it. A separate mute cancels this.
+
 ## Consequences
 
 Only one meeting can be held. Leaving the active meeting or failing to join

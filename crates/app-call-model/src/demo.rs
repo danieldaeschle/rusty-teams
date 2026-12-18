@@ -694,7 +694,8 @@ async fn speak_until_hangup(
                     camera_on = on;
                     control.send(CallUpdate::Camera(on));
                 }
-                Some(CallCommand::SelectCamera(_) | CallCommand::SetMicSettings(_)) => {}
+                Some(CallCommand::SelectCamera(_)) => control.video.finish_camera_pick(),
+                Some(CallCommand::SetMicSettings(_)) => {}
                 Some(CallCommand::StartShare(source)) => {
                     control.send(CallUpdate::LocalShare(Some(source)));
                     if share_sound {

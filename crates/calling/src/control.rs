@@ -232,6 +232,7 @@ pub struct CallHandle {
 }
 
 pub struct CallControl {
+    pub(crate) preview_camera: Option<crate::camera::CameraBinding>,
     commands: UnboundedReceiver<CallCommand>,
     command_sender: UnboundedSender<CallCommand>,
     updates: UnboundedSender<CallUpdate>,
@@ -253,6 +254,7 @@ pub fn call_channel() -> (CallHandle, CallControl) {
             video: video.clone(),
         },
         CallControl {
+            preview_camera: None,
             commands: command_receiver,
             command_sender,
             updates: update_sender,
@@ -264,6 +266,12 @@ pub fn call_channel() -> (CallHandle, CallControl) {
 }
 
 impl CallControl {
+    /// Bind this outgoing call before it is queued, without changing the
+    /// default camera for other calls sharing the engine.
+    pub fn bind_preview_camera(&mut self, camera: crate::camera::CameraBinding) {
+        self.preview_camera = Some(camera);
+    }
+
     pub fn send(&self, update: CallUpdate) {
         let _ = self.updates.send(update);
     }

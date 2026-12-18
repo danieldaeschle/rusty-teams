@@ -317,9 +317,12 @@ impl AppState {
             lobby: false,
             organizer: false,
         };
-        let Some(handle) =
-            self.place_call(CallSpec::Meeting(moved.target.clone()), demo, false, cx)
-        else {
+        let Some(handle) = self.place_call(
+            CallSpec::Meeting(moved.target.clone()),
+            demo,
+            calling::camera::CameraStart::Off,
+            cx,
+        ) else {
             return;
         };
         let mut model = CallModel::meeting(&moved.title, false);

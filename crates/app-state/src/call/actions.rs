@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use app_base::ui_locale::{localize_notice, tr, tr_with};
+use calling::camera::CameraStart;
 use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
@@ -276,7 +277,8 @@ impl AppState {
             self.show_call(true, cx);
             return;
         }
-        let Some(handle) = self.place_call(CallSpec::Echo, DemoCall::Test, false, cx) else {
+        let Some(handle) = self.place_call(CallSpec::Echo, DemoCall::Test, CameraStart::Off, cx)
+        else {
             return;
         };
         self.begin_call(handle, CallModel::test(), None, cx);
@@ -334,9 +336,16 @@ impl AppState {
                 .collect(),
             thread_id: conversation_id.to_owned(),
         };
-        let Some(handle) =
-            self.place_call(spec, DemoCall::People(plan.callees.clone()), with_video, cx)
-        else {
+        let Some(handle) = self.place_call(
+            spec,
+            DemoCall::People(plan.callees.clone()),
+            if with_video {
+                CameraStart::Saved
+            } else {
+                CameraStart::Off
+            },
+            cx,
+        ) else {
             return;
         };
         let user_ids = plan
@@ -404,7 +413,7 @@ impl AppState {
         &mut self,
         spec: CallSpec,
         demo: DemoCall,
-        with_video: bool,
+        camera: CameraStart,
         cx: &mut Context<Self>,
     ) -> Option<CallHandle> {
         if self.call_elsewhere {
@@ -428,11 +437,10 @@ impl AppState {
             return None;
         }
         match self.call_launcher.clone() {
-            Some(launcher) if matches!(spec, CallSpec::Meeting(_)) && self.in_call() => {
-                Some(launcher.start_concurrent(spec, with_video))
+            Some(launcher) => {
+                let concurrent = matches!(spec, CallSpec::Meeting(_)) && self.in_call();
+                Some(launcher.start_when_ready(spec, concurrent, camera))
             }
-            Some(launcher) if with_video => Some(launcher.start_video_call(spec)),
-            Some(launcher) => Some(launcher.start_call(spec)),
             None => {
                 self.raise_notice(
                     app_base::ui_locale::tr("calls.notice.not_connected"),
@@ -449,6 +457,17 @@ impl AppState {
         handle: CallHandle,
         model: CallModel,
         conversation_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_call_with_camera(handle, model, conversation_id, false, cx);
+    }
+
+    pub(super) fn begin_call_with_camera(
+        &mut self,
+        handle: CallHandle,
+        model: CallModel,
+        conversation_id: Option<String>,
+        preview_bound: bool,
         cx: &mut Context<Self>,
     ) {
         self.call_count += 1;
@@ -496,7 +515,8 @@ impl AppState {
             call.model.view = self.call_view;
             call.model.refresh_layout(Instant::now());
         }
-        if self.call_camera != DeviceChoice::SystemDefault {
+        // A startup SelectCamera would discard the preview binding just like a user pick.
+        if !preview_bound && self.call_camera != DeviceChoice::SystemDefault {
             self.send_call_command(CallCommand::SelectCamera(self.call_camera.clone()));
         }
         if self.call_input != DeviceChoice::SystemDefault {
@@ -818,6 +838,7 @@ impl AppState {
         let local_share_before = call.model.local_share_source.is_some();
         let lobby_before = call.model.lobby_mris();
         let switch_ack = matches!(update, CallUpdate::HeldForSwitch);
+        let resumed = matches!(update, CallUpdate::Hold(calling::HoldState::Active));
         call.model.apply(update);
         if call.model.someone_entered_the_lobby(&lobby_before)
             && call
@@ -855,6 +876,8 @@ impl AppState {
         let Some(reason) = call.model.ended_reason().cloned() else {
             if switch_ack && call.model.hold == calling::HoldState::Local {
                 self.finish_meeting_switch(cx);
+            } else if resumed {
+                self.restore_system_mic_on_resume();
             }
             cx.emit(AppEvent::Call);
             cx.notify();
@@ -947,15 +970,23 @@ impl AppState {
             // The media loop opens the device before it reports Camera(true).
             // Stop any preview first, including for remote camera commands.
             let starting = matches!(command, CallCommand::SetCamera(true)) && !call.model.camera_on;
-            if starting || (matches!(command, CallCommand::SelectCamera(_)) && call.model.camera_on)
-            {
+            let picking = matches!(command, CallCommand::SelectCamera(_));
+            if picking {
+                call.video.queue_camera_pick();
+            }
+            if starting || (picking && call.model.camera_on) {
                 self.preview_capture.borrow().release();
             }
             if starting {
                 self.camera_starting.set(Some(call.id));
             }
-            if call.commands.send(command).is_err() && starting {
-                self.camera_starting.set(None);
+            if call.commands.send(command).is_err() {
+                if starting {
+                    self.camera_starting.set(None);
+                }
+                if picking {
+                    call.video.finish_camera_pick();
+                }
             }
         }
     }
@@ -2155,6 +2186,45 @@ mod tests {
             mri: "8:orgid:me".into(),
         });
         model
+    }
+
+    #[gpui_kit::test]
+    fn system_mic_waits_for_parked_meeting_media_to_resume(cx: &mut TestAppContext) {
+        use calling::MuteCommand;
+
+        let (app, mut first) = app_with_commands(cx, live_meeting(false), None);
+        let (handle, mut second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.apply_call_update(7, CallUpdate::Muted(false), cx);
+            state.apply_system_mic(true, true);
+            assert_eq!(
+                first.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Mute))
+            );
+            state.apply_call_update(7, CallUpdate::Muted(true), cx);
+            state.apply_call_update(7, CallUpdate::Hold(HoldState::Local), cx);
+            state.park_meeting();
+            state.call = Some(ActiveCall::new(
+                8,
+                live_meeting(false),
+                handle.commands,
+                None,
+                handle.video,
+            ));
+            state.apply_system_mic(false, true);
+            assert_eq!(second.try_recv_command(), None);
+            state.resume_meeting(7, cx);
+            assert_eq!(second.try_recv_command(), Some(CallCommand::HoldForSwitch));
+            state.apply_call_update(8, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(8, CallUpdate::HeldForSwitch, cx);
+            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
+            assert_eq!(first.try_recv_command(), None);
+            state.apply_call_update(7, CallUpdate::Hold(HoldState::Active), cx);
+            assert_eq!(
+                first.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Unmute))
+            );
+        });
     }
 
     #[gpui_kit::test]

@@ -602,8 +602,10 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::SelectCamera(choice)) => {
+            s.local_video.release_preview_camera();
             s.camera_choice = choice;
             select_camera(&mut s.local_video, &s.camera_choice, control).await;
+            control.video.finish_camera_pick();
         }
         Some(CallCommand::SetVideoQuality(quality)) => {
             s.local_video.set_video_quality(quality);
