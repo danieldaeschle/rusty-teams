@@ -1316,6 +1316,7 @@ fn a_pasted_page_background_is_not_a_highlight() {
         "color: #e6e6e6; background-color: #1f1f1f",
         "color: #93a1a1; background-color: #002b36",
         "color: white; background: rgba(0, 0, 0, 0)",
+        "color: white; background: transparent",
         "background-color: rgba(255, 255, 0, 0)",
         "color: #808080",
         "background: gray; mso-highlight: gray",
