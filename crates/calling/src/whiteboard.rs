@@ -109,16 +109,19 @@ pub fn content_share(body: &Value) -> Option<ContentShare> {
             .map(str::to_owned),
     });
     let identifier = text("identifier");
-    let mut subject = text("subject");
-    if subject.is_empty() {
-        subject = first_non_empty(state, &SHARE_SUBJECT_KEYS).unwrap_or_default();
-    }
+    let explicit_subject = text("subject");
+    let whiteboard = is_whiteboard(&identifier, &explicit_subject, url.as_deref());
+    let subject = if explicit_subject.is_empty() {
+        first_non_empty(state, &SHARE_SUBJECT_KEYS).unwrap_or_default()
+    } else {
+        explicit_subject
+    };
     Some(ContentShare {
         session_id: text("sessionId"),
         presenter,
-        whiteboard: is_whiteboard(&identifier, &subject, url.as_deref()),
         subject,
         url,
+        whiteboard,
     })
 }
 
@@ -420,6 +423,21 @@ mod tests {
         ));
         assert!(active.is_none());
         assert!(!apply_content_share_end(&mut active, &Value::Null));
+    }
+
+    #[test]
+    fn fallback_filename_mentioning_whiteboard_is_not_classified_as_a_whiteboard() {
+        let body = json!({
+            "sessionId": "s-wb-doc",
+            "identifier": "com.microsoft.teamspace.tab.powerpoint",
+            "sessionState": {
+                "fileName": "Whiteboard training.pptx",
+                "webUrl": "https://contoso.sharepoint.com/sites/eng/Whiteboard%20training.pptx"
+            }
+        });
+        let share = content_share(&body).expect("document share");
+        assert!(!share.whiteboard);
+        assert_eq!(share.subject, "Whiteboard training.pptx");
     }
 
     #[test]
