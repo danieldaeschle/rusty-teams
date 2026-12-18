@@ -37,8 +37,9 @@ pub enum ImportError {
     #[error("{0} holds no Microsoft sign-in")]
     NoSignIn(PathBuf),
     #[error(
-        "the cookie databases differ (version {source_version} and {target_version}): \
-         import from a profile of the sign-in browser"
+        "the profile's cookie database is version {source_version}, the sign-in profile's \
+         version {target_version}: import from a profile of the sign-in browser, and after a \
+         browser update start and quit Rusty Teams once so its profile is updated too"
     )]
     Version {
         source_version: String,
@@ -103,22 +104,46 @@ pub(crate) fn import_sign_in_cookies(source: &Path, target: &Path) -> Result<usi
     }
     // A sign-in profile without cookies gets a compact copy of the snapshot, which holds only the
     // sign-in now: the sign-in browser opens a database of its own schema as it is.
-    let created = !target.exists();
+    let created = if !target.exists() {
+        Some(target)
+    } else if !target_folder.exists() {
+        Some(target_folder.as_path())
+    } else {
+        None
+    };
     create_private_folder(&target_folder)?;
     let written = sqlite_path(&target_file)
         .map_err(ImportError::from)
         .and_then(|path| {
             snapshot_connection.execute("VACUUM INTO ?1", [path])?;
+            restrict_to_user(&target_file)?;
             Ok(())
         });
     if let Err(error) = written {
         // The app takes an existing profile folder for one that signed in before.
-        if created {
-            let _ = std::fs::remove_dir_all(target);
+        match created {
+            Some(folder) => {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+            None => {
+                let _ = std::fs::remove_file(&target_file);
+            }
         }
         return Err(error);
     }
     Ok(sign_in_rows)
+}
+
+/// The cookies are the user's alone, as Chromium keeps them; `VACUUM INTO` follows the umask.
+fn restrict_to_user(file: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = file;
+    Ok(())
 }
 
 /// A path SQL takes as text. A lossy one would name another file.
@@ -351,6 +376,15 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(files, [COOKIES_FILE], "no copy of the other sites is left");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(profiles.target_file())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         let source = cookies(&profiles.source.join(COOKIES_FILE));
         assert_eq!(source.len(), 5, "the source stays as it was");
     }

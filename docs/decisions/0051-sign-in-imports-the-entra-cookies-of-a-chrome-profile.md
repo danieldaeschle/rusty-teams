@@ -14,7 +14,7 @@ Options were: attach to the everyday browser (#304), decrypt the cookies and set
 
 ## Decision
 
-`--import-sign-in <profile folder>` copies the rows of `login.microsoftonline.com`, `.login.microsoftonline.com` and `.microsoftonline.com` from the profile's `Cookies` database into the account's work sign-in profile, replacing the rows of those hosts there, and exits. Nothing else is read into the app's profile. The rows stay encrypted: Chromium on Linux and macOS encrypts them with one key per browser brand, so they work when the source profile belongs to the same browser as the sign-in browser. The import runs only while neither the app nor a browser on the sign-in profile runs, and refuses a cookie database of another schema version. The source is read from a copy in a private temporary folder, with its rollback journal.
+`--import-sign-in <profile folder>` copies the rows of `login.microsoftonline.com`, `.login.microsoftonline.com` and `.microsoftonline.com` from the profile's `Cookies` database into the account's work sign-in profile, replacing the rows of those hosts there, and exits. Nothing else is read into the app's profile. The rows stay encrypted: Chromium on Linux and macOS encrypts them with one key per browser brand, so they work when the source profile belongs to the same browser as the sign-in browser. The import runs only while neither the app nor a browser on the sign-in profile runs, and not while a sign-out waits for the next start. Into a sign-in profile with cookies it copies only from a cookie database of the same schema version; a profile without cookies gets a copy of the source's database with only the sign-in rows. The source is read from a copy in a private temporary folder, with its rollback journal, removed when the import ends.
 
 ## Consequences
 
@@ -23,4 +23,6 @@ Options were: attach to the everyday browser (#304), decrypt the cookies and set
 - Cookies of another brand cannot be decrypted by the sign-in browser and the sign-in asks as before. The import does not check the brand; its message names the sign-in browser.
 - A session that conditional access binds to a device or browser ends in the normal sign-in.
 - Windows is left out: WebView2 signs in there, and Chrome 127+ binds its cookie key to Chrome.
+- The import replaces only the Entra sign-in. Teams' own cookies and token cache in the profile stay, so importing another account than the one the app was signed in with mixes the two until the user signs out.
+- A copy taken while the source browser writes can fail to open; the import then reports a database error, and closing that browser helps.
 - Personal accounts (`login.live.com`) and Firefox sign-in browsers are not covered.

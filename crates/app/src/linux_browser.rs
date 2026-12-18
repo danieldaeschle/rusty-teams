@@ -864,10 +864,11 @@ pub(crate) fn import_sign_in(account: &Account, source: &Path) -> Result<(usize,
         account,
         TeamsContext::Work,
     );
+    // Found before the import: without a sign-in browser the cookies would serve nothing.
+    let executable = config.executable().map_err(|error| error.to_string())?;
     let copied = config
         .import_sign_in(source)
         .map_err(|error| error.to_string())?;
-    let executable = config.executable().unwrap_or_default();
     Ok((copied, executable))
 }
 

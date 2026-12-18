@@ -206,6 +206,14 @@ fn import_sign_in(source: &std::path::Path) -> i32 {
         );
         return 1;
     }
+    if sign_out::is_pending(store::account::process()) {
+        // The next start removes the sign-in profiles, the imported cookies with them.
+        eprintln!(
+            "a sign-out is pending: start and quit {} once to finish it",
+            app_base::app_name()
+        );
+        return 1;
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     match linux_browser::import_sign_in(store::account::process(), source) {
         Ok((copied, sign_in_browser)) => {
