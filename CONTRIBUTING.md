@@ -48,6 +48,29 @@ A bot check (`PR gate`) runs on every PR that is not a draft. Until it passes, t
 
 A PR that passes gets `status: needs review` and goes into the review queue. `gate: no visual` and `gate: skip` are for maintainers only.
 
+## Labels
+
+Labels say only what GitHub does not show on its own. Review state (approved, changes requested), drafts, assignees, linked pull requests and the reason an issue was closed (completed, not planned, duplicate) are GitHub's own and have no label. Issues have a type (Bug, Feature, Task) instead of a `bug` or `enhancement` label: the triage bot sets the type and then removes the `bug` label that the bug report form adds. On pull requests it sets `bug`, `enhancement` or `documentation` from the title type (`fix`, `feat`, `docs`).
+
+| Label | Meaning | Set by |
+|---|---|---|
+| `status: needs info` | Waiting for the author: details missing from a bug report, or a PR that fails the PR gate | Triage bot, PR gate, maintainers |
+| `status: accepted` | A maintainer agreed to the feature. A `feat` PR needs a linked issue with this label | Maintainers |
+| `status: needs review` | The PR passed the gate and waits for a maintainer | PR gate |
+| `status: needs testing` | Code reviewed, waits for a maintainer to test it with a real account. Replaces `status: needs review` | Maintainers |
+| `priority: P0` | Drop everything: the app does not start, calls fail for everyone, data loss, a security issue. A hotfix release if needed | Maintainers |
+| `priority: P1` | Next release: an important feature is broken, or the app clearly differs from Teams | Maintainers |
+| `priority: P2` | Normal: the default for accepted work | Maintainers |
+| `priority: P3` | Some day: nice to have, or a large feature without a plan (the backlog) | Maintainers |
+| `area: …`, `platform: …`, `distro: …`, `desktop: …`, `wm: …`, `version: …` | Where it happens. The version label is the minor release a bug was reported on | Triage bot, maintainers |
+| `deviation` | The app behaves differently from Teams where [GUARDRAILS.md](GUARDRAILS.md) says it must match | Maintainers |
+| `good first issue`, `help wanted` | A good start for new contributors, or a change we would like someone to pick up | Maintainers |
+| `gate: no visual`, `gate: skip` | PR gate overrides | Maintainers only |
+| `stale` | A PR stayed `status: needs info` for 10 days; it is closed 4 days later | Stale bot |
+| `dependencies` | A dependency update | Dependabot |
+
+Every open issue that a maintainer has triaged has exactly one priority. An issue without one has not been triaged yet. Pull requests carry no priority; they follow their issue. Only maintainers set priorities.
+
 ## Build and test
 
 Build setup is in the [README](README.md#build-from-source), the Windows cross build in [docs/build-windows.md](docs/build-windows.md). The everyday commands (demo run, format, tests, UI check) are in [AGENTS.md](AGENTS.md#commands).
