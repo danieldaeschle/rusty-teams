@@ -178,6 +178,7 @@ impl TeamsSource for AppSource {
                     organizer: event.organizer_name,
                     join_url: event.join_url,
                     meeting_chat_id: event.thread_id,
+                    has_transcript: None,
                 })
                 .collect())
         })

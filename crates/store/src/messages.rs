@@ -148,6 +148,26 @@ impl Store {
         ))
     }
 
+    /// Whether a cached "Recording is ready" event of the conversation, with a recording link,
+    /// arrived between `from` and `to`.
+    pub fn has_saved_recording(
+        &self,
+        conversation_id: &str,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Result<bool> {
+        let connection = self.read()?;
+        Ok(connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages
+             WHERE conversation_id = ?1 AND deleted = 0 AND created_at BETWEEN ?2 AND ?3
+               AND call_event_json IS NOT NULL AND json_valid(call_event_json)
+               AND json_extract(call_event_json, '$.phase') = 'RecordingSaved'
+               AND json_extract(call_event_json, '$.recording.url') IS NOT NULL)",
+            params![conversation_id, to_millis(from), to_millis(to)],
+            |row| row.get(0),
+        )?)
+    }
+
     /// The call events of the conversation that name `user_id`, over the whole cached history.
     pub fn call_events_naming(&self, conversation_id: &str, user_id: &str) -> Result<Vec<String>> {
         let connection = self.read()?;

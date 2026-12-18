@@ -27,6 +27,8 @@ pub struct Meeting {
     pub organizer: Option<String>,
     pub join_url: Option<String>,
     pub meeting_chat_id: Option<String>,
+    /// Set by `list_meetings` from the cached meeting chat; null when it cannot tell.
+    pub has_transcript: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

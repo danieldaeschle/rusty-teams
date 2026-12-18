@@ -182,17 +182,23 @@ impl TeamsSource for FakeSource {
     }
 
     fn calendar(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> SourceFuture<'_, Vec<Meeting>> {
-        let meeting = Meeting {
-            title: "Sprint review".to_owned(),
-            start: Utc.with_ymd_and_hms(2026, 10, 7, 9, 0, 0).unwrap(),
-            end: Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap(),
+        let meeting = |title: &str, hour: u32, chat_id: &str| Meeting {
+            title: title.to_owned(),
+            start: Utc.with_ymd_and_hms(2026, 10, 7, hour, 0, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2026, 10, 7, hour + 1, 0, 0).unwrap(),
             all_day: false,
             organizer: Some("Ada Example".to_owned()),
             join_url: Some("https://teams.example/join".to_owned()),
-            meeting_chat_id: Some(MEETING_CHAT.to_owned()),
+            meeting_chat_id: Some(chat_id.to_owned()),
+            has_transcript: None,
         };
+        let meetings = vec![
+            meeting("Sprint review", 9, MEETING_CHAT),
+            meeting("Live sync", 11, LIVE_MEETING_CHAT),
+            meeting("Board meeting", 13, HIDDEN_MEETING_CHAT),
+        ];
         Box::pin(async move {
-            Ok(vec![meeting]
+            Ok(meetings
                 .into_iter()
                 .filter(|meeting| meeting.start >= start && meeting.start < end)
                 .collect())
@@ -395,8 +401,54 @@ fn seed(store: &Store) {
                 reply_to_id: Some("t1".to_owned()),
                 ..message(CHANNEL, "t2", 9, "<p>thread reply</p>")
             },
+            recording_event(
+                MEETING_CHAT,
+                "r1",
+                Utc.with_ymd_and_hms(2026, 10, 7, 10, 20, 0).unwrap(),
+            ),
+            recording_event(
+                LIVE_MEETING_CHAT,
+                "r2",
+                Utc.with_ymd_and_hms(2026, 9, 30, 11, 50, 0).unwrap(),
+            ),
+            recording_event(
+                HIDDEN_MEETING_CHAT,
+                "r3",
+                Utc.with_ymd_and_hms(2026, 10, 7, 13, 50, 0).unwrap(),
+            ),
         ])
         .unwrap();
+}
+
+/// A stored "Recording is ready" event, as the engine saves it.
+fn recording_event(conversation_id: &str, message_id: &str, at: DateTime<Utc>) -> MessageRecord {
+    MessageRecord {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message_id.to_owned(),
+        created_at: at,
+        attachments_json: "[]".to_owned(),
+        reactions_json: "[]".to_owned(),
+        mentions_json: "[]".to_owned(),
+        links_json: "[]".to_owned(),
+        call_event_json: Some(
+            json!({
+                "phase": "RecordingSaved",
+                "call_type": "Meeting",
+                "call_id": "call-1",
+                "duration_seconds": 3600,
+                "initiator_id": null,
+                "initiator_name": null,
+                "participant_ids": [],
+                "recording": {
+                    "name": "Sprint review-20261007_102000-Meeting Recording.mp4",
+                    "url": "https://contoso.sharepoint.com/recording.mp4",
+                    "organizer_id": null
+                }
+            })
+            .to_string(),
+        ),
+        ..MessageRecord::default()
+    }
 }
 
 async fn call(
@@ -1031,6 +1083,27 @@ async fn list_meetings_returns_the_window() {
     .await;
     assert!(is_error);
     assert!(text.contains("end must be after start"), "{text}");
+}
+
+#[tokio::test]
+async fn list_meetings_flags_meetings_with_a_finished_recording() {
+    let window = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"});
+    let harness = Harness::start_with(true, true, true).await;
+    let client = harness.client().await;
+    let (is_error, body) = call(&client, "list_meetings", window.clone()).await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["has_transcript"], true);
+    // Only an older occurrence of the live sync was recorded.
+    assert_eq!(body["meetings"][1]["has_transcript"], false);
+    // A recorded meeting whose chat the user did not allow tells nothing.
+    assert_eq!(body["meetings"][2]["has_transcript"], Value::Null);
+
+    let harness = Harness::start_with(true, true, false).await;
+    let client = harness.client().await;
+    let (_, body) = call(&client, "list_meetings", window).await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["has_transcript"], Value::Null);
 }
 
 #[tokio::test]

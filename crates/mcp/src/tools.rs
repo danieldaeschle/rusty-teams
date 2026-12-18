@@ -63,6 +63,8 @@ const MAX_PROPOSAL_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PROPOSAL_IMAGE_EDGE: u32 = 8192;
 const MAX_PROPOSAL_IMAGE_PIXELS: u64 = 40_000_000;
 const MAX_PENDING_REACTIONS: usize = 20;
+/// How long after a meeting ends its "Recording is ready" event still counts for it.
+const RECORDING_GRACE_HOURS: i64 = 6;
 const PEOPLE_SCAN_MESSAGES: usize = 2000;
 const DEFAULT_MEETING_DAYS: i64 = 7;
 const MAX_MEETING_DAYS: i64 = 62;
@@ -1051,7 +1053,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "List the user's calendar meetings in a time window, oldest first. Returns title, start, end (RFC 3339), all_day, organizer, join_url and meeting_chat_id (use it with get_transcript). Defaults to today and the next 7 days."
+        description = "List the user's calendar meetings in a time window, oldest first. Returns title, start, end (RFC 3339), all_day, organizer, join_url, meeting_chat_id (use it with get_transcript) and has_transcript: true when the cached meeting chat holds a finished recording of this occurrence, false when it does not (or is not cached yet), null when transcripts access is off or the chat is not allowed. For a recurring meeting, get_transcript returns the newest recording of its chat. Defaults to today and the next 7 days."
     )]
     async fn list_meetings(
         &self,
@@ -1069,7 +1071,22 @@ impl TeamsTools {
         if end <= start {
             return Err("end must be after start".to_owned());
         }
-        let meetings = self.source.calendar(start, end).await.map_err(failure)?;
+        let mut meetings = self.source.calendar(start, end).await.map_err(failure)?;
+        if policy.transcripts {
+            let store = self.store()?;
+            for meeting in &mut meetings {
+                meeting.has_transcript = meeting
+                    .meeting_chat_id
+                    .as_deref()
+                    .filter(|chat_id| self.readable_kind(&store, chat_id).is_ok())
+                    .and_then(|chat_id| {
+                        let until = meeting.end + chrono::Duration::hours(RECORDING_GRACE_HOURS);
+                        store
+                            .has_saved_recording(chat_id, meeting.start, until)
+                            .ok()
+                    });
+            }
+        }
         Ok(render(json!({ "meetings": meetings })))
     }
 
