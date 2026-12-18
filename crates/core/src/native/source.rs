@@ -282,20 +282,24 @@ impl<'a> NativeChats<'a> {
 
     async fn learn_profiles(&self, user_ids: &[String]) {
         let scope = self.session.tenant();
-        let refetch = take_stale_profiles(scope);
-        let stale: Vec<String> = refetch
-            .saved
-            .keys()
-            .chain(&refetch.retries)
-            .cloned()
-            .collect();
+        let mut taken = Taken {
+            scope,
+            refetch: Some(take_stale_profiles(scope)),
+        };
+        let stale: Vec<String> = taken.refetch.as_ref().map_or_else(Vec::new, |refetch| {
+            refetch
+                .saved
+                .keys()
+                .chain(&refetch.retries)
+                .cloned()
+                .collect()
+        });
         let unknown = profiles_to_learn(scope, user_ids, &stale);
         if unknown.is_empty() {
             return;
         }
         let lookup = UserProfiles::new(self.session);
         let Ok(mut profiles) = lookup.fetch(&unknown).await else {
-            give_back(scope, refetch);
             return;
         };
         let missing: Vec<String> = unknown
@@ -319,6 +323,7 @@ impl<'a> NativeChats<'a> {
                 Err(_) => federated_failed = true,
             }
         }
+        let refetch = taken.finish();
         CLASSIFIED
             .lock()
             .unwrap()
@@ -520,6 +525,26 @@ fn take_stale_profiles(scope: Option<&str>) -> Refetch {
     }
 }
 
+/// Refetch work a lookup took; dropping it unfinished, as when its task ends, gives it back.
+struct Taken<'a> {
+    scope: Option<&'a str>,
+    refetch: Option<Refetch>,
+}
+
+impl Taken<'_> {
+    fn finish(&mut self) -> Refetch {
+        self.refetch.take().unwrap_or_default()
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if let Some(refetch) = self.refetch.take() {
+            give_back(self.scope, refetch);
+        }
+    }
+}
+
 /// After a failed request: saved profiles go back to every org, retries stay with this one.
 fn give_back(scope: Option<&str>, refetch: Refetch) {
     STALE_PROFILES
@@ -529,16 +554,17 @@ fn give_back(scope: Option<&str>, refetch: Refetch) {
     retry_later(scope, refetch.retries);
 }
 
-/// After a failed outsider lookup: saved ids go back to every org, the rest stay with this one.
+/// After a failed outsider lookup this org retries them all; saved ones also go back to every org.
 fn retry_failed(
     scope: Option<&str>,
     missing: Vec<String>,
     saved: &HashMap<String, Option<UserProfile>>,
 ) {
-    let (shared, own): (Vec<String>, Vec<String>) =
-        missing.into_iter().partition(|id| saved.contains_key(id));
-    STALE_PROFILES.lock().unwrap().extend(shared);
-    retry_later(scope, own);
+    STALE_PROFILES
+        .lock()
+        .unwrap()
+        .extend(missing.iter().filter(|id| saved.contains_key(*id)).cloned());
+    retry_later(scope, missing);
 }
 
 fn retry_later(scope: Option<&str>, user_ids: Vec<String>) {
@@ -899,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_outsider_lookup_shares_saved_ids_again_and_keeps_its_own() {
+    fn a_failed_outsider_lookup_shares_saved_ids_again_and_retries_them_all() {
         let _stale = STALE_LOCK.lock().unwrap();
         let (a, b) = (
             Some("outsider-fail-test-org-a"),
@@ -918,7 +944,44 @@ mod tests {
         let for_b = super::take_stale_profiles(b);
         assert!(for_b.saved.contains_key(&saved) && !for_b.retries.contains(&own));
         super::refresh_saved_profiles(a);
-        assert_eq!(super::take_stale_profiles(a).retries, vec![own]);
+        let mut retries = super::take_stale_profiles(a).retries;
+        retries.sort();
+        assert_eq!(
+            retries,
+            vec![own, saved],
+            "another org refreshing the saved one must not end this org's retry"
+        );
+    }
+
+    #[test]
+    fn a_lookup_dropped_before_it_finishes_gives_its_refetch_back() {
+        let _stale = STALE_LOCK.lock().unwrap();
+        let org = Some("dropped-lookup-test-org");
+        let (saved, retry) = (
+            "dropped-lookup-test-saved".to_owned(),
+            "dropped-lookup-test-retry".to_owned(),
+        );
+        let refetch = || super::Refetch {
+            saved: std::collections::HashMap::from([(saved.clone(), None)]),
+            retries: vec![retry.clone()],
+        };
+        drop(super::Taken {
+            scope: org,
+            refetch: Some(refetch()),
+        });
+        super::refresh_saved_profiles(org);
+        let back = super::take_stale_profiles(org);
+        assert!(back.saved.contains_key(&saved));
+        assert_eq!(back.retries, vec![retry.clone()]);
+        let mut finished = super::Taken {
+            scope: org,
+            refetch: Some(refetch()),
+        };
+        finished.finish();
+        drop(finished);
+        super::refresh_saved_profiles(org);
+        let after = super::take_stale_profiles(org);
+        assert!(!after.saved.contains_key(&saved) && after.retries.is_empty());
     }
 
     #[test]
