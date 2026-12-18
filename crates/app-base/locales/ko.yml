@@ -492,6 +492,10 @@ tray:
   do_not_disturb: "방해 금지"
   notifications: "알림"
   mute_sound: "소리 끄기"
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} - 곧 시작"
+  meeting_started: "%{clock}  %{title} - 시작됨"
+  meeting_live: "%{clock}  %{title} - 진행 중"
 notify:
   mark_read: "읽음으로 표시"
   reply: "회신"

@@ -492,6 +492,10 @@ tray:
   do_not_disturb: Не турбувати
   notifications: Сповіщення
   mute_sound: Вимкнути звук
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} — незабаром почнеться"
+  meeting_started: "%{clock}  %{title} — розпочалася"
+  meeting_live: "%{clock}  %{title} — триває зараз"
 notify:
   mark_read: Позначити як прочитане
   reply: Відповісти

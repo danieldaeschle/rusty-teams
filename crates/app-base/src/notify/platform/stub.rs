@@ -130,6 +130,8 @@ impl Tray {
 
     pub fn sync(&self, _presence: super::TrayPresence) {}
 
+    pub fn set_meetings(&mut self, _labels: &[String]) {}
+
     pub fn relocalize(&self) {}
 }
 

@@ -85,6 +85,8 @@ pub enum TrayCommand {
     ResetStatus,
     Notifications,
     Quit,
+    /// The meeting at this index of the last list given to `Tray::set_meetings`.
+    OpenMeeting(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

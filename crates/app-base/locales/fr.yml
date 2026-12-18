@@ -492,6 +492,10 @@ tray:
   do_not_disturb: Ne pas déranger
   notifications: Notifications
   mute_sound: Couper le son
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} - commence bientôt"
+  meeting_started: "%{clock}  %{title} - commencée"
+  meeting_live: "%{clock}  %{title} - en cours"
 notify:
   mark_read: Marquer comme lu
   reply: Répondre

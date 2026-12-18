@@ -270,6 +270,9 @@ impl Tray {
             item.mention = presence.mention;
         });
     }
+
+    /// The meeting section is macOS only.
+    pub fn set_meetings(&mut self, _labels: &[String]) {}
 }
 
 impl Drop for Tray {

@@ -492,6 +492,10 @@ tray:
   do_not_disturb: Nerušiť
   notifications: Upozornenia
   mute_sound: Stíšiť zvuk
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} – čoskoro začína"
+  meeting_started: "%{clock}  %{title} – začala sa"
+  meeting_live: "%{clock}  %{title} – práve prebieha"
 notify:
   mark_read: Označiť ako prečítané
   reply: Odpovedať

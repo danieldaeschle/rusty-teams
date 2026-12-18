@@ -324,7 +324,7 @@ impl MeetingToasts {
     }
 }
 
-fn reminder_source_events<'a>(
+pub(super) fn reminder_source_events<'a>(
     calendar_events: &'a [CalendarEvent],
     calendar_week: &'a CalendarWeek,
 ) -> Vec<&'a CalendarEvent> {

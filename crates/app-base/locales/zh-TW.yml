@@ -492,6 +492,10 @@ tray:
   do_not_disturb: 請勿打擾
   notifications: 通知
   mute_sound: 關閉通知音效
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} - 即將開始"
+  meeting_started: "%{clock}  %{title} - 已開始"
+  meeting_live: "%{clock}  %{title} - 進行中"
 notify:
   mark_read: 標示為已讀
   reply: 回覆

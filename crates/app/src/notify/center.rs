@@ -52,6 +52,7 @@ use crate::app_state::{AppEvent, AppState, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
+use crate::call::menu_meetings::MenuMeeting;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
@@ -66,6 +67,8 @@ const TICK: Duration = Duration::from_millis(33);
 /// A sleep across a suspend can run on after resume, so this bounds how late a meeting
 /// reminder can come then.
 const IDLE_TICK: Duration = Duration::from_secs(15);
+#[cfg(target_os = "macos")]
+const TRAY_MEETINGS_EVERY: Duration = Duration::from_secs(1);
 const SLIDE_DURATION: Duration = Duration::from_millis(180);
 const SLIDE_DISTANCE: f32 = 48.;
 const DEMO_SPEC_DELAY: Duration = Duration::from_secs(3);
@@ -179,6 +182,11 @@ pub struct NotificationCenter {
     #[cfg(target_os = "linux")]
     desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
     last_tray_presence: Option<TrayPresence>,
+    /// What the tray's meeting items show, in menu order (macOS only).
+    tray_meetings: Vec<MenuMeeting>,
+    /// `None` makes the next tick rebuild the meeting items.
+    #[cfg(target_os = "macos")]
+    tray_meetings_checked: Option<Instant>,
     app_icon: AppIcon,
     shown_badge: Option<Badge>,
     shown_mention_dot: bool,
@@ -219,8 +227,9 @@ impl NotificationCenter {
             this.apply_app_icon(active_appearance::current(cx).app_icon, cx)
         });
         let locale_observation = cx.observe_global::<ActiveLocale>(|this, cx| {
-            // Locale changes the presence title; force a tray sync.
+            // Locale changes the presence title and the meeting labels; force a tray sync.
             this.last_tray_presence = None;
+            this.forget_tray_meetings();
             this.relocalize_tray();
             this.sync_tray(cx);
         });
@@ -300,6 +309,9 @@ impl NotificationCenter {
             #[cfg(target_os = "linux")]
             desktop_avatar_cache: HashMap::new(),
             last_tray_presence,
+            tray_meetings: Vec::new(),
+            #[cfg(target_os = "macos")]
+            tray_meetings_checked: None,
             app_icon,
             shown_badge: None,
             shown_mention_dot: false,
@@ -1598,6 +1610,8 @@ impl NotificationCenter {
             self.calls
                 .update(cx, |state, cx| state.run_remote_command(&command, cx));
         }
+        #[cfg(target_os = "macos")]
+        self.sync_tray_meetings(now, cx);
     }
 
     /// Anything on screen, opening, ringing or repeating needs the fast tick.
@@ -2057,6 +2071,14 @@ impl NotificationCenter {
                         state.open_settings(SettingsSection::Notifications, cx)
                     });
                 }
+                TrayCommand::OpenMeeting(index) => {
+                    let Some(meeting) = self.tray_meetings.get(index).cloned() else {
+                        continue;
+                    };
+                    self.raise_main_window(cx);
+                    self.home
+                        .update(cx, |state, cx| state.open_menu_meeting(&meeting, cx));
+                }
                 TrayCommand::Quit => {
                     // The app is not in front for a tray click, so the question always
                     // shows in the main window. Raise it here: on Windows it may be
@@ -2142,10 +2164,12 @@ impl NotificationCenter {
         if !shown {
             self.tray = None;
             self.last_tray_presence = None;
+            self.forget_tray_meetings();
         } else if self.tray.is_none() && !self.demo_mode {
             let presence = tray_presence_from(self.app.read(cx), !self.unread_mentions.is_empty());
             self.tray = Tray::new(presence, self.app_icon.png(), self.waker.clone());
             self.last_tray_presence = None;
+            self.forget_tray_meetings();
         }
     }
 
@@ -2165,6 +2189,42 @@ impl NotificationCenter {
         }
         tray.sync(presence.clone());
         self.last_tray_presence = Some(presence);
+    }
+
+    /// The next tick rebuilds the meeting items of the tray menu.
+    fn forget_tray_meetings(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.tray_meetings_checked = None;
+        }
+    }
+
+    /// Today's next meetings at the top of the menu bar menu. Checked at most once a second
+    /// from the tick, so passed meetings leave and the mark follows the clock within one idle tick.
+    #[cfg(target_os = "macos")]
+    fn sync_tray_meetings(&mut self, now: Instant, cx: &App) {
+        use chrono::Offset;
+        let Some(tray) = &mut self.tray else {
+            return;
+        };
+        let forced = self.tray_meetings_checked.is_none();
+        if self
+            .tray_meetings_checked
+            .is_some_and(|checked| now.duration_since(checked) < TRAY_MEETINGS_EVERY)
+        {
+            return;
+        }
+        self.tray_meetings_checked = Some(now);
+        let meetings = self
+            .home
+            .read(cx)
+            .menu_meetings(Utc::now(), Local::now().offset().fix());
+        if !forced && meetings == self.tray_meetings {
+            return;
+        }
+        let labels: Vec<String> = meetings.iter().map(tray_meeting_label).collect();
+        tray.set_meetings(&labels);
+        self.tray_meetings = meetings;
     }
 
     fn badge_count(state: &AppState, activity: &ActivityCenter, cx: &App) -> usize {
@@ -2652,6 +2712,18 @@ fn tray_presence_from(state: &AppState, mention: bool) -> TrayPresence {
         state.own_status.forced.map(|forced| forced.kind),
         mention,
     )
+}
+
+#[cfg(target_os = "macos")]
+fn tray_meeting_label(meeting: &MenuMeeting) -> String {
+    use crate::call::reminder::ReminderPhase;
+    use app_base::notify::tray_meetings::{MeetingMark, label};
+    let mark = meeting.mark.map(|phase| match phase {
+        ReminderPhase::Soon => MeetingMark::Soon,
+        ReminderPhase::Started => MeetingMark::Started,
+        ReminderPhase::Live => MeetingMark::Live,
+    });
+    label(&meeting.clock, &meeting.title, mark)
 }
 
 fn sync_loop(handle: &mut Option<SoundHandle>, audible: bool, tone: CallTone, cx: &App) {

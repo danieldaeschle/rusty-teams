@@ -473,6 +473,10 @@ tray:
   do_not_disturb: 応答不可
   notifications: 通知
   mute_sound: サウンドをミュート
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} - まもなく開始"
+  meeting_started: "%{clock}  %{title} - 開始済み"
+  meeting_live: "%{clock}  %{title} - 進行中"
 notify:
   mark_read: 既読にする
   reply: 返信

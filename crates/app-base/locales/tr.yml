@@ -492,6 +492,10 @@ tray:
   do_not_disturb: Rahatsız etmeyin
   notifications: Bildirimler
   mute_sound: Sesi kapat
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} - birazdan başlıyor"
+  meeting_started: "%{clock}  %{title} - başladı"
+  meeting_live: "%{clock}  %{title} - şu anda canlı"
 notify:
   mark_read: Okundu olarak işaretle
   reply: Yanıtla

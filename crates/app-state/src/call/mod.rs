@@ -9,6 +9,7 @@ pub mod join;
 pub mod launcher;
 pub mod list;
 pub mod meeting_create;
+pub mod menu_meetings;
 pub mod outlook_reminders;
 pub mod overlay_layout;
 pub mod people_actions;

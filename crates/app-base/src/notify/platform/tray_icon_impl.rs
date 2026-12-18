@@ -7,8 +7,8 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuIt
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use super::{TrayCommand, TrayPresence};
-use crate::notify::tray_status;
 use crate::notify::wake::Waker;
+use crate::notify::{tray_meetings, tray_status};
 
 const TRAY_ICON_SIZE: u32 = 32;
 const TRAY_DOT_RADIUS: f32 = 6.;
@@ -30,6 +30,17 @@ pub struct Tray {
     quit: MenuItem,
     plain: Icon,
     with_dot: Icon,
+    /// Today's next meetings above Open, macOS only (issue #1094).
+    #[cfg(target_os = "macos")]
+    meetings: MeetingItems,
+}
+
+#[cfg(target_os = "macos")]
+struct MeetingItems {
+    menu: Menu,
+    labels: Vec<String>,
+    items: Vec<MenuItem>,
+    separator: PredefinedMenuItem,
 }
 
 enum TrayEvent {
@@ -163,11 +174,18 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_icon(plain.clone())
             .with_tooltip(crate::app_name())
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
             .build()
             .ok()?;
         Some(Tray {
+            #[cfg(target_os = "macos")]
+            meetings: MeetingItems {
+                menu,
+                labels: Vec::new(),
+                items: Vec::new(),
+                separator: PredefinedMenuItem::separator(),
+            },
             icon,
             open,
             status,
@@ -232,6 +250,8 @@ impl Tray {
                         TrayCommand::SetStatus(kind)
                     } else if let Some(duration) = tray_status::parse_duration_id(other) {
                         TrayCommand::SetStatusDuration(duration)
+                    } else if let Some(index) = tray_meetings::parse_item_id(other) {
+                        TrayCommand::OpenMeeting(index)
                     } else {
                         continue;
                     }
@@ -240,6 +260,14 @@ impl Tray {
             commands.push(command);
         }
         commands
+    }
+
+    /// Puts one item per label at the top of the menu, then a separator; none hides the section.
+    /// The menu stays as it is on Windows.
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn set_meetings(&mut self, labels: &[String]) {
+        #[cfg(target_os = "macos")]
+        self.meetings.set(labels);
     }
 
     pub fn set_app_icon(&mut self, icon_png: &[u8], mention: bool) {
@@ -300,4 +328,39 @@ fn tray_icons(icon_png: &[u8]) -> Option<(Icon, Icon)> {
         Icon::from_rgba(plain, TRAY_ICON_SIZE, TRAY_ICON_SIZE).ok()?,
         Icon::from_rgba(dotted.into_raw(), TRAY_ICON_SIZE, TRAY_ICON_SIZE).ok()?,
     ))
+}
+
+#[cfg(target_os = "macos")]
+impl MeetingItems {
+    fn set(&mut self, labels: &[String]) {
+        if self.labels == labels {
+            return;
+        }
+        if self.items.len() == labels.len() {
+            for (item, label) in self.items.iter().zip(labels) {
+                item.set_text(label);
+            }
+        } else {
+            self.clear();
+            for (index, label) in labels.iter().enumerate() {
+                let item = MenuItem::with_id(tray_meetings::item_id(index), label, true, None);
+                if self.menu.insert(&item, index).is_ok() {
+                    self.items.push(item);
+                }
+            }
+            if !self.items.is_empty() {
+                let _ = self.menu.insert(&self.separator, self.items.len());
+            }
+        }
+        self.labels = labels.to_vec();
+    }
+
+    fn clear(&mut self) {
+        if !self.items.is_empty() {
+            let _ = self.menu.remove(&self.separator);
+        }
+        for item in self.items.drain(..) {
+            let _ = self.menu.remove(&item);
+        }
+    }
 }
