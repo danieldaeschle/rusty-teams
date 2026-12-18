@@ -272,7 +272,7 @@ impl CallLauncher {
             _ = updates.closed() => return,
             engine = self.ready_engine() => engine,
         };
-        if let Some(engine) = engine {
+        if let Ok(engine) = engine {
             engine
                 .watch_prejoin(&target, live_url.as_deref(), updates, report)
                 .await;

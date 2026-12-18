@@ -244,15 +244,6 @@ impl Roster {
             .is_some_and(|seq| self.snapshot_sequence.is_none_or(|floor| seq > floor))
     }
 
-    /// A conversation answer lists everyone present; deltas only ever name who changed.
-    pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
-        self.apply_full(snapshot)
-    }
-
-    pub(crate) fn apply_preview_snapshot(&mut self, snapshot: &Value) {
-        self.apply_full(snapshot);
-    }
-
     pub(crate) fn retain_preview_members(&mut self, keep: impl Fn(&Member) -> bool) {
         self.members.retain(|member| {
             if keep(member) {
@@ -267,7 +258,8 @@ impl Roster {
         });
     }
 
-    fn apply_full(&mut self, snapshot: &Value) -> bool {
+    /// A conversation answer lists everyone present; deltas only ever name who changed.
+    pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
         if self.stale_snapshot(snapshot) {
             return false;
         }
@@ -528,10 +520,7 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
     let joined = if participant.get("endpoints").is_none() {
         previous.is_none_or(|member| member.joined)
     } else {
-        in_call.iter().any(|endpoint| {
-            endpoint["call"].is_object()
-                && endpoint["endpointState"]["endpointProperties"]["preheatProperties"] != 1
-        })
+        in_call.iter().any(|endpoint| live_endpoint(endpoint))
     };
     let audio_sources = in_call
         .iter()

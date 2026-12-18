@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-15
 ---
 
-# ADR 0046: Tie the meeting preview roster to the pending join
+# ADR 0049: Tie the meeting preview roster to the pending join
 
 ## Context
 
