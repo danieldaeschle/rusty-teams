@@ -1,8 +1,12 @@
 # libwebrtc's prebuilt Windows lib is built with /MT; a /MD Rust build fails to link (RuntimeLibrary mismatch).
+# rust-lld ships with rustup and links much faster than MSVC's link.exe; the Windows test job has used it since
+# it was added. An exported CARGO_TARGET_<triple>_LINKER still wins.
 [target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-pc-windows-msvc]
+linker = "rust-lld"
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.x86_64-unknown-linux-gnu]
