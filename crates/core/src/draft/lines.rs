@@ -1023,7 +1023,7 @@ fn table_lines(rows: Vec<Vec<(String, Vec<Mark>)>>, header_rows: usize) -> Vec<D
         .map(|row| {
             let cells: Vec<String> = row
                 .into_iter()
-                .map(|(text, _)| text.replace(['\n', TABLE_MARK], " "))
+                .map(|(text, _)| text.replace(['\n', TABLE_MARK, RULE_MARK], " "))
                 .collect();
             DraftLine::text(&cells.join("\t"))
         })
