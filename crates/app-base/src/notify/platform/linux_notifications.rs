@@ -493,8 +493,13 @@ async fn apply_sync(
         }
     });
     if clear_history {
-        // An id the desktop failed to close stays, so turning the switch on again retries it.
+        // An id the desktop failed to close, or that did not fit the budget, stays, so turning
+        // the switch on again retries it.
+        let deadline = Instant::now() + CLEAR_BUDGET;
         for (replace_key, dbus_id) in history.entries() {
+            if Instant::now() >= deadline {
+                break;
+            }
             if close_notification(connection, dbus_id).await.is_ok() {
                 history.take(&replace_key);
             }
@@ -558,6 +563,9 @@ async fn get_capabilities(connection: &Connection) -> Result<Vec<String>, String
 
 /// A desktop that never answers must not stall the worker, so a close gives up after this.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Clearing the history stops after this long, so a slow desktop cannot hold the worker.
+const CLEAR_BUDGET: Duration = Duration::from_secs(4);
 
 async fn close_notification(connection: &Connection, id: u32) -> Result<(), String> {
     let call = connection.call_method(
