@@ -13,7 +13,6 @@ use std::time::Duration;
 use rodio::Source;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 
-const SOUND_BYTES: &[u8] = include_bytes!("../../../../app/assets/sounds/notification.mp3");
 const POLL: Duration = Duration::from_millis(20);
 static SOUND_OUTPUT: Mutex<Option<String>> = Mutex::new(None);
 static LOGGED_MISSES: LazyLock<Mutex<HashSet<String>>> =
@@ -520,10 +519,6 @@ pub fn play_mp3(bytes: Vec<u8>) {
     play_mp3_until(bytes, false, Arc::new(AtomicBool::new(false)));
 }
 
-pub fn play_sound() {
-    play_mp3(SOUND_BYTES.to_vec());
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,17 +530,21 @@ mod tests {
         }
     }
 
+    /// The Teams notification sound the app cached on an earlier run.
+    fn cached_notification() -> Vec<u8> {
+        let directory = crate::notify::sound_cache::cache_directory().expect("cache directory");
+        crate::notify::sound_cache::read_cached(
+            &directory,
+            "00_teams_basic_notification_r4_default.mp3",
+        )
+        .expect("start the app once so it caches the Teams notification sound")
+    }
+
     fn headset_sinks() -> Vec<PulseSink> {
         vec![
             sink("alsa_output.headset.mono-chat", "Headset Chat"),
             sink("alsa_output.headset.stereo-game", "Headset Game"),
         ]
-    }
-
-    #[test]
-    fn bundled_notification_decodes_to_audible_samples() {
-        let decoded = rodio::Decoder::try_from(Cursor::new(SOUND_BYTES)).unwrap();
-        assert!(decoded.take(48000).any(|sample| sample.abs() > 0.001));
     }
 
     #[test]
@@ -625,10 +624,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "plays a short notification on the real default audio output"]
+    #[ignore = "plays the cached Teams notification on the real default audio output"]
     fn notification_plays_on_default_output() {
         play(
-            SOUND_BYTES.to_vec(),
+            cached_notification(),
             false,
             Arc::new(AtomicBool::new(false)),
         )
@@ -654,7 +653,7 @@ mod tests {
         eprintln!("pulse sink {} ({})", sink.name, sink.description);
         set_sound_output(Some(key));
         play(
-            SOUND_BYTES.to_vec(),
+            cached_notification(),
             false,
             Arc::new(AtomicBool::new(false)),
         )
