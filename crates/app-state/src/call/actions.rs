@@ -832,7 +832,7 @@ impl AppState {
             } else {
                 &entry.display_name
             };
-            crate::agent_api::note_caption(thread, &entry.id, speaker, &entry.text, cx);
+            crate::agent_api::note_caption(thread, call.id, &entry.id, speaker, &entry.text, cx);
         }
         let sharer_before = call.model.screen_sharer.clone();
         let local_share_before = call.model.local_share_source.is_some();
@@ -918,7 +918,7 @@ impl AppState {
             .flatten();
         call.pictures.clear(cx);
         if let Some(thread) = call.chat_thread() {
-            crate::agent_api::clear_captions(thread, cx);
+            crate::agent_api::clear_captions(thread, call.id, cx);
         }
         // A drag that was still going when the call ended never saw its
         // mouse-up.

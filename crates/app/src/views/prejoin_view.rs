@@ -389,12 +389,23 @@ impl PrejoinView {
         cx.notify();
     }
 
-    fn join(&mut self, cx: &mut Context<Self>) {
-        let binding = match self.source {
+    fn preview_binding(&self) -> Option<CameraBinding> {
+        match self.source {
             PreviewSource::LiveCall => self.shared_binding.clone(),
             PreviewSource::Capture(..) => self.preview.binding(),
             PreviewSource::Off | PreviewSource::InUse => None,
-        };
+        }
+    }
+
+    fn needs_camera_binding(&self) -> bool {
+        self.separate_window && !self.demo && self.options.camera_on
+    }
+
+    fn join(&mut self, cx: &mut Context<Self>) {
+        let binding = self.preview_binding();
+        if self.needs_camera_binding() && binding.is_none() {
+            return;
+        }
         self.preview.stop(cx);
         let options = self.options.clone();
         self.app.update(cx, |state, cx| {
@@ -712,6 +723,7 @@ impl Render for PrejoinView {
             .child(
                 Button::new("prejoin-join")
                     .primary()
+                    .disabled(self.needs_camera_binding() && self.preview_binding().is_none())
                     .label(tr("calls.prejoin.join_now"))
                     .on_click(move |_, _, cx| join_view.update(cx, |view, cx| view.join(cx))),
             );
