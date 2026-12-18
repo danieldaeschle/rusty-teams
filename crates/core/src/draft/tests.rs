@@ -1372,6 +1372,67 @@ fn pasted_table_cells_snap_their_colours_too() {
     );
 }
 
+/// Parses `text` as a paste does, which took seconds for each of these shapes at a few
+/// tens of KB: the bound is far above linear time even in a debug build.
+fn pasted_markdown_in_linear_time(text: &str) -> Draft {
+    let started = std::time::Instant::now();
+    let draft = Draft::from_markdown(text);
+    let mut pasted = Draft::plain("");
+    pasted.paste_lines(0..0, &draft.slice(0..usize::MAX));
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "{elapsed:?} for {:?}",
+        &text[..20]
+    );
+    assert!(pasted.text() == draft.text() && pasted.lines() == draft.lines());
+    assert_eq!(pasted.marks(), draft.marks());
+    draft
+}
+
+#[test]
+fn long_runs_of_markdown_punctuation_paste_in_linear_time_and_stay_text() {
+    for text in [
+        "[a](".repeat(16_000),
+        ">".repeat(64_000),
+        "*".repeat(64_000),
+        "`".repeat(64_000),
+        "\\".repeat(64_000),
+        "~".repeat(64_000),
+        "[".repeat(64_000),
+        "](".repeat(32_000),
+        "_a ".repeat(21_000),
+        "#".repeat(64_000),
+    ] {
+        let draft = pasted_markdown_in_linear_time(&text);
+        assert!(draft.text() == text, "{:?}", &text[..20]);
+        assert_eq!(draft.lines(), [LineKind::Text]);
+        assert!(draft.marks().is_empty(), "{:?}", &text[..20]);
+    }
+}
+
+#[test]
+fn a_link_or_url_after_a_long_run_keeps_its_format() {
+    // The label runs from the first `[` to the `]`, as it always did.
+    let openers = "[".repeat(64_000);
+    let draft = pasted_markdown_in_linear_time(&format!("{openers}a](https://x.y) _b_"));
+    assert!(draft.text() == format!("{}a b", &openers[1..]));
+    let end = openers.len();
+    assert_eq!(
+        draft.marks(),
+        [
+            mark(0..end, MarkKind::Link("https://x.y".into())),
+            mark(end + 1..end + 2, MarkKind::Italic),
+        ]
+    );
+    let closers = ")".repeat(64_000);
+    let draft = pasted_markdown_in_linear_time(&format!("(https://x.y/a(b){closers}"));
+    assert_eq!(
+        draft.marks(),
+        [mark(1..17, MarkKind::Link("https://x.y/a(b)".into()))]
+    );
+}
+
 #[test]
 fn pasted_colours_snap_to_the_teams_palettes() {
     let link = "<a href=\"https://example.com\">link</a> ";
@@ -1407,5 +1468,31 @@ fn pasted_colours_snap_to_the_teams_palettes() {
         )),
         "<a href=\"https://example.com\">link</a> \
          <span style=\"background-color:#E5F18F;\">ab</span>c"
+    );
+}
+
+#[test]
+fn many_list_quote_and_code_lines_paste_in_linear_time() {
+    let count = 12_000;
+    let numbered: String = (1..=count).map(|number| format!("{number}. a\n")).collect();
+    let draft = pasted_markdown_in_linear_time(numbered.trim_end());
+    assert_eq!(draft.lines(), vec![LineKind::Numbered(0); count]);
+    assert!(draft.text().ends_with(&format!("\n{count}. a")));
+    let draft = pasted_markdown_in_linear_time("- **a**\n".repeat(count).trim_end());
+    assert_eq!(draft.lines(), vec![LineKind::Bullet(0); count]);
+    assert_eq!(draft.marks().len(), count);
+    assert!(
+        draft
+            .text()
+            .starts_with(&format!("{}a\n", bullet_marker(0)))
+    );
+    let draft = pasted_markdown_in_linear_time("> a\n".repeat(count).trim_end());
+    assert_eq!(draft.lines(), vec![LineKind::Quote; count]);
+    let draft = pasted_markdown_in_linear_time(&format!("```\n{}```", "a\n".repeat(count)));
+    assert_eq!(draft.lines(), vec![LineKind::Code(None); count]);
+    assert!(
+        draft
+            .text()
+            .starts_with(&format!("{CODE_HEADER_MARK}a\na\n"))
     );
 }
