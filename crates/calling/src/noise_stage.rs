@@ -226,10 +226,15 @@ fn install_hook(work: HookWork) {
 /// mic switches ask for. 16 kHz headsets, DeepFilterNet's warm-up and overloaded CPUs fall back to
 /// WebRTC noise suppression inside the hook.
 pub fn apply_for_outgoing(settings: MicSettings, device_track_outgoing: bool) {
+    prepare_for(settings);
+    install_hook(HookWork::wanted(settings, device_track_outgoing));
+}
+
+/// Loads DeepFilterNet if the settings want it, and leaves the hook as it is.
+pub fn prepare_for(settings: MicSettings) {
     if settings.ml_noise_suppression() {
         prepare();
     }
-    install_hook(HookWork::wanted(settings, device_track_outgoing));
 }
 
 /// True once the hook ran over its frame budget and switched itself off for this call.

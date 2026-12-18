@@ -123,6 +123,12 @@ pub(super) struct DriveState {
 }
 
 impl DriveState {
+    /// The call does not send its microphone: muted, on hold, or a hold is on its way. Such a call
+    /// leaves the shared capture hook to the call that sends.
+    pub(super) fn mic_silent(&self) -> bool {
+        self.muted || self.local_hold || self.hold_asked()
+    }
+
     /// A hold is on its way to the other side.
     pub(super) fn hold_asked(&self) -> bool {
         let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
@@ -604,10 +610,13 @@ pub(super) async fn prepare(
     let silence_waits = control.silence_waits(initial.muted);
     let mut muted = initial.muted;
     let mut server_mute_cleared = false;
-    live.audio
-        .as_ref()
-        .expect("audio set above")
-        .set_track_enabled(initial.track_enabled && !silence_waits);
+    let audio = live.audio.as_ref().expect("audio set above");
+    let sends = initial.track_enabled && !silence_waits;
+    if sends && audio.uses_devices() {
+        // Before the track below sends.
+        crate::noise_stage::apply_for_outgoing(mic_settings, true);
+    }
+    audio.set_track_enabled(sends);
     if muted {
         control.send(CallUpdate::Muted(true));
     }
@@ -691,7 +700,11 @@ pub(super) async fn prepare(
     let mut remote_audio: Option<RtcAudioTrack> = None;
     if mic.pending() {
         // Music mode opens its own capture once the device is open, see `settle_microphone`.
-        crate::noise_stage::apply_for_outgoing(mic_settings, true);
+        if muted {
+            crate::noise_stage::prepare_for(mic_settings);
+        } else {
+            crate::noise_stage::apply_for_outgoing(mic_settings, true);
+        }
     } else {
         sync_software_audio(
             &factory,

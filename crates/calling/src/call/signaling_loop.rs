@@ -21,7 +21,7 @@ pub(super) fn report_stopped_share(
         &s.factory,
         options,
         &s.input,
-        s.muted || s.local_hold,
+        s.mic_silent(),
         s.remote_audio.clone(),
         &s.current.peer,
         &s.track,
@@ -145,7 +145,7 @@ pub(super) async fn promote_escalation(
                 &s.factory,
                 options,
                 &s.input,
-                s.muted || s.local_hold,
+                s.mic_silent(),
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -564,7 +564,7 @@ pub(super) async fn on_callback(
                         match pending.change {
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
-                                if !s.local_hold && !s.muted {
+                                if !s.mic_silent() {
                                     // Before the call below sends the microphone again.
                                     mic_start::arm_capture_hook(s, live);
                                 }
@@ -1428,7 +1428,7 @@ pub(super) async fn on_callback(
                         &s.factory,
                         options,
                         &s.input,
-                        s.muted || s.local_hold,
+                        s.mic_silent(),
                         s.remote_audio.clone(),
                         &s.current.peer,
                         &s.track,
@@ -1648,7 +1648,7 @@ pub(super) async fn on_peer_event(
                     &s.factory,
                     options,
                     &s.input,
-                    s.muted || s.local_hold,
+                    s.mic_silent(),
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -1882,7 +1882,7 @@ pub(super) async fn on_next_peer(
                         &s.factory,
                         options,
                         &s.input,
-                        s.muted || s.local_hold,
+                        s.mic_silent(),
                         s.remote_audio.clone(),
                         &s.current.peer,
                         &s.track,

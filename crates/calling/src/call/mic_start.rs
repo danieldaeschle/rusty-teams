@@ -436,29 +436,27 @@ pub(super) fn settle_microphone(
             }
         }
     }
-    if !silent {
-        arm_capture_hook(s, live);
-    }
     let own_capture = own_capture_state(s);
     s.mic.report(silent, own_capture, connected, control);
 }
 
-/// Puts this call's gain and noise suppression into the capture hook. All calls share it, and a
-/// consult call that shared computer sound, or had other mic settings, leaves it wrong for this
-/// one.
+/// Puts this call's gain and noise suppression into the capture hook, before its device track
+/// sends. All calls share the hook, and only the call that sends may set it: a consult call that
+/// shared computer sound, or had other mic settings, leaves it wrong for this one.
 pub(super) fn arm_capture_hook(s: &DriveState, live: &Live) {
-    if !s.audio_disabled
-        && own_capture_state(s).is_none()
-        && live.audio.as_ref().is_some_and(AudioSetup::uses_devices)
-    {
-        crate::noise_stage::apply_for_outgoing(s.mic_settings, true);
+    if !s.audio_disabled && live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
+        // Our own capture does its own processing, and the hook then has nothing to do.
+        crate::noise_stage::apply_for_outgoing(s.mic_settings, s.software_audio.is_none());
     }
 }
 
 /// Brings the sent audio in line with mute and hold, and says whether it is silent. Commands that
 /// still wait and a hold the other side has not answered yet count too.
 fn silence_sent_audio(s: &DriveState, live: &Live, control: &mut CallControl) -> bool {
-    let silent = s.muted || s.local_hold || s.hold_asked() || control.silence_waits(s.muted);
+    let silent = s.mic_silent() || control.silence_waits(s.muted);
+    if !silent {
+        arm_capture_hook(s, live);
+    }
     silence_for_hold(
         silent,
         s.muted,
