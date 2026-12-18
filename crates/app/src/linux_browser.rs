@@ -856,12 +856,19 @@ fn with_own_port(
 }
 
 /// `--import-sign-in`: copies the Microsoft sign-in of the Chromium profile folder `source` into
-/// this account's work sign-in profile. Returns the number of cookies copied.
-pub(crate) fn import_sign_in(account: &Account, source: &Path) -> Result<usize, String> {
-    let config = browser::Config::detect().map_err(|error| error.to_string())?;
-    account_config(config, account, TeamsContext::Work)
+/// this account's work sign-in profile. Returns the number of cookies copied and the sign-in
+/// browser, which can only read cookies of its own brand.
+pub(crate) fn import_sign_in(account: &Account, source: &Path) -> Result<(usize, PathBuf), String> {
+    let config = account_config(
+        browser::Config::detect().map_err(|error| error.to_string())?,
+        account,
+        TeamsContext::Work,
+    );
+    let copied = config
         .import_sign_in(source)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    let executable = config.executable().unwrap_or_default();
+    Ok((copied, executable))
 }
 
 /// This account's sign-in browser for `context`: its own profile and the port it runs on.

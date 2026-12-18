@@ -135,7 +135,12 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             }
             "--database" => arguments.database = input.next().map(PathBuf::from),
             "--endpoint" => arguments.endpoint = input.next(),
-            IMPORT_SIGN_IN_FLAG => arguments.import_sign_in = input.next().map(PathBuf::from),
+            IMPORT_SIGN_IN_FLAG => {
+                let folder = input
+                    .next()
+                    .ok_or("--import-sign-in needs a profile folder")?;
+                arguments.import_sign_in = Some(PathBuf::from(folder));
+            }
             "--open" => {
                 arguments.open_target = input
                     .next()
@@ -203,10 +208,11 @@ fn import_sign_in(source: &std::path::Path) -> i32 {
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     match linux_browser::import_sign_in(store::account::process(), source) {
-        Ok(copied) => {
+        Ok((copied, sign_in_browser)) => {
             println!(
-                "copied {copied} Microsoft sign-in cookies from {}",
-                source.display()
+                "copied {copied} Microsoft sign-in cookies from {} for the sign-in browser {}",
+                source.display(),
+                sign_in_browser.display()
             );
             0
         }
@@ -527,9 +533,11 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::{
-        ADMIT_ALL_FLAG, Arguments, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
-        autostart, diagnostics, parse_arguments,
+        ADMIT_ALL_FLAG, Arguments, CALL_FLAG, HANG_UP_FLAG, IMPORT_SIGN_IN_FLAG, JOIN_FLAG,
+        RemoteCommand, UNMUTE_FLAG, autostart, diagnostics, parse_arguments,
     };
 
     fn parse(input: &[&str]) -> Result<Arguments, String> {
@@ -612,5 +620,6 @@ mod tests {
         );
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
+        assert!(parse(&[IMPORT_SIGN_IN_FLAG]).is_err());
     }
 }
