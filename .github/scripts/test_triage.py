@@ -5,7 +5,7 @@ import triage
 from triage import COMMENT_MARKER, LABEL_NEEDS_INFO, apply, issue_kind
 
 KNOWN = {
-    "bug", "enhancement", "documentation", LABEL_NEEDS_INFO, "status: accepted", "status: backlog",
+    "bug", "enhancement", "documentation", LABEL_NEEDS_INFO, "status: accepted", "priority: P3",
     "area: chat", "area: calls", "area: calendar", "area: search", "area: sharing", "area: sign-in",
     "platform: linux", "platform: windows", "platform: macos",
     "distro: ubuntu", "distro: fedora", "distro: debian", "distro: arch", "distro: opensuse", "distro: cachyos",
@@ -276,7 +276,7 @@ class IssueKindTests(unittest.TestCase):
 
 class EditTests(unittest.TestCase):
     def test_edit_does_not_restore_type_area_or_platform(self):
-        labels = ["bug", "enhancement", "status: backlog", "version: 0.9"]
+        labels = ["bug", "enhancement", "priority: P3", "version: 0.9"]
         decision = decide("Bug: chat message fails to send", LINUX_BUG, labels, False, opened=False)
         self.assertEqual((decision.issue_type, decision.add, decision.remove), (None, [], []))
 
