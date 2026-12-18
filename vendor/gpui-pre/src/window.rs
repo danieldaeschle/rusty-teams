@@ -6873,6 +6873,12 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// Acts as if an assistive technology connected, so tests can read the tree.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn activate_a11y_for_test(&self) {
+        self.a11y.activate_for_test();
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
