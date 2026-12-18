@@ -1489,6 +1489,49 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_group_chat_header_keeps_its_title_and_buttons_at_every_width(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_MORE_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        // Wide enough for the chat list, narrow enough that the full header gets tight.
+        const WIDTHS: [f32; 11] = [
+            900., 950., 1000., 1050., 1100., 1150., 1200., 1250., 1300., 1350., 1400.,
+        ];
+        const TITLE_MIN_WIDTH: f32 = 120.;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(MEMBERS_CHAT.to_owned()), cx)
+            })
+        });
+        for width in WIDTHS {
+            visual.simulate_resize(size(px(width), px(800.)));
+            collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+            let main = visual
+                .debug_bounds("shell/islands/main")
+                .expect("main island");
+            let title = visual
+                .debug_bounds(CHAT_HEADER_TITLE_TAG)
+                .expect("chat header title");
+            let more = visual
+                .debug_bounds(CHAT_HEADER_MORE_TAG)
+                .expect("chat header More button");
+            assert!(
+                f32::from(title.size.width) >= TITLE_MIN_WIDTH,
+                "at {width} px the title is squeezed to {}",
+                describe(title)
+            );
+            assert!(
+                more.right() <= main.right(),
+                "at {width} px More {} leaves the conversation {}",
+                describe(more),
+                describe(main)
+            );
+        }
+    }
+
+    #[gpui_kit::test]
     fn a_narrow_composer_puts_its_actions_below_a_full_width_input(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

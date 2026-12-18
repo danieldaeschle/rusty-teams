@@ -38,6 +38,7 @@ pub use forward_select::{
 mod absence;
 mod appear_tracker;
 mod header;
+mod header_fit;
 mod jump;
 mod notes_space;
 mod open;
@@ -322,6 +323,7 @@ pub struct ConversationView {
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
+    header_fit: header_fit::HeaderFit,
     toolbar_pinned: Option<String>,
     toolbar_suppressed: Option<String>,
     recent: Entity<emoji::Recent>,
@@ -1048,6 +1050,7 @@ impl ConversationView {
             typing_measure,
             typing_pulse,
             header_width: Rc::default(),
+            header_fit: header_fit::HeaderFit::default(),
             toolbar_pinned: None,
             toolbar_suppressed: None,
             recent,
@@ -2154,7 +2157,7 @@ impl Render for ConversationView {
                     Some(tabs) if self.tabs_below_title(window, cx) => (None, Some(tabs)),
                     tabs => (tabs, None),
                 };
-                root.child(self.render_header(current, inline_tabs, cx))
+                root.child(self.render_header(current, inline_tabs, window, cx))
                     .children(tabs_row.map(|tabs| {
                         h_flex()
                             .w_full()
