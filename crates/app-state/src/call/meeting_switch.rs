@@ -223,6 +223,46 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn system_unmute_follows_the_meeting_it_muted_across_resume(cx: &mut TestAppContext) {
+        use calling::MuteCommand;
+
+        let (app, mut first) = in_meeting(cx);
+        let (handle, mut second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.apply_call_update(1, CallUpdate::Muted(false), cx);
+            state.apply_system_mic(true, true);
+            let mute = Some(CallCommand::Mute(MuteCommand::Mute));
+            assert_eq!(first.try_recv_command(), mute);
+            state.apply_call_update(1, CallUpdate::Muted(true), cx);
+
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            join_preview(state, cx);
+            assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
+            state.apply_call_update(2, connected(), cx);
+            state.apply_call_update(2, CallUpdate::Muted(false), cx);
+            while second.try_recv_command().is_some() {}
+
+            state.resume_meeting(1, cx);
+            state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(2, CallUpdate::HeldForSwitch, cx);
+            assert_eq!(first.try_recv_command(), mute);
+            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
+            state.apply_call_update(1, CallUpdate::Muted(true), cx);
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Active), cx);
+            state.apply_system_mic(false, true);
+            assert_eq!(
+                first.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Unmute))
+            );
+            assert_eq!(second.try_recv_command(), Some(CallCommand::HoldForSwitch));
+            assert_eq!(second.try_recv_command(), None);
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_second_meeting_uses_the_preview_devices_even_if_live_defaults_change(
         cx: &mut TestAppContext,
     ) {

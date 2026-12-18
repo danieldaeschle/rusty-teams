@@ -75,6 +75,7 @@ impl VideoPicture {
 }
 
 pub struct VideoHub {
+    camera_key: Mutex<Option<String>>,
     frames: Mutex<HashMap<VideoKey, Arc<VideoPicture>>>,
     pending: AtomicBool,
     notify: UnboundedSender<CallUpdate>,
@@ -83,10 +84,20 @@ pub struct VideoHub {
 impl VideoHub {
     pub fn new(notify: UnboundedSender<CallUpdate>) -> Arc<Self> {
         Arc::new(VideoHub {
+            camera_key: Mutex::default(),
             frames: Mutex::default(),
             pending: AtomicBool::new(false),
             notify,
         })
+    }
+
+    /// The device behind the self-view, independent of later default changes.
+    pub fn camera_key(&self) -> Option<String> {
+        self.camera_key.lock().expect("camera key lock").clone()
+    }
+
+    pub(crate) fn set_camera_key(&self, key: Option<String>) {
+        *self.camera_key.lock().expect("camera key lock") = key;
     }
 
     pub fn publish(&self, key: VideoKey, picture: VideoPicture) {

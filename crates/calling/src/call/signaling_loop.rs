@@ -1098,6 +1098,11 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
+            let server_muted_before = s.muted
+                && s.roster
+                    .members()
+                    .iter()
+                    .any(|member| member.mri == s.own_mri && member.server_muted);
             if !snapshot && let Some(detail) = recovery.roster_push(&s.roster, &body) {
                 timeline.record("callback recovery", detail);
                 inner.record_recovery(detail);
@@ -1125,6 +1130,10 @@ pub(super) async fn on_callback(
                 {
                     silence_for_server_mute(audio, s.software_audio.as_ref(), control);
                     s.muted = true;
+                } else if s.muted && own_server_muted && !server_muted_before {
+                    // An organizer mute supersedes the system switch even if
+                    // the microphone is already silent in a parked meeting.
+                    control.send(CallUpdate::Muted(true));
                 }
                 if s.is_echo
                     && s.echo_watch

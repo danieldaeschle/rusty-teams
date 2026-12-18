@@ -87,6 +87,7 @@ pub(super) fn set_meeting_media_hold(
         && !super::media_ticks::refresh_devices(s, options, live, control, timeline, None)
     {
         timeline.record("resume failed", "speaker unavailable after device refresh");
+        s.meeting_hold.resume_failed();
         control.send(CallUpdate::Notice(RESUME_FAILED_NOTICE.into()));
         control.send(CallUpdate::Hold(HoldState::from_flags(true, false)));
         return;
@@ -1489,13 +1490,13 @@ pub(super) async fn on_command(
         }
         Some(CallCommand::HoldForSwitch) => {
             if s.is_meeting {
-                s.meeting_hold.requested = Some(true);
+                s.meeting_hold.request(true);
                 set_meeting_media_hold(s, true, options, live, control, timeline);
                 control.send(CallUpdate::HeldForSwitch);
             }
         }
         Some(CallCommand::Hold(hold)) if s.is_meeting => {
-            s.meeting_hold.requested = Some(hold);
+            s.meeting_hold.request(hold);
             if hold {
                 // Silence first. Resume waits for the corresponding mixer answer.
                 set_meeting_media_hold(s, true, options, live, control, timeline);

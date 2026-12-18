@@ -132,10 +132,20 @@ pub(super) struct MeetingHold {
     uncertain: bool,
     pub(super) requested: Option<bool>,
     retries: u8,
-    queued_retry: Option<bool>,
 }
 
 impl MeetingHold {
+    pub(super) fn request(&mut self, held: bool) {
+        // Only a new command renews the budget, never a peer replacement.
+        self.retries = 0;
+        self.requested = Some(held);
+    }
+
+    pub(super) fn resume_failed(&mut self) {
+        // The mixer is active but the local tracks are still parked.
+        self.requested = Some(true);
+    }
+
     pub(super) fn park_camera(&mut self, sending: bool, pending: &mut bool) {
         // During replacement an enabled camera may still be preview-only.
         let queued = std::mem::take(pending);
@@ -201,7 +211,6 @@ impl MeetingHold {
         if !self.retry() {
             return false;
         }
-        self.queued_retry = Some(held);
         self.requested = Some(held);
         true
     }
@@ -215,9 +224,6 @@ impl MeetingHold {
 
     pub(super) fn take_offer(&mut self) -> Option<bool> {
         let requested = self.requested.take()?;
-        if self.queued_retry.take() != Some(requested) {
-            self.retries = 0;
-        }
         (self.uncertain || requested != self.mixer_held).then_some(requested)
     }
 }
@@ -1095,12 +1101,53 @@ mod meeting_hold_tests {
     }
 
     #[test]
+    fn failed_speaker_start_restores_mixer_hold_until_an_explicit_resume() {
+        let mut hold = MeetingHold::default();
+        hold.answered(true);
+        hold.request(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+        hold.resume_failed();
+        assert_eq!(hold.take_offer(), Some(true));
+        assert!(!hold.answered(true));
+        assert_eq!(hold.take_offer(), None);
+        hold.request(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+        assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn replacement_requeues_the_last_attempt_without_renewing_retries() {
+        for held in [true, false] {
+            for promoted in [true, false] {
+                let mut hold = MeetingHold::default();
+                let change = if held { Change::hold() } else { Change::Resume };
+                hold.answered(!held);
+                hold.request(held);
+                assert_eq!(hold.take_offer(), Some(held));
+                for _ in 0..2 {
+                    assert!(hold.answer_missing(&change));
+                    assert_eq!(hold.take_offer(), Some(held));
+                }
+                assert!(hold.superseded(&change));
+                if promoted {
+                    hold.on_new_peer();
+                }
+                assert_eq!(hold.take_offer(), Some(held));
+                assert!(!hold.answer_missing(&change));
+                assert_eq!(hold.take_offer(), None);
+            }
+        }
+    }
+
+    #[test]
     fn unanswered_hold_and_resume_retry_twice_then_allow_a_fresh_request() {
         for held in [true, false] {
             let mut hold = MeetingHold::default();
             let change = if held { Change::hold() } else { Change::Resume };
             hold.answered(!held);
-            hold.requested = Some(held);
+            hold.request(held);
             assert_eq!(hold.take_offer(), Some(held));
             for _ in 0..2 {
                 assert!(hold.answer_missing(&change));
@@ -1109,7 +1156,7 @@ mod meeting_hold_tests {
             assert!(!hold.answer_missing(&change));
             assert_eq!(hold.requested, None);
             assert!(hold.uncertain);
-            hold.requested = Some(held);
+            hold.request(held);
             assert_eq!(hold.take_offer(), Some(held));
             assert!(hold.answer_missing(&change));
             assert_eq!(hold.take_offer(), Some(held));

@@ -719,12 +719,12 @@ impl AppState {
         if let CallUpdate::Cameras(cameras) = &update {
             self.adopt_camera_list(cameras);
         }
+        if let CallUpdate::Muted(muted) = &update {
+            self.system_mic.saw_mute(call_id, *muted);
+        }
         if self.is_held_call(call_id) {
             self.apply_held_call_update(update, cx);
             return;
-        }
-        if matches!(update, CallUpdate::Muted(false)) {
-            self.system_mic_saw_unmute();
         }
         let media = self.call_media.clone();
         let mic_level = self.call_mic_level.clone();

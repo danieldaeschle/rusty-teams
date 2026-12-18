@@ -387,6 +387,8 @@ pub fn camera_restart_needed(
 /// was missing so the default camera opens, and the camera list it saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraCheck {
+    /// Physical camera selected for this open, even for a default choice.
+    pub capture_key: Option<String>,
     pub saved_missing: bool,
     pub cameras: Vec<CameraDevice>,
 }
@@ -634,13 +636,22 @@ fn resolve_from(choice: &DeviceChoice, infos: Vec<nokhwa::utils::CameraInfo>) ->
     let cameras: Vec<CameraDevice> = infos.iter().cloned().map(camera_device).collect();
     let target = camera_present_or_default(&cameras, choice);
     let known: Vec<String> = infos.iter().map(nokhwa::utils::CameraInfo::misc).collect();
-    let (index, windows_target) = index_for_choice(&target, infos);
+    let (index, windows_target) = index_for_choice(&target, &infos);
+    let capture_key = match &index {
+        // AVFoundation opens a stable ID even when the list uses numeric indices.
+        CameraIndex::String(key) => Some(key.clone()),
+        CameraIndex::Index(_) => infos
+            .iter()
+            .position(|info| info.index() == &index)
+            .map(|position| cameras[position].key.clone()),
+    };
     let masked = ids_to_mask(&index, || known);
     ResolvedCamera {
         index,
         windows_target,
         masked,
         check: CameraCheck {
+            capture_key,
             saved_missing: target != *choice,
             cameras,
         },
@@ -649,7 +660,7 @@ fn resolve_from(choice: &DeviceChoice, infos: Vec<nokhwa::utils::CameraInfo>) ->
 
 fn index_for_choice(
     choice: &DeviceChoice,
-    infos: Vec<nokhwa::utils::CameraInfo>,
+    infos: &[nokhwa::utils::CameraInfo],
 ) -> (CameraIndex, String) {
     #[cfg(windows)]
     {
@@ -709,7 +720,7 @@ fn index_for_choice(
     #[cfg(target_os = "macos")]
     {
         let keys: Vec<String> = infos
-            .into_iter()
+            .iter()
             .filter_map(|info| stable_key(&info.misc()))
             .collect();
         let index = match choice {
@@ -1715,6 +1726,15 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_saved_camera_reports_the_device_selected_for_the_open() {
+        let info = nokhwa::utils::CameraInfo::new("Camera", "", "camera-a", CameraIndex::Index(7));
+        let expected = camera_device(info.clone()).key;
+        let resolved = resolve_from(&saved("gone"), vec![info]);
+        assert!(resolved.check.saved_missing);
+        assert_eq!(resolved.check.capture_key, Some(expected));
+    }
+
+    #[test]
     fn a_missing_camera_while_the_default_runs_needs_no_restart() {
         let cameras = [device("0x1420000046d0825"), device("0x8020000005ac8514")];
         let default = DeviceChoice::SystemDefault;
@@ -1815,6 +1835,7 @@ mod tests {
         use std::sync::atomic::AtomicUsize;
         let calls = Arc::new(AtomicUsize::new(0));
         let check = || CameraCheck {
+            capture_key: Some("0x8020000005ac8514".into()),
             saved_missing: true,
             cameras: vec![device("0x8020000005ac8514")],
         };
@@ -2398,11 +2419,11 @@ mod tests {
         #[cfg(not(windows))]
         {
             assert_eq!(
-                index_for_choice(&DeviceChoice::Device("2".into()), Vec::new()).0,
+                index_for_choice(&DeviceChoice::Device("2".into()), &[]).0,
                 CameraIndex::Index(2)
             );
             assert!(matches!(
-                index_for_choice(&DeviceChoice::Device("video0".into()), Vec::new()).0,
+                index_for_choice(&DeviceChoice::Device("video0".into()), &[]).0,
                 CameraIndex::String(_)
             ));
         }

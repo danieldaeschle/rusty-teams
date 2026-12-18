@@ -1075,6 +1075,7 @@ impl LocalVideo {
         }
         let saved_missing = camera_present_or_default(&cameras, wanted) != *wanted;
         self.camera_checked(wanted.clone(), Arc::default())(CameraCheck {
+            capture_key: None,
             saved_missing,
             cameras,
         });
@@ -1094,7 +1095,12 @@ impl LocalVideo {
         let timeline = self.timeline.clone();
         let reported = self.missing_camera_reported.clone();
         let updates = self.updates.clone();
+        let hub = self.hub.clone();
         move |check| {
+            // A menu pick that keeps the capture reports a list but no new open.
+            if check.capture_key.is_some() {
+                hub.set_camera_key(check.capture_key);
+            }
             if let Ok(mut target) = target.lock() {
                 *target = Some(if check.saved_missing {
                     DeviceChoice::SystemDefault
@@ -1110,6 +1116,7 @@ impl LocalVideo {
     }
 
     fn capture_camera(&mut self, choice: &DeviceChoice) -> Result<Capture> {
+        self.hub.set_camera_key(None);
         self.camera_target = Arc::default();
         let mut sink = self.camera_sink();
         Ok(match self.mode {
@@ -1196,6 +1203,7 @@ impl LocalVideo {
         self.camera_generation.fetch_add(1, Ordering::SeqCst);
         self.camera_preview = false;
         self.camera.capture = None;
+        self.hub.set_camera_key(None);
         self.blur.set_cutout(None);
         if let Some(lines) = &self.lines {
             let _ = Self::set_active(&lines.camera.sender(), false);
@@ -1432,10 +1440,12 @@ mod tests {
         }];
         let target = Arc::default();
         video.camera_checked(gone.clone(), Arc::clone(&target))(CameraCheck {
+            capture_key: Some(cameras[0].key.clone()),
             saved_missing: true,
             cameras: cameras.clone(),
         });
         assert_eq!(*target.lock().unwrap(), Some(DeviceChoice::SystemDefault));
+        assert_eq!(video.hub.camera_key(), Some(cameras[0].key.clone()));
         let mut sent = Vec::new();
         while let Ok(update) = receiver.try_recv() {
             if let CallUpdate::Cameras(list) = update {
@@ -1445,6 +1455,7 @@ mod tests {
         assert_eq!(sent, [cameras.clone()]);
         let present = DeviceChoice::Device("0x8020000005ac8514".into());
         video.camera_checked(present.clone(), Arc::clone(&target))(CameraCheck {
+            capture_key: Some(cameras[0].key.clone()),
             saved_missing: false,
             cameras: cameras.clone(),
         });
@@ -1460,10 +1471,17 @@ mod tests {
         assert_eq!(sent, [cameras]);
         // An empty list says nothing about the cameras and is not sent.
         video.camera_checked(present, Arc::clone(&target))(CameraCheck {
+            capture_key: None,
             saved_missing: false,
             cameras: Vec::new(),
         });
         assert!(receiver.try_recv().is_err(), "an empty list is not sent");
+        assert_eq!(
+            video.hub.camera_key().as_deref(),
+            Some("0x8020000005ac8514")
+        );
+        video.stop_camera();
+        assert_eq!(video.hub.camera_key(), None);
     }
 
     #[tokio::test]
