@@ -445,7 +445,21 @@ async fn start_engine(
         dump_dir,
         ..EngineConfig::default()
     };
-    CallEngine::start(session, poll_session, config).await
+    let (engine, events) = CallEngine::start(session, poll_session, config).await?;
+    let mut recovery = engine.subscribe_recovery();
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match recovery.recv().await {
+                Ok(detail) => {
+                    crate::diagnostics::record(format!("calls: trouter recovery: {detail}"))
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+    Ok((engine, events))
 }
 
 #[derive(Clone, Copy)]

@@ -10,6 +10,8 @@ pub(super) enum PeerEvent {
 
 pub(super) struct PeerSession {
     pub(super) peer: PeerConnection,
+    // Moves with the peer on promotion. Only its latest answer owns controls.
+    pub(super) answer_ack: Option<String>,
     #[cfg(test)]
     pub(super) scripted_state: Option<PeerConnectionState>,
     pub(super) held_camera_mid: Option<String>,
@@ -19,6 +21,12 @@ pub(super) struct PeerSession {
 }
 
 impl PeerSession {
+    pub(super) fn acknowledge(&mut self, tag: &str) -> bool {
+        self.answer_ack
+            .take_if(|expected| expected == tag)
+            .is_some()
+    }
+
     pub(super) fn connected(&self) -> bool {
         #[cfg(test)]
         if let Some(state) = self.scripted_state {
@@ -227,6 +235,7 @@ pub(super) fn open_peer(
     })));
     Ok(PeerSession {
         peer,
+        answer_ack: None,
         #[cfg(test)]
         scripted_state: None,
         held_camera_mid: None,

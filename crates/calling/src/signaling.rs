@@ -1052,6 +1052,17 @@ impl Signaling {
             .await
     }
 
+    pub async fn keep_conversation_alive(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        callbacks: &CallbackLinks,
+    ) -> Result<()> {
+        self.refresh_conversation_links(conversation, from, callbacks)
+            .await
+            .map(|_| ())
+    }
+
     pub(crate) async fn refresh_conversation_links(
         &self,
         conversation: &Conversation,

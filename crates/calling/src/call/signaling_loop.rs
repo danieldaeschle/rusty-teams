@@ -86,7 +86,7 @@ pub(super) async fn promote_escalation(
             if s.reconnect_deadline.is_some_and(|at| at <= Instant::now()) {
                 let detail = "media recovery timed out";
                 timeline.record("callback recovery", detail);
-                inner.emit(crate::engine::EngineEvent::CallbackRecovery(detail));
+                inner.record_recovery(detail);
                 return media_ticks::on_reconnect_timeout(
                     s, inner, options, timeline, recording, live, control, state, report,
                 )
@@ -813,10 +813,11 @@ pub(super) async fn on_callback(
                     )
                     .await
                     {
-                        Ok((session, answered)) => {
+                        Ok((mut session, answered)) => {
                             timeline.record_sdp("local answer", &answered.answer_sdp);
                             live.peers.push(session.peer.clone());
                             let sent = send_media_answer(
+                                &mut session,
                                 &s.remote,
                                 &s.links,
                                 &renegotiation.links,
@@ -913,14 +914,15 @@ pub(super) async fn on_callback(
                     {
                         Ok(answered) => {
                             timeline.record_sdp("local answer", &answered.answer_sdp);
-                            if on_pending {
-                                if let Some(pending) = s.next.as_mut() {
-                                    pending.leg_links.extend(renegotiation.links.clone());
-                                }
-                            } else {
-                                s.media_links.extend(renegotiation.links.clone());
-                            }
+                            let (session, leg_links) =
+                                if let Some(pending) = s.next.as_mut().filter(|_| on_pending) {
+                                    (&mut pending.session, &mut pending.leg_links)
+                                } else {
+                                    (&mut s.current, &mut s.media_links)
+                                };
+                            leg_links.extend(renegotiation.links.clone());
                             let sent = send_media_answer(
+                                session,
                                 &s.remote,
                                 &s.links,
                                 &renegotiation.links,
@@ -929,23 +931,7 @@ pub(super) async fn on_callback(
                             )
                             .await;
                             if let Ok((extra, keys)) = &sent {
-                                if on_pending {
-                                    if let Some(pending) = s.next.as_mut() {
-                                        absorb_answered_links(
-                                            &mut pending.leg_links,
-                                            extra,
-                                            timeline,
-                                            keys,
-                                        );
-                                    }
-                                } else {
-                                    absorb_answered_links(
-                                        &mut s.media_links,
-                                        extra,
-                                        timeline,
-                                        keys,
-                                    );
-                                }
+                                absorb_answered_links(leg_links, extra, timeline, keys);
                             }
                             remember_share_mids(&mut s.layout_plan, &answered.remote);
                             if on_pending {
@@ -1097,7 +1083,7 @@ pub(super) async fn on_callback(
         Ok(CallEvent::RosterUpdate(body)) => {
             if !snapshot && let Some(detail) = recovery.roster_push(&s.roster, &body) {
                 timeline.record("callback recovery", detail);
-                inner.emit(crate::engine::EngineEvent::CallbackRecovery(detail));
+                inner.record_recovery(detail);
             }
             let changed = if snapshot {
                 s.roster.apply_snapshot(&body)
@@ -1399,12 +1385,13 @@ pub(super) async fn on_callback(
             RejectedOffer::None => {}
         },
         Ok(CallEvent::MediaAcknowledgement(ack)) => {
-            // Only a peer that sent a mediaAnswer expects an acknowledgement.
-            // A locally offered replacement gets its links in the answer.
-            if let Some(pending) = s.next.as_mut().filter(|p| p.answered.is_some()) {
+            let tag = callback_tag(&path).unwrap_or_default();
+            if let Some(pending) = &mut s.next
+                && pending.session.acknowledge(&tag)
+            {
                 pending.leg_links.extend(ack.links);
                 pending.retargeted = true;
-            } else if !ack.links.is_empty() {
+            } else if s.current.acknowledge(&tag) && !ack.links.is_empty() {
                 let old_request = s
                     .media_links
                     .get("applyChannelParameters")

@@ -175,7 +175,11 @@ impl Recovery {
         leg: Option<String>,
     ) {
         let roster_only = self.due.is_none() && self.roster_due.is_some();
-        self.roster_due = None;
+        // A heartbeat before the retry deadline may also fetch a snapshot,
+        // but an empty heartbeat must not spend the delayed attempt.
+        if roster_only {
+            self.roster_due = None;
+        }
         self.due = None;
         let periodic = std::mem::take(&mut self.periodic);
         if !remote.conversation.links.contains_key("notificationLinks") {
@@ -232,7 +236,13 @@ impl Recovery {
             record("link refresh failed");
             if let Some(delay) = [2, 5, 15, 30].get(self.retries) {
                 self.retries += 1;
-                self.due = Some(Instant::now() + Duration::from_secs(*delay));
+                // A failed heartbeat needs both links repaired. Include the
+                // leg in the already scheduled retry rather than delaying it.
+                self.due = Some(
+                    self.roster_due
+                        .take()
+                        .unwrap_or_else(|| Instant::now() + Duration::from_secs(*delay)),
+                );
             }
         }
         if result
@@ -241,6 +251,7 @@ impl Recovery {
             .is_some_and(|body| body["participants"].is_object())
         {
             self.want_snapshot = false;
+            self.roster_due = None;
             self.report_delta = false;
             record("received roster snapshot");
         } else if !result.failed && std::mem::take(&mut self.want_snapshot) {
@@ -360,6 +371,29 @@ mod tests {
         recovery.keep_alive();
         assert!(recovery.next().await.is_none());
         assert!(recovery.periodic);
+    }
+
+    #[test]
+    fn a_heartbeat_snapshot_satisfies_the_retry_but_failure_keeps_its_deadline() {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        for failed in [false, true] {
+            let mut recovery = Recovery {
+                roster_due: Some(deadline),
+                ..Default::default()
+            };
+            let snapshot = (!failed).then(|| json!({"participants":{}}));
+            let received = recovery.finish(
+                Refresh {
+                    snapshot: snapshot.clone(),
+                    failed,
+                    roster_only: false,
+                },
+                |_| {},
+            );
+            assert_eq!(received, snapshot);
+            assert_eq!(recovery.due, failed.then_some(deadline));
+            assert!(recovery.roster_due.is_none());
+        }
     }
 
     #[tokio::test]

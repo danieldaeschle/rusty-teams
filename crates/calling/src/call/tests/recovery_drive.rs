@@ -45,7 +45,7 @@ impl Transport for MeetingTab {
                         })
                     } else if script.contains(NOTIFY) {
                         snapshots += 1;
-                        if missed_mute && snapshots == 1 {
+                        if missed_mute && snapshots <= 2 {
                             json!({})
                         } else if missed_mute {
                             json!({"roster":{"type":"Delta","sequenceNumber":3,"participants":{
@@ -135,6 +135,14 @@ fn queue_answer(
     if !next.recovery {
         return answer;
     }
+    // A superseded answer on this same peer must not consume the live tag.
+    tx.send(TrouterCallback {
+        request_id: 4,
+        content_encoding: None,
+        path: format!("callAgent/{call_id}/obsolete/call/mediaAcknowledgement/"),
+        body: json!({"mediaAcknowledgement":{"links":{"callLeg":OFFER}}}).to_string(),
+    })
+    .unwrap();
     tx.send(TrouterCallback {
         request_id: 2,
         content_encoding: None,
@@ -183,6 +191,7 @@ async fn run_meeting(outcome: Outcome) {
         endpoint("before"),
         Liveness::default(),
     );
+    let mut diagnostics = engine.subscribe_recovery();
     let options = CallOptions {
         audio: AudioMode::Silence,
         video: VideoMode::Off,
@@ -214,6 +223,8 @@ async fn run_meeting(outcome: Outcome) {
     let mut deadline = None;
     let mut retrying = false;
     let mut stale_original = false;
+    let mut delayed_ack = false;
+    let mut retry_started = None;
     let before_tick = |s: &mut setup::DriveState, state: &CallState| {
         if finished {
             assert!(
@@ -274,6 +285,18 @@ async fn run_meeting(outcome: Outcome) {
         }
         if outcome == Outcome::MissedMute {
             assert!(s.next.is_none() && s.reconnect_deadline.is_none());
+            while let Ok(detail) = diagnostics.try_recv() {
+                if detail == "no roster snapshot, retrying conversation once" {
+                    retry_started = Some(Instant::now());
+                    s.keep_alive_at = Some(Instant::now());
+                }
+            }
+            if let Some(start) = retry_started {
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "missed roster retry"
+                );
+            }
             if s.roster
                 .members()
                 .iter()
@@ -346,6 +369,8 @@ async fn run_meeting(outcome: Outcome) {
             }
             if sent_answer.is_none() {
                 next.deadline = deadline;
+                // Simulate a same-peer answer awaiting its tagged callback.
+                s.current.answer_ack = Some("live".into());
                 sent_answer = Some(queue_answer(&mut s.callbacks, s.links.call_id(), next));
             }
             if next.recovery_answer.is_some()
@@ -374,6 +399,9 @@ async fn run_meeting(outcome: Outcome) {
                     return;
                 }
                 connected = true;
+                if outcome == Outcome::Promote {
+                    s.current.answer_ack = Some("late".into());
+                }
                 if outcome == Outcome::ReplacementFailed {
                     queue_connections(
                         &mut next.session,
@@ -410,6 +438,25 @@ async fn run_meeting(outcome: Outcome) {
             assert_eq!(s.media_links["mediaRenegotiation"], NEW_CONTROL);
             if outcome == Outcome::Promote {
                 assert_eq!(s.keep_alive_link.as_deref(), Some(NEXT_LEG));
+                if !delayed_ack {
+                    delayed_ack = true;
+                    let (tx, rx) = mpsc::unbounded_channel();
+                    s.callbacks = rx;
+                    tx.send(TrouterCallback {
+                        request_id: 3,
+                        content_encoding: None,
+                        path: format!(
+                            "callAgent/{}/late/call/mediaAcknowledgement/",
+                            s.links.call_id()
+                        ),
+                        body: json!({"mediaAcknowledgement":{"links":{
+                            "callLeg":LEG,"mediaRenegotiation":OFFER
+                        }}})
+                        .to_string(),
+                    })
+                    .unwrap();
+                    return;
+                }
                 // Leg adoption must repair the new leg before a periodic
                 // keep-alive renews the same conversation again.
                 if !periodic && s.roster.members().iter().any(|m| m.mri == "joined-2") {
@@ -419,6 +466,7 @@ async fn run_meeting(outcome: Outcome) {
                 if !s.roster.members().iter().any(|m| m.mri == "joined-3") {
                     return;
                 }
+                assert!(s.callbacks.is_empty());
             } else {
                 assert_eq!(s.keep_alive_link.as_deref(), Some(LEG));
             }
@@ -507,7 +555,8 @@ async fn run_meeting(outcome: Outcome) {
         assert_eq!(roster.len(), 1);
         assert!(roster[0].muted);
         let requests = tab.requests.lock().unwrap();
-        assert_eq!(requests.iter().filter(|r| r.contains(NOTIFY)).count(), 2);
+        assert!(retry_started.unwrap().elapsed() >= Duration::from_millis(1900));
+        assert_eq!(requests.iter().filter(|r| r.contains(NOTIFY)).count(), 3);
         assert_eq!(
             requests
                 .iter()
@@ -545,7 +594,7 @@ async fn drive_uses_mixer_acceptance_leg_when_escalation_answer_omits_it() {
 }
 
 #[tokio::test]
-async fn drive_repairs_a_missed_mute_after_empty_refresh_without_touching_media() {
+async fn drive_repairs_a_missed_mute_even_after_an_early_empty_heartbeat() {
     run_meeting(Outcome::MissedMute).await;
 }
 

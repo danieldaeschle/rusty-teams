@@ -763,7 +763,7 @@ pub(super) async fn restart_ice(
     } else {
         "attempting ICE restart"
     };
-    inner.emit(crate::engine::EngineEvent::CallbackRecovery(detail));
+    inner.record_recovery(detail);
     timeline.record("ICE restart", detail);
     let deadline = s
         .reconnect_deadline

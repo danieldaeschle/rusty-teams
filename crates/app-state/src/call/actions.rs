@@ -1512,9 +1512,6 @@ impl AppState {
                 "calls: trouter {:?} {}",
                 status.kind, status.detail
             )),
-            EngineEvent::CallbackRecovery(detail) => {
-                crate::diagnostics::record(format!("calls: trouter recovery: {detail}"))
-            }
         }
     }
 

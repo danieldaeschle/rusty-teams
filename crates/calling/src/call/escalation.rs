@@ -255,6 +255,7 @@ pub(super) fn video_lines_from_answer(
 }
 
 pub(super) async fn send_media_answer(
+    session: &mut PeerSession,
     remote: &RemoteCall,
     links: &CallbackLinks,
     reply_links: &BTreeMap<String, String>,
@@ -270,6 +271,9 @@ pub(super) async fn send_media_answer(
         &answered.answer_sdp,
         media_leg_id,
     );
+    session.answer_ack = body["mediaAnswer"]["links"]["mediaAcknowledgement"]
+        .as_str()
+        .and_then(callback_tag);
     let response = remote
         .signaling
         .post_json_body("POST mediaAnswer", url, body)

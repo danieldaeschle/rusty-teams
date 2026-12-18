@@ -8,7 +8,7 @@ use chatsvc::{
     StatusEvent, TrouterCallback, TrouterEndpoint,
 };
 use session::Session;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -138,8 +138,6 @@ pub enum EngineEvent {
     /// The calling Trouter socket changed state, with the reason it gave, for the diagnostics
     /// log: a dead callback socket leaves a join on "Joining" (#363).
     CallbackSocket(StatusEvent),
-    /// Fixed diagnostic text only; never include callback URLs or meeting data.
-    CallbackRecovery(&'static str),
 }
 
 enum RingCommand {
@@ -199,6 +197,7 @@ pub(crate) struct Inner {
     default_mic: Mutex<MicSettings>,
     runtime: tokio::runtime::Handle,
     events: mpsc::UnboundedSender<EngineEvent>,
+    recovery: broadcast::Sender<&'static str>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -349,6 +348,10 @@ impl Inner {
     pub(crate) fn emit(&self, event: EngineEvent) {
         let _ = self.events.send(event);
     }
+
+    pub(crate) fn record_recovery(&self, detail: &'static str) {
+        let _ = self.recovery.send(detail);
+    }
 }
 
 #[derive(Clone)]
@@ -357,6 +360,12 @@ pub struct CallEngine {
 }
 
 impl CallEngine {
+    /// Best-effort diagnostics, separate from call and socket state events.
+    /// Fixed text only; never includes callback URLs or meeting data.
+    pub fn subscribe_recovery(&self) -> broadcast::Receiver<&'static str> {
+        self.inner.recovery.subscribe()
+    }
+
     pub async fn start(
         session: Session,
         poll_session: Session,
@@ -455,6 +464,7 @@ impl CallEngine {
             default_mic: Mutex::new(MicSettings::default()),
             runtime: tokio::runtime::Handle::current(),
             events,
+            recovery: broadcast::Sender::new(64),
             stop: Mutex::new(Some(stop)),
             tasks: Mutex::default(),
         });
