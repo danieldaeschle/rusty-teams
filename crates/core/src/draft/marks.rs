@@ -251,15 +251,25 @@ impl Draft {
     }
     /// Links with a scheme other than http, https or mailto stay plain text.
     pub(super) fn add_mark(&mut self, range: Range<usize>, kind: MarkKind) {
-        let kind = match kind {
-            MarkKind::Link(url) => match link_url(&url) {
-                Some(url) => MarkKind::Link(url),
-                None => return,
-            },
-            other => other,
-        };
-        if !range.is_empty() {
-            self.marks.push(Mark { range, kind });
+        self.add_marks([Mark { range, kind }]);
+    }
+    /// `add_mark` for many marks with one normalization, so a paste with many formats stays
+    /// linear.
+    pub(super) fn add_marks(&mut self, marks: impl IntoIterator<Item = Mark>) {
+        let before = self.marks.len();
+        for Mark { range, kind } in marks {
+            let kind = match kind {
+                MarkKind::Link(url) => match link_url(&url) {
+                    Some(url) => MarkKind::Link(url),
+                    None => continue,
+                },
+                other => other,
+            };
+            if !range.is_empty() {
+                self.marks.push(Mark { range, kind });
+            }
+        }
+        if self.marks.len() > before {
             self.normalize_marks();
         }
     }

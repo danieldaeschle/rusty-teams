@@ -1132,11 +1132,55 @@ fn a_pasted_table_too_large_to_fill_becomes_text_lines_with_every_cell() {
     assert_eq!(rows[0].split('\t').count(), 100_000);
     assert!(rows[0].starts_with("0\tbold\t2\t"));
     assert!(rows[0].ends_with("\t99999"));
-    assert!(draft.to_html().starts_with("0\t<b>bold</b>\t2"));
+    // The text stays; the formats of a table this large do not.
+    assert!(draft.marks().is_empty());
 
     // Inside a line the text joins the rows like any text paste, with no empty line for a table.
     let mut inside = Draft::plain("abcd");
     inside.paste_lines(2..2, &lines);
     assert!(inside.text().starts_with("ab0\t"));
     assert!(inside.text().ends_with("\nzcd"));
+}
+
+#[test]
+fn text_around_a_pasted_table_marker_stays_on_lines_of_its_own() {
+    let lines: Vec<DraftLine> = serde_json::from_value(serde_json::json!([{
+        "kind": {"Table": {"rows": [["a", "b"]]}},
+        "number": null,
+        "content": "before\u{FFFB}after",
+        "marks": [
+            {"range": {"start": 0, "end": 6}, "kind": "Bold"},
+            {"range": {"start": 9, "end": 14}, "kind": "Italic"},
+        ],
+    }]))
+    .unwrap();
+    let draft = Draft::from_lines(&lines);
+    let texts: Vec<&str> = draft.text().split('\n').collect();
+    assert_eq!(texts.first(), Some(&"before"));
+    assert_eq!(texts.last(), Some(&"after"));
+    assert!(draft.lines().iter().any(LineKind::is_table));
+    let html = draft.to_html();
+    assert!(html.contains("<b>before</b>"), "{html}");
+    assert!(html.contains("<i>after</i>"), "{html}");
+}
+
+#[test]
+fn pasting_a_line_with_many_formats_normalizes_them_once() {
+    let mut line = DraftLine::text("");
+    for cell in 0..50_000 {
+        if cell > 0 {
+            line.content.push(' ');
+        }
+        let offset = line.content.len();
+        line.content.push('x');
+        line.marks.push(Mark {
+            range: offset..offset + 1,
+            kind: MarkKind::Bold,
+        });
+    }
+    let started = std::time::Instant::now();
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &[line]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(draft.marks().len(), 50_000);
 }

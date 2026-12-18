@@ -1,7 +1,7 @@
 use super::*;
 
 use super::BULLETS;
-use super::html::table_lines;
+use super::html::table_line;
 use super::marks::range_within;
 use super::shortcuts::fence_language;
 
@@ -627,15 +627,19 @@ impl Draft {
             .collect::<Vec<_>>()
             .join("\n");
         self.splice(range.clone(), &joined, &[]);
+        let mut marks = Vec::new();
         let mut offset = range.start;
         for line in lines {
-            for mark in &line.marks {
-                if let Some(range) = range_within(&line.content, &mark.range) {
-                    self.add_mark(offset + range.start..offset + range.end, mark.kind.clone());
-                }
-            }
+            marks.extend(line.marks.iter().filter_map(|mark| {
+                let range = range_within(&line.content, &mark.range)?;
+                Some(Mark {
+                    range: offset + range.start..offset + range.end,
+                    kind: mark.kind.clone(),
+                })
+            }));
             offset += line.content.len() + 1;
         }
+        self.add_marks(marks);
         let length_before_markers = self.text.len();
         for (position, line) in lines.iter().enumerate() {
             let first_and_kept = position == 0 && !line_was_empty;
@@ -953,17 +957,75 @@ fn outdent_list(kind: &LineKind) -> LineKind {
 }
 
 /// Tables from outside the draft (clipboard metadata, a stored message) with equal rows and
-/// fitting cell formats, or as text lines when filling them would make them too large. Fitting
-/// twice gives the same lines.
+/// fitting cell formats, or as text lines when filling them would make them too large. Text
+/// around the table marker stays on lines of its own. Fitting twice gives the same lines.
 fn fitted_lines(lines: &[DraftLine]) -> Vec<DraftLine> {
-    lines
+    let mut fitted = Vec::with_capacity(lines.len());
+    for line in lines {
+        let LineKind::Table(table) = &line.kind else {
+            fitted.push(line.clone());
+            continue;
+        };
+        let marker = line
+            .content
+            .find(TABLE_MARK)
+            .map(|start| start..start + TABLE_MARK.len_utf8());
+        let (before, after) = match &marker {
+            Some(marker) => (0..marker.start, marker.end..line.content.len()),
+            None => (
+                0..line.content.len(),
+                line.content.len()..line.content.len(),
+            ),
+        };
+        fitted.extend(text_part(line, before));
+        let (rows, header_rows) = table.fitted_rows();
+        fitted.extend(table_lines(rows, header_rows));
+        fitted.extend(text_part(line, after));
+    }
+    fitted
+}
+
+/// A text line with the part of `line` in `range` and the formats on it, or `None` when that
+/// part is empty.
+fn text_part(line: &DraftLine, range: Range<usize>) -> Option<DraftLine> {
+    let content = line.content.get(range.clone())?;
+    if content.is_empty() {
+        return None;
+    }
+    let mut part = DraftLine::text(content);
+    part.marks = line
+        .marks
         .iter()
-        .flat_map(|line| match &line.kind {
-            LineKind::Table(table) => {
-                let (rows, header_rows) = table.fitted_rows();
-                table_lines(rows, header_rows)
-            }
-            _ => vec![line.clone()],
+        .filter_map(|mark| {
+            let start = mark.range.start.max(range.start) - range.start;
+            let end = mark.range.end.min(range.end).saturating_sub(range.start);
+            Some(Mark {
+                range: range_within(content, &(start..end))?,
+                kind: mark.kind.clone(),
+            })
+        })
+        .collect();
+    Some(part)
+}
+
+/// One table line, or, when filling its short rows would make it too large
+/// (`Table::fills_within_budget`), one text line per row with the cells separated by tabs, as
+/// the table's plain text has them. Every cell's text stays; the formats of such a table do not,
+/// as one line with a format per cell would make every later edit of that line slow.
+fn table_lines(rows: Vec<Vec<(String, Vec<Mark>)>>, header_rows: usize) -> Vec<DraftLine> {
+    if Table::fills_within_budget(&rows) {
+        return vec![table_line(
+            Table::from_rich_rows(rows).with_header_rows(header_rows),
+        )];
+    }
+    rows.into_iter()
+        .filter(|row| !row.is_empty())
+        .map(|row| {
+            let cells: Vec<String> = row
+                .into_iter()
+                .map(|(text, _)| text.replace(['\n', TABLE_MARK], " "))
+                .collect();
+            DraftLine::text(&cells.join("\t"))
         })
         .collect()
 }
