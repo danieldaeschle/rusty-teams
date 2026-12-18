@@ -1313,6 +1313,7 @@ fn a_pasted_page_background_is_not_a_highlight() {
         "background-color: rgb(248, 248, 248)",
         "background: #ffffff",
         "color: #e6e6e6; background-color: #1f1f1f",
+        "color: white; background: transparent",
     ] {
         assert_eq!(
             pasted_html(&format!(
@@ -1322,6 +1323,14 @@ fn a_pasted_page_background_is_not_a_highlight() {
             "{style}"
         );
     }
+    // White on black is page theme even inside a `<mark>`: both go, so the text stays readable.
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<mark style=\"background:#000\">\
+             <span style=\"background:#000;color:#fff\">: Example title</span></mark>"
+        )),
+        format!("{link}: Example title")
+    );
 }
 
 #[test]
