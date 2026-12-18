@@ -57,7 +57,13 @@ launches_appimage() {
     main && /^Exec=/ {
       line = substr($0, 6); sub(/^[ \t]+/, "", line)
       if (sub(/^(env|\/usr\/bin\/env)[ \t]+/, "", line)) {
-        while (sub(/^[a-zA-Z_][a-zA-Z_0-9]*=("[^"]*"|\047[^\047]*\047|[^"\047 \t]*)[ \t]+/, "", line)) {}
+        # env treats even an absolute path containing "=" as another assignment.
+        if (index(image, "=")) { found = 0; next }
+        # Integrators may quote just the value or the entire NAME=value word.
+        # Reject escapes rather than consuming a separator that belongs to the value.
+        while (sub(/^[a-zA-Z_][a-zA-Z_0-9]*=("[^"\\]*"|\047[^\047\\]*\047|[^"\047\\ \t]*)[ \t]+/, "", line) ||
+               sub(/^"[a-zA-Z_][a-zA-Z_0-9]*=[^"\\]*"[ \t]+/, "", line) ||
+               sub(/^\047[a-zA-Z_][a-zA-Z_0-9]*=[^\047\\]*\047[ \t]+/, "", line)) {}
       }
       single = image; gsub(/\047/, "\047\"\047\"\047", single)
       found = starts_command(line, "\"" image "\"") || starts_command(line, "\047" single "\047") ||

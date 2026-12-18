@@ -199,6 +199,9 @@ rm -rf "$XDG_DATA_HOME"
 ext="$XDG_DATA_HOME/applications/custom.desktop"
 for other in "Exec=/bin/echo \"$APPIMAGE\"" "Exec=\"$APPIMAGE.previous\"" \
   "Exec=env NOTE=\"$APPIMAGE\" /bin/echo" \
+  "Exec=env 'NOTE=hello world' /bin/echo '$APPIMAGE'" \
+  "Exec=env NOTE=hello\\\\ '$APPIMAGE' /bin/echo" \
+  "Exec=env 'not an assignment' '$APPIMAGE'" \
   "$(printf 'Exec=/bin/echo\n[Desktop Action Inspect]\nExec="%s"' "$APPIMAGE")"; do
   printf '[Desktop Entry]\nType=Application\nName=Other\n%s\n' "$other" >"$ext"
   "$APPDIR/AppRun" >/dev/null
@@ -207,7 +210,9 @@ done
 
 # Gear Lever prepends env and shell-quotes paths with spaces. Extra flags
 # belong to the external entry; AppRun must leave that entry intact.
-for command in "\"$APPIMAGE\" --demo" "env THEME=dark DESKTOPINTEGRATION=1 '$APPIMAGE' %U"; do
+for command in "\"$APPIMAGE\" --demo" "env THEME=dark DESKTOPINTEGRATION=1 '$APPIMAGE' %U" \
+  "env 'NOTE=hello world' '$APPIMAGE' --demo" \
+  "/usr/bin/env \"NOTE=hello world\" MODE='another value' '$APPIMAGE'"; do
   printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s\n' "$command" >"$ext"
   cp "$ext" "$TMP/custom-before"
   "$APPDIR/AppRun" >/dev/null
@@ -216,6 +221,21 @@ for command in "\"$APPIMAGE\" --demo" "env THEME=dark DESKTOPINTEGRATION=1 '$APP
   rm "$ext"
   "$APPDIR/AppRun" >/dev/null
 done
+
+# With env, a path containing "=" is an assignment, not the command.
+equals_image="$TMP/team=demo.AppImage"
+: >"$equals_image"
+for prefix in 'env ' ''; do
+  printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s"%s"\n' "$prefix" "$equals_image" >"$ext"
+  APPIMAGE="$equals_image" "$APPDIR/AppRun" >/dev/null
+  if [[ -n "$prefix" ]]; then
+    [[ -f "$DESKTOP" ]] || fail "env assignment mistaken for executable"
+  else
+    [[ ! -e "$DESKTOP" ]] || fail "direct launcher with = not recognized"
+  fi
+done
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
 
 # A desktop entry copied with DOS line endings is still loadable by GIO.
 printf '[Desktop Entry]\r\nType=Application\r\nName=Custom\r\nExec="%s"\r\n' "$APPIMAGE" >"$ext"
