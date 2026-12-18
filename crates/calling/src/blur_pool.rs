@@ -137,6 +137,7 @@ impl BlurPool {
             pool: self,
             batch: &batch,
             _marker: PhantomData,
+            _scope: PhantomData,
         };
         let result = f(&scope);
         drop(guard);
@@ -214,10 +215,24 @@ impl Drop for BatchGuard<'_> {
     }
 }
 
+/// Jobs cannot borrow a value created inside the scope callback, because that
+/// value would be dropped before the batch guard joins the jobs.
+///
+/// ```compile_fail,E0373
+/// # mod blur_pool {
+/// #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/blur_pool.rs"));
+/// # }
+/// let pool = blur_pool::BlurPool::new(1);
+/// pool.scope(|scope| {
+///     let local = String::from("callback-local");
+///     scope.spawn(|| assert_eq!(local.len(), 14));
+/// });
+/// ```
 pub(crate) struct Scope<'scope, 'env: 'scope> {
     pool: &'scope BlurPool,
     batch: &'scope Arc<Batch>,
     _marker: PhantomData<&'scope mut &'env ()>,
+    _scope: PhantomData<&'scope mut &'scope ()>,
 }
 
 impl<'scope, 'env> Scope<'scope, 'env> {
@@ -235,7 +250,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
         let boxed: Box<dyn FnOnce() + Send + 'scope> = Box::new(f);
         // SAFETY: `BatchGuard::drop` unconditionally waits until `batch.remaining == 0`
         // before `scope` returns or unwinds, and `run_job` drops the closure before
-        // decrementing `remaining`. Thus `erased` never outlives `'scope`.
+        // decrementing `remaining`. Scope is invariant in both lifetimes, so jobs
+        // cannot borrow callback-local values that drop before the batch is joined.
         let erased: Box<dyn FnOnce() + Send + 'static> = unsafe { std::mem::transmute(boxed) };
         {
             let mut queue = self

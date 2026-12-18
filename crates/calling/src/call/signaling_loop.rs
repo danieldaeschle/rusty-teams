@@ -678,7 +678,7 @@ pub(super) async fn on_callback(
                     Err(error) => {
                         s.negotiator.escalation_failed();
                         if let Some(pending) = s.next.take() {
-                            pending.session.peer.close();
+                            close_pending_peer(&pending.session.peer);
                         }
                         share_carry_failed(s, options, live, control, timeline);
                         if s.layout == Layout::OneToOne {
@@ -698,7 +698,7 @@ pub(super) async fn on_callback(
                 && (renegotiation.new_offer || renegotiation.escalation)
                 && let Some(ours) = s.next.take_if(|pending| pending.offered.is_some())
             {
-                ours.session.peer.close();
+                close_pending_peer(&ours.session.peer);
                 s.negotiator.escalation_failed();
                 share_carry_failed(s, options, live, control, timeline);
                 timeline.record(
@@ -781,7 +781,7 @@ pub(super) async fn on_callback(
                                 Ok((extra, keys)) => {
                                     live.peers.push(session.peer.clone());
                                     if let Some(replaced) = s.next.take() {
-                                        replaced.session.peer.close();
+                                        close_pending_peer(&replaced.session.peer);
                                     }
                                     let mut leg_links = renegotiation.links.clone();
                                     absorb_answered_links(&mut leg_links, &extra, timeline, &keys);
@@ -799,12 +799,12 @@ pub(super) async fn on_callback(
                                     Ok(())
                                 }
                                 Err(error) => {
-                                    session.peer.close();
+                                    close_pending_peer(&session.peer);
                                     if s.next.is_none() {
                                         s.negotiator.server_escalation_failed();
-                                    }
-                                    for change in s.deferred_changes.drain(..) {
-                                        undo_change(change, &mut s.local_video, control);
+                                        for change in s.deferred_changes.drain(..) {
+                                            undo_change(change, &mut s.local_video, control);
+                                        }
                                     }
                                     // The server may have applied the answer: tell it this peer
                                     // is gone, as when the answer could not be built.
@@ -827,9 +827,9 @@ pub(super) async fn on_callback(
                         Err(error) => {
                             if s.next.is_none() {
                                 s.negotiator.server_escalation_failed();
-                            }
-                            for change in s.deferred_changes.drain(..) {
-                                undo_change(change, &mut s.local_video, control);
+                                for change in s.deferred_changes.drain(..) {
+                                    undo_change(change, &mut s.local_video, control);
+                                }
                             }
                             if let Some(url) = &rejection_link {
                                 let _ = s
@@ -1346,7 +1346,7 @@ pub(super) async fn on_callback(
             }
             RejectedOffer::NewPeer => {
                 if let Some(pending) = s.next.take() {
-                    pending.session.peer.close();
+                    close_pending_peer(&pending.session.peer);
                 }
                 share_carry_failed(s, options, live, control, timeline);
                 if s.layout == Layout::OneToOne {
@@ -1442,7 +1442,7 @@ pub(super) async fn on_callback(
             if body["retargetCompleted"]["code"].as_i64().is_some()
                 && let Some(pending) = s.next.take()
             {
-                pending.session.peer.close();
+                close_pending_peer(&pending.session.peer);
                 s.negotiator.escalation_failed();
                 if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
                     sync_software_audio(
@@ -1888,7 +1888,7 @@ pub(super) async fn on_next_peer(
         PeerEvent::Connection(PeerConnectionState::Failed) => {
             s.negotiator.escalation_failed();
             if let Some(pending) = s.next.take() {
-                pending.session.peer.close();
+                close_pending_peer(&pending.session.peer);
                 if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
                     sync_software_audio(
                         &s.factory,

@@ -290,15 +290,15 @@ mod tests {
         let wedged = std::thread::spawn(move || {
             let _ = release_rx.recv();
         });
-        queue.lock().unwrap().push((Instant::now(), wedged));
+        let enqueued_at = Instant::now();
+        queue.lock().unwrap().push((enqueued_at, wedged));
 
         let wait = Duration::from_millis(40);
         let poll = Duration::from_millis(2);
-        let first_start = Instant::now();
         wait_for_stopping_in(&queue, wait, poll);
         assert!(
-            first_start.elapsed() >= wait,
-            "first wait should give the stopping thread up to `wait` to finish"
+            enqueued_at.elapsed() >= wait,
+            "the stopping thread may be evicted only after its enqueue age reaches `wait`"
         );
         assert!(
             queue.lock().unwrap().is_empty(),

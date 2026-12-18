@@ -199,6 +199,22 @@ pub(super) async fn escalate(
     }
 }
 
+/// A pending peer can already be sending local video before it is promoted.
+/// Detach its own senders without disturbing the current (or other pending) peer.
+pub(super) fn close_pending_peer(peer: &PeerConnection) {
+    for transceiver in peer.transceivers() {
+        if transceiver.direction() != RtpTransceiverDirection::Stopped
+            && matches!(
+                transceiver.receiver().track(),
+                Some(MediaStreamTrack::Video(_))
+            )
+        {
+            LocalVideo::clear_line(&transceiver);
+        }
+    }
+    peer.close();
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn answer_on_new_peer(
     factory: &PeerConnectionFactory,
@@ -233,7 +249,7 @@ pub(super) async fn answer_on_new_peer(
         false,
     )
     .await
-    .inspect_err(|_| session.peer.close())?;
+    .inspect_err(|_| close_pending_peer(&session.peer))?;
     Ok((session, answered))
 }
 

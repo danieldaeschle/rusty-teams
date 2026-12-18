@@ -609,7 +609,7 @@ impl LocalVideo {
         }
     }
 
-    fn clear_line(transceiver: &RtpTransceiver) {
+    pub(crate) fn clear_line(transceiver: &RtpTransceiver) {
         if transceiver.direction() == RtpTransceiverDirection::Stopped {
             return;
         }

@@ -441,7 +441,7 @@ pub(super) async fn on_next_peer_timeout(
         pending.retargeted = true;
         timeline.record("escalation", "no retargetCompletion, switching anyway");
     } else if let Some(pending) = s.next.take() {
-        pending.session.peer.close();
+        close_pending_peer(&pending.session.peer);
         s.negotiator.escalation_failed();
         s.start_camera_pending = false;
         if s.local_video.camera_previewing() {
