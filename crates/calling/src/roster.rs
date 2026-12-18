@@ -284,6 +284,17 @@ impl Roster {
         waits_in_lobby(&snapshot["participants"][own_mri])
     }
 
+    /// A roster that still shows you in the lobby after admission is out of
+    /// date: it cannot stand in for the meeting roster recovery asked for.
+    pub(crate) fn outdated_lobby_view(&self, snapshot: &Value) -> bool {
+        self.waiting_in(snapshot)
+            && self
+                .own_mri
+                .as_deref()
+                .and_then(|own_mri| self.is_in_lobby(own_mri))
+                == Some(false)
+    }
+
     fn in_meeting(&self, snapshot: &Value) -> bool {
         let Some(own_mri) = &self.own_mri else {
             return true;
@@ -1595,6 +1606,21 @@ mod tests {
             "8:orgid:gone": participant("Gone", 5, "active", false, 301),
         })));
         assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn a_lobby_roster_after_admission_is_out_of_date() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        let lobby_view = lobby_snapshot(9, json!({"8:orgid:me": waiting("Me", 8)}));
+        roster.apply(&lobby_view);
+        assert!(!roster.outdated_lobby_view(&lobby_view));
+        roster.apply(&delta(
+            json!({"8:orgid:me": participant("Me", 12, "active", false, 201)}),
+        ));
+        assert!(
+            roster
+                .outdated_lobby_view(&lobby_snapshot(13, json!({"8:orgid:me": waiting("Me", 8)})))
+        );
     }
 
     #[test]
