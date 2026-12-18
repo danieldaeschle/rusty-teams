@@ -145,6 +145,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) channel_folders: Mutex<HashMap<String, DriveFolder>>,
     pub(crate) chat_apps: Mutex<HashMap<String, Vec<ChatApp>>>,
     pub(crate) user_apps: OnceCell<Vec<ChatApp>>,
+    /// Per chat: when the `@` picker may read its apps again. One lock per chat, so a slow chat holds up only itself.
+    pub(crate) chat_apps_due:
+        Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>>>,
     pub(crate) link_previews: Mutex<HashMap<String, Option<LinkPreview>>>,
     pub(crate) links_backfilled: Mutex<HashSet<String>>,
     pub(crate) forwards_healed: Mutex<HashSet<String>>,
@@ -199,6 +202,7 @@ impl<R: Remote> SyncEngine<R> {
             channel_folders: Mutex::new(HashMap::new()),
             chat_apps: Mutex::new(HashMap::new()),
             user_apps: OnceCell::new(),
+            chat_apps_due: Mutex::new(HashMap::new()),
             link_previews: Mutex::new(HashMap::new()),
             links_backfilled: Mutex::new(HashSet::new()),
             forwards_healed: Mutex::new(HashSet::new()),

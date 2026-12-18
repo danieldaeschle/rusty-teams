@@ -9,6 +9,7 @@ use teams_core::{
     SyncConfig, SyncEngine, substrate_search,
 };
 
+use super::cards::chat_app;
 use super::channels::channel_engine;
 use super::common::*;
 use super::receipts::read_event;
@@ -716,6 +717,133 @@ async fn channel_mentions_cover_users_channel_and_team_on_post_reply_and_edit() 
         assert!(matches!(mentions[2].target, MentionTarget::Team { .. }));
     }
     assert_eq!(fake.mentions_sent.lock().unwrap().len(), 3);
+}
+fn candidate_names(candidates: &[MentionCandidate]) -> Vec<&str> {
+    candidates
+        .iter()
+        .map(|candidate| candidate.display_name())
+        .collect()
+}
+#[tokio::test]
+async fn a_bot_of_the_chat_is_offered_and_sent_as_a_bot_mention() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![
+        chat_app("app-tabs", "Adam Tabs", &[]),
+        chat_app("app-wiki", "My Ada Wiki", &["bot-1"]),
+    ];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let all = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(
+        candidate_names(&all),
+        ["My Ada Wiki", "Everyone", "Ada Example"]
+    );
+    let better_match_first = engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
+    assert_eq!(
+        candidate_names(&better_match_first),
+        ["Ada Example", "My Ada Wiki"]
+    );
+    assert_eq!(*fake.app_calls.lock().unwrap(), 1);
+
+    let mention = all[0].to_mention();
+    engine
+        .send_message_with_mentions(CHAT, "@My Ada Wiki hello", None, &[mention])
+        .await
+        .unwrap();
+    let posts = fake.chatsvc_posts.lock().unwrap().clone();
+    let mentions: serde_json::Value =
+        serde_json::from_str(posts[0].3["mentions"].as_str().unwrap()).unwrap();
+    assert_eq!(mentions[0]["mri"], "28:bot-1");
+    assert_eq!(mentions[0]["appId"], "app-wiki");
+    assert_eq!(mentions[0]["mentionType"], "bot");
+}
+#[tokio::test]
+async fn the_partner_of_a_bot_chat_is_offered_once_as_a_bot() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.kind = "oneOnOne".into();
+    record.members = vec![store::MemberRecord {
+        user_id: Some("28:bot-1".into()),
+        display_name: "Wiki".into(),
+    }];
+    engine.store().upsert_chats(&[record]).unwrap();
+    let found = engine.mention_candidates(CHAT, "wiki", 10).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(matches!(&found[0], MentionCandidate::Bot { .. }));
+}
+#[tokio::test]
+async fn an_edit_sends_the_app_id_of_a_bot_mention() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    fake.set_chat_messages(vec![message(1, 1, "<p>a</p>")]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let stored_mention = MentionInput::bot("bot-1", None, "Wiki");
+    engine
+        .edit_message_with_mentions(CHAT, "m0001", "@Wiki hi", &[stored_mention])
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.mentions_sent.lock().unwrap()[0][0].target,
+        MentionTarget::Bot {
+            bot_id: "bot-1".into(),
+            app_id: Some("app-wiki".into()),
+        }
+    );
+}
+#[tokio::test]
+async fn a_slow_or_failed_app_lookup_keeps_people_and_the_known_bots() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    tokio::time::pause();
+    let calls = || *fake.app_calls.lock().unwrap();
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.apps_fail.lock().unwrap() = true;
+    for _ in 0..2 {
+        let people = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+        assert_eq!(candidate_names(&people), ["Everyone", "Ada Example"]);
+        assert_eq!(calls(), 1, "a failed lookup is not repeated on every key");
+    }
+
+    *fake.apps_fail.lock().unwrap() = false;
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    let with_bot = ["Wiki", "Everyone", "Ada Example"];
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), with_bot);
+
+    *fake.apps_delay.lock().unwrap() = std::time::Duration::from_secs(60);
+    tokio::time::advance(std::time::Duration::from_secs(301)).await;
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), with_bot);
+    assert_eq!(calls(), 3);
+}
+#[tokio::test]
+async fn a_slow_app_lookup_in_one_chat_does_not_hold_up_another() {
+    let fake = Arc::new(Fake::default());
+    let other = "19:other@thread.v2";
+    *fake.chats.lock().unwrap() = vec![
+        chat(CHAT, Some("Planning"), 5, 5, ME, false),
+        chat(other, Some("Other"), 5, 5, ME, false),
+    ];
+    let engine = engine_with(&fake, small_pages());
+    engine.refresh_sidebar().await.unwrap();
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.apps_delay.lock().unwrap() = std::time::Duration::from_secs(60);
+    *fake.apps_slow_chat.lock().unwrap() = Some(CHAT.to_owned());
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let slow = engine.mention_candidates(CHAT, "", 10);
+    let fast = async {
+        let found = engine.mention_candidates(other, "wiki", 10).await.unwrap();
+        (found, start.elapsed())
+    };
+    let (_, (found, waited)) = tokio::join!(slow, fast);
+    assert_eq!(candidate_names(&found), ["Wiki"]);
+    assert!(
+        waited < std::time::Duration::from_secs(1),
+        "waited {waited:?}"
+    );
 }
 fn directory_user(id: &str, name: &str) -> User {
     serde_json::from_value(

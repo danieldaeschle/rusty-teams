@@ -132,6 +132,10 @@ pub(crate) struct Fake {
     pub(crate) user_apps: Mutex<Vec<chatsvc::ChatApp>>,
     pub(crate) user_app_calls: Mutex<usize>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
+    pub(crate) apps_fail: Mutex<bool>,
+    pub(crate) apps_delay: Mutex<std::time::Duration>,
+    /// Only this chat answers with `apps_delay`; `None` delays every chat.
+    pub(crate) apps_slow_chat: Mutex<Option<String>>,
     pub(crate) invokes: Mutex<Vec<chatsvc::InvokeRequest>>,
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
     pub(crate) muted_states: Mutex<Vec<(String, bool)>>,
@@ -1138,8 +1142,21 @@ impl Remote for Handle {
         self.app_consumption_horizon().await
     }
 
-    async fn chat_apps(&self, _chat_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
+    async fn chat_apps(&self, chat_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
         *self.app_calls.lock().unwrap() += 1;
+        let slow = self
+            .apps_slow_chat
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_none_or(|slow| slow == chat_id);
+        if slow {
+            let delay = *self.apps_delay.lock().unwrap();
+            tokio::time::sleep(delay).await;
+        }
+        if *self.apps_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("chat apps"));
+        }
         Ok(self.apps.lock().unwrap().clone())
     }
 

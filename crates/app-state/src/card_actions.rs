@@ -518,6 +518,7 @@ mod tests {
         teams_core::ChatApp {
             app_id: id.into(),
             name: name.into(),
+            short_description: None,
             bot_ids: bot_ids.iter().map(|bot| (*bot).into()).collect(),
             small_image_url: None,
             accent_color: None,

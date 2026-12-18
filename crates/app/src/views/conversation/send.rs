@@ -689,7 +689,7 @@ impl ConversationView {
         } else if in_chat || self.pinned_thread.is_some() {
             (
                 message_draft(&record),
-                teams_core::user_mention_inputs(&record),
+                teams_core::editable_mention_inputs(&record),
             )
         } else {
             (message_draft(&record), Vec::new())

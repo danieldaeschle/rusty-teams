@@ -851,7 +851,13 @@ impl<R: Remote> SyncEngine<R> {
         subject: Option<&str>,
     ) -> Result<()> {
         let conversation = self.resolve(conversation_id).await?;
-        let (mut html, mentions) = outgoing(&conversation, html, mentions)?;
+        let (mut html, mentions) = match conversation {
+            Conversation::Chat => {
+                let mentions = self.with_bot_app_ids(conversation_id, mentions).await;
+                outgoing(&conversation, html, &mentions)?
+            }
+            Conversation::Channel { .. } => outgoing(&conversation, html, mentions)?,
+        };
         let target = self.message_target(conversation_id, message_id)?;
         let mut extras = MessageExtras::default();
         let mut stored_subject = None;

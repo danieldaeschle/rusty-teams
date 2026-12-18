@@ -532,9 +532,10 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
                 source: PersonSource::Member,
             })
         });
-    let everyone = demo_chats()
+    let group = demo_chats()
         .into_iter()
-        .find(|chat| chat.id == conversation_id && chat.kind == "group")
+        .find(|chat| chat.id == conversation_id && chat.kind == "group");
+    let everyone = group
         .map(|chat| MentionCandidate::Everyone {
             chat_id: chat.id.to_owned(),
         })
@@ -561,7 +562,22 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
     } else {
         Vec::new()
     };
-    everyone.into_iter().chain(people).chain(scope).collect()
+    let app = bot_app();
+    // Only the bot's own chat has it as a member.
+    let bot = (conversation_id == BOT_CHAT)
+        .then(|| MentionCandidate::Bot {
+            bot_id: BOT_ID.to_owned(),
+            app_id: app.app_id,
+            name: app.name,
+            description: app.short_description,
+            icon_url: app.small_image_url,
+        })
+        .filter(|candidate| matches(candidate.display_name()));
+    bot.into_iter()
+        .chain(everyone)
+        .chain(people)
+        .chain(scope)
+        .collect()
 }
 
 pub fn send_in_chat(
@@ -1836,6 +1852,7 @@ fn bot_app() -> ChatApp {
     ChatApp {
         app_id: "demo-app-wiki".to_owned(),
         name: BOT_APP_NAME.to_owned(),
+        short_description: Some("Finds and updates wiki pages from the chat.".to_owned()),
         bot_ids: vec![BOT_ID.to_owned()],
         small_image_url: None,
         accent_color: None,
@@ -3394,6 +3411,8 @@ mod tests {
         let all = mention_candidates("demo-chat-release", "");
         assert_eq!(all.len(), 6);
         assert!(matches!(all[0], MentionCandidate::Everyone { .. }));
+        let in_bot_chat = mention_candidates(BOT_CHAT, "wiki");
+        assert!(matches!(in_bot_chat[..], [MentionCandidate::Bot { .. }]));
         assert!(
             mention_candidates("demo-chat-mara", "")
                 .iter()
