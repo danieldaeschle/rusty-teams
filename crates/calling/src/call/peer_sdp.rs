@@ -21,6 +21,18 @@ pub(super) struct PeerSession {
 }
 
 impl PeerSession {
+    pub(super) fn note_answer(
+        &mut self,
+        tag: Option<String>,
+        response: &Result<serde_json::Value>,
+    ) {
+        // A rejection leaves the previous answer in force. A lost transport
+        // response is different: Teams may still acknowledge the new answer.
+        if !matches!(response, Err(Error::Signaling(_))) {
+            self.answer_ack = tag;
+        }
+    }
+
     pub(super) fn acknowledge(&mut self, tag: &str) -> bool {
         self.answer_ack
             .take_if(|expected| expected == tag)

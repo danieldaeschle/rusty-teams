@@ -271,13 +271,15 @@ pub(super) async fn send_media_answer(
         &answered.answer_sdp,
         media_leg_id,
     );
-    session.answer_ack = body["mediaAnswer"]["links"]["mediaAcknowledgement"]
+    let tag = body["mediaAnswer"]["links"]["mediaAcknowledgement"]
         .as_str()
         .and_then(callback_tag);
     let response = remote
         .signaling
         .post_json_body("POST mediaAnswer", url, body)
-        .await?;
+        .await;
+    session.note_answer(tag, &response);
+    let response = response?;
     Ok((nested_links(&response), object_keys(&response)))
 }
 

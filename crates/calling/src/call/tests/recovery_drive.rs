@@ -369,8 +369,12 @@ async fn run_meeting(outcome: Outcome) {
             }
             if sent_answer.is_none() {
                 next.deadline = deadline;
-                // Simulate a same-peer answer awaiting its tagged callback.
-                s.current.answer_ack = Some("live".into());
+                // A second, rejected answer must not consume the first one's callback.
+                s.current.note_answer(Some("live".into()), &Ok(json!({})));
+                s.current.note_answer(
+                    Some("rejected".into()),
+                    &Err(Error::Signaling("mediaAnswer rejected".into())),
+                );
                 sent_answer = Some(queue_answer(&mut s.callbacks, s.links.call_id(), next));
             }
             if next.recovery_answer.is_some()
