@@ -61,6 +61,7 @@ fn run_for(
         launched_as: None,
         native_session_id: None,
         unconfirmed_stop: false,
+        failed_by_stop: false,
     }
 }
 

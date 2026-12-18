@@ -455,15 +455,12 @@ pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc
 /// on Debian and Ubuntu, takes no `--` after `-9`, and only the leader would be ended.
 const PROCESS_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
 
-/// Ends what process `$1` left running in the group it led, once it is gone itself. The system
-/// gives its id to a new process only when that group is empty, so the group is its own for as
-/// long as no process has the id.
-const LEFT_GROUP_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null"#;
-
 /// How a process saved by an earlier launch is told from another one that got its id since.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessMark<'a> {
-    /// What [`crate::RunUpdate::Started`] reported for it.
+    /// What [`crate::RunUpdate::Started`] reported for it. Once no process has the id, nothing
+    /// is ended: a process group of that id can then belong to another program, which got the
+    /// id since and left the group behind too.
     Identity(&'a str),
     /// Its command line names this session.
     SessionId(&'a str),
@@ -503,7 +500,7 @@ pub fn kill_process_invocation(process_id: u32, mark: ProcessMark) -> Option<Inv
     let (script, expected) = match mark {
         ProcessMark::Identity(identity) => (
             format!(
-                r#"{PROCESS_IDENTITY_FUNCTION}; i=$(identity "$1"); if [ -z "$i" ]; then kill -0 "$1" 2>/dev/null && exit 1; {LEFT_GROUP_KILL}; exit 0; fi; [ "$i" = "$2" ] || exit 0; {PROCESS_KILL}"#
+                r#"{PROCESS_IDENTITY_FUNCTION}; i=$(identity "$1"); if [ -z "$i" ]; then ! kill -0 "$1" 2>/dev/null; exit; fi; [ "$i" = "$2" ] || exit 0; {PROCESS_KILL}"#
             ),
             identity,
         ),

@@ -145,6 +145,25 @@ fn takes_claude_flags(profile: &AgentProfile) -> bool {
         || program_of(&profile.command)
             .to_ascii_lowercase()
             .contains("claude")
+        // Behind a launcher the app does not know (`mise x -- claude`, `ssh host claude`) the
+        // program is some later word. Leaving the flags out there would let the panel write.
+        || crate::template::split_command(&profile.command)
+            .iter()
+            .any(|token| is_claude_program(token))
+}
+
+/// The word names the Claude Code program, with or without its folder and file ending.
+fn is_claude_program(token: &str) -> bool {
+    let name = token
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(token)
+        .to_ascii_lowercase();
+    let name = [".exe", ".cmd", ".bat", ".ps1"]
+        .iter()
+        .find_map(|ending| name.strip_suffix(ending))
+        .unwrap_or(&name);
+    matches!(name, "claude" | "claude-code")
 }
 
 /// The Cursor command for the chat panel. `--print` alone may write files and run commands, and
@@ -498,6 +517,15 @@ mod tests {
         for claude in [
             AgentProfile {
                 command: "npx @anthropic-ai/claude-code -p {prompt}".to_string(),
+                ..generic.clone()
+            },
+            // Behind a launcher the app does not know.
+            AgentProfile {
+                command: "mise x -- claude -p {prompt}".to_string(),
+                ..generic.clone()
+            },
+            AgentProfile {
+                command: r"ssh host C:\tools\Claude.EXE -p {prompt}".to_string(),
                 ..generic.clone()
             },
             AgentProfile {

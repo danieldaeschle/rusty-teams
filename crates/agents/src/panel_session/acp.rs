@@ -1058,6 +1058,12 @@ async fn spawn_and_initialize(
                 }
             };
 
+            // Default is what a fresh session starts on, before a mode moves it: the same as
+            // what the throwaway session says before a session is reopened.
+            if started_fresh && model_override.is_none() {
+                remember_default_model(&config.profile, &session_result);
+            }
+
             let mode_answer = maybe_select_read_only_mode(
                 &mut writer,
                 &mut stdout_reader,
@@ -1073,13 +1079,20 @@ async fn spawn_and_initialize(
             // what the session is on now, and what the model is picked against.
             let options_after_mode =
                 mode_answer.and_then(|answer| answer.get("configOptions").cloned());
-            let mode_changed_options = options_after_mode.is_some();
-            let mut session_result = session_result;
-            if let (Some(options), Some(result)) =
-                (options_after_mode, session_result.as_object_mut())
+            let mut after_mode = session_result.clone();
+            let mut mode_changed_options = false;
+            if let (Some(options), Some(result)) = (options_after_mode, after_mode.as_object_mut())
             {
                 result.insert("configOptions".to_owned(), options);
+                // An answer that names only the option that changed says nothing about the
+                // models: what the session said before stays.
+                mode_changed_options = has_models(&after_mode) || !has_models(&session_result);
             }
+            let session_result = if mode_changed_options {
+                after_mode
+            } else {
+                session_result
+            };
 
             if let Some(model) = model_override {
                 // An agent known to offer no models is never given one: it could bring it back
@@ -1111,14 +1124,13 @@ async fn spawn_and_initialize(
                     None,
                 )
                 .await?;
-            } else if started_fresh {
-                remember_default_model(&config.profile, &session_result);
             } else if mode_changed_options
                 && let Some(DefaultModel::Named(default)) = known_default_model(&config.profile)
             {
-                // The reopened session was set back to the default before the mode switch, which
-                // may have changed the model again. Nothing is sent when it is still on it.
-                maybe_select_model(
+                // The mode switch may have moved the session off the default, a fresh one and a
+                // reopened one that was set back to it before. Nothing is sent when it is still
+                // on it. An agent that refuses keeps the model of its mode.
+                match maybe_select_model(
                     &mut writer,
                     &mut stdout_reader,
                     &mut line_buf,
@@ -1129,7 +1141,12 @@ async fn spawn_and_initialize(
                     policy,
                     None,
                 )
-                .await?;
+                .await
+                {
+                    Ok(()) => {}
+                    Err(error) if error.is_rejection() && !writer.is_poisoned() => {}
+                    Err(error) => return Err(error),
+                }
             }
 
             let awaiting_first_prompt = started_fresh || !replayed_history;

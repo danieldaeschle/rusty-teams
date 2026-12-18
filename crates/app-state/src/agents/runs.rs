@@ -155,6 +155,10 @@ pub struct AgentRun {
     /// the session until it is.
     #[serde(default)]
     pub unconfirmed_stop: bool,
+    /// The run was stopped and shows as failed only because that stop is not confirmed. Once
+    /// it is, the run is a stopped one again.
+    #[serde(default)]
+    pub failed_by_stop: bool,
     /// [`AgentProfile::destination`] of the API agent that got this run. What continues the run
     /// goes there again or nowhere. `None` for a command's run, and for runs saved before.
     #[serde(default)]
@@ -246,15 +250,9 @@ impl AgentRun {
         self.ended_at = Some(Utc::now());
     }
 
-    /// The state [`Self::mark_stop_unconfirmed`] leaves.
-    fn failed_with_stop_unconfirmed(&self) -> bool {
-        matches!(
-            &self.state,
-            RunState::Failed { message, .. } if *message == tr("agent_run.stop_unconfirmed")
-        )
-    }
-
+    /// A stopped run whose stop is not confirmed: shown as a failure until it is.
     fn mark_stop_unconfirmed(&mut self) {
+        self.failed_by_stop = true;
         let message = tr("agent_run.stop_unconfirmed");
         self.current_step = message.clone();
         self.state = RunState::Failed {
@@ -655,7 +653,9 @@ impl AgentRuns {
             run.process_identity = None;
             // A run that failed only because its stop was not confirmed is a stopped one now.
             // Whatever else it failed with stays.
-            if run.failed_with_stop_unconfirmed() {
+            if std::mem::take(&mut run.failed_by_stop)
+                && matches!(run.state, RunState::Failed { .. })
+            {
                 run.current_step = tr("agents.run.stopped");
                 run.state = RunState::Stopped;
             }
@@ -954,6 +954,7 @@ impl AgentRuns {
             launched_as: None,
             native_session_id,
             unconfirmed_stop: false,
+            failed_by_stop: false,
         });
         if mcp_bridge::endpoint(cx).is_none()
             && let Some(run) = self.run_mut(run_id)

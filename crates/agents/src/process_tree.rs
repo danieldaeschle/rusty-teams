@@ -12,7 +12,7 @@ pub(crate) struct ProcessTree {
     #[cfg(unix)]
     group: Option<u32>,
     #[cfg(windows)]
-    job: job::Held,
+    job: Option<job::Job>,
 }
 
 impl ProcessTree {
@@ -20,8 +20,8 @@ impl ProcessTree {
     ///
     /// `ends_with_app`: what is held does not outlive this app (Windows only). Without it a
     /// later start of the app could not find what a command left behind after it exited, and
-    /// would open its session beside that. Elsewhere the process group is still known then
-    /// (`kill_process_invocation`).
+    /// would open its session beside that. Elsewhere nothing ends it then: the group's id may
+    /// be another program's by that time (see `ProcessMark::Identity`).
     pub(crate) fn of(child: &Child, ends_with_app: bool) -> Self {
         #[cfg(unix)]
         let _ = ends_with_app;
@@ -29,12 +29,14 @@ impl ProcessTree {
             #[cfg(unix)]
             group: child.id(),
             #[cfg(windows)]
-            job: job::Held::of(child, ends_with_app),
+            job: job::Job::holding(child, ends_with_app),
         }
     }
 
     /// Ends what is left. Call it once the command itself is gone and reaped. False when
-    /// something may still run, or when that cannot be told.
+    /// something may still run. A process that could not be held on Windows (it had ended, or
+    /// the app runs where jobs cannot be nested) reads as ended, as it did before jobs were
+    /// used: what was alive was reached by the kill of its tree.
     pub(crate) async fn end(&self) -> bool {
         #[cfg(unix)]
         {
@@ -55,7 +57,7 @@ impl ProcessTree {
         }
         #[cfg(windows)]
         {
-            self.job.end()
+            self.job.as_ref().is_none_or(job::Job::end)
         }
     }
 }
@@ -105,59 +107,20 @@ exit 0"#;
 mod job {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
-    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject,
     };
-    use windows::Win32::System::Threading::WaitForSingleObject;
     use windows::core::PCWSTR;
-
-    /// What became of the try to hold a process.
-    pub(super) enum Held {
-        Job(Job),
-        /// The process had ended before it could be held: so soon it started nothing.
-        Nothing,
-        /// It runs and is not held: what it starts cannot be found once it is gone.
-        Unknown,
-    }
-
-    impl Held {
-        pub(super) fn of(child: &tokio::process::Child, ends_with_app: bool) -> Self {
-            let Some(process) = child.raw_handle().map(HANDLE) else {
-                // Collected already.
-                return Self::Nothing;
-            };
-            match Job::holding(process, ends_with_app) {
-                Some(job) => Self::Job(job),
-                // SAFETY: `child` owns `process`, which is open.
-                None if unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0 => {
-                    Self::Nothing
-                }
-                None => Self::Unknown,
-            }
-        }
-
-        pub(super) fn end(&self) -> bool {
-            match self {
-                Self::Job(job) => job.end(),
-                Self::Nothing => true,
-                Self::Unknown => false,
-            }
-        }
-
-        #[cfg(test)]
-        pub(super) fn is_job(&self) -> bool {
-            matches!(self, Self::Job(_))
-        }
-    }
 
     /// A job object that holds a process and everything it starts.
     pub(super) struct Job(OwnedHandle);
 
     impl Job {
-        fn holding(process: HANDLE, ends_with_app: bool) -> Option<Self> {
+        pub(super) fn holding(child: &tokio::process::Child, ends_with_app: bool) -> Option<Self> {
+            let process = HANDLE(child.raw_handle()?);
             // SAFETY: no attributes and no name are passed. The handle returned is a new one.
             let job = unsafe { CreateJobObjectW(None, PCWSTR::null()) }.ok()?;
             // SAFETY: `job` was just created and is owned by nothing else.
@@ -177,13 +140,12 @@ mod job {
                     )
                 };
             }
-            // SAFETY: both handles are open: `job` is owned here, the caller's child owns
-            // `process`.
+            // SAFETY: both handles are open: `job` is owned here, `child` owns `process`.
             unsafe { AssignProcessToJobObject(job.handle(), process) }.ok()?;
             Some(job)
         }
 
-        fn end(&self) -> bool {
+        pub(super) fn end(&self) -> bool {
             // SAFETY: the job handle is open for as long as `self` lives.
             unsafe { TerminateJobObject(self.handle(), 1) }.is_ok()
         }
@@ -254,18 +216,17 @@ mod tests {
             .is_ok_and(|status| status.success())
     }
 
-    /// Runs the command to its end. Returns its id, its tree and the id of what it left running.
-    async fn left_behind() -> (u32, ProcessTree, String) {
+    /// Runs the command to its end. Returns its tree and the id of what it left running.
+    async fn left_behind() -> (ProcessTree, String) {
         let mut command = command_for(&leaves_one_behind());
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let child = command.spawn().expect("the command starts");
-        let process_id = child.id().expect("the command has an id");
         let tree = ProcessTree::of(&child, true);
         #[cfg(windows)]
-        assert!(tree.job.is_job(), "the command is held in a job");
+        assert!(tree.job.is_some(), "the command is held in a job");
         let output = tokio::time::timeout(Duration::from_secs(60), child.wait_with_output())
             .await
             .expect("the command exits")
@@ -273,7 +234,7 @@ mod tests {
         let left = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         assert!(!left.is_empty(), "the command names what it left running");
         assert!(runs(&left).await, "it outlives the command");
-        (process_id, tree, left)
+        (tree, left)
     }
 
     async fn assert_ends(process_id: &str) {
@@ -288,24 +249,10 @@ mod tests {
 
     #[tokio::test]
     async fn what_a_command_left_running_is_ended_after_it_exited() {
-        let (_, tree, left) = left_behind().await;
+        let (tree, left) = left_behind().await;
         assert!(tree.end().await);
         assert_ends(&left).await;
         // Nothing is left now, which is no failure.
         assert!(tree.end().await);
-    }
-
-    /// The tree is gone with the app that held it. The stop of a later start still reaches the
-    /// group.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn what_an_earlier_start_of_the_app_left_is_ended_through_its_group() {
-        use crate::invocation::{ProcessMark, kill_process_invocation};
-
-        let (process_id, _tree, left) = left_behind().await;
-        let stop = kill_process_invocation(process_id, ProcessMark::Identity("as saved"))
-            .expect("a stop for the saved process");
-        assert!(crate::runner::run_stop_invocation(&stop).await);
-        assert_ends(&left).await;
     }
 }

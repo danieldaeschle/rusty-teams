@@ -338,7 +338,8 @@ impl PanelSessionRegistry {
         }
     }
 
-    /// Returns whether all of `unconfirmed` is saved now. Without a store nothing is.
+    /// Returns whether all of `unconfirmed` is saved now. Without a store there is nothing to
+    /// save it to, and nothing a later start could read.
     fn record_unconfirmed(&mut self, found: impl IntoIterator<Item = (String, String)>) -> bool {
         let known = self.unconfirmed.len();
         self.unconfirmed.extend(found);

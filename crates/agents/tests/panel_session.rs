@@ -2116,20 +2116,26 @@ async fn acp_model_is_picked_against_what_the_mode_switch_left() {
     let dir = tempfile::tempdir().unwrap();
     let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
     // A fresh session starts on gpt-5-mini, and the read-only mode moves it to another model.
-    // The picked model is the one the session started on: it must be set again.
+    // The picked model is the one the session started on: it must be set again. So must the
+    // default, which is what a fresh session starts on.
     let flags = "--config-modes --mode-changes-model";
-    let mut config = acp_session_config(dir.path(), &shim, flags, None);
-    config.model_override = Some("gpt-5-mini".to_owned());
-    let mut session = PanelSession::start(config);
-    let (tx, _rx) = mpsc::unbounded_channel();
-    let asked = "ECHO_PROMPT".to_owned();
-    match session.ask(asked.clone(), asked, tx).await {
-        PanelTurnOutcome::Completed { final_text, .. } => {
-            assert!(final_text.contains("model=gpt-5-mini"), "{final_text}");
+    for model_override in [Some("gpt-5-mini".to_owned()), None] {
+        let mut config = acp_session_config(dir.path(), &shim, flags, None);
+        config.model_override = model_override.clone();
+        let mut session = PanelSession::start(config);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let asked = "ECHO_PROMPT".to_owned();
+        match session.ask(asked.clone(), asked, tx).await {
+            PanelTurnOutcome::Completed { final_text, .. } => {
+                assert!(
+                    final_text.contains("model=gpt-5-mini"),
+                    "{model_override:?}: {final_text}"
+                );
+            }
+            other => panic!("{model_override:?}: expected completion, got {other:?}"),
         }
-        other => panic!("expected completion, got {other:?}"),
+        session.shutdown();
     }
-    session.shutdown();
 }
 
 #[tokio::test]

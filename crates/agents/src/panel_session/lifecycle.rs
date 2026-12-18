@@ -32,7 +32,8 @@ pub(super) struct AgentChild {
     /// Ends the agent inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
     pub(super) wsl_stop: Option<Invocation>,
     /// Ends what the agent started on the host and left running when it exited by itself.
-    /// `None` for a message action, which may leave something running on purpose.
+    /// `None` for the one question of an ACP message action, which may leave something running
+    /// on purpose.
     pub(super) tree: Option<ProcessTree>,
     pub(super) process: PanelProcess,
 }
