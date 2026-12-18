@@ -591,15 +591,17 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Bounds, Context, FontWeight, HighlightStyle, IntoElement,
-        ParentElement as _, Point, Render, Styled as _, TestAppContext, Window, WindowBounds,
-        WindowOptions, div, point, px, size,
+        ParentElement as _, Point, Render, Styled as _, TestAppContext, TextAlign, Window,
+        WindowBounds, WindowOptions, div, point, px, size,
     };
 
     use super::{PillLine, SelectableRichText, pill_lines};
 
     const TEXT: &str = "plain bold link";
 
-    struct Message;
+    struct Message {
+        align: TextAlign,
+    }
 
     impl Render for Message {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -607,7 +609,7 @@ mod tests {
                 font_weight: Some(FontWeight::BOLD),
                 ..Default::default()
             };
-            div().w(px(400.)).child(
+            div().w(px(400.)).text_align(self.align).child(
                 SelectableRichText::new("message", TEXT, vec![(6..10, bold)])
                     .links(vec![(11..15, "https://example.com".to_owned())]),
             )
@@ -615,6 +617,10 @@ mod tests {
     }
 
     fn mount(cx: &mut TestAppContext) -> AnyWindowHandle {
+        mount_aligned(TextAlign::Left, cx)
+    }
+
+    fn mount_aligned(align: TextAlign, cx: &mut TestAppContext) -> AnyWindowHandle {
         cx.update(gpui_kit::init);
         cx.update(|cx| {
             let options = WindowOptions {
@@ -624,7 +630,7 @@ mod tests {
                 })),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Message))
+            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Message { align }))
                 .expect("open test window")
                 .0
         })
@@ -670,6 +676,24 @@ mod tests {
             cx.opened_url().is_some()
         });
         assert!(link_x.is_some());
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/"));
+    }
+
+    #[gpui_kit::test]
+    fn a_link_in_right_aligned_text_opens_where_it_is_drawn(cx: &mut TestAppContext) {
+        let handle = mount_aligned(TextAlign::Right, cx);
+        let click = |x: f32, cx: &mut TestAppContext| {
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.drag(point(px(x), px(8.)), point(px(x), px(8.)), cx);
+            })
+            .unwrap();
+        };
+        for empty_x in (2..200).step_by(6) {
+            click(empty_x as f32, cx);
+        }
+        assert_eq!(cx.opened_url(), None);
+        click(395., cx);
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/"));
     }
 
