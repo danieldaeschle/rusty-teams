@@ -35,6 +35,8 @@ pub const CODE_LINE_TAG: &str = "message/code-line";
 pub const CODE_BLOCK_TAG: &str = "message/code-block";
 pub const CODE_BODY_TAG: &str = "message/code-block-body";
 pub const CODE_LINES_TAG: &str = "message/code-block-lines";
+pub const TABLE_TAG: &str = "message/table";
+pub const TABLE_SCROLL_TAG: &str = "message/table-scroll";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
     render_blocks_with_images(blocks, id, own, cx, &|_, _| None)
@@ -682,18 +684,46 @@ pub fn render_table(
                     }
                 }))
         }));
-    // Only a horizontal delta (shift and wheel, or a trackpad) moves the table: a plain wheel
-    // scrolls the chat.
-    let scroll_id = SharedString::from(format!("{id}-scroll"));
-    div()
-        .id(scroll_id.clone())
-        .max_w_full()
-        .min_w_0()
-        .restrict_scroll_to_axis()
-        .child(table)
-        .overflow_x_scrollbar()
-        .id(scroll_id)
-        .into_any_element()
+    TableScroll {
+        id: SharedString::from(format!("{id}-scroll")).into(),
+        table,
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct TableScroll {
+    id: ElementId,
+    table: Div,
+}
+
+impl RenderOnce for TableScroll {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+            .read(cx)
+            .clone();
+
+        // GPUI measures scroll extent from immediate children. Keep the table directly
+        // inside the viewport so the columns' minimum widths contribute to that extent.
+        div()
+            .id(self.id)
+            .relative()
+            .max_w_full()
+            .min_w_0()
+            .child(
+                div()
+                    .id("viewport")
+                    .flex()
+                    .max_w_full()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&handle)
+                    .debug_selector(|| TABLE_SCROLL_TAG.into())
+                    .child(self.table.flex_none().debug_selector(|| TABLE_TAG.into())),
+            )
+            .horizontal_scrollbar(&handle)
+    }
 }
 
 /// The width a table asks for: every column at its longest line, plus the borders.
