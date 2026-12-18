@@ -335,15 +335,6 @@ fn same_origin(left: &reqwest::Url, right: &reqwest::Url) -> bool {
         && left.port_or_known_default() == right.port_or_known_default()
 }
 
-/// A server that sends `http://` on to `https://` of itself: the key goes to the same host, now
-/// encrypted.
-fn is_https_upgrade(from: &reqwest::Url, to: &reqwest::Url) -> bool {
-    from.scheme().eq_ignore_ascii_case("http")
-        && to.scheme().eq_ignore_ascii_case("https")
-        && from.host_str().map(str::to_ascii_lowercase)
-            == to.host_str().map(str::to_ascii_lowercase)
-}
-
 /// Returns true when `base_url` uses unencrypted `http://` to a non-loopback host.
 pub fn is_non_loopback_http(base_url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base_url.trim()) else {
@@ -372,7 +363,6 @@ fn client(timeout: std::time::Duration) -> Result<reqwest::Client, String> {
         }
         if let Some(initial) = attempt.previous().first()
             && !same_origin(initial, attempt.url())
-            && !is_https_upgrade(initial, attempt.url())
         {
             return attempt.error("cross-origin redirect refused");
         }
@@ -655,9 +645,6 @@ mod tests {
         assert!(!same_origin(&a, &cross_host));
         assert!(!same_origin(&a, &cross_scheme));
         assert!(!same_origin(&a, &cross_port));
-        assert!(is_https_upgrade(&cross_scheme, &a));
-        assert!(!is_https_upgrade(&a, &cross_scheme));
-        assert!(!is_https_upgrade(&cross_scheme, &cross_host));
 
         assert!(!is_non_loopback_http("https://api.example.com/v1"));
         assert!(!is_non_loopback_http("http://localhost:11434/v1"));

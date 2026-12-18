@@ -153,6 +153,10 @@ pub struct AgentRun {
     /// the session until it is.
     #[serde(default)]
     pub unconfirmed_stop: bool,
+    /// [`AgentProfile::destination`] of the API agent that got this run. What continues the run
+    /// goes there again or nowhere. `None` for a command's run, and for runs saved before.
+    #[serde(default)]
+    pub api_destination: Option<String>,
 }
 
 fn launched_by_default() -> bool {
@@ -642,7 +646,8 @@ impl AgentRuns {
         let Some(run) = self.run_mut(run_id) else {
             return;
         };
-        if run.unconfirmed_stop != confirmed {
+        // Nothing to take back, or already known and shown.
+        if confirmed != run.unconfirmed_stop && (confirmed || run.state != RunState::Stopped) {
             return;
         }
         run.unconfirmed_stop = !confirmed;
@@ -919,6 +924,7 @@ impl AgentRuns {
             pending_prompt: inbox.is_none().then(|| prompt.clone()),
             sent_to: options.session.clone(),
             launch_session_id: None,
+            api_destination: None,
             launched: false,
             launched_as: None,
             native_session_id,
@@ -1213,16 +1219,32 @@ impl AgentRuns {
     /// backend (for example an ACP session reassigned to an API agent or another CLI profile).
     ///
     /// An API agent keeps no session: what continues one of its runs (feedback on its draft, a
-    /// wakeup) is a new request to the same agent, as before. A session that a command started is
-    /// never continued by an API agent, which would get the message without having the session.
+    /// wakeup, Retry) is a new request, and it goes only to the agent and the address that got
+    /// the run before it. Without such a run in the session, or when a command started it, the
+    /// message would reach an agent that was never given it.
     fn validate_continuation(&self, run: &AgentRun, profile: &AgentProfile) -> Result<(), String> {
         if run.sent_to.is_none() {
             return Ok(());
         }
-        let started = self.started_run_of(run);
         let compatible = if profile.is_chat() {
-            started.launched_as.is_none() && started.agent_id == profile.id
+            let destination = profile.destination();
+            self.runs
+                .iter()
+                .rev()
+                .find(|earlier| {
+                    earlier.id != run.id && earlier.session_id == run.session_id && earlier.launched
+                })
+                .is_some_and(|earlier| {
+                    earlier.launched_as.is_none()
+                        && earlier.agent_id == profile.id
+                        // Saved before the address was: the agent's id has to do.
+                        && earlier
+                            .api_destination
+                            .as_ref()
+                            .is_none_or(|sent_to| Some(sent_to) == destination.as_ref())
+                })
         } else {
+            let started = self.started_run_of(run);
             let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
             !acp || launched_like(started, profile)
         };
@@ -1287,6 +1309,7 @@ impl AgentRuns {
         if let Some(run) = self.run_mut(run_id) {
             run.launch_session_id = Some(run.session_id.clone());
             run.launched = true;
+            run.api_destination = profile.destination();
         }
         let outcome = runtime::spawn(super::chat_run::run_chat(
             profile,
@@ -1598,6 +1621,9 @@ impl AgentRuns {
                 .get(run_id)
                 .and_then(|run| kills::launch_stop(&self.settings, run));
             self.resume_queue.retain(|queued| *queued != run_id);
+            let process = self
+                .get(run_id)
+                .map(|run| (run.process_id, run.process_identity.clone()));
             self.finish(
                 run_id,
                 Some(RunOutcome {
@@ -1607,6 +1633,17 @@ impl AgentRuns {
                 }),
                 cx,
             );
+            // What ran before the restart is only being stopped now. Saved as not stopped, with
+            // what the stop needs, until that is confirmed: the app may end again first, and the
+            // session must not be used beside a process that is still there.
+            if orphan_stop.is_some() {
+                if let (Some(run), Some((process_id, identity))) = (self.run_mut(run_id), process) {
+                    run.unconfirmed_stop = true;
+                    run.process_id = process_id;
+                    run.process_identity = identity;
+                }
+                self.persist(cx);
+            }
             if was_queued_for_resume {
                 self.run_kill(run_id, orphan_stop, cx);
             }
@@ -1957,6 +1994,51 @@ pub(super) mod tests {
             unconfirmed_stop: true,
             ..finished_run(id)
         }
+    }
+
+    #[gpui_kit::test]
+    fn stopping_a_run_that_waits_to_be_resumed_is_saved_as_not_stopped_until_that_is_known(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, runs) = setup(cx, "definitely-not-a-program");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                runs.runs.push(AgentRun {
+                    state: RunState::Running,
+                    ended_at: None,
+                    unconfirmed_stop: false,
+                    process_id: Some(7),
+                    ..unstoppable_run(1)
+                });
+                runs.resume_queue.push_back(1);
+                runs.stop(1, cx);
+                // Stopped for the user, and saved as it is: the old process is still there.
+                let run = runs.get(1).unwrap();
+                assert_eq!(run.state, RunState::Stopped);
+                assert!(run.unconfirmed_stop);
+                assert_eq!(run.process_id, Some(7));
+                let stored = run_store::load_runs(&app.read(cx).store);
+                assert!(stored.iter().any(|run| run.id == 1 && run.unconfirmed_stop));
+            })
+        });
+        for _ in 0..2000 {
+            cx.run_until_parked();
+            let failed = cx.update(|cx| {
+                matches!(runs.read(cx).get(1).unwrap().state, RunState::Failed { .. })
+            });
+            if failed {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cx.update(|cx| {
+            let run = runs.read(cx).get(1).unwrap().clone();
+            assert!(matches!(
+                run.state,
+                RunState::Failed { ref message, .. } if *message == tr("agent_run.stop_unconfirmed")
+            ));
+            assert!(run.unconfirmed_stop);
+        });
     }
 
     fn wait_for_kills(cx: &mut TestAppContext, runs: &Entity<AgentRuns>, session_id: &str) {
@@ -3425,14 +3507,27 @@ pub(super) mod tests {
                     ..finished_run(id)
                 };
                 runs.runs.push(api_origin);
-                assert_eq!(
-                    runs.validate_continuation(&follow_up(6, "app-sid-2"), &api),
-                    Ok(())
-                );
-                assert_eq!(
-                    runs.validate_continuation(&follow_up(7, "app-sid-1"), &api),
-                    Err(tr("agent_run.agent_changed"))
-                );
+                let changed = Err(tr("agent_run.agent_changed"));
+                let follows = |runs: &AgentRuns, session: &str, agent: &agents::AgentProfile| {
+                    runs.validate_continuation(&follow_up(6, session), agent)
+                };
+                assert_eq!(follows(runs, "app-sid-2", &api), Ok(()));
+                assert_eq!(follows(runs, "app-sid-1", &api), changed);
+                // Without a run before it there is nobody the message was given to.
+                assert_eq!(follows(runs, "app-sid-9", &api), changed);
+                // Another API agent, as after the action was given to it and Retry.
+                let mut other = api.clone();
+                other.id = "api-other".to_owned();
+                assert_eq!(follows(runs, "app-sid-2", &other), changed);
+                // The address the run went to is saved with it: the same one continues it, and
+                // an agent edited to another server does not get what the first one was asked.
+                runs.runs.last_mut().unwrap().api_destination = api.destination();
+                assert!(api.destination().is_some());
+                assert_eq!(follows(runs, "app-sid-2", &api), Ok(()));
+                let mut moved = api.clone();
+                moved.destination_revision += 1;
+                assert_ne!(moved.destination(), api.destination());
+                assert_eq!(follows(runs, "app-sid-2", &moved), changed);
 
                 runs.retry(2, cx).unwrap()
             })

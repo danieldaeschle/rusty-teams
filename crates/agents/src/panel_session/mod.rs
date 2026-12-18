@@ -544,7 +544,7 @@ fn normalized_cli_package(token: &str) -> String {
 }
 
 /// The agents the panel starts in its own way, whatever their command says.
-const PANEL_CLIS: [&str; 12] = [
+const PANEL_CLIS: [&str; 15] = [
     "agent",
     "agy",
     "claude",
@@ -554,9 +554,12 @@ const PANEL_CLIS: [&str; 12] = [
     "gemini",
     "goose",
     "kimi",
+    "kiro",
     "kiro-cli",
     "opencode",
     "openhands",
+    "q",
+    "qwen",
 ];
 
 pub(crate) fn is_panel_cli(program: &str) -> bool {
@@ -615,16 +618,14 @@ fn launcher_target(tokens: &[String], unknown: UnknownOption) -> Option<usize> {
     None
 }
 
-/// Unwraps leading package/environment launchers (`npx -y @openai/codex`, `pnpm dlx ...`,
-/// `env FOO=1 claude`, `bunx ...`, `yarn dlx ...`, `uvx ...`) and returns
-/// `(index_of_target_program, canonical_program_name)`.
-/// If there is no recognized launcher prefix, returns `(0, normalized_program(tokens[0]))`.
+/// The program one launcher runs: `(its index, its canonical name)`, or `(0, the first token's
+/// name)` when the first token is no launcher or what it runs cannot be told.
 ///
 /// A launcher option the app does not know may or may not take a value, so the program after it
-/// cannot be told by its place. Both readings are tried, and one that finds one of [`PANEL_CLIS`]
-/// is believed: such an agent must still be started the panel's way, not as the command says.
-/// [`launcher_prefix`] gives what to pass on in front of it.
-pub(crate) fn unwrap_launcher_command(tokens: &[String]) -> (usize, String) {
+/// cannot be told by its place. Both readings are tried, and one that finds one of [`PANEL_CLIS`],
+/// or another launcher that may start one, is believed: such an agent must still be started the
+/// panel's way, not as the command says.
+fn launched_by(tokens: &[String]) -> (usize, String) {
     let Some(first) = tokens.first() else {
         return (0, String::new());
     };
@@ -640,14 +641,58 @@ pub(crate) fn unwrap_launcher_command(tokens: &[String]) -> (usize, String) {
         .into_iter()
         .filter_map(|unknown| launcher_target(tokens, unknown))
         .map(named)
-        .find(|(_, program)| PANEL_CLIS.contains(&program.as_str()))
+        .find(|(_, program)| is_panel_cli(program) || LAUNCHERS.contains(&program.as_str()))
         .unwrap_or((0, first_norm))
 }
 
-/// What stands between a launcher and the program at `program_idx`, and that program: the
-/// arguments to start it with again. Only the launcher's own words the app knows are kept, so an
+/// Where each program of the command stands, every one started by the one before it, and the
+/// canonical name of the last: `env A=1 npx -y codex` is `[0, 2, 4]` and `codex`. A launcher may
+/// start another one, as often as the command likes.
+fn launcher_chain(tokens: &[String]) -> (Vec<usize>, String) {
+    let mut chain = vec![0];
+    let (mut base, mut name) = (0, String::new());
+    loop {
+        let (index, program) = launched_by(&tokens[base..]);
+        if index == 0 {
+            if chain.len() == 1 {
+                name = program;
+            }
+            return (chain, name);
+        }
+        base += index;
+        chain.push(base);
+        name = program;
+        if !LAUNCHERS.contains(&name.as_str()) {
+            return (chain, name);
+        }
+    }
+}
+
+/// Unwraps leading package/environment launchers (`npx -y @openai/codex`, `pnpm dlx ...`,
+/// `env FOO=1 claude`, `bunx ...`, `yarn dlx ...`, `uvx ...`, also one that starts another) and
+/// returns `(index_of_target_program, canonical_program_name)`.
+/// If there is no recognized launcher prefix, returns `(0, normalized_program(tokens[0]))`.
+/// [`launcher_prefix`] gives what to pass on in front of the program.
+pub(crate) fn unwrap_launcher_command(tokens: &[String]) -> (usize, String) {
+    let (chain, name) = launcher_chain(tokens);
+    (chain.last().copied().unwrap_or(0), name)
+}
+
+/// What stands between the first launcher and the program at `program_idx`, and that program: the
+/// arguments to start it with again. Only the launchers' own words the app knows are kept, so an
 /// option it does not know, and whatever that option takes, never reaches the agent.
 pub(crate) fn launcher_prefix(tokens: &[String], program_idx: usize) -> Vec<String> {
+    let (chain, _) = launcher_chain(tokens);
+    if program_idx == 0 || chain.last() != Some(&program_idx) {
+        return Vec::new();
+    }
+    chain
+        .windows(2)
+        .flat_map(|step| one_launcher_prefix(&tokens[step[0]..], step[1] - step[0]))
+        .collect()
+}
+
+fn one_launcher_prefix(tokens: &[String], program_idx: usize) -> Vec<String> {
     let mut kept = Vec::new();
     let mut index = 1;
     while index < program_idx {
@@ -1741,6 +1786,54 @@ mod tests {
         assert_eq!(
             launcher_prefix(&tokens("pnpm --foo dlx claude"), 3),
             ["dlx", "claude"]
+        );
+
+        // A launcher that starts another one.
+        let (inv, _) = codex::build_codex_app_server_invocation(&commanded(
+            "env CODEX_HOME=/home/me/.codex npx -y @openai/codex exec --skip-git-repo-check -s workspace-write {prompt}",
+        ));
+        assert_eq!(inv.program, "env");
+        assert_eq!(
+            &inv.args[..6],
+            [
+                "CODEX_HOME=/home/me/.codex",
+                "npx",
+                "-y",
+                "@openai/codex",
+                "app-server",
+                "--stdio"
+            ]
+        );
+        assert!(!inv.args.contains(&"workspace-write".to_owned()));
+        assert_eq!(
+            unwrap_launcher_command(&tokens("env A=1 env B=2 env C=3 env D=4 env E=5 codex")),
+            (10, "codex".to_owned())
+        );
+        assert_eq!(
+            asked("env --what npx --prefer-offline -y @google/gemini-cli --yolo -p {prompt}"),
+            "env npx -y @google/gemini-cli -p hi"
+        );
+        assert_eq!(
+            unwrap_launcher_command(&tokens("env A=1 npx --what some-tool")),
+            (2, "npx".to_owned())
+        );
+
+        // Qwen is known too, and a session the command picks itself is not the chat's.
+        assert_eq!(asked("qwen --yolo -p {prompt}"), "qwen -p hi");
+        assert_eq!(asked("gemini --resume -p {prompt}"), "gemini -p hi");
+        assert_eq!(asked("gemini -r latest -p {prompt}"), "gemini -p hi");
+        assert_eq!(
+            asked("opencode run --continue --session abc {prompt}"),
+            "opencode run hi"
+        );
+        assert_eq!(asked("goose run -r -t {prompt}"), "goose run -t hi");
+        assert_eq!(
+            asked("cursor-agent -p --resume abc {prompt}"),
+            "cursor-agent --mode ask -p hi"
+        );
+        assert_eq!(
+            asked("gemini --resume {session_id} -p {prompt}"),
+            "gemini --resume sid-1 -p hi"
         );
     }
 }

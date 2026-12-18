@@ -57,6 +57,68 @@ pub(crate) fn is_cursor_unattended_flag(program: &str, flag: &str) -> bool {
     CURSOR_PROGRAMS.contains(&program) && CURSOR_UNATTENDED_FLAGS.contains(&flag)
 }
 
+/// Options with which an agent picks a session itself: the newest one of the folder, or one by
+/// name. Every chat asks from the same folder, so that would be another chat's. With `true` the
+/// option may be followed by the session's name.
+const SESSION_FLAGS: [(&str, bool); 3] = [
+    ("--resume", true),
+    ("--session", true),
+    ("--continue", false),
+];
+/// The same, for the short forms of one program.
+const PROGRAM_SESSION_FLAGS: [(&[&str], &str, bool); 6] = [
+    (
+        &["claude", "gemini", "qwen", "goose", "kiro-cli", "kiro", "q"],
+        "-r",
+        true,
+    ),
+    (&["claude", "opencode"], "-c", false),
+    (&["opencode"], "-s", true),
+    (&["goose"], "--name", true),
+    (&["goose"], "-n", true),
+    (&["goose"], "--session-id", true),
+];
+
+/// `args` without the options that pick a session the app did not name. One that names the
+/// app's own (`--resume {session_id}`) stays: that session is this chat's.
+fn without_session_choice(program: &str, args: Vec<String>) -> Vec<String> {
+    let mut kept = Vec::with_capacity(args.len());
+    let mut args = args.into_iter().peekable();
+    while let Some(token) = args.next() {
+        // What follows is the prompt, whatever it looks like.
+        if token == "--" {
+            kept.push(token);
+            break;
+        }
+        let name = token
+            .split_once('=')
+            .map_or(token.as_str(), |(name, _)| name);
+        let valued = SESSION_FLAGS
+            .iter()
+            .find(|(flag, _)| *flag == name)
+            .map(|(_, valued)| *valued)
+            .or_else(|| {
+                PROGRAM_SESSION_FLAGS
+                    .iter()
+                    .find(|(programs, flag, _)| programs.contains(&program) && *flag == name)
+                    .map(|(_, _, valued)| *valued)
+            });
+        let own = |value: &str| value.contains("{session_id}");
+        let Some(valued) = valued else {
+            kept.push(token);
+            continue;
+        };
+        if own(&token) || (valued && args.peek().is_some_and(|value| own(value))) {
+            kept.push(token);
+        } else if valued && name == token {
+            // The session's name, if one follows: never another option, never the prompt.
+            args.next_if(|value| !value.starts_with('-') && !value.contains("{prompt}"));
+        }
+    }
+    kept.extend(args);
+    kept
+}
+
 fn program_of(command: &str) -> String {
     let tokens = crate::template::split_command(command);
     crate::panel_session::unwrap_launcher_command(&tokens).1
@@ -84,6 +146,8 @@ fn read_only_cursor(tokens: Vec<String>) -> Vec<String> {
     kept.extend(crate::panel_session::launcher_prefix(&tokens, program_idx));
     let mut tokens = tokens.into_iter().skip(program_idx + 1);
     kept.extend(["--mode", "ask"].map(String::from));
+    let own = without_session_choice("cursor-agent", tokens.by_ref().collect());
+    let mut tokens = own.into_iter();
     while let Some(token) = tokens.next() {
         // What follows is the prompt, whatever it looks like.
         if token == "--" {
@@ -173,9 +237,8 @@ impl AgentAction {
             let mut kept: Vec<String> = tokens.first().cloned().into_iter().collect();
             kept.extend(crate::panel_session::launcher_prefix(&tokens, program_idx));
             let own = tokens.into_iter().skip(program_idx + 1).collect();
-            kept.extend(crate::panel_session::without_unattended_flags(
-                &program, own,
-            ));
+            let own = crate::panel_session::without_unattended_flags(&program, own);
+            kept.extend(without_session_choice(&program, own));
             kept
         } else {
             tokens

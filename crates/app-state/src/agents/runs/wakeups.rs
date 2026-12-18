@@ -240,6 +240,7 @@ impl AgentRuns {
                 inbox: None,
             }),
             launch_session_id: None,
+            api_destination: None,
             launched: false,
             launched_as: None,
             native_session_id: self.native_session_of(session_id),

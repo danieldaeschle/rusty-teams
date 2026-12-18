@@ -57,6 +57,7 @@ fn run_for(
         launched: true,
         sent_to: None,
         launch_session_id: None,
+        api_destination: None,
         launched_as: None,
         native_session_id: None,
         unconfirmed_stop: false,
