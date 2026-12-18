@@ -353,7 +353,7 @@ fn markdown_lines<'a>(text: &str, emoji: &mut impl Iterator<Item = &'a str>) -> 
                         .collect()
                 })
                 .collect();
-            lines.push(table_line(Table::from_rich_rows(rows).with_header_rows(1)));
+            lines.extend(table_lines(rows, 1));
             position += consumed - 1;
             continue;
         }
@@ -389,6 +389,43 @@ fn markdown_lines<'a>(text: &str, emoji: &mut impl Iterator<Item = &'a str>) -> 
         });
     }
     lines
+}
+
+/// A table as one table line, or, when filling its short rows would make it too large
+/// (`Table::fills_within_budget`), as one text line per row with the cells separated by tabs, as
+/// the table's plain text has them. Every cell and its formats stay either way.
+pub(super) fn table_lines(
+    rows: Vec<Vec<(String, Vec<Mark>)>>,
+    header_rows: usize,
+) -> Vec<DraftLine> {
+    if Table::fills_within_budget(&rows) {
+        return vec![table_line(
+            Table::from_rich_rows(rows).with_header_rows(header_rows),
+        )];
+    }
+    rows.into_iter()
+        .filter(|row| !row.is_empty())
+        .map(|row| {
+            let mut line = DraftLine::text("");
+            for (column, (text, marks)) in row.into_iter().enumerate() {
+                if column > 0 {
+                    line.content.push('\t');
+                }
+                let offset = line.content.len();
+                // Same length: the marks keep their offsets.
+                let text = text.replace('\n', " ");
+                line.marks.extend(marks.into_iter().filter_map(|mark| {
+                    let range = range_within(&text, &mark.range)?;
+                    Some(Mark {
+                        range: offset + range.start..offset + range.end,
+                        kind: mark.kind,
+                    })
+                }));
+                line.content.push_str(&text);
+            }
+            line
+        })
+        .collect()
 }
 
 pub(super) fn table_line(table: Table) -> DraftLine {
@@ -750,9 +787,7 @@ impl SpanLines<'_> {
                         .iter()
                         .map(|row| row.iter().map(|cell| cell_content(cell)).collect())
                         .collect();
-                    self.lines.push(table_line(
-                        Table::from_rich_rows(rows).with_header_rows(*header_rows),
-                    ));
+                    self.lines.extend(table_lines(rows, *header_rows));
                     self.open = false;
                 }
                 Span::Image { hosted_content_url }

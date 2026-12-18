@@ -1,6 +1,7 @@
 use super::*;
 
 use super::BULLETS;
+use super::html::table_lines;
 use super::marks::range_within;
 use super::shortcuts::fence_language;
 
@@ -603,6 +604,19 @@ impl Draft {
     /// Puts `lines` in place of `range`. Returns the offset after the inserted content.
     pub fn insert_lines(&mut self, range: Range<usize>, lines: &[DraftLine]) -> usize {
         self.journal = Journal::default();
+        // Tables from outside the draft get equal rows and fitting cell formats, or become text
+        // lines when filling them would make them too large.
+        let fitted: Vec<DraftLine> = lines
+            .iter()
+            .flat_map(|line| match &line.kind {
+                LineKind::Table(table) => {
+                    let (rows, header_rows) = table.fitted_rows();
+                    table_lines(rows, header_rows)
+                }
+                _ => vec![line.clone()],
+            })
+            .collect();
+        let lines = fitted.as_slice();
         let index = self.line_at(range.start);
         let content = self.content_range(index);
         let start = range.start.max(content.start);
@@ -636,14 +650,10 @@ impl Draft {
         let length_before_markers = self.text.len();
         for (position, line) in lines.iter().enumerate() {
             let first_and_kept = position == 0 && !line_was_empty;
-            let kind = match &line.kind {
-                LineKind::Table(table) => LineKind::Table(table.fitted()),
-                kind => kind.clone(),
-            };
-            if first_and_kept || kind == self.lines[index + position] {
+            if first_and_kept || line.kind == self.lines[index + position] {
                 continue;
             }
-            self.set_line_kind(index + position, kind, line.number, 0);
+            self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
         }
         let end =
             (range.start + joined.len() + self.text.len()).saturating_sub(length_before_markers);

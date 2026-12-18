@@ -7,7 +7,7 @@ pub const TABLE_MARK: char = '\u{FFFB}';
 pub const PICKER_COLUMNS: usize = 7;
 pub const PICKER_ROWS: usize = 5;
 const EMPTY_CELL: &str = "&nbsp;";
-/// The most cells `Table::from_rows` creates when it fills short rows.
+/// The most cells filling short rows may create (`Table::fills_within_budget`).
 const MAX_FILLED_CELLS: usize = 100_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -109,20 +109,11 @@ impl Table {
         table
     }
 
-    /// Short rows are filled up to the widest one. Filling never grows the table past
-    /// `MAX_FILLED_CELLS` or the cells it already has: crafted clipboard metadata with one very
-    /// long row loses the columns beyond that, text included, instead of filling every other row
-    /// up to it.
+    /// Short rows are filled up to the widest one. Check `fills_within_budget` first for rows
+    /// from outside the app: one very long row would fill every other row up to it.
     pub fn from_rows(mut rows: Vec<Vec<String>>) -> Table {
         rows.retain(|row| !row.is_empty());
-        let given_cells: usize = rows.iter().map(Vec::len).sum();
-        let allowed_cells = MAX_FILLED_CELLS.max(given_cells);
-        let widest = rows.iter().map(Vec::len).max().unwrap_or(1);
-        let columns = if widest.saturating_mul(rows.len()) > allowed_cells {
-            (allowed_cells / rows.len()).max(1)
-        } else {
-            widest
-        };
+        let columns = rows.iter().map(Vec::len).max().unwrap_or(1);
         for row in &mut rows {
             row.resize(columns, String::new());
         }
@@ -136,9 +127,19 @@ impl Table {
         }
     }
 
-    /// A table from outside the draft (clipboard metadata, a stored message) rebuilt so its
-    /// rows are equally wide and each cell format lies on whole characters of its cell.
-    pub fn fitted(&self) -> Table {
+    /// Whether filling these rows up to the widest stays within `MAX_FILLED_CELLS`, or within
+    /// the cells they already have when those are more.
+    pub fn fills_within_budget<Item>(rows: &[Vec<Item>]) -> bool {
+        let rows = rows.iter().filter(|row| !row.is_empty());
+        let given_cells: usize = rows.clone().map(Vec::len).sum();
+        let widest = rows.clone().map(Vec::len).max().unwrap_or(0);
+        widest.saturating_mul(rows.count()) <= MAX_FILLED_CELLS.max(given_cells)
+    }
+
+    /// The rows of a table from outside the draft (clipboard metadata, a stored message) with
+    /// each cell format on whole characters of its cell, and the header rows among them. Rows
+    /// may still differ in width: `from_rich_rows` fills them.
+    pub fn fitted_rows(&self) -> (Vec<Vec<(String, Vec<Mark>)>>, usize) {
         let rows = self
             .rows
             .iter()
@@ -170,7 +171,7 @@ impl Table {
             .take(self.header_rows)
             .filter(|row| !row.is_empty())
             .count();
-        Table::from_rich_rows(rows).with_header_rows(header_rows)
+        (rows, header_rows)
     }
 
     pub fn with_header_rows(mut self, header_rows: usize) -> Table {
@@ -563,16 +564,16 @@ mod tests {
     }
 
     #[test]
-    fn short_rows_are_filled_but_one_huge_row_does_not_fill_every_other_row() {
-        let small = Table::from_rows(vec![vec!["a".into()], vec!["b".into(), "c".into()]]);
-        assert_eq!(small.rows, [["a", ""], ["b", "c"]]);
+    fn small_ragged_rows_fit_the_budget_but_one_huge_row_does_not() {
+        let small = vec![vec!["a".to_owned()], vec!["b".to_owned(), "c".to_owned()]];
+        assert!(Table::fills_within_budget(&small));
+        assert_eq!(Table::from_rows(small).rows, [["a", ""], ["b", "c"]]);
 
-        let mut rows = vec![vec!["x".to_owned()]; 49_999];
-        rows.push(vec!["y".to_owned(); 50_000]);
-        let table = Table::from_rows(rows);
-        assert_eq!(table.row_count(), 50_000);
-        assert_eq!(table.column_count(), 2);
-        assert!(table.rows.iter().all(|row| row.len() == 2));
+        let mut huge = vec![vec!["x".to_owned()]; 49_999];
+        huge.push(vec!["y".to_owned(); 50_000]);
+        assert!(!Table::fills_within_budget(&huge));
+        let square = vec![vec!["x".to_owned(); 400]; 400];
+        assert!(Table::fills_within_budget(&square));
     }
 
     #[test]
@@ -582,7 +583,9 @@ mod tests {
             marks: Vec::new(),
             header_rows: 2,
         };
-        let fitted = table.fitted();
+        let (rows, header_rows) = table.fitted_rows();
+        assert_eq!(header_rows, 1);
+        let fitted = Table::from_rich_rows(rows).with_header_rows(header_rows);
         assert_eq!(fitted.rows, [["H"], ["B"]]);
         assert_eq!(fitted.header_rows(), 1);
     }

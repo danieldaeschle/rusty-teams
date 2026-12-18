@@ -1107,3 +1107,29 @@ fn an_empty_or_reversed_mark_range_stays_empty_instead_of_growing_to_a_character
     assert_eq!(range_within("😀", &(2..1)), None);
     assert_eq!(range_within("é", &(1..2)), Some(0..2));
 }
+
+#[test]
+fn a_pasted_table_too_large_to_fill_becomes_text_lines_with_every_cell() {
+    let mut long_row: Vec<String> = (0..100_000).map(|cell| cell.to_string()).collect();
+    long_row[1] = "bold".into();
+    let table = serde_json::json!({
+        "rows": [long_row, ["z"]],
+        "marks": [[[], [{"range": {"start": 0, "end": 4}, "kind": "Bold"}]]],
+    });
+    let line = serde_json::json!({
+        "kind": {"Table": table},
+        "number": null,
+        "content": "\u{FFFB}",
+        "marks": [],
+    });
+    let lines: Vec<DraftLine> = serde_json::from_value(serde_json::json!([line])).unwrap();
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &lines);
+    assert!(!draft.lines().iter().any(LineKind::is_table));
+    let rows: Vec<&str> = draft.text().split('\n').collect();
+    assert_eq!(rows[1], "z");
+    assert_eq!(rows[0].split('\t').count(), 100_000);
+    assert!(rows[0].starts_with("0\tbold\t2\t"));
+    assert!(rows[0].ends_with("\t99999"));
+    assert!(draft.to_html().starts_with("0\t<b>bold</b>\t2"));
+}
