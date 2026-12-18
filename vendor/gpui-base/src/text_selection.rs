@@ -3732,31 +3732,41 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_participant_registered_before_the_anchor_moves_sees_its_new_place(
+    fn every_participant_sees_the_anchor_where_it_is_now_whatever_the_order(
         cx: &mut TestAppContext,
     ) {
         cx.update(|cx| {
             let mut selection_state = WindowSelectionState::default();
             let scope = TextSelectionScopeId::default();
             let first = FakeParticipant::new("first", cx);
-            let second = FakeParticipant::new("second", cx);
+            let middle = FakeParticipant::new("middle", cx);
+            let last = FakeParticipant::new("last", cx);
+            let outside = FakeParticipant::new("outside", cx);
             first.register(&mut selection_state, 0., scope, 0, cx);
-            second.register(&mut selection_state, 20., scope, 1, cx);
+            middle.register(&mut selection_state, 20., scope, 1, cx);
+            last.register(&mut selection_state, 40., scope, 3, cx);
+            outside.register(&mut selection_state, 60., scope, 4, cx);
             selection_state.begin(point(px(1.), px(1.)), false, cx);
-            selection_state.update(point(px(1.), px(25.)), cx);
+            selection_state.update(point(px(1.), px(45.)), cx);
 
-            second.register(&mut selection_state, 20., scope, 1, cx);
+            let late = FakeParticipant::new("late", cx);
+            middle.register(&mut selection_state, 20., scope, 1, cx);
+            outside.register(&mut selection_state, 60., scope, 4, cx);
             first.register(&mut selection_state, 5., scope, 0, cx);
+            late.register(&mut selection_state, 30., scope, 2, cx);
 
-            let anchor = |snapshot: Option<TextSelectionSnapshot>| {
-                snapshot
-                    .and_then(|snapshot| snapshot.window_points())
-                    .map(|points| points.anchor())
+            let seen = |participant: &FakeParticipant| {
+                participant.selection.snapshot(cx).map(|snapshot| {
+                    (
+                        snapshot.window_points().map(|points| points.anchor()),
+                        snapshot.coverage,
+                    )
+                })
             };
-            assert_eq!(
-                anchor(second.selection.snapshot(cx)),
-                Some(point(px(1.), px(6.)))
-            );
+            let full = Some((Some(point(px(1.), px(6.))), TextSelectionCoverage::Full));
+            assert_eq!(seen(&middle), full);
+            assert_eq!(seen(&late), full);
+            assert_eq!(seen(&outside), None);
         });
     }
 
