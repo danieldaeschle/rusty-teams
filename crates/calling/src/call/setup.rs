@@ -232,6 +232,8 @@ pub(super) async fn prepare(
     let mic = match warm_microphone {
         _ if !audio.microphone_pending => MicStart::settled(),
         Some(warm) => MicStart::opening(warm),
+        // The unmute of the join dialog can arrive during the requests above.
+        None if control.unmute_waits() => MicStart::opening(WarmMicrophone::start(&options.input)),
         None => MicStart::released(),
     };
     control.send(CallUpdate::ListenOnly(audio.listen_only));

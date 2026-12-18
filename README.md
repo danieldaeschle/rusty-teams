@@ -23,22 +23,24 @@
 
 ## Install
 
-Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
-
-On macOS you can also install it with Homebrew. `brew upgrade` then picks up new releases:
-
 ```sh
+# Linux and macOS (recommended)
+curl -fsSL https://rusty-teams.app/install.sh | sh
+
+# macOS with Homebrew
 brew tap danieldaeschle/rusty-teams https://github.com/danieldaeschle/rusty-teams
 brew install --cask danieldaeschle/rusty-teams/rusty-teams
+
+# Nightly build of main
+curl -fsSL https://rusty-teams.app/install.sh | sh -s -- --nightly
 ```
 
-The macOS app is not notarized yet ([#876](https://github.com/danieldaeschle/rusty-teams/issues/876)), so on the first start macOS blocks it. Allow it under System Settings > Privacy & Security > Open Anyway.
+On Windows, run the installer from [Releases](https://github.com/danieldaeschle/rusty-teams/releases). Then sign in with your work account: nothing to register, so it works in company tenants too.
 
-- Works in company tenants: just sign in with your work account. Nothing to register, it uses the Teams web app your account may already use.
-- Starts from a local cache, then syncs live over the Teams realtime socket.
-- Never sees your password. The Microsoft session stays in the sign-in browser profile; Google Calendar refresh tokens go to the OS keyring.
+> [!NOTE]
+> The macOS app is not notarized yet ([#876](https://github.com/danieldaeschle/rusty-teams/issues/876)), so macOS blocks the first start. Allow it under System Settings > Privacy & Security > Open Anyway.
 
-Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>`. A nightly updates to newer nightlies and then to the next release.
+A nightly updates to newer nightlies and then to the next release. Homebrew installs update with `brew upgrade`.
 
 ## Features
 
@@ -152,6 +154,8 @@ Release builds include an OAuth client. To use your own, paste its client ID and
 ## How it works
 
 Rusty Teams signs you in through a hidden Teams web page and borrows that page's tokens for its API calls.
+
+It never sees your password: the Microsoft session stays in the sign-in browser profile, and Google Calendar refresh tokens go to the OS keyring. The app starts from a local cache, then syncs live over the Teams realtime socket.
 
 ```text
 ┌─ Rusty Teams (Rust) ─────────────────────────────────────────────┐

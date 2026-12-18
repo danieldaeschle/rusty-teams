@@ -65,17 +65,12 @@ pub mod wmf {
         ApiBackend, CameraControl, CameraFormat, CameraIndex, CameraInfo, ControlValueDescription,
         ControlValueSetter, FrameFormat, KnownCameraControl, KnownCameraControlFlag, Resolution,
     };
-    use once_cell::sync::Lazy;
+    use once_cell::sync::OnceCell;
     use std::ffi::c_void;
     use std::{
         borrow::Cow,
         cell::Cell,
-        mem::{ManuallyDrop, MaybeUninit},
-        slice::from_raw_parts,
-        sync::{
-            atomic::{AtomicBool, AtomicUsize, Ordering},
-            Arc,
-        },
+        mem::MaybeUninit,
         time::Duration,
     };
     use windows::Win32::Media::DirectShow::{CameraControl_Flags_Auto, CameraControl_Flags_Manual};
@@ -107,16 +102,9 @@ pub mod wmf {
                     MF_MT_SUBTYPE, MF_READWRITE_DISABLE_CONVERTERS,
                 },
             },
-            System::Com::{CoInitializeEx, CoUninitialize, COINIT},
+            System::Com::{CoIncrementMTAUsage, CoTaskMemFree},
         },
     };
-
-    static INITIALIZED: Lazy<Arc<AtomicBool>> = Lazy::new(|| Arc::new(AtomicBool::new(false)));
-    static CAMERA_REFCNT: Lazy<Arc<AtomicUsize>> = Lazy::new(|| Arc::new(AtomicUsize::new(0)));
-
-    // See: https://stackoverflow.com/questions/80160/what-does-coinit-speed-over-memory-do
-    const CO_INIT_APARTMENT_THREADED: COINIT = COINIT(0x2);
-    const CO_INIT_DISABLE_OLE1DDE: COINIT = COINIT(0x4);
 
     // See: https://gix.github.io/media-types/#major-types
     const MF_VIDEO_FORMAT_YUY2: GUID = GUID::from_values(
@@ -211,50 +199,55 @@ pub mod wmf {
         unsafe { media_type.GetUINT64(&MF_MT_FRAME_RATE) }.map_or(0, crate::rounded_rate)
     }
 
-    pub fn initialize_mf() -> Result<(), NokhwaError> {
-        if !(INITIALIZED.load(Ordering::SeqCst)) {
-            if let Err(why) = unsafe {
-                CoInitializeEx(None, CO_INIT_APARTMENT_THREADED | CO_INIT_DISABLE_OLE1DDE).ok()
-            } {
-                return Err(NokhwaError::InitializeError {
-                    backend: ApiBackend::MediaFoundation,
-                    error: why.to_string(),
-                });
-            }
+    /// rusty-teams patch: Media Foundation is in use while this lives. `MFStartup` and `MFShutdown`
+    /// count, so every camera and every listing holds its own session. Upstream kept one flag and
+    /// its own camera count: closing one camera could shut Media Foundation down while another
+    /// was being opened.
+    struct MfSession;
 
-            if let Err(why) = unsafe { MFStartup(MF_API_VERSION, MFSTARTUP_NOSOCKET) } {
-                unsafe {
-                    CoUninitialize();
-                }
-                return Err(NokhwaError::InitializeError {
-                    backend: ApiBackend::MediaFoundation,
-                    error: why.to_string(),
-                });
-            }
-            INITIALIZED.store(true, Ordering::SeqCst);
+    impl MfSession {
+        fn start() -> Result<Self, NokhwaError> {
+            // Cameras are opened and closed on changing threads. Upstream initialised COM on the
+            // first one and uninitialised it on the last one. This keeps the multithreaded
+            // apartment for the whole process, for every thread that has no own one.
+            static COM: OnceCell<()> = OnceCell::new();
+            let failed = |why: windows::core::Error| NokhwaError::InitializeError {
+                backend: ApiBackend::MediaFoundation,
+                error: why.to_string(),
+            };
+            COM.get_or_try_init(|| unsafe { CoIncrementMTAUsage() }.map(|_| ()))
+                .map_err(failed)?;
+            unsafe { MFStartup(MF_API_VERSION, MFSTARTUP_NOSOCKET) }.map_err(failed)?;
+            Ok(Self)
         }
-        Ok(())
     }
 
-    pub fn de_initialize_mf() -> Result<(), NokhwaError> {
-        if INITIALIZED.load(Ordering::SeqCst) {
+    impl Drop for MfSession {
+        fn drop(&mut self) {
+            let _ = unsafe { MFShutdown() };
+        }
+    }
+
+    /// rusty-teams patch: an activated camera. It stays reserved until it is shut down, releasing
+    /// the references is not enough. Upstream skipped that when opening failed after the
+    /// activation.
+    struct CameraSource {
+        activate: IMFActivate,
+        source: IMFMediaSource,
+    }
+
+    impl Drop for CameraSource {
+        fn drop(&mut self) {
+            // The source reader may have shut the source down already, then these only return an
+            // error.
             unsafe {
-                if let Err(why) = MFShutdown() {
-                    return Err(NokhwaError::ShutdownError {
-                        backend: ApiBackend::MediaFoundation,
-                        error: why.to_string(),
-                    });
-                }
-                CoUninitialize();
-                INITIALIZED.store(false, Ordering::SeqCst);
+                let _ = self.source.Shutdown();
+                let _ = self.activate.ShutdownObject();
             }
         }
-        Ok(())
     }
 
-    fn query_activate_pointers() -> Result<Vec<IMFActivate>, NokhwaError> {
-        initialize_mf()?;
-
+    fn query_activate_pointers(_session: &MfSession) -> Result<Vec<IMFActivate>, NokhwaError> {
         let mut attributes: Option<IMFAttributes> = None;
         if let Err(why) = unsafe { MFCreateAttributes(&mut attributes, 1) } {
             return Err(NokhwaError::GetPropertyError {
@@ -290,29 +283,26 @@ pub mod wmf {
         };
 
         let mut count: u32 = 0;
-        let mut unused_mf_activate: MaybeUninit<*mut Option<IMFActivate>> = MaybeUninit::uninit();
+        let mut activates: *mut Option<IMFActivate> = std::ptr::null_mut();
 
-        if let Err(why) =
-            unsafe { MFEnumDeviceSources(&attributes, unused_mf_activate.as_mut_ptr(), &mut count) }
-        {
+        if let Err(why) = unsafe { MFEnumDeviceSources(&attributes, &mut activates, &mut count) } {
             return Err(NokhwaError::StructureError {
                 structure: "MFEnumDeviceSources".to_string(),
                 error: why.to_string(),
             });
         }
 
+        // rusty-teams patch: the caller owns the array and each reference in it. Upstream cloned
+        // the references and leaked both.
         let mut device_list = vec![];
-        if count == 0 {
-            return Ok(device_list);
-        }
-
-        unsafe { from_raw_parts(unused_mf_activate.assume_init(), count as usize) }
-            .iter()
-            .for_each(|pointer| {
-                if let Some(imf_activate) = pointer {
-                    device_list.push(imf_activate.clone());
+        if !activates.is_null() {
+            unsafe {
+                for index in 0..count as usize {
+                    device_list.extend(activates.add(index).read());
                 }
-            });
+                CoTaskMemFree(Some(activates.cast::<c_void>().cast_const()));
+            }
+        }
 
         Ok(device_list)
     }
@@ -391,9 +381,10 @@ pub mod wmf {
     }
 
     pub fn query_media_foundation_descriptors() -> Result<Vec<CameraInfo>, NokhwaError> {
+        let session = MfSession::start()?;
         let mut device_list = vec![];
 
-        for (index, activate_ptr) in query_activate_pointers()?.into_iter().enumerate() {
+        for (index, activate_ptr) in query_activate_pointers(&session)?.into_iter().enumerate() {
             device_list.push(activate_to_descriptors(
                 CameraIndex::Index(index as u32),
                 &activate_ptr,
@@ -448,43 +439,47 @@ pub mod wmf {
         is_open: Cell<bool>,
         device_specifier: CameraInfo,
         device_format: CameraFormat,
-        // rusty-teams patch: released in `drop`, before Media Foundation shuts down.
-        source_reader: ManuallyDrop<IMFSourceReader>,
+        source_reader: IMFSourceReader,
         /// Wallclock instant captured when the stream was started.
         /// MF sample timestamps are relative to stream start, so
         /// `stream_epoch + sample_time` gives us an absolute wallclock.
         stream_epoch: Option<Duration>,
         // rusty-teams patch: the reader reported an error or the end of the stream.
         stream_ended: bool,
+        // rusty-teams patch: fields drop in this order, so the reader above goes first, then the
+        // camera is shut down, then Media Foundation.
+        _camera: CameraSource,
+        _session: MfSession,
     }
 
     impl MediaFoundationDevice {
         pub fn new(index: CameraIndex) -> Result<Self, NokhwaError> {
-            initialize_mf()?;
             match index {
                 CameraIndex::Index(i) => {
-                    let (media_source, device_descriptor) =
-                        match query_activate_pointers()?.into_iter().nth(i as usize) {
-                            Some(activate) => {
-                                match unsafe { activate.ActivateObject::<IMFMediaSource>() } {
-                                    Ok(media_source) => {
-                                        (media_source, activate_to_descriptors(index, &activate)?)
-                                    }
-                                    Err(why) => {
-                                        return Err(NokhwaError::OpenDeviceError(
-                                            index.to_string(),
-                                            why.to_string(),
-                                        ))
-                                    }
-                                }
-                            }
-                            None => {
-                                return Err(NokhwaError::OpenDeviceError(
-                                    index.to_string(),
-                                    "No device".to_string(),
-                                ))
-                            }
-                        };
+                    // rusty-teams patch: declared first, so it also ends last when opening fails.
+                    let session = MfSession::start()?;
+                    let activate = match query_activate_pointers(&session)?
+                        .into_iter()
+                        .nth(i as usize)
+                    {
+                        Some(activate) => activate,
+                        None => {
+                            return Err(NokhwaError::OpenDeviceError(
+                                index.to_string(),
+                                "No device".to_string(),
+                            ))
+                        }
+                    };
+                    let device_descriptor = activate_to_descriptors(index.clone(), &activate)?;
+                    let camera = match unsafe { activate.ActivateObject::<IMFMediaSource>() } {
+                        Ok(source) => CameraSource { activate, source },
+                        Err(why) => {
+                            return Err(NokhwaError::OpenDeviceError(
+                                index.to_string(),
+                                why.to_string(),
+                            ))
+                        }
+                    };
 
                     let source_reader_attr = {
                         let attr = match {
@@ -521,7 +516,7 @@ pub mod wmf {
                     };
 
                     let source_reader = match unsafe {
-                        MFCreateSourceReaderFromMediaSource(&media_source, &source_reader_attr)
+                        MFCreateSourceReaderFromMediaSource(&camera.source, &source_reader_attr)
                     } {
                         Ok(sr) => sr,
                         Err(why) => {
@@ -532,16 +527,15 @@ pub mod wmf {
                         }
                     };
 
-                    // increment refcnt
-                    CAMERA_REFCNT.store(CAMERA_REFCNT.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
-
                     Ok(MediaFoundationDevice {
                         is_open: Cell::new(false),
                         device_specifier: device_descriptor,
                         device_format: CameraFormat::default(),
-                        source_reader: ManuallyDrop::new(source_reader),
+                        source_reader,
                         stream_epoch: None,
                         stream_ended: false,
+                        _camera: camera,
+                        _session: session,
                     })
                 }
                 CameraIndex::String(s) => {
@@ -1220,18 +1214,6 @@ pub mod wmf {
                     .Flush(MEDIA_FOUNDATION_FIRST_VIDEO_STREAM)
                     .is_ok()
                 {}
-                // rusty-teams patch: releasing the reader shuts the camera down. As a plain field
-                // it was released only after `MFShutdown` and `CoUninitialize` below.
-                ManuallyDrop::drop(&mut self.source_reader);
-
-                // decrement refcnt
-                if CAMERA_REFCNT.load(Ordering::SeqCst) > 0 {
-                    CAMERA_REFCNT.store(CAMERA_REFCNT.load(Ordering::SeqCst) - 1, Ordering::SeqCst);
-                }
-                if CAMERA_REFCNT.load(Ordering::SeqCst) == 0 {
-                    #[allow(clippy::let_underscore_drop)]
-                    let _ = de_initialize_mf();
-                }
             }
         }
     }
@@ -1249,18 +1231,6 @@ pub mod wmf {
         KnownCameraControl,
     };
     use std::{borrow::Cow, time::Duration};
-
-    pub fn initialize_mf() -> Result<(), NokhwaError> {
-        Err(NokhwaError::NotImplementedError(
-            "Not on windows".to_string(),
-        ))
-    }
-
-    pub fn de_initialize_mf() -> Result<(), NokhwaError> {
-        Err(NokhwaError::NotImplementedError(
-            "Not on windows".to_string(),
-        ))
-    }
 
     pub fn query_msmf() -> Result<Vec<CameraInfo>, NokhwaError> {
         Err(NokhwaError::NotImplementedError(

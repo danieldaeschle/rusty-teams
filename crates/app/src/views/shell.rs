@@ -349,11 +349,11 @@ fn shell_event(event: &AppEvent) -> bool {
 
 impl AppShell {
     #[cfg(test)]
-    #[cfg(test)]
     pub(crate) fn switcher_open(&self) -> bool {
         self.switcher.is_some()
     }
 
+    #[cfg(test)]
     pub(crate) fn set_update_status(&mut self, update: UpdateStatus, cx: &mut Context<Self>) {
         self.update = update;
         cx.notify();
