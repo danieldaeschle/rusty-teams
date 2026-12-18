@@ -167,6 +167,9 @@ pub struct Roster {
     members: Vec<Member>,
     snapshot_sequence: Option<u64>,
     departed_versions: BTreeMap<String, u64>,
+    /// Present people a partial answer listed: updates at or below its sequence number are
+    /// older than the answer's state for them.
+    listed_floors: BTreeMap<String, u64>,
     pub lobby_count: u32,
 }
 
@@ -257,6 +260,13 @@ impl Roster {
             if known.is_some_and(|index| self.members[index].version > version) {
                 continue;
             }
+            if self
+                .listed_floors
+                .get(mri)
+                .is_some_and(|floor| version <= *floor)
+            {
+                continue;
+            }
             if state != Some(ACTIVE) {
                 if departed && version > 0 {
                     self.departed_versions.insert(mri.clone(), version);
@@ -267,6 +277,7 @@ impl Roster {
                 continue;
             }
             self.departed_versions.remove(mri);
+            self.listed_floors.remove(mri);
             let member = member_from(
                 mri,
                 participant,
@@ -317,6 +328,7 @@ impl Roster {
             let floor = self.snapshot_sequence.unwrap_or_default().max(sequence);
             self.snapshot_sequence = Some(floor);
             self.departed_versions.retain(|_, version| *version > floor);
+            self.listed_floors.retain(|_, version| *version > floor);
         }
         self.members != before || self.lobby_count != old_lobby_count
     }
@@ -333,8 +345,11 @@ impl Roster {
             return;
         };
         for mri in listed.keys() {
-            match self.members.iter_mut().find(|member| &member.mri == mri) {
-                Some(member) => member.version = member.version.max(sequence),
+            match self.members.iter().find(|member| &member.mri == mri) {
+                Some(_) => {
+                    let listed = self.listed_floors.entry(mri.clone()).or_default();
+                    *listed = (*listed).max(sequence);
+                }
                 None => {
                     let left = self.departed_versions.entry(mri.clone()).or_default();
                     *left = (*left).max(sequence);
@@ -908,7 +923,14 @@ mod tests {
         // My own older state cannot replace the answer's either.
         let old_me = delta(json!({"me": participant("Me", 8, ACTIVE, false, 101)}));
         assert!(!roster.apply(&old_me));
+        // Nor one at the answer's own sequence number.
+        let same_me = delta(json!({"me": participant("Me", 9, ACTIVE, false, 101)}));
+        assert!(!roster.apply(&same_me));
         assert!(roster.members()[0].in_lobby);
+        // A newer update of mine still counts.
+        let new_me = delta(json!({"me": participant("Me", 10, ACTIVE, false, 101)}));
+        assert!(roster.apply(&new_me));
+        assert!(!roster.members()[0].in_lobby);
         // Someone the answer left out still comes in, and newer updates still count.
         let bob = delta(json!({"bob": participant("Bob", 6, ACTIVE, false, 301)}));
         assert!(roster.apply(&bob));
