@@ -1316,6 +1316,7 @@ fn a_pasted_page_background_is_not_a_highlight() {
         "color: #e6e6e6; background-color: #1f1f1f",
         "color: #93a1a1; background-color: #002b36",
         "color: white; background: rgba(0, 0, 0, 0)",
+        "background-color: rgba(255, 255, 0, 0)",
         "color: #808080",
         "background: gray; mso-highlight: gray",
     ] {
@@ -1355,5 +1356,14 @@ fn pasted_colours_snap_to_the_teams_palettes() {
         )),
         "<a href=\"https://example.com\">link</a> \
          <span style=\"background-color:#E5F18F;\">a b</span>"
+    );
+    // Neighbours that snap to one colour become one span; `<mark>` is yellow.
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"background:#ffff00\">a</span>\
+             <span style=\"background:#fefe00\">b</span><mark>c</mark>"
+        )),
+        "<a href=\"https://example.com\">link</a> \
+         <span style=\"background-color:#E5F18F;\">abc</span>"
     );
 }

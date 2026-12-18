@@ -904,6 +904,18 @@ pub fn parse_color(value: &str) -> Option<u32> {
         .or_else(|| value.strip_prefix("rgb("))
         .and_then(|rest| rest.strip_suffix(')'))
     {
+        // Fully transparent is no colour, as in a browser.
+        if arguments.split(',').nth(3).is_some_and(|alpha| {
+            let alpha = alpha.trim();
+            alpha
+                .strip_suffix('%')
+                .unwrap_or(alpha)
+                .trim()
+                .parse::<f32>()
+                == Ok(0.)
+        }) {
+            return None;
+        }
         let channels: Vec<u32> = arguments
             .split(',')
             .take(3)
@@ -1300,6 +1312,15 @@ mod tests {
             children.contains(&Span::Text(format!(" {expected}"))),
             "{children:?}"
         );
+    }
+
+    #[test]
+    fn word_highlight_names_and_transparent_colours_parse() {
+        assert_eq!(parse_color("silver"), Some(0xc0c0c0));
+        assert_eq!(parse_color("Navy"), Some(0x000080));
+        assert_eq!(parse_color("rgba(255, 255, 0, 0)"), None);
+        assert_eq!(parse_color("rgba(255, 255, 0, 0%)"), None);
+        assert_eq!(parse_color("rgba(255, 255, 0, 0.5)"), Some(0xffff00));
     }
 
     /// French sets a no-break space or a narrow one before `?`; neither becomes a plain

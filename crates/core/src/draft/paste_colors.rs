@@ -4,12 +4,12 @@
 //! paste style normalizer.
 
 /// The compose font colours, in Teams' order.
-const FONT_COLORS: [u32; 8] = [
+pub const FONT_COLORS: [u32; 8] = [
     0xB6424C, 0xCD5937, 0xFDC030, 0xBDCB4C, 0x2B9B62, 0x37797B, 0x1E53A3, 0xA5397A,
 ];
 
 /// The compose highlight colours, in Teams' order.
-const HIGHLIGHT_COLORS: [u32; 8] = [
+pub const HIGHLIGHT_COLORS: [u32; 8] = [
     0xDF9299, 0xF4A593, 0xFDD472, 0xE5F18F, 0x82CDA8, 0x9DD9DB, 0xC7D4E8, 0xEBD3E1,
 ];
 
@@ -23,9 +23,6 @@ const PAGE_BACKGROUNDS: [u32; 26] = [
 const MAX_DISTANCE: f64 = 15.;
 
 pub(super) fn text_color(color: u32) -> Option<u32> {
-    if FONT_COLORS.contains(&color) {
-        return Some(color);
-    }
     nearest(color, &FONT_COLORS)
 }
 
@@ -37,10 +34,10 @@ pub(super) fn highlight(color: u32) -> Option<u32> {
 }
 
 fn nearest(color: u32, palette: &[u32]) -> Option<u32> {
-    let lab = lab(color);
+    let pasted = lab(color);
     palette
         .iter()
-        .map(|&candidate| (candidate, distance(lab, self::lab(candidate))))
+        .map(|&candidate| (candidate, distance(pasted, lab(candidate))))
         .min_by(|left, right| left.1.total_cmp(&right.1))
         .filter(|(_, distance)| *distance <= MAX_DISTANCE)
         .map(|(candidate, _)| candidate)
