@@ -763,7 +763,7 @@ impl AgentRuns {
 
     /// Refused, with a notice, while an agent works in the session: this is the last look before
     /// the terminal starts, and the request may have waited for a stop. A run that has not started
-    /// yet does not count.
+    /// yet does not count. False too when the terminal could not be started.
     fn open_terminal(&self, run: &AgentRun, cx: &mut App) -> bool {
         let working = self.runs.iter().any(|other| {
             other.session_id == run.session_id && other.is_running() && !other.is_queued()
@@ -785,8 +785,7 @@ impl AgentRuns {
         }
         let started = self.started_run_of(run);
         let session_id = started.agent_session_id();
-        open_run_session(started, session_id.unwrap_or_default(), &self.settings, cx);
-        true
+        open_run_session(started, session_id.unwrap_or_default(), &self.settings, cx)
     }
 
     pub fn for_conversation<'a>(
@@ -1808,10 +1807,17 @@ pub(super) mod tests {
     }
 
     fn fake_settings(command: &str) -> AgentSettings {
+        // A terminal that starts everywhere and ends at once.
+        let terminal = if cfg!(windows) {
+            "cmd /c rem {session_id}"
+        } else {
+            "true {session_id}"
+        };
         let profile = AgentProfile {
             id: "fake".to_owned(),
             name: "Fake".to_owned(),
             command: command.to_owned(),
+            open_session_command: terminal.to_owned(),
             ..AgentProfile::default()
         };
         let action = AgentAction {
@@ -2223,7 +2229,6 @@ pub(super) mod tests {
                     ..on_session(3)
                 };
                 runs.runs.extend([stopped, on_session(2), waiting]);
-                runs.settings.agents[0].open_session_command = "terminal {session_id}".to_owned();
                 runs.lanes.admit(&session_id, 2);
                 runs.lanes.admit(&session_id, 3);
                 runs.stop_and_open_session(1, cx);
@@ -2231,6 +2236,14 @@ pub(super) mod tests {
                 assert!(runs.get(3).unwrap().is_queued());
                 assert!(runs.get(2).unwrap().is_running());
                 runs.runs[1].state = RunState::Done;
+                // A terminal that cannot be started takes nothing over: what waits still does.
+                let terminal = std::mem::replace(
+                    &mut runs.settings.agents[0].open_session_command,
+                    "rusty-teams-no-such-terminal {session_id}".to_owned(),
+                );
+                runs.stop_and_open_session(1, cx);
+                assert!(runs.get(3).unwrap().is_queued());
+                runs.settings.agents[0].open_session_command = terminal;
                 runs.stop_and_open_session(1, cx);
                 assert!(!runs.get(3).unwrap().is_queued());
             })

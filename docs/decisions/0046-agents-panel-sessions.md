@@ -46,7 +46,7 @@ The chat Agents panel uses protocol-native persistent sessions:
 - Kimi is asked over ACP (`kimi acp`) in the panel, also when its command is a one-shot `kimi --print`: that mode approves every tool call itself.
 - A user whose "Write with" agent is an API agent at plain `http://` on another computer is not moved to the Agents panel on upgrade, because the panel refuses such an address.
 - What continues a command's session runs on the system that started it. If the agent now points at another WSL distribution (the default one changed, say), the continuation is refused.
-- Opening a run's session in a terminal cancels the wakeup it scheduled: the session is the user's from then on.
+- Opening a run's session in a terminal cancels the wakeup it scheduled: the session is the user's from then on. Not when the terminal could not be started: the wakeup and the messages that wait stay.
 - Not changed, as on `main`: Retry of failed draft feedback asks with the original message again, and a program is looked up on Windows as before.
 - Stopping a run that the app was about to resume after a restart is saved as not stopped until its old process is confirmed gone.
 - A panel agent on this computer that exits and leaves processes running has them ended too (its process group on Linux and macOS, a job object on Windows), before its session is used again. A message action that succeeded may leave something running on purpose, as before. A question that failed to resume its session is not asked afresh while its old process may still run.

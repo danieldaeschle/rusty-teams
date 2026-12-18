@@ -274,8 +274,16 @@ pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) -> boo
 
 /// `settings` are the ones `AgentRuns` holds, as `can_open_session` reads them, so the button
 /// and the click agree. They are passed in: `AgentRuns` may be updating when this runs.
-fn open_run_session(run: &AgentRun, session_id: &str, settings: &AgentSettings, cx: &mut App) {
-    let _ = spawn_open_session(&run.agent_id, &run.working_dir, session_id, settings, cx);
+///
+/// False when the terminal could not be started: the session is then nobody's, and what waits
+/// for it (a wakeup, queued messages) is not given up for it.
+fn open_run_session(
+    run: &AgentRun,
+    session_id: &str,
+    settings: &AgentSettings,
+    cx: &mut App,
+) -> bool {
+    spawn_open_session(&run.agent_id, &run.working_dir, session_id, settings, cx)
 }
 
 fn spawn_open_session(

@@ -2215,6 +2215,34 @@ async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_s
         }
         other => panic!("expected a refused model, got {other:?}"),
     }
+
+    // The same for a session that is reopened before anything is known about the command, as
+    // after a restart of the app: a reopened session need not repeat its models, so the agent is
+    // asked first what a fresh one offers.
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
+    let saved = Some("acp-with-history-6");
+    let mut config = acp_session_config(dir.path(), &shim, "--no-models", saved);
+    config.model_override = Some("another-model".to_owned());
+    let mut session = PanelSession::start(config);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let unpicked = tokio::time::timeout(
+        Duration::from_secs(30),
+        session.ask(
+            "SHORT ECHO_PROMPT".to_owned(),
+            "FRESH ECHO_PROMPT".to_owned(),
+            tx,
+        ),
+    )
+    .await
+    .expect("startup must not hang");
+    session.shutdown();
+    match unpicked {
+        PanelTurnOutcome::Failed { message, .. } => {
+            assert!(message.contains("offers no models"), "{message}");
+        }
+        other => panic!("expected a refused model, got {other:?}"),
+    }
 }
 
 #[tokio::test]

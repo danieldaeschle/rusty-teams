@@ -922,13 +922,12 @@ async fn spawn_and_initialize(
             let model_override = normalized_model_override(config.model_override.as_deref());
             let reopen_id = resume_session_id.filter(|_| supports_load);
 
-            // Default is picked for a session about to be reopened, and this app run has not
-            // learned the command's default model yet. A throwaway fresh session starts on it, so
-            // the reopened session can be set back to it. It gets no Teams tools.
-            if model_override.is_none()
-                && reopen_id.is_some()
-                && known_default_model(&config.profile).is_none()
-            {
+            // A session is about to be reopened, and this app run has not learned yet what a
+            // fresh session of the command says about its models. A throwaway one tells: with
+            // Default picked the reopened session can be set back to that model, and with a
+            // model picked it is known whether the agent offers any (a reopened session may not
+            // repeat them). It gets no Teams tools.
+            if reopen_id.is_some() && known_default_model(&config.profile).is_none() {
                 let (probe_id, probe_result) = create_new_session(
                     &mut writer,
                     &mut stdout_reader,
@@ -1065,7 +1064,8 @@ async fn spawn_and_initialize(
                 // An agent known to offer no models is never given one: it could bring it back
                 // with a reopened session without saying so, and Default would then not be its
                 // default. A reopened session may just not repeat its models, so only a fresh
-                // one, or what a fresh one of this command said before, counts.
+                // one, or what a fresh one of this command said before, counts. That is always
+                // known here: before a session is reopened a throwaway one is asked.
                 let offers_none = !has_models(&session_result)
                     && (started_fresh
                         || matches!(
