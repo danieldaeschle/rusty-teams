@@ -1372,21 +1372,28 @@ fn pasted_table_cells_snap_their_colours_too() {
     );
 }
 
-/// Parses `text` as a paste does, which took seconds for each of these shapes at a few
-/// tens of KB: the bound is far above linear time even in a debug build.
+/// Parses `text` and pastes it below a line, as the composer does. Each shape took from
+/// several seconds to over a minute in a debug build before parsing and pasting were made
+/// linear; they now take milliseconds.
 fn pasted_markdown_in_linear_time(text: &str) -> Draft {
     let started = std::time::Instant::now();
     let draft = Draft::from_markdown(text);
-    let mut pasted = Draft::plain("");
-    pasted.paste_lines(0..0, &draft.slice(0..usize::MAX));
+    let mut pasted = Draft::plain("above\n");
+    pasted.take_edits();
+    pasted.paste_lines(6..6, &draft.slice(0..usize::MAX));
     let elapsed = started.elapsed();
+    let shown: String = text.chars().take(20).collect();
     assert!(
-        elapsed < std::time::Duration::from_secs(10),
-        "{elapsed:?} for {:?}",
-        &text[..20]
+        elapsed < std::time::Duration::from_secs(5),
+        "{elapsed:?} for {shown:?}"
     );
-    assert!(pasted.text() == draft.text() && pasted.lines() == draft.lines());
-    assert_eq!(pasted.marks(), draft.marks());
+    // The markers of the pasted lines are part of the one edit that inserts them.
+    let edits = pasted.take_edits();
+    assert!(
+        edits.len() == 1 && edits[0].0 == (6..6) && edits[0].1 == draft.text(),
+        "{shown:?}"
+    );
+    assert!(pasted.text()[6..] == *draft.text(), "{shown:?}");
     draft
 }
 
@@ -1401,20 +1408,23 @@ fn long_runs_of_markdown_punctuation_paste_in_linear_time_and_stay_text() {
         "~".repeat(64_000),
         "[".repeat(64_000),
         "](".repeat(32_000),
-        "_a ".repeat(21_000),
+        "_a ".repeat(64_000),
         "#".repeat(64_000),
+        "(www.a:".repeat(10_000) + "b",
+        "(www.a\u{FFF7}".repeat(8_000),
     ] {
         let draft = pasted_markdown_in_linear_time(&text);
-        assert!(draft.text() == text, "{:?}", &text[..20]);
+        let shown: String = text.chars().take(20).collect();
+        assert!(draft.text() == text, "{shown:?}");
         assert_eq!(draft.lines(), [LineKind::Text]);
-        assert!(draft.marks().is_empty(), "{:?}", &text[..20]);
+        assert!(draft.marks().is_empty(), "{shown:?}");
     }
 }
 
 #[test]
 fn a_link_or_url_after_a_long_run_keeps_its_format() {
     // The label runs from the first `[` to the `]`, as it always did.
-    let openers = "[".repeat(64_000);
+    let openers = "[".repeat(256_000);
     let draft = pasted_markdown_in_linear_time(&format!("{openers}a](https://x.y) _b_"));
     assert!(draft.text() == format!("{}a b", &openers[1..]));
     let end = openers.len();
@@ -1431,6 +1441,21 @@ fn a_link_or_url_after_a_long_run_keeps_its_format() {
         draft.marks(),
         [mark(1..17, MarkKind::Link("https://x.y/a(b)".into()))]
     );
+    // After a run of refused URLs: a URL scheme, a port, and a colon at the end of the word.
+    let refused = "(www.a:".repeat(10_000) + "b";
+    for (url, link) in [
+        ("www.b:c", None),
+        ("www.b:80", Some("https://www.b:80")),
+        ("www.b:.", Some("https://www.b")),
+    ] {
+        let draft = pasted_markdown_in_linear_time(&format!("{refused} {url}"));
+        let start = refused.len() + 1;
+        let expected: Vec<Mark> = link
+            .map(|link| mark(start..start + link.len() - 8, MarkKind::Link(link.into())))
+            .into_iter()
+            .collect();
+        assert_eq!(draft.marks(), expected, "{url}");
+    }
 }
 
 #[test]
@@ -1473,7 +1498,7 @@ fn pasted_colours_snap_to_the_teams_palettes() {
 
 #[test]
 fn many_list_quote_and_code_lines_paste_in_linear_time() {
-    let count = 12_000;
+    let count = 24_000;
     let numbered: String = (1..=count).map(|number| format!("{number}. a\n")).collect();
     let draft = pasted_markdown_in_linear_time(numbered.trim_end());
     assert_eq!(draft.lines(), vec![LineKind::Numbered(0); count]);
