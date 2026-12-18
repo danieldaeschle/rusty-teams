@@ -72,6 +72,8 @@ pub struct TranscriptTurn {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Transcript {
+    /// The link of the recording the transcript belongs to, when the source knows it.
+    pub recording_url: Option<String>,
     pub recording_name: Option<String>,
     pub created_at: Option<String>,
     pub turns: Vec<TranscriptTurn>,

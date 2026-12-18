@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use chatsvc::{Attendee, Calendar, NewEvent, Occurrence, Recap, Repeat, ShowAs, Transcripts};
+use chatsvc::{Attendee, Calendar, NewEvent, Recording, Repeat, ShowAs, Transcripts};
 use chrono::{DateTime, Utc};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingDraft, MessageExtras,
@@ -242,40 +242,38 @@ impl TeamsSource for AppSource {
                 .for_meeting_chat(meeting_chat_id)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
-            Ok(Transcript {
-                recording_name: transcript.recording_name,
-                created_at: transcript.created_at,
-                turns: transcript_turns(transcript.turns),
-            })
+            Ok(meeting_transcript(transcript))
         })
     }
 
     fn recording_transcript<'a>(
         &'a self,
-        _meeting_chat_id: &'a str,
+        meeting_chat_id: &'a str,
         recording: SavedRecording,
     ) -> SourceFuture<'a, Transcript> {
         Box::pin(async move {
             let engine = self.engine()?;
-            let recap = Recap::new(engine.remote().session());
-            let occurrence = Occurrence {
-                message_id: recording.message_id,
-                started_at: Some(recording.created_at),
-                recording_url: recording.url,
-                recording_name: recording.name.clone(),
-                duration_seconds: None,
-                organizer_id: None,
-                audio_only: false,
-            };
-            let failed = |error: chatsvc::TranscriptError| SourceError::Failed(error.to_string());
-            let details = recap.details(&occurrence).await.map_err(failed)?;
-            let turns = recap.transcript(&details).await.map_err(failed)?;
-            Ok(Transcript {
-                recording_name: recording.name,
-                created_at: None,
-                turns: transcript_turns(turns),
-            })
+            let transcript = Transcripts::new(engine.remote().session())
+                .for_recording(
+                    meeting_chat_id,
+                    Recording {
+                        url: recording.url,
+                        name: recording.name,
+                    },
+                )
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(meeting_transcript(transcript))
         })
+    }
+}
+
+fn meeting_transcript(transcript: chatsvc::MeetingTranscript) -> Transcript {
+    Transcript {
+        recording_url: Some(transcript.recording_url),
+        recording_name: transcript.recording_name,
+        created_at: transcript.created_at,
+        turns: transcript_turns(transcript.turns),
     }
 }
 

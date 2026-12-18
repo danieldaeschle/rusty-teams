@@ -183,10 +183,10 @@ impl TeamsSource for FakeSource {
     }
 
     fn calendar(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> SourceFuture<'_, Vec<Meeting>> {
-        let meeting = |title: &str, hour: u32, chat_id: &str| Meeting {
+        let meeting_on = |day: u32, title: &str, hour: u32, chat_id: &str| Meeting {
             title: title.to_owned(),
-            start: Utc.with_ymd_and_hms(2026, 10, 7, hour, 0, 0).unwrap(),
-            end: Utc.with_ymd_and_hms(2026, 10, 7, hour + 1, 0, 0).unwrap(),
+            start: Utc.with_ymd_and_hms(2026, 10, day, hour, 0, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2026, 10, day, hour + 1, 0, 0).unwrap(),
             all_day: false,
             organizer: Some("Ada Example".to_owned()),
             join_url: Some("https://teams.example/join".to_owned()),
@@ -194,10 +194,14 @@ impl TeamsSource for FakeSource {
             has_transcript: None,
             recording_id: None,
         };
+        let meeting = |title: &str, hour: u32, chat_id: &str| meeting_on(7, title, hour, chat_id);
         let meetings = vec![
             meeting("Sprint review", 9, MEETING_CHAT),
             meeting("Live sync", 11, LIVE_MEETING_CHAT),
             meeting("Board meeting", 13, HIDDEN_MEETING_CHAT),
+            // Two occurrences of one recurring meeting on the same day share its chat.
+            meeting_on(8, "Sprint review", 9, MEETING_CHAT),
+            meeting_on(8, "Sprint review", 14, MEETING_CHAT),
         ];
         Box::pin(async move {
             Ok(meetings
@@ -245,6 +249,7 @@ impl TeamsSource for FakeSource {
                 ));
             }
             Ok(Transcript {
+                recording_url: Some(recording_url("r1")),
                 recording_name: Some("Sprint review".to_owned()),
                 created_at: None,
                 turns: vec![TranscriptTurn {
@@ -263,7 +268,13 @@ impl TeamsSource for FakeSource {
         recording: SavedRecording,
     ) -> SourceFuture<'a, Transcript> {
         Box::pin(async move {
+            if recording.message_id.starts_with("gone") {
+                return Err(SourceError::Failed(
+                    "no access to the recording or its transcript".to_owned(),
+                ));
+            }
             Ok(Transcript {
+                recording_url: Some(recording.url),
                 recording_name: recording.name,
                 created_at: None,
                 turns: vec![TranscriptTurn {
@@ -432,6 +443,22 @@ fn seed(store: &Store) {
                 "r0",
                 Utc.with_ymd_and_hms(2026, 9, 30, 10, 20, 0).unwrap(),
             ),
+            // Finished ten minutes before the scheduled start of the morning occurrence.
+            recording_event(
+                MEETING_CHAT,
+                "a0",
+                Utc.with_ymd_and_hms(2026, 10, 8, 8, 50, 0).unwrap(),
+            ),
+            recording_event(
+                MEETING_CHAT,
+                "a2",
+                Utc.with_ymd_and_hms(2026, 10, 8, 14, 40, 0).unwrap(),
+            ),
+            recording_event(
+                LIVE_MEETING_CHAT,
+                "gone1",
+                Utc.with_ymd_and_hms(2026, 9, 23, 11, 50, 0).unwrap(),
+            ),
             recording_event(
                 LIVE_MEETING_CHAT,
                 "r2",
@@ -444,6 +471,10 @@ fn seed(store: &Store) {
             ),
         ])
         .unwrap();
+}
+
+fn recording_url(message_id: &str) -> String {
+    format!("https://contoso.sharepoint.com/{message_id}.mp4")
 }
 
 /// A stored "Recording is ready" event, as the engine saves it.
@@ -467,7 +498,7 @@ fn recording_event(conversation_id: &str, message_id: &str, at: DateTime<Utc>) -
                 "participant_ids": [],
                 "recording": {
                     "name": "Sprint review-20261007_102000-Meeting Recording.mp4",
-                    "url": "https://contoso.sharepoint.com/recording.mp4",
+                    "url": recording_url(message_id),
                     "organizer_id": null
                 }
             })
@@ -1128,6 +1159,18 @@ async fn list_meetings_flags_meetings_with_a_finished_recording() {
     assert_eq!(body["meetings"][2]["has_transcript"], Value::Null);
     assert_eq!(body["meetings"][2]["recording_id"], Value::Null);
 
+    // Each occurrence of the recurring meeting keeps its own recording, including the one
+    // that finished before the scheduled start.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-08T00:00:00Z", "end": "2026-10-09T00:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["recording_id"], "a0");
+    assert_eq!(body["meetings"][1]["recording_id"], "a2");
+
     let harness = Harness::start_with(true, true, false).await;
     let client = harness.client().await;
     let (_, body) = call(&client, "list_meetings", window).await;
@@ -1178,6 +1221,9 @@ async fn get_transcript_returns_turns_and_live_captions() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["turns"][0]["text"], "Welcome everyone");
     assert!(body["live_captions"].as_array().unwrap().is_empty());
+    // The recording the source read, found by its link, dates the transcript.
+    assert_eq!(body["recording_id"], "r1");
+    assert_eq!(body["created_at"], "2026-10-07T10:20:00+00:00");
 
     let (is_error, text) = call(
         &client,
@@ -1210,6 +1256,16 @@ async fn get_transcript_returns_turns_and_live_captions() {
     assert!(body["turns"].as_array().unwrap().is_empty());
     assert_eq!(body["live_captions"][0]["speaker"], "Bo");
     assert_eq!(body["live_captions"][0]["text"], "Hi all");
+
+    // A chosen recording that cannot be read is an error, even while captions run.
+    let (is_error, text) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": live_chat, "recording_id": "gone1"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("no access"), "{text}");
 }
 
 #[tokio::test]

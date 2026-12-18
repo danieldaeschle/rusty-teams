@@ -29,7 +29,8 @@ use crate::meetings::{
 };
 use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{
-    FileInfo, ForwardedInfo, ImageInfo, LinkInfo, MentionInfo, QuoteInfo, ReactionInfo, TeamsSource,
+    FileInfo, ForwardedInfo, ImageInfo, LinkInfo, Meeting, MentionInfo, QuoteInfo, ReactionInfo,
+    TeamsSource,
 };
 
 const NOT_ALLOWED: &str =
@@ -67,6 +68,9 @@ const UNKNOWN_RECORDING: &str =
     "recording_id is not a finished recording of this meeting chat (take it from list_meetings)";
 /// How long after a meeting ends its "Recording is ready" event still counts for it.
 const RECORDING_GRACE_HOURS: i64 = 6;
+/// How long before a meeting's scheduled start its "Recording is ready" event already counts
+/// for it: a meeting that starts early can finish its recording before the scheduled time.
+const RECORDING_EARLY_MINUTES: i64 = 30;
 const PEOPLE_SCAN_MESSAGES: usize = 2000;
 const DEFAULT_MEETING_DAYS: i64 = 7;
 const MAX_MEETING_DAYS: i64 = 62;
@@ -1078,17 +1082,13 @@ impl TeamsTools {
         let mut meetings = self.source.calendar(start, end).await.map_err(failure)?;
         if policy.transcripts {
             let store = self.store()?;
-            for meeting in &mut meetings {
-                let until = meeting.end + chrono::Duration::hours(RECORDING_GRACE_HOURS);
+            let windows = recording_windows(&meetings);
+            for (meeting, window) in meetings.iter_mut().zip(windows) {
                 let recordings = meeting
                     .meeting_chat_id
                     .as_deref()
                     .filter(|chat_id| self.readable_kind(&store, chat_id).is_ok())
-                    .and_then(|chat_id| {
-                        store
-                            .saved_recordings(chat_id, Some((meeting.start, until)))
-                            .ok()
-                    });
+                    .and_then(|chat_id| store.saved_recordings(chat_id, Some(window)).ok());
                 meeting.has_transcript = recordings.as_ref().map(|found| !found.is_empty());
                 meeting.recording_id = recordings
                     .and_then(|found| found.into_iter().next())
@@ -1136,13 +1136,14 @@ impl TeamsTools {
         };
         match fetched {
             Ok(transcript) => {
-                // The newest stored recording of that name, when the chat did not say which one.
+                // Without recording_id, the stored event of the recording the source read.
                 let recording = chosen.or_else(|| {
+                    let url = transcript.recording_url.as_deref()?;
                     store
                         .saved_recordings(chat_id, None)
                         .ok()?
                         .into_iter()
-                        .find(|stored| stored.name == transcript.recording_name)
+                        .find(|stored| stored.url == url)
                 });
                 let created_at = transcript.created_at.or_else(|| {
                     recording
@@ -1158,11 +1159,14 @@ impl TeamsTools {
                     "live_captions": live_captions,
                 })))
             }
-            Err(_) if !live_captions.is_empty() => Ok(render(json!({
-                "meeting_chat_id": params.meeting_chat_id,
-                "turns": [],
-                "live_captions": live_captions,
-            }))),
+            // Captions stand in for the newest recording only: a chosen one that fails is an error.
+            Err(_) if params.recording_id.is_none() && !live_captions.is_empty() => {
+                Ok(render(json!({
+                    "meeting_chat_id": params.meeting_chat_id,
+                    "turns": [],
+                    "live_captions": live_captions,
+                })))
+            }
             Err(error) => Err(failure(error)),
         }
     }
@@ -1272,6 +1276,35 @@ impl TeamsTools {
             _ => Err(NOT_ALLOWED.to_owned()),
         }
     }
+}
+
+/// The time span whose "Recording is ready" events belong to each meeting: from a little before
+/// its start to a few hours after its end, but never into the next occurrence of the same
+/// meeting chat, so two occurrences never claim the same recording.
+fn recording_windows(meetings: &[Meeting]) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
+    let early = chrono::Duration::minutes(RECORDING_EARLY_MINUTES);
+    let grace = chrono::Duration::hours(RECORDING_GRACE_HOURS);
+    meetings
+        .iter()
+        .map(|meeting| {
+            let next_start = meeting.meeting_chat_id.as_deref().and_then(|chat_id| {
+                meetings
+                    .iter()
+                    .filter(|other| {
+                        other.meeting_chat_id.as_deref() == Some(chat_id)
+                            && other.start > meeting.start
+                    })
+                    .map(|other| other.start)
+                    .min()
+            });
+            let mut until = meeting.end + grace;
+            if let Some(next_start) = next_start {
+                // The next occurrence's window opens at next_start - early.
+                until = until.min(next_start - early - chrono::Duration::milliseconds(1));
+            }
+            (meeting.start - early, until)
+        })
+        .collect()
 }
 
 fn post_subject(
