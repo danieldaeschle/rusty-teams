@@ -590,7 +590,7 @@ async fn drive(
     let mut recovery = recovery::Recovery::default();
     // Acceptance may already use a newer address than attach.
     if attached_links.is_some_and(|links| links != session.links) {
-        recovery.schedule();
+        recovery.reconnect(session.is_meeting);
     }
     let mut media_probe = recovery::MediaProbe::default();
     let record_recovery = |detail: &'static str| {
@@ -666,15 +666,15 @@ async fn drive(
             }
             Some(callback) = session.callbacks.recv() => DriveWake::Callback(Incoming::Push(callback)),
             Ok(()) = endpoints.changed() => {
-                recovery.schedule();
+                recovery.reconnect(session.is_meeting);
                 continue;
             }
             result = recovery.next() => {
                 if endpoints.has_changed().unwrap_or(false) {
-                    recovery.schedule();
+                    recovery.reconnect(session.is_meeting);
                     continue;
                 }
-                let Some(result) = result else {
+                let Some(mut result) = result else {
                     let links = inner.refresh_route(session.links.call_id());
                     record_recovery(if links == session.links {
                         "refreshing links, address unchanged"
@@ -685,6 +685,9 @@ async fn drive(
                     recovery.start(&session.remote, &session.links, session.keep_alive_link.clone());
                     continue;
                 };
+                if result.snapshot.as_ref().is_some_and(|body| session.roster.stale_snapshot(body)) {
+                    result.snapshot = None;
+                }
                 let Some(snapshot) = recovery.finish(result, record_recovery) else { continue };
                 DriveWake::Callback(Incoming::Snapshot(snapshot))
             }
@@ -743,6 +746,7 @@ async fn drive(
                     state,
                     report,
                     callback,
+                    &mut recovery,
                 )
                 .await?
             }

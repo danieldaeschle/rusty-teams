@@ -81,6 +81,11 @@ impl<'a> MediaProbe<'a> {
 #[derive(Default)]
 pub(super) struct Recovery {
     due: Option<Instant>,
+    // A successful link repair can have an empty response. Give the meeting
+    // one more opportunity to supply a full list, independently of leg repair.
+    roster_due: Option<Instant>,
+    want_snapshot: bool,
+    report_delta: bool,
     request: Option<BoxFuture<'static, Refresh>>,
     retries: usize,
     periodic: bool,
@@ -89,11 +94,30 @@ pub(super) struct Recovery {
 }
 
 pub(super) struct Refresh {
-    snapshot: Option<Value>,
+    pub(super) snapshot: Option<Value>,
     failed: bool,
+    roster_only: bool,
 }
 
 impl Recovery {
+    pub(super) fn reconnect(&mut self, meeting: bool) {
+        self.schedule();
+        self.want_snapshot = meeting;
+        self.report_delta = meeting;
+    }
+
+    pub(super) fn roster_push(&mut self, full: bool) -> Option<&'static str> {
+        let first = std::mem::take(&mut self.report_delta);
+        if full {
+            let waiting = self.want_snapshot || self.roster_due.is_some() || first;
+            self.want_snapshot = false;
+            self.roster_due = None;
+            waiting.then_some("received full endpoint roster")
+        } else {
+            first.then_some("roster deltas resumed")
+        }
+    }
+
     pub(super) fn observe_leg(&mut self, leg: Option<&str>) {
         if self
             .attempted_leg
@@ -108,6 +132,7 @@ impl Recovery {
     pub(super) fn schedule(&mut self) {
         // The endpoint announcement and message-loss notice often arrive together.
         self.due = Some(Instant::now() + Duration::from_millis(250));
+        self.roster_due = None;
         self.retries = 0;
         self.periodic = false;
     }
@@ -130,7 +155,7 @@ impl Recovery {
             self.request = None;
             return Some(result);
         }
-        match self.due {
+        match self.due.or(self.roster_due) {
             Some(at) => sleep_until(at).await,
             None => std::future::pending().await,
         }
@@ -143,9 +168,14 @@ impl Recovery {
         links: &CallbackLinks,
         leg: Option<String>,
     ) {
+        let roster_only = self.due.is_none() && self.roster_due.is_some();
+        self.roster_due = None;
         self.due = None;
         let periodic = std::mem::take(&mut self.periodic);
-        if !periodic {
+        if !remote.conversation.links.contains_key("notificationLinks") {
+            self.want_snapshot = false;
+        }
+        if !periodic && !roster_only {
             self.attempted_leg = Some(leg.clone());
         }
         let remote = remote.clone();
@@ -161,7 +191,7 @@ impl Recovery {
                     .await
             };
             let media = async {
-                if let Some(url) = leg {
+                if !roster_only && let Some(url) = leg {
                     if periodic {
                         remote.signaling.keep_call_alive(&url).await?;
                     } else {
@@ -174,6 +204,7 @@ impl Recovery {
             let (roster, call) = tokio::join!(timeout(wait, conversation), timeout(wait, media));
             Refresh {
                 failed: !matches!(roster, Ok(Ok(_))) || !matches!(call, Ok(Ok(()))),
+                roster_only,
                 snapshot: roster.ok().and_then(Result::ok).flatten(),
             }
         }));
@@ -188,17 +219,30 @@ impl Recovery {
             return None; // another reconnect superseded this response
         }
         if result.failed {
+            if result.roster_only {
+                record("roster retry failed");
+                return None;
+            }
             record("link refresh failed");
             if let Some(delay) = [2, 5, 15, 30].get(self.retries) {
                 self.retries += 1;
                 self.due = Some(Instant::now() + Duration::from_secs(*delay));
             }
         }
-        record(if result.snapshot.is_some() {
-            "received roster snapshot"
+        if result
+            .snapshot
+            .as_ref()
+            .is_some_and(|body| body["participants"].is_object())
+        {
+            self.want_snapshot = false;
+            self.report_delta = false;
+            record("received roster snapshot");
+        } else if !result.failed && std::mem::take(&mut self.want_snapshot) {
+            self.roster_due = Some(Instant::now() + Duration::from_secs(2));
+            record("no roster snapshot, retrying conversation once");
         } else {
-            "no roster snapshot"
-        });
+            record("no roster snapshot");
+        }
         result.snapshot
     }
 }
@@ -278,6 +322,7 @@ mod tests {
                     Refresh {
                         snapshot: Some(json!({"participants":{}})),
                         failed: false,
+                        roster_only: false,
                     }
                 })),
                 ..Default::default()
@@ -301,6 +346,7 @@ mod tests {
             Refresh {
                 snapshot: None,
                 failed: true,
+                roster_only: false,
             },
             |_| {},
         );
@@ -321,6 +367,7 @@ mod tests {
             tx.send(Refresh {
                 snapshot: Some(json!({"participants":{}})),
                 failed: false,
+                roster_only: false,
             })
             .is_ok()
         );
@@ -331,6 +378,44 @@ mod tests {
                 .is_none()
         );
         assert!(recovery.due.is_some());
+    }
+
+    #[test]
+    fn empty_refresh_retries_once_only_for_a_reconnecting_meeting() {
+        let empty = || Refresh {
+            snapshot: None,
+            failed: false,
+            roster_only: false,
+        };
+        let mut recovery = Recovery::default();
+        recovery.reconnect(false);
+        recovery.due = None;
+        recovery.finish(empty(), |_| {});
+        assert!(recovery.roster_due.is_none());
+        recovery.reconnect(true);
+        recovery.due = None;
+        recovery.finish(empty(), |_| {});
+        assert!(recovery.roster_due.take().is_some());
+        recovery.finish(empty(), |_| {});
+        assert!(recovery.roster_due.is_none());
+        recovery.reconnect(true);
+        recovery.due = None;
+        recovery.finish(empty(), |_| {});
+        assert!(recovery.roster_push(false).is_some());
+        assert!(recovery.roster_due.is_some());
+        assert!(recovery.roster_push(true).is_some());
+        assert!(recovery.roster_due.is_none());
+        let mut events = Vec::new();
+        recovery.finish(
+            Refresh {
+                failed: true,
+                roster_only: true,
+                snapshot: None,
+            },
+            |event| events.push(event),
+        );
+        assert_eq!(events, ["roster retry failed"]);
+        assert!(recovery.due.is_none() && recovery.roster_due.is_none());
     }
 
     #[test]
@@ -345,6 +430,7 @@ mod tests {
         let mut recovery = Recovery::default();
         let result = Refresh {
             failed: true,
+            roster_only: false,
             snapshot: Some(
                 json!({"type":"Delta", "sequenceNumber": 5, "participants": {
                     "joined": {"state":"active"}, "leaving": {"state":"active"}

@@ -306,6 +306,7 @@ pub(super) async fn on_callback(
     state: &mut CallState,
     report: &mut CallReport,
     incoming: Incoming,
+    recovery: &mut recovery::Recovery,
 ) -> Result<DriveStep> {
     let (event, path, snapshot) = match incoming {
         Incoming::Push(callback) => (handle_callback(&callback, timeline), callback.path, false),
@@ -1081,6 +1082,14 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
+            if !snapshot
+                && body["participants"].is_object()
+                && !s.roster.stale_snapshot(&body)
+                && let Some(detail) = recovery.roster_push(body["type"] == "MultiPartyEndpoint")
+            {
+                timeline.record("callback recovery", detail);
+                inner.emit(crate::engine::EngineEvent::CallbackRecovery(detail));
+            }
             let changed = if snapshot {
                 s.roster.apply_snapshot(&body)
             } else {

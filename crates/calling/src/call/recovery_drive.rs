@@ -12,6 +12,7 @@ const NEW_CONTROL: &str = "https://teams.microsoft.com/new-control";
 #[derive(Default)]
 struct MeetingTab {
     requests: Arc<std::sync::Mutex<Vec<String>>>,
+    missed_mute: bool,
 }
 
 impl Transport for MeetingTab {
@@ -21,6 +22,7 @@ impl Transport for MeetingTab {
 
     fn open(&self, _: App, _: bool) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
         let requests = self.requests.clone();
+        let missed_mute = self.missed_mute;
         Box::pin(async move {
             let TabChannel {
                 control,
@@ -41,8 +43,18 @@ impl Transport for MeetingTab {
                         })
                     } else if script.contains("teams.microsoft.com/notify") {
                         snapshots += 1;
-                        json!({"roster":{"type":"Delta","sequenceNumber":snapshots+1,
+                        if missed_mute && snapshots == 1 {
+                            json!({})
+                        } else if missed_mute {
+                            json!({"roster":{"type":"Delta","sequenceNumber":3,"participants":{
+                                "gone":{"state":"active","endpoints":{"ep":{
+                                    "call":{}, "endpointState":{"state":{"isMuted":true}}
+                                }}}
+                            }}})
+                        } else {
+                            json!({"roster":{"type":"Delta","sequenceNumber":snapshots+1,
                             "participants":{format!("joined-{snapshots}"):{"state":"active"}}}})
+                        }
                     } else {
                         json!({})
                     };
@@ -120,13 +132,17 @@ fn queue_answer(
 
 #[derive(Clone, Copy, PartialEq)]
 enum Outcome {
+    MissedMute,
     Promote,
     OriginalRecovered,
     Timeout,
 }
 
 async fn run_meeting(outcome: Outcome) {
-    let tab = Arc::new(MeetingTab::default());
+    let tab = Arc::new(MeetingTab {
+        missed_mute: outcome == Outcome::MissedMute,
+        ..Default::default()
+    });
     let session = Session::with_transport(
         tab.clone(),
         SessionConfig {
@@ -192,10 +208,25 @@ async fn run_meeting(outcome: Outcome) {
             );
             let (tx, rx) = mpsc::unbounded_channel();
             s.current.events = rx;
-            for event in [PeerConnectionState::Connected, PeerConnectionState::Failed] {
-                tx.send(PeerEvent::Connection(event)).unwrap();
+            tx.send(PeerEvent::Connection(PeerConnectionState::Connected))
+                .unwrap();
+            if outcome != Outcome::MissedMute {
+                tx.send(PeerEvent::Connection(PeerConnectionState::Failed))
+                    .unwrap();
             }
             engine.inner.announce_endpoint(endpoint("after"));
+            return;
+        }
+        if outcome == Outcome::MissedMute {
+            assert!(s.next.is_none() && s.reconnect_deadline.is_none());
+            if s.roster
+                .members()
+                .iter()
+                .any(|m| m.mri == "gone" && m.muted)
+            {
+                finished = true;
+                handle.commands.send(CallCommand::Hangup).unwrap();
+            }
             return;
         }
         if let Some(next) = &mut s.next {
@@ -280,7 +311,9 @@ async fn run_meeting(outcome: Outcome) {
         ),
     )
     .await;
-    if finished {
+    if outcome == Outcome::MissedMute {
+        assert_eq!(live.peers.len(), 1);
+    } else if finished {
         assert_eq!(live.peers.len(), 2);
         let closed = usize::from(outcome != Outcome::Promote);
         assert_eq!(
@@ -315,7 +348,25 @@ async fn run_meeting(outcome: Outcome) {
             _ => {}
         }
     }
-    if outcome == Outcome::Promote {
+    if outcome == Outcome::MissedMute {
+        assert_eq!(roster.len(), 1);
+        assert!(roster[0].muted);
+        let requests = tab.requests.lock().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.contains("teams.microsoft.com/notify"))
+                .count(),
+            2
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.contains(LEG) && r.contains("mediaAnswer"))
+                .count(),
+            1
+        );
+    } else if outcome == Outcome::Promote {
         assert_eq!(roster.len(), 1);
         assert_eq!(roster[0].mri, "joined-3");
         let requests = tab.requests.lock().unwrap();
@@ -340,6 +391,11 @@ async fn run_meeting(outcome: Outcome) {
                 && r.contains("example.test/after/callAgent/")));
         }
     }
+}
+
+#[tokio::test]
+async fn drive_repairs_a_missed_mute_after_empty_refresh_without_touching_media() {
+    run_meeting(Outcome::MissedMute).await;
 }
 
 #[tokio::test]
