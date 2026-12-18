@@ -19,6 +19,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -128,15 +129,18 @@ def ask_model(model: str, messages: list[dict], token: str) -> str:
     request = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(), method="POST")
     request.add_header("Authorization", f"Bearer {token}")
     request.add_header("Content-Type", "application/json")
-    request.add_header("Accept", "application/json")
+    request.add_header("Accept", "application/vnd.github+json")
+    request.add_header("X-GitHub-Api-Version", "2022-11-28")
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
         content = response.read()
         content_type = response.headers.get("Content-Type", "")
+        final_url = response.geturl()
     try:
         data = json.loads(content)
     except json.JSONDecodeError:
         # Say what came back, without the text: it can echo the issue.
-        raise ValueError(f"not JSON: {content_type or 'no content type'}, {len(content)} bytes") from None
+        where = "" if final_url == ENDPOINT else f", redirected to {urllib.parse.urlsplit(final_url).netloc}{urllib.parse.urlsplit(final_url).path}"
+        raise ValueError(f"not JSON: {content_type or 'no content type'}, {len(content)} bytes{where}") from None
     return data["choices"][0]["message"]["content"]
 
 
