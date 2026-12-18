@@ -225,14 +225,29 @@ fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
             _ => {}
         }
     }
+    if in_quotes {
+        // An unclosed quote is broken input: split as if it held no delimiters.
+        return split_unquoted(line);
+    }
     segments.push(&line[segment_start..left_end]);
     let mut segments = segments.into_iter();
     let name = segments.next().unwrap_or("").to_owned();
     let params = segments
         .filter_map(|part| part.split_once('='))
-        .map(|(k, v)| (k.to_ascii_uppercase(), v.trim_matches('"').to_owned()))
+        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
         .collect();
     (name, params, value)
+}
+
+fn split_unquoted(line: &str) -> (String, Vec<(String, String)>, String) {
+    let (left, value) = line.split_once(':').unwrap_or((line, ""));
+    let mut parts = left.split(';');
+    let name = parts.next().unwrap_or("").to_owned();
+    let params = parts
+        .filter_map(|part| part.split_once('='))
+        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
+        .collect();
+    (name, params, value.to_owned())
 }
 
 fn param<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
@@ -446,6 +461,14 @@ mod tests {
             Some(("Doe; Jane".to_owned(), Some("jane@example.com".to_owned())))
         );
         assert_eq!(event.attendees[0].mailto, "sam@example.com");
+        assert_eq!(event.attendees[0].partstat.as_deref(), Some("ACCEPTED"));
+    }
+
+    #[test]
+    fn an_unclosed_quote_keeps_the_value() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Review\nDTSTART:20260105T100000Z\nATTENDEE;CN=O\"Brien;PARTSTAT=ACCEPTED:mailto:o@example.com\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert_eq!(event.attendees[0].mailto, "o@example.com");
         assert_eq!(event.attendees[0].partstat.as_deref(), Some("ACCEPTED"));
     }
 }
