@@ -564,6 +564,10 @@ pub(super) async fn on_callback(
                         match pending.change {
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
+                                if !s.local_hold && !s.muted {
+                                    // Before the call below sends the microphone again.
+                                    mic_start::arm_capture_hook(s, live);
+                                }
                                 silence_for_hold(
                                     s.local_hold,
                                     s.muted,

@@ -436,17 +436,23 @@ pub(super) fn settle_microphone(
             }
         }
     }
+    if !silent {
+        arm_capture_hook(s, live);
+    }
     let own_capture = own_capture_state(s);
-    if !silent
-        && !s.audio_disabled
-        && own_capture.is_none()
+    s.mic.report(silent, own_capture, connected, control);
+}
+
+/// Puts this call's gain and noise suppression into the capture hook. All calls share it, and a
+/// consult call that shared computer sound, or had other mic settings, leaves it wrong for this
+/// one.
+pub(super) fn arm_capture_hook(s: &DriveState, live: &Live) {
+    if !s.audio_disabled
+        && own_capture_state(s).is_none()
         && live.audio.as_ref().is_some_and(AudioSetup::uses_devices)
     {
-        // All calls share one capture hook. A consult call that shared computer sound, or had
-        // other mic settings, leaves it wrong for this one.
         crate::noise_stage::apply_for_outgoing(s.mic_settings, true);
     }
-    s.mic.report(silent, own_capture, connected, control);
 }
 
 /// Brings the sent audio in line with mute and hold, and says whether it is silent. Commands that
