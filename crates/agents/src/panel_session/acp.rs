@@ -1955,6 +1955,7 @@ pub(crate) async fn run_oneshot_action(
             stderr_task,
             // Like the CLI runner, the plan's stop ends what the launcher left running (WSL).
             wsl_stop: plan.stop.clone(),
+            tree: None,
             process: PanelProcess::default(),
         }
     };

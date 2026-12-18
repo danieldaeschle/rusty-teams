@@ -137,9 +137,10 @@ struct PanelSessionRegistry {
     /// Recently rolled-back handoffs keyed by `(chat id, agent id)` -> `(generation, session_id)`
     /// so sibling panes that loaded the temporary detach refresh their session before asking.
     rolled_back_handoffs: HashMap<(String, String), (u64, String)>,
-    /// Monotonic destination version per `agent_id` so editing an API profile's endpoint in place
-    /// advances the version across all panes and prevents stale sibling saves from replacing it.
-    destination_versions: HashMap<String, u64>,
+    /// The address each agent was last seen with, and its version: one more for every edit of
+    /// the address, however many panes see the edit. A save from before an edit names an older
+    /// version and is not taken (see `merge_panel_session`).
+    destination_versions: HashMap<String, (Option<String>, u64)>,
 }
 
 impl Global for PanelSessionRegistry {}
@@ -185,6 +186,48 @@ pub(super) fn follow_panel_store(store: &Arc<store::Store>, cx: &mut App) {
 impl PanelSessionRegistry {
     fn key(agent_id: &str, session_id: &str) -> (String, String) {
         (agent_id.to_owned(), session_id.to_owned())
+    }
+
+    /// The version for a pane that held `held` for another address and now sees `destination`.
+    /// Every pane that sees the same edit gets the same version. With one of its own each, the
+    /// store would take the completed answer of the pane with the lower one for a save from
+    /// before the edit, and drop it.
+    fn destination_changed_to(
+        &mut self,
+        agent_id: &str,
+        destination: &Option<String>,
+        held: u64,
+    ) -> u64 {
+        let next = match self.destination_versions.get(agent_id) {
+            // Another pane saw this edit first.
+            Some((seen, version)) if seen == destination && *version > held => *version,
+            known => known
+                .map_or(0, |(_, version)| *version)
+                .max(held)
+                .saturating_add(1),
+        };
+        self.destination_versions
+            .insert(agent_id.to_owned(), (destination.clone(), next));
+        next
+    }
+
+    /// The version for a pane whose saved chat is for `destination`, at `held`.
+    fn destination_version(
+        &mut self,
+        agent_id: &str,
+        destination: &Option<String>,
+        held: u64,
+    ) -> u64 {
+        let version = match self.destination_versions.get(agent_id) {
+            Some((seen, version)) if seen == destination => (*version).max(held),
+            // Another address was seen since this chat was saved: the agent was edited back to
+            // this one, which is an edit like any other.
+            Some((_, version)) if *version >= held => version.saturating_add(1),
+            _ => held,
+        };
+        self.destination_versions
+            .insert(agent_id.to_owned(), (destination.clone(), version));
+        version
     }
 
     /// No pane may resume the session.
@@ -2464,20 +2507,13 @@ impl ConversationView {
             self.interrupt_agents_chat();
             self.shutdown_live_session();
             let store_gen = self.agents_chat.store_generation;
-            let next_ver = {
-                let registry = cx.default_global::<PanelSessionRegistry>();
-                let current = registry
-                    .destination_versions
-                    .get(&profile.id)
-                    .copied()
-                    .unwrap_or(0)
-                    .max(self.agents_chat.destination_version);
-                let next = current.saturating_add(1);
-                registry
-                    .destination_versions
-                    .insert(profile.id.clone(), next);
-                next
-            };
+            let next_ver = cx
+                .default_global::<PanelSessionRegistry>()
+                .destination_changed_to(
+                    &profile.id,
+                    &expected_destination,
+                    self.agents_chat.destination_version,
+                );
             self.load_saved_panel_session(None);
             self.agents_chat.store_generation = store_gen;
             self.agents_chat.loaded_destination = expected_destination;
@@ -2513,20 +2549,13 @@ impl ConversationView {
                 if record.destination != expected_destination
                     && (record.destination.is_some() || expected_destination.is_some()) =>
             {
-                let next_ver = {
-                    let registry = cx.default_global::<PanelSessionRegistry>();
-                    let current = registry
-                        .destination_versions
-                        .get(&profile.id)
-                        .copied()
-                        .unwrap_or(0)
-                        .max(record.destination_version);
-                    let next = current.saturating_add(1);
-                    registry
-                        .destination_versions
-                        .insert(profile.id.clone(), next);
-                    next
-                };
+                let next_ver = cx
+                    .default_global::<PanelSessionRegistry>()
+                    .destination_changed_to(
+                        &profile.id,
+                        &expected_destination,
+                        record.destination_version,
+                    );
                 (
                     Some(SavedPanelSession {
                         session_id: None,
@@ -2546,11 +2575,13 @@ impl ConversationView {
         if let Some(confirmed) = confirmed_session.filter(|_| !mismatched_destination) {
             self.agents_chat.stored_session_id = confirmed;
         }
-        let shared_ver = cx
-            .try_global::<PanelSessionRegistry>()
-            .and_then(|registry| registry.destination_versions.get(&profile.id).copied())
-            .unwrap_or(0);
-        self.agents_chat.destination_version = self.agents_chat.destination_version.max(shared_ver);
+        self.agents_chat.destination_version = cx
+            .default_global::<PanelSessionRegistry>()
+            .destination_version(
+                &profile.id,
+                &expected_destination,
+                self.agents_chat.destination_version,
+            );
         self.agents_chat.loaded_destination = expected_destination;
         self.agents_chat.loaded_snapshot_seq = if mismatched_destination {
             None
@@ -4734,11 +4765,38 @@ mod tests {
     use store::Store;
 
     use super::{
-        AgentsAnswer, AgentsChatTurn, build_fresh_fallback_prompt, build_stateful_prompt,
-        chat_history, input_placeholder, newly_arrived_messages,
+        AgentsAnswer, AgentsChatTurn, PanelSessionRegistry, build_fresh_fallback_prompt,
+        build_stateful_prompt, chat_history, input_placeholder, newly_arrived_messages,
     };
     use crate::app_state::{AppState, Mode};
     use crate::views::conversation::ConversationView;
+
+    #[test]
+    fn every_pane_that_sees_an_address_edit_gets_the_same_version() {
+        let (x, y) = (Some("x".to_owned()), Some("y".to_owned()));
+        let mut registry = PanelSessionRegistry::default();
+        // Two panes show the agent at X, as saved.
+        assert_eq!(registry.destination_version("api", &x, 0), 0);
+        assert_eq!(registry.destination_version("api", &x, 0), 0);
+        // The address is edited to Y: both see it, one after the other.
+        assert_eq!(registry.destination_changed_to("api", &y, 0), 1);
+        assert_eq!(registry.destination_changed_to("api", &y, 0), 1);
+        // A chat that is opened only now and was saved for X sees the same edit.
+        assert_eq!(registry.destination_changed_to("api", &y, 0), 1);
+        // Back to X is another edit, also for a pane that was hidden while Y was there and
+        // still holds what it had for X: its saves from then stay older than this.
+        assert_eq!(registry.destination_changed_to("api", &x, 1), 2);
+        assert_eq!(registry.destination_changed_to("api", &x, 1), 2);
+        assert_eq!(registry.destination_version("api", &x, 0), 2);
+        // Edited back while no pane looked: a chat saved for Y is newer than what was seen.
+        assert_eq!(registry.destination_version("api", &y, 1), 3);
+        // After a restart nothing is known but what the chat was saved with.
+        let mut registry = PanelSessionRegistry::default();
+        assert_eq!(registry.destination_version("api", &y, 3), 3);
+        assert_eq!(registry.destination_changed_to("api", &x, 3), 4);
+        // Another agent has its own.
+        assert_eq!(registry.destination_version("other", &x, 0), 0);
+    }
 
     fn turn(question: &str, answer: AgentsAnswer) -> AgentsChatTurn {
         AgentsChatTurn {

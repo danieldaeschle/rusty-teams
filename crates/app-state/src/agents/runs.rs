@@ -91,12 +91,14 @@ struct Launch {
 impl Launch {
     fn new(plan: agents::RunPlan, profile: &AgentProfile) -> Self {
         let launch_marker = plan.launch_marker.clone();
+        let plan_environment = plan.environment();
         Launch {
             plan,
             format: profile.output,
             launched_as: LaunchedAs {
-                // By name: the default distro may be another one when the run has to be stopped.
-                environment: profile.environment.resolved(),
+                // By name, and the one the launch itself names: the default distro may be another
+                // one when the run has to be stopped.
+                environment: plan_environment,
                 acp: profile.output == agents::OutputFormat::Acp,
                 teams_mcp: profile.uses_teams_mcp(),
                 destination: profile.destination(),
@@ -292,18 +294,6 @@ fn launched_like(run: &AgentRun, profile: &AgentProfile) -> bool {
     }
 }
 
-fn remove_stale_mcp_configs() {
-    let Some(directory) = mcp_config_directory() else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let _ = std::fs::remove_file(entry.path());
-    }
-}
-
 fn failed_outcome(message: String) -> RunOutcome {
     RunOutcome {
         status: RunStatus::Failed {
@@ -483,7 +473,6 @@ impl AgentRuns {
         if interrupted {
             run_store::save_runs(&store, &runs);
         }
-        remove_stale_mcp_configs();
         if runs.is_empty() && app.read(cx).mode.demo {
             runs = demo::runs(app.read(cx));
         }
@@ -730,12 +719,13 @@ impl AgentRuns {
             .find(|run| run.session_id == session_id)
     }
 
-    /// What its ACP adapter calls the app session `session_id`.
+    /// What its ACP adapter calls the app session `session_id`, as the last run that started in
+    /// it knows. A run that still waits only holds what was known when it was queued.
     fn native_session_of(&self, session_id: &str) -> Option<String> {
         self.runs
             .iter()
             .rev()
-            .filter(|run| run.session_id == session_id)
+            .filter(|run| run.session_id == session_id && run.launched_as.is_some())
             .find_map(|run| run.native_session_id.clone())
     }
 
@@ -780,6 +770,17 @@ impl AgentRuns {
         });
         if working {
             raise_notice(tr("agent_run.still_working"), cx);
+            return false;
+        }
+        // As the run is now, and as its agent is now: `run` is from when the user asked, and the
+        // agent may have been edited while a stop was waited for. The terminal would then start
+        // what the settings say now, on a session another agent knows.
+        let Some(run) = self.get(run.id) else {
+            raise_notice(tr("agent_run.run_gone"), cx);
+            return false;
+        };
+        if !self.can_open(run) {
+            raise_notice(tr("agent_run.agent_changed"), cx);
             return false;
         }
         let started = self.started_run_of(run);
@@ -1214,6 +1215,15 @@ impl AgentRuns {
             self.persist(cx);
             return;
         }
+        let mut run = run;
+        if run.sent_to.is_some() {
+            // Looked up now, not when the run was queued: the run before it may have been given
+            // another session by its adapter since.
+            run.native_session_id = self.native_session_of(&run.session_id);
+            if let Some(stored) = self.run_mut(run_id) {
+                stored.native_session_id = run.native_session_id.clone();
+            }
+        }
         let planned = self.launch_plan(&run, &prompt, cx);
         self.mark_launching(run_id);
         match planned {
@@ -1252,6 +1262,16 @@ impl AgentRuns {
                             .is_none_or(|sent_to| Some(sent_to) == destination.as_ref())
                 })
         } else {
+            // A session an API agent answered in is no session a command knows: it would be
+            // handed a follow-up to a conversation it never had. Runs saved before the address
+            // was have no mark and pass, like command sessions saved before the launch was.
+            let from_api = self.runs.iter().any(|earlier| {
+                earlier.id != run.id
+                    && earlier.session_id == run.session_id
+                    && earlier.launched
+                    && earlier.launched_as.is_none()
+                    && earlier.api_destination.is_some()
+            });
             let started = self.started_run_of(run);
             let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
             // A command's session is on the system that started it: another distribution, say
@@ -1260,7 +1280,7 @@ impl AgentRuns {
                 .launched_as
                 .as_ref()
                 .is_none_or(|launched| launched.environment == profile.environment.resolved());
-            same_system && (!acp || launched_like(started, profile))
+            !from_api && same_system && (!acp || launched_like(started, profile))
         };
         if compatible {
             Ok(())
@@ -2136,6 +2156,48 @@ pub(super) mod tests {
                     .unwrap()
                     .destination_revision = 1;
                 assert!(!runs.can_open(&finished));
+                // Also not by a request made before the edit, which waited for the stop.
+                assert!(!runs.open_terminal(&finished, cx));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_run_continues_the_session_its_adapter_names_when_it_starts(
+        cx: &mut TestAppContext,
+    ) {
+        let (_app, runs) = setup(cx, "true");
+        cx.update(|cx| {
+            runs.update(cx, |runs, cx| {
+                let working = AgentRun {
+                    state: RunState::Running,
+                    ..acp_run(1, true, Some("native-1"))
+                };
+                let session_id = working.session_id.clone();
+                // Queued while the first run worked, with the session known then.
+                let waiting = AgentRun {
+                    launched: false,
+                    launched_as: None,
+                    session_id: session_id.clone(),
+                    sent_to: Some(SessionTarget {
+                        session_id: session_id.clone(),
+                        working_dir: String::new(),
+                        inbox: None,
+                    }),
+                    pending_prompt: Some("next".to_owned()),
+                    state: RunState::Running,
+                    ..acp_run(2, true, Some("native-1"))
+                };
+                runs.runs.extend([working, waiting]);
+                // The adapter could not load the session and gave the first run another one.
+                runs.runs[0].native_session_id = Some("native-2".to_owned());
+                runs.runs[0].state = RunState::Done;
+                // The waiting run's copy is not what is known last.
+                let known = runs.native_session_of(&session_id);
+                assert_eq!(known.as_deref(), Some("native-2"));
+                runs.launch(2, cx);
+                let started = runs.get(2).unwrap();
+                assert_eq!(started.native_session_id.as_deref(), Some("native-2"));
             })
         });
     }
@@ -2146,6 +2208,7 @@ pub(super) mod tests {
         cx.update(|cx| {
             runs.update(cx, |runs, cx| {
                 let stopped = AgentRun {
+                    agent_id: "fake".to_owned(),
                     state: RunState::Stopped,
                     ..finished_run(1)
                 };
@@ -2160,6 +2223,7 @@ pub(super) mod tests {
                     ..on_session(3)
                 };
                 runs.runs.extend([stopped, on_session(2), waiting]);
+                runs.settings.agents[0].open_session_command = "terminal {session_id}".to_owned();
                 runs.lanes.admit(&session_id, 2);
                 runs.lanes.admit(&session_id, 3);
                 runs.stop_and_open_session(1, cx);
@@ -3538,6 +3602,23 @@ pub(super) mod tests {
                 moved.destination_revision += 1;
                 assert_ne!(moved.destination(), api.destination());
                 assert_eq!(follows(runs, "app-sid-2", &moved), changed);
+                // A command agent, as after the action was given to it and Retry: it never had
+                // the conversation the follow-up belongs to.
+                let command = agents::AgentProfile {
+                    id: "cli".to_owned(),
+                    command: "cli --session-id {session_id}".to_owned(),
+                    ..agents::AgentProfile::default()
+                };
+                assert!(!command.is_chat());
+                assert_eq!(follows(runs, "app-sid-2", &command), changed);
+                // A command's own session, saved before the launch was: it still continues it.
+                runs.runs.push(AgentRun {
+                    session_id: "app-sid-3".to_owned(),
+                    launched: true,
+                    launched_as: None,
+                    ..finished_run(7)
+                });
+                assert_eq!(follows(runs, "app-sid-3", &command), Ok(()));
 
                 runs.retry(2, cx).unwrap()
             })

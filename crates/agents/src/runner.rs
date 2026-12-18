@@ -8,12 +8,13 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::invocation::{Invocation, RunPlan};
-use crate::panel_session::lifecycle::stop_in_distro;
+use crate::panel_session::lifecycle::{end_tree, stop_in_distro};
 use crate::panel_session::{
     MAX_STDERR_LINE_BYTES, PanelProcess, TurnReader, in_panel_session, kill_child_process,
     read_bounded_line_with_limit,
 };
 use crate::parse::{OutputParser, RunEvent};
+use crate::process_tree::ProcessTree;
 use crate::profile::OutputFormat;
 
 const STDERR_TAIL_LINES: usize = 20;
@@ -260,6 +261,9 @@ async fn run_plan(
             );
         }
     };
+    // In the chat panel the next question may use the same session and folder: nothing this run
+    // started may be left. A message action may leave something running on purpose.
+    let tree = in_panel_session().then(|| ProcessTree::of(&child));
     announce_start(&child, &events).await;
     let process = PanelProcess::started(&child, &plan.run).await;
     let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -366,7 +370,8 @@ async fn run_plan(
         Ended::Exited(exit_code) => exit_code,
         Ended::Stopped | Ended::Unreadable(_) => {
             kill_child_process(&mut child).await;
-            let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await;
+            let tree_ended = end_tree(tree.as_ref(), &[]).await;
+            let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended;
             process.ended(stopped);
             stdin_task.abort();
             stderr_task.abort();
@@ -399,7 +404,10 @@ async fn run_plan(
         (Some(0), Some(final_text)) => {
             // What a message action left running on purpose (a server it built) stays. In the chat
             // panel the next question may use the same session, so nothing of this one may.
-            let stopped = !in_panel_session() || stop_in_distro(plan.stop.as_ref(), &[]).await;
+            let stopped = !in_panel_session() || {
+                let tree_ended = end_tree(tree.as_ref(), &[]).await;
+                stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended
+            };
             process.ended(stopped);
             RunOutcome {
                 status: RunStatus::Completed { final_text },
@@ -415,7 +423,8 @@ async fn run_plan(
                     None => "exited without a result".to_string(),
                 });
             // The launcher may have ended without the agent it started in the distro.
-            let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await;
+            let tree_ended = end_tree(tree.as_ref(), &[]).await;
+            let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended;
             process.ended(stopped);
             RunOutcome {
                 stop_unconfirmed: !stopped,

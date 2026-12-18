@@ -189,7 +189,8 @@ async fn execute_turn(
             partial_text,
             had_output,
         } = observed;
-        if outcome.stop_unconfirmed {
+        let stop_unconfirmed = outcome.stop_unconfirmed;
+        if stop_unconfirmed {
             note_stop_unconfirmed(&[&session_id, &observed_session_id]);
         }
 
@@ -230,8 +231,10 @@ async fn execute_turn(
             }
             RunStatus::Failed { message, .. } => {
                 // Only fall back when the very first attempt to resume a persisted session fails
-                // before producing any output.
-                if should_resume && !*completed_any_turn && !had_output && !retried_fresh {
+                // before producing any output. Not beside a process that may still run: a fresh
+                // session would work in the same folder.
+                let may_retry = !stop_unconfirmed && !retried_fresh;
+                if should_resume && !*completed_any_turn && !had_output && may_retry {
                     retried_fresh = true;
                     *active_session_id = None;
                     *session_established = false;

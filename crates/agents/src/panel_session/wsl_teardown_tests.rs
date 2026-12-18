@@ -44,6 +44,8 @@ if flag("agent-breaks"):
 
 if agent == "llm":
     log("asked.log", " ".join(args[9:]))
+    if "SAYS_NOTHING" in args[-1]:
+        sys.exit(1)
     print("partial", flush=True)
     if "DIES_ON_STOP" in args[-1]:
         time.sleep(30)
@@ -517,6 +519,34 @@ async fn a_cli_that_names_no_session_is_stopped_by_its_launch_tag() {
         assert_eq!(asked[0], "--resume saved-1 DIES_ON_STOP");
         assert_eq!(asked[1] == "--resume saved-1 next", stop_works, "{asked:?}");
         assert_eq!(shut_down(&handle).await, stop_works);
+    }
+}
+
+#[tokio::test]
+async fn a_resume_that_fails_is_asked_afresh_only_once_its_process_is_gone() {
+    for stop_works in [true, false] {
+        let Some(distro) = FakeDistro::new() else {
+            return;
+        };
+        if !stop_works {
+            distro.set("stops-fail");
+        }
+        let mut config = distro.session_config("llm", Some("saved-1"));
+        config.profile.command = "llm --session-id {session_id} {prompt}".to_owned();
+        let mut session = PanelSession::start(config);
+        let (answer, _) = ask(&mut session, "SAYS_NOTHING", None).await;
+        assert!(
+            matches!(answer, PanelTurnOutcome::Failed { .. }),
+            "{answer:?}"
+        );
+        // A fresh session works in the same folder: not beside a process that may still run.
+        let asked = distro.lines("asked.log");
+        assert_eq!(asked.len(), if stop_works { 2 } else { 1 }, "{asked:?}");
+        assert_eq!(asked[0], "--resume saved-1 SAYS_NOTHING");
+        assert_eq!(
+            session.interrupt_handle().unconfirmed_sessions().is_empty(),
+            stop_works
+        );
     }
 }
 

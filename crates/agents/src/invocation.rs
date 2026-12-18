@@ -67,6 +67,15 @@ pub struct RunPlan {
     pub acp: Option<AcpActionConfig>,
 }
 
+impl RunPlan {
+    /// Where the run starts: for WSL the distro its launch names, which its stop names too. Save
+    /// this with the run, not what the agent's settings say at another moment: the default distro
+    /// may have changed in between.
+    pub fn environment(&self) -> Environment {
+        wsl_launch_of(&self.run).map_or(Environment::Host, |(environment, _)| environment)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvocationError {
     #[error("the command is empty")]
@@ -261,6 +270,9 @@ pub fn build_invocation(
     mcp_config_directory: Option<&Path>,
 ) -> Result<RunPlan, InvocationError> {
     let working_dir = working_directory(profile, action);
+    // The default distro is looked up once: the launch, its stop and what is saved of it must
+    // name the same one, also when the user changes the default while this runs.
+    let environment = profile.environment.resolved();
     let values = Values {
         session_id: session_id.to_string(),
         agent: profile.id.clone(),
@@ -314,12 +326,12 @@ pub fn build_invocation(
         } else {
             AcpPermissionPolicy::ActionAnswer
         },
-        environment: profile.environment.clone(),
+        environment: environment.clone(),
         working_dir: working_dir.clone(),
         resume_session_id: None,
     });
 
-    match &profile.environment {
+    match &environment {
         Environment::Host => {
             let mut tokens = tokens.into_iter();
             let program = tokens.next().ok_or(InvocationError::EmptyCommand)?;
@@ -341,8 +353,8 @@ pub fn build_invocation(
             // command line, and reusing `session_id` across continuations would let a later stop
             // sweep background processes left by an earlier successful run.
             let marker = new_wsl_marker();
-            let mut args = wsl_tracked_launch_args(&profile.environment, &marker);
-            let stop = tracked_stop_invocation(&profile.environment, &marker);
+            let mut args = wsl_tracked_launch_args(&environment, &marker);
+            let stop = tracked_stop_invocation(&environment, &marker);
             args.push(working_dir);
             args.extend(tokens);
             Ok(RunPlan {
@@ -614,6 +626,13 @@ mod tests {
         let plan = build_invocation(&profile, &action, "hi there", "sid-1", None, None).unwrap();
         let marker = plan.launch_marker.clone().expect("WSL launch marker");
         assert_ne!(marker, "sid-1");
+        // The launch, its stop and what is saved of it name one distro.
+        assert_eq!(plan.environment(), profile.environment);
+        let stop = plan.stop.as_ref().expect("a WSL stop");
+        assert_eq!(stop.args[..2], plan.run.args[..2]);
+        profile.environment = Environment::Host;
+        let host = build_invocation(&profile, &action, "hi there", "sid-1", None, None);
+        assert_eq!(host.unwrap().environment(), Environment::Host);
         let run_tag = format!("RUSTY_TEAMS_RUN={marker}");
         let expected_args: Vec<String> = [
             "-d",

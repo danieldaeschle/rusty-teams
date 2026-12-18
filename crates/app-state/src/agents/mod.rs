@@ -41,6 +41,20 @@ pub fn mcp_config_directory() -> Option<PathBuf> {
         .map(|folder| folder.join(MCP_CONFIG_FOLDER))
 }
 
+/// Removes the MCP config files earlier runs of the app left behind. For the start of the app
+/// only: the folder belongs to the account, also when the store is one a test made up.
+pub fn remove_stale_mcp_configs() {
+    let Some(directory) = mcp_config_directory() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
 pub fn runs_handle(cx: &App) -> Option<Entity<AgentRuns>> {
     cx.try_global::<AgentRunsHandle>()
         .map(|handle| handle.0.clone())

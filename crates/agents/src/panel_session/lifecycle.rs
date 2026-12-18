@@ -16,6 +16,7 @@ use crate::panel_session::{
     PanelProcess, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
     note_stop_unconfirmed, spawn_stderr_collector, stop_unconfirmed,
 };
+use crate::process_tree::ProcessTree;
 use crate::runner::{command_for, run_stop_invocation, run_stop_invocation_within};
 
 /// How long an agent may take to exit by itself once its stdin is closed.
@@ -30,6 +31,9 @@ pub(super) struct AgentChild {
     pub(super) stderr_task: tokio::task::JoinHandle<()>,
     /// Ends the agent inside its distro (WSL only): it can outlive the `wsl.exe` launcher.
     pub(super) wsl_stop: Option<Invocation>,
+    /// Ends what the agent started on the host and left running when it exited by itself.
+    /// `None` for a message action, which may leave something running on purpose.
+    pub(super) tree: Option<ProcessTree>,
     pub(super) process: PanelProcess,
 }
 
@@ -49,6 +53,7 @@ impl AgentChild {
         let mut child = command
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", invocation.program))?;
+        let tree = Some(ProcessTree::of(&child));
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -67,6 +72,7 @@ impl AgentChild {
             stderr_tail,
             stderr_task,
             wsl_stop,
+            tree,
         };
         Ok((agent, stdin, stdout))
     }
@@ -98,18 +104,33 @@ impl AgentChild {
     }
 
     async fn stop_leftovers(&self, sessions: &[&str]) -> bool {
-        let confirmed = stop_in_distro(self.wsl_stop.as_ref(), sessions).await;
+        let tree_ended = end_tree(self.tree.as_ref(), sessions).await;
+        let confirmed = stop_in_distro(self.wsl_stop.as_ref(), sessions).await && tree_ended;
         self.process.ended(confirmed);
         self.stderr_task.abort();
         confirmed
     }
 }
 
+/// Ends what a host agent left running after it exited (see [`ProcessTree`]). Returns false when
+/// that cannot be confirmed, and then records `sessions` like [`stop_in_distro`] does. Without a
+/// tree there is nothing to end.
+pub(crate) async fn end_tree(tree: Option<&ProcessTree>, sessions: &[&str]) -> bool {
+    let Some(tree) = tree else {
+        return true;
+    };
+    let ended = tree.end().await;
+    if !ended {
+        note_stop_unconfirmed(sessions);
+    }
+    ended
+}
+
 /// Runs the in-distro stop of a WSL agent (`wsl_tracked_stop`) after its launcher is gone, also
 /// when the launcher exited by itself: the Linux agent can outlive the Windows `wsl.exe`. Returns
 /// false when it cannot be confirmed (the helper failed twice), and then records `sessions`, the
 /// native sessions the agent may still hold, so they are not reopened. Without a stop (a host
-/// agent) there is nothing left to confirm.
+/// agent) there is nothing to confirm here: [`end_tree`] does that.
 pub(crate) async fn stop_in_distro(stop: Option<&Invocation>, sessions: &[&str]) -> bool {
     let Some(stop) = stop else {
         return true;

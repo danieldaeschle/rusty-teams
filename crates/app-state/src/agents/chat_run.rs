@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use agents::{
     ChatMessage, ChatReply, McpEndpoint, RunEvent, RunOutcome, RunStatus, RunUpdate, ToolSpec,
     next_turn,
@@ -169,16 +171,16 @@ pub async fn run_chat(
         }
         None => None,
     };
-    let specs = match &session {
-        Some(session) => session
-            .tools()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(spec)
-            .collect(),
+    let tools = match &session {
+        Some(session) => session.tools().await.unwrap_or_default(),
         None => Vec::new(),
     };
+    let reads: HashSet<String> = tools
+        .iter()
+        .filter(|tool| tool.read_only)
+        .map(|tool| tool.name.clone())
+        .collect();
+    let specs: Vec<ToolSpec> = tools.into_iter().map(spec).collect();
     let mut messages = vec![ChatMessage::user(prompt)];
     let mut budget = ToolBudget::default();
     let mut stop_armed = true;
@@ -225,19 +227,15 @@ pub async fn run_chat(
                             None => "tools are not available".to_owned(),
                         }
                     };
-                    tokio::pin!(asked);
-                    // Stop ends the run here too: no later call of the reply, a write say, is
-                    // started after it.
-                    let result = tokio::select! {
-                        biased;
-                        stopped = &mut stop, if stop_armed => {
-                            if stopped.is_ok() {
-                                return RunOutcome { status: RunStatus::Stopped, exit_code: None, stop_unconfirmed: false };
-                            }
-                            stop_armed = false;
-                            asked.await
-                        }
-                        result = &mut asked => result,
+                    let writes = !reads.contains(&call.name);
+                    let Some(result) =
+                        call_or_stop(asked, writes, &mut stop, &mut stop_armed).await
+                    else {
+                        return RunOutcome {
+                            status: RunStatus::Stopped,
+                            exit_code: None,
+                            stop_unconfirmed: false,
+                        };
                     };
                     messages.push(ChatMessage::tool(call.id, budget.keep(result)));
                 }
@@ -245,6 +243,33 @@ pub async fn run_chat(
         }
     }
     failed("stopped after too many tool calls".to_owned())
+}
+
+/// The result of the tool call `asked`, or `None` when Stop came first: no later call of the reply
+/// is started then. A call that only reads is dropped on Stop. One that may write is waited for:
+/// the run ends, and its session is free for the next run, only once what the call writes is
+/// there. Dropped half way, its draft could arrive later and replace the one of a newer run.
+async fn call_or_stop(
+    asked: impl Future<Output = String>,
+    writes: bool,
+    stop: &mut oneshot::Receiver<()>,
+    stop_armed: &mut bool,
+) -> Option<String> {
+    tokio::pin!(asked);
+    tokio::select! {
+        biased;
+        stopped = &mut *stop, if *stop_armed => {
+            if stopped.is_ok() {
+                if writes {
+                    asked.await;
+                }
+                return None;
+            }
+            *stop_armed = false;
+            Some(asked.await)
+        }
+        result = &mut asked => Some(result),
+    }
 }
 
 /// How many tool calls one question may run. A call past that is answered with an error and not
@@ -334,10 +359,46 @@ fn failed(message: String) -> RunOutcome {
 
 #[cfg(test)]
 mod tests {
+    use tokio::sync::oneshot;
+
     use super::{
-        UNTRUSTED_TOOL_RESULT, api_origin, cleartext_endpoint, is_api_panel_tool,
+        UNTRUSTED_TOOL_RESULT, api_origin, call_or_stop, cleartext_endpoint, is_api_panel_tool,
         is_read_only_tool, untrusted, with_warning,
     };
+
+    #[tokio::test]
+    async fn stop_waits_for_a_call_that_writes_and_drops_one_that_reads() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        for writes in [true, false] {
+            let written = Arc::new(AtomicBool::new(false));
+            let call = {
+                let written = Arc::clone(&written);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    written.store(true, Ordering::SeqCst);
+                    "done".to_owned()
+                }
+            };
+            let (stop_sender, mut stop) = oneshot::channel();
+            stop_sender.send(()).unwrap();
+            let mut stop_armed = true;
+            let result = call_or_stop(call, writes, &mut stop, &mut stop_armed).await;
+            // Stopped either way, and no later call follows.
+            assert_eq!(result, None);
+            assert_eq!(written.load(Ordering::SeqCst), writes);
+        }
+
+        // Without Stop the call's result comes back, also when the Stop button is gone.
+        let (stop_sender, mut stop) = oneshot::channel::<()>();
+        drop(stop_sender);
+        let mut stop_armed = true;
+        let call = async { "done".to_owned() };
+        let result = call_or_stop(call, true, &mut stop, &mut stop_armed).await;
+        assert_eq!(result.as_deref(), Some("done"));
+    }
 
     #[test]
     fn mcp_warning_sits_above_the_answer() {

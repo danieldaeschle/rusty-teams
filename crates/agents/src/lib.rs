@@ -7,6 +7,7 @@ mod inbox;
 mod invocation;
 mod panel_session;
 mod parse;
+mod process_tree;
 mod profile;
 mod runner;
 mod sessions;
