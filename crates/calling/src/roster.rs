@@ -93,9 +93,6 @@ pub struct Member {
     pub captions: Option<CaptionBot>,
     pub replacement: Option<Replacement>,
     version: u64,
-    /// Kept only because a roster from the lobby could not see the meeting.
-    /// Shown, but not a command target until an update confirms it.
-    held: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -342,11 +339,6 @@ impl Roster {
                 keep
             });
             if waiting {
-                for member in &mut self.members {
-                    if !listed.contains_key(&member.mri) && member.version <= sequence {
-                        member.held = true;
-                    }
-                }
                 self.waiting_sequence =
                     Some(self.waiting_sequence.unwrap_or_default().max(sequence));
                 return self.members != before || self.lobby_count != old_lobby_count;
@@ -369,10 +361,7 @@ impl Roster {
         self.members
             .iter()
             .filter(|member| {
-                member.mri != own_mri
-                    && !member.mri.starts_with(BOT_PREFIX)
-                    && !member.in_lobby
-                    && !member.held
+                member.mri != own_mri && !member.mri.starts_with(BOT_PREFIX) && !member.in_lobby
             })
             .find_map(|member| member.replacement.clone())
     }
@@ -396,7 +385,6 @@ impl Roster {
     pub fn caption_bot(&self) -> Option<&CaptionBot> {
         self.members
             .iter()
-            .filter(|member| !member.held)
             .find_map(|member| member.captions.as_ref())
     }
 
@@ -653,7 +641,6 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .chain(&endpoints)
             .find_map(|endpoint| leg_replacement(endpoint)),
         version,
-        held: false,
     }
 }
 
@@ -1672,7 +1659,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bot_kept_across_a_lobby_roster_takes_no_commands_until_confirmed() {
+    fn a_bot_kept_across_a_lobby_roster_still_takes_stop_commands() {
         let mut roster = Roster::for_self("8:orgid:me");
         roster.apply(&lobby_snapshot(
             9,
@@ -1685,9 +1672,9 @@ mod tests {
             11,
             json!({"8:orgid:me": waiting("Me", 10)}),
         ));
+        // A lobby roster cannot see the bot, so it stays the target: hiding it
+        // would drop a stop for a recorder that is still running.
         assert_eq!(mris(&roster), ["28:bot", "8:orgid:me"]);
-        assert_eq!(roster.caption_bot(), None);
-        roster.apply(&delta(json!({"28:bot": recorder_bot(12, true)})));
         assert_eq!(
             roster.caption_bot().map(|bot| bot.mri.as_str()),
             Some("28:bot")
