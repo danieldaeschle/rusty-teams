@@ -1901,6 +1901,16 @@ fun_picker:
   recent: Nedávno použité
   custom: Vlastné
   all_emojis: Všetky emoji
+  category:
+    smileys: Smajlíky a emócie
+    people: Ľudia a telo
+    animals: Zvieratá a príroda
+    food: Jedlo a nápoje
+    travel: Cestovanie a miesta
+    activities: Aktivity
+    objects: Predmety
+    symbols: Symboly
+    flags: Vlajky
   search_emoji: Hľadať emoji
   search_gifs: Hľadať GIF-y
   search_stickers: Hľadať nálepky
