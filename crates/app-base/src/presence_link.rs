@@ -215,7 +215,7 @@ impl<T: CardTransport> Link<T> {
                     for entry in &mut self.retired_endpoints {
                         entry.retry.clear_transient();
                     }
-                    self.retire_endpoints(Instant::now()).await;
+                    self.retire_endpoints(Instant::now(), false).await;
                     let _ = done.send(());
                 }
             }
@@ -223,12 +223,8 @@ impl<T: CardTransport> Link<T> {
     }
 
     async fn on_call_presence_changed(&mut self) {
-        let wanted = *self.call_presence.borrow_and_update();
-        if wanted == EndpointPresence::Available {
-            self.retry.clear_backoff();
-        } else {
-            self.retry.clear_transient();
-        }
+        self.call_presence.borrow_and_update();
+        self.retry.clear_backoff();
         self.reconcile(false).await;
     }
 
@@ -250,7 +246,10 @@ impl<T: CardTransport> Link<T> {
         });
     }
 
-    async fn retire_endpoints(&mut self, now: Instant) {
+    /// Attempts to remove retired endpoints. When `interruptible` is true, any new
+    /// call-presence change cancels an in-flight DELETE immediately and returns `true`
+    /// while leaving the retired endpoint queued for retry.
+    async fn retire_endpoints(&mut self, now: Instant, interruptible: bool) -> bool {
         let mut index = 0;
         while index < self.retired_endpoints.len() {
             if !self.retired_endpoints[index].retry.may_attempt(now) {
@@ -258,7 +257,16 @@ impl<T: CardTransport> Link<T> {
                 continue;
             }
             let previous = self.retired_endpoints[index].id.clone();
-            match self.service.unregister_endpoint(&previous).await {
+            let outcome = if interruptible {
+                tokio::select! {
+                    biased;
+                    Ok(()) = self.call_presence.changed() => return true,
+                    result = self.service.unregister_endpoint(&previous) => result,
+                }
+            } else {
+                self.service.unregister_endpoint(&previous).await
+            };
+            match outcome {
                 Ok(()) => {
                     self.retired_endpoints.remove(index);
                 }
@@ -281,6 +289,7 @@ impl<T: CardTransport> Link<T> {
                 }
             }
         }
+        false
     }
 
     async fn apply(&mut self, signal: LinkSignal) {
@@ -316,33 +325,42 @@ impl<T: CardTransport> Link<T> {
         self.reconcile(false).await;
     }
 
-    async fn reconcile(&mut self, activity_changed: bool) {
-        let now = Instant::now();
-        if let Some(endpoint_id) = self.endpoint_id.clone() {
-            let down_for = self.down_since.map(|since| now.duration_since(since));
-            let wanted = match down_for {
-                Some(down_for) if down_for >= FALLBACK_AFTER => ActivityReporting::Direct,
-                _ => ActivityReporting::Transport,
-            };
-            let wanted_presence = *self.call_presence.borrow();
-            if (!self.registered
-                || self.applied != wanted
-                || self.applied_presence != Some(wanted_presence))
-                && self.retry.may_attempt(now)
-            {
-                self.register(&endpoint_id, wanted, wanted_presence, now)
-                    .await;
-            }
-            if wanted == ActivityReporting::Direct && self.registered && self.applied == wanted {
-                let since_last_report = self.last_report.map(|last| now.duration_since(last));
-                if report_due(down_for, since_last_report, activity_changed) {
-                    self.last_report = Some(now);
-                    let active = *self.activity.borrow();
-                    self.report_with_recovery(&endpoint_id, active).await;
+    async fn reconcile(&mut self, mut activity_changed: bool) {
+        loop {
+            let now = Instant::now();
+            if let Some(endpoint_id) = self.endpoint_id.clone() {
+                let down_for = self.down_since.map(|since| now.duration_since(since));
+                let wanted = match down_for {
+                    Some(down_for) if down_for >= FALLBACK_AFTER => ActivityReporting::Direct,
+                    _ => ActivityReporting::Transport,
+                };
+                let wanted_presence = *self.call_presence.borrow_and_update();
+                if (!self.registered
+                    || self.applied != wanted
+                    || self.applied_presence != Some(wanted_presence))
+                    && self.retry.may_attempt(now)
+                {
+                    self.register(&endpoint_id, wanted, wanted_presence, now)
+                        .await;
+                }
+                if wanted == ActivityReporting::Direct && self.registered && self.applied == wanted
+                {
+                    let since_last_report = self.last_report.map(|last| now.duration_since(last));
+                    if report_due(down_for, since_last_report, activity_changed) {
+                        self.last_report = Some(now);
+                        let active = *self.activity.borrow();
+                        self.report_with_recovery(&endpoint_id, active).await;
+                    }
                 }
             }
+            if self.retire_endpoints(Instant::now(), true).await {
+                self.call_presence.borrow_and_update();
+                self.retry.clear_backoff();
+                activity_changed = false;
+                continue;
+            }
+            break;
         }
-        self.retire_endpoints(Instant::now()).await;
     }
 
     async fn register(
@@ -788,10 +806,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn returning_to_available_bypasses_permanent_error_backoff() {
-        // InACall succeeds, Presenting fails with 403 (permanent 30 min backoff), and hangup
-        // back to Available must still PUT immediately without waiting 30 minutes.
-        let (mut link, call_presence, sent, resend) = link_with_presence(vec![200, 200, 403, 200]);
+    async fn returning_to_available_or_changing_call_state_bypasses_permanent_error_backoff() {
+        // InACall succeeds, Presenting fails with 403 (permanent 30 min backoff);
+        // changing state to InACall (stop sharing) and then Available (hangup) must both
+        // PUT immediately without waiting 30 minutes, while periodic ticks still wait.
+        let (mut link, call_presence, sent, resend) =
+            link_with_presence(vec![200, 200, 403, 403, 200]);
         link.apply(LinkSignal::Endpoint("a".into())).await;
         tokio::time::timeout(Duration::from_millis(500), resend.notified())
             .await
@@ -805,6 +825,12 @@ mod tests {
         assert!(link.retry.permanent);
         assert!(!link.retry.may_attempt(Instant::now() + seconds(29 * 60)));
 
+        // Stopping share (Presenting -> InACall) tries immediately instead of waiting 30 min.
+        call_presence.send_replace(EndpointPresence::InACall);
+        link.on_call_presence_changed().await;
+        assert!(link.retry.permanent);
+
+        // Hangup back to Available also bypasses permanent backoff and succeeds.
         call_presence.send_replace(EndpointPresence::Available);
         link.on_call_presence_changed().await;
         assert_eq!(link.applied_presence, Some(EndpointPresence::Available));
@@ -819,7 +845,98 @@ mod tests {
                 "PUT /endpoints/ Transport Available",
                 "PUT /endpoints/ Transport InACall",
                 "PUT /endpoints/ Transport Presenting",
+                "PUT /endpoints/ Transport InACall",
                 "PUT /endpoints/ Transport Available",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_presence_change_interrupts_a_slow_retired_delete_and_keeps_it_queued() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct BlockingDelete {
+            sent: Sent,
+            stall_first_delete: AtomicBool,
+            delete_started: Arc<Notify>,
+            release_delete: Arc<Notify>,
+        }
+
+        impl CardTransport for BlockingDelete {
+            async fn send(&self, request: Request, _scope: Scope) -> chatsvc::Result<ApiResponse> {
+                let reporting = request
+                    .body
+                    .as_ref()
+                    .and_then(|body| body["activityReporting"].as_str())
+                    .map(str::to_owned);
+                let activity = request
+                    .body
+                    .as_ref()
+                    .and_then(|body| body["activity"].as_str())
+                    .map(str::to_owned);
+                let is_delete = request.method == Method::Delete;
+                self.sent
+                    .lock()
+                    .unwrap()
+                    .push((request.method, request.url, reporting, activity));
+                if is_delete && self.stall_first_delete.swap(false, Ordering::SeqCst) {
+                    self.delete_started.notify_one();
+                    // Simulates a 429 Retry-After sleep inside session.send().
+                    self.release_delete.notified().await;
+                }
+                Ok(ApiResponse {
+                    status: 200,
+                    body: serde_json::Value::Null,
+                    retry_after: None,
+                })
+            }
+        }
+
+        let sent: Sent = Arc::default();
+        let resend = Arc::new(Notify::new());
+        let delete_started = Arc::new(Notify::new());
+        let release_delete = Arc::new(Notify::new());
+        let (_, activity) = watch::channel(true);
+        let (call_presence_tx, call_presence_rx) = watch::channel(EndpointPresence::Available);
+        let service = PresenceService::with_transport(BlockingDelete {
+            sent: sent.clone(),
+            stall_first_delete: AtomicBool::new(true),
+            delete_started: delete_started.clone(),
+            release_delete: release_delete.clone(),
+        });
+        let mut link = Link::new(service, activity, call_presence_rx, resend);
+
+        link.apply(LinkSignal::Endpoint("a".into())).await;
+        call_presence_tx.send_replace(EndpointPresence::InACall);
+        link.on_call_presence_changed().await;
+
+        // Rotate endpoint mid-call: PUT b (InACall) completes, then DELETE a stalls.
+        // Hangup (Available) must interrupt the stalled DELETE immediately, send PUT b
+        // (Available), and still retry DELETE a afterwards.
+        let rotate = tokio::spawn(async move {
+            link.apply(LinkSignal::Endpoint("b".into())).await;
+            link
+        });
+        tokio::time::timeout(Duration::from_millis(500), delete_started.notified())
+            .await
+            .expect("first DELETE started and stalled");
+        call_presence_tx.send_replace(EndpointPresence::Available);
+        let link = tokio::time::timeout(Duration::from_millis(500), rotate)
+            .await
+            .expect("hangup interrupted stalled DELETE without waiting for release")
+            .unwrap();
+        assert_eq!(link.applied_presence, Some(EndpointPresence::Available));
+        assert!(link.retired_endpoints.is_empty());
+
+        assert_eq!(
+            calls_with_activity(&sent),
+            [
+                "PUT /endpoints/ Transport Available",
+                "PUT /endpoints/ Transport InACall",
+                "PUT /endpoints/ Transport InACall",
+                "DELETE /endpoints/a - -",
+                "PUT /endpoints/ Transport Available",
+                "DELETE /endpoints/a - -",
             ]
         );
     }
