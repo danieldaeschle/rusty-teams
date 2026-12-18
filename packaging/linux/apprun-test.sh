@@ -206,7 +206,12 @@ for other in "Exec=/bin/echo \"$APPIMAGE\"" "Exec=\"$APPIMAGE.previous\"" \
   "Exec=env NOTE=hello\" world\"'$APPIMAGE'" \
   "Exec=env NOTE=hello' $APPIMAGE" \
   "Exec=env NOTE=hello%%\" %U\" '$APPIMAGE'" \
-  "Exec=env -- NOTE=hello\" world\" '$APPIMAGE'" \
+  "Exec=env -- NOTE=hello\" world\" /bin/echo '$APPIMAGE'" \
+  "Exec=env -- -- '$APPIMAGE'" \
+  "Exec=env NOTE=demo -- '$APPIMAGE'" \
+  "Exec=env -u NOTE '$APPIMAGE'" \
+  "Exec=env --unset=NOTE '$APPIMAGE'" \
+  "Exec=env --not-a-delimiter '$APPIMAGE'" \
   "Exec=\"/usr/bin/env.other\" NOTE=hello \"$APPIMAGE\"" \
   "Exec=\"/usr/bin/env\" NOTE=hello /bin/echo \"$APPIMAGE\"" \
   "$(printf 'Exec=/bin/echo\n[Desktop Action Inspect]\nExec="%s"' "$APPIMAGE")" \
@@ -229,7 +234,11 @@ for command in "\"$APPIMAGE\" --demo" "env THEME=dark DESKTOPINTEGRATION=1 '$APP
   "env NOTE='75%%' '$APPIMAGE'" \
   "env NOTE=75\"%%\" '$APPIMAGE'" \
   "\"/usr/bin/env\" NOTE=hello\" world\" \"$APPIMAGE\"" \
-  "'env' NOTE='hello 'world '$APPIMAGE'"; do
+  "'env' NOTE='hello 'world '$APPIMAGE'" \
+  "env -- '$APPIMAGE' --demo" \
+  "env -- NOTE=hello\" world\" '$APPIMAGE'" \
+  "\"/usr/bin/env\" \"--\" NOTE=demo \"$APPIMAGE\"" \
+  "/usr/bin/env '--' NOTE=demo '$APPIMAGE'"; do
   printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s\n' "$command" >"$ext"
   cp "$ext" "$TMP/custom-before"
   "$APPDIR/AppRun" >/dev/null
@@ -242,7 +251,7 @@ done
 # With env, a path containing "=" is an assignment, not the command.
 equals_image="$TMP/team=demo.AppImage"
 : >"$equals_image"
-for prefix in 'env ' ''; do
+for prefix in 'env ' 'env -- ' ''; do
   printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s"%s"\n' "$prefix" "$equals_image" >"$ext"
   APPIMAGE="$equals_image" "$APPDIR/AppRun" >/dev/null
   if [[ -n "$prefix" ]]; then

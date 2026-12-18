@@ -88,6 +88,8 @@ launches_appimage() {
       if (sub(/^((\/usr\/bin\/)?env|"(\/usr\/bin\/)?env"|\047(\/usr\/bin\/)?env\047)[ \t]+/, "", line)) {
         # env treats even an absolute path containing "=" as another assignment.
         if (index(image, "=")) { found = 0; next }
+        # Skip only the leading end-of-options delimiter, not env options.
+        sub(/^(--|"--"|\047--\047)[ \t]+/, "", line)
         while ((end = assignment_end(line)) != 0) {
           line = substr(line, end); sub(/^[ \t]+/, "", line)
         }
