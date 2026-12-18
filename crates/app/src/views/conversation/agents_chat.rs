@@ -4018,9 +4018,11 @@ impl ConversationView {
                     self.agents_chat.sent_initial_context = true;
                     self.agents_chat.seen_message_ids.extend(thread_ids);
                 } else if context_kept && timed_out {
-                    // On an unacknowledged timeout before any output, keep `seen_message_ids`
-                    // unchanged so messages stay eligible for resend with the overlap wording.
+                    // On an unacknowledged timeout before any output the agent may or may not
+                    // have read the messages. Forgetting what was sent makes the next prompt
+                    // send them again as possibly overlapping, never as "new since last turn".
                     self.agents_chat.sent_initial_context = true;
+                    self.agents_chat.seen_message_ids.clear();
                 }
                 self.persist_agents_chat_tracked(chat_id, agent_id, cx);
             }

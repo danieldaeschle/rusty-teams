@@ -653,6 +653,12 @@ fn merge_panel_write(
             updated_at: Utc::now(),
         };
     }
+    // The same destination again after another one in between (X, then Y, then X): a write queued
+    // in the first X period names an older version and must not merge its turns into the record
+    // that began when X came back.
+    if write.destination_version < existing.destination_version {
+        return existing;
+    }
     let next_handoff = match &write.handoff {
         HandoffWrite::Keep | HandoffWrite::Observed(_) => existing.handoff_session_id.clone(),
         HandoffWrite::Set(id) => Some(id.clone()),
@@ -1994,5 +2000,37 @@ mod tests {
         );
         assert_eq!(after_stale.destination_version, 1);
         assert_eq!(prompts(&after_stale), ["Y1"]);
+
+        // Back to X (version 2): a new transcript. A save and a handoff queued in the first X
+        // period name X too, but an older version, and change nothing.
+        let mut x_again = write(0, SessionIdWrite::Keep, &[], &[turn("t4", "X3", "A3")]);
+        x_again.destination = Some("openai:https://x.example/v1".to_owned());
+        x_again.destination_version = 2;
+        let saved_again = upsert_panel_session(&store, x_again).unwrap();
+        assert_eq!(saved_again.destination_version, 2);
+        assert_eq!(prompts(&saved_again), ["X3"]);
+        let mut late_save = write(
+            0,
+            SessionIdWrite::Keep,
+            &[],
+            &[turn("t5", "X-old", "A-old")],
+        );
+        late_save.destination = Some("openai:https://x.example/v1".to_owned());
+        late_save.destination_version = 0;
+        let after_save = upsert_panel_session(&store, late_save).unwrap();
+        assert_eq!(prompts(&after_save), ["X3"]);
+        let mut late_handoff = write(0, SessionIdWrite::Keep, &[], &[]);
+        late_handoff.destination = Some("openai:https://x.example/v1".to_owned());
+        late_handoff.destination_version = 0;
+        late_handoff.handoff = HandoffWrite::Set("old-session".to_owned());
+        let after_handoff = upsert_panel_session(&store, late_handoff).unwrap();
+        assert_eq!(after_handoff.handoff_session_id, None);
+        assert_eq!(after_handoff.destination_version, 2);
+        // The current version still saves.
+        let mut current = write(0, SessionIdWrite::Keep, &[], &[turn("t6", "X4", "A4")]);
+        current.destination = Some("openai:https://x.example/v1".to_owned());
+        current.destination_version = 2;
+        let after_current = upsert_panel_session(&store, current).unwrap();
+        assert_eq!(prompts(&after_current), ["X3", "X4"]);
     }
 }
