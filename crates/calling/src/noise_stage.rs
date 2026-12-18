@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -23,8 +23,8 @@ static PROTOTYPE: Mutex<Option<DfTract>> = Mutex::new(None);
 static PREPARE: Once = Once::new();
 static HOOK_STAGE: Mutex<HookStage> = Mutex::new(HookStage::new());
 static HOOK_INSTALL: Mutex<()> = Mutex::new(());
-static HOOK_GAIN: AtomicBool = AtomicBool::new(false);
-static HOOK_NOISE: AtomicBool = AtomicBool::new(false);
+/// Both stages in one value, so the audio thread never sees half of a change.
+static HOOK_WORK: AtomicU8 = AtomicU8::new(0);
 static OVERLOADED: AtomicBool = AtomicBool::new(false);
 
 fn load_model() -> Option<DfTract> {
@@ -125,11 +125,22 @@ impl HookWork {
         }
     }
 
+    const GAIN: u8 = 1;
+    const NOISE: u8 = 2;
+
     fn armed() -> HookWork {
+        Self::from_bits(HOOK_WORK.load(Ordering::Relaxed))
+    }
+
+    fn from_bits(bits: u8) -> HookWork {
         HookWork {
-            gain: HOOK_GAIN.load(Ordering::Relaxed),
-            noise: HOOK_NOISE.load(Ordering::Relaxed),
+            gain: bits & Self::GAIN != 0,
+            noise: bits & Self::NOISE != 0,
         }
+    }
+
+    fn bits(self) -> u8 {
+        (if self.gain { Self::GAIN } else { 0 }) | (if self.noise { Self::NOISE } else { 0 })
     }
 }
 
@@ -216,8 +227,7 @@ fn install_hook(work: HookWork) {
     if work == HookWork::armed() {
         return;
     }
-    HOOK_GAIN.store(work.gain, Ordering::Relaxed);
-    HOOK_NOISE.store(work.noise, Ordering::Relaxed);
+    HOOK_WORK.store(work.bits(), Ordering::Relaxed);
     let armed = work != HookWork::default();
     webrtc_sys::noise_hook::set_capture_hook(armed.then_some(capture_hook));
 }
@@ -569,6 +579,16 @@ pub(crate) mod tests {
             hook.process(0, &mut frame, both, false);
             assert!(expects_noise_suppression(&hook.gain[0]));
             assert_eq!(frame, expected, "frame {frame_index}");
+        }
+    }
+
+    #[test]
+    fn both_stages_are_one_value_for_the_audio_thread() {
+        for gain in [false, true] {
+            for noise in [false, true] {
+                let work = HookWork { gain, noise };
+                assert_eq!(HookWork::from_bits(work.bits()), work);
+            }
         }
     }
 

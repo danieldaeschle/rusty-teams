@@ -452,8 +452,9 @@ pub(super) fn arm_capture_hook(s: &DriveState, live: &Live) {
 
 /// Brings the sent audio in line with mute and hold, and says whether it is silent. Commands that
 /// still wait and a hold the other side has not answered yet count too.
-fn silence_sent_audio(s: &DriveState, live: &Live, control: &mut CallControl) -> bool {
-    let silent = s.mic_silent() || control.silence_waits(s.muted);
+fn silence_sent_audio(s: &mut DriveState, live: &Live, control: &mut CallControl) -> bool {
+    s.waiting_silences = control.silence_waits(s.muted) && !s.muted;
+    let silent = s.mic_silent();
     if !silent {
         arm_capture_hook(s, live);
     }

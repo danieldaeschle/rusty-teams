@@ -54,6 +54,8 @@ pub(super) struct DriveState {
     pub(super) media_links: BTreeMap<String, String>,
     pub(super) remote: RemoteCall,
     pub(super) muted: bool,
+    /// At the last `settle_microphone`, a mute or hold still waited and silenced the unmuted call.
+    pub(super) waiting_silences: bool,
     pub(super) server_mute_cleared: bool,
     pub(super) stats_tick: tokio::time::Interval,
     pub(super) speaking_sources: Vec<u32>,
@@ -123,10 +125,10 @@ pub(super) struct DriveState {
 }
 
 impl DriveState {
-    /// The call does not send its microphone: muted, on hold, or a hold is on its way. Such a call
-    /// leaves the shared capture hook to the call that sends.
+    /// The call does not send its microphone: muted, on hold, a hold is on its way, or a waiting
+    /// command silences it. Such a call leaves the shared capture hook to the call that sends.
     pub(super) fn mic_silent(&self) -> bool {
-        self.muted || self.local_hold || self.hold_asked()
+        self.muted || self.local_hold || self.hold_asked() || self.waiting_silences
     }
 
     /// A hold is on its way to the other side.
@@ -701,9 +703,12 @@ pub(super) async fn prepare(
     let mut share_sound_wanted = false;
     let mut audio_disabled = false;
     let mut remote_audio: Option<RtcAudioTrack> = None;
+    // A mute or hold that came during the requests above waits, and silences the call.
+    let waiting_silences = control.silence_waits(muted) && !muted;
+    let silent = muted || waiting_silences;
     if mic.pending() {
         // Music mode opens its own capture once the device is open, see `settle_microphone`.
-        if muted {
+        if silent {
             crate::noise_stage::prepare_for(mic_settings);
         } else {
             crate::noise_stage::apply_for_outgoing(mic_settings, true);
@@ -713,7 +718,7 @@ pub(super) async fn prepare(
             &factory,
             options,
             &input,
-            muted,
+            silent,
             None,
             &current.peer,
             &track,
@@ -817,6 +822,7 @@ pub(super) async fn prepare(
         media_links,
         remote,
         muted,
+        waiting_silences,
         server_mute_cleared,
         stats_tick,
         speaking_sources,

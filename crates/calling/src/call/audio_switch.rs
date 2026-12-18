@@ -247,9 +247,15 @@ pub(super) fn restore_device_track(
 
 /// Sets the capture hook all calls share for this call's microphone. A call that does not send its
 /// microphone (`silent`: muted or held) leaves it to the call that does, and sets it before its
-/// own device track sends again.
-fn set_capture_hook(mic_settings: MicSettings, device_track_outgoing: bool, silent: bool) {
-    if silent {
+/// own device track sends again. Without a platform device, as with file audio, nobody needs it.
+fn set_capture_hook(
+    factory: &PeerConnectionFactory,
+    mic_settings: MicSettings,
+    device_track_outgoing: bool,
+    silent: bool,
+) {
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    if silent || factory.platform_adm_ref_count() <= 0 {
         crate::noise_stage::prepare_for(mic_settings);
     } else {
         crate::noise_stage::apply_for_outgoing(mic_settings, device_track_outgoing);
@@ -275,7 +281,7 @@ pub(super) fn sync_software_audio(
 ) {
     let running = software_audio.as_ref().map(|audio| audio.plan);
     if running == wanted && !restart {
-        set_capture_hook(mic_settings, software_audio.is_none(), muted);
+        set_capture_hook(factory, mic_settings, software_audio.is_none(), muted);
         return;
     }
     if running.is_some() {
@@ -285,7 +291,7 @@ pub(super) fn sync_software_audio(
     let was_sharing_sound = running.is_some_and(|plan| plan.computer_sound);
     let Some(plan) = wanted else {
         // Before the device track sends again.
-        set_capture_hook(mic_settings, true, muted);
+        set_capture_hook(factory, mic_settings, true, muted);
         restore_device_track(factory, input, peer, device_track, timeline);
         control.send(CallUpdate::ShareSound(false));
         return;
@@ -324,7 +330,7 @@ pub(super) fn sync_software_audio(
         }
         Err(error) => {
             timeline.record("software audio failed", error.to_string());
-            set_capture_hook(mic_settings, true, muted);
+            set_capture_hook(factory, mic_settings, true, muted);
             restore_device_track(factory, input, peer, device_track, timeline);
             if was_sharing_sound || plan.computer_sound {
                 control.send(CallUpdate::ShareSound(false));
@@ -337,7 +343,7 @@ pub(super) fn sync_software_audio(
             control.send(CallUpdate::Notice(notice.into()));
         }
     }
-    set_capture_hook(mic_settings, software_audio.is_none(), muted);
+    set_capture_hook(factory, mic_settings, software_audio.is_none(), muted);
 }
 
 pub(super) async fn record_track(
