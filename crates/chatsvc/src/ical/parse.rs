@@ -204,18 +204,34 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
 }
 
 fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
-    let (left, value) = match line.split_once(':') {
-        Some((l, v)) => (l, v.to_owned()),
-        None => (line, String::new()),
-    };
-    let mut parts = left.split(';');
-    let name = parts.next().unwrap_or("").to_owned();
-    let mut params = Vec::new();
-    for part in parts {
-        if let Some((k, v)) = part.split_once('=') {
-            params.push((k.to_ascii_uppercase(), v.trim_matches('"').to_owned()));
+    // A quoted parameter value may hold `:` and `;` (`SENT-BY="mailto:a@b"`, `CN="Doe; Jane"`).
+    let mut in_quotes = false;
+    let mut segments = Vec::new();
+    let mut segment_start = 0;
+    let mut left_end = line.len();
+    let mut value = String::new();
+    for (index, character) in line.char_indices() {
+        match character {
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                segments.push(&line[segment_start..index]);
+                segment_start = index + 1;
+            }
+            ':' if !in_quotes => {
+                left_end = index;
+                value = line[index + 1..].to_owned();
+                break;
+            }
+            _ => {}
         }
     }
+    segments.push(&line[segment_start..left_end]);
+    let mut segments = segments.into_iter();
+    let name = segments.next().unwrap_or("").to_owned();
+    let params = segments
+        .filter_map(|part| part.split_once('='))
+        .map(|(k, v)| (k.to_ascii_uppercase(), v.trim_matches('"').to_owned()))
+        .collect();
     (name, params, value)
 }
 
@@ -419,5 +435,17 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert!(events[0].rrule.is_some());
         assert!(events[1].recurrence_id.is_some());
+    }
+
+    #[test]
+    fn a_quoted_parameter_may_hold_a_colon_or_semicolon() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Review\nDTSTART:20260105T100000Z\nORGANIZER;CN=\"Doe; Jane\";SENT-BY=\"mailto:assistant@example.com\":mailto:jane@example.com\nATTENDEE;DELEGATED-FROM=\"mailto:boss@example.com\";PARTSTAT=ACCEPTED:mailto:sam@example.com\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert_eq!(
+            event.organizer,
+            Some(("Doe; Jane".to_owned(), Some("jane@example.com".to_owned())))
+        );
+        assert_eq!(event.attendees[0].mailto, "sam@example.com");
+        assert_eq!(event.attendees[0].partstat.as_deref(), Some("ACCEPTED"));
     }
 }
