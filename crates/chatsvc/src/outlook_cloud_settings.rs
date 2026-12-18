@@ -125,15 +125,16 @@ pub async fn read_shorten_events(session: &Session) -> Result<ShortenEvents> {
     let answer = session
         .send(Request::get(url.clone()), &Scope::new(OUTLOOK, ".default"))
         .await?;
+    // Only the status reaches the diagnostics: the answer is the service's text.
     if !(200..300).contains(&answer.status) {
-        return Err(Error::Session(session::Error::api(
-            answer.status,
-            &url,
-            answer.body,
+        return Err(Error::UnexpectedAnswer(format!(
+            "Outlook cloud settings: HTTP {}",
+            answer.status
         )));
     }
-    parse_shorten_events(&answer.body)
-        .ok_or_else(|| Error::UnexpectedAnswer(format!("Outlook cloud settings: {}", answer.body)))
+    parse_shorten_events(&answer.body).ok_or_else(|| {
+        Error::UnexpectedAnswer("Outlook cloud settings: the answer is not a list".to_owned())
+    })
 }
 
 #[cfg(test)]
