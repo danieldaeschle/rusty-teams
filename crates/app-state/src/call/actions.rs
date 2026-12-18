@@ -31,7 +31,7 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
-use super::target::{is_echo_chat, is_organizer, plan_for_chat};
+use super::target::{is_echo_chat, is_organizer, organized_by, plan_for_chat};
 use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for};
 use crate::notice::NoticeAction;
 
@@ -2186,15 +2186,20 @@ impl AppState {
 
     /// A channel meeting started here has no post yet: the calling service posts "Meeting
     /// started" once the call runs. Its id anchors the meeting chat and a later rejoin, which
-    /// without it would start another meeting.
+    /// without it would start another meeting. Only a meeting we organize is ours: another
+    /// meeting running in the same channel keeps its own post.
     fn anchor_started_channel_meeting(
         &mut self,
         conversation_id: &str,
         meeting: Option<&LiveMeeting>,
         cx: &mut Context<Self>,
     ) {
+        let Some(meeting) = meeting else {
+            return;
+        };
         let Some(message_id) = meeting
-            .and_then(|meeting| meeting.message_id.as_deref())
+            .message_id
+            .as_deref()
             .map(str::trim)
             .filter(|id| !id.is_empty() && *id != "0")
         else {
@@ -2204,7 +2209,11 @@ impl AppState {
             .call
             .as_mut()
             .and_then(|call| call.meeting_target.as_mut())
-            .filter(|target| target.thread_id == conversation_id && target.message_id.is_none())
+            .filter(|target| {
+                target.thread_id == conversation_id
+                    && target.message_id.is_none()
+                    && organized_by(meeting, &target.organizer_id)
+            })
         else {
             return;
         };
@@ -3900,26 +3909,33 @@ mod tests {
                     ..main_target()
                 });
                 assert!(state.call_chat_target().is_none());
-                let started = |message_id: &str| calling::meeting::LiveMeeting {
-                    thread_id: channel.into(),
-                    message_id: Some(message_id.into()),
-                    conversation_url: None,
-                    expiration: None,
-                    organizer_id: None,
-                    tenant_id: None,
-                    meeting_code: None,
-                    passcode: None,
-                };
-                state.apply_live_meeting("19:other@thread.tacv2".into(), Some(started("1")), cx);
+                let started =
+                    |message_id: &str, organizer: Option<&str>| calling::meeting::LiveMeeting {
+                        thread_id: channel.into(),
+                        message_id: Some(message_id.into()),
+                        conversation_url: None,
+                        expiration: None,
+                        organizer_id: organizer.map(str::to_owned),
+                        tenant_id: None,
+                        meeting_code: None,
+                        passcode: None,
+                    };
+                let mine = |message_id: &str| started(message_id, Some("O"));
+                state.apply_live_meeting("19:other@thread.tacv2".into(), Some(mine("1")), cx);
                 assert!(state.call_chat_target().is_none());
-                state.apply_live_meeting(channel.into(), Some(started("1790000000000")), cx);
+                // Someone else started a meeting in the same channel: its post is not ours.
+                state.apply_live_meeting(channel.into(), Some(started("3", Some("someone"))), cx);
+                assert!(state.call_chat_target().is_none());
+                state.apply_live_meeting(channel.into(), Some(started("4", None)), cx);
+                assert!(state.call_chat_target().is_none());
+                state.apply_live_meeting(channel.into(), Some(mine("1790000000000")), cx);
                 let target = state.call.as_ref().unwrap().meeting_target.clone().unwrap();
                 assert_eq!(target.message_id.as_deref(), Some("1790000000000"));
                 assert_eq!(
                     state.call_chat_target().unwrap().thread_root,
                     Some("1790000000000")
                 );
-                state.apply_live_meeting(channel.into(), Some(started("2")), cx);
+                state.apply_live_meeting(channel.into(), Some(mine("2")), cx);
                 let target = state.call.as_ref().unwrap().meeting_target.clone().unwrap();
                 assert_eq!(target.message_id.as_deref(), Some("1790000000000"));
             })
