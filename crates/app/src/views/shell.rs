@@ -184,6 +184,9 @@ fn watch_releases(running_tag: &'static str, cx: &mut App) {
     if !app_base::release_signature::required() {
         return;
     }
+    if !crate::linux_update::nightly(cx) {
+        crate::linux_update::clear_staged_prerelease();
+    }
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(release_feed::FIRST_CHECK_DELAY)
@@ -199,8 +202,17 @@ fn watch_releases(running_tag: &'static str, cx: &mut App) {
             let Some(paths) = updater::current_paths() else {
                 return;
             };
-            let fetch = cx.update(|cx| release_feed::fetch_update(running_tag, paths, cx));
+            let include_prereleases = cx.update(|cx| crate::linux_update::nightly(cx));
+            let fetch = cx.update(|cx| {
+                release_feed::fetch_update(running_tag, include_prereleases, paths, cx)
+            });
             match fetch.await {
+                Ok(Some(tag))
+                    if !cx.update(|cx| crate::linux_update::nightly(cx))
+                        && release_feed::is_prerelease_tag(&tag) =>
+                {
+                    crate::linux_update::clear_staged_prerelease();
+                }
                 Ok(Some(tag)) => {
                     log::info!("release {tag} downloaded, installs once the app is idle")
                 }
@@ -785,6 +797,9 @@ impl AppShell {
         ) {
             return;
         }
+        if !crate::linux_update::nightly(cx) {
+            crate::linux_update::clear_staged_prerelease();
+        }
         let Some(paths) = updater::current_paths() else {
             return;
         };
@@ -800,6 +815,13 @@ impl AppShell {
             return;
         }
         if self.update != UpdateStatus::Ready {
+            return;
+        }
+        let demo_ready =
+            self.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some();
+        if !demo_ready && !updater::check(&paths) {
+            self.update = UpdateStatus::UpToDate;
+            cx.notify();
             return;
         }
         let conversation = self.conversation.read(cx);
