@@ -622,7 +622,7 @@ pub(super) async fn on_glare(
         && s.layout == Layout::OneToOne
         && s.negotiator.path() == MediaPath::Direct
     {
-        commands::offer_share_stop(s, timeline).await;
+        commands::offer_share_stop_once(s, timeline).await;
     } else {
         let (hold, camera) = match resend.change {
             Change::Hold { .. } => (true, false),

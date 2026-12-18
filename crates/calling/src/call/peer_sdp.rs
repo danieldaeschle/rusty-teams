@@ -2584,7 +2584,36 @@ mod re_offer_tests {
             .unwrap();
         assert_ne!(share_media.port, "0");
         assert_eq!(share_media.direction(), Some("recvonly"));
-        call.accept(&stop_browser, &stop_signaled).await;
+        assert_eq!(share_media.value("x-ssrc-range"), Some("1-1"));
+        assert!(share_media.value("ssrc-group").is_none());
+        assert!(share_media.value("msid").is_none());
+        // A real peer answering `sendonly` advertises its own share SSRC, not our placeholder `1`.
+        let mut peer_answer = crate::sdp::parse(&stop_signaled.sdp).unwrap();
+        for media in &mut peer_answer.media {
+            let is_share = media.value("label") == Some("applicationsharing-video");
+            for attribute in &mut media.attributes {
+                match attribute.name.as_str() {
+                    "setup" => attribute.value = Some("passive".into()),
+                    "recvonly" => attribute.name = "sendonly".into(),
+                    "sendonly" => attribute.name = "recvonly".into(),
+                    "x-ssrc-range" if is_share => {
+                        attribute.value = Some("99001-99001".into());
+                    }
+                    "ssrc" if is_share => {
+                        attribute.value = Some("99001 cname:remote-share".into());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        apply_answer(
+            &call.peer,
+            &crate::sdp::write(&peer_answer),
+            &stop_signaled,
+            &stop_browser,
+        )
+        .await
+        .unwrap();
         call.peer.close();
     }
 
