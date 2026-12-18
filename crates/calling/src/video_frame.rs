@@ -74,8 +74,14 @@ impl VideoPicture {
     }
 }
 
+#[derive(Default)]
+struct CameraIdentity {
+    generation: u64,
+    key: Option<String>,
+}
+
 pub struct VideoHub {
-    camera_key: Mutex<(u64, Option<String>)>,
+    camera: Mutex<CameraIdentity>,
     frames: Mutex<HashMap<VideoKey, Arc<VideoPicture>>>,
     pending: AtomicBool,
     notify: UnboundedSender<CallUpdate>,
@@ -84,7 +90,7 @@ pub struct VideoHub {
 impl VideoHub {
     pub fn new(notify: UnboundedSender<CallUpdate>) -> Arc<Self> {
         Arc::new(VideoHub {
-            camera_key: Mutex::default(),
+            camera: Mutex::default(),
             frames: Mutex::default(),
             pending: AtomicBool::new(false),
             notify,
@@ -93,24 +99,36 @@ impl VideoHub {
 
     /// The device behind the self-view, independent of later default changes.
     pub fn camera_key(&self) -> Option<String> {
-        self.camera_key.lock().expect("camera key lock").1.clone()
+        self.camera.lock().expect("camera key lock").key.clone()
     }
 
     /// Invalidate outstanding checks even if a stopped capture is still in its callback.
     pub(crate) fn reset_camera_key(&self) {
-        let mut slot = self.camera_key.lock().expect("camera key lock");
-        *slot = (slot.0.wrapping_add(1), None);
+        let mut camera = self.camera.lock().expect("camera key lock");
+        camera.generation = camera.generation.wrapping_add(1);
+        camera.key = None;
     }
 
-    pub(crate) fn camera_key_reporter(self: &Arc<Self>) -> impl FnOnce(String) + Send + 'static {
-        let generation = self.camera_key.lock().expect("camera key lock").0;
-        let hub = self.clone();
-        move |key| {
-            let mut slot = hub.camera_key.lock().expect("camera key lock");
-            if slot.0 == generation {
-                slot.1 = Some(key);
-            }
+    pub(crate) fn camera_generation(&self) -> u64 {
+        self.camera.lock().expect("camera key lock").generation
+    }
+
+    /// Publish the identity and menu together, before any replacement can report.
+    pub(crate) fn publish_camera_check(
+        &self,
+        generation: u64,
+        key: Option<String>,
+        report: impl FnOnce(),
+    ) {
+        let mut camera = self.camera.lock().expect("camera key lock");
+        if camera.generation != generation {
+            return;
         }
+        // A menu pick that keeps the capture reports a list but no new open.
+        if key.is_some() {
+            camera.key = key;
+        }
+        report();
     }
 
     pub fn publish(&self, key: VideoKey, picture: VideoPicture) {

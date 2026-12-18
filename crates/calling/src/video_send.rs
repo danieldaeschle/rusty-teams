@@ -1095,23 +1095,22 @@ impl LocalVideo {
         let timeline = self.timeline.clone();
         let reported = self.missing_camera_reported.clone();
         let updates = self.updates.clone();
-        let report_key = self.hub.camera_key_reporter();
+        let hub = self.hub.clone();
+        let generation = hub.camera_generation();
         move |check| {
-            // A menu pick that keeps the capture reports a list but no new open.
-            if let Some(key) = check.capture_key {
-                report_key(key);
-            }
-            if let Ok(mut target) = target.lock() {
-                *target = Some(if check.saved_missing {
-                    DeviceChoice::SystemDefault
-                } else {
-                    choice.clone()
-                });
-            }
-            record_missing_camera(timeline.as_ref(), &reported, &choice, check.saved_missing);
-            if !check.cameras.is_empty() {
-                let _ = updates.send(CallUpdate::Cameras(check.cameras));
-            }
+            hub.publish_camera_check(generation, check.capture_key, || {
+                if let Ok(mut target) = target.lock() {
+                    *target = Some(if check.saved_missing {
+                        DeviceChoice::SystemDefault
+                    } else {
+                        choice.clone()
+                    });
+                }
+                record_missing_camera(timeline.as_ref(), &reported, &choice, check.saved_missing);
+                if !check.cameras.is_empty() {
+                    let _ = updates.send(CallUpdate::Cameras(check.cameras));
+                }
+            });
         }
     }
 
@@ -1663,7 +1662,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_late_camera_check_cannot_replace_or_revive_the_live_key() {
-        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let factory = crate::devices::shared_factory();
         let mut video = LocalVideo::new(
             &factory,
@@ -1675,7 +1674,10 @@ mod tests {
         let check = |key: &str| CameraCheck {
             capture_key: Some(key.into()),
             saved_missing: false,
-            cameras: Vec::new(),
+            cameras: vec![CameraDevice {
+                key: key.into(),
+                name: "Camera".into(),
+            }],
         };
         video.preview_camera(&choice).unwrap();
         let old = video.camera_checked(choice.clone(), Arc::default());
@@ -1689,6 +1691,13 @@ mod tests {
         video.stop_camera();
         stopped(check("stopped"));
         assert_eq!(video.hub.camera_key(), None);
+        let menus: Vec<_> = std::iter::from_fn(|| receiver.try_recv().ok())
+            .filter_map(|update| match update {
+                CallUpdate::Cameras(list) => Some(list[0].key.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(menus, ["new"]);
     }
 
     #[tokio::test]
