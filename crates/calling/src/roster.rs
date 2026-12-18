@@ -116,6 +116,11 @@ pub struct Roster {
     snapshot_sequence: Option<u64>,
     own_mri: Option<String>,
     waiting_sequence: Option<u64>,
+    /// Below this, a delta does not bring back someone a snapshot left out.
+    absence_floor: Option<u64>,
+    /// The part of `absence_floor` that comes from snapshots taken while you
+    /// were in the meeting.
+    meeting_floor: Option<u64>,
     departed_versions: BTreeMap<String, u64>,
     pub lobby_count: u32,
 }
@@ -212,7 +217,13 @@ impl Roster {
             let known = self.members.iter().position(|member| &member.mri == mri);
             // An omitted participant was absent at the full snapshot, even if a
             // queued delta naming them only arrives after the conversation answer.
-            if known.is_none() && self.snapshot_sequence.is_some_and(|seq| version <= seq) {
+            if known.is_none() && self.absence_floor.is_some_and(|seq| version <= seq) {
+                continue;
+            }
+            if known.is_none()
+                && waits_in_lobby(participant)
+                && self.waiting_sequence.is_some_and(|seq| version <= seq)
+            {
                 continue;
             }
             if known.is_some_and(|index| self.members[index].version > version) {
@@ -234,13 +245,13 @@ impl Roster {
                 version,
                 known.map(|index| &self.members[index]),
             );
-            // Any floor set before admission saw only the lobby; people
-            // already in the meeting now arrive with older versions.
+            // Snapshots from before admission did not see the meeting; people
+            // already in it now arrive with older versions.
             if self.own_mri.as_deref() == Some(mri.as_str())
                 && known.is_some_and(|index| self.members[index].in_lobby)
                 && !member.in_lobby
             {
-                self.snapshot_sequence = None;
+                self.absence_floor = self.meeting_floor;
             }
             match known {
                 Some(index) => self.members[index] = member,
@@ -270,12 +281,16 @@ impl Roster {
         let Some(own_mri) = &self.own_mri else {
             return false;
         };
+        waits_in_lobby(&snapshot["participants"][own_mri])
+    }
+
+    fn in_meeting(&self, snapshot: &Value) -> bool {
+        let Some(own_mri) = &self.own_mri else {
+            return true;
+        };
         snapshot["participants"][own_mri]["endpoints"]
             .as_object()
-            .is_some_and(|endpoints| {
-                endpoints.values().any(|ep| ep.get("lobby").is_some())
-                    && !endpoints.values().any(|ep| ep.get("call").is_some())
-            })
+            .is_some_and(|endpoints| endpoints.values().any(|ep| ep.get("call").is_some()))
     }
 
     /// A conversation answer lists everyone present; deltas only ever name who changed.
@@ -286,6 +301,7 @@ impl Roster {
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
         let waiting = self.waiting_in(snapshot);
+        let in_meeting = self.in_meeting(snapshot);
         self.apply_update(snapshot);
         if let (Some(sequence), Some(listed)) = (
             snapshot["sequenceNumber"].as_u64(),
@@ -301,9 +317,16 @@ impl Roster {
                     Some(self.waiting_sequence.unwrap_or_default().max(sequence));
                 return self.members != before || self.lobby_count != old_lobby_count;
             }
-            let floor = self.snapshot_sequence.unwrap_or_default().max(sequence);
-            self.snapshot_sequence = Some(floor);
-            self.departed_versions.retain(|_, version| *version > floor);
+            self.snapshot_sequence = Some(self.snapshot_sequence.unwrap_or_default().max(sequence));
+            self.absence_floor = Some(self.absence_floor.unwrap_or_default().max(sequence));
+            // Departures below the meeting floor stay covered after admission
+            // lowers the absence floor to it.
+            if in_meeting {
+                let meeting_floor = self.meeting_floor.unwrap_or_default().max(sequence);
+                self.meeting_floor = Some(meeting_floor);
+                self.departed_versions
+                    .retain(|_, version| *version > meeting_floor);
+            }
         }
         self.members != before || self.lobby_count != old_lobby_count
     }
@@ -506,6 +529,15 @@ pub fn direct_roster(members: &[(&str, &str)]) -> Value {
         })
         .collect();
     serde_json::json!({"participants": participants})
+}
+
+fn waits_in_lobby(participant: &Value) -> bool {
+    participant["endpoints"]
+        .as_object()
+        .is_some_and(|endpoints| {
+            endpoints.values().any(|ep| ep.get("lobby").is_some())
+                && !endpoints.values().any(|ep| ep.get("call").is_some())
+        })
 }
 
 fn live_endpoint(endpoint: &Value) -> bool {
@@ -1516,6 +1548,52 @@ mod tests {
             9,
             json!({"8:orgid:me": waiting("Me", 8), "8:orgid:bob": waiting("Bob", 7)}),
         )));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn a_queued_lobby_delta_does_not_bring_back_a_guest_who_left() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": waiting("Me", 8), "8:orgid:bob": waiting("Bob", 7)}),
+        ));
+        roster.apply(&lobby_snapshot(11, json!({"8:orgid:me": waiting("Me", 8)})));
+        assert!(!roster.apply(&delta(json!({"8:orgid:bob": waiting("Bob", 7)}))));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn admission_keeps_rejecting_older_snapshots() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": participant("Me", 8, "active", false, 201)}),
+        ));
+        roster.apply(&delta(json!({"8:orgid:me": waiting("Me", 10)})));
+        roster.apply(&delta(
+            json!({"8:orgid:me": participant("Me", 12, "active", false, 201)}),
+        ));
+        assert!(!roster.apply(&lobby_snapshot(
+            8,
+            json!({"8:orgid:me": participant("Me", 8, "active", false, 201),
+                   "8:orgid:bob": participant("Bob", 4, "active", false, 301)}),
+        )));
+        assert_eq!(mris(&roster), ["8:orgid:me"]);
+    }
+
+    #[test]
+    fn readmission_keeps_the_floor_of_the_meeting_roster() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        roster.apply(&lobby_snapshot(
+            9,
+            json!({"8:orgid:me": participant("Me", 8, "active", false, 201)}),
+        ));
+        roster.apply(&delta(json!({"8:orgid:me": waiting("Me", 10)})));
+        roster.apply(&delta(json!({
+            "8:orgid:me": participant("Me", 12, "active", false, 201),
+            "8:orgid:gone": participant("Gone", 5, "active", false, 301),
+        })));
         assert_eq!(mris(&roster), ["8:orgid:me"]);
     }
 
