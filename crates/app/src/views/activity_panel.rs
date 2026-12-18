@@ -49,9 +49,6 @@ const VIEWPORT_MARGIN: f32 = 300.;
 const FILTER_KEY: &str = "activity_filter";
 pub const ACTIVITY_PROPOSALS_TAG: &str = "shell/islands/sidebar/activity-proposals";
 
-/// Activity subtypes of meeting recaps; they carry the meeting time but open the chat.
-const RECAP_SUBTYPE_PREFIX: &str = "recapIsReady";
-
 pub enum ActivityPanelEvent {
     OpenSettings,
     Open {
@@ -153,19 +150,11 @@ impl ActivityPanel {
                 .messages_by_id(&entry.conversation_id, std::slice::from_ref(reply_id))
                 .is_ok_and(|found| !found.is_empty())
         });
-        // A meeting recap carries its meeting's time too, but opens the meeting chat.
         let calendar_item = entry
-            .event_range
-            .filter(|_| !entry.subtype.starts_with(RECAP_SUBTYPE_PREFIX))
+            .calendar_event()
             .filter(|_| self.app.read(cx).calendar_available());
         let event = match calendar_item {
-            Some((start, _)) => ActivityPanelEvent::OpenEvent {
-                start,
-                subjects: [Some(entry.preview.clone()), entry.title.clone()]
-                    .into_iter()
-                    .flatten()
-                    .collect(),
-            },
+            Some((start, subjects)) => ActivityPanelEvent::OpenEvent { start, subjects },
             None => ActivityPanelEvent::Open {
                 conversation_id: entry.conversation_id.clone(),
                 message_id: stored_reply.unwrap_or_else(|| entry.message_id.clone()),
