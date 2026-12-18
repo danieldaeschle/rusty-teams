@@ -3,7 +3,7 @@
 Run by .github/workflows/pr-gate.yml under pull_request_target: it reads the PR as data
 through the API and never checks out or runs code from the PR.
 
-Locally, before a PR leaves draft: `python3 .github/scripts/pr_gate.py --dry-run <number>`.
+Locally, after opening a PR or before marking it ready again: `python3 .github/scripts/pr_gate.py --dry-run <number>`.
 It prints what is missing and changes nothing on GitHub.
 """
 
