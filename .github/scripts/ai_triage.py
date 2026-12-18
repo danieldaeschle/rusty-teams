@@ -128,8 +128,15 @@ def ask_model(model: str, messages: list[dict], token: str) -> str:
     request = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(), method="POST")
     request.add_header("Authorization", f"Bearer {token}")
     request.add_header("Content-Type", "application/json")
+    request.add_header("Accept", "application/json")
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-        data = json.loads(response.read())
+        content = response.read()
+        content_type = response.headers.get("Content-Type", "")
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        # Say what came back, without the text: it can echo the issue.
+        raise ValueError(f"not JSON: {content_type or 'no content type'}, {len(content)} bytes") from None
     return data["choices"][0]["message"]["content"]
 
 
@@ -146,7 +153,8 @@ def suggest(title: str, body: str, known_areas: set[str], token: str, models=MOD
             print(f"::warning::{model} failed with HTTP {error.code}")
             continue
         except Exception as error:  # noqa: BLE001 - any failure here must leave triage running
-            print(f"::warning::{model} failed: {type(error).__name__}")
+            detail = f" ({error})" if isinstance(error, ValueError) and str(error).startswith("not JSON") else ""
+            print(f"::warning::{model} failed: {type(error).__name__}{detail}")
             continue
         if suggestion:
             return suggestion
