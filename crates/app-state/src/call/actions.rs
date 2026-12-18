@@ -3659,6 +3659,37 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_whiteboard_menu_still_opens_a_whiteboard_while_a_document_is_shared(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Whiteboard(Some(calling::ContentShare {
+                        session_id: "s-ppt".into(),
+                        presenter: Some("8:orgid:ana".into()),
+                        subject: "Quarterly slides.pptx".into(),
+                        url: Some("https://contoso.sharepoint.com/slides.pptx".into()),
+                        whiteboard: false,
+                    })),
+                    cx,
+                );
+                state.open_call_content_share(cx);
+                state.open_call_whiteboard(cx);
+            })
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::OpenWhiteboard {
+                title: "Standup".into()
+            })
+        );
+        assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
     fn the_chat_panel_opens_the_meeting_thread_and_the_badge_counts_only_while_closed(
         cx: &mut TestAppContext,
     ) {

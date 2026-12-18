@@ -855,6 +855,7 @@ calls:
     someone: "Jemand"
     is_sharing: "%{name} gibt den Bildschirm frei"
     is_sharing_whiteboard: "%{name} teilt ein Whiteboard"
+    is_sharing_document: "%{name} teilt ein Dokument"
     ringing: "Es klingelt"
     calling: "Anruf wird aufgebaut..."
     left: "Hat verlassen"

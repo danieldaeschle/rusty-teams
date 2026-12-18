@@ -855,6 +855,7 @@ calls:
     someone: "某人"
     is_sharing: "%{name} 正在共享"
     is_sharing_whiteboard: "%{name} 正在共享白板"
+    is_sharing_document: "%{name} 正在共享文档"
     ringing: "正在响铃"
     calling: "正在呼叫…"
     left: "已离开"

@@ -855,6 +855,7 @@ calls:
     someone: "Quelqu'un"
     is_sharing: "%{name} partage du contenu"
     is_sharing_whiteboard: "%{name} partage un tableau blanc"
+    is_sharing_document: "%{name} partage un document"
     ringing: "Sonnerie"
     calling: "Appel…"
     left: "A quitté"

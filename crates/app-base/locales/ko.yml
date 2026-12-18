@@ -855,6 +855,7 @@ calls:
     someone: "다른 사용자"
     is_sharing: "공유 중: %{name}"
     is_sharing_whiteboard: "Whiteboard 공유 중: %{name}"
+    is_sharing_document: "문서 공유 중: %{name}"
     ringing: "전화 거는 중..."
     calling: "전화 거는 중..."
     left: "나감"

@@ -855,6 +855,7 @@ calls:
     someone: "Niekto"
     is_sharing: "Používateľ %{name} zdieľa obsah"
     is_sharing_whiteboard: "Používateľ %{name} zdieľa tabuľu"
+    is_sharing_document: "Používateľ %{name} zdieľa dokument"
     ringing: "Vyzváňa"
     calling: "Volá sa..."
     left: "Odišiel"

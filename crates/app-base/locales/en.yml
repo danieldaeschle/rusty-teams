@@ -855,6 +855,7 @@ calls:
     someone: "Someone"
     is_sharing: "%{name} is sharing"
     is_sharing_whiteboard: "%{name} is sharing a whiteboard"
+    is_sharing_document: "%{name} is sharing a document"
     ringing: "Ringing"
     calling: "Calling..."
     left: "Left"
