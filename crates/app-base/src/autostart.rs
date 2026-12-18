@@ -41,18 +41,82 @@ pub fn launch_command(executable: &Path) -> String {
 }
 
 fn command_with(executable: &Path, account: &[String]) -> String {
-    let account: String = account
-        .iter()
-        .map(|argument| format!(" {argument}"))
-        .collect();
-    format!("\"{}\"{account} {AUTOSTART_FLAG}", executable.display())
+    append_autostart_args(format!("\"{}\"", executable.display()), account)
+}
+
+fn append_autostart_args(mut command: String, account: &[String]) -> String {
+    for argument in account {
+        command.push(' ');
+        command.push_str(argument);
+    }
+    command.push(' ');
+    command.push_str(AUTOSTART_FLAG);
+    command
+}
+
+#[cfg(target_os = "linux")]
+fn appimage_exec(executable: &Path) -> io::Result<String> {
+    let path = executable
+        .to_str()
+        .filter(|path| !path.is_empty() && !path.contains(|ch: char| ch.is_control() || ch == '='))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported autostart executable path",
+            )
+        })?;
+
+    // GLib checks argv[0] before expanding %% in the command. Keep the image path an
+    // argument when it needs expansion; env executes it directly without using a shell.
+    let mut command = if path.contains('%') {
+        String::from("env -- \"")
+    } else {
+        String::from("\"")
+    };
+    for character in path.chars() {
+        match character {
+            '%' => command.push('%'),
+            // The desktop entry string parser unescapes backslashes before the Exec parser.
+            '"' | '`' | '$' => command.push_str(r"\\"),
+            '\\' => command.push_str(r"\\\"),
+            _ => {}
+        }
+        command.push(character);
+    }
+    command.push('"');
+    Ok(command)
 }
 
 pub fn desktop_entry(name: &str, executable: &Path) -> String {
+    desktop_entry_with_command(name, &launch_command(executable))
+}
+
+fn desktop_entry_with_command(name: &str, command: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nExec={}\nX-GNOME-Autostart-enabled=true\n",
-        launch_command(executable)
+        "[Desktop Entry]\nType=Application\nName={name}\nExec={command}\nX-GNOME-Autostart-enabled=true\n"
     )
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn login_entry(name: &str, executable: std::path::PathBuf) -> io::Result<String> {
+    #[cfg(target_os = "linux")]
+    if let Some(image) = appimage_executable(
+        &executable,
+        std::env::var_os("APPDIR").as_deref().map(Path::new),
+        std::env::var_os("APPIMAGE").as_deref().map(Path::new),
+    ) {
+        return appimage_entry(name, &image);
+    }
+    Ok(desktop_entry(name, &stable_executable(executable)))
+}
+
+#[cfg(target_os = "linux")]
+fn appimage_entry(name: &str, image: &Path) -> io::Result<String> {
+    let command = append_autostart_args(
+        appimage_exec(image)?,
+        &store::account::process().arguments(),
+    );
+    Ok(desktop_entry_with_command(name, &command))
 }
 
 pub fn launched_by_autostart(arguments: impl IntoIterator<Item = String>) -> bool {
@@ -77,10 +141,7 @@ fn entry_file_name(account: Option<&str>) -> String {
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
 fn entry(name: &str) -> io::Result<String> {
-    Ok(desktop_entry(
-        name,
-        &stable_executable(std::env::current_exe()?),
-    ))
+    login_entry(name, std::env::current_exe()?)
 }
 
 /// macOS reads no XDG autostart folder: a login item is a LaunchAgent that runs at login.
@@ -242,6 +303,19 @@ fn stable_executable(executable: std::path::PathBuf) -> std::path::PathBuf {
     }
 }
 
+// APPDIR and APPIMAGE can be inherited by a different process. Only use the image
+// when this is the bundled binary that our AppRun starts.
+#[cfg(target_os = "linux")]
+fn appimage_executable(
+    executable: &Path,
+    app_dir: Option<&Path>,
+    image: Option<&Path>,
+) -> Option<std::path::PathBuf> {
+    let app_dir = app_dir.filter(|dir| dir.is_absolute())?;
+    let image = image.filter(|path| path.is_absolute())?;
+    (executable == app_dir.join("usr/bin/teams")).then(|| image.to_path_buf())
+}
+
 #[cfg(windows)]
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
@@ -375,6 +449,66 @@ mod tests {
         assert_eq!(
             stable_executable("/home/a/.local/share/rusty-teams/teams".into()),
             Path::new("/home/a/.local/share/rusty-teams/teams")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_entry_keeps_existing_serializer_for_path_with_equals() {
+        let executable = Path::new("/opt/rusty-teams=stable/teams").to_path_buf();
+        let entry = super::login_entry("Rusty Teams", executable).unwrap();
+        assert!(entry.contains("Exec=\"/opt/rusty-teams=stable/teams\" --autostart\n"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_entry_preserves_special_filename_characters() {
+        let executable = Path::new(r#"/home/user/Rusty 100% "Stable" \ Build.AppImage"#);
+        let entry = super::appimage_entry("Rusty Teams", executable).unwrap();
+        assert!(entry.contains(
+            r#"Exec=env -- "/home/user/Rusty 100%% \\"Stable\\" \\\\ Build.AppImage" --autostart"#
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_entry_rejects_unrepresentable_program_paths() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        for bytes in [
+            b"/opt/version=1/teams".as_slice(),
+            b"/opt/\xff/teams",
+            b"/opt/\n/teams",
+        ] {
+            let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
+            assert_eq!(
+                super::appimage_entry("Rusty Teams", path)
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn autostart_uses_the_appimage_only_for_its_own_mounted_binary() {
+        let dir = Some(Path::new("/tmp/.mount_RustyTeams"));
+        let image = Some(Path::new("/home/user/Applications/Rusty Teams.AppImage"));
+        let mounted = Path::new("/tmp/.mount_RustyTeams/usr/bin/teams");
+        assert_eq!(
+            super::appimage_executable(mounted, dir, image).as_deref(),
+            image
+        );
+        assert_eq!(
+            super::appimage_executable(Path::new("/usr/bin/teams"), dir, image),
+            None
+        );
+        assert_eq!(super::appimage_executable(mounted, None, image), None);
+        assert_eq!(super::appimage_executable(mounted, dir, None), None);
+        assert_eq!(
+            super::appimage_executable(mounted, dir, Some(Path::new(""))),
+            None
         );
     }
 
