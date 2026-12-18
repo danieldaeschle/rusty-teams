@@ -624,7 +624,8 @@ enum DefaultModel {
     Named(String),
     /// The agent offers models without saying which one it starts with.
     Unstated,
-    /// The agent offers no models, so nobody can have picked another one.
+    /// The agent offers no models, so nobody can have picked another one: the panel sends such an
+    /// agent no model at all.
     NoChoice,
 }
 
@@ -676,7 +677,7 @@ pub(crate) async fn list_models(profile: &AgentProfile) -> Result<Vec<PanelModel
         mcp: None,
         mcp_config_directory: None,
     };
-    let cwd = resolve_session_cwd(&profile.environment, &config.working_dir).await;
+    let cwd = resolve_session_cwd(&profile.environment, &config.working_dir).await?;
     let invocation = build_acp_invocation(&config)?;
     let (agent, stdin, stdout) = AgentChild::launch(&invocation, &[]).await?;
     let mut writer = JsonRpcWriter::new(stdin);
@@ -881,7 +882,10 @@ async fn spawn_and_initialize(
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
     policy: AcpPermissionPolicy,
 ) -> Startup<AcpProcess> {
-    let cwd = resolve_session_cwd(&config.profile.environment, &config.working_dir).await;
+    let cwd = match resolve_session_cwd(&config.profile.environment, &config.working_dir).await {
+        Ok(cwd) => cwd,
+        Err(error) => return Startup::failed(error),
+    };
     let invocation = match build_acp_invocation(config) {
         Ok(invocation) => invocation,
         Err(error) => return Startup::failed(error),
@@ -1058,6 +1062,21 @@ async fn spawn_and_initialize(
             .await?;
 
             if let Some(model) = model_override {
+                // An agent known to offer no models is never given one: it could bring it back
+                // with a reopened session without saying so, and Default would then not be its
+                // default. A reopened session may just not repeat its models, so only a fresh
+                // one, or what a fresh one of this command said before, counts.
+                let offers_none = !has_models(&session_result)
+                    && (started_fresh
+                        || matches!(
+                            known_default_model(&config.profile),
+                            Some(DefaultModel::NoChoice)
+                        ));
+                if offers_none {
+                    return Err(WaitError::Rejected(format!(
+                        "failed to select model {model}: the agent offers no models"
+                    )));
+                }
                 maybe_select_model(
                     &mut writer,
                     &mut stdout_reader,
@@ -1848,7 +1867,19 @@ pub(crate) async fn run_oneshot_action(
         .unwrap_or(AcpPermissionPolicy::ActionAnswer);
     let mcp = plan.acp.as_ref().and_then(|cfg| cfg.mcp.clone());
     let cwd = match &plan.acp {
-        Some(cfg) => resolve_session_cwd(&cfg.environment, &cfg.working_dir).await,
+        Some(cfg) => match resolve_session_cwd(&cfg.environment, &cfg.working_dir).await {
+            Ok(cwd) => cwd,
+            Err(message) => {
+                return RunOutcome {
+                    status: RunStatus::Failed {
+                        message,
+                        stderr_tail: Vec::new(),
+                    },
+                    exit_code: None,
+                    stop_unconfirmed: false,
+                };
+            }
+        },
         None => plan
             .run
             .cwd

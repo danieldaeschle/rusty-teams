@@ -373,7 +373,10 @@ async fn spawn_and_initialize(
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
 ) -> Startup<CodexProcess> {
-    let cwd = resolve_session_cwd(&config.profile.environment, &config.working_dir).await;
+    let cwd = match resolve_session_cwd(&config.profile.environment, &config.working_dir).await {
+        Ok(cwd) => cwd,
+        Err(error) => return Startup::failed(error),
+    };
     let (invocation, mcp_env) = build_codex_app_server_invocation(config);
     let mut env = Vec::new();
     if let Some((key, value)) = mcp_env {

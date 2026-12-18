@@ -2188,6 +2188,33 @@ async fn acp_default_model_is_restored_on_a_reopened_session_or_a_fresh_one_is_s
         }
         other => panic!("expected completion, got {other:?}"),
     }
+
+    // Nor does the panel give such an agent a model: it offers none, and one it took in silence
+    // could come back with a reopened session. The question fails and names the model.
+    let dir = tempfile::tempdir().unwrap();
+    let shim = write_shim(dir.path(), "acp-agent", &python, FAKE_ACP_SCRIPT);
+    let mut config = acp_session_config(dir.path(), &shim, "--no-models", None);
+    config.model_override = Some("another-model".to_owned());
+    let mut session = PanelSession::start(config);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let unpicked = tokio::time::timeout(
+        Duration::from_secs(30),
+        session.ask(
+            "SHORT ECHO_PROMPT".to_owned(),
+            "FRESH ECHO_PROMPT".to_owned(),
+            tx,
+        ),
+    )
+    .await
+    .expect("startup must not hang");
+    session.shutdown();
+    match unpicked {
+        PanelTurnOutcome::Failed { message, .. } => {
+            assert!(message.contains("another-model"), "{message}");
+            assert!(message.contains("offers no models"), "{message}");
+        }
+        other => panic!("expected a refused model, got {other:?}"),
+    }
 }
 
 #[tokio::test]

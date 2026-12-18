@@ -1074,28 +1074,40 @@ pub(crate) fn wrap_environment(
 }
 
 /// A relative host directory, resolved against the app's current directory; an absolute one as
-/// it is. If it cannot be resolved, or the result is not valid Unicode (which a JSON `cwd` could
-/// not name exactly), the directory is passed on as given, so the protocol names the same
-/// directory the process starts in rather than a lossily converted one.
-fn absolute_host_dir(dir: &str) -> String {
+/// it is. An error if it cannot be resolved, or the result is not valid Unicode, which a JSON
+/// `cwd` could not name exactly.
+fn absolute_host_dir(dir: &str) -> Result<String, String> {
     let path = std::path::Path::new(dir);
     if path.is_absolute() {
-        return dir.to_owned();
+        return Ok(dir.to_owned());
     }
-    std::path::absolute(path)
-        .ok()
-        .and_then(|absolute| absolute.to_str().map(str::to_owned))
-        .unwrap_or_else(|| dir.to_owned())
+    nameable_dir(dir, std::path::absolute(path).ok())
+}
+
+/// `absolute` as the text a JSON `cwd` can hold. A relative directory that has no such form is
+/// refused: sent as it is, the agent would resolve it again from the directory it was started in
+/// (`./project` would name `./project/project`).
+fn nameable_dir(dir: &str, absolute: Option<std::path::PathBuf>) -> Result<String, String> {
+    absolute
+        .as_deref()
+        .and_then(std::path::Path::to_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!("the working folder {dir} cannot be given to the agent: its full path cannot be written as text")
+        })
 }
 
 /// Resolves an absolute working directory suitable for JSON-RPC `cwd` fields.
 /// Under WSL, expands `~` inside the target distro so protocols like ACP receive a real Linux path.
-pub(crate) async fn resolve_session_cwd(environment: &Environment, working_dir: &str) -> String {
-    match environment {
-        Environment::Host => absolute_host_dir(&expand_home(working_dir)),
+pub(crate) async fn resolve_session_cwd(
+    environment: &Environment,
+    working_dir: &str,
+) -> Result<String, String> {
+    Ok(match environment {
+        Environment::Host => absolute_host_dir(&expand_home(working_dir))?,
         Environment::Wsl { .. } => {
             if working_dir.starts_with('/') {
-                return working_dir.to_owned();
+                return Ok(working_dir.to_owned());
             }
             let mut wsl_args = wsl_prefix(environment);
             wsl_args.extend(
@@ -1119,12 +1131,12 @@ pub(crate) async fn resolve_session_cwd(environment: &Environment, working_dir: 
             {
                 let resolved = String::from_utf8_lossy(&output.stdout).trim().to_owned();
                 if !resolved.is_empty() {
-                    return resolved;
+                    return Ok(resolved);
                 }
             }
             working_dir.to_owned()
         }
-    }
+    })
 }
 
 pub(crate) const MAX_STDERR_LINE_BYTES: usize = 8 * 1024;
@@ -1382,14 +1394,40 @@ mod tests {
 
     #[tokio::test]
     async fn a_relative_host_directory_is_sent_as_an_absolute_one() {
-        let resolved = resolve_session_cwd(&Environment::Host, "./project").await;
+        let resolved = resolve_session_cwd(&Environment::Host, "./project")
+            .await
+            .unwrap();
         assert!(std::path::Path::new(&resolved).is_absolute(), "{resolved}");
         assert!(resolved.ends_with("project"), "{resolved}");
         let here = std::env::current_dir().unwrap();
         let absolute = here.to_string_lossy().into_owned();
         assert_eq!(
             resolve_session_cwd(&Environment::Host, &absolute).await,
-            absolute
+            Ok(absolute)
+        );
+    }
+
+    #[test]
+    fn a_relative_directory_under_a_parent_that_is_no_text_is_refused() {
+        // A parent directory whose name is not valid Unicode, as the app's own directory may be.
+        #[cfg(unix)]
+        let parent = {
+            use std::os::unix::ffi::OsStrExt as _;
+            std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff"))
+        };
+        #[cfg(windows)]
+        let parent = {
+            use std::os::windows::ffi::OsStringExt as _;
+            let name: Vec<u16> = "C:\\tmp\\".encode_utf16().chain([0xD800]).collect();
+            std::path::PathBuf::from(std::ffi::OsString::from_wide(&name))
+        };
+        assert!(parent.to_str().is_none());
+        let refused = nameable_dir("./project", Some(parent.join("project")));
+        assert!(refused.unwrap_err().contains("./project"));
+        assert!(nameable_dir("./project", None).is_err());
+        assert_eq!(
+            nameable_dir("./project", Some(std::path::PathBuf::from("/work/project"))),
+            Ok("/work/project".to_owned())
         );
     }
 
