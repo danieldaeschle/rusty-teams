@@ -1149,12 +1149,24 @@ impl LocalVideo {
         self.camera_target = Arc::new(std::sync::Mutex::new(Some(target)));
     }
 
+    fn running_dshow_default_key(&self) -> Option<String> {
+        if self.running_camera() != Some(DeviceChoice::SystemDefault) {
+            return None;
+        }
+        self.hub
+            .camera_key()
+            .filter(|key| crate::camera_dshow::is_dshow_key(key))
+    }
+
     /// Whether `keeps_camera_for` needs the camera list to decide on a
     /// pick of `wanted`: a camera other than the default while a camera
-    /// runs. Listing opens every /dev/video* node on Linux, so the caller
-    /// lists off its own thread.
+    /// runs, or the default when it fell back to a DirectShow source so a
+    /// newly available Media Foundation camera can take over. Listing opens
+    /// every /dev/video* node on Linux, so the caller lists off its own thread.
     pub fn camera_list_needed_for(&self, wanted: &DeviceChoice) -> bool {
-        matches!(wanted, DeviceChoice::Device(_)) && self.running_camera().is_some()
+        (matches!(wanted, DeviceChoice::Device(_)) && self.running_camera().is_some())
+            || (matches!(wanted, DeviceChoice::SystemDefault)
+                && self.running_dshow_default_key().is_some())
     }
 
     /// Whether picking `wanted` can leave the running camera alone: it
@@ -1167,7 +1179,16 @@ impl LocalVideo {
         if running.is_none() || camera_restart_needed(&cameras, running.as_ref(), wanted) {
             return false;
         }
-        let saved_missing = camera_present_or_default(&cameras, wanted) != *wanted;
+        let resolved = camera_present_or_default(&cameras, wanted);
+        if resolved == DeviceChoice::SystemDefault
+            && let Some(running_key) = self.running_dshow_default_key()
+            && cameras
+                .first()
+                .is_some_and(|first| !first.key.eq_ignore_ascii_case(&running_key))
+        {
+            return false;
+        }
+        let saved_missing = resolved != *wanted;
         self.camera_checked(wanted.clone(), Arc::default())(CameraCheck {
             capture_key: None,
             saved_missing,
@@ -1834,6 +1855,49 @@ mod tests {
             })
             .collect();
         assert_eq!(menus, ["new"]);
+    }
+
+    #[tokio::test]
+    async fn picking_default_restarts_when_directshow_fallback_can_move_to_media_foundation() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let hub = VideoHub::new(sender.clone());
+        let mut video = LocalVideo::new(&factory, VideoMode::Platform, hub.clone(), sender);
+        let dshow_key = "dshow:@device:sw:nvidia-broadcast";
+        video.fake_running_camera(DeviceChoice::SystemDefault);
+        let target = Arc::clone(&video.camera_target);
+        video.camera_checked(DeviceChoice::SystemDefault, target)(CameraCheck {
+            capture_key: Some(dshow_key.into()),
+            saved_missing: false,
+            cameras: vec![CameraDevice {
+                key: dshow_key.into(),
+                name: "Camera (NVIDIA Broadcast)".into(),
+            }],
+        });
+
+        assert!(video.camera_list_needed_for(&DeviceChoice::SystemDefault));
+        // Still only the same DirectShow camera: keep running without restarting.
+        assert!(video.keeps_camera_for(
+            &DeviceChoice::SystemDefault,
+            vec![CameraDevice {
+                key: dshow_key.into(),
+                name: "Camera (NVIDIA Broadcast)".into(),
+            }],
+        ));
+        // A Media Foundation camera appeared first: restart so MF takes over Default.
+        assert!(!video.keeps_camera_for(
+            &DeviceChoice::SystemDefault,
+            vec![
+                CameraDevice {
+                    key: r"\\?\usb#vid_0bda#{e5323777}\global".into(),
+                    name: "USB Video Device".into(),
+                },
+                CameraDevice {
+                    key: dshow_key.into(),
+                    name: "Camera (NVIDIA Broadcast)".into(),
+                },
+            ],
+        ));
     }
 
     #[tokio::test]
