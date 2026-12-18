@@ -16,12 +16,25 @@ pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
 }
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
+    let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
+    let camera_mid = s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID);
+    let share_mid = if direct {
+        stop_direct_share_line(
+            &s.current.peer,
+            camera_mid,
+            s.current.held_camera_mid.as_deref(),
+            &mut s.layout_plan,
+            &mut s.local_video,
+        )
+    } else {
+        s.local_video.share_mid()
+    };
     match offer_same_peer(
         &s.current,
-        s.local_video.share_mid(),
+        share_mid,
         &s.layout_plan,
         s.layout,
-        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+        camera_mid,
         s.local_hold,
         s.local_video.camera_on(),
         false,
