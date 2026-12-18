@@ -71,8 +71,10 @@ pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
 /// The share menu keeps at least this much height for the list in a very short window.
 const SHARE_MENU_FLOOR_HEIGHT: f32 = 200.;
-/// Space the share menu leaves free: the title bar and call header above it, a margin below.
-const SHARE_MENU_RESERVED_HEIGHT: f32 = TITLE_BAR_HEIGHT + HEADER_HEIGHT + 2. * ISLAND_GAP + 24.;
+/// Space the share menu leaves free: the call header above it and a margin below.
+const SHARE_MENU_RESERVED_HEIGHT: f32 = HEADER_HEIGHT + 24.;
+/// Outside full screen the title bar and the island padding sit around the header too.
+const SHARE_MENU_WINDOW_CHROME: f32 = TITLE_BAR_HEIGHT + 2. * ISLAND_GAP;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
@@ -740,8 +742,13 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
 
 /// The share menu fills the call window below the header, so the window list shows as many
 /// windows as fit and scrolls only for the rest.
-fn share_menu_max_height(window_height: f32) -> f32 {
-    (window_height - SHARE_MENU_RESERVED_HEIGHT).max(SHARE_MENU_FLOOR_HEIGHT)
+fn share_menu_max_height(window_height: f32, fullscreen: bool) -> f32 {
+    let chrome = if fullscreen {
+        0.
+    } else {
+        SHARE_MENU_WINDOW_CHROME
+    };
+    (window_height - chrome - SHARE_MENU_RESERVED_HEIGHT).max(SHARE_MENU_FLOOR_HEIGHT)
 }
 
 fn share_items(
@@ -749,13 +756,14 @@ fn share_items(
     app: &Entity<AppState>,
     model: &CallModel,
     window_height: f32,
+    fullscreen: bool,
 ) -> PopupMenu {
     let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
     for item in share_switch_items(app) {
         popup = popup.item(item);
     }
     popup = popup
-        .max_h(px(share_menu_max_height(window_height)))
+        .max_h(px(share_menu_max_height(window_height, fullscreen)))
         .scrollable(true)
         .separator();
     if model.uses_portal_picker() {
@@ -866,7 +874,12 @@ fn share_source_item(
     })
 }
 
-fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> AnyElement {
+fn share_button(
+    app: &Entity<AppState>,
+    model: &CallModel,
+    menu_open: bool,
+    fullscreen: bool,
+) -> AnyElement {
     if model.local_share_source.is_some() {
         let app = app.clone();
         return tool_face(
@@ -906,7 +919,7 @@ fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> A
     tool_trigger("call-share", face)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, _| {
             let window_height = f32::from(window.viewport_size().height);
-            share_items(popup, &app, &model, window_height)
+            share_items(popup, &app, &model, window_height, fullscreen)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -1617,7 +1630,7 @@ pub fn render_call_view(
                 .child(toolbar_camera(app, model))
                 .children(camera_menu_button(app, model, CameraMenu::of(state))),
         )
-        .child(share_button(app, model, call.share_menu_open));
+        .child(share_button(app, model, call.share_menu_open, fullscreen));
     let controls = h_flex()
         .debug_selector(|| "shell/islands/main/call-header/controls".into())
         .flex_none()
@@ -1947,8 +1960,8 @@ mod tests {
     use store::Store;
 
     use super::{
-        SHARE_MENU_RESERVED_HEIGHT, TileSize, mic_processing_items, music_mode_item,
-        name_plate_metrics, share_menu_max_height, share_switch_items,
+        SHARE_MENU_RESERVED_HEIGHT, SHARE_MENU_WINDOW_CHROME, TileSize, mic_processing_items,
+        music_mode_item, name_plate_metrics, share_menu_max_height, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
     use crate::views::call_window::{CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE};
@@ -1960,11 +1973,24 @@ mod tests {
     fn the_share_menu_fills_the_call_window_and_stays_inside_it() {
         let menu_top = TITLE_BAR_HEIGHT + super::HEADER_HEIGHT;
         for height in [CALL_WINDOW_MIN_SIZE.1, CALL_WINDOW_SIZE.1, 1400.] {
-            let menu = share_menu_max_height(height);
+            let menu = share_menu_max_height(height, false);
             assert!(menu_top + menu < height, "{height}: {menu}");
-            assert_eq!(menu, height - SHARE_MENU_RESERVED_HEIGHT);
+            assert_eq!(
+                menu,
+                height - SHARE_MENU_WINDOW_CHROME - SHARE_MENU_RESERVED_HEIGHT
+            );
         }
-        assert!(share_menu_max_height(CALL_WINDOW_SIZE.1) > 460.);
+        assert!(share_menu_max_height(CALL_WINDOW_SIZE.1, false) > 460.);
+    }
+
+    /// Full screen has no title bar, so the menu takes that height for more windows too.
+    #[test]
+    fn the_share_menu_takes_the_title_bar_height_in_full_screen() {
+        let height = 1080.;
+        let menu = share_menu_max_height(height, true);
+        assert!(super::HEADER_HEIGHT + menu < height, "{menu}");
+        assert_eq!(menu, height - SHARE_MENU_RESERVED_HEIGHT);
+        assert!(menu > share_menu_max_height(height, false));
     }
 
     /// The element took the picture's shape before, so a tall one ran out of the tile.
