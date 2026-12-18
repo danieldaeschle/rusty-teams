@@ -284,7 +284,11 @@ impl NativeHttp {
             }
             answers.extend(join_all(pending).await);
         }
-        if answers.iter().any(|answer| answer.status == 401) {
+        if requests
+            .iter()
+            .zip(&answers)
+            .any(|(request, answer)| !request.anonymous && answer.status == 401)
+        {
             self.forget(scope);
         }
         Some(answers)
@@ -342,7 +346,8 @@ impl NativeHttp {
     }
 
     async fn execute(&self, request: &Request, credential: Option<&(App, String)>) -> ApiResponse {
-        match tokio::time::timeout(self.timeout, self.exchange(request, credential)).await {
+        let timeout = self.timeout + upload_timeout(request);
+        match tokio::time::timeout(timeout, self.exchange(request, credential)).await {
             Ok(Ok(response)) => response,
             Ok(Err(error)) => ApiResponse {
                 status: 0,
@@ -362,6 +367,7 @@ impl NativeHttp {
         request: &Request,
         credential: Option<&(App, String)>,
     ) -> reqwest::Result<ApiResponse> {
+        let timeout = self.timeout + upload_timeout(request);
         let mut url = request.url.clone();
         let mut verb = request.method;
         let mut body = request.body.clone();
@@ -382,6 +388,7 @@ impl NativeHttp {
                         credential,
                         strip_credentials,
                         strip_body_headers,
+                        timeout,
                     },
                 )
                 .await?;
@@ -405,7 +412,7 @@ impl NativeHttp {
                 }
                 // The bearer credential and request credential headers follow one rule:
                 // keep both on the same origin or in the chatsvc host family, drop both elsewhere.
-                if !redirect_carries_credentials(&url, &next) {
+                if !trusted {
                     strip_credentials = true;
                     credential = None;
                 }
@@ -478,16 +485,14 @@ impl NativeHttp {
         request: &Request,
         send: SendOnce<'_>,
     ) -> reqwest::Result<reqwest::Response> {
-        let mut builder = self.client.request(reqwest_method(send.verb), send.url);
+        let mut builder = self
+            .client
+            .request(reqwest_method(send.verb), send.url)
+            .timeout(send.timeout);
         let mut has_content_type = false;
         for (name, value) in &request.headers {
             let lower = name.to_ascii_lowercase();
-            if send.strip_credentials
-                && matches!(
-                    lower.as_str(),
-                    "authorization" | "cookie" | "proxy-authorization"
-                )
-            {
+            if send.strip_credentials && is_credential_header(&lower) {
                 continue;
             }
             if send.strip_body_headers
@@ -530,6 +535,25 @@ struct SendOnce<'a> {
     credential: Option<&'a (App, String)>,
     strip_credentials: bool,
     strip_body_headers: bool,
+    timeout: Duration,
+}
+
+pub(crate) fn is_credential_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "authorization" | "proxy-authorization" | "cookie" | "x-skypetoken" | "authentication"
+    )
+}
+
+/// Extra allowance for large binary uploads (such as AMS images) on a slow uplink.
+const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 128 * 1024;
+
+fn upload_timeout(request: &Request) -> Duration {
+    let Some(encoded) = &request.body_base64 else {
+        return Duration::ZERO;
+    };
+    let decoded_estimate = (encoded.len() as u64 / 4) * 3;
+    Duration::from_secs(decoded_estimate / SLOW_UPLINK_BYTES_PER_SECOND)
 }
 
 const MAX_REDIRECTS: usize = 10;
@@ -902,6 +926,66 @@ mod tests {
             .unwrap();
         assert_eq!(answer.status, 307);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cross_origin_redirect_drops_skype_token_header() {
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_url = format!("http://{}/start", first.local_addr().unwrap());
+        let second_url = format!("http://{}/target", second.local_addr().unwrap());
+        let target_header = second_url.clone();
+        let s1 = tokio::spawn(async move {
+            let (mut stream, _) = first.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {target_header}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            tokio::io::AsyncWriteExt::write_all(&mut stream, resp.as_bytes())
+                .await
+                .unwrap();
+        });
+        let s2 = tokio::spawn(async move {
+            let (mut stream, _) = second.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = tokio::io::AsyncReadExt::read(&mut stream, &mut buf)
+                .await
+                .unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            assert!(!req.contains("x-skypetoken"), "leaked header: {req}");
+            assert!(!req.contains("authorization"), "leaked header: {req}");
+            tokio::io::AsyncWriteExt::write_all(
+                &mut stream,
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            )
+            .await
+            .unwrap();
+        });
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let mut request = Request::get(&first_url);
+        request
+            .headers
+            .push(("x-skypetoken".into(), "secret-skype".into()));
+        let answer = http
+            .exchange(&request, Some(&(App::Teams, "bearer-secret".into())))
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        s1.await.unwrap();
+        s2.await.unwrap();
+    }
+
+    #[test]
+    fn upload_timeout_scales_with_encoded_payload_size() {
+        assert_eq!(
+            upload_timeout(&Request::get("https://example.test")),
+            Duration::ZERO
+        );
+        // 512 KiB binary -> ~699_052 base64 chars -> ~4 seconds at 128 KiB/s.
+        let mut req = Request::get("https://example.test");
+        req.body_base64 = Some("A".repeat(699_052));
+        assert_eq!(upload_timeout(&req), Duration::from_secs(4));
     }
 
     #[test]

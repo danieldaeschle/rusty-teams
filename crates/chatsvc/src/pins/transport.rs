@@ -99,16 +99,74 @@ pub fn skype_fetch_answer(answer: Value) -> ApiResponse {
     }
 }
 
+impl SkypeTokenTransport {
+    async fn send_native(&self, request: &Request, authz_urls: &[String]) -> Result<ApiResponse> {
+        for attempt in 0..2 {
+            let (skype_token, chat_service) =
+                crate::authz::skype_token(&self.session, authz_urls).await?;
+            let mut prepared = request.clone();
+            prepared
+                .headers
+                .retain(|(name, _)| !name.eq_ignore_ascii_case("x-skypetoken"));
+            prepared
+                .headers
+                .push(("x-skypetoken".to_owned(), skype_token.clone()));
+            if let Some(chat_service) = chat_service {
+                prepared
+                    .headers
+                    .retain(|(name, _)| !name.eq_ignore_ascii_case("x-csendpoint"));
+                prepared
+                    .headers
+                    .push(("x-csendpoint".to_owned(), chat_service));
+            }
+            // On the first attempt, attach the cached CSA bearer explicitly on an anonymous
+            // request so a 401 from an expired skype_token does not trigger Session's tab reload
+            // or CSA eviction before we can refresh authz. On the second attempt, let Session
+            // handle CSA bearer recovery if the 401 was actually on the CSA token.
+            if attempt == 0 {
+                let csa_token = self
+                    .session
+                    .access_token(App::Teams, &self.scope, false)
+                    .await?;
+                prepared
+                    .headers
+                    .retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+                prepared
+                    .headers
+                    .push(("Authorization".to_owned(), format!("Bearer {csa_token}")));
+                prepared.anonymous = true;
+            }
+            let answer = self
+                .session
+                .batch(&[prepared], &self.scope)
+                .await?
+                .remove(0);
+            if answer.status == 401 {
+                crate::authz::invalidate(&self.session, &skype_token).await;
+                if attempt == 0 {
+                    continue;
+                }
+            }
+            return Ok(answer);
+        }
+        unreachable!("loop returns on attempt 1")
+    }
+}
+
 impl CsaTransport for SkypeTokenTransport {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
-        let request = crate::endpoints::resolve(&self.session)
-            .await
-            .rewrite_request(request);
+        let endpoints = crate::endpoints::resolve(&self.session).await;
+        let request = endpoints.rewrite_request(request);
         if !may_carry_credentials(&request.url) {
             return Err(Error::UnexpectedAnswer(format!(
                 "refusing skype token request to {}",
                 request.url
             )));
+        }
+        if self.session.is_native()
+            && let Some(authz_urls) = endpoints.authz_urls()
+        {
+            return self.send_native(&request, &authz_urls).await;
         }
         let answer = self
             .session

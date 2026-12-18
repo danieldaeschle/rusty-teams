@@ -64,6 +64,9 @@ pub struct ServiceEndpoints {
     pub registrar: String,
     pub presence: PresenceEndpoint,
     pub trouter_host: Option<String>,
+    /// Validated origin of the Teams tab (`location.origin`), set once `region_gtms.js` succeeds.
+    /// `None` until discovery runs, so native callers never guess a commercial host for sovereign tabs.
+    pub authz_origin: Option<String>,
 }
 
 impl Default for ServiceEndpoints {
@@ -79,6 +82,7 @@ impl Default for ServiceEndpoints {
             registrar: DEFAULT_REGISTRAR.to_owned(),
             presence: PresenceEndpoint::default(),
             trouter_host: None,
+            authz_origin: None,
         }
     }
 }
@@ -87,6 +91,27 @@ impl ServiceEndpoints {
     /// AMS base URL with trailing slash, matching `ams_upload.js` / `ams_group_picture.js`.
     pub fn ams_base(&self) -> String {
         format!("{}/", self.ams.trim_end_matches('/'))
+    }
+
+    /// Validated `POST /api/authsvc/v1.0/authz` destination(s) within this session's Teams cloud.
+    /// Returns `None` if discovery has not yet confirmed the tab's origin. Commercial origins
+    /// (`teams.cloud.microsoft` / MCAS) include the legacy `teams.microsoft.com` fallback;
+    /// sovereign origins (`gov.teams.microsoft.us`, `dod.teams.microsoft.us`) never fall back to
+    /// commercial hosts.
+    pub fn authz_urls(&self) -> Option<Vec<String>> {
+        let origin = self.authz_origin.as_deref()?;
+        let parsed = trusted_https_url(origin, &TEAMS_FRONT_HOSTS)?;
+        let host = parsed.host_str()?;
+        let primary = format!("https://{host}/api/authsvc/v1.0/authz");
+        let commercial_primary = matches!(
+            host,
+            "teams.cloud.microsoft" | "teams.cloud.microsoft.mcas.ms"
+        );
+        if commercial_primary {
+            Some(vec![primary, FALLBACK_AUTHZ_URL.to_owned()])
+        } else {
+            Some(vec![primary])
+        }
     }
 
     /// Rewrites a default commercial (`emea`) service URL to this tenant's discovered cloud and
@@ -167,6 +192,7 @@ struct DiscoveredFields {
     registrar: Option<String>,
     presence: Option<PresenceEndpoint>,
     trouter_host: Option<String>,
+    authz_origin: Option<String>,
 }
 
 impl DiscoveredFields {
@@ -206,6 +232,7 @@ impl DiscoveredFields {
             registrar: self.registrar.or_else(|| previous.registrar.clone()),
             presence: previous.presence.clone().or(self.presence),
             trouter_host: previous.trouter_host.clone().or(self.trouter_host),
+            authz_origin: previous.authz_origin.clone().or(self.authz_origin),
         }
     }
 
@@ -222,6 +249,7 @@ impl DiscoveredFields {
             registrar: self.registrar.unwrap_or(defaults.registrar),
             presence: self.presence.unwrap_or(defaults.presence),
             trouter_host: self.trouter_host,
+            authz_origin: self.authz_origin,
         }
     }
 }
@@ -286,9 +314,14 @@ async fn discover(session: &Session) -> Option<DiscoveredFields> {
         .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
         .await
         .ok()?;
+    let origin = answer
+        .get("origin")
+        .and_then(Value::as_str)
+        .and_then(|raw| clean_origin_url(raw, &TEAMS_FRONT_HOSTS));
     if let Some(gtms) = answer.get("regionGtms")
-        && let Some(discovered) = discover_from_region_gtms(gtms)
+        && let Some(mut discovered) = discover_from_region_gtms(gtms)
     {
+        discovered.authz_origin = origin;
         return Some(discovered);
     }
     // Fallback only for commercial-origin tabs on network/CORS (status 0) or 401
@@ -307,7 +340,9 @@ async fn discover(session: &Session) -> Option<DiscoveredFields> {
     if !fallback.is_success() {
         return None;
     }
-    discover_from_region_gtms(fallback.body.get("regionGtms")?)
+    let mut discovered = discover_from_region_gtms(fallback.body.get("regionGtms")?)?;
+    discovered.authz_origin = Some("https://teams.microsoft.com".to_owned());
+    Some(discovered)
 }
 
 pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
@@ -446,6 +481,7 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
         registrar,
         presence,
         trouter_host,
+        authz_origin: None,
     };
     (!fields.is_empty()).then_some(fields)
 }
@@ -799,5 +835,42 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[test]
+    fn authz_urls_preserve_cloud_isolation() {
+        assert_eq!(ServiceEndpoints::default().authz_urls(), None);
+
+        let commercial = ServiceEndpoints {
+            authz_origin: Some("https://teams.cloud.microsoft".into()),
+            ..ServiceEndpoints::default()
+        };
+        assert_eq!(
+            commercial.authz_urls(),
+            Some(vec![
+                "https://teams.cloud.microsoft/api/authsvc/v1.0/authz".into(),
+                "https://teams.microsoft.com/api/authsvc/v1.0/authz".into(),
+            ])
+        );
+
+        for sovereign in [
+            "https://gov.teams.microsoft.us",
+            "https://dod.teams.microsoft.us",
+        ] {
+            let endpoints = ServiceEndpoints {
+                authz_origin: Some(sovereign.into()),
+                ..ServiceEndpoints::default()
+            };
+            assert_eq!(
+                endpoints.authz_urls(),
+                Some(vec![format!("{sovereign}/api/authsvc/v1.0/authz")])
+            );
+        }
+
+        let untrusted = ServiceEndpoints {
+            authz_origin: Some("https://evil.example".into()),
+            ..ServiceEndpoints::default()
+        };
+        assert_eq!(untrusted.authz_urls(), None);
     }
 }
