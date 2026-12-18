@@ -63,6 +63,7 @@ const WINDOW_MIN_WIDTH: f32 = 640.;
 const WINDOW_MIN_HEIGHT: f32 = 480.;
 const ENDPOINT_UNREGISTER_TIMEOUT: Duration = Duration::from_millis(800);
 const SINGLE_INSTANCE_NAME: &str = "rusty-teams";
+const IMPORT_SIGN_IN_FLAG: &str = "--import-sign-in";
 
 #[derive(Default)]
 struct Arguments {
@@ -75,6 +76,8 @@ struct Arguments {
     read_only: bool,
     database: Option<PathBuf>,
     endpoint: Option<String>,
+    /// A Chromium profile folder whose Microsoft sign-in is copied into the app's sign-in profile.
+    import_sign_in: Option<PathBuf>,
     open_target: Option<OpenTarget>,
     switcher_query: Option<String>,
     composer_text: Option<String>,
@@ -132,6 +135,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             }
             "--database" => arguments.database = input.next().map(PathBuf::from),
             "--endpoint" => arguments.endpoint = input.next(),
+            IMPORT_SIGN_IN_FLAG => arguments.import_sign_in = input.next().map(PathBuf::from),
             "--open" => {
                 arguments.open_target = input
                     .next()
@@ -187,6 +191,38 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
     options
 }
 
+/// Runs `--import-sign-in` and returns the exit code. The running app's sign-in browser holds the
+/// cookie database, so the import runs only while the app does not.
+fn import_sign_in(source: &std::path::Path) -> i32 {
+    if single_instance::is_running(&store::account::process().scoped(SINGLE_INSTANCE_NAME)) {
+        eprintln!(
+            "quit {} first: its sign-in browser holds the cookies",
+            app_base::app_name()
+        );
+        return 1;
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    match linux_browser::import_sign_in(store::account::process(), source) {
+        Ok(copied) => {
+            println!(
+                "copied {copied} Microsoft sign-in cookies from {}",
+                source.display()
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("{IMPORT_SIGN_IN_FLAG}: {error}");
+            1
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = source;
+        eprintln!("{IMPORT_SIGN_IN_FLAG} works on Linux and macOS only");
+        2
+    }
+}
+
 fn main() {
     video_player::prepare_locale();
     // Hidden helper modes that run and exit before any app setup or threads start.
@@ -213,6 +249,9 @@ fn main() {
     {
         eprintln!("{error}");
         std::process::exit(2);
+    }
+    if let Some(source) = &arguments.import_sign_in {
+        std::process::exit(import_sign_in(source));
     }
     let folder_move = (!arguments.demo
         && arguments.database.is_none()
@@ -556,6 +595,8 @@ mod tests {
             "/tmp/cache.db",
             "--endpoint",
             "http://127.0.0.1:9222",
+            IMPORT_SIGN_IN_FLAG,
+            "/home/user/.config/google-chrome/Default",
             "--open",
             "1",
             app_base::orgs::OPEN_CONVERSATION_FLAG,
@@ -565,6 +606,10 @@ mod tests {
         ];
         let arguments = parse(&input).expect("parsed");
         assert!(arguments.demo && arguments.read_only && arguments.autostart);
+        assert_eq!(
+            arguments.import_sign_in,
+            Some(PathBuf::from("/home/user/.config/google-chrome/Default"))
+        );
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
     }
