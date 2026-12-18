@@ -33,6 +33,16 @@ pub struct AgentSettings {
     pub recent_working_dirs: HashMap<String, Vec<String>>,
     /// Empty means Microsoft Copilot. Otherwise the id of a chat profile.
     pub write_with: String,
+    /// Show the Agents panel in the chat header instead of Copilot.
+    pub show_agents_instead_of_copilot: bool,
+    /// Agent selected in the chat Agents panel. Empty picks the first configured agent.
+    pub chat_agent_id: String,
+    /// Model selected in the chat Agents panel, keyed by agent id.
+    /// Missing or empty uses the agent's default model.
+    pub chat_agent_models: HashMap<String, String>,
+    /// Ids of deleted agents. A new agent never takes one, so it cannot inherit the saved panel
+    /// transcripts and native sessions that are still stored under it.
+    pub retired_agent_ids: Vec<String>,
 }
 
 impl Default for AgentSettings {
@@ -53,6 +63,10 @@ impl Default for AgentSettings {
             resume_interrupted_runs: true,
             recent_working_dirs: HashMap::new(),
             write_with: String::new(),
+            show_agents_instead_of_copilot: false,
+            chat_agent_id: String::new(),
+            chat_agent_models: HashMap::new(),
+            retired_agent_ids: Vec::new(),
         }
     }
 }
@@ -102,6 +116,23 @@ impl AgentSettings {
             .find(|agent| agent.id == self.write_with && agent.is_chat())
     }
 
+    /// Agent selected for the chat Agents panel, falling back to the first configured agent.
+    pub fn chat_agent_profile(&self) -> Option<&AgentProfile> {
+        self.agents
+            .iter()
+            .find(|agent| agent.id == self.chat_agent_id)
+            .or_else(|| self.agents.first())
+    }
+
+    /// Selected panel model override for an agent, or `None` when using the agent's default.
+    pub fn chat_agent_model(&self, agent_id: &str) -> Option<&str> {
+        self.chat_agent_models
+            .get(agent_id)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+    }
+
     /// True when the agent exists and has a command to open its sessions.
     pub fn can_open_session(&self, agent_id: &str) -> bool {
         // `find`, like the click, so a duplicate id cannot show a button the click cannot use.
@@ -116,9 +147,13 @@ impl AgentSettings {
     }
 
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let mut settings: Self = serde_json::from_str(json)?;
+        let raw: serde_json::Value = serde_json::from_str(json)?;
+        // Installs that already picked an API chat profile for «Write with» get the Agents
+        // panel with that profile. A missing field marks settings saved before the switch existed.
+        let had_switch = raw.get("show_agents_instead_of_copilot").is_some();
+        let mut settings: Self = serde_json::from_value(raw)?;
         for agent in &mut settings.agents {
-            agent.migrate_open_session_command();
+            agent.migrate_legacy_presets();
             // Installs off Windows saved the WSL presets before they were OS-aware; unedited ones move.
             if !cfg!(windows)
                 && (*agent == AgentProfile::claude_wsl() || *agent == AgentProfile::copilot_wsl())
@@ -132,6 +167,19 @@ impl AgentSettings {
         }
         for action in &mut settings.actions {
             action.migrate_defaults();
+        }
+        // Not when the panel would refuse that profile: plain `http://` to another computer is
+        // still used by «Write with», and the user keeps what worked.
+        let migrated = settings
+            .write_with_profile()
+            .filter(|profile| {
+                !matches!(&profile.backend, crate::AgentBackend::OpenAi { base_url, .. }
+                    if crate::is_non_loopback_http(base_url))
+            })
+            .map(|profile| profile.id.clone());
+        if !had_switch && let Some(agent_id) = migrated {
+            settings.show_agents_instead_of_copilot = true;
+            settings.chat_agent_id = agent_id;
         }
         Ok(settings)
     }
@@ -463,5 +511,122 @@ mod tests {
         );
         settings.write_with = "claude".to_owned();
         assert!(settings.write_with_profile().is_none());
+    }
+
+    fn with_ollama() -> AgentSettings {
+        let mut settings = AgentSettings::default();
+        settings.agents.push(AgentProfile::ollama());
+        settings.agents.last_mut().unwrap().backend = AgentBackend::OpenAi {
+            base_url: "http://127.0.0.1:11434/v1".to_owned(),
+            model: "qwen3.5:9b".to_owned(),
+            api_key: String::new(),
+        };
+        settings
+    }
+
+    #[test]
+    fn agents_in_chat_switch_defaults_off_and_round_trips() {
+        let settings = AgentSettings::from_json("{}").unwrap();
+        assert!(!settings.show_agents_instead_of_copilot);
+        assert!(settings.chat_agent_id.is_empty());
+
+        let mut chosen = with_ollama();
+        chosen.show_agents_instead_of_copilot = true;
+        chosen.chat_agent_id = "ollama".to_owned();
+        let loaded = AgentSettings::from_json(&chosen.to_json()).unwrap();
+        assert_eq!(loaded, chosen);
+        assert!(loaded.show_agents_instead_of_copilot);
+        assert_eq!(loaded.chat_agent_id, "ollama");
+    }
+
+    #[test]
+    fn old_write_with_profile_turns_the_agents_switch_on_once() {
+        let old = r#"{"agents":[{"id":"ollama","name":"Ollama","backend":{"type":"open_ai","base_url":"http://127.0.0.1:11434/v1","model":"qwen3.5:9b","api_key":""}}],"write_with":"ollama"}"#;
+        let loaded = AgentSettings::from_json(old).unwrap();
+        assert!(loaded.show_agents_instead_of_copilot);
+        assert_eq!(loaded.chat_agent_id, "ollama");
+
+        // The panel refuses plain http to another computer, so such a profile is left where it
+        // works.
+        let lan = old.replace("127.0.0.1", "192.168.1.50");
+        assert!(
+            !AgentSettings::from_json(&lan)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+
+        // Once saved, an explicit off stays off.
+        let mut switched_off = loaded.clone();
+        switched_off.show_agents_instead_of_copilot = false;
+        let reloaded = AgentSettings::from_json(&switched_off.to_json()).unwrap();
+        assert!(!reloaded.show_agents_instead_of_copilot);
+        assert_eq!(reloaded.chat_agent_id, "ollama");
+    }
+
+    #[test]
+    fn fresh_default_and_cli_write_with_stay_off() {
+        assert!(
+            !AgentSettings::from_json("{}")
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+        let cli = r#"{"agents":[{"id":"claude","command":"claude -p"}],"write_with":"claude"}"#;
+        assert!(
+            !AgentSettings::from_json(cli)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+        let missing = r#"{"agents":[{"id":"claude","command":"claude -p"}],"write_with":"gone"}"#;
+        assert!(
+            !AgentSettings::from_json(missing)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
+    }
+
+    #[test]
+    fn chat_agent_profile_falls_back_to_the_first_agent() {
+        let mut settings = with_ollama();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("claude")
+        );
+        settings.chat_agent_id = "ollama".to_owned();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("ollama")
+        );
+        settings.chat_agent_id = "gone".to_owned();
+        assert_eq!(
+            settings
+                .chat_agent_profile()
+                .map(|profile| profile.id.as_str()),
+            Some("claude")
+        );
+        settings.agents.clear();
+        assert!(settings.chat_agent_profile().is_none());
+    }
+
+    #[test]
+    fn legacy_agy_preset_stays_text_for_actions_and_unknown_output_falls_back_to_text() {
+        let legacy = r#"{"agents":[{"id":"agy","name":"Antigravity CLI","command":"agy -p {prompt}","output":"Text"},{"id":"custom-agy","name":"Custom","command":"agy -p --custom {prompt}","output":"Text"},{"id":"future","name":"Future","command":"tool","output":"FutureFormat"}]}"#;
+        let loaded = AgentSettings::from_json(legacy).unwrap();
+        // Legacy `agy -p` stays untouched in saved settings so message actions keep their prior
+        // authority and older releases stay compatible; the chat panel upgrades it in-flight to ACP.
+        assert_eq!(loaded.agents[0].command, "agy -p {prompt}");
+        assert_eq!(loaded.agents[0].output, crate::OutputFormat::Text);
+        assert_eq!(
+            crate::detect_panel_protocol(&loaded.agents[0]),
+            crate::PanelProtocol::Acp
+        );
+        // User-customized commands stay untouched.
+        assert_eq!(loaded.agents[1].command, "agy -p --custom {prompt}");
+        assert_eq!(loaded.agents[1].output, crate::OutputFormat::Text);
+        // Unknown future output formats deserialize as Text instead of failing the whole settings file.
+        assert_eq!(loaded.agents[2].output, crate::OutputFormat::Text);
     }
 }

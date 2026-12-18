@@ -52,10 +52,16 @@ fn run_for(
         expanded: false,
         dismissed: false,
         process_id: None,
+        process_identity: None,
         pending_prompt: None,
         launched: true,
         sent_to: None,
         launch_session_id: None,
+        api_destination: None,
+        launched_as: None,
+        native_session_id: None,
+        unconfirmed_stop: false,
+        failed_by_stop: false,
     }
 }
 

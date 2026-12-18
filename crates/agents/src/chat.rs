@@ -328,9 +328,49 @@ fn endpoint(profile: &AgentProfile) -> Result<(String, String, bool, String), St
     }
 }
 
+fn same_origin(left: &reqwest::Url, right: &reqwest::Url) -> bool {
+    left.scheme().eq_ignore_ascii_case(right.scheme())
+        && left.host_str().map(str::to_ascii_lowercase)
+            == right.host_str().map(str::to_ascii_lowercase)
+        && left.port_or_known_default() == right.port_or_known_default()
+}
+
+/// Returns true when `base_url` uses unencrypted `http://` to a non-loopback host.
+pub fn is_non_loopback_http(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url.trim()) else {
+        return false;
+    };
+    if !url.scheme().eq_ignore_ascii_case("http") {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.eq_ignore_ascii_case("localhost") {
+        return false;
+    }
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return !ip.is_loopback();
+    }
+    true
+}
+
 fn client(timeout: std::time::Duration) -> Result<reqwest::Client, String> {
+    let redirect = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if let Some(initial) = attempt.previous().first()
+            && !same_origin(initial, attempt.url())
+        {
+            return attempt.error("cross-origin redirect refused");
+        }
+        attempt.follow()
+    });
     reqwest::Client::builder()
         .timeout(timeout)
+        .redirect(redirect)
         .build()
         .map_err(|error| error.to_string())
 }
@@ -352,10 +392,21 @@ fn authorize(
     }
 }
 
+/// More than any answer or model list, and little enough to hold in memory.
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
 async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, String> {
-    let response = request.send().await.map_err(|error| error.to_string())?;
+    let mut response = request.send().await.map_err(|error| error.to_string())?;
     let status = response.status();
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err(format!(
+                "HTTP {status}: the answer is larger than {MAX_RESPONSE_BYTES} bytes"
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
         let body = String::from_utf8_lossy(&bytes);
         let snippet: String = body.trim().chars().take(180).collect();
@@ -371,11 +422,18 @@ async fn read_json(request: reqwest::RequestBuilder) -> Result<Value, String> {
     Ok(value)
 }
 
+/// How much of a server's error text is kept: it is shown in the panel and saved with the run,
+/// and a server may send megabytes.
+const MAX_API_ERROR_CHARS: usize = 600;
+
 fn api_error(value: &Value) -> Option<String> {
-    value["error"]["message"]
+    let message = value["error"]["message"]
         .as_str()
-        .or_else(|| value["error"].as_str())
-        .map(str::to_owned)
+        .or_else(|| value["error"].as_str())?;
+    Some(match message.char_indices().nth(MAX_API_ERROR_CHARS) {
+        Some((end, _)) => format!("{}...", &message[..end]),
+        None => message.to_owned(),
+    })
 }
 
 pub(crate) fn parse_openai(value: &Value) -> Result<ChatReply, String> {
@@ -474,6 +532,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_server_error_is_cut_and_a_short_one_kept() {
+        let short = json!({ "error": { "message": "model not found" } });
+        assert_eq!(api_error(&short).as_deref(), Some("model not found"));
+        let long = json!({ "error": "é".repeat(MAX_API_ERROR_CHARS * 10) });
+        let kept = api_error(&long).unwrap();
+        assert_eq!(kept.chars().count(), MAX_API_ERROR_CHARS + 3);
+        assert!(kept.ends_with("..."));
+    }
+
+    #[test]
     fn openai_text_and_tool_calls_parse() {
         let text = parse_openai(&json!({
             "choices": [{"message": {"content": " hello "}}]
@@ -555,5 +623,51 @@ mod tests {
             chat_url("http://mac-01.lan:11434"),
             "http://mac-01.lan:11434/v1/chat/completions"
         );
+    }
+
+    #[tokio::test]
+    async fn an_endless_answer_is_not_collected() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 4096]).await;
+            let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000\r\n";
+            stream.write_all(head.as_bytes()).await.unwrap();
+            // Ends when the client hangs up.
+            let chunk = [vec![b' '; 0x10000], b"\r\n10000\r\n".to_vec()].concat();
+            let mut sent = 0;
+            while stream.write_all(&chunk).await.is_ok() {
+                sent += chunk.len();
+            }
+            sent
+        });
+        let request = reqwest::Client::new().get(format!("http://{address}/models"));
+        let error = read_json(request).await.unwrap_err();
+        assert!(error.contains("larger than"), "{error}");
+        assert!(server.await.unwrap() < 4 * MAX_RESPONSE_BYTES);
+    }
+
+    #[test]
+    fn same_origin_and_non_loopback_http_checks_work() {
+        let a = reqwest::Url::parse("https://api.example.com/v1/chat/completions").unwrap();
+        let same = reqwest::Url::parse("https://API.EXAMPLE.COM:443/v2/chat/completions").unwrap();
+        let cross_host =
+            reqwest::Url::parse("https://evil.example.com/v1/chat/completions").unwrap();
+        let cross_scheme =
+            reqwest::Url::parse("http://api.example.com/v1/chat/completions").unwrap();
+        let cross_port = reqwest::Url::parse("https://api.example.com:8443/v1").unwrap();
+        assert!(same_origin(&a, &same));
+        assert!(!same_origin(&a, &cross_host));
+        assert!(!same_origin(&a, &cross_scheme));
+        assert!(!same_origin(&a, &cross_port));
+
+        assert!(!is_non_loopback_http("https://api.example.com/v1"));
+        assert!(!is_non_loopback_http("http://localhost:11434/v1"));
+        assert!(!is_non_loopback_http("http://127.0.0.1:11434/v1"));
+        assert!(!is_non_loopback_http("http://[::1]:11434/v1"));
+        assert!(is_non_loopback_http("http://mac-01.lan:11434/v1"));
+        assert!(is_non_loopback_http("http://192.168.1.50:8080/v1"));
     }
 }

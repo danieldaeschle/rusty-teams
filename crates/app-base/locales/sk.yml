@@ -1163,6 +1163,9 @@ agents:
     actions_header: AKCIE – V TOMTO PORADÍ V PONUKE
     write_with: Písať pomocou
     rewrite_hint: Prepísať v editore správy a v paneli asistenta chatu. Microsoft Copilot vyžaduje licenciu.
+    rewrite_hint_composer: Prepísať iba v editore správy. Microsoft Copilot vyžaduje licenciu.
+    show_agents: V chatoch zobraziť Agentov namiesto Copilota
+    show_agents_detail: "Otvorí panel Agenti z hlavičky chatu. Možnosť Písať pomocou potom mení iba tlačidlo v editore správy."
     answer_with: "Odpovedať pomocou %{name}"
     new_action: Nová akcia
     custom_agent: Vlastný agent
@@ -1173,6 +1176,7 @@ agents:
     api_key: "Kľúč API"
     api_key_saved: "Kľúč je uložený. Ak ho chcete nahradiť, zadajte nový. Pri Ollame môže zostať prázdny."
     api_key_stored: "Uložené v lokálnej databáze aplikácie. Pri Ollame môže zostať prázdne."
+    api_key_other_address: "Zadajte kľúč znova: adresa sa od jeho zadania zmenila."
     ask_extra: "Vyžiadať ďalšie pokyny"
     ask_extra_detail: "Dialóg pred každým spustením"
     base_url: "Základná URL adresa"
@@ -1182,17 +1186,21 @@ agents:
     command: "Príkaz"
     command_empty: "Príkaz je prázdny"
     command_hint: "Zadanie sa odošle na štandardný vstup, pokiaľ príkaz neobsahuje {prompt}."
+    command_hint_acp: "Príkaz, ktorý spustí server ACP. Otázka sa odošle cez session/prompt, nie cez {prompt}."
     distro_name: "Názov distribúcie"
     extra_args: "Ďalšie argumenty"
     extra_args_hint: "Pridajú sa za príkaz agenta."
     found: "Nájdené: %{line}"
     host: "Tento počítač"
+    insecure_http_blocked: "Modely sa nenačítali: %{url} používa nešifrované http://, čím by sa kľúč API odhalil v sieti. Použite https://, alebo http:// iba pre tento počítač (localhost)."
     installed_models: "Nainštalované modely"
     installed_models_hint: "Načítané z koncového bodu. Výber vyplní pole Model."
     label: "Označenie"
     loading_models: "Načítavajú sa modely..."
     mcp_flag: "Prepínač konfigurácie MCP"
     mcp_flag_hint: "Odovzdá agentovi koncový bod MCP pre Teams. Prázdne = žiadny."
+    teams_tools: "Nástroje Teams"
+    teams_tools_detail: "Akcie správ tohto agenta môžu čítať vaše chaty a pripravovať koncepty odpovedí."
     model: "Model"
     model_hint: "Vyberte načítaný model alebo zadajte jeho ID. Ak chcete znova načítať zoznam, opustite pole URL alebo kľúča."
     models_many: "%{count} modelov"
@@ -1201,6 +1209,7 @@ agents:
     open_session_hint: "Dostupné: {cwd} a {session_id}."
     output: "Výstup"
     output_claude: "Claude stream-json – priebežné kroky"
+    output_acp: "ACP – priebežné kroky a relácie"
     output_copilot: "Copilot JSON – priebežné kroky"
     output_hint: "Obyčajný text zobrazuje iba čas a posledný riadok."
     output_text: "Obyčajný text – čas a posledný riadok"
@@ -1605,6 +1614,47 @@ conversation:
     suggest_open: "Ktoré úlohy zostávajú otvorené?"
     suggest_summary: "Zhrnúť tento chat"
     unavailable: "Používateľ %{name} potrebuje prihlásený účet."
+  agents:
+    close: "Zavrieť Agentov"
+    choose_agent: "Vybrať agenta"
+    failed: "Agent %{name} nedokázal odpovedať:"
+    greeting: "Opýtajte sa agenta na tento chat"
+    message_to: "Opýtajte sa agenta %{name} na tento chat"
+    new_chat: "Nový chat"
+    stop: "Zastaviť"
+    stopped: "Zastavené."
+    open: "Otvoriť Agentov"
+    open_session: "Otvoriť reláciu v termináli (interaktívne, vrátane správ chatu)"
+    take_back: "Pokračovať tu"
+    take_back_confirm: "Je zatvorená, pokračovať tu"
+    take_back_warning: "Najprv zatvorte reláciu v termináli. Dva programy v jednej relácii ju môžu poškodiť."
+    in_terminal_note: "Táto relácia bola otvorená v termináli. Nová otázka spustí novú reláciu."
+    no_agents: "Zatiaľ nie sú nastavení žiadni agenti. Pridajte agenta v časti Nastavenia > Agenti."
+    note: "Odpovede zostávajú v tomto paneli. Do chatu sa nič neodosiela."
+    mcp_unavailable: "Nástroje Teams nie sú dostupné, preto táto odpoveď vychádza iba zo správ chatu: %{error}"
+    model_default: "Predvolený"
+    model_loading: "Načítava sa..."
+    model_refresh: "Obnoviť modely"
+    session_busy_elsewhere: "V tejto relácii agenta práve odpovedá iné okno. Počkajte, kým skončí, a skúste to znova."
+    session_replaced_elsewhere: "Iné okno spustilo pre tento chat novú reláciu agenta. Ak ju chcete otvoriť, znova kliknite na Otvoriť v termináli."
+    session_already_handed_off: "Táto relácia agenta už bola otvorená v termináli."
+    handoff_in_progress: "Relácia agenta tohto chatu sa otvára v termináli. Opýtajte sa znova, keď sa to dokončí."
+    reset_in_progress: "Nový chat sa ešte ukladá. Skúste to o chvíľu znova."
+    stop_unconfirmed: "Nepodarilo sa potvrdiť zastavenie predchádzajúceho procesu agenta pre tento chat, preto sa jeho relácia znova neotvorila. Opýtajte sa znova a spustí sa nová relácia."
+    reading: "Agent %{name} číta chat ..."
+    suggest_decisions: "Aké rozhodnutia boli prijaté?"
+    suggest_open: "Ktoré úlohy zostávajú otvorené?"
+    suggest_summary: "Zhrnúť tento chat"
+    title: "Agenti"
+    history_save_failed: "Históriu chatu s agentom sa nepodarilo uložiť: %{error}"
+    handoff_save_failed: "Odovzdanie chatu s agentom sa nepodarilo uložiť: %{error}"
+    handoff_rollback_failed: "Uložená relácia agenta zostáva odpojená, pretože sa nepodarilo vrátiť odovzdanie späť (%{error}). Znova otvorte chat alebo kliknite na Otvoriť v termináli a skúste ju obnoviť."
+    handoff_cancel_rollback_failed: "Uložená relácia agenta zostáva po zrušení odovzdania odpojená (%{error}). Znova otvorte chat a skúste ju obnoviť."
+    timed_out: "Agentovi to trvalo príliš dlho, preto bol zastavený."
+    codex_profile_unsupported: "Neodoslané: panel Agenti nedokáže použiť profil Codex \"%{profile}\" agenta %{name} (codex app-server profily neprijíma), takže otázka by sa mohla dostať k inému modelu alebo poskytovateľovi. Použite agenta Codex, ktorého príkaz neuvádza žiadny profil, a model vyberte v ponuke modelov v paneli."
+    codex_provider_unsupported: "Neodoslané: panel Agenti nedokáže použiť \"%{option}\" agenta %{name}, takže otázka by sa mohla dostať k inému poskytovateľovi modelov, než akého uvádza jeho príkaz. Použite agenta, ktorého príkaz nevyberá žiadneho poskytovateľa."
+    recovering: "Neodoslané: zastavuje sa agent, ktorý ešte bežal, keď sa aplikácia zatvorila. Skúste to o chvíľu znova."
+    insecure_http_blocked: "Neodoslané: %{name} používa nešifrované http:// (%{url}), čím by sa kľúč API a chat Teams odhalili v sieti. Použite https://, alebo http:// iba pre tento počítač (localhost)."
   notes:
     text: "Tento chat je len pre vás... s vami. Používajte ho na koncepty, posielanie súborov sebe alebo na lepšie spoznanie funkcií chatu."
     title: "Toto je váš priestor"
@@ -1901,6 +1951,16 @@ fun_picker:
   recent: Nedávno použité
   custom: Vlastné
   all_emojis: Všetky emoji
+  category:
+    smileys: Smajlíky a emócie
+    people: Ľudia a telo
+    animals: Zvieratá a príroda
+    food: Jedlo a nápoje
+    travel: Cestovanie a miesta
+    activities: Aktivity
+    objects: Objekty
+    symbols: Symboly
+    flags: Vlajky
   search_emoji: Hľadať emoji
   search_gifs: Hľadať GIF-y
   search_stickers: Hľadať nálepky
@@ -2597,6 +2657,9 @@ agent_run:
   interrupted: "Prerušené – aplikácia sa počas spúšťania zatvorila"
   cancelled: "Spustenie bolo zrušené"
   could_not_resume: "Nepodarilo sa pokračovať – %{reason}"
+  stop_unconfirmed: "Nepodarilo sa potvrdiť zastavenie procesu agenta, možno ešte beží. Skúste to znova a zastavenie sa zopakuje."
+  agent_changed: "Agent bol od spustenia tejto relácie zmenený, preto v nej nemôže pokračovať."
+  still_working: "Agent v tejto relácii ešte pracuje. Najprv ho zastavte alebo počkajte, kým skončí."
   delivered_to: "Doručené používateľovi %{name}"
   delivered_text: "Odpoveď sa zobrazí ako koncept v Teams."
   opened_in_terminal: "Relácia bola otvorená v termináli – odoslanie zrušené"

@@ -1,62 +1,108 @@
-use agents::{AgentSettings, Invocation, RunPlan};
+use std::time::Duration;
+
+use agents::{AgentSettings, Invocation};
 
 use super::runs::AgentRun;
 use crate::runtime;
 
-pub fn orphan_stop(run: &AgentRun, plan: &RunPlan) -> Option<Invocation> {
-    plan.stop.clone().or_else(|| pid_kill(run))
-}
+/// How long the second attempt of a stop may take: a distro or PowerShell may still be starting.
+const RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub fn pid_kill(run: &AgentRun) -> Option<Invocation> {
-    let launched_as = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
-    run.process_id
-        .and_then(|process_id| agents::kill_process_invocation(process_id, launched_as))
-}
-
-pub fn startup_kill(settings: &AgentSettings, run: &AgentRun) -> Option<Invocation> {
-    let launched_as = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
-    settings
-        .agents
-        .iter()
-        .find(|agent| agent.id == run.agent_id)
-        .and_then(|agent| agents::wsl_stop_invocation(&agent.environment, launched_as))
-        .or_else(|| pid_kill(run))
-}
-
-pub fn kill_for(
-    run: &AgentRun,
-    plan: &RunPlan,
-    plan_for_launch_id: impl Fn(&AgentRun) -> Option<RunPlan>,
-) -> Option<Invocation> {
-    let Some(launch_session_id) = run
-        .launch_session_id
-        .clone()
-        .filter(|launch| *launch != run.session_id)
-    else {
-        return orphan_stop(run, plan);
+/// The command that ends the process `run` started, whatever became of its agent since: inside
+/// the distro for a WSL launch, by process id otherwise. `None` when there is nothing to stop.
+pub fn launch_stop(settings: &AgentSettings, run: &AgentRun) -> Option<Invocation> {
+    let launch_id = run.launch_session_id.as_ref().unwrap_or(&run.session_id);
+    let in_distro = match &run.launched_as {
+        Some(launched) => {
+            let marker = launched.launch_marker.as_deref().unwrap_or(launch_id);
+            agents::wsl_run_stop_invocation(&launched.environment, true, marker)
+        }
+        // Saved before launches were recorded and tagged: a CLI run of the agent it names.
+        None => settings
+            .agents
+            .iter()
+            .find(|agent| agent.id == run.agent_id)
+            .and_then(|agent| {
+                agents::wsl_run_stop_invocation(&agent.environment, false, launch_id)
+            }),
     };
-    let launched = AgentRun {
-        session_id: launch_session_id,
-        ..run.clone()
+    in_distro.or_else(|| {
+        let mark = match &run.process_identity {
+            Some(identity) => agents::ProcessMark::Identity(identity),
+            // An ACP command line names no session.
+            None if run.is_acp() => agents::ProcessMark::Unknown,
+            None => agents::ProcessMark::SessionId(launch_id),
+        };
+        run.process_id
+            .and_then(|process_id| agents::kill_process_invocation(process_id, mark))
+    })
+}
+
+/// True when the stop, if one is needed, confirmed that the process is gone.
+pub async fn execute(stop: Option<Invocation>) -> bool {
+    let Some(stop) = stop else {
+        return true;
     };
-    let launched_plan = plan_for_launch_id(&launched)?;
-    for path in &launched_plan.cleanup {
-        let _ = std::fs::remove_file(path);
-    }
-    orphan_stop(&launched, &launched_plan)
+    runtime::spawn(async move {
+        agents::run_stop_invocation(&stop).await
+            || agents::run_stop_invocation_within(&stop, RETRY_TIMEOUT).await
+    })
+    .await
+    .unwrap_or(false)
 }
 
-pub fn orphan_kill(
-    run: &AgentRun,
-    plan_for_run: impl Fn(&AgentRun) -> Option<RunPlan>,
-) -> Option<Invocation> {
-    let plan = plan_for_run(run)?;
-    for path in &plan.cleanup {
-        let _ = std::fs::remove_file(path);
-    }
-    kill_for(run, &plan, plan_for_run)
-}
+#[cfg(test)]
+mod tests {
+    use agents::ProcessMark;
 
-pub async fn execute(stop: Invocation) {
-    let _ = runtime::spawn(async move { agents::run_stop_invocation(&stop).await }).await;
+    use super::super::fixtures::finished_run;
+    use super::super::runs::LaunchedAs;
+    use super::*;
+
+    #[test]
+    fn a_process_on_this_computer_is_known_by_its_start() {
+        // Without the run's agent, which would tell whether an old record ran in WSL.
+        let settings = AgentSettings {
+            agents: Vec::new(),
+            ..AgentSettings::default()
+        };
+        let stop_of = |run: &AgentRun| launch_stop(&settings, run);
+        let expected = |mark| agents::kill_process_invocation(42, mark);
+        let mut run = finished_run(1);
+        assert_eq!(stop_of(&run), None);
+        run.process_id = Some(42);
+        // A CLI run saved before the start was recorded: its command line names the session.
+        assert_eq!(
+            stop_of(&run),
+            expected(ProcessMark::SessionId(&run.session_id))
+        );
+        // The command line of an ACP run never does: such a stop must not pass as confirmed.
+        run.launched_as = Some(LaunchedAs {
+            environment: agents::Environment::Host,
+            acp: true,
+            teams_mcp: false,
+            destination: None,
+            launch_marker: None,
+        });
+        assert_eq!(stop_of(&run), expected(ProcessMark::Unknown));
+        run.process_identity = Some("123".to_owned());
+        assert_eq!(stop_of(&run), expected(ProcessMark::Identity("123")));
+
+        // A WSL launch with a distinct per-launch marker stops only that marker, never the
+        // session id (so stopping a continuation never sweeps an earlier successful Build).
+        let wsl = agents::Environment::Wsl {
+            distro: Some("Ubuntu".to_owned()),
+        };
+        run.launched_as = Some(LaunchedAs {
+            environment: wsl.clone(),
+            acp: false,
+            teams_mcp: true,
+            destination: None,
+            launch_marker: Some("launch-marker-2".to_owned()),
+        });
+        assert_eq!(
+            stop_of(&run),
+            agents::wsl_run_stop_invocation(&wsl, true, "launch-marker-2")
+        );
+    }
 }

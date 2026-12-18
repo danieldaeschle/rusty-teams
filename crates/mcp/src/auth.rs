@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::header::{AUTHORIZATION, HOST, ORIGIN};
@@ -6,14 +8,28 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use subtle::ConstantTimeEq;
 
+use crate::hub::AgentHub;
+use crate::tokens::{Grant, Issued};
+
 pub const MAX_BODY_BYTES: usize = 24 * 1024 * 1024;
 const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 const BEARER_PREFIX: &str = "Bearer ";
+pub const READ_ONLY_PATH: &str = "/mcp-readonly";
+pub const RUN_PATH: &str = "/mcp-run";
 
 #[derive(Clone)]
 pub struct AuthState {
     pub port: u16,
+    /// The user's own token. It opens `/mcp` only.
     pub token: String,
+    /// Knows the tokens handed to single agents, for the other paths.
+    pub hub: Arc<AgentHub>,
+}
+
+/// What a request with a valid token may reach.
+enum Access {
+    Full,
+    Agent(Issued),
 }
 
 impl AuthState {
@@ -47,11 +63,25 @@ impl AuthState {
         }
     }
 
-    fn token_valid(&self, headers: &HeaderMap) -> bool {
-        header_text(headers, AUTHORIZATION)
-            .and_then(|value| value.strip_prefix(BEARER_PREFIX))
-            .is_some_and(|presented| presented.as_bytes().ct_eq(self.token.as_bytes()).into())
+    /// `None` when the token is missing, unknown, or one for another path.
+    fn access(&self, headers: &HeaderMap, path: &str) -> Option<Access> {
+        let presented = header_text(headers, AUTHORIZATION)?.strip_prefix(BEARER_PREFIX)?;
+        if under(path, "/mcp") {
+            let same: bool = presented.as_bytes().ct_eq(self.token.as_bytes()).into();
+            return (same && !self.token.is_empty()).then_some(Access::Full);
+        }
+        let issued = self.hub.tokens().find(presented)?;
+        let own_path = match issued.grant {
+            Grant::ReadOnly => READ_ONLY_PATH,
+            Grant::Session(_) => RUN_PATH,
+        };
+        under(path, own_path).then_some(Access::Agent(issued))
     }
+}
+
+fn under(path: &str, root: &str) -> bool {
+    path.strip_prefix(root)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 fn header_text(headers: &HeaderMap, name: axum::http::HeaderName) -> Option<&str> {
@@ -60,15 +90,19 @@ fn header_text(headers: &HeaderMap, name: axum::http::HeaderName) -> Option<&str
 
 pub async fn require_auth(
     State(auth): State<AuthState>,
-    request: Request<Body>,
+    mut request: Request<Body>,
     next: Next,
 ) -> Response {
     let headers = request.headers();
     if !auth.host_allowed(headers) || !auth.origin_allowed(headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !auth.token_valid(headers) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    match auth.access(headers, request.uri().path()) {
+        Some(Access::Full) => {}
+        Some(Access::Agent(issued)) => {
+            request.extensions_mut().insert(issued);
+        }
+        None => return StatusCode::UNAUTHORIZED.into_response(),
     }
     next.run(request).await
 }
@@ -84,9 +118,12 @@ mod tests {
     use super::*;
 
     fn auth() -> AuthState {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let (ui, _) = tokio::sync::mpsc::unbounded_channel();
         AuthState {
             port: 47615,
             token: "secret".to_owned(),
+            hub: AgentHub::new(store, crate::AgentPolicy::default(), ui),
         }
     }
 
@@ -135,21 +172,49 @@ mod tests {
     }
 
     #[test]
-    fn token_needs_the_exact_bearer_value() {
-        let cases = [
-            ("Bearer secret", true),
-            ("Bearer secre", false),
-            ("Bearer secrets", false),
-            ("bearer secret", false),
-            ("secret", false),
+    fn each_token_opens_only_its_own_path() {
+        let auth = auth();
+        let tokens = auth.hub.tokens();
+        let (reader, run) = (
+            tokens.read_only("panel"),
+            tokens.for_run("acp", "session-1"),
+        );
+        let opens = |token: &str, path: &str| {
+            let value = format!("Bearer {token}");
+            auth.access(&headers(&[(AUTHORIZATION, &value)]), path)
+                .is_some()
+        };
+        let paths = [
+            "/mcp",
+            "/mcp/stream",
+            "/mcp-readonly",
+            "/mcp-readonly/stream",
+            "/mcp-run",
+            "/mcp-run/stream",
+            "/mcp-runs",
+            "/",
         ];
-        for (value, valid) in cases {
-            assert_eq!(
-                auth().token_valid(&headers(&[(AUTHORIZATION, value)])),
-                valid,
-                "{value}"
+        let opened = |token: &str| -> Vec<&str> {
+            paths
+                .into_iter()
+                .filter(|path| opens(token, path))
+                .collect()
+        };
+        assert_eq!(opened("secret"), ["/mcp", "/mcp/stream"]);
+        assert_eq!(opened(&reader), ["/mcp-readonly", "/mcp-readonly/stream"]);
+        assert_eq!(opened(&run), ["/mcp-run", "/mcp-run/stream"]);
+        for wrong in ["", "secre", "secrets"] {
+            assert!(opened(wrong).is_empty(), "{wrong:?}");
+        }
+        for (value, path) in [("bearer secret", "/mcp"), ("secret", "/mcp")] {
+            assert!(
+                auth.access(&headers(&[(AUTHORIZATION, value)]), path)
+                    .is_none()
             );
         }
-        assert!(!auth().token_valid(&HeaderMap::new()));
+        assert!(auth.access(&HeaderMap::new(), "/mcp").is_none());
+
+        tokens.revoke(&run);
+        assert!(opened(&run).is_empty());
     }
 }

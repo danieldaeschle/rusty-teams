@@ -89,6 +89,10 @@ pub fn endpoint_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/mcp")
 }
 
+fn agent_endpoint_url(port: u16, path: &str) -> String {
+    format!("http://127.0.0.1:{port}{path}")
+}
+
 fn demo_port(configured: Option<String>) -> u16 {
     configured
         .and_then(|value| value.parse().ok())
@@ -227,6 +231,54 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
             token: api.token.clone(),
         }),
         _ => None,
+    }
+}
+
+/// The read-only endpoint for the Agents panel sessions of `agent_id`, with a token of its own.
+/// `None` unless the running MCP server is backed by `store`: a guest organization uses its own
+/// `Store`, and must not read the chats of the home organization.
+pub fn read_only_mcp_endpoint_for(
+    agent_id: &str,
+    store: &Arc<Store>,
+    cx: &App,
+) -> Option<McpEndpoint> {
+    let api = handle(cx)?.read(cx);
+    if !Arc::ptr_eq(&api.store, store) {
+        return None;
+    }
+    match api.status {
+        ServerStatus::Running(port) => Some(McpEndpoint {
+            url: agent_endpoint_url(port, mcp::READ_ONLY_PATH),
+            token: api.hub.tokens().read_only(agent_id),
+        }),
+        _ => None,
+    }
+}
+
+/// An endpoint with a new token for one run of `agent_id`. Whatever session id the agent sends,
+/// the server treats its calls as those of the app session `session_id`. Give the token back with
+/// [`revoke_token`] when the run ends.
+pub fn run_mcp_endpoint(agent_id: &str, session_id: &str, cx: &App) -> Option<McpEndpoint> {
+    let api = handle(cx)?.read(cx);
+    match api.status {
+        ServerStatus::Running(port) => Some(McpEndpoint {
+            url: agent_endpoint_url(port, mcp::RUN_PATH),
+            token: api.hub.tokens().for_run(agent_id, session_id),
+        }),
+        _ => None,
+    }
+}
+
+pub fn revoke_token(token: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.tokens().revoke(token);
+    }
+}
+
+/// Called when an agent is deleted: every token its processes still hold stops working at once.
+pub fn revoke_agent_tokens(agent_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.tokens().revoke_agent(agent_id);
     }
 }
 
@@ -892,5 +944,48 @@ mod tests {
         assert_eq!(agent_label(Some("codex")), "Codex");
         assert_eq!(agent_label(Some("other")), "Agent");
         assert_eq!(agent_label(None), "Agent");
+    }
+
+    #[gpui_kit::test]
+    fn read_only_endpoint_is_omitted_for_a_different_organization_store(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let home_store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let guest_store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        cx.update(|cx| {
+            super::init(home_store.clone(), true, cx);
+            if let Some(api) = super::handle(cx) {
+                api.update(cx, |api, _| {
+                    api.status = super::ServerStatus::Running(43210);
+                });
+            }
+            assert!(super::read_only_mcp_endpoint_for("claude", &home_store, cx).is_some());
+            assert!(super::read_only_mcp_endpoint_for("claude", &guest_store, cx).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn deleting_an_agent_takes_back_its_tokens_and_no_others(cx: &mut gpui_kit::TestAppContext) {
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        cx.update(|cx| {
+            super::init(store.clone(), true, cx);
+            super::handle(cx).unwrap().update(cx, |api, _| {
+                api.status = super::ServerStatus::Running(43210);
+            });
+            let read_only = |agent: &str, cx: &gpui_kit::App| {
+                super::read_only_mcp_endpoint_for(agent, &store, cx)
+                    .unwrap()
+                    .token
+            };
+            let (claude, codex) = (read_only("claude", cx), read_only("codex", cx));
+            assert_ne!(claude, codex);
+            let run = super::run_mcp_endpoint("claude", "s1", cx).unwrap();
+            assert!(run.url.ends_with("/mcp-run"));
+            assert_ne!(run.token, claude);
+
+            super::revoke_agent_tokens("claude", cx);
+            assert_ne!(read_only("claude", cx), claude);
+            assert_eq!(read_only("codex", cx), codex);
+        });
     }
 }

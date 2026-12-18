@@ -1,0 +1,317 @@
+use tokio::sync::{mpsc, oneshot};
+
+use crate::action::AgentAction;
+use crate::invocation::{build_invocation, resume_invocation, supports_resume};
+use crate::panel_session::lifecycle::settle_turn;
+use crate::panel_session::{
+    PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, PendingCancel, SessionCommand,
+    drain_queued_cancel, note_stop_unconfirmed,
+};
+use crate::parse::RunEvent;
+use crate::runner::{RunStatus, RunUpdate, run};
+
+pub(crate) async fn run_actor(
+    config: PanelSessionConfig,
+    mut commands: mpsc::UnboundedReceiver<SessionCommand>,
+) {
+    let resumable = supports_resume(&config.profile);
+    let mut active_session_id = config
+        .resume_session_id
+        .clone()
+        .filter(|id| !id.trim().is_empty());
+    let mut session_established = active_session_id.is_some();
+    let mut completed_any_turn = false;
+
+    while let Some(command) = commands.recv().await {
+        match command {
+            SessionCommand::Ask {
+                prompt,
+                fresh_prompt,
+                events,
+                done,
+                cancel,
+            } => {
+                if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                    let _ = done.send(PanelTurnOutcome::Interrupted {
+                        partial_text: String::new(),
+                        session_id: active_session_id.clone(),
+                    });
+                    continue;
+                }
+                let (outcome, should_exit) = execute_turn(
+                    &config,
+                    resumable,
+                    &mut active_session_id,
+                    &mut session_established,
+                    &mut completed_any_turn,
+                    &prompt,
+                    &fresh_prompt,
+                    &events,
+                    &mut commands,
+                )
+                .await;
+                settle_turn(outcome, &mut active_session_id, &events, done);
+                if should_exit {
+                    break;
+                }
+            }
+            SessionCommand::Interrupt => {}
+            SessionCommand::Shutdown => break,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_turn(
+    config: &PanelSessionConfig,
+    resumable: bool,
+    active_session_id: &mut Option<String>,
+    session_established: &mut bool,
+    completed_any_turn: &mut bool,
+    prompt: &str,
+    fresh_prompt: &str,
+    events: &mpsc::UnboundedSender<PanelSessionEvent>,
+    commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
+) -> (PanelTurnOutcome, bool) {
+    let action = AgentAction::ask_chat(&config.profile.id);
+    let mut retried_fresh = false;
+
+    loop {
+        let should_resume = resumable && *session_established && active_session_id.is_some();
+        let session_id = if should_resume {
+            active_session_id.clone().expect("checked above")
+        } else {
+            crate::new_session_id()
+        };
+
+        let body = if should_resume { prompt } else { fresh_prompt };
+        let full_prompt = if !should_resume && !config.system_prompt.is_empty() {
+            format!("{}\n\n{body}", config.system_prompt)
+        } else {
+            body.to_owned()
+        };
+
+        let plan = if should_resume {
+            resume_invocation(
+                &config.profile,
+                &action,
+                &full_prompt,
+                &session_id,
+                None,
+                config.mcp.as_ref(),
+                config.mcp_config_directory.as_deref(),
+            )
+        } else {
+            build_invocation(
+                &config.profile,
+                &action,
+                &full_prompt,
+                &session_id,
+                config.mcp.as_ref(),
+                config.mcp_config_directory.as_deref(),
+            )
+        };
+
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(error) => {
+                return (
+                    PanelTurnOutcome::Failed {
+                        message: error.to_string(),
+                        session_id: active_session_id.clone(),
+                    },
+                    false,
+                );
+            }
+        };
+
+        let (update_tx, mut update_rx) = mpsc::unbounded_channel();
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let mut stop_tx = Some(stop_tx);
+
+        let run_future = run(plan, config.profile.output, update_tx, stop_rx);
+        tokio::pin!(run_future);
+
+        let mut observed = ObservedRun {
+            session_id: session_id.clone(),
+            partial_text: String::new(),
+            had_output: false,
+        };
+        // Stop was accepted for this question, also when it came too late for the run to see it.
+        let mut stop_requested = false;
+        let mut shutdown_requested = false;
+
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut run_future => break outcome,
+                Some(update) = update_rx.recv() => observed.apply(update, events),
+                command = commands.recv(), if !shutdown_requested => {
+                    match command {
+                        Some(SessionCommand::Interrupt) => {
+                            stop_requested = true;
+                            if let Some(sender) = stop_tx.take() {
+                                let _ = sender.send(());
+                            }
+                        }
+                        Some(SessionCommand::Shutdown) | None => {
+                            stop_requested = true;
+                            shutdown_requested = true;
+                            if let Some(sender) = stop_tx.take() {
+                                let _ = sender.send(());
+                            }
+                        }
+                        Some(SessionCommand::Ask { done, .. }) => {
+                            let _ = done.send(PanelTurnOutcome::Failed {
+                                message: "another question is already running".to_owned(),
+                                session_id: active_session_id.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        };
+
+        // The run can end before the last commands and updates were taken: they count the same.
+        match drain_queued_cancel(commands, active_session_id.as_deref()) {
+            PendingCancel::None => {}
+            PendingCancel::Interrupt => stop_requested = true,
+            PendingCancel::Shutdown => {
+                stop_requested = true;
+                shutdown_requested = true;
+            }
+        }
+        while let Ok(update) = update_rx.try_recv() {
+            observed.apply(update, events);
+        }
+        let ObservedRun {
+            session_id: observed_session_id,
+            partial_text,
+            had_output,
+        } = observed;
+        let stop_unconfirmed = outcome.stop_unconfirmed;
+        if stop_unconfirmed {
+            note_stop_unconfirmed(&[&session_id, &observed_session_id]);
+        }
+
+        let status = match outcome.status {
+            // A run that failed after Stop is a stopped question: it is neither reported as a
+            // failure nor asked again in a fresh session.
+            RunStatus::Failed { .. } if stop_requested => RunStatus::Stopped,
+            status => status,
+        };
+        match status {
+            RunStatus::Completed { final_text } => {
+                *completed_any_turn = true;
+                if resumable {
+                    *active_session_id = Some(observed_session_id.clone());
+                    *session_established = true;
+                    let _ = events.send(PanelSessionEvent::SessionReady(observed_session_id));
+                }
+                let _ = events.send(PanelSessionEvent::TurnCompleted {
+                    final_text: final_text.clone(),
+                });
+                return (
+                    PanelTurnOutcome::Completed {
+                        final_text,
+                        session_id: active_session_id.clone(),
+                    },
+                    shutdown_requested,
+                );
+            }
+            RunStatus::Stopped => {
+                let _ = events.send(PanelSessionEvent::TurnInterrupted);
+                return (
+                    PanelTurnOutcome::Interrupted {
+                        partial_text,
+                        session_id: active_session_id.clone(),
+                    },
+                    shutdown_requested,
+                );
+            }
+            RunStatus::Failed { message, .. } => {
+                // Only fall back when the very first attempt to resume a persisted session fails
+                // before producing any output. Not beside a process that may still run: a fresh
+                // session would work in the same folder.
+                let may_retry = !stop_unconfirmed && !retried_fresh;
+                if should_resume && !*completed_any_turn && !had_output && may_retry {
+                    retried_fresh = true;
+                    *active_session_id = None;
+                    *session_established = false;
+                    let _ = events.send(PanelSessionEvent::SessionReset);
+                    continue;
+                }
+                let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
+                return (
+                    PanelTurnOutcome::Failed {
+                        message,
+                        session_id: active_session_id.clone(),
+                    },
+                    shutdown_requested,
+                );
+            }
+        }
+    }
+}
+
+/// What the panel has seen of one CLI run so far.
+struct ObservedRun {
+    session_id: String,
+    partial_text: String,
+    had_output: bool,
+}
+
+impl ObservedRun {
+    /// Passes one run update on to the panel and keeps what the turn's outcome needs.
+    fn apply(&mut self, update: RunUpdate, events: &mpsc::UnboundedSender<PanelSessionEvent>) {
+        let RunUpdate::Event(event) = update else {
+            return;
+        };
+        match event {
+            RunEvent::SessionId(id) => {
+                self.session_id = id.clone();
+                let _ = events.send(PanelSessionEvent::SessionReady(id));
+            }
+            RunEvent::Step(step) => {
+                let _ = events.send(PanelSessionEvent::Step(step));
+            }
+            RunEvent::Text(text) => {
+                self.had_output = true;
+                self.partial_text.push_str(&text);
+                let _ = events.send(PanelSessionEvent::TextDelta(text));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_taken_after_the_run_ended_is_kept_like_live_text() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut observed = ObservedRun {
+            session_id: "sid-1".to_owned(),
+            partial_text: String::new(),
+            had_output: false,
+        };
+        observed.apply(
+            RunUpdate::Event(RunEvent::Text("early ".to_owned())),
+            &events,
+        );
+        observed.apply(RunUpdate::Event(RunEvent::Text("late".to_owned())), &events);
+        observed.apply(
+            RunUpdate::Event(RunEvent::SessionId("sid-2".to_owned())),
+            &events,
+        );
+        assert_eq!(observed.partial_text, "early late");
+        assert!(observed.had_output);
+        assert_eq!(observed.session_id, "sid-2");
+        assert_eq!(
+            received.try_recv().ok(),
+            Some(PanelSessionEvent::TextDelta("early ".to_owned()))
+        );
+    }
+}

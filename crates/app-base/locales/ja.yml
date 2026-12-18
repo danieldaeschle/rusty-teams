@@ -1168,6 +1168,7 @@ agents:
     open_session_hint: "使用可能: {cwd} と {session_id}。"
     output: "出力"
     output_claude: "Claude stream-json - ステップをライブ表示"
+    output_acp: "ACP - ライブ ステップとセッション"
     output_copilot: "Copilot JSON - ステップをライブ表示"
     output_hint: "プレーン テキストでは時刻と最後の行のみ表示されます。"
     output_text: "プレーン テキスト - 時刻と最後の行"

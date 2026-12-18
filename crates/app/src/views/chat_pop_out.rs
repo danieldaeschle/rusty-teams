@@ -24,6 +24,8 @@ const CHAT_WINDOW_MIN_SIZE: (f32, f32) = (420., 480.);
 #[derive(Default)]
 struct ChatPopOuts {
     windows: HashMap<String, AnyWindowHandle>,
+    /// The conversation each pop-out shows, so closing it can save and stop its agent chat.
+    conversations: HashMap<String, WeakEntity<ConversationView>>,
     opening: Vec<String>,
 }
 
@@ -47,9 +49,12 @@ impl ChatPopOutView {
             forget(&closing_chat_id, cx);
             true
         });
-        let selection = Selection::Chat(chat_id);
+        let selection = Selection::Chat(chat_id.clone());
         let viewer_app = app.clone();
         let conversation = cx.new(|cx| ConversationView::popped_out(app, selection, window, cx));
+        cx.default_global::<ChatPopOuts>()
+            .conversations
+            .insert(chat_id, conversation.downgrade());
         // after the viewer closes, focus comes back here so keys keep working
         let focus = cx.focus_handle();
         let viewer_focus = Some(focus.clone());
@@ -78,9 +83,17 @@ impl Render for ChatPopOutView {
     }
 }
 
+/// The pop-out of `chat_id` is closing: its agent chat saves what streamed so far and stops its
+/// agent, as the main window does when the panel closes.
 fn forget(chat_id: &str, cx: &mut App) {
-    if cx.has_global::<ChatPopOuts>() {
-        cx.global_mut::<ChatPopOuts>().windows.remove(chat_id);
+    if !cx.has_global::<ChatPopOuts>() {
+        return;
+    }
+    let pop_outs = cx.global_mut::<ChatPopOuts>();
+    pop_outs.windows.remove(chat_id);
+    let conversation = pop_outs.conversations.remove(chat_id);
+    if let Some(conversation) = conversation.and_then(|weak| weak.upgrade()) {
+        conversation.update(cx, |view, cx| view.dispose_agents_chat(cx));
     }
 }
 

@@ -14,7 +14,9 @@ fn plan(program: &str, args: &[&str], stdin: Option<&str>) -> RunPlan {
             stdin: stdin.map(str::to_string),
         },
         stop: None,
+        launch_marker: None,
         cleanup: Vec::new(),
+        acp: None,
     }
 }
 
@@ -51,7 +53,7 @@ async fn completes_with_claude_final_text() {
 
 #[tokio::test]
 async fn failing_command_reports_stderr() {
-    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (sender, _receiver) = mpsc::unbounded_channel();
     let (_keep_alive, stop) = oneshot::channel();
     let outcome = run(
         plan("sh", &["-c", "echo boom >&2; exit 3"], None),
@@ -71,8 +73,6 @@ async fn failing_command_reports_stderr() {
         }
         other => panic!("unexpected status {other:?}"),
     }
-    let updates: Vec<RunUpdate> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
-    assert!(updates.contains(&RunUpdate::Stderr("boom".to_string())));
 }
 
 #[tokio::test]
@@ -108,6 +108,66 @@ async fn stop_kills_the_process() {
     let outcome = handle.await.unwrap();
     assert_eq!(outcome.status, RunStatus::Stopped);
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn stop_reaches_an_agent_that_closed_its_output_and_works_on() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let (stop_sender, stop) = oneshot::channel();
+    let started = Instant::now();
+    let script = "echo done; exec >&- 2>&-; sleep 30";
+    let handle = tokio::spawn(run(
+        plan("sh", &["-c", script], None),
+        OutputFormat::Text,
+        sender,
+        stop,
+    ));
+    while !matches!(receiver.recv().await.unwrap(), RunUpdate::Event(_)) {}
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    stop_sender.send(()).unwrap();
+    assert_eq!(handle.await.unwrap().status, RunStatus::Stopped);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn a_finished_run_does_not_wait_for_what_it_left_running() {
+    // The child keeps the error output open, or both, also behind an unfinished line.
+    for script in [
+        "sleep 30 >/dev/null & echo done",
+        "sleep 30 & echo done",
+        "sleep 30 & printf done",
+    ] {
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let (_keep_alive, stop) = oneshot::channel();
+        let started = Instant::now();
+        let outcome = run(
+            plan("sh", &["-c", script], None),
+            OutputFormat::Text,
+            sender,
+            stop,
+        )
+        .await;
+        let completed = RunStatus::Completed {
+            final_text: "done".to_string(),
+        };
+        assert_eq!(outcome.status, completed, "{script}");
+        assert!(started.elapsed() < Duration::from_secs(10), "{script}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_never_stops_talking_is_ended() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+    let (_keep_alive, stop) = oneshot::channel();
+    // One line without an end, which no reader may collect forever.
+    let endless = plan("sh", &["-c", "tr '\\0' x </dev/zero"], None);
+    let outcome = run(endless, OutputFormat::Text, sender, stop).await;
+    let RunStatus::Failed { message, .. } = outcome.status else {
+        panic!("{:?}", outcome.status);
+    };
+    assert!(message.contains("larger than"), "{message}");
+    drain.await.unwrap();
 }
 
 #[tokio::test]

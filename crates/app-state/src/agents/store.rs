@@ -1,10 +1,869 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use agents::{AgentSettings, SETTINGS_KEY};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use store::Store;
 
 use super::runs::AgentRun;
 
 const RUNS_KEY: &str = "agents.runs";
+const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
+const UNCONFIRMED_PANEL_SESSIONS_KEY: &str = "agents.panel_unconfirmed_sessions";
+const PANEL_PROCESSES_KEY: &str = "agents.panel_processes";
+const PANEL_GENERATIONS_KEY: &str = "agents.panel_generations";
 pub const RUNS_HISTORY_LIMIT: usize = 50;
+pub const PANEL_SESSIONS_LIMIT: usize = 50;
+pub const PANEL_TURNS_LIMIT: usize = 50;
+/// Reset fences are tiny and kept far longer than transcripts, so a transcript evicted by
+/// [`PANEL_SESSIONS_LIMIT`] still remembers that New chat cleared it.
+pub const PANEL_GENERATIONS_LIMIT: usize = 1000;
+
+static PANEL_SESSIONS_LOCK: Mutex<()> = Mutex::new(());
+/// Counts stored New chat resets, under [`PANEL_SESSIONS_LOCK`].
+static RESET_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPanelTurn {
+    /// Stable identity of the turn, assigned by the view that asked it. Turns saved before ids
+    /// existed get `legacy-<index>` when they are loaded.
+    #[serde(default)]
+    pub id: String,
+    pub prompt: String,
+    pub answer: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPanelSession {
+    pub conversation_id: String,
+    pub agent_id: String,
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub context_sent: bool,
+    #[serde(default)]
+    pub revision: u64,
+    /// A token New chat replaces with a fresh one (0 until the first New chat). A write from a view
+    /// that loaded another generation can no longer bring back the turns or the native session
+    /// that New chat cleared.
+    #[serde(default)]
+    pub generation: u64,
+    /// The native session last handed to a terminal. The launcher only proves that it spawned, not
+    /// that the session opened, so the id is kept as a durable fence against reattaching it.
+    #[serde(default)]
+    pub handoff_session_id: Option<String>,
+    /// API recipient fingerprint (backend + normalized `base_url`) for API-backed agents; `None`
+    /// for CLI agents. Editing an API profile's destination in place does not inherit prior turns.
+    #[serde(default)]
+    pub destination: Option<String>,
+    /// Monotonic version advanced whenever a record's destination changes so a stale queued save
+    /// carrying an older destination cannot overwrite a newer destination's saved record.
+    #[serde(default)]
+    pub destination_version: u64,
+    pub turns: Vec<SavedPanelTurn>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// What a write says about `handoff_session_id`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HandoffWrite {
+    /// Keep whatever handoff fence is stored.
+    #[default]
+    Keep,
+    /// Record that `session_id` was handed off to a terminal.
+    Set(String),
+    /// An ordinary save reports the marker its view last saw. It never replaces a stored fence (a
+    /// later handoff or rollback may have changed it since); it is kept only when no record is
+    /// stored, so an evicted record does not lose its fence.
+    Observed(String),
+    /// Roll back an expected handoff fence when spawning the terminal failed immediately.
+    Clear { expected: String },
+}
+
+/// What a write says about the native session id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionIdWrite {
+    /// The view has no session of its own: keep whatever is stored.
+    Keep,
+    /// The view runs this session, which it started or adopted since it last saw the store.
+    Set(String),
+    /// The view runs the session it last saw stored. It never replaces another session (or a
+    /// detach) stored since; it is kept only when no record is stored.
+    Observed(String),
+    /// The view left `expected` on purpose (handed to a terminal, or the agent could not resume
+    /// it). Applied only while the store still holds `expected`, so a session another view has
+    /// started since is never cleared.
+    Detach { expected: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelTurnWrite {
+    pub turn: SavedPanelTurn,
+    /// True when the view knows the store already held this turn (it was restored from the store
+    /// or a save returned it). A committed turn the store no longer holds was trimmed by the turn
+    /// limit or cleared by New chat, and is not added back.
+    pub committed: bool,
+}
+
+/// One view's save of its transcript, merged into the stored record by turn identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelSessionWrite {
+    pub conversation_id: String,
+    pub agent_id: String,
+    pub generation: u64,
+    pub session_id: SessionIdWrite,
+    pub context_sent: bool,
+    pub handoff: HandoffWrite,
+    pub destination: Option<String>,
+    pub destination_version: u64,
+    pub turns: Vec<PanelTurnWrite>,
+}
+
+/// Reads the saved panel transcripts. Missing metadata is an empty list; a failed read or a
+/// document this version cannot parse is an error, so a later write never replaces records it
+/// could not see (for example ones a newer version wrote).
+pub fn try_load_panel_sessions(store: &Store) -> Result<Vec<SavedPanelSession>, String> {
+    let Some(json) = store
+        .meta(PANEL_SESSIONS_KEY)
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(Vec::new());
+    };
+    let mut sessions: Vec<SavedPanelSession> = serde_json::from_str(&json)
+        .map_err(|error| format!("saved agent chats could not be read: {error}"))?;
+    for session in &mut sessions {
+        for (index, turn) in session.turns.iter_mut().enumerate() {
+            if turn.id.is_empty() {
+                turn.id = format!("legacy-{index}");
+            }
+        }
+    }
+    Ok(sessions)
+}
+
+pub fn save_panel_sessions(store: &Store, sessions: &[SavedPanelSession]) -> Result<(), String> {
+    save_panel_sessions_keeping(store, sessions, None)
+}
+
+/// Like [`save_panel_sessions`], and the record of `keep` (the one just written) is never the
+/// one the limit drops, even when the clock went back and others look newer.
+fn save_panel_sessions_keeping(
+    store: &Store,
+    sessions: &[SavedPanelSession],
+    keep: Option<(&str, &str)>,
+) -> Result<(), String> {
+    let json = panel_sessions_json(sessions, keep)?;
+    store
+        .set_meta(PANEL_SESSIONS_KEY, &json)
+        .map_err(|error| error.to_string())
+}
+
+fn panel_sessions_json(
+    sessions: &[SavedPanelSession],
+    keep: Option<(&str, &str)>,
+) -> Result<String, String> {
+    let mut trimmed: Vec<SavedPanelSession> = sessions
+        .iter()
+        .cloned()
+        .map(|mut session| {
+            retain_latest_turns(&mut session.turns);
+            session
+        })
+        .collect();
+    let kept = |session: &SavedPanelSession| {
+        keep.is_some_and(|(conversation_id, agent_id)| {
+            session.conversation_id == conversation_id && session.agent_id == agent_id
+        })
+    };
+    trimmed.sort_by(|left, right| {
+        kept(right)
+            .cmp(&kept(left))
+            .then(right.updated_at.cmp(&left.updated_at))
+    });
+    trimmed.truncate(PANEL_SESSIONS_LIMIT);
+    serde_json::to_string(&trimmed).map_err(|error| error.to_string())
+}
+
+fn retain_latest_turns(turns: &mut Vec<SavedPanelTurn>) {
+    if turns.len() > PANEL_TURNS_LIMIT {
+        let drop_count = turns.len() - PANEL_TURNS_LIMIT;
+        turns.drain(..drop_count);
+    }
+}
+
+/// The generation New chat last gave a `(conversation_id, agent_id)`, kept apart from the
+/// transcripts so it outlives their eviction.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PanelGeneration {
+    conversation_id: String,
+    agent_id: String,
+    generation: u64,
+    /// The session last handed to a terminal in this generation, so a view that still runs it
+    /// cannot make it the panel's session again after the record is evicted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handoff_session_id: Option<String>,
+    updated_at: DateTime<Utc>,
+}
+
+/// What the store remembers about a key apart from its transcript.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PanelFence {
+    generation: u64,
+    handoff_session_id: Option<String>,
+}
+
+fn try_load_panel_generations(store: &Store) -> Result<Vec<PanelGeneration>, String> {
+    let Some(json) = store
+        .meta(PANEL_GENERATIONS_KEY)
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_str(&json)
+        .map_err(|error| format!("saved agent chat resets could not be read: {error}"))
+}
+
+fn panel_fence(
+    generations: &[PanelGeneration],
+    conversation_id: &str,
+    agent_id: &str,
+) -> Option<PanelFence> {
+    generations
+        .iter()
+        .find(|entry| entry.conversation_id == conversation_id && entry.agent_id == agent_id)
+        .map(|entry| PanelFence {
+            generation: entry.generation,
+            handoff_session_id: entry.handoff_session_id.clone(),
+        })
+}
+
+#[cfg(test)]
+fn panel_generation(
+    generations: &[PanelGeneration],
+    conversation_id: &str,
+    agent_id: &str,
+) -> Option<u64> {
+    panel_fence(generations, conversation_id, agent_id).map(|fence| fence.generation)
+}
+
+/// The fence list with `fence` recorded for the key, as JSON.
+fn panel_generations_json(
+    generations: Vec<PanelGeneration>,
+    conversation_id: &str,
+    agent_id: &str,
+    fence: PanelFence,
+) -> Result<String, String> {
+    let mut generations = generations;
+    generations
+        .retain(|entry| entry.conversation_id != conversation_id || entry.agent_id != agent_id);
+    generations.push(PanelGeneration {
+        conversation_id: conversation_id.to_owned(),
+        agent_id: agent_id.to_owned(),
+        generation: fence.generation,
+        handoff_session_id: fence.handoff_session_id,
+        updated_at: Utc::now(),
+    });
+    // The fence just recorded is kept first, even when the clock went back and others look newer.
+    let kept = |entry: &PanelGeneration| {
+        entry.conversation_id == conversation_id && entry.agent_id == agent_id
+    };
+    generations.sort_by(|left, right| {
+        kept(right)
+            .cmp(&kept(left))
+            .then(right.updated_at.cmp(&left.updated_at))
+    });
+    generations.truncate(PANEL_GENERATIONS_LIMIT);
+    serde_json::to_string(&generations).map_err(|error| error.to_string())
+}
+
+/// Stores `sessions` after `committed` was written into it. When the record's handoff marker is
+/// not what the fence list holds, both are written in one transaction, so the marker outlives
+/// the record's eviction and a rolled-back marker is not brought back from the fence.
+fn save_panel_sessions_with_fence(
+    store: &Store,
+    sessions: &[SavedPanelSession],
+    committed: &SavedPanelSession,
+) -> Result<(), String> {
+    let generations = try_load_panel_generations(store)?;
+    let key = (
+        committed.conversation_id.as_str(),
+        committed.agent_id.as_str(),
+    );
+    let stored = panel_fence(&generations, key.0, key.1);
+    let wanted = PanelFence {
+        generation: committed.generation,
+        handoff_session_id: committed.handoff_session_id.clone(),
+    };
+    let needs_fence = match &stored {
+        Some(stored) => stored != &wanted,
+        None => wanted.handoff_session_id.is_some(),
+    };
+    let sessions_json = panel_sessions_json(sessions, Some(key))?;
+    if !needs_fence {
+        return store
+            .set_meta(PANEL_SESSIONS_KEY, &sessions_json)
+            .map_err(|error| error.to_string());
+    }
+    let generations_json = panel_generations_json(generations, key.0, key.1, wanted)?;
+    store
+        .set_metas(&[
+            (PANEL_SESSIONS_KEY, &sessions_json),
+            (PANEL_GENERATIONS_KEY, &generations_json),
+        ])
+        .map_err(|error| error.to_string())
+}
+
+/// The stored record for `(conversation_id, agent_id)`. A record cleared by New chat is returned
+/// too (with no turns) so the view learns its generation, also after the transcript was evicted.
+/// `None` when nothing is stored or the store cannot be read.
+pub fn find_panel_session(
+    store: &Store,
+    conversation_id: &str,
+    agent_id: &str,
+) -> Option<SavedPanelSession> {
+    let found = try_load_panel_sessions(store)
+        .ok()?
+        .into_iter()
+        .find(|session| session.conversation_id == conversation_id && session.agent_id == agent_id);
+    if found.is_some() {
+        return found;
+    }
+    let fence = panel_fence(
+        &try_load_panel_generations(store).ok()?,
+        conversation_id,
+        agent_id,
+    )?;
+    Some(SavedPanelSession {
+        conversation_id: conversation_id.to_owned(),
+        agent_id: agent_id.to_owned(),
+        session_id: None,
+        context_sent: false,
+        revision: 0,
+        generation: fence.generation,
+        handoff_session_id: fence.handoff_session_id,
+        destination: None,
+        destination_version: 0,
+        turns: Vec::new(),
+        updated_at: Utc::now(),
+    })
+}
+
+/// Merges `write` into the stored record and returns what was committed.
+///
+/// Turns merge by id: the stored order is kept, a turn the view changed replaces its stored copy,
+/// and a turn the view started is appended. Retention runs after the merge, so a turn the limit
+/// trimmed is not brought back by a view that still shows it.
+pub fn upsert_panel_session(
+    store: &Store,
+    write: PanelSessionWrite,
+) -> Result<SavedPanelSession, String> {
+    let _guard = PANEL_SESSIONS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut sessions = try_load_panel_sessions(store)?;
+    let existing = sessions
+        .iter()
+        .position(|session| {
+            session.conversation_id == write.conversation_id && session.agent_id == write.agent_id
+        })
+        .map(|index| sessions.remove(index));
+    let fence = match existing {
+        Some(_) => None,
+        None => panel_fence(
+            &try_load_panel_generations(store)?,
+            &write.conversation_id,
+            &write.agent_id,
+        ),
+    };
+    let committed = merge_panel_write(existing, fence, write);
+    sessions.push(committed.clone());
+    save_panel_sessions_with_fence(store, &sessions, &committed)?;
+    Ok(committed)
+}
+
+/// Result of durably committing a terminal handoff detach+fence before spawning the terminal.
+#[derive(Debug, Clone)]
+pub struct PanelHandoffCommit {
+    pub saved: SavedPanelSession,
+    /// True when this commit transitioned the stored `session_id` from `Some(expected)` (or a
+    /// missing unfenced record) to `None`, so conditional rollback may restore `expected` only
+    /// while `session_id` remains `None`.
+    pub detached_session: bool,
+    /// True when the committed record carries the handoff fence for `expected`.
+    pub fenced: bool,
+    /// Prior handoff marker on the same generation before this commit replaced it, so rollback can
+    /// restore that fence instead of erasing an earlier completed handoff.
+    pub previous_handoff_session_id: Option<String>,
+    /// Another view replaced `expected` with a different active session (same generation): nothing
+    /// was written, and the caller must not launch `expected`. `saved` is the stored record.
+    pub superseded: bool,
+}
+
+/// Durably commits a terminal handoff detach+fence and reports what state this commit changed so
+/// a pre-launch cancellation or launch failure can roll back only its own mutation.
+pub fn commit_panel_handoff(
+    store: &Store,
+    write: PanelSessionWrite,
+    expected_session_id: &str,
+) -> Result<PanelHandoffCommit, String> {
+    let _guard = PANEL_SESSIONS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut sessions = try_load_panel_sessions(store)?;
+    let existing = sessions
+        .iter()
+        .position(|session| {
+            session.conversation_id == write.conversation_id && session.agent_id == write.agent_id
+        })
+        .map(|index| sessions.remove(index));
+    let fence = match existing {
+        Some(_) => None,
+        None => panel_fence(
+            &try_load_panel_generations(store)?,
+            &write.conversation_id,
+            &write.agent_id,
+        ),
+    };
+    let had_expected_session = match &existing {
+        Some(session) => {
+            session.generation == write.generation
+                && session.session_id.as_deref() == Some(expected_session_id)
+        }
+        None => fence.as_ref().is_none_or(|fence| {
+            fence.generation == write.generation
+                && fence.handoff_session_id.as_deref() != Some(expected_session_id)
+        }),
+    };
+    if let Some(session) = &existing
+        && session.generation == write.generation
+        && session
+            .session_id
+            .as_deref()
+            .is_some_and(|stored| stored != expected_session_id)
+    {
+        let saved = session.clone();
+        return Ok(PanelHandoffCommit {
+            saved,
+            detached_session: false,
+            fenced: false,
+            previous_handoff_session_id: None,
+            superseded: true,
+        });
+    }
+    let previous_handoff_session_id = match (&existing, &fence) {
+        (Some(session), _) => Some((session.generation, &session.handoff_session_id)),
+        // The transcript was evicted: only the fence still names the earlier handoff.
+        (None, Some(fence)) => Some((fence.generation, &fence.handoff_session_id)),
+        (None, None) => None,
+    }
+    .filter(|(generation, _)| *generation == write.generation)
+    .and_then(|(_, handed_off)| handed_off.clone())
+    .filter(|handed_off| handed_off != expected_session_id);
+    let committed = merge_panel_write(existing, fence, write);
+    let fenced = committed.handoff_session_id.as_deref() == Some(expected_session_id);
+    let detached_session = had_expected_session && fenced && committed.session_id.is_none();
+    sessions.push(committed.clone());
+    save_panel_sessions_with_fence(store, &sessions, &committed)?;
+    Ok(PanelHandoffCommit {
+        saved: committed,
+        detached_session,
+        fenced,
+        previous_handoff_session_id,
+        superseded: false,
+    })
+}
+
+/// Conditionally rolls back a durable terminal handoff commit.
+///
+/// Only mutates the stored record when it still belongs to `generation` and holds
+/// `handoff_session_id == Some(session_id)`. When `restore_session` is true, restores
+/// `session_id` only if the stored `session_id` is still `None`, so rollback can never undo a
+/// New chat or overwrite a newer session saved by another pane. Restores
+/// `previous_handoff_session_id` if an earlier handoff marker existed on the same generation.
+#[allow(clippy::too_many_arguments)]
+pub fn rollback_panel_handoff(
+    store: &Store,
+    conversation_id: &str,
+    agent_id: &str,
+    generation: u64,
+    session_id: &str,
+    restore_session: bool,
+    restore_context_sent: bool,
+    previous_handoff_session_id: Option<&str>,
+) -> Result<Option<SavedPanelSession>, String> {
+    let _guard = PANEL_SESSIONS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut sessions = try_load_panel_sessions(store)?;
+    let Some(record) = sessions
+        .iter_mut()
+        .find(|session| session.conversation_id == conversation_id && session.agent_id == agent_id)
+    else {
+        // The record was evicted since the commit: only the fence still holds the marker.
+        let generations = try_load_panel_generations(store)?;
+        if panel_fence(&generations, conversation_id, agent_id).is_some_and(|fence| {
+            fence.generation == generation
+                && fence.handoff_session_id.as_deref() == Some(session_id)
+        }) {
+            let json = panel_generations_json(
+                generations,
+                conversation_id,
+                agent_id,
+                PanelFence {
+                    generation,
+                    handoff_session_id: previous_handoff_session_id.map(str::to_owned),
+                },
+            )?;
+            store
+                .set_meta(PANEL_GENERATIONS_KEY, &json)
+                .map_err(|error| error.to_string())?;
+        }
+        return Ok(None);
+    };
+    if record.generation != generation || record.handoff_session_id.as_deref() != Some(session_id) {
+        return Ok(Some(record.clone()));
+    }
+    record.handoff_session_id = previous_handoff_session_id.map(str::to_owned);
+    if restore_session && record.session_id.is_none() {
+        record.session_id = Some(session_id.to_owned());
+        record.context_sent = record.context_sent || restore_context_sent;
+    }
+    record.revision += 1;
+    record.updated_at = Utc::now();
+    let updated = record.clone();
+    save_panel_sessions_with_fence(store, &sessions, &updated)?;
+    Ok(Some(updated))
+}
+
+/// `fence` is what the store remembers about the key apart from its transcript (the generation
+/// New chat last gave it and the session last handed to a terminal), consulted when no record is
+/// stored.
+fn merge_panel_write(
+    existing: Option<SavedPanelSession>,
+    fence: Option<PanelFence>,
+    mut write: PanelSessionWrite,
+) -> SavedPanelSession {
+    let Some(existing) = existing else {
+        // No record: either nothing was saved yet or the session limit evicted it. If New chat
+        // ran since this view loaded (its generation differs from the fence), only the turns it
+        // started are kept, without the old native session. Otherwise the view's whole
+        // transcript and session are its own and are stored again.
+        let PanelFence {
+            generation,
+            handoff_session_id: fenced_handoff,
+        } = fence.unwrap_or(PanelFence {
+            generation: write.generation,
+            handoff_session_id: None,
+        });
+        let stale = generation != write.generation;
+        let mut turns: Vec<SavedPanelTurn> = write
+            .turns
+            .into_iter()
+            .filter(|turn| !stale || !turn.committed)
+            .map(|write| write.turn)
+            .collect();
+        retain_latest_turns(&mut turns);
+        let handoff_session_id = if stale {
+            fenced_handoff
+        } else {
+            match write.handoff {
+                HandoffWrite::Set(id) => Some(id),
+                HandoffWrite::Observed(id) => fenced_handoff.or(Some(id)),
+                HandoffWrite::Keep => fenced_handoff,
+                HandoffWrite::Clear { expected } => {
+                    fenced_handoff.filter(|fenced| *fenced != expected)
+                }
+            }
+        };
+        let (session_id, context_sent) = match write.session_id {
+            _ if stale => (None, false),
+            // The session was handed to a terminal: a view that still runs it cannot make it
+            // the panel's session again, also after the record was evicted.
+            SessionIdWrite::Set(id) | SessionIdWrite::Observed(id)
+                if handoff_session_id.as_deref() == Some(id.as_str()) =>
+            {
+                (None, false)
+            }
+            SessionIdWrite::Set(id) | SessionIdWrite::Observed(id) => {
+                (Some(id), write.context_sent)
+            }
+            SessionIdWrite::Keep => (None, write.context_sent),
+            SessionIdWrite::Detach { .. } => (None, false),
+        };
+        return SavedPanelSession {
+            conversation_id: write.conversation_id,
+            agent_id: write.agent_id,
+            session_id,
+            context_sent,
+            revision: 1,
+            generation,
+            handoff_session_id,
+            destination: write.destination,
+            destination_version: write.destination_version,
+            turns,
+            updated_at: Utc::now(),
+        };
+    };
+    let destination_changed = existing.destination != write.destination
+        && (existing.destination.is_some() || write.destination.is_some());
+    if destination_changed {
+        if write.generation != existing.generation
+            || write.destination_version < existing.destination_version
+        {
+            // A stale write from an older generation or older destination version must never
+            // replace a newer destination's record, transcript, or native-session state.
+            return existing;
+        }
+        // The API profile's destination changed in place: never merge or replay old turns from the
+        // previous recipient into the new one. Advance destination_version so any earlier queued
+        // write from a sibling pane is rejected.
+        let next_destination_version = write
+            .destination_version
+            .max(existing.destination_version.saturating_add(1));
+        let mut turns: Vec<SavedPanelTurn> = write
+            .turns
+            .into_iter()
+            .filter(|turn| !turn.committed)
+            .map(|write| write.turn)
+            .collect();
+        retain_latest_turns(&mut turns);
+        let (session_id, context_sent) = match write.session_id {
+            SessionIdWrite::Set(id) | SessionIdWrite::Observed(id) => {
+                (Some(id), write.context_sent)
+            }
+            SessionIdWrite::Keep => (None, write.context_sent),
+            SessionIdWrite::Detach { .. } => (None, false),
+        };
+        let handoff_session_id = match write.handoff {
+            HandoffWrite::Set(id) => Some(id),
+            HandoffWrite::Keep | HandoffWrite::Observed(_) | HandoffWrite::Clear { .. } => None,
+        };
+        return SavedPanelSession {
+            conversation_id: write.conversation_id,
+            agent_id: write.agent_id,
+            session_id,
+            context_sent,
+            revision: existing.revision + 1,
+            generation: existing.generation,
+            handoff_session_id,
+            destination: write.destination,
+            destination_version: next_destination_version,
+            turns,
+            updated_at: Utc::now(),
+        };
+    }
+    // The same destination again after another one in between (X, then Y, then X): a write queued
+    // in the first X period names an older version and must not merge its turns into the record
+    // that began when X came back.
+    if write.destination_version < existing.destination_version {
+        return existing;
+    }
+    let next_handoff = match &write.handoff {
+        HandoffWrite::Keep | HandoffWrite::Observed(_) => existing.handoff_session_id.clone(),
+        HandoffWrite::Set(id) => Some(id.clone()),
+        HandoffWrite::Clear { expected } => {
+            if existing.handoff_session_id.as_deref() == Some(expected.as_str()) {
+                None
+            } else {
+                existing.handoff_session_id.clone()
+            }
+        }
+    };
+    if let SessionIdWrite::Set(id) = &write.session_id
+        && next_handoff.as_deref() == Some(id.as_str())
+        && existing.session_id.as_deref() != Some(id.as_str())
+    {
+        // The session was handed to a terminal. A view that still runs it (a pop-out that had
+        // not heard of the handoff) cannot make it the panel's session again; its turns stay.
+        write.session_id = SessionIdWrite::Keep;
+        write.context_sent = false;
+    }
+    let mut handoff_session_id = next_handoff;
+    if write.generation != existing.generation {
+        // New chat ran in another view after this one loaded. Only the turns this view started
+        // since then are kept, without the old native session or its context.
+        write.turns.retain(|turn| !turn.committed);
+        write.session_id = SessionIdWrite::Keep;
+        write.context_sent = false;
+        handoff_session_id = existing.handoff_session_id.clone();
+    }
+    let mut turns = existing.turns;
+    for incoming in write.turns {
+        if let Some(stored) = turns.iter_mut().find(|turn| turn.id == incoming.turn.id) {
+            *stored = incoming.turn;
+        } else if !incoming.committed {
+            turns.push(incoming.turn);
+        }
+    }
+    retain_latest_turns(&mut turns);
+    let (session_id, context_sent) = match write.session_id {
+        SessionIdWrite::Set(id) => {
+            let same = existing.session_id.as_deref() == Some(id.as_str());
+            (
+                Some(id),
+                write.context_sent || (same && existing.context_sent),
+            )
+        }
+        SessionIdWrite::Keep => match existing.session_id {
+            Some(id) => (Some(id), existing.context_sent),
+            None => (None, existing.context_sent || write.context_sent),
+        },
+        SessionIdWrite::Observed(id) => {
+            let same = existing.session_id.as_deref() == Some(id.as_str());
+            let context_sent = existing.context_sent || (same && write.context_sent);
+            (existing.session_id, context_sent)
+        }
+        SessionIdWrite::Detach { expected } => {
+            if existing
+                .session_id
+                .as_deref()
+                .is_none_or(|stored| stored == expected)
+            {
+                (None, false)
+            } else {
+                (existing.session_id, existing.context_sent)
+            }
+        }
+    };
+    SavedPanelSession {
+        conversation_id: write.conversation_id,
+        agent_id: write.agent_id,
+        session_id,
+        context_sent,
+        revision: existing.revision + 1,
+        generation: existing.generation,
+        handoff_session_id,
+        destination: write.destination,
+        destination_version: existing.destination_version.max(write.destination_version),
+        turns,
+        updated_at: Utc::now(),
+    }
+}
+
+/// New chat: clears the stored transcript and native session and gives the key the fresh
+/// `generation` token the view chose (so its next saves carry the generation the store holds,
+/// without waiting for this result). An empty record is left behind and the generation is also
+/// kept apart from the transcripts, so a view that still shows the old transcript cannot save it
+/// back, even after the record is evicted.
+///
+/// Also returns the reset's place in the order resets were stored in this run of the app: the
+/// results can reach the views in another order, and only the latest stored one counts.
+pub fn reset_panel_session(
+    store: &Store,
+    conversation_id: &str,
+    agent_id: &str,
+    generation: u64,
+) -> Result<(SavedPanelSession, u64), String> {
+    let _guard = PANEL_SESSIONS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut sessions = try_load_panel_sessions(store)?;
+    let existing = sessions
+        .iter()
+        .position(|session| {
+            session.conversation_id == conversation_id && session.agent_id == agent_id
+        })
+        .map(|index| sessions.remove(index));
+    let (revision, destination_version) = existing.map_or((1, 0), |session| {
+        (session.revision + 1, session.destination_version)
+    });
+    let cleared = SavedPanelSession {
+        conversation_id: conversation_id.to_owned(),
+        agent_id: agent_id.to_owned(),
+        session_id: None,
+        context_sent: false,
+        revision,
+        generation,
+        handoff_session_id: None,
+        destination: None,
+        destination_version,
+        turns: Vec::new(),
+        updated_at: Utc::now(),
+    };
+    sessions.push(cleared.clone());
+    // The cleared record and its fence are stored together or not at all: a fence without the
+    // reset would reject the rolled-back generation, a reset without its fence would forget it
+    // once the record is evicted.
+    let sessions_json = panel_sessions_json(&sessions, Some((conversation_id, agent_id)))?;
+    let generations_json = panel_generations_json(
+        try_load_panel_generations(store)?,
+        conversation_id,
+        agent_id,
+        PanelFence {
+            generation,
+            handoff_session_id: None,
+        },
+    )?;
+    store
+        .set_metas(&[
+            (PANEL_SESSIONS_KEY, &sessions_json),
+            (PANEL_GENERATIONS_KEY, &generations_json),
+        ])
+        .map_err(|error| error.to_string())?;
+    let sequence = RESET_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
+    Ok((cleared, sequence))
+}
+
+/// The `(agent id, session id)` of the panel sessions whose process could not be confirmed stopped,
+/// as [`save_unconfirmed_panel_sessions`] left them. Those no saved transcript names any more are
+/// left out: nothing would reopen them.
+pub fn load_unconfirmed_panel_sessions(store: &Store) -> HashSet<(String, String)> {
+    let mut sessions: HashSet<(String, String)> = store
+        .meta(UNCONFIRMED_PANEL_SESSIONS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
+    if !sessions.is_empty()
+        && let Ok(saved) = try_load_panel_sessions(store)
+    {
+        sessions.retain(|(agent_id, session_id)| {
+            saved.iter().any(|record| {
+                let named = [&record.session_id, &record.handoff_session_id];
+                record.agent_id == *agent_id && named.contains(&&Some(session_id.clone()))
+            })
+        });
+    }
+    sessions
+}
+
+/// A panel session whose agent processes run, and what stops them. Left in the store when the app
+/// ends without having done that.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelProcesses {
+    pub agent_id: String,
+    pub session_ids: Vec<String>,
+    pub processes: Vec<agents::PanelProcess>,
+}
+
+/// What [`save_panel_processes`] left, by the id of each panel session in that run of the app.
+pub fn load_panel_processes(store: &Store) -> HashMap<String, PanelProcesses> {
+    store
+        .meta(PANEL_PROCESSES_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_panel_processes(store: &Store, processes: &HashMap<&String, &PanelProcesses>) {
+    if let Ok(json) = serde_json::to_string(processes) {
+        let _ = store.set_meta(PANEL_PROCESSES_KEY, &json);
+    }
+}
+
+/// False when they could not be saved.
+pub fn save_unconfirmed_panel_sessions(
+    store: &Store,
+    sessions: &HashSet<(String, String)>,
+) -> bool {
+    serde_json::to_string(sessions).is_ok_and(|json| {
+        store
+            .set_meta(UNCONFIRMED_PANEL_SESSIONS_KEY, &json)
+            .is_ok()
+    })
+}
 
 pub fn load_settings(store: &Store) -> AgentSettings {
     store
@@ -34,7 +893,7 @@ pub fn save_runs(store: &Store, runs: &[AgentRun]) {
     let kept: Vec<&AgentRun> = runs
         .iter()
         .filter(|run| {
-            if skipped > 0 && run.is_finished() {
+            if skipped > 0 && run.is_finished() && !run.unconfirmed_stop {
                 skipped -= 1;
                 return false;
             }
@@ -93,5 +952,1091 @@ mod tests {
         let stored = load_runs(&store);
         assert_eq!(stored.len(), 2);
         assert!(stored[0].is_running());
+    }
+
+    fn turn(id: &str, prompt: &str, answer: &str) -> SavedPanelTurn {
+        SavedPanelTurn {
+            id: id.to_owned(),
+            prompt: prompt.to_owned(),
+            answer: answer.to_owned(),
+        }
+    }
+
+    /// A view's save: `committed` turns came from the store, the rest the view started.
+    fn write(
+        generation: u64,
+        session_id: SessionIdWrite,
+        committed: &[SavedPanelTurn],
+        started: &[SavedPanelTurn],
+    ) -> PanelSessionWrite {
+        PanelSessionWrite {
+            conversation_id: "chat-1".to_owned(),
+            agent_id: "claude".to_owned(),
+            generation,
+            session_id,
+            context_sent: true,
+            handoff: HandoffWrite::Keep,
+            destination: None,
+            destination_version: 0,
+            turns: committed
+                .iter()
+                .map(|turn| PanelTurnWrite {
+                    turn: turn.clone(),
+                    committed: true,
+                })
+                .chain(started.iter().map(|turn| PanelTurnWrite {
+                    turn: turn.clone(),
+                    committed: false,
+                }))
+                .collect(),
+        }
+    }
+
+    fn prompts(session: &SavedPanelSession) -> Vec<&str> {
+        session
+            .turns
+            .iter()
+            .map(|turn| turn.prompt.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn panel_sessions_round_trip_upsert_and_reset() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(find_panel_session(&store, "chat-1", "claude").is_none());
+
+        let first = turn("t1", "Summarize", "Done");
+        let committed = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[first.clone()],
+            ),
+        )
+        .unwrap();
+        assert_eq!(committed.revision, 1);
+        assert_eq!(
+            find_panel_session(&store, "chat-1", "claude"),
+            Some(committed.clone())
+        );
+
+        let committed = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[first],
+                &[turn("t2", "Follow up", "More")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(committed.revision, 2);
+        assert_eq!(prompts(&committed), ["Summarize", "Follow up"]);
+
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        assert_eq!(cleared.generation, 7);
+        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert!(stored.turns.is_empty());
+        assert_eq!(stored.session_id, None);
+    }
+
+    #[test]
+    fn panel_sessions_merge_concurrent_window_followups() {
+        let store = Store::open_in_memory().unwrap();
+        let initial = turn("t0", "Initial", "Base answer");
+        let sid = || SessionIdWrite::Set("sid-1".to_owned());
+        upsert_panel_session(&store, write(0, sid(), &[], &[initial.clone()])).unwrap();
+
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                sid(),
+                &[initial.clone()],
+                &[turn("a", "From main window", "A")],
+            ),
+        )
+        .unwrap();
+        let saved_b = upsert_panel_session(
+            &store,
+            write(
+                0,
+                sid(),
+                &[initial.clone()],
+                &[turn("b", "From popout window", "B")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            prompts(&saved_b),
+            ["Initial", "From main window", "From popout window"]
+        );
+
+        // The pop-out asks again holding only its own turns: the main window's turn survives.
+        let committed_b: Vec<SavedPanelTurn> = vec![initial, turn("b", "From popout window", "B")];
+        let saved = upsert_panel_session(
+            &store,
+            write(0, sid(), &committed_b, &[turn("c", "Third", "C")]),
+        )
+        .unwrap();
+        assert_eq!(
+            prompts(&saved),
+            ["Initial", "From main window", "From popout window", "Third"]
+        );
+    }
+
+    #[test]
+    fn a_turn_trimmed_at_the_limit_is_not_brought_back_by_another_window() {
+        let store = Store::open_in_memory().unwrap();
+        let sid = || SessionIdWrite::Set("sid-1".to_owned());
+        let full: Vec<SavedPanelTurn> = (0..PANEL_TURNS_LIMIT)
+            .map(|index| turn(&format!("t{index}"), &format!("Q{index}"), "A"))
+            .collect();
+        upsert_panel_session(&store, write(0, sid(), &[], &full)).unwrap();
+
+        // Both windows hold the full transcript; each adds one turn.
+        let after_a =
+            upsert_panel_session(&store, write(0, sid(), &full, &[turn("a", "From A", "A")]))
+                .unwrap();
+        assert_eq!(after_a.turns.len(), PANEL_TURNS_LIMIT);
+        assert_eq!(after_a.turns[0].id, "t1");
+
+        let after_b =
+            upsert_panel_session(&store, write(0, sid(), &full, &[turn("b", "From B", "B")]))
+                .unwrap();
+        assert_eq!(after_b.turns.len(), PANEL_TURNS_LIMIT);
+        assert!(after_b.turns.iter().all(|turn| turn.id != "t0"));
+        assert_eq!(after_b.turns[0].id, "t2");
+        assert_eq!(
+            after_b.turns[PANEL_TURNS_LIMIT - 2..]
+                .iter()
+                .map(|turn| turn.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+    }
+
+    #[test]
+    fn a_detach_applies_only_to_the_session_it_names() {
+        let store = Store::open_in_memory().unwrap();
+        let first = turn("t1", "Q", "A");
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[first.clone()],
+            ),
+        )
+        .unwrap();
+
+        // Another window moved on to a new session; a stale detach of sid-1 must not clear it.
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-2".to_owned()),
+                &[first.clone()],
+                &[],
+            ),
+        )
+        .unwrap();
+        let kept = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Detach {
+                    expected: "sid-1".to_owned(),
+                },
+                &[first.clone()],
+                &[],
+            ),
+        )
+        .unwrap();
+        assert_eq!(kept.session_id.as_deref(), Some("sid-2"));
+        assert!(kept.context_sent);
+
+        // A detach of the stored session clears it and its context, even from an older revision.
+        let detached = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Detach {
+                    expected: "sid-2".to_owned(),
+                },
+                &[first.clone()],
+                &[],
+            ),
+        )
+        .unwrap();
+        assert_eq!(detached.session_id, None);
+        assert!(!detached.context_sent);
+
+        // A view with no session of its own keeps what is stored.
+        let kept =
+            upsert_panel_session(&store, write(0, SessionIdWrite::Keep, &[first], &[])).unwrap();
+        assert_eq!(kept.session_id, None);
+    }
+
+    #[test]
+    fn a_stale_window_cannot_restore_a_transcript_new_chat_cleared() {
+        let store = Store::open_in_memory().unwrap();
+        let old = turn("t1", "Old question", "Old answer");
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[old.clone()],
+            ),
+        )
+        .unwrap();
+        let (cleared, _) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        assert_eq!(cleared.generation, 7);
+
+        // The pop-out still shows the old turn and asked one more question before it learned of
+        // the reset: only the new question is kept, without the old native session.
+        let saved = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[old],
+                &[turn("t2", "New question", "New answer")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(prompts(&saved), ["New question"]);
+        assert_eq!(saved.session_id, None);
+        assert_eq!(saved.generation, 7);
+    }
+
+    /// Drops every stored transcript, as the session limit does with old ones.
+    fn evict_all(store: &Store) {
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+    }
+
+    #[test]
+    fn new_chat_still_fences_a_stale_window_after_its_record_is_evicted() {
+        let store = Store::open_in_memory().unwrap();
+        // The pop-out saved only its native session (the first answer was still streaming).
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        evict_all(&store);
+        // A fresh view learns the generation even without a record.
+        assert_eq!(
+            find_panel_session(&store, "chat-1", "claude").map(|saved| saved.generation),
+            Some(7)
+        );
+
+        // ID-only like what it saved before: the fence alone rejects the old session.
+        let saved = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[turn("t2", "New question", "New answer")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(prompts(&saved), ["New question"]);
+        assert_eq!(saved.session_id, None);
+        assert!(!saved.context_sent);
+        assert_eq!(saved.generation, 7);
+
+        // A view that loaded the reset generation saves normally.
+        let current = upsert_panel_session(
+            &store,
+            write(7, SessionIdWrite::Set("sid-2".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        assert_eq!(current.session_id.as_deref(), Some("sid-2"));
+    }
+
+    #[test]
+    fn a_stale_window_saving_twice_after_eviction_restores_neither_session() {
+        let store = Store::open_in_memory().unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        evict_all(&store);
+
+        // The stale pop-out had handed one session to a terminal and still runs another.
+        let stale = |turns: &[SavedPanelTurn]| {
+            let mut stale = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], turns);
+            stale.handoff = HandoffWrite::Set("sid-terminal".to_owned());
+            stale
+        };
+        let first = upsert_panel_session(&store, stale(&[turn("t2", "Q2", "A2")])).unwrap();
+        // The second save finds the record the first one created, with the reset generation.
+        let second = upsert_panel_session(&store, stale(&[turn("t3", "Q3", "A3")])).unwrap();
+        for saved in [&first, &second] {
+            assert_eq!(saved.session_id, None);
+            assert_eq!(saved.handoff_session_id, None);
+            assert_eq!(saved.generation, 7);
+        }
+        assert_eq!(prompts(&second), ["Q2", "Q3"]);
+        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(stored.session_id, None);
+        assert_eq!(stored.handoff_session_id, None);
+    }
+
+    #[test]
+    fn new_chat_stores_its_record_and_fence_and_numbers_the_resets() {
+        let store = Store::open_in_memory().unwrap();
+        let (_, first) = reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let (_, second) = reset_panel_session(&store, "chat-1", "claude", 9).unwrap();
+        // A later stored reset has a later place, whichever result reaches the views first.
+        assert!(second > first);
+        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(stored.generation, 9);
+        let fences = try_load_panel_generations(&store).unwrap();
+        assert_eq!(panel_generation(&fences, "chat-1", "claude"), Some(9));
+    }
+
+    #[test]
+    fn new_chat_keeps_its_record_and_fence_when_the_clock_went_back() {
+        let store = Store::open_in_memory().unwrap();
+        // Both lists are full of entries dated after the reset (the clock moved back).
+        let future = Utc::now() + chrono::Duration::days(1);
+        let others: Vec<SavedPanelSession> = (0..PANEL_SESSIONS_LIMIT)
+            .map(|index| SavedPanelSession {
+                conversation_id: format!("other-{index}"),
+                agent_id: "claude".to_owned(),
+                session_id: None,
+                context_sent: false,
+                revision: 1,
+                generation: 0,
+                handoff_session_id: None,
+                destination: None,
+                destination_version: 0,
+                turns: Vec::new(),
+                updated_at: future,
+            })
+            .collect();
+        save_panel_sessions(&store, &others).unwrap();
+        let fences: Vec<PanelGeneration> = (0..PANEL_GENERATIONS_LIMIT)
+            .map(|index| PanelGeneration {
+                handoff_session_id: None,
+                conversation_id: format!("other-{index}"),
+                agent_id: "claude".to_owned(),
+                generation: 1,
+                updated_at: future,
+            })
+            .collect();
+        store
+            .set_meta(
+                PANEL_GENERATIONS_KEY,
+                &serde_json::to_string(&fences).unwrap(),
+            )
+            .unwrap();
+
+        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(stored.generation, 7);
+        let fences = try_load_panel_generations(&store).unwrap();
+        assert_eq!(panel_generation(&fences, "chat-1", "claude"), Some(7));
+        assert_eq!(fences.len(), PANEL_GENERATIONS_LIMIT);
+    }
+
+    #[test]
+    fn a_record_evicted_without_new_chat_is_stored_again_whole() {
+        let store = Store::open_in_memory().unwrap();
+        let old = turn("t1", "Old question", "Old answer");
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[old.clone()],
+            ),
+        )
+        .unwrap();
+        evict_all(&store);
+        let saved = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[old],
+                &[turn("t2", "New question", "New answer")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(prompts(&saved), ["Old question", "New question"]);
+        assert_eq!(saved.session_id.as_deref(), Some("sid-1"));
+    }
+
+    #[test]
+    fn a_window_cannot_reattach_a_session_handed_to_a_terminal() {
+        let store = Store::open_in_memory().unwrap();
+        let first = turn("t1", "Question", "Answer");
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[first.clone()],
+            ),
+        )
+        .unwrap();
+        let mut handoff = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-1".to_owned(),
+            },
+            &[first.clone()],
+            &[],
+        );
+        handoff.handoff = HandoffWrite::Set("sid-1".to_owned());
+        upsert_panel_session(&store, handoff).unwrap();
+
+        // The pop-out finishes an answer on the old session after the handoff committed.
+        let late = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[first],
+                &[turn("t2", "Late question", "Late answer")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(prompts(&late), ["Question", "Late question"]);
+        assert_eq!(late.session_id, None);
+        assert_eq!(late.handoff_session_id.as_deref(), Some("sid-1"));
+
+        // A new native session is still taken.
+        let fresh = upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-2".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        assert_eq!(fresh.session_id.as_deref(), Some("sid-2"));
+    }
+
+    #[test]
+    fn a_view_reporting_its_old_session_does_not_replace_a_newer_one() {
+        let store = Store::open_in_memory().unwrap();
+        let set = |id: &str| write(0, SessionIdWrite::Set(id.to_owned()), &[], &[]);
+        upsert_panel_session(&store, set("sid-1")).unwrap();
+        // Another view starts sid-2. This view, which loaded sid-1, stops a question before it
+        // was sent and saves: it only reports sid-1, so sid-2 stays the resume target.
+        upsert_panel_session(&store, set("sid-2")).unwrap();
+        let late = write(
+            0,
+            SessionIdWrite::Observed("sid-1".to_owned()),
+            &[],
+            &[turn("t1", "Stopped", "")],
+        );
+        let saved = upsert_panel_session(&store, late.clone()).unwrap();
+        assert_eq!(saved.session_id.as_deref(), Some("sid-2"));
+        assert_eq!(prompts(&saved), ["Stopped"]);
+
+        // A session another view detached is not brought back either.
+        upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Detach {
+                    expected: "sid-2".to_owned(),
+                },
+                &[],
+                &[],
+            ),
+        )
+        .unwrap();
+        let mut observed_two = late.clone();
+        observed_two.session_id = SessionIdWrite::Observed("sid-2".to_owned());
+        assert_eq!(
+            upsert_panel_session(&store, observed_two)
+                .unwrap()
+                .session_id,
+            None
+        );
+
+        // With no record stored (evicted), the reported session is kept.
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        let saved = upsert_panel_session(&store, late).unwrap();
+        assert_eq!(saved.session_id.as_deref(), Some("sid-1"));
+    }
+
+    #[test]
+    fn an_ordinary_save_does_not_replace_a_newer_handoff_fence() {
+        let store = Store::open_in_memory().unwrap();
+        let handoff = |id: &str| {
+            let mut detach = write(
+                0,
+                SessionIdWrite::Detach {
+                    expected: id.to_owned(),
+                },
+                &[],
+                &[],
+            );
+            detach.handoff = HandoffWrite::Set(id.to_owned());
+            detach
+        };
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        upsert_panel_session(&store, handoff("sid-1")).unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-2".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        upsert_panel_session(&store, handoff("sid-2")).unwrap();
+
+        // A pane that last saw the first handoff saves late: the newer fence stays, so sid-2
+        // cannot be resumed after a restart.
+        let mut late = write(0, SessionIdWrite::Keep, &[], &[turn("t1", "Q", "A")]);
+        late.handoff = HandoffWrite::Observed("sid-1".to_owned());
+        let saved = upsert_panel_session(&store, late.clone()).unwrap();
+        assert_eq!(saved.handoff_session_id.as_deref(), Some("sid-2"));
+
+        // Nor does it bring back a fence a rollback cleared.
+        let rolled_back =
+            rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-2", true, false, None)
+                .unwrap()
+                .unwrap();
+        assert_eq!(rolled_back.handoff_session_id, None);
+        assert_eq!(rolled_back.session_id.as_deref(), Some("sid-2"));
+        let saved = upsert_panel_session(&store, late.clone()).unwrap();
+        assert_eq!(saved.handoff_session_id, None);
+        assert_eq!(saved.session_id.as_deref(), Some("sid-2"));
+
+        // With no record stored (evicted), the save keeps the fence it saw.
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        let saved = upsert_panel_session(&store, late).unwrap();
+        assert_eq!(saved.handoff_session_id.as_deref(), Some("sid-1"));
+    }
+
+    #[test]
+    fn an_unreadable_record_fails_the_write_instead_of_replacing_it() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_meta(PANEL_SESSIONS_KEY, "{not json").unwrap();
+        assert!(try_load_panel_sessions(&store).is_err());
+        assert!(
+            upsert_panel_session(
+                &store,
+                write(0, SessionIdWrite::Keep, &[], &[turn("t1", "Q", "A")])
+            )
+            .is_err()
+        );
+        assert!(reset_panel_session(&store, "chat-1", "claude", 7).is_err());
+        assert_eq!(
+            store.meta(PANEL_SESSIONS_KEY).unwrap().as_deref(),
+            Some("{not json")
+        );
+    }
+
+    #[test]
+    fn legacy_turns_without_ids_get_stable_ones() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(
+                PANEL_SESSIONS_KEY,
+                r#"[{"conversation_id":"chat-1","agent_id":"claude","session_id":"sid","turns":[{"prompt":"Q","answer":"A"}],"updated_at":"2026-01-01T00:00:00Z"}]"#,
+            )
+            .unwrap();
+        let loaded = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(loaded.turns[0].id, "legacy-0");
+        assert_eq!(loaded.generation, 0);
+    }
+
+    #[test]
+    fn changing_api_destination_does_not_inherit_previous_endpoint_turns() {
+        let store = Store::open_in_memory().unwrap();
+        let mut old_write = write(0, SessionIdWrite::Keep, &[], &[turn("t1", "Secret", "Old")]);
+        old_write.destination = Some("openai:https://old.example/v1".to_owned());
+        let saved = upsert_panel_session(&store, old_write).unwrap();
+        assert_eq!(prompts(&saved), ["Secret"]);
+
+        let mut new_write = write(
+            0,
+            SessionIdWrite::Keep,
+            &[turn("t1", "Secret", "Old")],
+            &[turn("t2", "Fresh", "New")],
+        );
+        new_write.destination = Some("openai:https://new.example/v1".to_owned());
+        let replaced = upsert_panel_session(&store, new_write).unwrap();
+        assert_eq!(prompts(&replaced), ["Fresh"]);
+        assert_eq!(
+            replaced.destination.as_deref(),
+            Some("openai:https://new.example/v1")
+        );
+    }
+
+    fn detach(session_id: &str) -> PanelSessionWrite {
+        let mut detach = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: session_id.to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach.handoff = HandoffWrite::Set(session_id.to_owned());
+        detach
+    }
+
+    #[test]
+    fn a_handoff_the_app_quit_in_stays_fenced_until_the_user_takes_the_session_back() {
+        let store = Store::open_in_memory().unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        commit_panel_handoff(&store, detach("sid-1"), "sid-1").unwrap();
+
+        // Whether the terminal opened is not known any more: no load hands the session out.
+        let loaded = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(loaded.session_id, None);
+        assert_eq!(loaded.handoff_session_id.as_deref(), Some("sid-1"));
+
+        let taken =
+            rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-1", true, true, None)
+                .unwrap()
+                .unwrap();
+        assert_eq!(taken.session_id.as_deref(), Some("sid-1"));
+        assert!(taken.context_sent);
+        assert_eq!(taken.handoff_session_id, None);
+    }
+
+    #[test]
+    fn a_failed_launch_keeps_the_earlier_handoff_after_the_record_is_evicted() {
+        let store = Store::open_in_memory().unwrap();
+        for id in ["sid-1", "sid-2"] {
+            upsert_panel_session(
+                &store,
+                write(0, SessionIdWrite::Set(id.to_owned()), &[], &[]),
+            )
+            .unwrap();
+            if id == "sid-1" {
+                commit_panel_handoff(&store, detach(id), id).unwrap();
+            }
+        }
+        evict_all(&store);
+        let commit = commit_panel_handoff(&store, detach("sid-2"), "sid-2").unwrap();
+        assert_eq!(commit.previous_handoff_session_id.as_deref(), Some("sid-1"));
+        let restored = rollback_panel_handoff(
+            &store,
+            "chat-1",
+            "claude",
+            0,
+            "sid-2",
+            commit.detached_session,
+            true,
+            commit.previous_handoff_session_id.as_deref(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(restored.session_id.as_deref(), Some("sid-2"));
+        assert_eq!(restored.handoff_session_id.as_deref(), Some("sid-1"));
+    }
+
+    #[test]
+    fn a_session_handed_to_a_terminal_stays_fenced_after_its_record_is_evicted() {
+        let store = Store::open_in_memory().unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        let mut handoff = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-1".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        handoff.handoff = HandoffWrite::Set("sid-1".to_owned());
+        let commit = commit_panel_handoff(&store, handoff, "sid-1").unwrap();
+        assert!(commit.fenced);
+        evict_all(&store);
+
+        // A fresh view learns the marker without the record.
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.handoff_session_id.as_deref(), Some("sid-1"));
+
+        // A pop-out that never heard of the handoff still runs the session and saves it.
+        let saved = upsert_panel_session(
+            &store,
+            write(
+                0,
+                SessionIdWrite::Set("sid-1".to_owned()),
+                &[],
+                &[turn("t2", "Q2", "A2")],
+            ),
+        )
+        .unwrap();
+        assert_eq!(saved.session_id, None);
+        assert_eq!(saved.handoff_session_id.as_deref(), Some("sid-1"));
+        assert_eq!(prompts(&saved), ["Q2"]);
+
+        // Rolling the handoff back clears the marker from the fence too.
+        evict_all(&store);
+        rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-1", true, false, None).unwrap();
+        let found = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(found.handoff_session_id, None);
+        let again = upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        assert_eq!(again.session_id.as_deref(), Some("sid-1"));
+    }
+
+    #[test]
+    fn a_handoff_of_a_session_another_view_replaced_writes_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-new".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        let mut detach = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-old".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach.handoff = HandoffWrite::Set("sid-old".to_owned());
+        let commit = commit_panel_handoff(&store, detach, "sid-old").unwrap();
+        assert!(commit.superseded && !commit.fenced);
+        let stored = find_panel_session(&store, "chat-1", "claude").unwrap();
+        assert_eq!(stored.session_id.as_deref(), Some("sid-new"));
+        assert_eq!(stored.handoff_session_id, None);
+    }
+
+    #[test]
+    fn clearing_handoff_fence_allows_rolling_back_failed_terminal_launch() {
+        let store = Store::open_in_memory().unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        let mut detach = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-1".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach.handoff = HandoffWrite::Set("sid-1".to_owned());
+        let detached = upsert_panel_session(&store, detach).unwrap();
+        assert_eq!(detached.session_id, None);
+        assert_eq!(detached.handoff_session_id.as_deref(), Some("sid-1"));
+
+        let mut rollback = write(0, SessionIdWrite::Set("sid-1".to_owned()), &[], &[]);
+        rollback.handoff = HandoffWrite::Clear {
+            expected: "sid-1".to_owned(),
+        };
+        let restored = upsert_panel_session(&store, rollback).unwrap();
+        assert_eq!(restored.session_id.as_deref(), Some("sid-1"));
+        assert_eq!(restored.handoff_session_id, None);
+    }
+
+    #[test]
+    fn stale_generation_write_cannot_replace_a_newer_destination_record() {
+        let store = Store::open_in_memory().unwrap();
+        // Pane B runs New chat (generation 7) and saves an API answer for the new destination.
+        reset_panel_session(&store, "chat-1", "claude", 7).unwrap();
+        let mut api_write = write(
+            7,
+            SessionIdWrite::Keep,
+            &[],
+            &[turn("t-api", "API Q", "API A")],
+        );
+        api_write.destination = Some("openai:https://api.example/v1".to_owned());
+        upsert_panel_session(&store, api_write).unwrap();
+
+        // Pane A's stale CLI save (generation 0, destination None) arrives late.
+        let stale_cli = write(
+            0,
+            SessionIdWrite::Set("sid-old".to_owned()),
+            &[],
+            &[turn("t-old", "CLI Q", "CLI A")],
+        );
+        let result = upsert_panel_session(&store, stale_cli).unwrap();
+        assert_eq!(result.generation, 7);
+        assert_eq!(
+            result.destination.as_deref(),
+            Some("openai:https://api.example/v1")
+        );
+        assert_eq!(result.session_id, None);
+        assert_eq!(prompts(&result), ["API Q"]);
+    }
+
+    #[test]
+    fn conditional_handoff_rollback_preserves_other_panes_sessions_and_resets() {
+        let store = Store::open_in_memory().unwrap();
+
+        // Case 1: Pane A tries to hand off S while SQLite already holds T from Pane B.
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-T".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        let mut detach_s = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-S".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach_s.handoff = HandoffWrite::Set("sid-S".to_owned());
+        // The store refuses the handoff of a session another pane replaced: nothing is fenced.
+        let commit_t = commit_panel_handoff(&store, detach_s, "sid-S").unwrap();
+        assert!(commit_t.superseded);
+        assert!(!commit_t.fenced);
+        assert!(!commit_t.detached_session);
+        assert_eq!(commit_t.saved.session_id.as_deref(), Some("sid-T"));
+
+        let after_rollback = rollback_panel_handoff(
+            &store,
+            "chat-1",
+            "claude",
+            commit_t.saved.generation,
+            "sid-S",
+            commit_t.detached_session,
+            true,
+            commit_t.previous_handoff_session_id.as_deref(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(after_rollback.session_id.as_deref(), Some("sid-T"));
+        assert_eq!(after_rollback.handoff_session_id, None);
+
+        // Case 2: Normal detach of T followed by rollback restores T when still None.
+        let mut detach_t = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-T".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach_t.handoff = HandoffWrite::Set("sid-T".to_owned());
+        let commit_real = commit_panel_handoff(&store, detach_t, "sid-T").unwrap();
+        assert!(commit_real.fenced);
+        assert!(commit_real.detached_session);
+        assert_eq!(commit_real.saved.session_id, None);
+
+        let restored = rollback_panel_handoff(
+            &store,
+            "chat-1",
+            "claude",
+            commit_real.saved.generation,
+            "sid-T",
+            commit_real.detached_session,
+            true,
+            commit_real.previous_handoff_session_id.as_deref(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(restored.session_id.as_deref(), Some("sid-T"));
+        assert!(restored.context_sent);
+        assert_eq!(restored.handoff_session_id, None);
+
+        // Case 2b: Sequential handoff (S handed off, then T2 started and its handoff rolled back)
+        // restores T2 as session_id AND preserves S as the prior handoff marker.
+        let mut handoff_s = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-T".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        handoff_s.handoff = HandoffWrite::Set("sid-S-prev".to_owned());
+        upsert_panel_session(&store, handoff_s).unwrap();
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-T2".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        let mut detach_t2 = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-T2".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach_t2.handoff = HandoffWrite::Set("sid-T2".to_owned());
+        let commit_t2 = commit_panel_handoff(&store, detach_t2, "sid-T2").unwrap();
+        assert_eq!(
+            commit_t2.previous_handoff_session_id.as_deref(),
+            Some("sid-S-prev")
+        );
+        let restored_t2 = rollback_panel_handoff(
+            &store,
+            "chat-1",
+            "claude",
+            0,
+            "sid-T2",
+            commit_t2.detached_session,
+            true,
+            commit_t2.previous_handoff_session_id.as_deref(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(restored_t2.session_id.as_deref(), Some("sid-T2"));
+        assert_eq!(
+            restored_t2.handoff_session_id.as_deref(),
+            Some("sid-S-prev")
+        );
+
+        // Case 3: If another pane saves U or New chat bumps generation before rollback runs,
+        // rollback neither overwrites U nor undoes New chat.
+        let mut detach_again = write(
+            0,
+            SessionIdWrite::Detach {
+                expected: "sid-T2".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach_again.handoff = HandoffWrite::Set("sid-T2".to_owned());
+        let commit_again = commit_panel_handoff(&store, detach_again, "sid-T2").unwrap();
+        assert!(commit_again.detached_session);
+        upsert_panel_session(
+            &store,
+            write(0, SessionIdWrite::Set("sid-U".to_owned()), &[], &[]),
+        )
+        .unwrap();
+        let kept_u =
+            rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-T2", true, true, None)
+                .unwrap()
+                .unwrap();
+        assert_eq!(kept_u.session_id.as_deref(), Some("sid-U"));
+        assert_eq!(kept_u.handoff_session_id, None);
+
+        // Case 4: New chat advances generation: rollback is a complete no-op.
+        reset_panel_session(&store, "chat-1", "claude", 9).unwrap();
+        let kept_reset =
+            rollback_panel_handoff(&store, "chat-1", "claude", 0, "sid-T2", true, true, None)
+                .unwrap()
+                .unwrap();
+        assert_eq!(kept_reset.generation, 9);
+        assert_eq!(kept_reset.session_id, None);
+
+        // Case 5: Evicted transcript with a matching reset fence (generation 9) still marks
+        // `detached_session = true` so a failed launch restores the session, while a mismatched
+        // fence keeps `detached_session = false`.
+        store.set_meta(PANEL_SESSIONS_KEY, "[]").unwrap();
+        let mut detach_evicted = write(
+            9,
+            SessionIdWrite::Detach {
+                expected: "sid-evicted".to_owned(),
+            },
+            &[],
+            &[],
+        );
+        detach_evicted.handoff = HandoffWrite::Set("sid-evicted".to_owned());
+        let commit_evicted = commit_panel_handoff(&store, detach_evicted, "sid-evicted").unwrap();
+        assert!(commit_evicted.fenced);
+        assert!(commit_evicted.detached_session);
+        let restored_evicted = rollback_panel_handoff(
+            &store,
+            "chat-1",
+            "claude",
+            9,
+            "sid-evicted",
+            commit_evicted.detached_session,
+            true,
+            commit_evicted.previous_handoff_session_id.as_deref(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(restored_evicted.session_id.as_deref(), Some("sid-evicted"));
+        assert_eq!(restored_evicted.handoff_session_id, None);
+    }
+
+    #[test]
+    fn stale_destination_version_cannot_replace_a_newer_destination_record() {
+        let store = Store::open_in_memory().unwrap();
+        // Initial save at destination X (version 0).
+        let mut x_initial = write(0, SessionIdWrite::Keep, &[], &[turn("t1", "X1", "A1")]);
+        x_initial.destination = Some("openai:https://x.example/v1".to_owned());
+        let saved_x = upsert_panel_session(&store, x_initial).unwrap();
+        assert_eq!(saved_x.destination_version, 0);
+
+        // User switches endpoint to Y: Pane B saves for Y (bumps version to 1).
+        let mut y_write = write(0, SessionIdWrite::Keep, &[], &[turn("t2", "Y1", "B1")]);
+        y_write.destination = Some("openai:https://y.example/v1".to_owned());
+        y_write.destination_version = 1;
+        let saved_y = upsert_panel_session(&store, y_write).unwrap();
+        assert_eq!(saved_y.destination_version, 1);
+        assert_eq!(prompts(&saved_y), ["Y1"]);
+
+        // Pane A's stale queued save for X (same generation 0, older version 0) arrives late and
+        // must NOT replace Y's saved record.
+        let mut stale_x = write(0, SessionIdWrite::Keep, &[], &[turn("t3", "X2", "A2")]);
+        stale_x.destination = Some("openai:https://x.example/v1".to_owned());
+        stale_x.destination_version = 0;
+        let after_stale = upsert_panel_session(&store, stale_x).unwrap();
+        assert_eq!(
+            after_stale.destination.as_deref(),
+            Some("openai:https://y.example/v1")
+        );
+        assert_eq!(after_stale.destination_version, 1);
+        assert_eq!(prompts(&after_stale), ["Y1"]);
+
+        // Back to X (version 2): a new transcript. A save and a handoff queued in the first X
+        // period name X too, but an older version, and change nothing.
+        let mut x_again = write(0, SessionIdWrite::Keep, &[], &[turn("t4", "X3", "A3")]);
+        x_again.destination = Some("openai:https://x.example/v1".to_owned());
+        x_again.destination_version = 2;
+        let saved_again = upsert_panel_session(&store, x_again).unwrap();
+        assert_eq!(saved_again.destination_version, 2);
+        assert_eq!(prompts(&saved_again), ["X3"]);
+        let mut late_save = write(
+            0,
+            SessionIdWrite::Keep,
+            &[],
+            &[turn("t5", "X-old", "A-old")],
+        );
+        late_save.destination = Some("openai:https://x.example/v1".to_owned());
+        late_save.destination_version = 0;
+        let after_save = upsert_panel_session(&store, late_save).unwrap();
+        assert_eq!(prompts(&after_save), ["X3"]);
+        let mut late_handoff = write(0, SessionIdWrite::Keep, &[], &[]);
+        late_handoff.destination = Some("openai:https://x.example/v1".to_owned());
+        late_handoff.destination_version = 0;
+        late_handoff.handoff = HandoffWrite::Set("old-session".to_owned());
+        let after_handoff = upsert_panel_session(&store, late_handoff).unwrap();
+        assert_eq!(after_handoff.handoff_session_id, None);
+        assert_eq!(after_handoff.destination_version, 2);
+        // The current version still saves.
+        let mut current = write(0, SessionIdWrite::Keep, &[], &[turn("t6", "X4", "A4")]);
+        current.destination = Some("openai:https://x.example/v1".to_owned());
+        current.destination_version = 2;
+        let after_current = upsert_panel_session(&store, current).unwrap();
+        assert_eq!(prompts(&after_current), ["X3", "X4"]);
     }
 }

@@ -8,8 +8,10 @@ mod server;
 mod settings;
 mod skills;
 mod source;
+mod tokens;
 mod tools;
 
+pub use auth::{READ_ONLY_PATH, RUN_PATH};
 pub use hub::{
     AgentHub, CaptionLine, Event, EventKind, FreeWriting, FreeWritingAsk, MeetingOutcome,
     MeetingProposal, NewProposal, NewReactionProposal, Outcome, Proposal, ProposalImage,
@@ -26,6 +28,8 @@ pub use source::{
     LinkInfo, Meeting, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, QuoteInfo,
     ReactionInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
+pub use tokens::AgentTokens;
+pub use tools::PANEL_READ_ONLY_TOOLS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpEndpoint {

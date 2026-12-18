@@ -86,10 +86,13 @@ impl AgentRuns {
         self.app_sessions().into_keys().collect()
     }
 
+    /// The sessions the Teams MCP server treats as started by the app: they may schedule wakeups,
+    /// a draft written in them is attributed to them, and feedback on it resumes them. An ACP run
+    /// is one of them when it was given Teams tools and its adapter can load the session again.
     pub(super) fn app_sessions(&self) -> HashMap<String, Option<String>> {
         self.runs
             .iter()
-            .filter(|run| run.launched)
+            .filter(|run| run.launched && can_be_resumed_by_mcp(run))
             .map(|run| (run.session_id.clone(), launched_agent(run)))
             .collect()
     }
@@ -111,11 +114,16 @@ impl AgentRuns {
 
     fn arm(&self, wakeup: PendingWakeup, cx: &mut Context<Self>) {
         let delay = (wakeup.due_at - Utc::now()).to_std().unwrap_or_default();
-        let needs_mcp = self.uses_mcp(&wakeup.session_id);
         cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
+            // Read when the wakeup is due: the agent or the MCP setting may have changed since.
+            let needs_mcp = this
+                .update(cx, |runs, cx| {
+                    runs.uses_mcp(&wakeup.session_id) && crate::agent_api::policy(cx).enabled
+                })
+                .unwrap_or(false);
             let mut waited = Duration::ZERO;
             while needs_mcp
                 && waited < MCP_WAIT_LIMIT
@@ -224,6 +232,7 @@ impl AgentRuns {
             expanded: false,
             dismissed: false,
             process_id: None,
+            process_identity: None,
             pending_prompt: Some(prompt),
             sent_to: Some(SessionTarget {
                 session_id: origin.session_id.clone(),
@@ -231,7 +240,11 @@ impl AgentRuns {
                 inbox: None,
             }),
             launch_session_id: None,
+            api_destination: None,
             launched: false,
+            launched_as: None,
+            native_session_id: self.native_session_of(session_id),
+            unconfirmed_stop: false,
             ..origin
         };
         run.push_step(step);
@@ -251,7 +264,7 @@ impl AgentRuns {
                     .iter()
                     .find(|agent| agent.id == run.agent_id)
             })
-            .is_some_and(|agent| !agent.mcp_config_flag.is_empty())
+            .is_some_and(|agent| agent.uses_teams_mcp())
     }
 
     fn latest_run_of(&self, session_id: &str) -> Option<u64> {
@@ -265,6 +278,12 @@ impl AgentRuns {
     pub(super) fn save_wakeups(&self, cx: &App) {
         save(&self.app.read(cx).store, &self.wakeups);
     }
+}
+
+fn can_be_resumed_by_mcp(run: &AgentRun) -> bool {
+    run.launched_as.as_ref().is_none_or(|launched| {
+        !launched.acp || (launched.teams_mcp && run.native_session_id.is_some())
+    })
 }
 
 /// The agent family of a run, from the user's own profile, for the name on its draft cards.

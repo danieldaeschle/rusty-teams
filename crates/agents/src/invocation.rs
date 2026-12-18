@@ -1,14 +1,33 @@
 use std::path::{Path, PathBuf};
 
 use crate::action::AgentAction;
-use crate::profile::{AgentProfile, Environment};
+use crate::panel_session::policy::AcpPermissionPolicy;
+use crate::profile::{AgentProfile, Environment, OutputFormat};
 use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 
-const WSL_PROGRAM: &str = "wsl.exe";
-const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
+pub(crate) const WSL_PROGRAM: &str = "wsl.exe";
+/// Kills the headless agent processes of session `$1`. Exits 0 only when it could look for them
+/// and every match has exited, judged by `/proc` alone, so a process it may not signal is not taken
+/// as gone (a zombie counts as exited: it runs no more): a missing `pgrep` or `tr`, a
+/// failed search, a match whose command line cannot be read while it still runs, or a process
+/// still running two seconds after `kill -9` is a failure, so the caller never takes a stop as
+/// confirmed when it was not.
+const APP_STOP_SCRIPT: &str = r#"gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; command -v pgrep >/dev/null 2>&1 || exit 3; command -v tr >/dev/null 2>&1 || exit 3; pids=$(pgrep -f -- "$1"); rc=$?; [ "$rc" -le 1 ] || exit "$rc"; fail=0; for p in $pids; do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || { gone "$p" || fail=1; continue; }; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) ;; *"--resume $1 "*) case "$c" in *--fork-session*) continue;; esac;; *) continue;; esac; kill -9 "$p" 2>/dev/null; i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; exit "$fail""#;
+/// Kills every process of one WSL agent launch: each one carries `RUSTY_TEAMS_RUN=$1` in its
+/// environment from the start (see [`wsl_tracked_launch_args`]), so the agent, the shell that
+/// started it and anything they spawned are found even after the Windows `wsl.exe` launcher is
+/// gone. Each match is frozen (`SIGSTOP`, so it cannot fork away) and then killed. The scan is
+/// repeated until one finds nothing, at least twice 0.3 s apart so a launch that was still
+/// starting is caught too. Exits 0 only then: a missing `tr` or `grep`, an empty marker, a process
+/// still running two seconds after `kill -9`, or a match left after five rounds is a failure, so
+/// the caller never takes a stop as confirmed when it was not. The scan after the last round only
+/// looks: what it finds is left running, never frozen and forgotten.
+const WSL_TRACKED_STOP_SCRIPT: &str = r#"[ -n "$1" ] || exit 2; m="RUSTY_TEAMS_RUN=$1"; gone() { [ -e "/proc/$1" ] || return 0; st=; read -r st <"/proc/$1/stat" 2>/dev/null || { [ -e "/proc/$1" ] && return 1; return 0; }; case "$st" in *") Z "*|*") X "*) return 0;; esac; return 1; }; mine() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qxF -- "$m"; }; command -v tr >/dev/null 2>&1 || exit 3; command -v grep >/dev/null 2>&1 || exit 3; fail=0; r=0; while :; do ps=; for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue; mine "$p" || continue; [ "$r" -ge 5 ] && exit 1; kill -STOP "$p" 2>/dev/null; ps="$ps $p"; done; [ -z "$ps" ] && [ "$r" -gt 0 ] && exit "$fail"; for p in $ps; do kill -9 "$p" 2>/dev/null; done; for p in $ps; do i=0; until gone "$p"; do [ "$i" -ge 20 ] && { fail=1; break; }; sleep 0.1; i=$((i+1)); done; done; r=$((r+1)); sleep 0.3; done"#;
+/// The environment variable that tags every process of one WSL agent launch.
+const WSL_RUN_MARKER: &str = "RUSTY_TEAMS_RUN";
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
-const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
+pub(crate) const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -25,10 +44,36 @@ pub struct McpEndpoint {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcpActionConfig {
+    /// The Teams tools of this run. Left `None` here, never the endpoint a CLI agent gets: the
+    /// app fills in one with a token of the run's own when it starts the run. The chat Agents
+    /// panel passes its read-only endpoint separately, through `PanelSessionConfig`.
+    pub mcp: Option<McpEndpoint>,
+    pub policy: AcpPermissionPolicy,
+    pub environment: Environment,
+    pub working_dir: String,
+    /// The adapter's own id of the session to load, which is not the app's.
+    pub resume_session_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunPlan {
     pub run: Invocation,
     pub stop: Option<Invocation>,
+    /// Per-launch WSL environment marker (`RUSTY_TEAMS_RUN`), distinct from `session_id` so
+    /// stopping a continuation never sweeps processes left by an earlier successful run.
+    pub launch_marker: Option<String>,
     pub cleanup: Vec<PathBuf>,
+    pub acp: Option<AcpActionConfig>,
+}
+
+impl RunPlan {
+    /// Where the run starts: for WSL the distro its launch names, which its stop names too. Save
+    /// this with the run, not what the agent's settings say at another moment: the default distro
+    /// may have changed in between.
+    pub fn environment(&self) -> Environment {
+        wsl_launch_of(&self.run).map_or(Environment::Host, |(environment, _)| environment)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -45,7 +90,7 @@ pub enum InvocationError {
     InvalidSessionId,
 }
 
-fn expand_home(path: &str) -> String {
+pub(crate) fn expand_home(path: &str) -> String {
     let remainder = match path.strip_prefix('~') {
         Some(remainder) if remainder.is_empty() || remainder.starts_with(['/', '\\']) => remainder,
         _ => return path.to_string(),
@@ -100,7 +145,7 @@ pub fn wsl_path(path: &str) -> String {
     }
 }
 
-fn write_mcp_config(
+pub(crate) fn write_mcp_config(
     directory: &Path,
     session_id: &str,
     endpoint: &McpEndpoint,
@@ -117,7 +162,7 @@ fn write_mcp_config(
     Ok(path)
 }
 
-fn mcp_config_argument(flag: &str, path: &Path, environment: &Environment) -> String {
+pub(crate) fn mcp_config_argument(flag: &str, path: &Path, environment: &Environment) -> String {
     let text = path.to_string_lossy();
     let text = match environment {
         Environment::Wsl { .. } if cfg!(windows) => wsl_path(&text),
@@ -130,13 +175,74 @@ fn mcp_config_argument(flag: &str, path: &Path, environment: &Environment) -> St
     }
 }
 
-fn wsl_prefix(environment: &Environment) -> Vec<String> {
-    match environment {
+/// `wsl.exe` arguments that choose the distro, always by its name: the stop of an agent must not
+/// look in another one because the default was changed since.
+pub(crate) fn wsl_prefix(environment: &Environment) -> Vec<String> {
+    match environment.resolved() {
         Environment::Wsl {
             distro: Some(distro),
-        } => vec!["-d".to_string(), distro.clone()],
+        } => vec!["-d".to_string(), distro],
         _ => Vec::new(),
     }
+}
+
+/// `wsl.exe` arguments that start `WSL_SCRIPT` with every process of the launch tagged by
+/// `marker`, from the first one on, so [`wsl_tracked_stop`] can end them all inside the distro.
+/// The working directory, program and its arguments follow.
+pub(crate) fn wsl_tracked_launch_args(environment: &Environment, marker: &str) -> Vec<String> {
+    let mut args = wsl_prefix(environment);
+    args.extend([
+        "-e".to_owned(),
+        "env".to_owned(),
+        format!("{WSL_RUN_MARKER}={marker}"),
+        "sh".to_owned(),
+        "-lc".to_owned(),
+        WSL_SCRIPT.to_owned(),
+        "sh".to_owned(),
+    ]);
+    args
+}
+
+/// A fresh marker for one WSL launch whose processes are not tied to a session id.
+pub(crate) fn new_wsl_marker() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+pub(crate) fn tracked_stop_invocation(environment: &Environment, marker: &str) -> Invocation {
+    let mut args = wsl_prefix(environment);
+    args.extend(["-e", "sh", "-c", WSL_TRACKED_STOP_SCRIPT, "sh", marker].map(String::from));
+    Invocation {
+        program: WSL_PROGRAM.to_string(),
+        args,
+        cwd: None,
+        stdin: None,
+    }
+}
+
+/// The stop that ends, inside the distro, every process a launch built by
+/// [`wsl_tracked_launch_args`] started. Killing the Windows `wsl.exe` launcher alone can leave the
+/// Linux agent running. `None` for an invocation that is not such a launch.
+pub(crate) fn wsl_tracked_stop(invocation: &Invocation) -> Option<Invocation> {
+    let (environment, marker) = wsl_launch_of(invocation)?;
+    Some(tracked_stop_invocation(&environment, &marker))
+}
+
+/// The distro and the marker of a launch built by [`wsl_tracked_launch_args`].
+pub(crate) fn wsl_launch_of(invocation: &Invocation) -> Option<(Environment, String)> {
+    if invocation.program != WSL_PROGRAM {
+        return None;
+    }
+    let marker = invocation.args.windows(2).find_map(|pair| match pair {
+        [env, tag] if env == "env" => tag.strip_prefix(WSL_RUN_MARKER)?.strip_prefix('='),
+        _ => None,
+    })?;
+    let environment = Environment::Wsl {
+        distro: match invocation.args.as_slice() {
+            [flag, distro, ..] if flag == "-d" => Some(distro.clone()),
+            _ => None,
+        },
+    };
+    Some((environment, marker.to_owned()))
 }
 
 fn working_directory(profile: &AgentProfile, action: &AgentAction) -> String {
@@ -155,6 +261,36 @@ fn never_an_option(prompt: &str) -> String {
     }
 }
 
+/// The options that take the prompt or the session as their value in the commands agents document.
+const PROTOCOL_VALUE_OPTIONS: [&str; 8] = [
+    "--prompt",
+    "-p",
+    "--message",
+    "--msg",
+    "-m",
+    "--session-id",
+    "--session",
+    "--resume",
+];
+
+/// `tokens` without those `dropped` picks (what would put the prompt or the session into the
+/// arguments of an ACP agent), and without the option such a token was the value of: left alone,
+/// `--prompt` would take the next argument for its value, or keep the adapter from starting.
+fn without_protocol_values(tokens: Vec<String>, dropped: impl Fn(&String) -> bool) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for token in tokens {
+        if !dropped(&token) {
+            kept.push(token);
+        } else if kept
+            .last()
+            .is_some_and(|option| PROTOCOL_VALUE_OPTIONS.contains(&option.as_str()))
+        {
+            kept.pop();
+        }
+    }
+    kept
+}
+
 pub fn build_invocation(
     profile: &AgentProfile,
     action: &AgentAction,
@@ -164,6 +300,9 @@ pub fn build_invocation(
     mcp_config_directory: Option<&Path>,
 ) -> Result<RunPlan, InvocationError> {
     let working_dir = working_directory(profile, action);
+    // The default distro is looked up once: the launch, its stop and what is saved of it must
+    // name the same one, also when the user changes the default while this runs.
+    let environment = profile.environment.resolved();
     let values = Values {
         session_id: session_id.to_string(),
         agent: profile.id.clone(),
@@ -171,22 +310,36 @@ pub fn build_invocation(
         cwd: working_dir.clone(),
         ..Values::default()
     };
-    let raw_tokens: Vec<String> = split_command(&profile.command)
-        .into_iter()
-        .chain(split_command(action.extra_args_for(profile)))
-        .collect();
+    let is_acp = profile.output == OutputFormat::Acp;
+    if is_acp && !is_plain_session_id(session_id) {
+        return Err(InvocationError::InvalidSessionId);
+    }
+    let names_prompt = |token: &String| placeholders_in(token).iter().any(|name| name == "prompt");
+    // An ACP prompt goes over JSON-RPC only: a token that would render it (`{prompt}`, also
+    // inside a token such as `--msg={prompt}`, in the command or in the action's extra
+    // arguments) is dropped, so Teams content never lands in the process arguments.
+    let command_tokens = action.command_tokens(profile);
+    let extra_tokens = split_command(action.extra_args_for(profile));
+    let raw_tokens: Vec<String> = if is_acp {
+        let mut kept = without_protocol_values(command_tokens, |token| {
+            token == "{session_id}" || names_prompt(token)
+        });
+        kept.extend(without_protocol_values(extra_tokens, names_prompt));
+        kept
+    } else {
+        command_tokens.into_iter().chain(extra_tokens).collect()
+    };
     if raw_tokens.is_empty() {
         return Err(InvocationError::EmptyCommand);
     }
-    let uses_prompt_placeholder = raw_tokens
-        .iter()
-        .any(|token| placeholders_in(token).iter().any(|name| name == "prompt"));
+    let uses_prompt_placeholder = !is_acp && raw_tokens.iter().any(names_prompt);
     let mut tokens = raw_tokens
         .iter()
         .map(|token| render(token, &values))
         .collect::<Result<Vec<_>, _>>()?;
     let mut cleanup = Vec::new();
-    if let Some(endpoint) = mcp
+    if !is_acp
+        && let Some(endpoint) = mcp
         && let Some(directory) = mcp_config_directory
         && !profile.mcp_config_flag.is_empty()
     {
@@ -200,8 +353,19 @@ pub fn build_invocation(
         cleanup.push(path);
     }
     let stdin = (!uses_prompt_placeholder).then(|| prompt.to_string());
+    let acp = is_acp.then(|| AcpActionConfig {
+        mcp: None,
+        policy: if action.id == "build-this" {
+            AcpPermissionPolicy::ActionBuild
+        } else {
+            AcpPermissionPolicy::ActionAnswer
+        },
+        environment: environment.clone(),
+        working_dir: working_dir.clone(),
+        resume_session_id: None,
+    });
 
-    match &profile.environment {
+    match &environment {
         Environment::Host => {
             let mut tokens = tokens.into_iter();
             let program = tokens.next().ok_or(InvocationError::EmptyCommand)?;
@@ -213,16 +377,18 @@ pub fn build_invocation(
                     stdin,
                 },
                 stop: None,
+                launch_marker: None,
                 cleanup,
+                acp,
             })
         }
         Environment::Wsl { .. } => {
-            let mut args = wsl_prefix(&profile.environment);
-            args.extend(
-                ["-e", "sh", "-lc", WSL_SCRIPT, "sh"]
-                    .into_iter()
-                    .map(String::from),
-            );
+            // Tagged with a distinct per-launch marker: not every agent names the session on its
+            // command line, and reusing `session_id` across continuations would let a later stop
+            // sweep background processes left by an earlier successful run.
+            let marker = new_wsl_marker();
+            let mut args = wsl_tracked_launch_args(&environment, &marker);
+            let stop = tracked_stop_invocation(&environment, &marker);
             args.push(working_dir);
             args.extend(tokens);
             Ok(RunPlan {
@@ -232,27 +398,45 @@ pub fn build_invocation(
                     cwd: None,
                     stdin,
                 },
-                stop: Some(app_stop_invocation(&profile.environment, session_id)),
+                stop: Some(stop),
+                launch_marker: Some(marker),
                 cleanup,
+                acp,
             })
         }
     }
 }
 
-fn app_stop_invocation(environment: &Environment, session_id: &str) -> Invocation {
+/// The stop for a message action run launched as `session_id` in `environment` that may have
+/// outlived the app: by the tag of its launch (see [`build_invocation`]), or, for a run saved
+/// before launches were tagged, by the session its command line names. `None` on the host.
+pub fn wsl_run_stop_invocation(
+    environment: &Environment,
+    tagged: bool,
+    session_id: &str,
+) -> Option<Invocation> {
+    if !matches!(environment, Environment::Wsl { .. }) || !is_plain_session_id(session_id) {
+        return None;
+    }
+    if tagged {
+        return Some(tracked_stop_invocation(environment, session_id));
+    }
     let mut args = wsl_prefix(environment);
     args.extend(["-e", "sh", "-c", APP_STOP_SCRIPT, "sh", session_id].map(String::from));
-    Invocation {
+    Some(Invocation {
         program: WSL_PROGRAM.to_string(),
         args,
         cwd: None,
         stdin: None,
-    }
+    })
 }
 
-pub fn wsl_stop_invocation(environment: &Environment, session_id: &str) -> Option<Invocation> {
-    (matches!(environment, Environment::Wsl { .. }) && is_plain_session_id(session_id))
-        .then(|| app_stop_invocation(environment, session_id))
+/// An id an ACP adapter assigned: it is only ever sent as a JSON string, so anything printable and
+/// reasonably short is accepted.
+fn is_protocol_session_id(session_id: &str) -> bool {
+    !session_id.trim().is_empty()
+        && session_id.len() <= 256
+        && !session_id.chars().any(char::is_control)
 }
 
 fn is_plain_session_id(session_id: &str) -> bool {
@@ -262,14 +446,48 @@ fn is_plain_session_id(session_id: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || character == '-')
 }
 
-pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invocation> {
-    if !is_plain_session_id(session_id) {
-        return None;
-    }
+/// Prints when process `$1` started, in a form that only that process has: the boot and the clock
+/// tick on Linux, the UTC time where there is no /proc (without the padding `ps` adds, which a
+/// saved mark does not have). Nothing when it is gone.
+pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); [ -n "$s" ] || return 0; s=${s##*) }; set -- $s; echo "$(cat /proc/sys/kernel/random/boot_id)/${20}"; else set -- $(TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null); echo "$*"; fi; }"#;
+
+/// Ends process `$1`, with the process group it leads. `-s KILL`, not `-9`: dash, which is `sh`
+/// on Debian and Ubuntu, takes no `--` after `-9`, and only the leader would be ended.
+const PROCESS_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
+
+/// How a process saved by an earlier launch is told from another one that got its id since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessMark<'a> {
+    /// What [`crate::RunUpdate::Started`] reported for it. Once no process has the id, nothing
+    /// is ended: a process group of that id can then belong to another program, which got the
+    /// id since and left the group behind too.
+    Identity(&'a str),
+    /// Its command line names this session.
+    SessionId(&'a str),
+    /// Nothing: it is never killed, and the stop fails while a process has the id.
+    Unknown,
+}
+
+/// The stop for a process on this computer. It succeeds when the process is gone, and when its id
+/// belongs to another process by now. `None` for a session id that is not plain.
+pub fn kill_process_invocation(process_id: u32, mark: ProcessMark) -> Option<Invocation> {
+    let mark = match mark {
+        ProcessMark::SessionId(session_id) if !is_plain_session_id(session_id) => return None,
+        ProcessMark::Identity(identity) if !is_process_identity(identity) => ProcessMark::Unknown,
+        mark => mark,
+    };
     if cfg!(windows) {
-        let script = format!(
-            "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={process_id}'; if ($p -and $p.CommandLine -like '*{session_id}*') {{ taskkill /PID {process_id} /T /F }}"
-        );
+        let script = match mark {
+            ProcessMark::Identity(started) => format!(
+                "$p = Get-Process -Id {process_id} -ErrorAction SilentlyContinue; $t = 0; if ($p) {{ try {{ $t = $p.StartTime.ToFileTimeUtc() }} catch {{ }} }}; if ($t -eq {started}) {{ taskkill /PID {process_id} /T /F }}"
+            ),
+            ProcessMark::SessionId(session_id) => format!(
+                "$p = Get-CimInstance Win32_Process -Filter 'ProcessId={process_id}'; if ($p -and $p.CommandLine -like '*{session_id}*') {{ taskkill /PID {process_id} /T /F }}"
+            ),
+            ProcessMark::Unknown => format!(
+                "if (Get-Process -Id {process_id} -ErrorAction SilentlyContinue) {{ exit 1 }}; exit 0"
+            ),
+        };
         return Some(Invocation {
             program: "powershell".to_string(),
             args: ["-NoProfile", "-Command", &script]
@@ -279,62 +497,78 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
             stdin: None,
         });
     }
+    let (script, expected) = match mark {
+        ProcessMark::Identity(identity) => (
+            format!(
+                r#"{PROCESS_IDENTITY_FUNCTION}; i=$(identity "$1"); if [ -z "$i" ]; then ! kill -0 "$1" 2>/dev/null; exit; fi; [ "$i" = "$2" ] || exit 0; {PROCESS_KILL}"#
+            ),
+            identity,
+        ),
+        ProcessMark::SessionId(session_id) => (
+            format!(
+                r#"if [ -r "/proc/$1/cmdline" ]; then c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null); else c=$(ps -ww -p "$1" -o command= 2>/dev/null); fi; case "$c" in *"$2"*) ;; *) exit 0;; esac; {PROCESS_KILL}"#
+            ),
+            session_id,
+        ),
+        ProcessMark::Unknown => (r#"! kill -0 "$1" 2>/dev/null"#.to_owned(), ""),
+    };
     Some(Invocation {
         program: "sh".to_string(),
-        args: [
-            "-c",
-            r#"grep -qaF -- "$2" "/proc/$1/cmdline" && kill -9 "$1""#,
-            "sh",
-            &process_id.to_string(),
-            session_id,
-        ]
-        .map(String::from)
-        .to_vec(),
+        args: ["-c", &script, "sh", &process_id.to_string(), expected]
+            .map(String::from)
+            .to_vec(),
         cwd: None,
         stdin: None,
     })
 }
 
-pub fn supports_resume(profile: &AgentProfile) -> bool {
-    profile.is_command() && profile.command.contains(SESSION_FLAG)
+/// Windows identities are rendered inside a script: only the digits of a file time pass.
+fn is_process_identity(identity: &str) -> bool {
+    !identity.is_empty() && (!cfg!(windows) || identity.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
+pub fn supports_resume(profile: &AgentProfile) -> bool {
+    profile.is_command()
+        && (profile.command.contains(SESSION_FLAG) || profile.output == OutputFormat::Acp)
+}
+
+/// `session_id` is the app's id of the session, which a CLI agent shares. An ACP adapter chooses
+/// its own: it is `native_session_id`, and only travels inside JSON-RPC.
 pub fn resume_invocation(
     profile: &AgentProfile,
     action: &AgentAction,
     prompt: &str,
     session_id: &str,
-    mcp: Option<&McpEndpoint>,
-    mcp_config_directory: Option<&Path>,
-) -> Result<RunPlan, InvocationError> {
-    resume_with_flag(
-        profile,
-        action,
-        prompt,
-        session_id,
-        RESUME_FLAG,
-        mcp,
-        mcp_config_directory,
-    )
-}
-
-fn resume_with_flag(
-    profile: &AgentProfile,
-    action: &AgentAction,
-    prompt: &str,
-    session_id: &str,
-    flag: &str,
+    native_session_id: Option<&str>,
     mcp: Option<&McpEndpoint>,
     mcp_config_directory: Option<&Path>,
 ) -> Result<RunPlan, InvocationError> {
     if !supports_resume(profile) {
         return Err(InvocationError::CannotResume);
     }
+    if profile.output == OutputFormat::Acp {
+        let native = native_session_id.ok_or(InvocationError::CannotResume)?;
+        if !is_protocol_session_id(native) {
+            return Err(InvocationError::InvalidSessionId);
+        }
+        let mut plan = build_invocation(
+            profile,
+            action,
+            prompt,
+            session_id,
+            mcp,
+            mcp_config_directory,
+        )?;
+        if let Some(acp) = plan.acp.as_mut() {
+            acp.resume_session_id = Some(native.to_owned());
+        }
+        return Ok(plan);
+    }
     if !is_plain_session_id(session_id) {
         return Err(InvocationError::InvalidSessionId);
     }
     let resuming_profile = AgentProfile {
-        command: profile.command.replace(SESSION_FLAG, flag),
+        command: profile.command.replace(SESSION_FLAG, RESUME_FLAG),
         ..profile.clone()
     };
     build_invocation(
@@ -345,6 +579,12 @@ fn resume_with_flag(
         mcp,
         mcp_config_directory,
     )
+}
+
+/// A session id a terminal can be opened on: [`open_session_invocation`] accepts only plain ids,
+/// since some commands render the id inside a shell argument. Check it before stopping anything.
+pub fn can_open_session_id(session_id: &str) -> bool {
+    is_plain_session_id(session_id)
 }
 
 pub fn open_session_invocation(
@@ -420,10 +660,22 @@ mod tests {
         };
         let action = AgentAction::answer_this("claude");
         let plan = build_invocation(&profile, &action, "hi there", "sid-1", None, None).unwrap();
+        let marker = plan.launch_marker.clone().expect("WSL launch marker");
+        assert_ne!(marker, "sid-1");
+        // The launch, its stop and what is saved of it name one distro.
+        assert_eq!(plan.environment(), profile.environment);
+        let stop = plan.stop.as_ref().expect("a WSL stop");
+        assert_eq!(stop.args[..2], plan.run.args[..2]);
+        profile.environment = Environment::Host;
+        let host = build_invocation(&profile, &action, "hi there", "sid-1", None, None);
+        assert_eq!(host.unwrap().environment(), Environment::Host);
+        let run_tag = format!("RUSTY_TEAMS_RUN={marker}");
         let expected_args: Vec<String> = [
             "-d",
             "Ubuntu",
             "-e",
+            "env",
+            run_tag.as_str(),
             "sh",
             "-lc",
             WSL_SCRIPT,
@@ -455,9 +707,9 @@ mod tests {
                 "-e",
                 "sh",
                 "-c",
-                APP_STOP_SCRIPT,
+                WSL_TRACKED_STOP_SCRIPT,
                 "sh",
-                "sid-1"
+                marker.as_str()
             ]
             .map(String::from)
         );
@@ -469,7 +721,7 @@ mod tests {
         let action = AgentAction::answer_this("copilot");
         let plan = build_invocation(&profile, &action, "a b\nc", "sid-2", None, None).unwrap();
         assert_eq!(plan.run.stdin, None);
-        assert_eq!(plan.run.args[..2], ["-e".to_string(), "sh".to_string()]);
+        assert_eq!(plan.run.args[..2], ["-e".to_string(), "env".to_string()]);
         let prompt_position = plan.run.args.iter().position(|arg| arg == "-p").unwrap() + 1;
         assert_eq!(plan.run.args[prompt_position], "a b\nc");
     }
@@ -750,11 +1002,17 @@ mod tests {
             distro: Some("Ubuntu".to_string()),
         };
         let action = AgentAction::answer_this("claude");
-        let plan = resume_invocation(&profile, &action, "go on", "sid-9", None, None).unwrap();
+        let plan =
+            resume_invocation(&profile, &action, "go on", "sid-9", None, None, None).unwrap();
+        let marker = plan.launch_marker.clone().expect("WSL launch marker");
+        assert_ne!(marker, "sid-9");
+        let run_tag = format!("RUSTY_TEAMS_RUN={marker}");
         let expected_args: Vec<String> = [
             "-d",
             "Ubuntu",
             "-e",
+            "env",
+            run_tag.as_str(),
             "sh",
             "-lc",
             WSL_SCRIPT,
@@ -782,9 +1040,9 @@ mod tests {
                 "-e",
                 "sh",
                 "-c",
-                APP_STOP_SCRIPT,
+                WSL_TRACKED_STOP_SCRIPT,
                 "sh",
-                "sid-9"
+                marker.as_str()
             ]
             .map(String::from)
         );
@@ -798,6 +1056,7 @@ mod tests {
             &action,
             "go on",
             "sid-8",
+            None,
             None,
             None,
         )
@@ -819,6 +1078,31 @@ mod tests {
     }
 
     #[test]
+    fn acp_resume_loads_the_adapters_session_under_the_apps_id() {
+        let profile = acp_profile(Environment::Wsl { distro: None });
+        let action = AgentAction::answer_this(&profile.id);
+        let resume =
+            |native| resume_invocation(&profile, &action, "x", "sid-1", native, None, None);
+        let plan = resume(Some("session_42")).unwrap();
+        let marker = plan.launch_marker.clone().expect("WSL launch marker");
+        assert_ne!(marker, "sid-1");
+        assert!(plan.run.args.contains(&format!("RUSTY_TEAMS_RUN={marker}")));
+        assert_eq!(
+            plan.stop,
+            wsl_run_stop_invocation(&profile.environment, true, &marker)
+        );
+        let second = resume(Some("session_42")).unwrap();
+        assert_ne!(second.launch_marker, plan.launch_marker);
+        let acp = plan.acp.expect("ACP plan");
+        assert_eq!(acp.resume_session_id.as_deref(), Some("session_42"));
+        assert_eq!(resume(None), Err(InvocationError::CannotResume));
+        assert_eq!(
+            resume(Some("bad\nid")),
+            Err(InvocationError::InvalidSessionId)
+        );
+    }
+
+    #[test]
     fn resume_rejects_a_session_id_that_is_not_plain() {
         let action = AgentAction::answer_this("claude");
         assert!(matches!(
@@ -827,6 +1111,7 @@ mod tests {
                 &action,
                 "x",
                 "a b; rm",
+                None,
                 None,
                 None
             ),
@@ -862,6 +1147,7 @@ mod tests {
             "sid-7",
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(plan.run.stdin, None);
@@ -876,15 +1162,62 @@ mod tests {
 
     #[test]
     fn kill_refuses_a_session_id_that_is_not_plain() {
-        assert_eq!(kill_process_invocation(1, ""), None);
-        assert_eq!(kill_process_invocation(1, "a'; rm -rf /; '"), None);
-        assert_eq!(kill_process_invocation(1, "a b"), None);
+        for session_id in ["", "a'; rm -rf /; '", "a b"] {
+            assert_eq!(
+                kill_process_invocation(1, ProcessMark::SessionId(session_id)),
+                None
+            );
+        }
+    }
+
+    /// Starts a process that names no session, as an ACP adapter does, and reports its identity.
+    async fn unnamed_process() -> (tokio::process::Child, String) {
+        let mut command = if cfg!(windows) {
+            let mut command = tokio::process::Command::new("ping");
+            command.args(["-n", "60", "127.0.0.1"]);
+            command
+        } else {
+            let mut command = tokio::process::Command::new("sleep");
+            command.arg("60");
+            command
+        };
+        let child = command
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let identity = crate::runner::process_identity(&child).await.unwrap();
+        (child, identity)
+    }
+
+    #[tokio::test]
+    async fn a_saved_process_is_stopped_by_its_start_and_never_another_one() {
+        let (mut child, identity) = unnamed_process().await;
+        let process_id = child.id().unwrap();
+        let stop = async |mark| {
+            let stop = kill_process_invocation(process_id, mark).unwrap();
+            let limit = std::time::Duration::from_secs(60);
+            crate::run_stop_invocation_within(&stop, limit).await
+        };
+        // Alive and nothing to know it by: not stopped, and not reported as stopped.
+        assert!(!stop(ProcessMark::Unknown).await);
+        assert!(child.try_wait().unwrap().is_none());
+        // The id went to another process since: that one is left alone, the saved one is gone.
+        let earlier = if cfg!(windows) { "1" } else { "earlier" };
+        assert!(stop(ProcessMark::Identity(earlier)).await);
+        assert!(child.try_wait().unwrap().is_none());
+
+        assert!(stop(ProcessMark::Identity(&identity)).await);
+        assert!(!child.wait().await.unwrap().success());
+        // Gone.
+        assert!(stop(ProcessMark::Identity(&identity)).await);
+        assert!(stop(ProcessMark::Unknown).await);
     }
 
     #[cfg(windows)]
     #[test]
     fn kill_checks_the_command_line_before_taskkill() {
-        let invocation = kill_process_invocation(4242, "abc-123").unwrap();
+        let invocation = kill_process_invocation(4242, ProcessMark::SessionId("abc-123")).unwrap();
         assert_eq!(invocation.program, "powershell");
         assert_eq!(
             invocation.args[..2],
@@ -915,10 +1248,50 @@ mod tests {
         }
 
         fn run_app_stop(session_id: &str) {
-            std::process::Command::new("sh")
+            let status = std::process::Command::new("sh")
                 .args(["-c", APP_STOP_SCRIPT, "sh", session_id])
                 .status()
                 .unwrap();
+            assert!(
+                status.success(),
+                "the stop helper reports success: {status}"
+            );
+        }
+
+        #[test]
+        fn the_app_stop_fails_when_it_cannot_look_for_processes() {
+            // Without pgrep the helper cannot know the agent is gone: it must not report success.
+            let status = std::process::Command::new("/bin/sh")
+                .env("PATH", "/nonexistent")
+                .args(["-c", APP_STOP_SCRIPT, "sh", "sid-missing-pgrep"])
+                .status()
+                .unwrap();
+            assert!(!status.success());
+        }
+
+        #[test]
+        fn the_app_stop_fails_when_it_cannot_read_command_lines() {
+            // pgrep alone is not enough: without `tr` no match could be checked or killed.
+            let Ok(found) = std::process::Command::new("sh")
+                .args(["-c", "command -v pgrep"])
+                .output()
+            else {
+                return;
+            };
+            let pgrep = String::from_utf8_lossy(&found.stdout).trim().to_owned();
+            if pgrep.is_empty() {
+                return;
+            }
+            let bin = std::env::temp_dir().join(format!("app-stop-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(&pgrep, bin.join("pgrep")).unwrap();
+            let status = std::process::Command::new("/bin/sh")
+                .env("PATH", &bin)
+                .args(["-c", APP_STOP_SCRIPT, "sh", "sid-missing-tr"])
+                .status()
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&bin);
+            assert!(!status.success());
         }
 
         fn is_running(child: &mut std::process::Child) -> bool {
@@ -992,20 +1365,95 @@ mod tests {
         }
 
         fn run_kill(process_id: u32, session_id: &str) {
-            let invocation = kill_process_invocation(process_id, session_id).unwrap();
-            std::process::Command::new(invocation.program)
+            let invocation =
+                kill_process_invocation(process_id, ProcessMark::SessionId(session_id)).unwrap();
+            let status = std::process::Command::new(invocation.program)
                 .args(invocation.args)
                 .status()
                 .unwrap();
+            assert!(status.success(), "nothing is left to stop: {status}");
         }
 
-        #[cfg_attr(target_os = "macos", ignore = "the stop script reads /proc cmdline")]
+        #[test]
+        fn a_process_that_is_gone_counts_as_stopped() {
+            let mut child = spawn_sleeper("fake-session-0");
+            child.kill().unwrap();
+            child.wait().unwrap();
+            run_kill(child.id(), "fake-session-0");
+        }
+
         #[test]
         fn kills_a_process_whose_command_line_has_the_session_id() {
             let mut child = spawn_sleeper("fake-session-1");
             run_kill(child.id(), "fake-session-1");
             let status = child.wait().unwrap();
             assert!(!status.success());
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_tracked_stop_kills_every_tagged_process_and_only_those() {
+            let marker = uuid::Uuid::new_v4().to_string();
+            let tagged = |marker: &str| {
+                std::process::Command::new("env")
+                    .arg(format!("{WSL_RUN_MARKER}={marker}"))
+                    .args(["sh", "-c", "sleep 30 & sleep 30; true"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap()
+            };
+            let stop = |marker: &str| {
+                std::process::Command::new("sh")
+                    .args(["-c", WSL_TRACKED_STOP_SCRIPT, "sh", marker])
+                    .status()
+                    .unwrap()
+            };
+            let other_marker = uuid::Uuid::new_v4().to_string();
+            let mut agent = tagged(&marker);
+            let mut other = tagged(&other_marker);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let status = stop(&marker);
+            assert!(status.success(), "{status}");
+            assert!(agent.wait().is_ok_and(|status| !status.success()));
+            assert!(other.try_wait().unwrap().is_none());
+            assert!(stop(&other_marker).success());
+            assert!(other.wait().is_ok_and(|status| !status.success()));
+            assert!(!stop("").success());
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_tracked_stop_never_freezes_a_process_it_will_not_kill() {
+            let marker = uuid::Uuid::new_v4().to_string();
+            let mut agent = std::process::Command::new("env")
+                .arg(format!("{WSL_RUN_MARKER}={marker}"))
+                .args(["sleep", "30"])
+                .spawn()
+                .unwrap();
+            // Wait for `env` to become the tagged `sleep`.
+            let environ = format!("/proc/{}/environ", agent.id());
+            while !std::fs::read(&environ)
+                .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(&marker))
+            {
+                std::thread::yield_now();
+            }
+            // Signals that are only recorded: the process outlives every round, as one that keeps
+            // starting others would.
+            let script = format!(
+                "kill() {{ echo \"$1 $2\"; }}; sleep() {{ :; }}; {WSL_TRACKED_STOP_SCRIPT}"
+            );
+            let output = std::process::Command::new("sh")
+                .args(["-c", &script, "sh", &marker])
+                .output()
+                .unwrap();
+            agent.kill().unwrap();
+            agent.wait().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let signals = String::from_utf8_lossy(&output.stdout).into_owned();
+            let sent = |signal: &str| signals.lines().filter(|l| l.starts_with(signal)).count();
+            assert_eq!(sent("-STOP"), 5, "{signals}");
+            assert_eq!(sent("-9"), 5, "{signals}");
         }
 
         #[test]
@@ -1018,6 +1466,172 @@ mod tests {
         }
     }
 
+    fn acp_profile(environment: Environment) -> AgentProfile {
+        AgentProfile {
+            id: "kiro".to_owned(),
+            name: "Kiro".to_owned(),
+            environment,
+            command: "kiro-cli acp".to_owned(),
+            output: OutputFormat::Acp,
+            mcp_config_flag: "--mcp-config".to_owned(),
+            ..AgentProfile::default()
+        }
+    }
+
+    #[test]
+    fn an_acp_action_never_gets_the_endpoint_of_a_cli_agent() {
+        // Even with a config flag, an endpoint and a config directory: no credential in the
+        // session, no flag in the arguments, no config file written.
+        let directory = tempfile::tempdir().unwrap();
+        let profile = acp_profile(Environment::Host);
+        for action in [
+            AgentAction::answer_this("kiro"),
+            AgentAction::build_this("kiro"),
+        ] {
+            let plan = build_invocation(
+                &profile,
+                &action,
+                "p",
+                "sid-acp",
+                Some(&endpoint()),
+                Some(directory.path()),
+            )
+            .unwrap();
+            assert_eq!(plan.acp.expect("ACP plan").mcp, None);
+            assert_eq!(plan.run.args, ["acp"].map(String::from));
+            assert!(plan.cleanup.is_empty());
+            let resumed = resume_invocation(
+                &profile,
+                &action,
+                "p",
+                "sid-acp",
+                Some("session_42"),
+                Some(&endpoint()),
+                Some(directory.path()),
+            )
+            .unwrap();
+            assert_eq!(resumed.acp.expect("ACP plan").mcp, None);
+            assert!(resumed.cleanup.is_empty());
+        }
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_acp_prompt_never_reaches_the_process_arguments() {
+        let mut profile = acp_profile(Environment::Host);
+        profile.command = "kiro-cli acp --msg={prompt} {prompt} --cwd={cwd}".to_owned();
+        let mut action = AgentAction::answer_this("kiro");
+        action.extra_args = "--extra={prompt} {prompt} --keep".to_owned();
+        action.working_dir = "/work".to_owned();
+        let prompt = "secret Teams text";
+        let plan = build_invocation(&profile, &action, prompt, "sid-acp", None, None).unwrap();
+        assert_eq!(plan.run.program, "kiro-cli");
+        assert_eq!(
+            plan.run.args,
+            ["acp", "--cwd=/work", "--keep"].map(String::from)
+        );
+        assert!(!plan.run.args.iter().any(|arg| arg.contains(prompt)));
+        assert_eq!(plan.run.stdin.as_deref(), Some(prompt));
+        // The option a dropped value belonged to goes with it: alone it would take the next
+        // argument for its value, or keep the adapter from starting.
+        profile.command =
+            "kiro-cli acp --prompt {prompt} --session-id {session_id} --model m".to_owned();
+        action.extra_args = "-p {prompt} --keep".to_owned();
+        let plan = build_invocation(&profile, &action, prompt, "sid-acp", None, None).unwrap();
+        assert_eq!(
+            plan.run.args,
+            ["acp", "--model", "m", "--keep"].map(String::from)
+        );
+        // A CLI profile still renders the placeholder where it stands.
+        let mut cli = AgentProfile::cursor_host();
+        cli.command = "agent --msg={prompt}".to_owned();
+        let mut cli_action = AgentAction::answer_this("cursor");
+        cli_action.extra_args = String::new();
+        let plan = build_invocation(&cli, &cli_action, "hi", "sid", None, None).unwrap();
+        assert_eq!(plan.run.args, ["--msg=hi"].map(String::from));
+        assert_eq!(plan.run.stdin, None);
+    }
+
+    #[test]
+    fn a_wsl_acp_action_is_tagged_and_stopped_inside_the_distro() {
+        let profile = acp_profile(Environment::Wsl {
+            distro: Some("Ubuntu".to_owned()),
+        });
+        let action = AgentAction::answer_this("kiro");
+        let plan = build_invocation(&profile, &action, "p", "sid-5", None, None).unwrap();
+        let marker = plan.launch_marker.clone().expect("WSL launch marker");
+        assert_ne!(marker, "sid-5");
+        let run_tag = format!("RUSTY_TEAMS_RUN={marker}");
+        assert_eq!(plan.run.program, WSL_PROGRAM);
+        assert_eq!(
+            plan.run.args,
+            [
+                "-d",
+                "Ubuntu",
+                "-e",
+                "env",
+                run_tag.as_str(),
+                "sh",
+                "-lc",
+                WSL_SCRIPT,
+                "sh",
+                "~/.rusty-teams/answer",
+                "kiro-cli",
+                "acp",
+            ]
+            .map(String::from)
+        );
+        let stop = plan.stop.clone().expect("a WSL run has a stop");
+        assert_eq!(stop.program, WSL_PROGRAM);
+        assert_eq!(
+            stop.args,
+            [
+                "-d",
+                "Ubuntu",
+                "-e",
+                "sh",
+                "-c",
+                WSL_TRACKED_STOP_SCRIPT,
+                "sh",
+                marker.as_str()
+            ]
+            .map(String::from)
+        );
+        assert!(WSL_TRACKED_STOP_SCRIPT.contains(&format!("{WSL_RUN_MARKER}=$1")));
+        // The stop rebuilt from the launch, and the one used after a restart, are the same.
+        assert_eq!(wsl_tracked_stop(&plan.run), Some(stop.clone()));
+        let saved_stop =
+            |environment, tagged| wsl_run_stop_invocation(environment, tagged, &marker);
+        assert_eq!(saved_stop(&profile.environment, true), Some(stop));
+        // A CLI agent is tagged too, also one that names no session.
+        let claude = AgentProfile::claude_wsl();
+        let unnamed = AgentProfile {
+            command: "llm {prompt}".to_owned(),
+            output: OutputFormat::Text,
+            ..claude.clone()
+        };
+        for profile in [&claude, &unnamed] {
+            let plan = build_invocation(profile, &action, "p", "sid-5", None, None).unwrap();
+            let marker = plan.launch_marker.as_deref().expect("WSL launch marker");
+            assert_eq!(wsl_tracked_stop(&plan.run), plan.stop);
+            assert_eq!(
+                wsl_run_stop_invocation(&profile.environment, true, marker),
+                plan.stop
+            );
+        }
+        // A run saved before that is looked for by its session.
+        let untagged = saved_stop(&claude.environment, false).unwrap();
+        assert!(untagged.args.contains(&APP_STOP_SCRIPT.to_owned()));
+        assert_eq!(saved_stop(&Environment::Host, true), None);
+        // A distro that happens to be called `env` does not hide the marker.
+        let mut named_env = profile.clone();
+        named_env.environment = Environment::Wsl {
+            distro: Some("env".to_owned()),
+        };
+        let plan = build_invocation(&named_env, &action, "p", "sid-6", None, None).unwrap();
+        assert_eq!(wsl_tracked_stop(&plan.run), plan.stop);
+    }
+
     #[test]
     fn a_command_without_the_session_flag_cannot_resume() {
         let mut profile = AgentProfile::claude_host();
@@ -1025,8 +1639,55 @@ mod tests {
         let action = AgentAction::build_this("claude-host");
         assert!(!supports_resume(&profile));
         assert_eq!(
-            resume_invocation(&profile, &action, "go on", "sid", None, None),
+            resume_invocation(&profile, &action, "go on", "sid", None, None, None),
             Err(InvocationError::CannotResume)
         );
+    }
+    #[test]
+    fn the_chat_panel_invocation_denies_write_tools() {
+        let action = AgentAction::ask_chat("claude-host");
+        let plan = build_invocation(
+            &AgentProfile::claude_host(),
+            &action,
+            "question",
+            "sid",
+            None,
+            None,
+        )
+        .unwrap();
+        let args = plan.run.args.join(" ");
+        assert!(args.contains("--disallowedTools"));
+        for tool in [
+            "write_message",
+            "add_reaction",
+            "create_meeting",
+            "wait_for_event",
+            "schedule_wakeup",
+        ] {
+            assert!(args.contains(&format!("mcp__teams__{tool}")), "{tool}");
+        }
+        let copilot_action = AgentAction::ask_chat("copilot-host");
+        let plan = build_invocation(
+            &AgentProfile::copilot_host(),
+            &copilot_action,
+            "question",
+            "sid",
+            None,
+            None,
+        )
+        .unwrap();
+        let args = plan.run.args.join(" ");
+        for tool in [
+            "write_message",
+            "add_reaction",
+            "create_meeting",
+            "wait_for_event",
+            "schedule_wakeup",
+        ] {
+            assert!(
+                args.contains(&format!("--deny-tool=teams({tool})")),
+                "{tool}"
+            );
+        }
     }
 }

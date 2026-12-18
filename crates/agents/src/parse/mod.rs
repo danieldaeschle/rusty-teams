@@ -39,6 +39,7 @@ impl OutputParser {
         match self.format {
             OutputFormat::ClaudeStreamJson => claude::parse_line(line),
             OutputFormat::CopilotJsonl => copilot::parse_line(line, &mut self.last_text),
+            OutputFormat::Acp => Vec::new(),
             OutputFormat::Text => text::parse_line(line, &mut self.all_output),
         }
     }
@@ -46,7 +47,9 @@ impl OutputParser {
     pub fn finish(&mut self) -> Vec<RunEvent> {
         match self.format {
             OutputFormat::Text => text::finish(&self.all_output),
-            OutputFormat::ClaudeStreamJson | OutputFormat::CopilotJsonl => Vec::new(),
+            OutputFormat::ClaudeStreamJson | OutputFormat::CopilotJsonl | OutputFormat::Acp => {
+                Vec::new()
+            }
         }
     }
 }

@@ -13,6 +13,7 @@ use tokio::sync::{Notify, Semaphore};
 
 use crate::policy::AgentPolicy;
 use crate::source::{MeetingDraft, ReactionInfo};
+use crate::tokens::AgentTokens;
 
 const EVENT_CAPACITY: usize = 1000;
 const CAPTION_CAPACITY: usize = 2000;
@@ -332,6 +333,7 @@ pub struct AgentHub {
     proposal_permits: Arc<Semaphore>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
+    tokens: AgentTokens,
 }
 
 impl AgentHub {
@@ -345,7 +347,13 @@ impl AgentHub {
             proposal_permits: Arc::new(Semaphore::new(PROPOSAL_PERMITS)),
             store,
             ui,
+            tokens: AgentTokens::default(),
         })
+    }
+
+    /// The tokens handed to single agents. They outlive a restart of the server.
+    pub fn tokens(&self) -> &AgentTokens {
+        &self.tokens
     }
 
     pub fn proposal_permits(&self) -> Arc<Semaphore> {

@@ -30,6 +30,30 @@ impl Store {
         Ok(())
     }
 
+    /// Writes every pair in one transaction: either all of them are stored or none is. Keys of
+    /// app settings live in another cache and are written one by one.
+    pub fn set_metas(&self, pairs: &[(&str, &str)]) -> Result<()> {
+        if pairs
+            .iter()
+            .any(|(key, _)| self.app_settings_store(key).is_some())
+        {
+            for (key, value) in pairs {
+                self.set_meta(key, value)?;
+            }
+            return Ok(());
+        }
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        for (key, value) in pairs {
+            transaction.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn meta_time(&self, key: &str) -> Result<Option<DateTime<Utc>>> {
         Ok(self
             .meta(key)?

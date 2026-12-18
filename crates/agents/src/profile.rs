@@ -21,11 +21,66 @@ pub enum Environment {
     },
 }
 
+impl Environment {
+    /// The same environment with the default WSL distro named, as long as Windows tells which one
+    /// it is. The user can make another one the default at any time.
+    pub fn resolved(&self) -> Environment {
+        match self {
+            Environment::Wsl { distro: None } => Environment::Wsl {
+                distro: default_wsl_distro(),
+            },
+            environment => environment.clone(),
+        }
+    }
+}
+
+/// The unit tests compare whole command lines, which must not depend on the computer.
+#[cfg(any(not(windows), test))]
+fn default_wsl_distro() -> Option<String> {
+    None
+}
+
+#[cfg(all(windows, not(test)))]
+fn default_wsl_distro() -> Option<String> {
+    const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    let id = user_registry_string(LXSS, "DefaultDistribution")?;
+    user_registry_string(&format!(r"{LXSS}\{id}"), "DistributionName")
+}
+
+#[cfg(all(windows, not(test)))]
+fn user_registry_string(key: &str, name: &str) -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::HSTRING;
+
+    let mut text = [0_u16; 256];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: `bytes` is the size of `text`, which outlives the call.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    }
+    .ok()
+    .ok()?;
+    let value: Vec<u16> = text.into_iter().take_while(|unit| *unit != 0).collect();
+    String::from_utf16(&value)
+        .ok()
+        .filter(|value| !value.is_empty())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OutputFormat {
     #[default]
     ClaudeStreamJson,
     CopilotJsonl,
+    Acp,
+    #[serde(other)]
     Text,
 }
 
@@ -59,6 +114,10 @@ pub struct AgentProfile {
     pub open_session_command: String,
     pub mcp_config_flag: String,
     pub backend: AgentBackend,
+    /// Advanced by Settings each time the API endpoint (or a CLI agent's command or WSL distro) is
+    /// edited, so a later edit back to an earlier value is still a new destination: history and
+    /// native sessions saved for the old one are not restored.
+    pub destination_revision: u64,
 }
 
 /// Windows Terminal exists only on Windows; elsewhere a preset has no open session command.
@@ -70,7 +129,74 @@ fn windows_terminal(command: &str) -> String {
     }
 }
 
+/// Normalizes an API endpoint URL for destination fingerprinting: trims whitespace and trailing
+/// slashes, lowercases only the scheme and host, and preserves path/query case as written so
+/// path-case edits on case-sensitive servers clear saved history.
+pub fn normalize_endpoint_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, suffix) = rest.split_at(authority_end);
+        let normalized_authority = match authority.rsplit_once('@') {
+            Some((userinfo, host)) => format!("{userinfo}@{}", host.to_ascii_lowercase()),
+            None => authority.to_ascii_lowercase(),
+        };
+        format!(
+            "{}://{}{}",
+            scheme.to_ascii_lowercase(),
+            normalized_authority,
+            suffix
+        )
+    } else {
+        let host_end = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
+        let (host, suffix) = trimmed.split_at(host_end);
+        format!("{}{}", host.to_ascii_lowercase(), suffix)
+    }
+}
+
 impl AgentProfile {
+    /// Stable recipient fingerprint. `None` for a CLI profile that was never edited and does not
+    /// run in the default WSL distro, whose name is part of it: another distro has other sessions.
+    /// Editing an API profile's endpoint or account in place changes it (also when the edit returns
+    /// to an earlier URL), so saved Teams-derived Q&A history is never replayed to another server
+    /// or account.
+    pub fn destination(&self) -> Option<String> {
+        match &self.backend {
+            // Revision 0 keeps transcripts saved before revisions existed.
+            AgentBackend::Command => {
+                let revision = self.destination_revision;
+                match (&self.environment, self.environment.resolved()) {
+                    (
+                        Environment::Wsl { distro: None },
+                        Environment::Wsl {
+                            distro: Some(distro),
+                        },
+                    ) => Some(format!("cli#{revision}@{distro}")),
+                    _ if revision == 0 => None,
+                    _ => Some(format!("cli#{revision}")),
+                }
+            }
+            AgentBackend::OpenAi { base_url, .. } => {
+                let url = normalize_endpoint_url(base_url);
+                Some(match self.destination_revision {
+                    0 => format!("openai:{url}"),
+                    revision => format!("openai#{revision}:{url}"),
+                })
+            }
+            AgentBackend::Anthropic { .. } => Some(match self.destination_revision {
+                0 => "anthropic".to_owned(),
+                revision => format!("anthropic#{revision}"),
+            }),
+        }
+    }
+
+    /// True when message action runs of this agent get the Teams tools. A CLI agent gets them
+    /// through this flag. For an ACP agent a non-empty flag only records that they are switched on
+    /// in Settings: they are passed over the protocol, and the flag never reaches its arguments.
+    pub fn uses_teams_mcp(&self) -> bool {
+        !self.mcp_config_flag.trim().is_empty()
+    }
+
     pub fn is_command(&self) -> bool {
         matches!(self.backend, AgentBackend::Command)
     }
@@ -108,6 +234,10 @@ impl AgentProfile {
         self.open_session_command = replacement.to_string();
     }
 
+    pub(crate) fn migrate_legacy_presets(&mut self) {
+        self.migrate_open_session_command();
+    }
+
     pub fn claude_wsl() -> Self {
         Self {
             id: "claude".to_string(),
@@ -118,6 +248,7 @@ impl AgentProfile {
             open_session_command: CLAUDE_WSL_OPEN_SESSION.to_string(),
             mcp_config_flag: "--mcp-config".to_string(),
             backend: AgentBackend::Command,
+            destination_revision: 0,
         }
     }
 
@@ -131,6 +262,7 @@ impl AgentProfile {
             open_session_command: windows_terminal("wt.exe -d {cwd} claude --resume {session_id}"),
             mcp_config_flag: "--mcp-config".to_string(),
             backend: AgentBackend::Command,
+            destination_revision: 0,
         }
     }
 
@@ -144,6 +276,7 @@ impl AgentProfile {
             open_session_command: windows_terminal("wt.exe -d {cwd} copilot --resume {session_id}"),
             mcp_config_flag: "--additional-mcp-config".to_string(),
             backend: AgentBackend::Command,
+            destination_revision: 0,
         }
     }
 
@@ -249,6 +382,57 @@ impl AgentProfile {
             open_session_command: COPILOT_WSL_OPEN_SESSION.to_string(),
             mcp_config_flag: "--additional-mcp-config".to_string(),
             backend: AgentBackend::Command,
+            destination_revision: 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn api(base_url: &str, destination_revision: u64) -> AgentProfile {
+        AgentProfile {
+            backend: AgentBackend::OpenAi {
+                base_url: base_url.to_owned(),
+                model: "m".to_owned(),
+                api_key: String::new(),
+            },
+            destination_revision,
+            ..AgentProfile::default()
+        }
+    }
+
+    #[test]
+    fn an_endpoint_edited_back_to_an_earlier_url_is_a_new_destination() {
+        let first = api("https://x.example/v1", 0).destination();
+        assert_eq!(first.as_deref(), Some("openai:https://x.example/v1"));
+        // Host case and a trailing slash do not change where requests go.
+        assert_eq!(api("https://X.example/v1/", 0).destination(), first);
+        // Edited to Y and back to X: two revisions later it no longer matches the old history.
+        let back = api("https://x.example/v1", 2).destination();
+        assert_ne!(back, first);
+        assert_eq!(back.as_deref(), Some("openai#2:https://x.example/v1"));
+        assert_eq!(AgentProfile::default().destination(), None);
+        let edited_cli = AgentProfile {
+            destination_revision: 1,
+            ..AgentProfile::default()
+        };
+        assert_eq!(edited_cli.destination().as_deref(), Some("cli#1"));
+    }
+
+    #[test]
+    fn another_anthropic_account_is_another_destination() {
+        let anthropic = |destination_revision| AgentProfile {
+            backend: AgentBackend::Anthropic {
+                model: "m".to_owned(),
+                api_key: "k".to_owned(),
+            },
+            destination_revision,
+            ..AgentProfile::default()
+        };
+        // Revision 0 still matches the transcripts saved before revisions existed.
+        assert_eq!(anthropic(0).destination().as_deref(), Some("anthropic"));
+        assert_eq!(anthropic(3).destination().as_deref(), Some("anthropic#3"));
     }
 }

@@ -3,23 +3,34 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::invocation::{Invocation, RunPlan};
+use crate::panel_session::lifecycle::{end_tree, stop_in_distro};
+use crate::panel_session::{
+    MAX_STDERR_LINE_BYTES, PanelProcess, TurnReader, in_panel_session, kill_child_process,
+    read_bounded_line_with_limit,
+};
 use crate::parse::{OutputParser, RunEvent};
+use crate::process_tree::ProcessTree;
 use crate::profile::OutputFormat;
 
 const STDERR_TAIL_LINES: usize = 20;
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long what an agent started may keep its output open once the agent itself is gone.
+const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunUpdate {
     Event(RunEvent),
-    Stderr(String),
-    Started(u32),
+    Started {
+        process_id: u32,
+        /// Tells the process from a later one with the same id ([`crate::ProcessMark`]).
+        identity: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,9 +49,16 @@ pub enum RunStatus {
 pub struct RunOutcome {
     pub status: RunStatus,
     pub exit_code: Option<i32>,
+    /// The agent may still run inside its WSL distro: the stop that ends it there failed. The run
+    /// must not be taken as over for anything that needs its session or working directory.
+    pub stop_unconfirmed: bool,
 }
 
-fn command_for(invocation: &Invocation) -> Command {
+pub(crate) fn command_for(invocation: &Invocation) -> Command {
+    #[cfg(test)]
+    if let Some(redirected) = crate::panel_session::wsl_teardown_tests::redirected(invocation) {
+        return command_for(&redirected);
+    }
     let program = crate::catalog::resolve_program(&invocation.program)
         .unwrap_or_else(|| PathBuf::from(&invocation.program));
     let mut command = Command::new(program);
@@ -65,7 +83,74 @@ fn command_for(invocation: &Invocation) -> Command {
     command.kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
+    // Its own process group, so a stop can end what the agent started too (`kill_process_group`).
+    #[cfg(unix)]
+    command.process_group(0);
     command
+}
+
+pub(crate) async fn announce_start(child: &Child, events: &mpsc::UnboundedSender<RunUpdate>) {
+    if let Some(process_id) = child.id() {
+        let identity = process_identity(child).await;
+        let _ = events.send(RunUpdate::Started {
+            process_id,
+            identity,
+        });
+    }
+}
+
+/// When the system says `child` started: no later process with its id has the same.
+#[cfg(windows)]
+pub(crate) async fn process_identity(child: &Child) -> Option<String> {
+    use windows::Win32::Foundation::{FILETIME, HANDLE};
+    use windows::Win32::System::Threading::GetProcessTimes;
+
+    let handle = HANDLE(child.raw_handle()?);
+    let mut created = FILETIME::default();
+    let (mut exited, mut kernel, mut user) = (created, created, created);
+    // SAFETY: `child` owns the handle and outlives the call, which only fills the four times.
+    unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    Some(ticks.to_string())
+}
+
+/// When the system says `child` started: no later process with its id has the same.
+#[cfg(unix)]
+pub(crate) async fn process_identity(child: &Child) -> Option<String> {
+    let script = format!(
+        r#"{}; identity "$1""#,
+        crate::invocation::PROCESS_IDENTITY_FUNCTION
+    );
+    let output = Command::new("sh")
+        .args(["-c", &script, "sh", &child.id()?.to_string()])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), output)
+        .await
+        .ok()?
+        .ok()?;
+    first_line(&output.stdout)
+}
+
+/// Kills the process group `process_id` leads: every command from [`command_for`] leads its own.
+/// Call it before the leader is reaped, so the id cannot have been reused.
+#[cfg(unix)]
+pub(crate) async fn kill_process_group(process_id: u32) {
+    let invocation = Invocation {
+        program: "sh".to_string(),
+        args: [
+            "-c",
+            r#"kill -s KILL -- "-$1" 2>/dev/null; true"#,
+            "sh",
+            &process_id.to_string(),
+        ]
+        .map(String::from)
+        .to_vec(),
+        cwd: None,
+        stdin: None,
+    };
+    run_stop_invocation_within(&invocation, std::time::Duration::from_secs(5)).await;
 }
 
 fn prepend_user_bin(command: &mut Command) {
@@ -85,18 +170,6 @@ fn prepend_user_bin(command: &mut Command) {
     }
 }
 
-#[cfg(windows)]
-fn taskkill_tree(process_id: u32) -> Invocation {
-    Invocation {
-        program: "taskkill".to_string(),
-        args: ["/PID", &process_id.to_string(), "/T", "/F"]
-            .map(String::from)
-            .to_vec(),
-        cwd: None,
-        stdin: None,
-    }
-}
-
 fn failed(message: String, stderr_tail: Vec<String>, exit_code: Option<i32>) -> RunOutcome {
     RunOutcome {
         status: RunStatus::Failed {
@@ -104,23 +177,34 @@ fn failed(message: String, stderr_tail: Vec<String>, exit_code: Option<i32>) -> 
             stderr_tail,
         },
         exit_code,
+        stop_unconfirmed: false,
     }
 }
 
-pub async fn run_stop_invocation(invocation: &Invocation) {
-    run_stop_invocation_within(invocation, STOP_TIMEOUT).await;
+/// Runs a stop helper. True when it started and exited successfully within the time limit.
+pub async fn run_stop_invocation(invocation: &Invocation) -> bool {
+    run_stop_invocation_within(invocation, STOP_TIMEOUT).await
 }
 
-pub async fn run_stop_invocation_within(invocation: &Invocation, limit: std::time::Duration) {
+pub async fn run_stop_invocation_within(
+    invocation: &Invocation,
+    limit: std::time::Duration,
+) -> bool {
     let mut command = command_for(invocation);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Ok(mut child) = command.spawn()
-        && tokio::time::timeout(limit, child.wait()).await.is_err()
-    {
-        let _ = child.kill().await;
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    match tokio::time::timeout(limit, child.wait()).await {
+        Ok(Ok(status)) => status.success(),
+        Ok(Err(_)) => false,
+        Err(_) => {
+            let _ = child.kill().await;
+            false
+        }
     }
 }
 
@@ -137,11 +221,23 @@ pub async fn run(
     stop: oneshot::Receiver<()>,
 ) -> RunOutcome {
     let cleanup = plan.cleanup.clone();
-    let outcome = run_plan(plan, format, events, stop).await;
+    let outcome = if format == OutputFormat::Acp {
+        crate::panel_session::acp::run_oneshot_action(plan, events, stop).await
+    } else {
+        run_plan(plan, format, events, stop).await
+    };
     for path in cleanup {
         let _ = std::fs::remove_file(path);
     }
     outcome
+}
+
+/// How the process of a run came to its end.
+enum Ended {
+    Exited(Option<i32>),
+    Stopped,
+    /// Its output cannot be read any further, so its result will never be known.
+    Unreadable(String),
 }
 
 async fn run_plan(
@@ -165,9 +261,12 @@ async fn run_plan(
             );
         }
     };
-    if let Some(process_id) = child.id() {
-        let _ = events.send(RunUpdate::Started(process_id));
-    }
+    // What the run starts, for its end. In the chat panel the next question may use the same
+    // session and folder, so nothing may be left then. A message action that succeeded may leave
+    // something running on purpose; Stop ends everything for both.
+    let tree = ProcessTree::of(&child, in_panel_session());
+    announce_start(&child, &events).await;
+    let process = PanelProcess::started(&child, &plan.run).await;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
@@ -188,19 +287,21 @@ async fn run_plan(
     });
 
     let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
-    let stderr_task = {
+    let mut stderr_task = {
         let stderr_tail = Arc::clone(&stderr_tail);
-        let events = events.clone();
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut reader = BufReader::new(stderr);
+            let mut line_buf = Vec::new();
+            while let Ok(Some(line)) =
+                read_bounded_line_with_limit(&mut reader, &mut line_buf, MAX_STDERR_LINE_BYTES)
+                    .await
+            {
                 if let Ok(mut tail) = stderr_tail.lock() {
                     if tail.len() == STDERR_TAIL_LINES {
                         tail.pop_front();
                     }
-                    tail.push_back(line.clone());
+                    tail.push_back(line);
                 }
-                let _ = events.send(RunUpdate::Stderr(line));
             }
         })
     };
@@ -208,12 +309,19 @@ async fn run_plan(
     let mut parser = OutputParser::new(format);
     let mut final_text: Option<String> = None;
     let mut failure_message: Option<String> = None;
-    let mut stdout_lines = BufReader::new(stdout).lines();
+    let mut stdout = BufReader::new(stdout);
+    let mut line_buf = Vec::new();
+    let mut turn = TurnReader::default();
     let mut stop_armed = true;
 
+    let mut session_reported = false;
     let mut handle_events = |parsed: Vec<RunEvent>| {
         for event in parsed {
             match &event {
+                // One run is one session. Each report is saved, so repeating it costs the reader.
+                RunEvent::SessionId(_) if std::mem::replace(&mut session_reported, true) => {
+                    continue;
+                }
                 RunEvent::Final(text) => final_text = Some(text.clone()),
                 RunEvent::Failed(message) => failure_message = Some(message.clone()),
                 _ => {}
@@ -222,43 +330,101 @@ async fn run_plan(
         }
     };
 
-    loop {
+    // An agent can close its output and go on working: Stop counts until the process is gone.
+    // It can also go and leave a process behind that keeps the output open.
+    let mut reading = true;
+    let mut exited = None;
+    // False when the end of the agent's own process could not be seen.
+    let mut gone = true;
+    let drained = tokio::time::sleep(OUTPUT_GRACE);
+    tokio::pin!(drained);
+    let ended = loop {
         tokio::select! {
             stop_result = &mut stop, if stop_armed => {
                 if stop_result.is_ok() {
-                    #[cfg(windows)]
-                    if let Some(process_id) = child.id() {
-                        run_stop_invocation(&taskkill_tree(process_id)).await;
-                    }
-                    let _ = child.kill().await;
-                    if let Some(stop_invocation) = &plan.stop {
-                        run_stop_invocation(stop_invocation).await;
-                    }
-                    stdin_task.abort();
-                    stderr_task.abort();
-                    return RunOutcome { status: RunStatus::Stopped, exit_code: None };
+                    break Ended::Stopped;
                 }
                 stop_armed = false;
             }
-            line = stdout_lines.next_line() => match line {
+            line = turn.next_answer_line(&mut stdout, &mut line_buf), if reading => match line {
                 Ok(Some(line)) => handle_events(parser.feed(&line)),
-                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
-                _ => break,
+                Ok(None) => reading = false,
+                Err(error) => break Ended::Unreadable(error.to_string()),
+            },
+            status = child.wait(), if exited.is_none() => {
+                gone = status.is_ok();
+                exited = Some(status.ok().and_then(|status| status.code()));
+                drained.as_mut().reset(tokio::time::Instant::now() + OUTPUT_GRACE);
+            }
+            () = &mut drained, if exited.is_some() => {
+                let unfinished = String::from_utf8_lossy(&line_buf);
+                if !unfinished.is_empty() {
+                    // Counted like a line that was read to its end.
+                    if let Err(error) = turn.count(unfinished.len()) {
+                        break Ended::Unreadable(error.to_string());
+                    }
+                    handle_events(parser.feed(&unfinished));
+                }
+                reading = false;
             }
         }
-    }
+        if let Some(exit_code) = exited
+            && !reading
+        {
+            break Ended::Exited(exit_code);
+        }
+    };
+    let exit_code = match ended {
+        Ended::Exited(exit_code) => exit_code,
+        Ended::Stopped | Ended::Unreadable(_) => {
+            let gone = kill_child_process(&mut child).await;
+            // Also when the agent itself is gone already and only left something that keeps its
+            // output open: its id is no longer known then, its tree still is.
+            let tree_ended = end_tree(Some(&tree), &[]).await;
+            let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended && gone;
+            process.ended(stopped);
+            stdin_task.abort();
+            stderr_task.abort();
+            return RunOutcome {
+                stop_unconfirmed: !stopped,
+                ..match ended {
+                    Ended::Unreadable(message) => failed(message, snapshot(&stderr_tail), None),
+                    _ => RunOutcome {
+                        status: RunStatus::Stopped,
+                        exit_code: None,
+                        stop_unconfirmed: false,
+                    },
+                }
+            };
+        }
+    };
     handle_events(parser.finish());
 
-    let exit_code = child.wait().await.ok().and_then(|status| status.code());
-    let _ = stdin_task.await;
-    let _ = stderr_task.await;
+    // Something the agent left running may hold its pipes: what it has to say is not waited for.
+    stdin_task.abort();
+    if tokio::time::timeout(OUTPUT_GRACE, &mut stderr_task)
+        .await
+        .is_err()
+    {
+        stderr_task.abort();
+    }
     let tail = snapshot(&stderr_tail);
 
     match (exit_code, final_text) {
-        (Some(0), Some(final_text)) => RunOutcome {
-            status: RunStatus::Completed { final_text },
-            exit_code,
-        },
+        (Some(0), Some(final_text)) => {
+            // What a message action left running on purpose (a server it built) stays. In the chat
+            // panel the next question may use the same session, so nothing of this one may.
+            let stopped = !in_panel_session() || {
+                let tree_ended = end_tree(Some(&tree), &[]).await;
+                stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended && gone
+            };
+            process.ended(stopped);
+            RunOutcome {
+                status: RunStatus::Completed { final_text },
+                exit_code,
+                stop_unconfirmed: !stopped,
+            }
+        }
         _ => {
             let message = failure_message
                 .or_else(|| tail.last().cloned())
@@ -266,7 +432,14 @@ async fn run_plan(
                     Some(code) => format!("exited with code {code}"),
                     None => "exited without a result".to_string(),
                 });
-            failed(message, tail, exit_code)
+            // The launcher may have ended without the agent it started in the distro.
+            let tree_ended = !in_panel_session() || (end_tree(Some(&tree), &[]).await && gone);
+            let stopped = stop_in_distro(plan.stop.as_ref(), &[]).await && tree_ended;
+            process.ended(stopped);
+            RunOutcome {
+                stop_unconfirmed: !stopped,
+                ..failed(message, tail, exit_code)
+            }
         }
     }
 }
