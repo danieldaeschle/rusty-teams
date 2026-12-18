@@ -1663,6 +1663,7 @@ fn folded_share_ssrcs(source: &Media, index: usize) -> Option<(u32, Option<u32>)
             && parts.next().is_none()
             && primary != rtx
             && (base..=end).contains(&primary)
+            && (base..=end).contains(&rtx)
         {
             return Some((primary, Some(rtx)));
         }
@@ -2097,6 +2098,24 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_share_keeps_the_base_on_the_carrier_with_numeric_neighbors() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video")
+            .replace("BUNDLE 1 2 5 3 4", "BUNDLE 1 2 5 9 4")
+            .replace("a=mid:3", "a=mid:9")
+            .replace("a=x-multi-stream:2 1 1 1", "a=x-multi-stream:3 5000 80 40");
+        let remote = from_teams_offer(&offer).unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        for (mid, pair) in [
+            ("9", "FID 5000 5040"),
+            ("7", "FID 5080 5120"),
+            ("8", "FID 5160 5200"),
+        ] {
+            let line = browser.media.iter().find(|m| m.mid() == Some(mid)).unwrap();
+            assert_eq!(line.value("ssrc-group"), Some(pair));
+        }
+    }
+
+    #[test]
     fn a_folded_share_keeps_only_the_matching_explicit_retransmission_pair() {
         let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
             "a=x-multi-stream:2 1 1 1",
@@ -2113,6 +2132,22 @@ mod tests {
         assert!(extra.value("ssrc").unwrap().starts_with("6100 "));
         let carrier = browser.media.iter().find(|m| m.mid() == Some("3")).unwrap();
         assert_eq!(carrier.value("ssrc-group"), Some("FID 6000 6050"));
+    }
+
+    #[test]
+    fn a_folded_share_cannot_claim_the_next_stream_as_its_retransmission() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=x-multi-stream:2 6000 100\r\na=ssrc-group:FID 6000 6100",
+        );
+        let remote = from_teams_offer(&offer).unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        for (mid, primary) in [("3", "6000 "), ("3-0", "6100 ")] {
+            let line = browser.media.iter().find(|m| m.mid() == Some(mid)).unwrap();
+            assert!(!line.has("ssrc-group"));
+            assert!(line.values("ssrc").all(|value| value.starts_with(primary)));
+            assert_eq!(line.values("ssrc").count(), 2);
+        }
     }
 
     #[test]
