@@ -3191,7 +3191,7 @@ mod accessibility {
             })
             .unwrap()
         });
-        (handle.into(), host)
+        (handle, host)
     }
 
     fn focused_role(window: &Window) -> serde_json::Value {
