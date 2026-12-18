@@ -661,7 +661,10 @@ pub(crate) fn launcher_prefix(tokens: &[String], program_idx: usize) -> Vec<Stri
         {
             kept.extend([token.clone(), value.clone()]);
             index += 1;
-        } else if token.starts_with('-') && !token.contains('=') && value.is_some() {
+        } else if token.starts_with('-')
+            && !token.contains('=')
+            && value.is_some_and(|value| !LAUNCHER_FLAGS.contains(&value.as_str()))
+        {
             // What follows an option the app does not know may be its value: it goes with it.
             index += 1;
         }
@@ -1734,6 +1737,10 @@ mod tests {
         assert_eq!(
             launcher_prefix(&tokens("npx --foo -y claude"), 3),
             ["-y", "claude"]
+        );
+        assert_eq!(
+            launcher_prefix(&tokens("pnpm --foo dlx claude"), 3),
+            ["dlx", "claude"]
         );
     }
 }

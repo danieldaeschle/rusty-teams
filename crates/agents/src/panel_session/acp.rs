@@ -241,8 +241,9 @@ const PROGRAM_UNATTENDED_FLAGS: [(&[&str], &str, bool); 3] = [
 ];
 
 /// The arguments of an agent without the options that switch its permission requests off. The
-/// panel answers those of an ACP agent, and can only refuse what it is asked; an agent that runs
-/// once per question has nobody to ask, and then does not act.
+/// panel answers those of an ACP agent, and can only refuse what it is asked. An agent that runs
+/// once per question has nobody to ask; what it then does unasked is its own default, which no
+/// option of the panel changes.
 pub(crate) fn without_unattended_flags(program: &str, args: Vec<String>) -> Vec<String> {
     let mut kept = Vec::with_capacity(args.len());
     let mut args = args.into_iter().peekable();

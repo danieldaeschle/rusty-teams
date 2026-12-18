@@ -110,6 +110,9 @@ pub async fn ask_chat(
         match next_turn(&profile, agents::CHAT_ASK_SYSTEM, &messages, &specs).await? {
             ChatReply::Text(text) => return Ok(with_warning(text, warning)),
             ChatReply::Tools { text, calls } => {
+                if calls.len() > MAX_CALLS_PER_REPLY {
+                    return Err("stopped after too many tool calls".to_owned());
+                }
                 messages.push(ChatMessage::assistant(text, calls.clone()));
                 for call in calls {
                     // Every call needs an answer, also one that is not run.
@@ -202,6 +205,9 @@ pub async fn run_chat(
                 };
             }
             Ok(ChatReply::Tools { text, calls }) => {
+                if calls.len() > MAX_CALLS_PER_REPLY {
+                    return failed("stopped after too many tool calls".to_owned());
+                }
                 messages.push(ChatMessage::assistant(text, calls.clone()));
                 for call in calls {
                     // Every call needs an answer, also one that is not run.
@@ -228,6 +234,9 @@ pub async fn run_chat(
 /// How many tool calls one question may run. A call past that is answered with an error and not
 /// run, so the model can still answer with what it has.
 const MAX_TOOL_CALLS: usize = 64;
+/// No model asks for this many at once. A reply that does ends the question: answering each
+/// call, step after step, would itself grow without a sensible limit.
+const MAX_CALLS_PER_REPLY: usize = 256;
 /// How much of the tool results of one question is kept: more than the longest meeting
 /// transcript, and little enough to hold and to send with every further step. Without a limit an
 /// API server could fill the memory by asking for large reads again and again.
