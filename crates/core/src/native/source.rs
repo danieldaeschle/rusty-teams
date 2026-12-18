@@ -282,14 +282,20 @@ impl<'a> NativeChats<'a> {
 
     async fn learn_profiles(&self, user_ids: &[String]) {
         let scope = self.session.tenant();
-        let stale = take_stale_profiles(scope);
+        let refetch = take_stale_profiles(scope);
+        let stale: Vec<String> = refetch
+            .saved
+            .iter()
+            .chain(&refetch.retries)
+            .cloned()
+            .collect();
         let unknown = profiles_to_learn(scope, user_ids, &stale);
         if unknown.is_empty() {
             return;
         }
         let lookup = UserProfiles::new(self.session);
         let Ok(mut profiles) = lookup.fetch(&unknown).await else {
-            retry_later(scope, stale);
+            give_back(scope, refetch);
             return;
         };
         let missing: Vec<String> = unknown
@@ -327,7 +333,7 @@ impl<'a> NativeChats<'a> {
             }
             retry_later(scope, missing);
         } else {
-            mark_unfound(&mut known, unknown, &stale);
+            mark_unfound(&mut known, unknown, &refetch.saved);
         }
         for profile in profiles {
             known.insert(profile.user_id.clone(), Some(profile));
@@ -478,16 +484,35 @@ pub fn refresh_saved_profiles(guest_tenant: Option<&str>) {
         .insert(guest_tenant.map(str::to_owned));
 }
 
-fn take_stale_profiles(scope: Option<&str>) -> Vec<String> {
+/// What an org's lookup refetches after its sync.
+#[derive(Debug, Default)]
+struct Refetch {
+    /// Saved profiles; one the lookup no longer finds becomes unknown.
+    saved: Vec<String>,
+    /// This org's failed lookups; finding nobody keeps another org's profile.
+    retries: Vec<String>,
+}
+
+fn take_stale_profiles(scope: Option<&str>) -> Refetch {
     let scope = scope.map(str::to_owned);
     if !REFRESH_DUE.lock().unwrap().remove(&scope) {
-        return Vec::new();
+        return Refetch::default();
     }
-    let mut stale: Vec<String> = STALE_PROFILES.lock().unwrap().drain().collect();
-    if let Some(retries) = RETRIES.lock().unwrap().remove(&scope) {
-        stale.extend(retries);
+    Refetch {
+        saved: STALE_PROFILES.lock().unwrap().drain().collect(),
+        retries: RETRIES
+            .lock()
+            .unwrap()
+            .remove(&scope)
+            .map(|ids| ids.into_iter().collect())
+            .unwrap_or_default(),
     }
-    stale
+}
+
+/// After a failed request: saved profiles go back to every org, retries stay with this one.
+fn give_back(scope: Option<&str>, refetch: Refetch) {
+    STALE_PROFILES.lock().unwrap().extend(refetch.saved);
+    retry_later(scope, refetch.retries);
 }
 
 fn retry_later(scope: Option<&str>, user_ids: Vec<String>) {
@@ -796,13 +821,40 @@ mod tests {
         let guest = "retry-test-guest".to_owned();
         super::retry_later(a, vec![guest.clone()]);
         super::refresh_saved_profiles(b);
-        assert!(!super::take_stale_profiles(b).contains(&guest));
+        assert!(!super::take_stale_profiles(b).retries.contains(&guest));
         assert!(
-            super::take_stale_profiles(a).is_empty(),
+            super::take_stale_profiles(a).retries.is_empty(),
             "the retry waits for its own org's sync"
         );
         super::refresh_saved_profiles(a);
-        assert!(super::take_stale_profiles(a).contains(&guest));
+        let for_a = super::take_stale_profiles(a);
+        assert_eq!(for_a.retries, vec![guest.clone()]);
+        assert!(
+            !for_a.saved.contains(&guest),
+            "finding nobody must not wipe a retry's profile"
+        );
+    }
+
+    #[test]
+    fn a_failed_request_shares_saved_profiles_again_and_keeps_its_retries() {
+        let _stale = STALE_LOCK.lock().unwrap();
+        let (a, b) = (Some("give-back-test-org-a"), Some("give-back-test-org-b"));
+        let (saved, retry) = (
+            "give-back-test-saved".to_owned(),
+            "give-back-test-retry".to_owned(),
+        );
+        super::give_back(
+            a,
+            super::Refetch {
+                saved: vec![saved.clone()],
+                retries: vec![retry.clone()],
+            },
+        );
+        super::refresh_saved_profiles(b);
+        let for_b = super::take_stale_profiles(b);
+        assert!(for_b.saved.contains(&saved) && !for_b.retries.contains(&retry));
+        super::refresh_saved_profiles(a);
+        assert_eq!(super::take_stale_profiles(a).retries, vec![retry]);
     }
 
     #[test]
@@ -835,10 +887,11 @@ mod tests {
         super::refresh_saved_profiles(None);
         assert!(
             super::take_stale_profiles(None)
+                .saved
                 .iter()
                 .any(|id| id == "cache-test-bot")
         );
-        assert!(super::take_stale_profiles(None).is_empty());
+        assert!(super::take_stale_profiles(None).saved.is_empty());
         let rosters = super::ROSTERS.lock().unwrap();
         let (version, members) = &rosters["19:cache-test@thread.v2"];
         assert_eq!(
