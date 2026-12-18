@@ -30,6 +30,7 @@ cask "rusty-teams" do
         "~/Library/Application Support/RustyTeams*",
         "~/Library/Caches/ms-teams-linux*",
         "~/Library/Caches/RustyTeams*",
+        "~/Library/LaunchAgents/app.rusty-teams.teams*.plist",
         "~/Library/Preferences/app.rusty-teams.teams.plist",
         "~/Library/Preferences/org.rusty-teams.teams.plist",
       ],
