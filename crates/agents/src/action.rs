@@ -60,9 +60,10 @@ pub(crate) fn is_cursor_unattended_flag(program: &str, flag: &str) -> bool {
 /// Options with which an agent picks a session itself: the newest one of the folder, or one by
 /// name. Every chat asks from the same folder, so that would be another chat's. With `true` the
 /// option may be followed by the session's name.
-const SESSION_FLAGS: [(&str, bool); 3] = [
+const SESSION_FLAGS: [(&str, bool); 4] = [
     ("--resume", true),
     ("--session", true),
+    ("--session-file", true),
     ("--continue", false),
 ];
 /// The same, for the short forms of one program.
@@ -74,7 +75,8 @@ const PROGRAM_SESSION_FLAGS: [(&[&str], &str, bool); 9] = [
         "-r",
         true,
     ),
-    (&["claude", "opencode", "qwen", "kimi"], "-c", false),
+    // Kimi's `-c` is its prompt.
+    (&["claude", "opencode", "qwen"], "-c", false),
     (&["kimi"], "-C", false),
     (&["kimi"], "-S", true),
     (&["openhands"], "--last", false),

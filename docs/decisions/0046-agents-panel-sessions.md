@@ -43,6 +43,11 @@ The chat Agents panel uses protocol-native persistent sessions:
 - A known agent that runs once per question loses the options with which it picks a session itself (`--resume`, `--continue`): every chat asks from the same folder, so the newest session there may be another chat's.
 - A Claude Code command with `--settings` is refused in the panel, like a Codex command that picks a profile or provider: the panel cannot pass a settings file on, which may allow tools, and without it the chat could go to another address than the one the file names.
 - A launcher's options that say where the program comes from (`uvx --from`, `--with`, `--python`, an index or registry) are kept; other options the app does not know are dropped.
+- Kimi is asked over ACP (`kimi acp`) in the panel, also when its command is a one-shot `kimi --print`: that mode approves every tool call itself.
+- A user whose "Write with" agent is an API agent at plain `http://` on another computer is not moved to the Agents panel on upgrade, because the panel refuses such an address.
+- What continues a command's session runs on the system that started it. If the agent now points at another WSL distribution (the default one changed, say), the continuation is refused.
+- Opening a run's session in a terminal cancels the wakeup it scheduled: the session is the user's from then on.
+- Not changed, as on `main`: Retry of failed draft feedback asks with the original message again, and a program is looked up on Windows as before.
 - Stopping a run that the app was about to resume after a restart is saved as not stopped until its old process is confirmed gone.
 - A session is not opened in a terminal while a run still works in it, and Retry starts only after the old process is confirmed gone.
 - A Build action's ACP file permissions are granted only for paths whose containment in the working folder is verified on the host filesystem, symlinks included. A working folder inside WSL cannot be verified from Windows, so such requests are denied.

@@ -216,12 +216,28 @@ pub async fn run_chat(
                         continue;
                     }
                     let _ = events.send(RunUpdate::Event(RunEvent::Step(call.name.clone())));
-                    let result = match &session {
-                        Some(session) => session
-                            .call(&call.name, &call.arguments)
-                            .await
-                            .map_or_else(|error| error, untrusted),
-                        None => "tools are not available".to_owned(),
+                    let asked = async {
+                        match &session {
+                            Some(session) => session
+                                .call(&call.name, &call.arguments)
+                                .await
+                                .map_or_else(|error| error, untrusted),
+                            None => "tools are not available".to_owned(),
+                        }
+                    };
+                    tokio::pin!(asked);
+                    // Stop ends the run here too: no later call of the reply, a write say, is
+                    // started after it.
+                    let result = tokio::select! {
+                        biased;
+                        stopped = &mut stop, if stop_armed => {
+                            if stopped.is_ok() {
+                                return RunOutcome { status: RunStatus::Stopped, exit_code: None, stop_unconfirmed: false };
+                            }
+                            stop_armed = false;
+                            asked.await
+                        }
+                        result = &mut asked => result,
                     };
                     messages.push(ChatMessage::tool(call.id, budget.keep(result)));
                 }

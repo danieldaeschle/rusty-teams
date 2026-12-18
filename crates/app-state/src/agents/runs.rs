@@ -1110,7 +1110,10 @@ impl AgentRuns {
             return;
         }
         self.open_when_stopped(run, cx, |runs, run, cx| {
-            runs.open_terminal(run, cx);
+            if runs.open_terminal(run, cx) {
+                // The session is the user's now: a wakeup would start the agent beside them.
+                runs.cancel_wakeup(&run.session_id, cx);
+            }
         });
     }
 
@@ -1142,6 +1145,7 @@ impl AgentRuns {
         if !self.open_terminal(run, cx) {
             return;
         }
+        self.cancel_wakeup(&run.session_id, cx);
         let waiting = self.lanes.drain_waiting(&run.session_id);
         for run_id in &waiting {
             if let Some(waiting_run) = self.run_mut(*run_id) {
@@ -1250,7 +1254,13 @@ impl AgentRuns {
         } else {
             let started = self.started_run_of(run);
             let acp = started.is_acp() || profile.output == agents::OutputFormat::Acp;
-            !acp || launched_like(started, profile)
+            // A command's session is on the system that started it: another distribution, say
+            // after the default one changed, has no such session and must not get the prompt.
+            let same_system = started
+                .launched_as
+                .as_ref()
+                .is_none_or(|launched| launched.environment == profile.environment.resolved());
+            same_system && (!acp || launched_like(started, profile))
         };
         if compatible {
             Ok(())

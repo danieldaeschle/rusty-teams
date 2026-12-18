@@ -167,6 +167,9 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
             .collect();
         if program_name == "agy" {
             build_agy_acp_args(&filtered)
+        } else if program_name == "kimi" {
+            // Also for a one-shot `kimi --print` command: none of its options is for the server.
+            vec!["acp".to_owned()]
         } else {
             without_unattended_flags(&program_name, filtered)
         }
@@ -234,8 +237,10 @@ const UNATTENDED_VALUE_FLAGS: [&str; 5] = [
 
 /// The same for the short forms and the options of one program only, and whether they take a
 /// value: another program's `-y` or `-a` is its own (`gemini --help`, `kiro-cli chat --help`).
-const PROGRAM_UNATTENDED_FLAGS: [(&[&str], &str, bool); 3] = [
-    (&["gemini", "qwen"], "-y", false),
+const PROGRAM_UNATTENDED_FLAGS: [(&[&str], &str, bool); 5] = [
+    (&["gemini", "qwen", "kimi"], "-y", false),
+    (&["kimi"], "--yes", false),
+    (&["kimi"], "--afk", false),
     (&["gemini", "qwen"], "--allowed-tools", true),
     (&["kiro-cli", "kiro", "q"], "-a", false),
 ];

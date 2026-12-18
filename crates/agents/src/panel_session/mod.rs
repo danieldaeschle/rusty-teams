@@ -497,11 +497,21 @@ const ACP_SUBCOMMAND_PROGRAMS: [&str; 7] = [
 ];
 
 /// Programs that run the package or program named after them.
-const LAUNCHERS: [&str; 9] = [
-    "bun", "bunx", "env", "npm", "npx", "pnpm", "pnpx", "uvx", "yarn",
+const LAUNCHERS: [&str; 10] = [
+    "bun",
+    "bunx",
+    "env",
+    "flatpak-spawn",
+    "npm",
+    "npx",
+    "pnpm",
+    "pnpx",
+    "uvx",
+    "yarn",
 ];
 /// Launcher flags that take no separate value token.
-const LAUNCHER_FLAGS: [&str; 12] = [
+const LAUNCHER_FLAGS: [&str; 13] = [
+    "--host",
     "-y",
     "--yes",
     "-q",
@@ -518,11 +528,13 @@ const LAUNCHER_FLAGS: [&str; 12] = [
 /// Launcher flags that consume the following token as their own argument. Those that say where
 /// the program comes from (`uvx --from kimi-cli kimi`) are among them: without them the launcher
 /// would fetch whatever package has the program's name.
-const LAUNCHER_VALUE_FLAGS: [&str; 12] = [
+const LAUNCHER_VALUE_FLAGS: [&str; 14] = [
     "-p",
     "--package",
     "-u",
     "--unset",
+    "--env",
+    "--directory",
     "--from",
     "--with",
     "--python",
@@ -590,10 +602,11 @@ pub(crate) use acp::without_unattended_flags;
 
 fn is_launcher_word(token: &str) -> bool {
     let variable = !token.starts_with('-') && token.contains('=');
-    variable
-        || LAUNCHER_FLAGS.contains(&token)
-        || token.starts_with("--package=")
-        || token.starts_with("--unset=")
+    // An option the app knows, written with its value (`--from=kimi-cli`).
+    let with_value = token
+        .split_once('=')
+        .is_some_and(|(name, _)| name.starts_with("--") && LAUNCHER_VALUE_FLAGS.contains(&name));
+    variable || LAUNCHER_FLAGS.contains(&token) || with_value
 }
 
 /// How to read a launcher option the app does not know.
@@ -753,8 +766,11 @@ pub fn detect_panel_protocol(profile: &AgentProfile) -> PanelProtocol {
     // an argument value (`python acp` runs a script, `python -m acp` a module), and an `--acp`
     // after `--` or after the prompt is text the program receives, so the command stays one-shot.
     // A custom adapter is chosen explicitly with `OutputFormat::Acp`.
+    // Kimi answers every request of a one-shot run itself (`--print` implies it), so the panel
+    // talks to it over ACP, where the panel is asked.
     if program == "agy"
         || program == "copilot"
+        || program == "kimi"
         || (ACP_SUBCOMMAND_PROGRAMS.contains(&program.as_str())
             && tokens
                 .get(program_idx + 1)
@@ -1827,8 +1843,36 @@ mod tests {
             asked("npx -y opencode-ai run --continue {prompt}"),
             "npx -y opencode-ai run hi"
         );
+        assert_eq!(
+            asked("uvx --from=kimi-cli --python=3.12 kimi --yes -p {prompt}"),
+            "uvx --from=kimi-cli --python=3.12 kimi -p hi"
+        );
+        assert_eq!(
+            launcher_prefix(
+                &tokens("npx -y --registry=https://npm.example @openai/codex"),
+                3
+            ),
+            ["-y", "--registry=https://npm.example", "@openai/codex"]
+        );
+        assert_eq!(
+            asked("flatpak-spawn --host --env=A=1 gemini --yolo -p {prompt}"),
+            "flatpak-spawn --host --env=A=1 gemini -p hi"
+        );
         assert_eq!(asked("uvx kimi-cli -C -p {prompt}"), "uvx kimi-cli -p hi");
-        assert_eq!(asked("kimi -c -S abc -p {prompt}"), "kimi -p hi");
+        // Kimi's `-c` is its prompt, `-C` its last session.
+        assert_eq!(asked("kimi -C -S abc -c {prompt}"), "kimi -c hi");
+        assert_eq!(
+            asked("gemini --session-file old.json -p {prompt}"),
+            "gemini -p hi"
+        );
+        // In the panel Kimi is asked over ACP, whatever its command says.
+        let kimi = commanded("uvx --from kimi-cli kimi --print --yolo -p {prompt}");
+        assert_eq!(detect_panel_protocol(&kimi.profile), PanelProtocol::Acp);
+        let inv = acp::build_acp_invocation(&kimi).unwrap();
+        assert_eq!(
+            format!("{} {}", inv.program, inv.args.join(" ")),
+            "uvx --from kimi-cli kimi acp"
+        );
         assert_eq!(asked("qwen -c -p {prompt}"), "qwen -p hi");
         assert_eq!(
             asked("cursor-agent resume abc -p {prompt}"),

@@ -168,8 +168,14 @@ impl AgentSettings {
         for action in &mut settings.actions {
             action.migrate_defaults();
         }
+        // Not when the panel would refuse that profile: plain `http://` to another computer is
+        // still used by «Write with», and the user keeps what worked.
         let migrated = settings
             .write_with_profile()
+            .filter(|profile| {
+                !matches!(&profile.backend, crate::AgentBackend::OpenAi { base_url, .. }
+                    if crate::is_non_loopback_http(base_url))
+            })
             .map(|profile| profile.id.clone());
         if !had_switch && let Some(agent_id) = migrated {
             settings.show_agents_instead_of_copilot = true;
@@ -539,6 +545,15 @@ mod tests {
         let loaded = AgentSettings::from_json(old).unwrap();
         assert!(loaded.show_agents_instead_of_copilot);
         assert_eq!(loaded.chat_agent_id, "ollama");
+
+        // The panel refuses plain http to another computer, so such a profile is left where it
+        // works.
+        let lan = old.replace("127.0.0.1", "192.168.1.50");
+        assert!(
+            !AgentSettings::from_json(&lan)
+                .unwrap()
+                .show_agents_instead_of_copilot
+        );
 
         // Once saved, an explicit off stays off.
         let mut switched_off = loaded.clone();
