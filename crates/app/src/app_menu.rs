@@ -116,7 +116,7 @@ fn app_state(cx: &App) -> Option<Entity<AppState>> {
 
 /// Brings the main window up, then opens settings in it. The second step is deferred
 /// so a main window reopened from the tray exists and listens before the event fires.
-fn open_settings(section: SettingsSection, cx: &mut App) {
+pub(crate) fn open_settings(section: SettingsSection, cx: &mut App) {
     let Some(state) = app_state(cx) else {
         return;
     };

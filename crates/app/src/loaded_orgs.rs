@@ -383,6 +383,9 @@ impl MainRoot {
         let orgs = handle(cx).expect("loaded orgs are installed before the main window");
         let state = orgs.read(cx).shown().clone();
         let shell = cx.new(|cx| AppShell::new(state.clone(), open_target, startup, window, cx));
+        if std::env::var_os("RT_SHOT_AGENTS").is_some() {
+            crate::app_menu::open_settings(crate::settings_section::SettingsSection::Agents, cx);
+        }
         orgs.update(cx, |orgs, cx| orgs.follow_call(cx));
         let root = MainRoot {
             shells: vec![(state, shell.clone())],
