@@ -130,7 +130,7 @@ pub use presence::{
 };
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,
-    reaction_glyph_for_key, reaction_key, reaction_keys,
+    is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys,
 };
 pub use read_horizon::ReadHorizon;
 pub use realtime::{

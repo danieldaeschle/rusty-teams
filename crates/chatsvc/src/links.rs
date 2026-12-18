@@ -134,7 +134,12 @@ fn is_media_object_view(url: &str) -> bool {
         parsed.query().is_none()
             && parsed.fragment().is_none()
             && view.is_some_and(|(id, view)| {
-                !id.is_empty() && !id.contains('/') && ARRIVAL_EMOJI_VIEWS.contains(&view)
+                // An object id is letters, digits and dashes; nothing a host could decode to `/`.
+                !id.is_empty()
+                    && id
+                        .chars()
+                        .all(|character| character.is_ascii_alphanumeric() || character == '-')
+                    && ARRIVAL_EMOJI_VIEWS.contains(&view)
             })
     })
 }
@@ -344,6 +349,7 @@ mod tests {
             "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a/views/imgo?url=https%3A%2F%2Fexample.com",
             "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/x/../../../urlp/v1/url/image/original/views/imgo",
             "https://eu.asm.skype.com/v1/objects/a/views/imgpsh_fullsize",
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/a%2F..%2F..%2Furlp%2Fv1%2Furl%2Fimage/views/imgo",
             "https://eu.asm.skype.com/v1/objects/a/views/original",
         ] {
             assert!(!is_org_emoji_image(beyond_the_view), "{beyond_the_view}");

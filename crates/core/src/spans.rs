@@ -775,12 +775,15 @@ fn graph_emoji_image(id: &str, name: &str) -> Option<String> {
     Some(chatsvc::custom_emoji(&format!("{name};{object}"))?.image_url())
 }
 
-/// The glyph of a standard Teams emoji, by id. `None` when the glyph only stands in for it
-/// (`stingray` is listed as 🙂) or is a Teams code like `(oreo)`.
+/// The glyph of a standard Teams emoji, by id: its first name, or a person with skin tones such as
+/// `yes` (👍). `None` when the glyph only stands in for it (`stingray` is listed as 🙂) or is a
+/// Teams code like `(oreo)`.
 fn standard_glyph(id: &str) -> Option<String> {
     chatsvc::reaction_glyph_for_key(id)
         .filter(|glyph| !glyph.is_ascii())
-        .filter(|glyph| chatsvc::reaction_key(glyph).as_deref() == Some(id))
+        .filter(|glyph| {
+            chatsvc::reaction_key(glyph).as_deref() == Some(id) || chatsvc::is_diverse_emoji(id)
+        })
 }
 
 fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {

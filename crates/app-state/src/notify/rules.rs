@@ -103,6 +103,9 @@ pub enum ChatKind {
     Channel { team: String, channel: String },
 }
 
+/// As many as the inline images a new message may fetch on arrival (`MAX_ARRIVAL_PREVIEWS`).
+const MAX_ARRIVAL_PICTURES: usize = 4;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
     Text(String),
@@ -127,11 +130,15 @@ impl Preview {
         }
     }
 
-    /// The emoji pictures a toast may fetch although nobody opened the chat yet.
+    /// The emoji pictures a toast may fetch although nobody opened the chat yet: the first few
+    /// different ones, about what its two lines show.
     pub fn arrival_pictures(&self) -> Vec<ImageRef> {
+        let mut seen = std::collections::HashSet::new();
         self.emoji()
             .iter()
             .filter(|emoji| chatsvc::is_org_emoji_image(&emoji.url))
+            .filter(|emoji| seen.insert(emoji.url.as_str()))
+            .take(MAX_ARRIVAL_PICTURES)
             .map(|emoji| ImageRef {
                 id: String::new(),
                 url: emoji.url.clone(),
@@ -458,6 +465,33 @@ mod tests {
             .map(|picture| picture.url)
             .collect();
         assert_eq!(fetched, [org]);
+    }
+
+    #[test]
+    fn a_toast_fetches_a_few_different_emoji_pictures() {
+        let emoji: Vec<_> = ["a", "a", "b", "c", "d", "e"]
+            .iter()
+            .enumerate()
+            .map(|(index, object)| PreviewEmoji {
+                range: index..index + 1,
+                url: chatsvc::custom_emoji(&format!("x;0-demo-d2-{object}"))
+                    .unwrap()
+                    .image_url(),
+            })
+            .collect();
+        let preview = Preview::EmojiText(TextPreview {
+            text: "abcdef".into(),
+            emoji,
+        });
+        let fetched: Vec<_> = preview
+            .arrival_pictures()
+            .into_iter()
+            .map(|picture| picture.url.rsplit('/').nth(2).unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            fetched,
+            ["0-demo-d2-a", "0-demo-d2-b", "0-demo-d2-c", "0-demo-d2-d"]
+        );
     }
 
     #[test]

@@ -51,6 +51,8 @@ struct BodyParts {
     images: usize,
     gifs: usize,
     org_emoji: Vec<PreviewEmoji>,
+    /// A reply quote goes to other people as Teams writes it: a standard emoji keeps its `:name:`.
+    quoting: bool,
 }
 
 /// An org emoji in a preview: where its `:name:` stands in the text, and its picture.
@@ -105,7 +107,10 @@ pub fn quote_preview(html: &str, attachments: &[AttachmentInfo]) -> String {
     if html.contains("<video") {
         return String::new();
     }
-    let mut parts = BodyParts::default();
+    let mut parts = BodyParts {
+        quoting: true,
+        ..BodyParts::default()
+    };
     collect(&html_to_spans(html), &mut parts);
     if let Some(text) = collapse(&parts.text) {
         return text;
@@ -183,7 +188,7 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
             Span::Mention { name, .. } => parts.text.push_str(name),
             Span::CustomEmoji {
                 glyph: Some(glyph), ..
-            } => parts.text.push_str(glyph),
+            } if !parts.quoting => parts.text.push_str(glyph),
             Span::CustomEmoji { name, url, .. } => {
                 let start = parts.text.len();
                 parts.text.push(':');
@@ -491,6 +496,8 @@ mod tests {
         assert_eq!(preview_text(graph).as_deref(), Some("All done 🐢"));
         let teams = r#"<p>ok <img itemtype="http://schema.skype.com/CustomEmoji" itemid="yes-tone2" alt="Yes" src="https://example.com/yes.png"></p>"#;
         assert_eq!(preview_text(teams).as_deref(), Some("ok 👍🏼"));
+        let untoned = teams.replace("yes-tone2", "yes");
+        assert_eq!(preview_text(&untoned).as_deref(), Some("ok 👍"));
     }
 
     #[test]
@@ -595,6 +602,9 @@ mod tests {
     fn quote_previews_follow_teams_labels() {
         let image = r#"<p><img src="https://graph.microsoft.com/v1.0/chats/19:x/messages/1/hostedContents/aWQ9/$value" alt="image"></p>"#;
         assert_eq!(quote_preview(image, &[]), "\u{1F4F7}");
+        // Other people see the quote: a standard emoji stays as Teams wrote it.
+        let emoji = r#"<p>ok <customemoji id="tortoise" alt="Tortoise" source="https://example.com/t.png"></customemoji></p>"#;
+        assert_eq!(quote_preview(emoji, &[]), "ok :Tortoise:");
         assert_eq!(quote_preview("<p>see</p><img src=\"x\">", &[]), "see");
         let body = r#"<attachment id="a1"></attachment>"#;
         assert_eq!(
