@@ -207,6 +207,8 @@ pub struct AppState {
     pub org_unread: HashMap<String, HashSet<String>>,
     /// Tenant ids of the other orgs that refuse to renew their session until the user signs in.
     pub org_sign_in: HashSet<String>,
+    /// Tenant ids of guest orgs that removed the account; a later org list leaves them out.
+    pub gone_orgs: HashSet<String>,
     /// Whether the window shows this state's org. The others stay loaded behind it.
     pub shown: bool,
     /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
@@ -228,6 +230,8 @@ pub struct AppState {
     pub dismissed_absence_notices: std::collections::HashSet<String>,
     pub followed_changes: Vec<(String, String)>,
     pub keep_unread: Option<String>,
+    /// The main window shows a page such as the calendar in place of the selected conversation.
+    pub conversation_covered: bool,
     pub restorable_deletes: crate::restorable_deletes::RestorableDeletes,
     pub typing: TypingState,
     typing_timer_running: bool,
@@ -483,6 +487,7 @@ impl AppState {
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
             org_sign_in: HashSet::new(),
+            gone_orgs: HashSet::new(),
             shown: true,
             org_opener: None,
             call_elsewhere: false,
@@ -500,6 +505,7 @@ impl AppState {
             dismissed_absence_notices: Default::default(),
             followed_changes: Vec::new(),
             keep_unread: None,
+            conversation_covered: false,
             restorable_deletes: Default::default(),
             typing: TypingState::default(),
             typing_timer_running: false,
@@ -1326,10 +1332,20 @@ impl AppState {
         let selection = jump.selection.clone();
         self.pending_jump = Some(jump);
         if self.selection.as_ref() == Some(&selection) {
+            if self.close_pages() {
+                cx.emit(AppEvent::Sidebar);
+                cx.notify();
+            }
             cx.emit(AppEvent::Jump);
         } else {
             self.select(selection, cx);
         }
+    }
+
+    fn close_pages(&mut self) -> bool {
+        let left_quick_view = self.quick_view.take().is_some();
+        let left_manage_team = self.manage_team.take().is_some();
+        left_quick_view || left_manage_team
     }
 
     fn on_done(
@@ -1657,7 +1673,8 @@ impl AppState {
         let chat = self.store.chat(conversation_id).ok().flatten();
         let was_unread = Self::writes_read_horizon(chat.as_ref());
         let last_message_at = chat.and_then(|chat| chat.last_message_at).unwrap_or(now);
-        let _ = self.store.mark_chat_read(conversation_id, now);
+        // Read up to what the receipt says, not now: a message the receipt misses stays unread.
+        let _ = self.store.mark_chat_read(conversation_id, last_message_at);
         self.reload_sidebar(cx);
         if let Some(session) = self.personal_session.clone() {
             // A chat that already looked read has no new receipt, but a receipt that failed on
@@ -1844,10 +1861,9 @@ impl AppState {
         self.cancel_prejoin(cx);
         self.call_end = None;
         let was_drafting = std::mem::take(&mut self.new_chat);
-        let left_quick_view = self.quick_view.take().is_some();
-        let left_manage_team = self.manage_team.take().is_some();
+        let left_page = self.close_pages();
         if !was_drafting && self.selection.as_ref() == Some(&selection) {
-            if left_quick_view || left_manage_team {
+            if left_page {
                 cx.emit(AppEvent::Sidebar);
                 cx.notify();
             }
@@ -2153,6 +2169,7 @@ impl AppState {
             BackendEvent::GuestOrgRefused(tenant_id) => {
                 self.leave_refused_guest_org(&tenant_id, cx)
             }
+            BackendEvent::OrgGone(org_id) => self.org_gone(&org_id, cx),
             BackendEvent::OrgSignIn { org_id, needed } => {
                 let changed = if needed {
                     self.org_sign_in.insert(org_id)
@@ -2646,6 +2663,21 @@ mod tests {
         assert!(!state.custom_emoji_loading());
         assert!(state.custom_emoji_engine(refresh + minute / 4).is_none());
         assert!(state.custom_emoji_engine(refresh + minute / 2).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_in_the_selected_chat_closes_the_page_over_it(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.selection = Some(Selection::Chat("chat".into()));
+            state.quick_view = Some(super::QuickView::Saved);
+            state.jump_to_message(Selection::Chat("chat".into()), "message".into(), cx);
+        });
+        app.read_with(cx, |state, _| {
+            assert_eq!(state.quick_view, None);
+            assert!(state.pending_jump.is_some());
+        });
     }
 
     #[gpui_kit::test]

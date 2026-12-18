@@ -639,6 +639,7 @@ calls:
     moving_main: "正在將您移回主會議"
     moving_room: "正在將您移至 %{room}"
     service_unreachable: "無法連線至 Teams 通話服務。請檢查網路連線並再試一次。"
+    sign_in_needed: "Microsoft 要求您重新登入，才能使用通話和會議。"
     captions_no_chat: "此通話沒有可用於字幕和錄製的聊天"
     mic_default_fallback: "分享系統音效時無法擷取所選麥克風，改用預設麥克風"
     mic_unavailable_sharing: "分享系統音效時無法擷取麥克風，其他人暫時聽不到您的聲音"
@@ -1901,6 +1902,16 @@ fun_picker:
   recent: 最近使用
   custom: 自訂
   all_emojis: 所有表情符號
+  category:
+    smileys: 笑臉和情緒
+    people: 人物和身體
+    animals: 動物和自然
+    food: 食物和飲料
+    travel: 旅遊和地點
+    activities: 活動
+    objects: 物品
+    symbols: 符號
+    flags: 旗幟
   search_emoji: 搜尋表情符號
   search_gifs: 搜尋 GIF
   search_stickers: 搜尋貼圖

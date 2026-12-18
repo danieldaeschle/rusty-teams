@@ -639,6 +639,7 @@ calls:
     moving_main: "Moving you back to the main meeting"
     moving_room: "Moving you to %{room}"
     service_unreachable: "Could not reach the Teams calling service. Check your connection and try again."
+    sign_in_needed: "Microsoft asks you to sign in again before you can use calls and meetings."
     captions_no_chat: "This call has no chat for the captions and the recording"
     mic_default_fallback: "The picked microphone could not be captured while sharing sound, using the default one"
     mic_unavailable_sharing: "The microphone could not be captured while sharing sound, others cannot hear you"
@@ -1901,6 +1902,16 @@ fun_picker:
   recent: Recently used
   custom: Custom
   all_emojis: All emojis
+  category:
+    smileys: Smileys and emotion
+    people: People and body
+    animals: Animals and nature
+    food: Food and drink
+    travel: Travel and places
+    activities: Activities
+    objects: Objects
+    symbols: Symbols
+    flags: Flags
   search_emoji: Search emoji
   search_gifs: Search GIFs
   search_stickers: Search stickers

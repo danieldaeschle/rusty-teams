@@ -16,7 +16,7 @@ Most of this code is written with AI agents, and that is welcome here. Just say 
 | Rule | Detail |
 |---|---|
 | Name the model | Every pull request names the tool and model that wrote the change. It tells the reviewer how closely to look. "None" is a valid answer. |
-| Review before the PR | At least two independent reviews of the local diff, each by a reviewer that did not write the change (a fresh agent session or subagent, or a review command). Fix or answer every valid finding and list them in the PR. Details in [AGENTS.md](AGENTS.md#before-the-pr-leaves-draft). |
+| Review before the PR | At least two independent reviews of the local diff, each by a reviewer that did not write the change (a fresh agent session or subagent, or a review command). Fix or answer every valid finding and list them in the PR. Details in [AGENTS.md](AGENTS.md#before-you-open-the-pr). |
 | Report only what ran | Say what you tested and what you could not run. No "works" without a run. A change under `crates/` or `vendor/` names the app version and the OS (`Tested: 0.6.1 on Linux`). A bug report names the same version and OS where it happens. |
 | Keep it short | A summary of a few sentences. Long generated descriptions get sent back. |
 | No real data | Nothing from a real Teams account in code, tests, logs or screenshots: no names, chats, ids or tokens. Use `--demo`. |
@@ -25,14 +25,14 @@ Most of this code is written with AI agents, and that is welcome here. Just say 
 
 - One topic per pull request. No unrelated refactors, no formatting of files you did not change.
 - Fill in the template. The PR gate below checks it.
-- CI runs the tests on Linux and Windows for every pull request.
+- CI runs the tests on Linux and Windows for every pull request that is not a draft.
 - Commit and PR title format: `type(scope): message`, with `type` one of `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, a lowercase scope and no emoji.
 - The PR title becomes the squash commit and a line in the release notes (`feat` under New, `fix` under Fixes). Write it as a user would read it: `fix(chat): a sent image no longer blinks`, not `fix(chat): handle download race`.
 - Rebase on `main` instead of merging it in. Answer actionable review comments or say that you will not.
 
 ## When a PR is ready for review
 
-A bot check (`PR gate`) runs on every PR that is not a draft. Until it passes, the PR gets `status: needs info`, a comment that lists what is missing, and goes back to draft. It updates on every edit and push. A PR that stays `status: needs info` for 14 days is closed and can be reopened any time.
+Open a PR ready for review once it is done, not as a draft: a draft is not reviewed, and the gate does not check it until it has been marked ready once. A bot check (`PR gate`) runs on every PR that is not a draft. Until it passes, the PR gets `status: needs info`, a comment that lists what is missing, and goes back to draft; mark it ready again once the items are added. It updates on every edit and push. A PR that stays `status: needs info` for 14 days is closed and can be reopened any time.
 
 | Gate | Rule |
 |---|---|
@@ -48,9 +48,34 @@ A bot check (`PR gate`) runs on every PR that is not a draft. Until it passes, t
 
 A PR that passes gets `status: needs review` and goes into the review queue. `gate: no visual` and `gate: skip` are for maintainers only.
 
+## Labels
+
+Labels say only what GitHub does not show on its own. Review state (approved, changes requested), drafts, assignees, linked pull requests and the reason an issue was closed (completed, not planned, duplicate) are GitHub's own and have no label. Issues have a type (Bug, Feature, Task) instead of a `bug` or `enhancement` label: the bug report form sets Bug, and the triage bot sets the type from a `Bug:` or `Feature:` title. Pull requests get no such label, because the title type (`fix`, `feat`, `docs`) already says it.
+
+| Label | Meaning | Set by |
+|---|---|---|
+| `status: needs info` | Waiting for the author: details missing from a bug report, or a PR that fails the PR gate | Triage bot, PR gate, maintainers |
+| `status: accepted` | A maintainer agreed to the feature. A `feat` PR needs a linked issue with this label | Maintainers |
+| `status: needs review` | The PR passed the gate and waits for a maintainer | PR gate |
+| `status: needs testing` | Code reviewed, waits for a maintainer to test it with a real account. Replaces `status: needs review` | Maintainers |
+| `priority: P0` | Drop everything: the app does not start, calls fail for everyone, data loss, a security issue. A hotfix release if needed | Maintainers |
+| `priority: P1` | Next release: an important feature is broken, or the app clearly differs from Teams | Maintainers |
+| `priority: P2` | Normal: the default for accepted work | Maintainers |
+| `priority: P3` | Some day: nice to have, or a large feature without a plan (the backlog) | Maintainers |
+| `area: …`, `platform: …`, `distro: …`, `desktop: …`, `wm: …`, `version: …` | Where it happens. The version label is the minor release a bug was reported on | Triage bot, maintainers |
+| `deviation` | The app behaves differently from Teams where [GUARDRAILS.md](GUARDRAILS.md) says it must match | Maintainers |
+| `good first issue`, `help wanted` | A good start for new contributors, or a change we would like someone to pick up | Maintainers |
+| `gate: no visual`, `gate: skip` | PR gate overrides | Maintainers only |
+| `stale` | A PR stayed `status: needs info` for 10 days; it is closed 4 days later | Stale bot |
+| `dependencies` | A dependency update | Dependabot |
+
+Every open issue that a maintainer has triaged has exactly one priority. An issue without one has not been triaged yet. Pull requests carry no priority; they follow their issue. Only maintainers set priorities.
+
 ## Build and test
 
 Build setup is in the [README](README.md#build-from-source), the Windows cross build in [docs/build-windows.md](docs/build-windows.md). The everyday commands (demo run, format, tests, UI check) are in [AGENTS.md](AGENTS.md#commands).
+
+A new dependency must have a license from the `allow` list in [deny.toml](deny.toml) and come from crates.io. The Dependencies workflow checks this, and known security advisories, with `cargo deny check`. It runs when `Cargo.toml` or `Cargo.lock` changes, and every Monday.
 
 ## Translations
 

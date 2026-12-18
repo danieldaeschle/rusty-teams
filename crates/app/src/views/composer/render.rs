@@ -1,5 +1,7 @@
 use super::*;
 
+use app_ui_kit::render::elements::emoji_text;
+
 use super::BUTTON_ICON_SCALE;
 use super::COMPOSER_ACTIONS_TAG;
 use super::COMPOSER_BOX_TAG;
@@ -238,7 +240,7 @@ impl Composer {
                                 .truncate()
                                 .text_size(px(12.))
                                 .text_color(theme::text_muted())
-                                .child(edit.excerpt.clone()),
+                                .child(emoji_text(edit.excerpt.clone())),
                         ),
                 )
                 .child(
@@ -290,7 +292,7 @@ impl Composer {
                                 .truncate()
                                 .text_size(px(12.))
                                 .text_color(theme::text_muted())
-                                .child(reply.excerpt.clone()),
+                                .child(emoji_text(reply.excerpt.clone())),
                         ),
                 )
                 .child(

@@ -5,7 +5,7 @@ use teams_core::{
     parse_meeting_link,
 };
 
-use super::launcher::not_ready;
+use super::launcher::{not_ready, sign_in_needed};
 use super::prejoin::{DemoMeeting, MeetingJoin};
 use crate::app_state::{AppState, selection_for, selection_title};
 use crate::runtime;
@@ -98,6 +98,7 @@ impl AppState {
             let resolved = receiver.await.ok().unwrap_or_else(|| Err(String::new()));
             this.update(cx, |state, cx| match resolved {
                 Ok(target) => state.join_resolved_meeting(target, mode, cx),
+                Err(message) if message == sign_in_needed() => state.raise_sign_in_notice(cx),
                 Err(message) if message == not_ready() => state.raise_notice(message, None, cx),
                 Err(_) => {
                     state.raise_notice(app_base::ui_locale::tr("calls.notice.not_found"), None, cx)
@@ -196,12 +197,13 @@ impl AppState {
         let receiver =
             runtime::spawn(async move { launcher.create_meet_now(&meet_now_subject).await });
         cx.spawn(async move |this, cx| {
-            let created = receiver.await.ok().and_then(Result::ok);
+            let created = receiver.await.unwrap_or_else(|_| Err(String::new()));
             this.update(cx, |state, cx| {
                 state.meet_now_pending = false;
                 match created {
-                    Some(url) => state.join_link(&url, JoinMode::Prejoin, cx),
-                    None => state.raise_notice(
+                    Ok(url) => state.join_link(&url, JoinMode::Prejoin, cx),
+                    Err(message) if message == sign_in_needed() => state.raise_sign_in_notice(cx),
+                    Err(_) => state.raise_notice(
                         app_base::ui_locale::tr("calls.notice.meet_now_failed"),
                         None,
                         cx,

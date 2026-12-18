@@ -639,6 +639,7 @@ calls:
     moving_main: Ana toplantıya geri taşınıyorsunuz
     moving_room: "Şu odaya taşınıyorsunuz: %{room}"
     service_unreachable: Teams arama hizmetine ulaşılamadı. Bağlantınızı kontrol edip yeniden deneyin.
+    sign_in_needed: "Aramaları ve toplantıları kullanabilmeniz için Microsoft yeniden oturum açmanızı istiyor."
     captions_no_chat: Bu aramada altyazılar ve kayıt için sohbet yok
     mic_default_fallback: Seçilen mikrofon ses paylaşılırken yakalanamadı, varsayılan mikrofon kullanılıyor
     mic_unavailable_sharing: Ses paylaşılırken mikrofon yakalanamadı, diğerleri sizi duyamıyor
@@ -1901,6 +1902,16 @@ fun_picker:
   recent: Son kullanılanlar
   custom: Özel
   all_emojis: Tüm emojiler
+  category:
+    smileys: İfadeler ve duygular
+    people: İnsanlar ve vücut
+    animals: Hayvanlar ve doğa
+    food: Yiyecek ve içecek
+    travel: Seyahat ve yerler
+    activities: Etkinlikler
+    objects: Nesneler
+    symbols: Semboller
+    flags: Bayraklar
   search_emoji: Emoji ara
   search_gifs: GIF ara
   search_stickers: Çıkartma ara

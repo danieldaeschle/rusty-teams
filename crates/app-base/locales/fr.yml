@@ -639,6 +639,7 @@ calls:
     moving_main: "Retour à la réunion principale en cours…"
     moving_room: "Déplacement vers %{room} en cours…"
     service_unreachable: "Impossible de joindre le service d'appels Teams. Vérifiez votre connexion et réessayez."
+    sign_in_needed: "Microsoft vous demande de vous reconnecter avant de pouvoir utiliser les appels et les réunions."
     captions_no_chat: "Cet appel n'a pas de conversation pour les sous-titres et l'enregistrement"
     mic_default_fallback: "Le micro choisi n'a pas pu être capturé pendant le partage du son, le micro par défaut est utilisé"
     mic_unavailable_sharing: "Le micro n'a pas pu être capturé pendant le partage du son, les autres participants ne vous entendent pas"
@@ -1901,6 +1902,16 @@ fun_picker:
   recent: Récemment utilisés
   custom: "Personnalisés"
   all_emojis: Tous les emojis
+  category:
+    smileys: Smileys et émotions
+    people: Personnes et corps
+    animals: Animaux et nature
+    food: Nourriture et boissons
+    travel: Voyages et lieux
+    activities: Activités
+    objects: Objets
+    symbols: Symboles
+    flags: Drapeaux
   search_emoji: Rechercher un emoji
   search_gifs: Rechercher des GIF
   results: Résultats

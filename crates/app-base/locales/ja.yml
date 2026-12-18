@@ -616,6 +616,7 @@ calls:
     moving_main: "メインの会議に戻っています"
     moving_room: "%{room} に移動しています"
     service_unreachable: "Teams の通話サービスに接続できませんでした。接続を確認してもう一度お試しください。"
+    sign_in_needed: "通話と会議を使用するには、Microsoft への再サインインが必要です。"
     captions_no_chat: "この通話にはキャプションとレコーディング用のチャットがありません"
     mic_default_fallback: "音声の共有中に選択したマイクを使用できなかったため、既定のマイクを使用しています"
     mic_unavailable_sharing: "音声の共有中にマイクを使用できなかったため、ほかの参加者にはあなたの声が聞こえません"

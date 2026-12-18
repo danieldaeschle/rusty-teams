@@ -8,7 +8,7 @@ use chatsvc::{
     StatusEvent, TrouterCallback, TrouterEndpoint,
 };
 use session::Session;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -49,7 +49,6 @@ pub fn calling_instance_names() -> InstanceNames {
 const CALLBACK_SOCKET_WAIT: Duration = Duration::from_secs(12);
 /// The new address reaches the engine through the event pump, just after the proof.
 const ENDPOINT_SWITCH_WAIT: Duration = Duration::from_secs(2);
-const ENDPOINT_SWITCH_POLL: Duration = Duration::from_millis(25);
 
 pub fn calling_realtime_config(ringable: bool, instance: InstanceNames) -> RealtimeConfig {
     RealtimeConfig {
@@ -152,15 +151,43 @@ struct Route {
     acceptance_reply: String,
 }
 
+struct CallbackEndpoint {
+    announced: watch::Sender<TrouterEndpoint>,
+    recovery: watch::Sender<()>,
+}
+
+impl CallbackEndpoint {
+    fn new(endpoint: TrouterEndpoint) -> Self {
+        Self {
+            announced: watch::channel(endpoint).0,
+            recovery: watch::channel(()).0,
+        }
+    }
+
+    fn announce(&self, endpoint: TrouterEndpoint) {
+        self.announced.send_replace(endpoint);
+        self.recovery.send_replace(());
+    }
+
+    fn message_loss(&self) {
+        // Repair subscriptions, but don't release a probe waiting for a new socket.
+        self.recovery.send_replace(());
+    }
+
+    fn links(&self, call_id: &str) -> CallbackLinks {
+        let base = callback_base(&self.announced.borrow().trouter_uri);
+        CallbackLinks::new(&base, call_id)
+    }
+}
+
 pub(crate) struct Inner {
     pub(crate) session: Session,
     pub(crate) poll_session: Session,
     pub(crate) config: EngineConfig,
     pub(crate) identity: SelfIdentity,
-    pub(crate) replier: CallbackReplier,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
-    endpoint: Mutex<TrouterEndpoint>,
+    endpoint: CallbackEndpoint,
     liveness: Liveness,
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
@@ -170,31 +197,43 @@ pub(crate) struct Inner {
     default_mic: Mutex<MicSettings>,
     runtime: tokio::runtime::Handle,
     events: mpsc::UnboundedSender<EngineEvent>,
+    recovery: broadcast::Sender<&'static str>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl Inner {
     pub(crate) fn endpoint(&self) -> TrouterEndpoint {
-        self.endpoint.lock().expect("endpoint lock").clone()
+        self.endpoint.announced.borrow().clone()
     }
 
-    /// Makes sure the callback socket still delivers before a call hands out its address: a
-    /// socket that died without a close would swallow the media answer and leave the call on
-    /// "Joining" (#363). A dead one reconnects, and this waits for the new address.
+    pub(crate) fn callback_changes(&self) -> watch::Receiver<()> {
+        self.endpoint.recovery.subscribe()
+    }
+
+    pub(crate) fn announce_endpoint(&self, endpoint: TrouterEndpoint) {
+        self.endpoint.announce(endpoint);
+    }
+
+    /// A half-open socket would swallow the media answer, both on join and on ICE restart.
+    pub(crate) async fn probe_callback_socket(&self) -> Confirmed {
+        let mut endpoints = self.endpoint.announced.subscribe();
+        let outcome = self.liveness.confirm(CALLBACK_SOCKET_WAIT).await;
+        if outcome == Confirmed::Reconnected {
+            // The socket proves itself just before the event pump installs its new URL.
+            let _ = timeout(ENDPOINT_SWITCH_WAIT, endpoints.changed()).await;
+        }
+        outcome
+    }
+
     pub(crate) async fn confirm_callback_socket(&self) -> String {
         let before = self.endpoint().trouter_uri;
         let started = Instant::now();
-        let outcome = self.liveness.confirm(CALLBACK_SOCKET_WAIT).await;
-        let label = match outcome {
+        let label = match self.probe_callback_socket().await {
             Confirmed::Alive => "answered",
             Confirmed::Unsupported => "in-page socket, not checked",
             Confirmed::Unconfirmed => "no answer and no new socket, joining anyway",
             Confirmed::Reconnected => {
-                let deadline = Instant::now() + ENDPOINT_SWITCH_WAIT;
-                while self.endpoint().trouter_uri == before && Instant::now() < deadline {
-                    tokio::time::sleep(ENDPOINT_SWITCH_POLL).await;
-                }
                 if self.endpoint().trouter_uri == before {
                     "silent, reconnected, address unchanged"
                 } else {
@@ -203,16 +242,6 @@ impl Inner {
             }
         };
         format!("{label} in {} ms", started.elapsed().as_millis())
-    }
-
-    /// Asks the callback socket for proof without waiting for it. A socket that died with the
-    /// route of a running call then reconnects in seconds, in time for the ICE restart answer,
-    /// instead of at its next silence check.
-    pub(crate) fn probe_callback_socket(&self) {
-        let liveness = self.liveness.clone();
-        tokio::spawn(async move {
-            liveness.confirm(CALLBACK_SOCKET_WAIT).await;
-        });
     }
 
     pub(crate) fn register_route(
@@ -235,6 +264,14 @@ impl Inner {
         self.routes.lock().expect("routes lock").remove(call_id);
     }
 
+    pub(crate) fn refresh_route(&self, call_id: &str) -> CallbackLinks {
+        let links = self.endpoint.links(call_id);
+        if let Some(route) = self.routes.lock().expect("routes lock").get_mut(call_id) {
+            route.acceptance_reply = acceptance_acknowledgement(&links).to_string();
+        }
+        links
+    }
+
     pub(crate) fn participant(&self, participant_id: &str) -> Participant {
         Participant {
             mri: format!("8:orgid:{}", self.identity.object_id),
@@ -246,10 +283,7 @@ impl Inner {
     }
 
     pub(crate) fn callback_links(&self) -> CallbackLinks {
-        CallbackLinks::new(
-            &callback_base(&self.endpoint().trouter_uri),
-            &uuid::Uuid::new_v4().to_string(),
-        )
+        self.endpoint.links(&uuid::Uuid::new_v4().to_string())
     }
 
     pub(crate) fn signaling(&self, timeline: Timeline) -> Signaling {
@@ -277,9 +311,9 @@ impl Inner {
         }
     }
 
-    fn route(&self, callback: TrouterCallback) {
+    fn route(&self, callback: TrouterCallback, replier: &CallbackReplier) {
         let Some(call_id) = callback_call_id(&callback.path) else {
-            self.replier.reply(callback.request_id, 200, "");
+            replier.reply(callback.request_id, 200, "");
             return;
         };
         let route = self
@@ -297,10 +331,10 @@ impl Inner {
             });
         match route {
             Some((sender, reply)) => {
-                self.replier.reply(callback.request_id, 200, reply);
+                replier.reply(callback.request_id, 200, reply);
                 let _ = sender.send(callback);
             }
-            None => self.replier.reply(callback.request_id, 200, ""),
+            None => replier.reply(callback.request_id, 200, ""),
         }
     }
 
@@ -311,8 +345,12 @@ impl Inner {
         seen.insert(notification.dedupe_key(), now).is_some()
     }
 
-    fn emit(&self, event: EngineEvent) {
+    pub(crate) fn emit(&self, event: EngineEvent) {
         let _ = self.events.send(event);
+    }
+
+    pub(crate) fn record_recovery(&self, detail: &'static str) {
+        let _ = self.recovery.send(detail);
     }
 }
 
@@ -322,6 +360,12 @@ pub struct CallEngine {
 }
 
 impl CallEngine {
+    /// Best-effort diagnostics, separate from call and socket state events.
+    /// Fixed text only; never includes callback URLs or meeting data.
+    pub fn subscribe_recovery(&self) -> broadcast::Receiver<&'static str> {
+        self.inner.recovery.subscribe()
+    }
+
     pub async fn start(
         session: Session,
         poll_session: Session,
@@ -369,6 +413,38 @@ impl CallEngine {
                 return Err(error);
             }
         };
+        let (engine, event_receiver, stop_receiver) = Self::with_endpoint(
+            session,
+            poll_session,
+            config,
+            identity,
+            endpoint,
+            realtime.liveness(),
+        );
+        let inner = &engine.inner;
+        let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
+        let router = tokio::spawn(route_callbacks(callbacks, engine.clone(), replier));
+        let relay = prefetch_relay(inner.clone());
+        inner
+            .tasks
+            .lock()
+            .expect("tasks lock")
+            .extend([pump, router, relay]);
+        Ok((engine, event_receiver))
+    }
+
+    pub(crate) fn with_endpoint(
+        session: Session,
+        poll_session: Session,
+        config: EngineConfig,
+        identity: SelfIdentity,
+        endpoint: TrouterEndpoint,
+        liveness: Liveness,
+    ) -> (
+        Self,
+        mpsc::UnboundedReceiver<EngineEvent>,
+        oneshot::Receiver<()>,
+    ) {
         let (events, event_receiver) = mpsc::unbounded_channel();
         let (stop, stop_receiver) = oneshot::channel();
         let inner = Arc::new(Inner {
@@ -376,10 +452,9 @@ impl CallEngine {
             poll_session,
             config,
             identity,
-            replier,
             gate: Arc::new(tokio::sync::Mutex::new(())),
-            endpoint: Mutex::new(endpoint),
-            liveness: realtime.liveness(),
+            endpoint: CallbackEndpoint::new(endpoint),
+            liveness,
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
@@ -389,21 +464,11 @@ impl CallEngine {
             default_mic: Mutex::new(MicSettings::default()),
             runtime: tokio::runtime::Handle::current(),
             events,
+            recovery: broadcast::Sender::new(64),
             stop: Mutex::new(Some(stop)),
             tasks: Mutex::default(),
         });
-        let engine = CallEngine {
-            inner: inner.clone(),
-        };
-        let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
-        let router = tokio::spawn(route_callbacks(callbacks, engine.clone()));
-        let relay = prefetch_relay(inner.clone());
-        inner
-            .tasks
-            .lock()
-            .expect("tasks lock")
-            .extend([pump, router, relay]);
-        Ok((engine, event_receiver))
+        (Self { inner }, event_receiver, stop_receiver)
     }
 
     pub fn session(&self) -> Session {
@@ -524,8 +589,14 @@ async fn pump_realtime(mut realtime: Realtime, inner: Arc<Inner>, mut stop: ones
     loop {
         tokio::select! {
             event = realtime.recv() => match event {
-                Some(RealtimeEvent::Endpoint(endpoint)) => *inner.endpoint.lock().expect("endpoint lock") = endpoint,
+                Some(RealtimeEvent::Endpoint(endpoint)) => {
+                    // Each connected socket announces its endpoint, even if the URL was reused.
+                    inner.announce_endpoint(endpoint);
+                }
                 Some(RealtimeEvent::Status(status)) => {
+                    if status.kind == chatsvc::StatusKind::MessageLoss {
+                        inner.endpoint.message_loss();
+                    }
                     if last_status.as_ref() != Some(&status) {
                         inner.emit(EngineEvent::CallbackSocket(status.clone()));
                         last_status = Some(status);
@@ -545,19 +616,20 @@ async fn pump_realtime(mut realtime: Realtime, inner: Arc<Inner>, mut stop: ones
 async fn route_callbacks(
     mut callbacks: mpsc::UnboundedReceiver<TrouterCallback>,
     engine: CallEngine,
+    replier: CallbackReplier,
 ) {
     while let Some(callback) = callbacks.recv().await {
         if callback.path.is_empty() {
+            replier.reply(callback.request_id, 200, "");
             engine.handle_push(callback);
         } else {
-            engine.inner.route(callback);
+            engine.inner.route(callback, &replier);
         }
     }
 }
 
 impl CallEngine {
     fn handle_push(&self, callback: TrouterCallback) {
-        self.inner.replier.reply(callback.request_id, 200, "");
         if !self.inner.config.ringable {
             return;
         }
@@ -596,6 +668,7 @@ async fn ring_task(
 ) {
     let inner = engine.inner.clone();
     prefetch_relay(inner.clone());
+    let callback_changes = inner.callback_changes();
     let links = inner.callback_links();
     let route_id = links.call_id().to_owned();
     let mut callbacks = inner.register_route(&links);
@@ -671,6 +744,7 @@ async fn ring_task(
                 Some(RingCommand::Accept(accept, answer)) => {
                     let (handle, control) = call_channel();
                     let incoming = IncomingCall {
+                        callback_changes,
                         accept,
                         notification,
                         attached,
@@ -704,6 +778,47 @@ async fn ring_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn endpoint_at(address: &str) -> TrouterEndpoint {
+        TrouterEndpoint {
+            endpoint_id: "device".into(),
+            trouter_uri: format!("https://example.test/{address}/unifiedPresenceService"),
+        }
+    }
+
+    #[test]
+    fn message_loss_triggers_recovery_without_proving_an_endpoint_switch() {
+        let socket = CallbackEndpoint::new(endpoint_at("a"));
+        let announcements = socket.announced.subscribe();
+        let mut changes = socket.recovery.subscribe();
+        socket.message_loss();
+        // drive clones the receiver that ring_task subscribed before attach.
+        assert!(changes.clone().has_changed().unwrap());
+        assert!(!announcements.has_changed().unwrap());
+        changes.borrow_and_update();
+
+        // A fresh socket can reuse the URL and still needs to release the probe.
+        socket.announce(endpoint_at("a"));
+        assert!(announcements.has_changed().unwrap());
+        assert!(changes.has_changed().unwrap());
+    }
+
+    #[test]
+    fn incoming_acceptance_after_reconnect_keeps_the_route_at_the_new_address() {
+        let socket = CallbackEndpoint::new(endpoint_at("ring"));
+        let attached = socket.links("incoming");
+        socket.announce(endpoint_at("answer"));
+        let accepted = socket.links(attached.call_id());
+        assert_ne!(attached, accepted);
+        let reply = acceptance_acknowledgement(&accepted);
+        let links = &reply["callAcceptanceAcknowledgement"]["links"];
+        assert!(
+            links["mediaRenegotiation"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://example.test/answer/callAgent/incoming/")
+        );
+    }
 
     #[test]
     fn a_new_call_dump_keeps_only_the_newest_earlier_ones() {

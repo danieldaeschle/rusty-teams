@@ -917,7 +917,7 @@ fn transport_attributes(teams_line: &Media, session: &Session) -> Vec<Attribute>
 }
 
 const OPUS_SEND_QUALITY: [(&str, &str); 3] = [
-    ("maxaveragebitrate", "40000"),
+    ("maxaveragebitrate", "48000"),
     ("maxplaybackrate", "48000"),
     ("useinbandfec", "1"),
 ];
@@ -1559,7 +1559,17 @@ fn browser_rtp_from_teams(
             "rtcp" => attributes.push(Attribute::new("rtcp", BROWSER_RTCP)),
             "rtpmap" => attributes.push(Attribute::new("rtpmap", browser_rtpmap(value))),
             "extmap" => attributes.push(Attribute::new("extmap", browser_extmap(value))),
-            "fmtp" => attributes.push(Attribute::new("fmtp", with_h264_send_quality(value))),
+            "fmtp" => {
+                let is_opus = rtpmap
+                    .get(value.split(' ').next().unwrap_or_default())
+                    .is_some_and(|encoding| encoding.to_ascii_lowercase().starts_with("opus/"));
+                let send_quality = if is_opus {
+                    with_opus_send_quality(value)
+                } else {
+                    with_h264_send_quality(value)
+                };
+                attributes.push(Attribute::new("fmtp", send_quality));
+            }
             "rtcp-fb" => match value.strip_prefix("* ") {
                 Some(kind) => expanded_feedback.extend(
                     source
@@ -1572,6 +1582,17 @@ fn browser_rtp_from_teams(
             },
             _ => attributes.push(attribute.clone()),
         }
+    }
+    if let Some((opus, _)) = rtpmap
+        .iter()
+        .find(|(_, encoding)| encoding.to_ascii_lowercase().starts_with("opus/"))
+        .filter(|(opus, _)| {
+            !source
+                .values("fmtp")
+                .any(|value| value.split(' ').next() == Some(opus.as_str()))
+        })
+    {
+        attributes.push(Attribute::new("fmtp", with_opus_send_quality(opus)));
     }
     attributes.extend(expanded_feedback);
     attributes.extend(transport_from_teams(source, session));
@@ -1784,7 +1805,7 @@ mod tests {
         );
         assert!(browser.contains("a=rtpmap:97 RED/48000/2\n"));
         assert!(browser.contains(
-            "a=fmtp:111 usedtx=1;maxaveragebitrate=40000;maxplaybackrate=48000;useinbandfec=1\n"
+            "a=fmtp:111 usedtx=1;maxaveragebitrate=48000;maxplaybackrate=48000;useinbandfec=1\n"
         ));
         assert!(browser.contains("a=fmtp:97 111/111\n"));
         assert!(browser.contains("a=rtcp-fb:111 transport-cc\n"));
@@ -2095,19 +2116,36 @@ mod tests {
     fn opus_fmtp_gets_the_send_quality_without_overriding_teams() {
         assert_eq!(
             with_opus_send_quality("111 minptime=10;useinbandfec=1"),
-            "111 minptime=10;useinbandfec=1;maxaveragebitrate=40000;maxplaybackrate=48000"
+            "111 minptime=10;useinbandfec=1;maxaveragebitrate=48000;maxplaybackrate=48000"
         );
         assert_eq!(
             with_opus_send_quality("111 maxplaybackrate=16000"),
-            "111 maxplaybackrate=16000;maxaveragebitrate=40000;useinbandfec=1"
+            "111 maxplaybackrate=16000;maxaveragebitrate=48000;useinbandfec=1"
         );
         assert_eq!(
             with_opus_send_quality("111"),
-            "111 maxaveragebitrate=40000;maxplaybackrate=48000;useinbandfec=1"
+            "111 maxaveragebitrate=48000;maxplaybackrate=48000;useinbandfec=1"
         );
         assert_eq!(
             with_opus_send_quality("111 useinbandfec=0"),
-            "111 useinbandfec=0;maxaveragebitrate=40000;maxplaybackrate=48000"
+            "111 useinbandfec=0;maxaveragebitrate=48000;maxplaybackrate=48000"
+        );
+    }
+
+    #[test]
+    fn a_teams_offer_without_opus_fmtp_gets_the_send_quality_too() {
+        let offer: String = include_str!("../tests/fixtures/teams_p2p_offer.sdp")
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("a=fmtp:102 "))
+            .collect();
+        let browser = from_teams_offer(&offer).unwrap().browser_sdp;
+        let opus: Vec<&str> = browser
+            .lines()
+            .filter(|line| line.starts_with("a=fmtp:102 "))
+            .collect();
+        assert_eq!(
+            opus,
+            ["a=fmtp:102 maxaveragebitrate=48000;maxplaybackrate=48000;useinbandfec=1"]
         );
     }
 }

@@ -277,12 +277,17 @@ impl CallControl {
         self.deferred.push(command);
     }
 
-    /// Capture can start before the command loop. Apply only the latest background
-    /// now, keeping the other setup commands in their original order.
-    pub(crate) fn take_background(&mut self) -> Result<Option<BackgroundChoice>> {
+    /// Looks at the commands still in the channel without losing their order.
+    fn take_waiting(&mut self) {
         while let Ok(command) = self.commands.try_recv() {
             self.seen.push(command);
         }
+    }
+
+    /// Capture can start before the command loop. Apply only the latest background
+    /// now, keeping the other setup commands in their original order.
+    pub(crate) fn take_background(&mut self) -> Result<Option<BackgroundChoice>> {
+        self.take_waiting();
         // `silence_waits` and `until_hangup` may already have taken a hangup out of the channel.
         if self.seen.contains(&CallCommand::Hangup) {
             return Err(Error::Cancelled);
@@ -302,7 +307,8 @@ impl CallControl {
     }
 
     /// Whether the commands that wait for the call loop unmute a call that starts muted.
-    pub fn unmute_waits(&self) -> bool {
+    pub fn unmute_waits(&mut self) -> bool {
+        self.take_waiting();
         let mut muted = true;
         for command in self.deferred.iter().chain(&self.seen) {
             match command {
@@ -317,9 +323,7 @@ impl CallControl {
     /// Whether a command that still waits for the call loop silences the microphone. `muted` is
     /// the state before those commands.
     pub fn silence_waits(&mut self, mut muted: bool) -> bool {
-        while let Ok(command) = self.commands.try_recv() {
-            self.seen.push(command);
-        }
+        self.take_waiting();
         for command in self.deferred.iter().chain(&self.seen) {
             match command {
                 CallCommand::Mute(mute) => muted = mute.target(muted),
@@ -470,9 +474,20 @@ mod tests {
 
     #[test]
     fn an_unmute_before_the_call_loop_is_seen_but_not_after_audio_was_switched_off() {
-        let (_handle, mut control) = call_channel();
+        let unmute = || CallCommand::Mute(crate::mute::MuteCommand::Unmute);
+        let (handle, mut control) = call_channel();
         assert!(!control.unmute_waits());
-        control.defer(CallCommand::Mute(crate::mute::MuteCommand::Unmute));
+        // The join dialog sends it right after the call starts, so it can still be in the channel.
+        let _ = handle.commands.send(unmute());
+        assert!(control.unmute_waits());
+        assert_eq!(control.try_recv_command(), Some(unmute()));
+        control.defer(unmute());
+        assert!(control.unmute_waits());
+        let _ = handle
+            .commands
+            .send(CallCommand::Mute(crate::mute::MuteCommand::Mute));
+        assert!(!control.unmute_waits(), "muted again before the call loop");
+        let _ = handle.commands.send(unmute());
         assert!(control.unmute_waits());
         control.defer(CallCommand::DisableAudio);
         assert!(!control.unmute_waits());

@@ -156,8 +156,9 @@ pub(super) async fn prepare(
     let accept_mode = incoming
         .as_ref()
         .map_or(AcceptMode::Audio, |incoming| incoming.accept);
-    let (links, participant, mut callbacks, incoming_media) = match incoming {
+    let (mut links, participant, mut callbacks, incoming_media) = match incoming {
         Some(IncomingCall {
+            callback_changes: _,
             accept: _,
             notification,
             attached,
@@ -226,11 +227,20 @@ pub(super) async fn prepare(
         .await?;
     let mut input = options.input.clone();
     let mut output = options.output.clone();
-    let audio = AudioSetup::start(&factory, options.audio, options.tone_hz, &input, &output);
-    audio.set_device_tracks_enabled(false);
+    let audio = AudioSetup::start(
+        &factory,
+        options.audio,
+        options.tone_hz,
+        &input,
+        &output,
+        options.mic,
+    );
+    audio.set_track_enabled(false);
     let mic = match warm_microphone {
         _ if !audio.microphone_pending => MicStart::settled(),
         Some(warm) => MicStart::opening(warm),
+        // The unmute of the join dialog can arrive during the requests above.
+        None if control.unmute_waits() => MicStart::opening(WarmMicrophone::start(&options.input)),
         None => MicStart::released(),
     };
     control.send(CallUpdate::ListenOnly(audio.listen_only));
@@ -275,7 +285,7 @@ pub(super) async fn prepare(
         output: output.clone(),
     });
     let mut mic_settings = options.mic;
-    let mut track = audio.device_track(mic_settings).clone();
+    let track = audio.track.clone();
     live.audio = Some(audio);
     let mut local_video = LocalVideo::new(
         &factory,
@@ -513,6 +523,8 @@ pub(super) async fn prepare(
             let modalities = accepted_modalities(
                 matches!(video_answer, AnswerVideo::Send(_)) && answered.camera_mid.is_some(),
             );
+            // The socket used for attach can change while ringing or gathering ICE.
+            links = inner.refresh_route(links.call_id());
             let acknowledged = setup_step(
                 control,
                 signaling.accept(
@@ -605,7 +617,7 @@ pub(super) async fn prepare(
     live.audio
         .as_ref()
         .expect("audio set above")
-        .set_device_tracks_enabled(initial.track_enabled && !silence_waits);
+        .set_track_enabled(initial.track_enabled && !silence_waits);
     if muted {
         control.send(CallUpdate::Muted(true));
     }
@@ -687,10 +699,8 @@ pub(super) async fn prepare(
     let mut share_sound_wanted = false;
     let mut audio_disabled = false;
     let mut remote_audio: Option<RtcAudioTrack> = None;
-    if mic.pending() {
-        // Music mode opens its own capture once the device is open, see `settle_microphone`.
-        crate::noise_stage::apply_for_outgoing(mic_settings, true);
-    } else {
+    // Music mode opens its own capture once the device is open, see `settle_microphone`.
+    if !mic.pending() {
         sync_software_audio(
             &factory,
             options,
@@ -707,7 +717,6 @@ pub(super) async fn prepare(
             ),
             false,
             &mut software_audio,
-            mic_settings,
             control,
             timeline,
         );
