@@ -123,11 +123,20 @@ impl History {
         self.logical_keys.get(&dbus_id)
     }
 
+    /// Oldest first.
     fn entries(&self) -> Vec<(String, u32)> {
-        self.by_replace
+        self.order
             .iter()
-            .map(|(key, dbus_id)| (key.clone(), *dbus_id))
+            .filter_map(|key| Some((key.clone(), *self.by_replace.get(key)?)))
             .collect()
+    }
+
+    /// Sends an entry to the back, so one the desktop keeps failing on does not starve the rest.
+    fn defer(&mut self, replace_key: &str) {
+        if self.by_replace.contains_key(replace_key) {
+            self.order.retain(|kept| kept != replace_key);
+            self.order.push_back(replace_key.to_owned());
+        }
     }
 
     fn take(&mut self, replace_key: &str) -> Option<u32> {
@@ -502,6 +511,8 @@ async fn apply_sync(
             }
             if close_notification(connection, dbus_id).await.is_ok() {
                 history.take(&replace_key);
+            } else {
+                history.defer(&replace_key);
             }
         }
     }
@@ -766,6 +777,8 @@ mod tests {
                 ("conversation:b".to_string(), 2)
             ]
         );
+        history.defer("conversation:a");
+        assert_eq!(history.entries()[0].0, "conversation:b");
         history.take("conversation:a");
         assert_eq!(history.entries(), [("conversation:b".to_string(), 2)]);
     }
