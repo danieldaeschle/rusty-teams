@@ -4699,6 +4699,35 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn channel_composer_follows_the_selected_post_order(cx: &mut TestAppContext) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel(PINNED_CHANNEL.to_owned()), cx);
+            });
+        });
+        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.bottom() <= timeline.top());
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);
+            });
+        });
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.top() >= timeline.bottom());
+    }
+
+    #[gpui_kit::test]
     fn the_new_post_is_one_card_with_subject_divider_format_bar_and_post_button(
         cx: &mut TestAppContext,
     ) {
