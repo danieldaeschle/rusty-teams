@@ -1,5 +1,12 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 reviews:
+  # Inline comments only for the findings that matter most. "chill" and "assertive" add
+  # smaller points that contributors chase push after push.
+  profile: quiet
+  auto_review:
+    # Review a PR when it opens, not again on every push. Ask for another pass with
+    # "@coderabbitai review" once the branch is ready.
+    auto_incremental_review: false
   tools:
     # Never finishes in CodeRabbit's sandbox: a cold build of this workspace exceeds its
     # 180 s budget, and webrtc-sys needs clang 21 plus the libwebrtc artifact (setup-linux).
