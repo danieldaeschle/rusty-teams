@@ -104,12 +104,19 @@ impl PreviewRoster {
         let mut attendance = Attendance::default();
         let mut excluded = 0;
         let mut later_arrivals = 0;
+        let mut confirmed_since_count = 0;
         for member in self.roster.members().iter().filter(|member| member.joined) {
             if excluded_member(member) {
                 excluded += usize::from(!arrived_later(member));
                 continue;
             }
             later_arrivals += usize::from(arrived_later(member));
+            if self
+                .count_sequence
+                .is_none_or(|seq| member.membership_since >= seq)
+            {
+                confirmed_since_count += 1;
+            }
             attendance.count += 1;
             if !member.display_name.trim().is_empty() {
                 attendance.people.push(Attendee {
@@ -144,7 +151,10 @@ impl PreviewRoster {
         } else {
             // A partial list alone isn't a headcount. Once we have one, the
             // confirmed attendees are a lower bound, not a new saved total.
-            attendance.count = self.last_count.map_or(0, |last| last.max(attendance.count));
+            // A delayed list can still contain people who left before the count.
+            attendance.count = self
+                .last_count
+                .map_or(0, |last| last.max(confirmed_since_count));
         }
         if attendance.people.len() > attendance.count {
             attendance.people.clear();
@@ -560,6 +570,25 @@ mod tests {
         let mut admitted = admitted;
         admitted["participants"] = json!({});
         assert_eq!(roster.update(&admitted, false, ME).unwrap().count, 3);
+    }
+
+    #[test]
+    fn an_older_partial_list_cannot_raise_a_newer_headcount() {
+        let mut roster = PreviewRoster::default();
+        let count = json!({"sequenceNumber":5,"participantCounts":{"totalParticipants":2}});
+        roster.update(&count, true, ME).unwrap();
+        let delayed = json!({"sequenceNumber":4, "participants":{
+            "a":{"state":"active","details":{"displayName":"Ana"}},
+            "b":{"state":"active","details":{"displayName":"Bo"}},
+            "c":{"state":"active","details":{"displayName":"Cam"}}
+        }});
+        let attendance = roster.update(&delayed, false, ME).unwrap();
+        assert_eq!(attendance.count, 2);
+        assert!(attendance.people.is_empty());
+        let edit = json!({"sequenceNumber":6, "participants":{
+            "a":{"state":"active","details":{"displayName":"Anna"}}
+        }});
+        assert_eq!(roster.update(&edit, false, ME).unwrap().count, 2);
     }
 
     #[test]
