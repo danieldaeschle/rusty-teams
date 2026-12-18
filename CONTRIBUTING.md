@@ -75,6 +75,8 @@ Every open issue that a maintainer has triaged has exactly one priority. An issu
 
 Build setup is in the [README](README.md#build-from-source), the Windows cross build in [docs/build-windows.md](docs/build-windows.md). The everyday commands (demo run, format, tests, UI check) are in [AGENTS.md](AGENTS.md#commands).
 
+A new dependency must have a license from the `allow` list in [deny.toml](deny.toml) and come from crates.io. The Dependencies workflow checks this, and known security advisories, with `cargo deny check`. It runs when `Cargo.toml` or `Cargo.lock` changes, and every Monday.
+
 ## Translations
 
 App strings are `crates/app-base/locales/<code>.yml`. `en.yml` is the source. Copy it to a new code, translate the values, and leave the keys and `%{placeholders}` as they are. Keep each value on one line. A new language may start incomplete: add it to `PARTIAL_LOCALES` in `crates/app-base/src/ui_locale.rs`, and its missing keys stay English. Every other language has every key, and a test keeps it that way: **a change that adds a key to `en.yml` adds it to each complete language too.** Once a partial language has every key, the test asks you to take it off the list. Set `meta.native_name` to the language's own name (`Français`, not `French` and not `English`). Settings lists every language file compiled into the app, under that name, after the next build. German in this repository uses Swiss spelling (`ss`, never `ß`).
