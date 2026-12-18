@@ -374,9 +374,28 @@ pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
     let mut fragment = Html::parse_fragment(html);
     word_lists::normalize(&mut fragment);
     space_paragraphs(&mut fragment);
+    unmark(&mut fragment);
     let mut spans = convert_children(fragment.root_element());
     tidy(&mut spans, false);
     spans
+}
+
+/// Teams pastes a `<mark>` as plain text: only its own styles count, like a span's.
+fn unmark(fragment: &mut Html) {
+    let marks: Vec<_> = fragment
+        .root_element()
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .filter(|element| element.value().name() == "mark")
+        .map(|element| element.id())
+        .collect();
+    for id in marks {
+        if let Some(mut node) = fragment.tree.get_mut(id)
+            && let Node::Element(element) = node.value()
+        {
+            element.name.local = "span".into();
+        }
+    }
 }
 
 /// A bottom margin from this size reads as an empty line: Word's 8pt spacing does.
@@ -1311,6 +1330,22 @@ mod tests {
         assert!(
             children.contains(&Span::Text(format!(" {expected}"))),
             "{children:?}"
+        );
+    }
+
+    #[test]
+    fn a_received_mark_is_yellow_and_a_pasted_one_plain() {
+        assert_eq!(
+            html_to_spans("<mark>x</mark>"),
+            vec![Span::Colored {
+                color: None,
+                background: Some(MARK_BACKGROUND),
+                children: vec![Span::Text("x".into())],
+            }]
+        );
+        assert_eq!(
+            pasted_html_to_spans("<mark>x</mark>"),
+            vec![Span::Text("x".into())]
         );
     }
 

@@ -1357,13 +1357,13 @@ fn pasted_colours_snap_to_the_teams_palettes() {
         "<a href=\"https://example.com\">link</a> \
          <span style=\"background-color:#E5F18F;\">a b</span>"
     );
-    // Neighbours that snap to one colour become one span; `<mark>` is yellow.
+    // Neighbours that snap to one colour become one span; a bare `<mark>` is plain text.
     assert_eq!(
         pasted_html(&format!(
             "{link}<span style=\"background:#ffff00\">a</span>\
              <span style=\"background:#fefe00\">b</span><mark>c</mark>"
         )),
         "<a href=\"https://example.com\">link</a> \
-         <span style=\"background-color:#E5F18F;\">abc</span>"
+         <span style=\"background-color:#E5F18F;\">ab</span>c"
     );
 }
