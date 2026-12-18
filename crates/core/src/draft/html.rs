@@ -824,6 +824,13 @@ fn fetchable_image(src: &str) -> bool {
         .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
 }
 
+/// Channels within 16 of each other: white, grey or black. The palettes' least saturated
+/// colour, pale rose #EBD3E1, spreads 24.
+fn neutral(color: u32) -> bool {
+    let [red, green, blue] = [color >> 16, color >> 8 & 0xff, color & 0xff];
+    red.max(green).max(blue) - red.min(green).min(blue) <= 16
+}
+
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
         Draft::from_lines(&markdown_lines(text, &mut std::iter::empty()))
@@ -860,7 +867,12 @@ impl Draft {
         };
         builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
         let images = builder.images.take().unwrap_or_default();
-        let draft = Draft::from_lines(&builder.finish());
+        let mut draft = Draft::from_lines(&builder.finish());
+        // White, grey or black is the copied page's theme, not a colour the author picked: the
+        // Teams font and highlight palettes have none.
+        draft.marks.retain(|mark| {
+            !matches!(mark.kind, MarkKind::Color(color) | MarkKind::Highlight(color) if neutral(color))
+        });
         let formatted = !images.is_empty()
             || draft.lines.iter().any(|kind| *kind != LineKind::Text)
             || draft.marks.iter().any(|mark| {

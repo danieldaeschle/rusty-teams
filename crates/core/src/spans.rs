@@ -374,60 +374,9 @@ pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
     let mut fragment = Html::parse_fragment(html);
     word_lists::normalize(&mut fragment);
     space_paragraphs(&mut fragment);
-    let _pasting = Pasting::start();
     let mut spans = convert_children(fragment.root_element());
     tidy(&mut spans, false);
     spans
-}
-
-thread_local! {
-    static PASTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Marks the conversion of clipboard HTML, not of a message, for as long as it lives.
-struct Pasting(bool);
-
-impl Pasting {
-    fn start() -> Self {
-        Pasting(PASTING.replace(true))
-    }
-}
-
-impl Drop for Pasting {
-    fn drop(&mut self) {
-        PASTING.set(self.0);
-    }
-}
-
-/// How far a pasted colour's channels may differ and still be a page's white, grey or black.
-/// The composer's lowest-contrast highlight, pale rose (#EBD3E1 in `HIGHLIGHT_COLORS` of
-/// `crates/app/src/views/composer/format_menus.rs`), differs by 24.
-const NEUTRAL_CHANNEL_SPREAD: u32 = 16;
-
-fn neutral(color: u32) -> bool {
-    let [red, green, blue] = [color >> 16, color >> 8 & 0xff, color & 0xff];
-    red.max(green).max(blue) - red.min(green).min(blue) <= NEUTRAL_CHANNEL_SPREAD
-}
-
-/// A page or container background a browser copies with the text, not a highlight the
-/// author chose: white, grey, black, or an `rgba()` with alpha 0. `<mark>` and Word's
-/// `mso-highlight` are highlights in any colour.
-fn page_background(element: &scraper::node::Element, style: &str, background: &str) -> bool {
-    if element.name() == "mark" || style_value(style, "mso-highlight").is_some() {
-        return false;
-    }
-    let background = background.trim().to_ascii_lowercase();
-    let transparent = background
-        .strip_prefix("rgba(")
-        .and_then(|rest| rest.strip_suffix(')'))
-        .and_then(|arguments| arguments.split(',').nth(3))
-        .map(|alpha| alpha.trim())
-        .and_then(|alpha| match alpha.strip_suffix('%') {
-            Some(percent) => percent.trim().parse::<f32>().ok(),
-            None => alpha.parse::<f32>().ok(),
-        })
-        .is_some_and(|alpha| alpha <= 0.);
-    transparent || parse_color(&background).is_some_and(neutral)
 }
 
 /// A bottom margin from this size reads as an empty line: Word's 8pt spacing does.
@@ -873,19 +822,11 @@ fn apply_styles(element: ElementRef<'_>, mut children: Vec<Span>) -> Vec<Span> {
     if matches!(value.name(), "p" | "a") {
         return children;
     }
-    let mut color = style_value(style, "color")
+    let color = style_value(style, "color")
         .or_else(|| value.attr("color"))
         .and_then(parse_color);
-    let mut background =
-        style_value(style, "background-color").or_else(|| style_value(style, "background"));
-    if PASTING.get()
-        && background.is_some_and(|background| page_background(value, style, background))
-    {
-        background = None;
-        // The page's text colour goes with it: light text from a dark page would be unreadable.
-        color = color.filter(|&color| !neutral(color));
-    }
-    let background = background
+    let background = style_value(style, "background-color")
+        .or_else(|| style_value(style, "background"))
         .and_then(parse_color)
         .or((value.name() == "mark").then_some(MARK_BACKGROUND));
     let size = style_value(style, "font-size").and_then(parse_font_size);
@@ -1385,115 +1326,6 @@ mod tests {
                 Span::Bold(vec![Span::Text("Note: ".into())]),
                 Span::Text("text".into())
             ]
-        );
-    }
-
-    fn pasted_html(html: &str) -> String {
-        crate::draft::Draft::from_pasted_html(html)
-            .unwrap_or_else(|| panic!("no rich paste for {html}"))
-            .draft()
-            .to_html()
-    }
-
-    /// A work item link copied from a tracker page: the title sits in a span that carries
-    /// the page's own background.
-    #[test]
-    fn a_pasted_page_background_is_not_a_highlight() {
-        let link = "<a href=\"https://dev.azure.com/contoso/Demo/_workitems/edit/123\">\
-                    User Story 123</a>";
-        for background in [
-            "rgb(248, 248, 248)",
-            "#ffffff",
-            "white",
-            "#1f1f1f",
-            "rgb(250, 249, 248)",
-            "rgba(0, 0, 0, 0)",
-            "RGBA(255, 255, 0, 0)",
-            "rgba(255, 255, 0, 0%)",
-            "transparent",
-        ] {
-            let html = format!(
-                "{link}<span style=\"background-color: {background}\">: Example title</span>"
-            );
-            assert_eq!(
-                pasted_html(&html),
-                "<a href=\"https://dev.azure.com/contoso/Demo/_workitems/edit/123\">\
-                 User Story 123</a>: Example title",
-                "{background}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_pasted_highlight_stays_a_highlight() {
-        let link = "<a href=\"https://example.com\">link</a> ";
-        for (html, highlight) in [
-            (
-                "<span style=\"background-color:#EBD3E1\">x</span>",
-                "#EBD3E1",
-            ),
-            (
-                "<span style=\"background-color:#C7D4E8\">x</span>",
-                "#C7D4E8",
-            ),
-            ("<mark>x</mark>", "#FFFF00"),
-            (
-                "<mark style=\"background-color:#ffffff\">x</mark>",
-                "#FFFFFF",
-            ),
-            (
-                "<span style='background:gray;mso-highlight:gray'>x</span>",
-                "#808080",
-            ),
-            ("<span style=\"background:#FDD472\">x</span>", "#FDD472"),
-            (
-                "<span style=\"background-color:rgba(255, 255, 0, 0.05)\">x</span>",
-                "#FFFF00",
-            ),
-        ] {
-            assert_eq!(
-                pasted_html(&format!("{link}{html}")),
-                format!(
-                    "<a href=\"https://example.com\">link</a> \
-                     <span style=\"background-color:{highlight};\">x</span>"
-                ),
-                "{html}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_received_grey_highlight_is_kept() {
-        let html = "<span style=\"background-color: rgb(248, 248, 248)\">x</span>";
-        assert_eq!(
-            html_to_spans(html),
-            vec![Span::Colored {
-                color: None,
-                background: Some(0xf8f8f8),
-                children: vec![Span::Text("x".into())],
-            }]
-        );
-        assert_eq!(pasted_html_to_spans(html), vec![Span::Text("x".into())]);
-        assert_ne!(html_to_spans(html), vec![Span::Text("x".into())]);
-    }
-
-    /// A dark page sets light text with its background; both go, or the title would be white
-    /// on the composer's white.
-    #[test]
-    fn a_dark_page_loses_its_text_colour_with_its_background() {
-        let link = "<a href=\"https://example.com\">link</a> ";
-        assert_eq!(
-            pasted_html(&format!(
-                "{link}<span style=\"color:#e6e6e6;background:#1f1f1f\">title</span>"
-            )),
-            "<a href=\"https://example.com\">link</a> title"
-        );
-        assert_eq!(
-            pasted_html(&format!(
-                "{link}<span style=\"color:#B6424C;background-color:#ffffff\">red</span>"
-            )),
-            "<a href=\"https://example.com\">link</a> \
-             <span style=\"color:#B6424C;\">red</span>"
         );
     }
 }

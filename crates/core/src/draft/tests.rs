@@ -1296,3 +1296,55 @@ fn oversized_table_cells_with_emoji_and_many_newlines_paste_quickly_and_without_
         "{shown:?}"
     );
 }
+
+fn pasted_html(html: &str) -> String {
+    Draft::from_pasted_html(html)
+        .unwrap_or_else(|| panic!("no rich paste for {html}"))
+        .draft()
+        .to_html()
+}
+
+/// A work item link copied from a tracker page: the title's span carries the page background.
+#[test]
+fn a_pasted_page_background_is_not_a_highlight() {
+    let link = "<a href=\"https://dev.azure.com/contoso/Demo/_workitems/edit/123\">\
+                User Story 123</a>";
+    for style in [
+        "background-color: rgb(248, 248, 248)",
+        "background: #ffffff",
+        "color: #e6e6e6; background-color: #1f1f1f",
+    ] {
+        assert_eq!(
+            pasted_html(&format!(
+                "{link}<span style=\"{style}\">: Example title</span>"
+            )),
+            format!("{link}: Example title"),
+            "{style}"
+        );
+    }
+}
+
+#[test]
+fn a_pasted_highlight_and_font_colour_stay() {
+    let link = "<a href=\"https://example.com\">link</a> ";
+    for (html, sent) in [
+        (
+            "<span style=\"background-color:#EBD3E1\">x</span>",
+            "<span style=\"background-color:#EBD3E1;\">x</span>",
+        ),
+        (
+            "<mark>x</mark>",
+            "<span style=\"background-color:#FFFF00;\">x</span>",
+        ),
+        (
+            "<span style=\"color:#B6424C;background:#fff\">x</span>",
+            "<span style=\"color:#B6424C;\">x</span>",
+        ),
+    ] {
+        assert_eq!(
+            pasted_html(&format!("{link}{html}")),
+            format!("<a href=\"https://example.com\">link</a> {sent}"),
+            "{html}"
+        );
+    }
+}
