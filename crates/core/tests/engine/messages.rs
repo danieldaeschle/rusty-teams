@@ -876,6 +876,49 @@ async fn a_slow_app_lookup_in_one_chat_does_not_hold_up_another() {
         "waited {waited:?}"
     );
 }
+#[tokio::test]
+async fn a_bot_member_missing_from_the_chat_apps_is_found_among_the_user_apps() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.user_apps.lock().unwrap() = vec![
+        chat_app("app-helper", "Helper", &["bot-2"]),
+        chat_app("app-unrelated", "Unrelated", &["bot-3"]),
+    ];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.members.push(store::MemberRecord {
+        user_id: Some("28:bot-2".into()),
+        display_name: "Helper".into(),
+    });
+    engine.store().upsert_chats(&[record]).unwrap();
+    let found = engine.mention_candidates(CHAT, "", 10).await.unwrap();
+    let bots: Vec<&str> = found
+        .iter()
+        .filter(|candidate| matches!(candidate, MentionCandidate::Bot { .. }))
+        .map(|candidate| candidate.display_name())
+        .collect();
+    assert_eq!(bots, ["Wiki", "Helper"]);
+}
+#[tokio::test]
+async fn a_refresh_says_whether_the_chat_apps_changed() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    let engine = chat_engine(&fake, small_pages()).await;
+    tokio::time::pause();
+    assert!(
+        engine.refresh_chat_apps(CHAT).await,
+        "the first list is a change"
+    );
+    assert!(!engine.refresh_chat_apps(CHAT).await, "not due yet");
+    tokio::time::advance(std::time::Duration::from_secs(301)).await;
+    assert!(!engine.refresh_chat_apps(CHAT).await, "the same list again");
+    fake.apps
+        .lock()
+        .unwrap()
+        .push(chat_app("app-notes", "Notes", &["bot-2"]));
+    tokio::time::advance(std::time::Duration::from_secs(301)).await;
+    assert!(engine.refresh_chat_apps(CHAT).await);
+}
 fn directory_user(id: &str, name: &str) -> User {
     serde_json::from_value(
         json!({"id": id, "displayName": name, "mail": format!("{id}@example.test")}),

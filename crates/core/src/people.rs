@@ -249,17 +249,15 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// Reads a chat's apps again once they are due, so an app added to the chat shows up.
-    /// The composer starts it in the background when the `@` picker opens.
-    pub async fn refresh_chat_apps(&self, chat_id: &str) {
-        if chat_id != NOTES_CHAT_ID
+    /// The composer starts it in the background when the `@` picker opens. True when the list changed.
+    pub async fn refresh_chat_apps(&self, chat_id: &str) -> bool {
+        chat_id != NOTES_CHAT_ID
             && matches!(self.resolve_stored(chat_id), Ok(Conversation::Chat))
-        {
-            self.read_chat_apps(chat_id).await;
-        }
+            && self.read_chat_apps(chat_id).await
     }
 
-    /// A failed or slow lookup keeps the last known list and is tried again sooner.
-    async fn read_chat_apps(&self, chat_id: &str) {
+    /// A failed or slow lookup keeps the last known list and is tried again sooner. True when the list changed.
+    async fn read_chat_apps(&self, chat_id: &str) -> bool {
         let slot = locked(&self.chat_apps_due)
             .entry(chat_id.to_owned())
             .or_default()
@@ -267,17 +265,41 @@ impl<R: Remote> SyncEngine<R> {
         // Held during the lookup: a caller that comes meanwhile waits for the same answer instead of asking again.
         let mut due = slot.lock().await;
         if due.is_some_and(|due| due > tokio::time::Instant::now()) {
-            return;
+            return false;
         }
-        let lookup = tokio::time::timeout(CHAT_APPS_TIMEOUT, self.remote.chat_apps(chat_id));
-        let wait = match lookup.await {
+        let lookup = tokio::time::timeout(CHAT_APPS_TIMEOUT, self.chat_and_member_apps(chat_id));
+        let (wait, changed) = match lookup.await {
             Ok(Ok(apps)) => {
-                locked(&self.chat_apps).insert(chat_id.to_owned(), apps);
-                CHAT_APPS_TTL
+                let previous = locked(&self.chat_apps).insert(chat_id.to_owned(), apps.clone());
+                (CHAT_APPS_TTL, previous.as_ref() != Some(&apps))
             }
-            _ => CHAT_APPS_RETRY,
+            _ => (CHAT_APPS_RETRY, false),
         };
         *due = Some(tokio::time::Instant::now() + wait);
+        changed
+    }
+
+    /// A bot member can be missing from the chat's app list; the user's own apps may know it.
+    async fn chat_and_member_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
+        let mut apps = self.remote.chat_apps(chat_id).await?;
+        let unmatched: Vec<String> = self
+            .local_people(chat_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|person| person.user_id)
+            .filter(|user_id| is_bot_id(user_id) && !apps.iter().any(|app| app.has_bot(user_id)))
+            .collect();
+        if !unmatched.is_empty()
+            && let Ok(user_apps) = self.user_apps().await
+        {
+            apps.extend(
+                user_apps
+                    .iter()
+                    .filter(|app| unmatched.iter().any(|bot_id| app.has_bot(bot_id)))
+                    .cloned(),
+            );
+        }
+        Ok(apps)
     }
 
     /// A stored message does not keep the app id of a bot mention, and Teams sends it.

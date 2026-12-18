@@ -235,7 +235,7 @@ pub struct MentionInfo {
 
 impl MentionInfo {
     /// Only an application mention has a target that is neither a user nor a group.
-    fn bot_id(&self) -> Option<&str> {
+    pub(crate) fn bot_id(&self) -> Option<&str> {
         if self.group || self.user_id.is_some() {
             return None;
         }

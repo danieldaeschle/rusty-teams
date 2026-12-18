@@ -76,13 +76,22 @@ fn candidate_avatar(candidate: &MentionCandidate, directory: &Directory) -> AnyE
         }
         MentionCandidate::Everyone { .. } => symbol_avatar("group", 28., 14.),
         MentionCandidate::Tag { .. } => symbol_avatar("tag", 28., 7.),
-        MentionCandidate::Bot { icon_url, .. } => bot_avatar(
-            &BotIdentity {
-                name: name.to_owned(),
-                icon_url: icon_url.clone(),
-            },
-            28.,
-        ),
+        // An AMS icon needs the account: the stored bot avatar, fetched with it, shows instead.
+        MentionCandidate::Bot {
+            bot_id, icon_url, ..
+        } => match icon_url
+            .clone()
+            .filter(|url| !chatsvc::is_ams_object_url(url))
+        {
+            Some(url) => bot_avatar(
+                &BotIdentity {
+                    name: name.to_owned(),
+                    icon_url: Some(url),
+                },
+                28.,
+            ),
+            None => person_avatar(directory, Some(&chatsvc::bot_mri(bot_id)), name, 28.),
+        },
         other => square_avatar(name, candidate_key(other), 28., 7.).into_any_element(),
     }
 }
@@ -156,12 +165,32 @@ impl Composer {
         let Some(engine) = engine else {
             return;
         };
-        // Not awaited: the picker shows the known agents now, a newly added one on a later keystroke.
-        drop(runtime::spawn({
+        // The picker shows the known agents now; a changed list asks again for the same query.
+        let refreshed = runtime::spawn({
             let engine = engine.clone();
             let conversation_id = conversation_id.clone();
             async move { engine.refresh_chat_apps(&conversation_id).await }
-        }));
+        });
+        {
+            let query = query.clone();
+            let conversation_id = conversation_id.clone();
+            cx.spawn(async move |this, cx| {
+                if let Ok(true) = refreshed.await {
+                    this.update(cx, |this, cx| {
+                        let still_open = this.conversation_id.as_deref() == Some(&conversation_id)
+                            && this
+                                .popup
+                                .as_ref()
+                                .is_some_and(|popup| popup.query == query);
+                        if still_open {
+                            this.request_candidates(query, cx);
+                        }
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
         self.lookup = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MENTION_DEBOUNCE).await;
             let task_query = query.clone();
@@ -185,7 +214,22 @@ impl Composer {
         let Some(popup) = self.popup.as_mut().filter(|popup| popup.query == query) else {
             return;
         };
+        let bot_avatars: Vec<String> = candidates
+            .iter()
+            .filter_map(|candidate| match candidate {
+                MentionCandidate::Bot {
+                    bot_id, icon_url, ..
+                } if icon_url.as_deref().is_none_or(chatsvc::is_ams_object_url) => {
+                    Some(chatsvc::bot_mri(bot_id))
+                }
+                _ => None,
+            })
+            .collect();
         popup.candidates = candidates;
+        if !bot_avatars.is_empty() {
+            self.app
+                .update(cx, |state, cx| state.request_avatars(bot_avatars, cx));
+        }
         popup.highlighted = 0;
         cx.notify();
     }
