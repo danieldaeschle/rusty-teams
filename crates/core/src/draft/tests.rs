@@ -1127,9 +1127,16 @@ fn a_pasted_table_too_large_to_fill_becomes_text_lines_with_every_cell() {
     draft.paste_lines(0..0, &lines);
     assert!(!draft.lines().iter().any(LineKind::is_table));
     let rows: Vec<&str> = draft.text().split('\n').collect();
+    assert_eq!(rows.len(), 2);
     assert_eq!(rows[1], "z");
     assert_eq!(rows[0].split('\t').count(), 100_000);
     assert!(rows[0].starts_with("0\tbold\t2\t"));
     assert!(rows[0].ends_with("\t99999"));
     assert!(draft.to_html().starts_with("0\t<b>bold</b>\t2"));
+
+    // Inside a line the text joins the rows like any text paste, with no empty line for a table.
+    let mut inside = Draft::plain("abcd");
+    inside.paste_lines(2..2, &lines);
+    assert!(inside.text().starts_with("ab0\t"));
+    assert!(inside.text().ends_with("\nzcd"));
 }

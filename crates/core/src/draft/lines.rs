@@ -604,18 +604,7 @@ impl Draft {
     /// Puts `lines` in place of `range`. Returns the offset after the inserted content.
     pub fn insert_lines(&mut self, range: Range<usize>, lines: &[DraftLine]) -> usize {
         self.journal = Journal::default();
-        // Tables from outside the draft get equal rows and fitting cell formats, or become text
-        // lines when filling them would make them too large.
-        let fitted: Vec<DraftLine> = lines
-            .iter()
-            .flat_map(|line| match &line.kind {
-                LineKind::Table(table) => {
-                    let (rows, header_rows) = table.fitted_rows();
-                    table_lines(rows, header_rows)
-                }
-                _ => vec![line.clone()],
-            })
-            .collect();
+        let fitted = fitted_lines(lines);
         let lines = fitted.as_slice();
         let index = self.line_at(range.start);
         let content = self.content_range(index);
@@ -666,7 +655,7 @@ impl Draft {
         let line_end = self.line_ranges()[last].end;
         let line_follows =
             range.end >= line_end && self.lines.get(last + 1) == Some(&LineKind::Text);
-        let mut lines = lines.to_vec();
+        let mut lines = fitted_lines(lines);
         if !line_follows && lines.last().is_some_and(|line| line.kind.is_table()) {
             let mut below = DraftLine::text("");
             // The rest of the line moves below the table and stays what it was.
@@ -961,4 +950,20 @@ fn outdent_list(kind: &LineKind) -> LineKind {
         0 => kind.exit_list(),
         depth => kind.with_depth(depth - 1),
     }
+}
+
+/// Tables from outside the draft (clipboard metadata, a stored message) with equal rows and
+/// fitting cell formats, or as text lines when filling them would make them too large. Fitting
+/// twice gives the same lines.
+fn fitted_lines(lines: &[DraftLine]) -> Vec<DraftLine> {
+    lines
+        .iter()
+        .flat_map(|line| match &line.kind {
+            LineKind::Table(table) => {
+                let (rows, header_rows) = table.fitted_rows();
+                table_lines(rows, header_rows)
+            }
+            _ => vec![line.clone()],
+        })
+        .collect()
 }
