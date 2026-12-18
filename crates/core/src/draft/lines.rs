@@ -626,10 +626,9 @@ impl Draft {
         let mut offset = range.start;
         for line in lines {
             for mark in &line.marks {
-                self.add_mark(
-                    offset + mark.range.start..offset + mark.range.end,
-                    mark.kind.clone(),
-                );
+                if let Some(range) = range_within(&line.content, &mark.range) {
+                    self.add_mark(offset + range.start..offset + range.end, mark.kind.clone());
+                }
             }
             offset += line.content.len() + 1;
         }
@@ -947,4 +946,18 @@ fn outdent_list(kind: &LineKind) -> LineKind {
         0 => kind.exit_list(),
         depth => kind.with_depth(depth - 1),
     }
+}
+
+/// A mark range from outside the draft (clipboard metadata, a stored message) fitted to the
+/// line it belongs to: inside the content and on whole characters, or `None` when nothing is left.
+fn range_within(content: &str, range: &Range<usize>) -> Option<Range<usize>> {
+    let mut start = range.start.min(content.len());
+    while !content.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = range.end.min(content.len());
+    while !content.is_char_boundary(end) {
+        end += 1;
+    }
+    (start < end).then_some(start..end)
 }

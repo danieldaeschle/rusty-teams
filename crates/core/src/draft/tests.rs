@@ -1052,3 +1052,26 @@ fn links_are_set_replaced_and_removed() {
     let end = draft.insert_link(7, " https://b.test", "https://b.test");
     assert_eq!(end, draft.text().len());
 }
+
+#[test]
+fn pasted_marks_outside_their_line_or_inside_a_character_are_fitted_to_the_text() {
+    let mark = |start, end| Mark {
+        range: start..end,
+        kind: MarkKind::Bold,
+    };
+    let lines = [
+        DraftLine {
+            marks: vec![mark(1, 3)],
+            ..DraftLine::text("éé")
+        },
+        DraftLine {
+            marks: vec![mark(usize::MAX - 1, usize::MAX), mark(1, 99)],
+            ..DraftLine::text("ab")
+        },
+    ];
+    let mut draft = Draft::plain("x");
+    draft.paste_lines(1..1, &lines);
+    assert_eq!(draft.text(), "xéé\nab");
+    assert_eq!(draft.to_html(), "x<b>éé</b><br>a<b>b</b>");
+    assert_eq!(Draft::from_lines(&lines).plain_text(), "éé\nab");
+}
