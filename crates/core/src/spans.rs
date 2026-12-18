@@ -399,31 +399,35 @@ impl Drop for Pasting {
     }
 }
 
-/// How far a pasted background's channels may differ and still be a page's white, grey or
-/// black. Teams' lowest-contrast highlight, pale rose (#EBD3E1), differs by 24.
+/// How far a pasted colour's channels may differ and still be a page's white, grey or black.
+/// The composer's lowest-contrast highlight, pale rose (#EBD3E1 in `HIGHLIGHT_COLORS` of
+/// `crates/app/src/views/composer/format_menus.rs`), differs by 24.
 const NEUTRAL_CHANNEL_SPREAD: u32 = 16;
 
+fn neutral(color: u32) -> bool {
+    let [red, green, blue] = [color >> 16, color >> 8 & 0xff, color & 0xff];
+    red.max(green).max(blue) - red.min(green).min(blue) <= NEUTRAL_CHANNEL_SPREAD
+}
+
 /// A page or container background a browser copies with the text, not a highlight the
-/// author chose: white, grey, black, or fully transparent. `<mark>` and Word's
+/// author chose: white, grey, black, or an `rgba()` with alpha 0. `<mark>` and Word's
 /// `mso-highlight` are highlights in any colour.
 fn page_background(element: &scraper::node::Element, style: &str, background: &str) -> bool {
     if element.name() == "mark" || style_value(style, "mso-highlight").is_some() {
         return false;
     }
+    let background = background.trim().to_ascii_lowercase();
     let transparent = background
-        .trim()
-        .to_ascii_lowercase()
         .strip_prefix("rgba(")
         .and_then(|rest| rest.strip_suffix(')'))
         .and_then(|arguments| arguments.split(',').nth(3))
-        .and_then(|alpha| alpha.trim().parse::<f32>().ok())
+        .map(|alpha| alpha.trim())
+        .and_then(|alpha| match alpha.strip_suffix('%') {
+            Some(percent) => percent.trim().parse::<f32>().ok(),
+            None => alpha.parse::<f32>().ok(),
+        })
         .is_some_and(|alpha| alpha <= 0.);
-    let Some(color) = parse_color(background) else {
-        return false;
-    };
-    let channels = [color >> 16, color >> 8 & 0xff, color & 0xff];
-    let spread = channels.iter().max().unwrap_or(&0) - channels.iter().min().unwrap_or(&0);
-    transparent || spread <= NEUTRAL_CHANNEL_SPREAD
+    transparent || parse_color(&background).is_some_and(neutral)
 }
 
 /// A bottom margin from this size reads as an empty line: Word's 8pt spacing does.
@@ -869,12 +873,19 @@ fn apply_styles(element: ElementRef<'_>, mut children: Vec<Span>) -> Vec<Span> {
     if matches!(value.name(), "p" | "a") {
         return children;
     }
-    let color = style_value(style, "color")
+    let mut color = style_value(style, "color")
         .or_else(|| value.attr("color"))
         .and_then(parse_color);
-    let background = style_value(style, "background-color")
-        .or_else(|| style_value(style, "background"))
-        .filter(|background| !(PASTING.get() && page_background(value, style, background)))
+    let mut background =
+        style_value(style, "background-color").or_else(|| style_value(style, "background"));
+    if PASTING.get()
+        && background.is_some_and(|background| page_background(value, style, background))
+    {
+        background = None;
+        // The page's text colour goes with it: light text from a dark page would be unreadable.
+        color = color.filter(|&color| !neutral(color));
+    }
+    let background = background
         .and_then(parse_color)
         .or((value.name() == "mark").then_some(MARK_BACKGROUND));
     let size = style_value(style, "font-size").and_then(parse_font_size);
@@ -1398,6 +1409,8 @@ mod tests {
             "rgb(250, 249, 248)",
             "rgba(0, 0, 0, 0)",
             "RGBA(255, 255, 0, 0)",
+            "rgba(255, 255, 0, 0%)",
+            "transparent",
         ] {
             let html = format!(
                 "{link}<span style=\"background-color: {background}\">: Example title</span>"
@@ -1432,6 +1445,11 @@ mod tests {
                 "<span style='background:gray;mso-highlight:gray'>x</span>",
                 "#808080",
             ),
+            ("<span style=\"background:#FDD472\">x</span>", "#FDD472"),
+            (
+                "<span style=\"background-color:rgba(255, 255, 0, 0.05)\">x</span>",
+                "#FFFF00",
+            ),
         ] {
             assert_eq!(
                 pasted_html(&format!("{link}{html}")),
@@ -1456,6 +1474,27 @@ mod tests {
             }]
         );
         assert_eq!(pasted_html_to_spans(html), vec![Span::Text("x".into())]);
+        assert_ne!(html_to_spans(html), vec![Span::Text("x".into())]);
+    }
+
+    /// A dark page sets light text with its background; both go, or the title would be white
+    /// on the composer's white.
+    #[test]
+    fn a_dark_page_loses_its_text_colour_with_its_background() {
+        let link = "<a href=\"https://example.com\">link</a> ";
+        assert_eq!(
+            pasted_html(&format!(
+                "{link}<span style=\"color:#e6e6e6;background:#1f1f1f\">title</span>"
+            )),
+            "<a href=\"https://example.com\">link</a> title"
+        );
+        assert_eq!(
+            pasted_html(&format!(
+                "{link}<span style=\"color:#B6424C;background-color:#ffffff\">red</span>"
+            )),
+            "<a href=\"https://example.com\">link</a> \
+             <span style=\"color:#B6424C;\">red</span>"
+        );
     }
 }
 
