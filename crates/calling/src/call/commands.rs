@@ -40,26 +40,36 @@ fn stop_mixer_share(
     timeline: &Timeline,
 ) {
     s.local_video.stop_share();
-    sync_software_audio(
-        &s.factory,
-        options,
-        &s.input,
-        s.muted || s.local_hold,
-        s.remote_audio.clone(),
-        &s.current.peer,
-        &s.track,
-        software_wanted(
+    if s.local_hold {
+        park_share_audio(
+            &mut s.software_audio,
+            &s.current.peer,
+            &s.track,
+            control,
+            timeline,
+        );
+    } else {
+        sync_software_audio(
+            &s.factory,
+            options,
+            &s.input,
+            s.muted,
+            s.remote_audio.clone(),
+            &s.current.peer,
+            &s.track,
+            software_wanted(
+                s.mic_settings,
+                s.share_sound_wanted,
+                &s.local_video,
+                live.audio.as_ref(),
+            ),
+            false,
+            &mut s.software_audio,
             s.mic_settings,
-            s.share_sound_wanted,
-            &s.local_video,
-            live.audio.as_ref(),
-        ),
-        false,
-        &mut s.software_audio,
-        s.mic_settings,
-        control,
-        timeline,
-    );
+            control,
+            timeline,
+        );
+    }
     clear_share(control);
     tell_mixer_share(s, timeline);
 }
@@ -72,12 +82,18 @@ pub(super) fn set_meeting_media_hold(
     control: &mut CallControl,
     timeline: &Timeline,
 ) {
+    if !hold
+        && !s.audio_disabled
+        && !super::media_ticks::refresh_devices(s, options, live, control, timeline, None)
+    {
+        timeline.record("resume failed", "speaker unavailable after device refresh");
+        control.send(CallUpdate::Notice(RESUME_FAILED_NOTICE.into()));
+        control.send(CallUpdate::Hold(HoldState::from_flags(true, false)));
+        return;
+    }
     // The user's mute (including a server mute) survives Resume.
     s.local_hold = hold;
     live.meeting_parked = hold;
-    if !hold && !s.audio_disabled {
-        super::media_ticks::refresh_devices(s, options, live, control, timeline, None);
-    }
     meeting_audio(
         hold,
         s.muted,
@@ -162,6 +178,8 @@ async fn offer_hold(
             s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
             s.same_peer_grace_until = None;
         }
+        // EndMeeting is first in the queue for the normal end-for-all handler.
+        Err(Error::Cancelled) if control.end_meeting_next() => return DriveStep::Stay,
         Err(Error::Cancelled) => return hangup(s, live, control, timeline, state).await,
         Err(error) => {
             timeline.record("hold failed", error.to_string());
@@ -386,18 +404,17 @@ pub(super) async fn on_command(
         }
         Some(CallCommand::SelectOutput(choice)) => {
             if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
-                timeline.record(
-                    "output device",
-                    format!(
-                        "{choice:?} applied={}",
-                        devices::select_output(&s.factory, &choice)
-                    ),
-                );
-                s.applied_output = devices::applied_device(
-                    &s.device_lists.outputs,
-                    &choice,
-                    devices::system_default_id(Flow::Render).as_deref(),
-                );
+                let applied = devices::select_output(&s.factory, &choice);
+                timeline.record("output device", format!("{choice:?} applied={applied}"));
+                s.applied_output = if applied {
+                    devices::applied_device(
+                        &s.device_lists.outputs,
+                        &choice,
+                        devices::system_default_id(Flow::Render).as_deref(),
+                    )
+                } else {
+                    None
+                };
                 record_audio_devices(
                     timeline,
                     &s.device_lists,

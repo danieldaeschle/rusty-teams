@@ -562,19 +562,27 @@ impl Session {
         let expression = format!("({})({payload})", FETCH_SCRIPT.as_str());
         let has_write = requests.iter().any(|request| request.method != Method::Get);
         for app in self.config.apps.iter().copied() {
-            let outcome = match self.evaluate_in(app, &expression).await {
+            let outcome = match self
+                .evaluate_request(app, &expression, Duration::ZERO, has_write)
+                .await
+            {
                 Ok(Some(value)) => value,
                 Ok(None) => continue,
                 Err(error) => {
-                    self.drop_connection(app).await;
                     if has_write {
-                        return Err(Error::WriteInterrupted(error.to_string()));
+                        return Err(error);
                     }
                     continue;
                 }
             };
-            let outcome: Outcome = serde_json::from_value(outcome)
-                .map_err(|error| Error::Cdp(format!("unexpected page answer: {error}")))?;
+            let outcome: Outcome = serde_json::from_value(outcome).map_err(|error| {
+                let detail = format!("unexpected page answer: {error}");
+                if has_write {
+                    Error::WriteInterrupted(detail)
+                } else {
+                    Error::Cdp(detail)
+                }
+            })?;
             if let Some(results) = outcome.results {
                 return Ok(Some(results.into_iter().map(WireResult::into).collect()));
             }
@@ -666,16 +674,21 @@ impl Session {
         Ok(true)
     }
 
-    pub(crate) async fn evaluate_in(&self, app: App, expression: &str) -> Result<Option<Value>> {
-        self.evaluate_in_allowing(app, expression, Duration::ZERO)
-            .await
-    }
-
     pub(crate) async fn evaluate_in_allowing(
         &self,
         app: App,
         expression: &str,
         extra: Duration,
+    ) -> Result<Option<Value>> {
+        self.evaluate_request(app, expression, extra, false).await
+    }
+
+    async fn evaluate_request(
+        &self,
+        app: App,
+        expression: &str,
+        extra: Duration,
+        has_write: bool,
     ) -> Result<Option<Value>> {
         let mut slot = self.tabs[&app].lock().await;
         if slot.is_none() {
@@ -686,7 +699,7 @@ impl Session {
         }
         let control = slot.as_ref().expect("connection set above");
         let outcome = control
-            .evaluate_within(expression, self.config.evaluate_timeout + extra)
+            .evaluate_request(expression, self.config.evaluate_timeout + extra, has_write)
             .await;
         if outcome.is_err() {
             *slot = None;
@@ -813,6 +826,7 @@ mod tests {
 
     #[derive(Default)]
     struct HoldRecorder {
+        fail_open: bool,
         holds: StdMutex<Vec<(App, bool)>>,
     }
 
@@ -822,7 +836,12 @@ mod tests {
         }
 
         fn open(&self, _app: App, _with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
-            Box::pin(async { Ok(None) })
+            Box::pin(async {
+                if self.fail_open {
+                    return Err(Error::Cdp("websocket connect failed".into()));
+                }
+                Ok(None)
+            })
         }
 
         fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
@@ -836,6 +855,39 @@ mod tests {
         fn hold(&self, app: App, held: bool) {
             self.holds.lock().unwrap().push((app, held));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_dispatched_page_write_can_be_interrupted() {
+        let disconnected = Arc::new(HoldRecorder {
+            fail_open: true,
+            ..Default::default()
+        });
+        let stalled = ScriptedTab::answering(vec![]);
+        let config = SessionConfig {
+            apps: &[App::Teams],
+            ..SessionConfig::default()
+        };
+        let before = Session::with_transport(disconnected, config.clone())
+            .await
+            .unwrap();
+        let after = Session::with_transport(stalled.clone(), config)
+            .await
+            .unwrap();
+        async fn write(session: &Session) -> Error {
+            session
+                .request(
+                    Method::Post,
+                    "https://graph.microsoft.com/v1.0/me/sendMail",
+                    &Scope::graph("Mail.Send"),
+                    Some(json!({})),
+                )
+                .await
+                .unwrap_err()
+        }
+        assert!(matches!(write(&before).await, Error::Cdp(_)));
+        assert!(matches!(write(&after).await, Error::WriteInterrupted(_)));
+        assert_eq!(stalled.expressions().len(), 1);
     }
 
     #[tokio::test]

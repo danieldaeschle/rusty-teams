@@ -45,6 +45,7 @@ enum PreviewSource {
 fn preview_source(
     live: Option<&CallModel>,
     camera: &DeviceChoice,
+    preferred: Option<&[Option<String>]>,
     background: &BackgroundPick,
     quality: VideoQuality,
 ) -> PreviewSource {
@@ -60,13 +61,22 @@ fn preview_source(
                 PreviewSource::InUse
             };
         }
-        if (running == DeviceChoice::SystemDefault || selected == DeviceChoice::SystemDefault)
-            && model.cameras.first().is_some_and(|first| {
-                let first = DeviceChoice::Device(first.key.clone());
-                running == first || selected == first
-            })
-        {
-            return PreviewSource::InUse;
+        if running == DeviceChoice::SystemDefault || selected == DeviceChoice::SystemDefault {
+            // Use the live list: a busy camera can disappear from a second enumeration.
+            let keys: Vec<_> = model
+                .cameras
+                .iter()
+                .map(|camera| camera.key.clone())
+                .collect();
+            let Some(position) =
+                preferred.and_then(|ids| calling::camera_default::default_position(&keys, ids))
+            else {
+                return PreviewSource::InUse;
+            };
+            let default = DeviceChoice::Device(keys[position].clone());
+            if running == default || selected == default {
+                return PreviewSource::InUse;
+            }
         }
     }
     PreviewSource::Capture(camera.clone(), quality)
@@ -80,6 +90,7 @@ pub struct PrejoinView {
     preview: CameraPreview,
     options: JoinOptions,
     cameras: Vec<DeviceEntry>,
+    preferred_camera_ids: Option<Vec<Option<String>>>,
     devices: DeviceLists,
     camera: DeviceChoice,
     input: DeviceChoice,
@@ -168,6 +179,7 @@ impl PrejoinView {
             preview,
             options,
             cameras: camera_entries(&[]),
+            preferred_camera_ids: demo.then(Vec::new),
             devices: if demo {
                 demo_devices()
             } else {
@@ -244,9 +256,15 @@ impl PrejoinView {
 
     fn load_devices(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let (cameras, devices) = cx
+            let (cameras, preferred, devices) = cx
                 .background_executor()
-                .spawn(async { (list_cameras(), list_devices(&shared_factory())) })
+                .spawn(async {
+                    (
+                        list_cameras(),
+                        calling::camera_default::preferred_ids(),
+                        list_devices(&shared_factory()),
+                    )
+                })
                 .await;
             this.update(cx, |view, cx| {
                 if let Some(camera) = view
@@ -254,10 +272,11 @@ impl PrejoinView {
                     .update(cx, |state, _| state.adopt_camera_list(&cameras))
                 {
                     view.camera = camera;
-                    view.sync_preview(cx);
                 }
+                view.preferred_camera_ids = Some(preferred);
                 view.cameras = camera_entries(&cameras);
                 view.devices = devices;
+                view.sync_preview(cx);
                 cx.notify();
             })
             .ok();
@@ -283,6 +302,7 @@ impl PrejoinView {
             preview_source(
                 state.call.as_ref().map(|call| &call.model),
                 &self.camera,
+                self.preferred_camera_ids.as_deref(),
                 background,
                 quality,
             )
@@ -723,17 +743,53 @@ impl Render for PrejoinView {
 
 #[cfg(test)]
 mod tests {
-    use calling::VideoQuality;
+    use calling::{CameraDevice, DeviceChoice, VideoQuality};
 
     use super::{PreviewSource, preview_source};
     use crate::call::{BackgroundPick, CallModel};
+
+    #[test]
+    fn the_live_default_can_be_the_second_camera() {
+        let mut model = CallModel::meeting("Standup", false);
+        model.camera_on = true;
+        model.cameras = ["first", "preferred"]
+            .map(|key| CameraDevice {
+                key: key.into(),
+                name: key.into(),
+            })
+            .to_vec();
+        let ids = [Some("preferred".to_owned())];
+        let first = DeviceChoice::Device("first".into());
+        let preferred = DeviceChoice::Device("preferred".into());
+        let source =
+            |model: &CallModel, camera: &DeviceChoice, preferred: Option<&[Option<String>]>| {
+                preview_source(
+                    Some(model),
+                    camera,
+                    preferred,
+                    &BackgroundPick::Blur,
+                    VideoQuality::Auto,
+                )
+            };
+        assert_eq!(source(&model, &preferred, None), PreviewSource::InUse);
+        assert_eq!(source(&model, &preferred, Some(&ids)), PreviewSource::InUse);
+        assert_eq!(
+            source(&model, &first, Some(&ids)),
+            PreviewSource::Capture(first, VideoQuality::Auto)
+        );
+        model.camera = preferred;
+        assert_eq!(
+            source(&model, &DeviceChoice::SystemDefault, Some(&ids)),
+            PreviewSource::InUse
+        );
+    }
 
     #[test]
     fn a_shared_camera_never_previews_a_different_mask_in_either_direction() {
         let mut model = CallModel::meeting("Standup", false);
         model.camera_on = true;
         let source = |model: &CallModel, pick| {
-            preview_source(Some(model), &model.camera, &pick, VideoQuality::Auto)
+            preview_source(Some(model), &model.camera, None, &pick, VideoQuality::Auto)
         };
         assert_eq!(source(&model, BackgroundPick::Blur), PreviewSource::InUse);
         model.background = BackgroundPick::Blur;

@@ -222,7 +222,7 @@ fn delivery_uncertain(response: &Result<ApiResponse>) -> bool {
     match response {
         // Native HTTP reports a transport failure as status zero.
         Ok(response) => matches!(response.status, 0 | 408 | 500..=599),
-        Err(Error::Session(session::Error::WriteInterrupted(_) | session::Error::Cdp(_))) => true,
+        Err(Error::Session(session::Error::WriteInterrupted(_))) => true,
         Err(_) => false,
     }
 }
@@ -1767,6 +1767,8 @@ mod tests {
         }
         let interrupted = session::Error::WriteInterrupted("connection lost".into());
         assert!(delivery_uncertain(&Err(Error::Session(interrupted))));
+        let before_dispatch = session::Error::Cdp("websocket connect failed".into());
+        assert!(!delivery_uncertain(&Err(Error::Session(before_dispatch))));
         for status in [200, 400, 403, 409] {
             assert!(!delivery_uncertain(&response(status)));
         }

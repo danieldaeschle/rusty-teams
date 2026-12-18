@@ -96,6 +96,10 @@ impl Stream for TabEvents {
 
 impl TabControl {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        Self::answer(self.enqueue(method, params)?).await
+    }
+
+    fn enqueue(&self, method: &str, params: Value) -> Result<oneshot::Receiver<Result<Value>>> {
         let (reply, answer) = oneshot::channel();
         let command = TabCommand {
             method: method.to_owned(),
@@ -105,6 +109,10 @@ impl TabControl {
         self.commands
             .send(command)
             .map_err(|_| Error::Cdp("tab connection closed".into()))?;
+        Ok(answer)
+    }
+
+    async fn answer(answer: oneshot::Receiver<Result<Value>>) -> Result<Value> {
         answer
             .await
             .map_err(|_| Error::Cdp("tab connection closed".into()))?
@@ -127,8 +135,34 @@ impl TabControl {
     }
 
     pub async fn evaluate_within(&self, expression: &str, timeout: Duration) -> Result<Value> {
+        self.evaluate_request(expression, timeout, false).await
+    }
+
+    pub(crate) async fn evaluate_request(
+        &self,
+        expression: &str,
+        timeout: Duration,
+        has_write: bool,
+    ) -> Result<Value> {
         let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
-        let result = tokio::time::timeout(timeout, self.call("Runtime.evaluate", params))
+        // Only after the tab accepts the command can a lost reply hide a write.
+        let answer = self.enqueue("Runtime.evaluate", params)?;
+        Self::evaluation_result(answer, timeout)
+            .await
+            .map_err(|error| {
+                if has_write {
+                    Error::WriteInterrupted(error.to_string())
+                } else {
+                    error
+                }
+            })
+    }
+
+    async fn evaluation_result(
+        answer: oneshot::Receiver<Result<Value>>,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let result = tokio::time::timeout(timeout, Self::answer(answer))
             .await
             .map_err(|_| Error::Cdp("Runtime.evaluate timed out".into()))??;
         if let Some(details) = result.get("exceptionDetails") {

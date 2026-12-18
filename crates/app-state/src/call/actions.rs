@@ -1496,44 +1496,49 @@ impl AppState {
             let path = receiver.await.ok().flatten();
             this.update(cx, |state, cx| {
                 state.call_backgrounds.finish_download(&id);
-                // The meeting waiting for this image may now be parked.
-                if let Some(held) = state
-                    .held_call
-                    .as_ref()
-                    .filter(|call| call.model.background == pick)
-                    && let Some(path) = &path
-                {
-                    super::consult::send_to(
-                        held,
-                        CallCommand::SetBackground(calling::BackgroundChoice::Image(path.clone())),
-                    );
-                }
-                if state.call_background != pick {
-                    if state
-                        .prejoin
-                        .as_ref()
-                        .is_some_and(|pending| pending.background == pick)
-                    {
-                        if path.is_none() {
-                            state.background_image_failed(cx);
-                        }
-                        cx.notify();
-                    }
-                    return;
-                }
-                if let Some(path) = path {
-                    state.send_call_command(CallCommand::SetBackground(
-                        calling::BackgroundChoice::Image(path),
-                    ));
-                    // The camera previews in settings and before joining wait for the picture too.
-                    cx.notify();
-                } else {
-                    state.background_image_failed(cx);
-                }
+                state.finish_background_download(pick, path, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    fn finish_background_download(
+        &mut self,
+        pick: BackgroundPick,
+        path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        // The meeting waiting for this image may now be parked.
+        let held = self
+            .held_call
+            .as_ref()
+            .filter(|call| call.model.background == pick);
+        let preview = self
+            .prejoin
+            .as_ref()
+            .is_some_and(|pending| pending.background == pick);
+        let current = self.call_background == pick;
+        let Some(path) = path else {
+            if current || preview || held.is_some() {
+                self.background_image_failed(cx);
+            }
+            return;
+        };
+        if let Some(held) = held {
+            super::consult::send_to(
+                held,
+                CallCommand::SetBackground(calling::BackgroundChoice::Image(path.clone())),
+            );
+        }
+        if current {
+            self.send_call_command(CallCommand::SetBackground(
+                calling::BackgroundChoice::Image(path),
+            ));
+        }
+        if current || preview {
+            cx.notify();
+        }
     }
 
     fn background_image_failed(&mut self, cx: &mut Context<Self>) {
@@ -3014,6 +3019,39 @@ mod tests {
             control.try_recv_command(),
             Some(CallCommand::SetBackground(BackgroundChoice::Pending))
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_download_notifies_for_a_held_meeting_and_keeps_its_camera_covered(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let pick = BackgroundPick::Default("office_01".into());
+                state.set_call_background(pick.clone(), cx);
+                assert_eq!(
+                    control.try_recv_command(),
+                    Some(CallCommand::SetBackground(BackgroundChoice::Pending))
+                );
+                state.held_call = state.call.take();
+                state.call_background = BackgroundPick::Blur;
+                let notices = state.notice_count;
+                state.finish_background_download(
+                    BackgroundPick::Default("garden".into()),
+                    None,
+                    cx,
+                );
+                assert_eq!(state.notice_count, notices);
+                state.finish_background_download(pick, None, cx);
+                assert_eq!(state.notice_count, notices + 1);
+                assert_eq!(
+                    state.notice.as_ref().unwrap().text,
+                    app_base::ui_locale::tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)
+                );
+                assert_eq!(control.try_recv_command(), None);
+            })
+        });
     }
 
     #[gpui_kit::test]

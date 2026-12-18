@@ -100,7 +100,7 @@ pub(super) async fn promote_escalation(
         s.deferred_changes.clear();
         s.negotiator.server_escalation_done();
         if s.is_meeting && s.local_hold {
-            // A replacement peer starts active, even if the old mixer was held.
+            // Confirm the latest request on the replacement leg.
             s.meeting_hold.on_new_peer();
         }
         // New mixer leg starts sequence numbers from 1 and has not heard our send capabilities yet.
@@ -663,11 +663,10 @@ pub(super) async fn on_callback(
                     }
                     Err(error) => {
                         timeline.record("same-peer answer rejected", error.to_string());
-                        if s.is_meeting {
-                            s.meeting_hold.answer_missing(&pending.change);
-                        }
                         rollback_offer(&s.current.peer).await;
-                        undo_change(pending.change, &mut s.local_video, control);
+                        if !s.is_meeting || !s.meeting_hold.answer_missing(&pending.change) {
+                            undo_change(pending.change, &mut s.local_video, control);
+                        }
                     }
                 }
             }
@@ -769,6 +768,11 @@ pub(super) async fn on_callback(
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
                 s.negotiator.same_peer_offer_failed();
+                if s.is_meeting {
+                    // A late answer can arrive even after the resend timer fires.
+                    // Rejecting the resend says nothing about the original offer.
+                    s.meeting_hold.rolled_back_for_glare(&pending.change);
+                }
                 s.glare_resend = Some(
                     pending
                         .rollback_for_glare(
@@ -819,6 +823,7 @@ pub(super) async fn on_callback(
                         options,
                         outgoing_track(s.software_audio.as_ref(), &s.track),
                         &renegotiation.sdp,
+                        s.is_meeting && s.signaling_hold(),
                         s.local_video.camera_on(),
                         s.local_video.camera_on().then_some(&camera_track),
                         s.local_video.share_live().then_some(&share_track),

@@ -131,6 +131,8 @@ pub(super) struct MeetingHold {
     pub(super) resume_camera: bool,
     uncertain: bool,
     pub(super) requested: Option<bool>,
+    retries: u8,
+    queued_retry: Option<bool>,
 }
 
 impl MeetingHold {
@@ -140,11 +142,17 @@ impl MeetingHold {
         self.resume_camera |= sending || queued;
     }
 
+    fn target(change: &Change) -> Option<bool> {
+        match change {
+            Change::Hold { .. } => Some(true),
+            Change::Resume => Some(false),
+            _ => None,
+        }
+    }
+
     pub(super) fn superseded(&mut self, change: &Change) -> bool {
-        let held = match change {
-            Change::Hold { .. } => true,
-            Change::Resume => false,
-            _ => return false,
+        let Some(held) = Self::target(change) else {
+            return false;
         };
         // Requeue now, not at promotion: a failed replacement leaves the old
         // peer alive, and the mixer may already have acted on its offer.
@@ -162,10 +170,40 @@ impl MeetingHold {
 
     // Either direction may have been applied. Keep unrelated renegotiations
     // inactive and require an answer even if the next request repeats a state.
-    pub(super) fn answer_missing(&mut self, change: &Change) {
-        if matches!(change, Change::Hold { .. } | Change::Resume) {
+    pub(super) fn rolled_back_for_glare(&mut self, change: &Change) {
+        if Self::target(change).is_some() {
             self.uncertain = true;
         }
+    }
+
+    // Share the budget across glare and unanswered offers. An alternating
+    // sequence of the two must not keep the negotiation alive forever.
+    fn retry(&mut self) -> bool {
+        if self.retries >= 2 {
+            return false;
+        }
+        self.retries += 1;
+        true
+    }
+
+    pub(super) fn retry_glare(&mut self, change: &Change) -> bool {
+        Self::target(change).is_none() || self.retry()
+    }
+
+    pub(super) fn answer_missing(&mut self, change: &Change) -> bool {
+        let Some(held) = Self::target(change) else {
+            return false;
+        };
+        self.uncertain = true;
+        if self.requested.is_some() {
+            return true;
+        }
+        if !self.retry() {
+            return false;
+        }
+        self.queued_retry = Some(held);
+        self.requested = Some(held);
+        true
     }
 
     pub(super) fn answered(&mut self, held: bool) -> bool {
@@ -176,9 +214,11 @@ impl MeetingHold {
     }
 
     pub(super) fn take_offer(&mut self) -> Option<bool> {
-        self.requested
-            .take()
-            .filter(|&hold| self.uncertain || hold != self.mixer_held)
+        let requested = self.requested.take()?;
+        if self.queued_retry.take() != Some(requested) {
+            self.retries = 0;
+        }
+        (self.uncertain || requested != self.mixer_held).then_some(requested)
     }
 }
 
@@ -1052,6 +1092,60 @@ mod meeting_hold_tests {
         hold.on_new_peer();
         assert_eq!(hold.take_offer(), Some(false));
         assert!(hold.answered(false));
+    }
+
+    #[test]
+    fn unanswered_hold_and_resume_retry_twice_then_allow_a_fresh_request() {
+        for held in [true, false] {
+            let mut hold = MeetingHold::default();
+            let change = if held { Change::hold() } else { Change::Resume };
+            hold.answered(!held);
+            hold.requested = Some(held);
+            assert_eq!(hold.take_offer(), Some(held));
+            for _ in 0..2 {
+                assert!(hold.answer_missing(&change));
+                assert_eq!(hold.take_offer(), Some(held));
+            }
+            assert!(!hold.answer_missing(&change));
+            assert_eq!(hold.requested, None);
+            assert!(hold.uncertain);
+            hold.requested = Some(held);
+            assert_eq!(hold.take_offer(), Some(held));
+            assert!(hold.answer_missing(&change));
+            assert_eq!(hold.take_offer(), Some(held));
+            assert_eq!(hold.answered(held), !held);
+            assert!(!hold.uncertain);
+        }
+    }
+
+    #[test]
+    fn glare_and_lost_answers_share_one_retry_limit() {
+        let mut hold = MeetingHold::default();
+        hold.answered(true);
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.rolled_back_for_glare(&Change::Resume);
+        assert!(hold.retry_glare(&Change::Resume));
+        assert!(hold.answer_missing(&Change::Resume));
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(!hold.retry_glare(&Change::Resume));
+    }
+
+    #[test]
+    fn rejected_glare_retry_cannot_rule_out_a_late_resume_answer() {
+        let mut hold = MeetingHold::default();
+        hold.answered(true);
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.rolled_back_for_glare(&Change::Resume);
+        // The late answer is acknowledged without applying it to the peer.
+        assert!(hold.retry_glare(&Change::Resume));
+        // A definite rejection of the retry does not confirm the mixer state.
+        hold.requested = Some(true);
+        assert_eq!(hold.take_offer(), Some(true));
+        assert!(!hold.answered(true));
+        hold.requested = Some(true);
+        assert_eq!(hold.take_offer(), None);
     }
 
     #[test]

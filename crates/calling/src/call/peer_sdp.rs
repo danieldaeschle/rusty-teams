@@ -759,10 +759,13 @@ async fn dispatch_offer(
     meeting_hold_control: Option<&mut CallControl>,
     post: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
-    // The answer deadline only starts after the POST. A Hangup during the
-    // request must go through the same rollback as a failed dispatch.
+    // The answer deadline starts after the POST. Both terminal commands
+    // must interrupt it and roll back just like a failed dispatch.
     let posted = match meeting_hold_control {
-        Some(control) => control.until_hangup(post).await.and_then(|result| result),
+        Some(control) => control
+            .until_meeting_terminal(post)
+            .await
+            .and_then(|result| result),
         None => post.await,
     };
     if posted.is_err() {
@@ -1647,7 +1650,35 @@ mod re_offer_tests {
     }
 
     #[tokio::test]
-    async fn hangup_rolls_back_a_stalled_meeting_hold_post() {
+    async fn a_pre_dispatch_failure_releases_the_pending_offer() {
+        let call = IncomingDirectCall::answered().await;
+        let mut negotiator = MediaNegotiator::default();
+        assert!(negotiator.begin_same_peer_offer());
+        let _offer = call.hold_offer(true, false).await;
+        let (_handle, mut control) = crate::control::call_channel();
+        let failed = async {
+            Err(Error::Session(session::Error::Cdp(
+                "websocket connect failed".into(),
+            )))
+        };
+        let result = dispatch_offer(&call.peer, &mut negotiator, Some(&mut control), failed).await;
+        assert!(matches!(
+            result,
+            Err(Error::Session(session::Error::Cdp(_)))
+        ));
+        assert_eq!(call.peer.signaling_state(), SignalingState::Stable);
+        assert!(negotiator.begin_same_peer_offer());
+        call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn terminal_commands_roll_back_a_stalled_meeting_hold_post() {
+        for terminal in [CallCommand::Hangup, CallCommand::EndMeeting] {
+            stalled_meeting_post(terminal).await;
+        }
+    }
+
+    async fn stalled_meeting_post(terminal: CallCommand) {
         let call = IncomingDirectCall::answered().await;
         let mut negotiator = MediaNegotiator::default();
         assert!(negotiator.begin_same_peer_offer());
@@ -1656,7 +1687,7 @@ mod re_offer_tests {
         let (handle, mut control) = crate::control::call_channel();
         let stalled = async {
             handle.commands.send(CallCommand::HoldForSwitch).unwrap();
-            handle.commands.send(CallCommand::Hangup).unwrap();
+            handle.commands.send(terminal.clone()).unwrap();
             std::future::pending().await
         };
         let result = tokio::time::timeout(
@@ -1664,8 +1695,15 @@ mod re_offer_tests {
             dispatch_offer(&call.peer, &mut negotiator, Some(&mut control), stalled),
         )
         .await
-        .expect("hangup must interrupt the POST");
+        .expect("a terminal command must interrupt the POST");
         assert!(matches!(result, Err(Error::Cancelled)));
+        assert_eq!(
+            control.end_meeting_next(),
+            terminal == CallCommand::EndMeeting
+        );
+        if terminal == CallCommand::EndMeeting {
+            assert_eq!(control.try_recv_command(), Some(CallCommand::EndMeeting));
+        }
         assert_eq!(control.try_recv_command(), Some(CallCommand::HoldForSwitch));
         assert_eq!(call.peer.signaling_state(), SignalingState::Stable);
         assert!(negotiator.begin_same_peer_offer());

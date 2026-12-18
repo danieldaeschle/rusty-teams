@@ -342,6 +342,7 @@ fn prepare_device_refresh(
     true
 }
 
+/// False only when Resume needs platform playout and could not start it.
 pub(super) fn refresh_devices(
     s: &mut DriveState,
     options: &CallOptions,
@@ -349,22 +350,36 @@ pub(super) fn refresh_devices(
     control: &CallControl,
     timeline: &Timeline,
     notification: Option<&[String]>,
-) {
+) -> bool {
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
     let resuming = notification.is_none();
     let touched_ids = notification.unwrap_or_default();
     let previous = std::mem::replace(&mut s.device_lists, devices::list_devices(&s.factory));
     control.send(CallUpdate::Devices(s.device_lists.clone()));
     let Some(audio) = live.audio.as_ref() else {
-        return;
+        return true;
     };
     if !prepare_device_refresh(
-        s.playout_enabled() && audio.uses_platform_playout(),
+        (resuming || s.playout_enabled()) && audio.uses_platform_playout(),
         resuming,
         &mut s.applied_input,
         &mut s.applied_output,
     ) {
-        return;
+        return true;
+    }
+    // Resume is still parked. Do not open capture if the speaker cannot start.
+    let output_changed = follow_device_change(
+        Flow::Render,
+        (&previous.outputs, &s.device_lists.outputs),
+        &s.output,
+        &mut s.applied_output,
+        touched_ids,
+        |index| devices::select_output_index(&s.factory, index),
+        timeline,
+        control,
+    );
+    if resuming && !output_changed {
+        return false;
     }
     let input_before = s.applied_input.clone();
     // Do not start a closed microphone here. The normal warm-up opens it
@@ -386,16 +401,6 @@ pub(super) fn refresh_devices(
             timeline,
             control,
         );
-    let output_changed = follow_device_change(
-        Flow::Render,
-        (&previous.outputs, &s.device_lists.outputs),
-        &s.output,
-        &mut s.applied_output,
-        touched_ids,
-        |index| devices::select_output_index(&s.factory, index),
-        timeline,
-        control,
-    );
     super::mic_start::note_input_switch(s, input_started.get());
     // Opening a Bluetooth microphone can itself touch the endpoint. While it opens, only
     // another device starts a new open, or the open would never finish.
@@ -415,7 +420,16 @@ pub(super) fn refresh_devices(
     if resuming {
         crate::noise_stage::apply_for_outgoing(s.mic_settings, s.software_audio.is_none());
     }
-    if (resuming || input_changed) && s.software_audio.is_some() {
+    let wanted = software_wanted(
+        s.mic_settings,
+        s.share_sound_wanted,
+        &s.local_video,
+        live.audio.as_ref(),
+    );
+    // Hold dropped the computer-sound bridge, which may also have run music mode.
+    if ((resuming || input_changed) && s.software_audio.is_some())
+        || (resuming && wanted.is_some() && !s.mic.pending())
+    {
         sync_software_audio(
             &s.factory,
             options,
@@ -424,12 +438,7 @@ pub(super) fn refresh_devices(
             s.remote_audio.clone(),
             &s.current.peer,
             &s.track,
-            software_wanted(
-                s.mic_settings,
-                s.share_sound_wanted,
-                &s.local_video,
-                live.audio.as_ref(),
-            ),
+            wanted,
             true,
             &mut s.software_audio,
             s.mic_settings,
@@ -437,6 +446,7 @@ pub(super) fn refresh_devices(
             timeline,
         );
     }
+    true
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
@@ -576,6 +586,15 @@ pub(super) async fn on_glare(
     if s.same_peer.is_some() || s.next.is_some() {
         timeline.record("glare", "another change took over, ours is dropped");
         undo_change(resend.change, &mut s.local_video, control);
+    } else if s.is_meeting
+        && s.meeting_hold.requested.is_some()
+        && matches!(resend.change, Change::Hold { .. } | Change::Resume)
+    {
+        // The drive loop will negotiate the latest request instead.
+        return Ok(DriveStep::Stay);
+    } else if s.is_meeting && !s.meeting_hold.retry_glare(&resend.change) {
+        timeline.record("glare", "meeting hold retry limit reached");
+        undo_change(resend.change, &mut s.local_video, control);
     } else if s.layout == Layout::OneToOne
         && s.negotiator.path() == MediaPath::Mixer
         && matches!(resend.change, Change::Camera(_) | Change::Share(_))
@@ -642,6 +661,7 @@ pub(super) async fn on_glare(
                 s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
                 s.same_peer_grace_until = None;
             }
+            Err(Error::Cancelled) if control.end_meeting_next() => return Ok(DriveStep::Stay),
             Err(Error::Cancelled) => {
                 return Ok(commands::hangup(s, live, control, timeline, state).await);
             }
@@ -699,12 +719,11 @@ pub(super) async fn on_same_peer_grace(
     s.same_peer_grace_until = None;
     if let Some(pending) = s.same_peer.take() {
         timeline.record("same-peer offer", "no answer in time");
-        if s.is_meeting {
-            s.meeting_hold.answer_missing(&pending.change);
-        }
         s.negotiator.same_peer_offer_failed();
         rollback_offer(&s.current.peer).await;
-        undo_change(pending.change, &mut s.local_video, control);
+        if !s.is_meeting || !s.meeting_hold.answer_missing(&pending.change) {
+            undo_change(pending.change, &mut s.local_video, control);
+        }
     }
 
     Ok(DriveStep::Stay)

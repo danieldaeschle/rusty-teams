@@ -370,34 +370,66 @@ impl CallControl {
         self.commands.recv().await
     }
 
+    /// EndMeeting needs the call loop's end-for-all handler and report. Give it
+    /// priority over any media commands buffered while the POST was running.
+    pub(crate) fn end_meeting_next(&self) -> bool {
+        self.deferred.first() == Some(&CallCommand::EndMeeting)
+    }
+
+    pub(crate) async fn until_meeting_terminal<T>(
+        &mut self,
+        post: impl Future<Output = T>,
+    ) -> Result<T> {
+        self.until_terminal(post, true).await
+    }
+
     /// Runs a setup step; a hangup while it is pending cancels it, other commands wait for the call loop.
     pub async fn until_hangup<T>(&mut self, step: impl Future<Output = T>) -> Result<T> {
-        let CallControl {
+        self.until_terminal(step, false).await
+    }
+
+    async fn until_terminal<T>(
+        &mut self,
+        step: impl Future<Output = T>,
+        meeting: bool,
+    ) -> Result<T> {
+        let Self {
             commands,
             deferred,
             seen,
             ..
         } = self;
-        // `silence_waits` may already have taken it out of the channel.
-        if deferred
-            .iter()
-            .chain(seen.iter())
-            .any(|command| matches!(command, CallCommand::Hangup))
-        {
-            return Err(Error::Cancelled);
-        }
-        let hangup = async {
-            loop {
-                match commands.recv().await {
-                    Some(CallCommand::Hangup) | None => return,
-                    Some(other) => seen.push(other),
+        let terminal = |command: &CallCommand| {
+            matches!(command, CallCommand::Hangup)
+                || meeting && matches!(command, CallCommand::EndMeeting)
+        };
+        let wait = async {
+            // `silence_waits` may already have taken it out of the channel.
+            for queue in [&mut *deferred, &mut *seen] {
+                if let Some(index) = queue.iter().position(terminal) {
+                    if queue[index] == CallCommand::Hangup {
+                        return CallCommand::Hangup;
+                    }
+                    return queue.remove(index);
                 }
             }
+            while let Some(command) = commands.recv().await {
+                if terminal(&command) {
+                    return command;
+                }
+                seen.push(command);
+            }
+            CallCommand::Hangup
         };
-        tokio::select! {
-            output = step => Ok(output),
-            _ = hangup => Err(Error::Cancelled),
+        let command = tokio::select! {
+            biased;
+            command = wait => command,
+            output = step => return Ok(output),
+        };
+        if command == CallCommand::EndMeeting {
+            deferred.insert(0, command);
         }
+        Err(Error::Cancelled)
     }
 }
 
@@ -563,6 +595,27 @@ mod tests {
             control.recv().await,
             Some(CallCommand::Mute(MuteCommand::Mute))
         );
+    }
+
+    #[tokio::test]
+    async fn buffered_end_meeting_preempts_dispatch_and_runs_before_media_commands() {
+        let (handle, mut control) = call_channel();
+        control.defer(CallCommand::SetCamera(true));
+        handle.commands.send(CallCommand::HoldForSwitch).unwrap();
+        handle.commands.send(CallCommand::EndMeeting).unwrap();
+        assert!(control.silence_waits(false));
+        let outcome = control
+            .until_meeting_terminal(async { panic!("POST started") })
+            .await;
+        assert!(matches!(outcome, Err(Error::Cancelled)));
+        assert!(control.end_meeting_next());
+        assert_eq!(control.try_recv_command(), Some(CallCommand::EndMeeting));
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCamera(true))
+        );
+        assert_eq!(control.try_recv_command(), Some(CallCommand::HoldForSwitch));
+        assert_eq!(control.try_recv_command(), None);
     }
 
     #[tokio::test]
