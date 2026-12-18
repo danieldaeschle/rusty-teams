@@ -1331,6 +1331,20 @@ fn a_pasted_page_background_is_not_a_highlight() {
 }
 
 #[test]
+fn pasted_table_cells_snap_their_colours_too() {
+    let html = pasted_html(
+        "<table><tr><td><span style=\"background-color:#f8f8f8\">a</span></td>\
+         <td><span style=\"background-color:#ffff00\">b</span></td></tr></table>",
+    );
+    assert!(!html.contains("#F8F8F8"), "{html}");
+    assert!(!html.contains("#FFFF00"), "{html}");
+    assert!(
+        html.contains("<span style=\"background-color:#E5F18F;\">b</span>"),
+        "{html}"
+    );
+}
+
+#[test]
 fn pasted_colours_snap_to_the_teams_palettes() {
     let link = "<a href=\"https://example.com\">link</a> ";
     for (style, sent) in [

@@ -16,7 +16,7 @@ use crate::markdown::escape_html;
 use crate::mentions::MentionInput;
 use crate::spans::{FontSize, Span, pasted_html_to_spans};
 use crate::stored::MentionInfo;
-use crate::table::{TABLE_MARK, Table, markdown_table};
+use crate::table::{Cell, TABLE_MARK, Table, markdown_table};
 
 /// The official client sends a link whose text is its own URL with the text cut to this many
 /// characters, the last one an ellipsis; the full URL stays in `href` and `title`.
@@ -825,6 +825,36 @@ fn fetchable_image(src: &str) -> bool {
         .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
 }
 
+/// Colours snap to the Teams palettes or go, as in the Teams compose box, table cells
+/// included: a page's background is no highlight, and a dark page's light text no font colour.
+fn snap_pasted_colors(draft: &mut Draft) {
+    draft.marks = std::mem::take(&mut draft.marks)
+        .into_iter()
+        .filter_map(|mut mark| {
+            mark.kind = match mark.kind {
+                MarkKind::Color(color) => MarkKind::Color(paste_colors::text_color(color)?),
+                MarkKind::Highlight(color) => MarkKind::Highlight(paste_colors::highlight(color)?),
+                kind => kind,
+            };
+            Some(mark)
+        })
+        .collect();
+    draft.normalize_marks();
+    for kind in &mut draft.lines {
+        let LineKind::Table(table) = kind else {
+            continue;
+        };
+        for row in 0..table.rows.len() {
+            for column in 0..table.rows[row].len() {
+                let cell = Cell::new(row, column);
+                let mut cell_draft = table.cell_draft(cell);
+                snap_pasted_colors(&mut cell_draft);
+                table.set_cell_draft(cell, &cell_draft);
+            }
+        }
+    }
+}
+
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
         Draft::from_lines(&markdown_lines(text, &mut std::iter::empty()))
@@ -862,22 +892,7 @@ impl Draft {
         builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
         let images = builder.images.take().unwrap_or_default();
         let mut draft = Draft::from_lines(&builder.finish());
-        // Colours snap to the Teams palettes or go, as in the Teams compose box: a page's
-        // background is no highlight, and a dark page's light text no font colour.
-        draft.marks = std::mem::take(&mut draft.marks)
-            .into_iter()
-            .filter_map(|mut mark| {
-                mark.kind = match mark.kind {
-                    MarkKind::Color(color) => MarkKind::Color(paste_colors::text_color(color)?),
-                    MarkKind::Highlight(color) => {
-                        MarkKind::Highlight(paste_colors::highlight(color)?)
-                    }
-                    kind => kind,
-                };
-                Some(mark)
-            })
-            .collect();
-        draft.normalize_marks();
+        snap_pasted_colors(&mut draft);
         let formatted = !images.is_empty()
             || draft.lines.iter().any(|kind| *kind != LineKind::Text)
             || draft.marks.iter().any(|mark| {
