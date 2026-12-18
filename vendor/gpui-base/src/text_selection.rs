@@ -1380,7 +1380,6 @@ impl WindowSelectionState {
         registration: TextSelectionRegistration,
         cx: &mut App,
     ) {
-        self.prune_dead_participants();
         if self.is_selecting
             && registration.self_scroll
             && self.anchor.as_ref().and_then(SelectionEndpoint::entity_id)
@@ -1412,7 +1411,18 @@ impl WindowSelectionState {
                 generation: self.frame_generation,
             },
         );
-        self.publish_snapshots(cx);
+        let id = selection.entity_id();
+        // Only the anchor or cursor changes what the others draw: publishing to all made a frame O(n²).
+        let is_end = [&self.anchor, &self.cursor]
+            .into_iter()
+            .any(|end| end.as_ref().and_then(SelectionEndpoint::entity_id) == Some(id));
+        if is_end {
+            self.publish_snapshots(cx);
+        } else if let Some(registration) = self.participants.get(&id) {
+            let snapshot = self.snapshot();
+            let single_participant = self.single_participant();
+            self.publish_snapshot_to(id, registration, snapshot, single_participant, cx);
+        }
         if edges_moved {
             self.touch_changed(cx);
         }
@@ -2127,20 +2137,31 @@ impl WindowSelectionState {
         let snapshot = self.snapshot();
         let single_participant = self.single_participant();
         for (id, registration) in &self.participants {
-            let Some(participant) = registration.participant.upgrade() else {
-                continue;
-            };
-            let participant_snapshot = (registration.registration.scope == self.active_scope
-                && self.participates(*id, registration)
-                && single_participant.is_none_or(|single| single == *id))
-            .then_some(snapshot)
-            .flatten()
-            .map(|mut snapshot| {
-                snapshot.coverage = self.coverage_for(*id);
-                snapshot
-            });
-            participant.update(cx, |state, cx| state.set_snapshot(participant_snapshot, cx));
+            self.publish_snapshot_to(*id, registration, snapshot, single_participant, cx);
         }
+    }
+
+    fn publish_snapshot_to(
+        &self,
+        id: EntityId,
+        registration: &ParticipantRegistration,
+        snapshot: Option<TextSelectionSnapshot>,
+        single_participant: Option<EntityId>,
+        cx: &mut App,
+    ) {
+        let Some(participant) = registration.participant.upgrade() else {
+            return;
+        };
+        let participant_snapshot = (registration.registration.scope == self.active_scope
+            && self.participates(id, registration)
+            && single_participant.is_none_or(|single| single == id))
+        .then_some(snapshot)
+        .flatten()
+        .map(|mut snapshot| {
+            snapshot.coverage = self.coverage_for(id);
+            snapshot
+        });
+        participant.update(cx, |state, cx| state.set_snapshot(participant_snapshot, cx));
     }
 
     fn coverage_for(&self, id: EntityId) -> TextSelectionCoverage {
@@ -3707,6 +3728,35 @@ mod tests {
 
             selection_state.end(cx);
             assert!(!selection_state.is_selecting());
+        });
+    }
+
+    #[gpui::test]
+    fn a_participant_registered_before_the_anchor_moves_sees_its_new_place(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let mut selection_state = WindowSelectionState::default();
+            let scope = TextSelectionScopeId::default();
+            let first = FakeParticipant::new("first", cx);
+            let second = FakeParticipant::new("second", cx);
+            first.register(&mut selection_state, 0., scope, 0, cx);
+            second.register(&mut selection_state, 20., scope, 1, cx);
+            selection_state.begin(point(px(1.), px(1.)), false, cx);
+            selection_state.update(point(px(1.), px(25.)), cx);
+
+            second.register(&mut selection_state, 20., scope, 1, cx);
+            first.register(&mut selection_state, 5., scope, 0, cx);
+
+            let anchor = |snapshot: Option<TextSelectionSnapshot>| {
+                snapshot
+                    .and_then(|snapshot| snapshot.window_points())
+                    .map(|points| points.anchor())
+            };
+            assert_eq!(
+                anchor(second.selection.snapshot(cx)),
+                Some(point(px(1.), px(6.)))
+            );
         });
     }
 
