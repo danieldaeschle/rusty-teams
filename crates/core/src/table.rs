@@ -89,7 +89,8 @@ impl Table {
             .map(|row| row.into_iter().unzip())
             .unzip();
         let mut table = Table::from_rows(texts);
-        if table.rows.len() == marks.len() {
+        let formatted = marks.iter().flatten().any(|cell| !cell.is_empty());
+        if formatted && table.rows.len() == marks.len() {
             let columns = table.column_count();
             table.marks = marks
                 .into_iter()

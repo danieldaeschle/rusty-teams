@@ -872,8 +872,10 @@ impl Draft {
     /// line, a mark without its line kind is dropped and a line without its mark becomes text.
     pub(super) fn repair_objects(&mut self, mut cursor: usize) -> usize {
         let mut index = 0;
+        // Rebuilt only after a splice: once per line would make a paste of many lines quadratic.
+        let mut ranges = self.line_ranges();
         while index < self.lines.len() {
-            let line = self.line_ranges()[index].clone();
+            let line = ranges[index].clone();
             let kind = self.lines[index].clone();
             let expected = kind.object_mark();
             let stray = self.text[line.clone()]
@@ -885,6 +887,7 @@ impl Draft {
                 let mark = line.start + at..line.start + at + character.len_utf8();
                 self.splice(mark.clone(), "", &[]);
                 cursor = map_offset(&[(mark, String::new())], cursor);
+                ranges = self.line_ranges();
                 continue;
             }
             let Some(object_mark) = expected else {
@@ -900,11 +903,13 @@ impl Draft {
                     self.lines[index] = LineKind::Text;
                     self.lines[index + 1] = kind;
                     cursor += usize::from(cursor > split);
+                    ranges = self.line_ranges();
                 }
                 Some(_) if line.len() > mark_length => {
                     let split = line.start + mark_length;
                     self.splice(split..split, "\n", &[]);
                     cursor += usize::from(cursor > split);
+                    ranges = self.line_ranges();
                 }
                 Some(_) => {}
             }
@@ -966,17 +971,17 @@ fn fitted_lines(lines: &[DraftLine]) -> Vec<DraftLine> {
             fitted.push(line.clone());
             continue;
         };
-        let marker = line
-            .content
-            .find(TABLE_MARK)
-            .map(|start| start..start + TABLE_MARK.len_utf8());
-        let (before, after) = match &marker {
-            Some(marker) => (0..marker.start, marker.end..line.content.len()),
-            None => (
-                0..line.content.len(),
-                line.content.len()..line.content.len(),
-            ),
+        // Without its marker the line holds no table, as when a copied selection ends where the
+        // table starts: it stays a text line, as repair would make it.
+        let Some(start) = line.content.find(TABLE_MARK) else {
+            fitted.push(DraftLine {
+                kind: LineKind::Text,
+                ..line.clone()
+            });
+            continue;
         };
+        let before = 0..start;
+        let after = start + TABLE_MARK.len_utf8()..line.content.len();
         fitted.extend(text_part(line, before));
         let (rows, header_rows) = table.fitted_rows();
         fitted.extend(table_lines(rows, header_rows));
@@ -1023,7 +1028,15 @@ fn table_lines(rows: Vec<Vec<(String, Vec<Mark>)>>, header_rows: usize) -> Vec<D
         .map(|row| {
             let cells: Vec<String> = row
                 .into_iter()
-                .map(|(text, _)| text.replace(['\n', TABLE_MARK, RULE_MARK], " "))
+                .map(|(text, marks)| {
+                    // Custom emoji become their `:name:`, as in the table's plain text.
+                    let text = if text.contains(CUSTOM_EMOJI_MARK) {
+                        Draft::inline(&text, &marks).plain_text()
+                    } else {
+                        text
+                    };
+                    text.replace(['\n', TABLE_MARK, RULE_MARK, CODE_HEADER_MARK], " ")
+                })
                 .collect();
             DraftLine::text(&cells.join("\t"))
         })

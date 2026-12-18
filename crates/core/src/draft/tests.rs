@@ -1184,3 +1184,64 @@ fn pasting_a_line_with_many_formats_normalizes_them_once() {
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
     assert_eq!(draft.marks().len(), 50_000);
 }
+
+fn table_line_json(rows: serde_json::Value, marks: serde_json::Value) -> Vec<DraftLine> {
+    serde_json::from_value(serde_json::json!([{
+        "kind": {"Table": {"rows": rows, "marks": marks}},
+        "number": null,
+        "content": "\u{FFFB}",
+        "marks": [],
+    }]))
+    .unwrap()
+}
+
+#[test]
+fn a_tall_pasted_table_too_large_to_fill_pastes_its_rows_in_linear_time() {
+    let mut rows = vec![serde_json::json!(["a", "b"])];
+    rows.extend((0..50_000).map(|row| serde_json::json!([row.to_string()])));
+    let lines = table_line_json(serde_json::json!(rows), serde_json::json!([]));
+    let started = std::time::Instant::now();
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &lines);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(draft.lines().len(), 50_001);
+    assert!(draft.text().starts_with("a\tb\n0\n1\n"));
+}
+
+#[test]
+fn oversized_table_text_keeps_markers_apart_and_custom_emoji_by_name() {
+    let mut long_row: Vec<String> = (0..100_000).map(|cell| cell.to_string()).collect();
+    long_row[1] = "a\u{FFF9}b".into();
+    long_row[2] = "\u{FFF7}".into();
+    let emoji = serde_json::json!([{"range": {"start": 0, "end": 3}, "kind": {"CustomEmoji": "team-party;demo-party"}}]);
+    let lines = table_line_json(
+        serde_json::json!([long_row, ["z"]]),
+        serde_json::json!([[[], [], emoji]]),
+    );
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &lines);
+    assert!(
+        draft.text().starts_with("0\ta b\t:team-party:\t3\t"),
+        "{}",
+        &draft.text()[..40]
+    );
+}
+
+#[test]
+fn a_copied_selection_that_ends_where_a_table_starts_pastes_no_table() {
+    let mut source = Draft::from_lines(&[DraftLine::text("ab")]);
+    let end = source.text().len();
+    source.insert_table(end, crate::table::Table::new(2, 2));
+    let table_index = source
+        .lines()
+        .iter()
+        .position(LineKind::is_table)
+        .expect("table line");
+    let table_start = source.line_ranges()[table_index].start;
+    let copied = source.slice(0..table_start);
+    assert!(copied.iter().any(|line| line.kind.is_table()));
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &copied);
+    assert!(!draft.lines().iter().any(LineKind::is_table));
+    assert!(draft.text().starts_with("ab"));
+}
