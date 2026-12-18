@@ -275,7 +275,7 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
-    pub(crate) call_presence: Option<crate::call::actions::CallPresenceSlot>,
+    pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -2055,8 +2055,8 @@ impl AppState {
                     self.refresh_live_meeting(selection.conversation_id(), cx);
                 }
             }
-            BackendEvent::CallPresence(slot) => {
-                self.set_call_presence(slot);
+            BackendEvent::CallPresence(handle) => {
+                self.set_call_presence(handle);
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);

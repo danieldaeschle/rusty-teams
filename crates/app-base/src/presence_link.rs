@@ -115,6 +115,14 @@ impl RetryState {
         }
     }
 
+    /// Clears backoff even after a permanent error so returning to `Available` is never blocked
+    /// behind `PERMANENT_FAILURE_RETRY`, while preserving `last_error` for log deduplication.
+    fn clear_backoff(&mut self) {
+        self.permanent = false;
+        self.failures = 0;
+        self.next_attempt = None;
+    }
+
     fn failed(&mut self, now: Instant, error: &chatsvc::Error) -> Option<String> {
         self.failures += 1;
         let permanent = is_permanent_failure(error_status(error));
@@ -132,7 +140,12 @@ impl RetryState {
     }
 }
 
-const MAX_RETIRED_ENDPOINTS: usize = 8;
+const MAX_RETIRED_ENDPOINTS: usize = 64;
+
+struct RetiredEndpoint {
+    id: String,
+    retry: RetryState,
+}
 
 struct Link<T: CardTransport> {
     service: PresenceService<T>,
@@ -140,14 +153,13 @@ struct Link<T: CardTransport> {
     call_presence: watch::Receiver<EndpointPresence>,
     resend: Arc<Notify>,
     endpoint_id: Option<String>,
-    retired_endpoints: Vec<String>,
+    retired_endpoints: Vec<RetiredEndpoint>,
     registered: bool,
     applied: ActivityReporting,
     applied_presence: Option<EndpointPresence>,
     down_since: Option<Instant>,
     last_report: Option<Instant>,
     retry: RetryState,
-    retire_retry: RetryState,
     endpoint_logged: bool,
 }
 
@@ -171,7 +183,6 @@ impl<T: CardTransport> Link<T> {
             down_since: None,
             last_report: None,
             retry: RetryState::default(),
-            retire_retry: RetryState::default(),
             endpoint_logged: false,
         }
     }
@@ -194,17 +205,16 @@ impl<T: CardTransport> Link<T> {
                     self.reconcile(true).await;
                 }
                 Ok(()) = self.call_presence.changed() => {
-                    self.call_presence.borrow_and_update();
-                    self.retry.clear_transient();
-                    self.retire_retry.clear_transient();
-                    self.reconcile(false).await;
+                    self.on_call_presence_changed().await;
                 }
                 _ = check.tick() => self.reconcile(false).await,
                 Some(done) = unregisters.recv() => {
                     if let Some(endpoint_id) = &self.endpoint_id {
                         let _ = self.service.unregister_endpoint(endpoint_id).await;
                     }
-                    self.retire_retry.clear_transient();
+                    for entry in &mut self.retired_endpoints {
+                        entry.retry.clear_transient();
+                    }
                     self.retire_endpoints(Instant::now()).await;
                     let _ = done.send(());
                 }
@@ -212,43 +222,62 @@ impl<T: CardTransport> Link<T> {
         }
     }
 
+    async fn on_call_presence_changed(&mut self) {
+        let wanted = *self.call_presence.borrow_and_update();
+        if wanted == EndpointPresence::Available {
+            self.retry.clear_backoff();
+        } else {
+            self.retry.clear_transient();
+        }
+        self.reconcile(false).await;
+    }
+
     fn queue_retired(&mut self, endpoint_id: String) {
-        if self.retired_endpoints.iter().any(|id| id == &endpoint_id) {
+        if self
+            .retired_endpoints
+            .iter()
+            .any(|entry| entry.id == endpoint_id)
+        {
             return;
         }
         if self.retired_endpoints.len() >= MAX_RETIRED_ENDPOINTS {
             self.retired_endpoints.remove(0);
+            crate::diagnostics::record("presence: retired endpoint queue full; dropped oldest");
         }
-        self.retired_endpoints.push(endpoint_id);
+        self.retired_endpoints.push(RetiredEndpoint {
+            id: endpoint_id,
+            retry: RetryState::default(),
+        });
     }
 
     async fn retire_endpoints(&mut self, now: Instant) {
-        if self.retired_endpoints.is_empty() || !self.retire_retry.may_attempt(now) {
-            return;
-        }
-        while let Some(previous) = self.retired_endpoints.first().cloned() {
+        let mut index = 0;
+        while index < self.retired_endpoints.len() {
+            if !self.retired_endpoints[index].retry.may_attempt(now) {
+                index += 1;
+                continue;
+            }
+            let previous = self.retired_endpoints[index].id.clone();
             match self.service.unregister_endpoint(&previous).await {
                 Ok(()) => {
-                    self.retired_endpoints.remove(0);
-                    self.retire_retry.succeeded();
+                    self.retired_endpoints.remove(index);
                 }
                 Err(error) if is_endpoint_missing(&error) => {
-                    self.retired_endpoints.remove(0);
-                    self.retire_retry.succeeded();
-                }
-                Err(error) if is_permanent_failure(error_status(&error)) => {
-                    self.retired_endpoints.remove(0);
-                    crate::diagnostics::record(format!(
-                        "presence: retired endpoint not removed: {error}"
-                    ));
+                    self.retired_endpoints.remove(index);
                 }
                 Err(error) => {
-                    if let Some(message) = self.retire_retry.failed(now, &error) {
+                    let permanent = is_permanent_failure(error_status(&error));
+                    if let Some(message) = self.retired_endpoints[index].retry.failed(now, &error) {
                         crate::diagnostics::record(format!(
                             "presence: retired endpoint not removed: {message}"
                         ));
                     }
-                    break;
+                    if permanent {
+                        // Keep retrying after PERMANENT_FAILURE_RETRY without blocking other endpoints.
+                        index += 1;
+                    } else {
+                        break;
+                    }
                 }
             }
         }
@@ -260,11 +289,9 @@ impl<T: CardTransport> Link<T> {
                 if self.endpoint_id.as_deref() == Some(endpoint_id.as_str()) {
                     return;
                 }
-                self.retired_endpoints.retain(|old| old != &endpoint_id);
+                self.retired_endpoints.retain(|old| old.id != endpoint_id);
                 if let Some(previous) = self.endpoint_id.replace(endpoint_id) {
                     self.queue_retired(previous);
-                    self.retire_retry.succeeded();
-                    self.retire_endpoints(Instant::now()).await;
                 }
                 self.registered = false;
                 self.applied = ActivityReporting::Transport;
@@ -277,7 +304,9 @@ impl<T: CardTransport> Link<T> {
                 if self.down_since.take().is_some() {
                     self.last_report = None;
                     self.retry.succeeded();
-                    self.retire_retry.succeeded();
+                    for entry in &mut self.retired_endpoints {
+                        entry.retry.succeeded();
+                    }
                 }
             }
             LinkSignal::Disconnected => {
@@ -289,33 +318,31 @@ impl<T: CardTransport> Link<T> {
 
     async fn reconcile(&mut self, activity_changed: bool) {
         let now = Instant::now();
-        self.retire_endpoints(now).await;
-        let Some(endpoint_id) = self.endpoint_id.clone() else {
-            return;
-        };
-        let down_for = self.down_since.map(|since| now.duration_since(since));
-        let wanted = match down_for {
-            Some(down_for) if down_for >= FALLBACK_AFTER => ActivityReporting::Direct,
-            _ => ActivityReporting::Transport,
-        };
-        let wanted_presence = *self.call_presence.borrow();
-        if (!self.registered
-            || self.applied != wanted
-            || self.applied_presence != Some(wanted_presence))
-            && self.retry.may_attempt(now)
-        {
-            self.register(&endpoint_id, wanted, wanted_presence, now)
-                .await;
+        if let Some(endpoint_id) = self.endpoint_id.clone() {
+            let down_for = self.down_since.map(|since| now.duration_since(since));
+            let wanted = match down_for {
+                Some(down_for) if down_for >= FALLBACK_AFTER => ActivityReporting::Direct,
+                _ => ActivityReporting::Transport,
+            };
+            let wanted_presence = *self.call_presence.borrow();
+            if (!self.registered
+                || self.applied != wanted
+                || self.applied_presence != Some(wanted_presence))
+                && self.retry.may_attempt(now)
+            {
+                self.register(&endpoint_id, wanted, wanted_presence, now)
+                    .await;
+            }
+            if wanted == ActivityReporting::Direct && self.registered && self.applied == wanted {
+                let since_last_report = self.last_report.map(|last| now.duration_since(last));
+                if report_due(down_for, since_last_report, activity_changed) {
+                    self.last_report = Some(now);
+                    let active = *self.activity.borrow();
+                    self.report_with_recovery(&endpoint_id, active).await;
+                }
+            }
         }
-        if wanted != ActivityReporting::Direct || !self.registered || self.applied != wanted {
-            return;
-        }
-        let since_last_report = self.last_report.map(|last| now.duration_since(last));
-        if report_due(down_for, since_last_report, activity_changed) {
-            self.last_report = Some(now);
-            let active = *self.activity.borrow();
-            self.report_with_recovery(&endpoint_id, active).await;
-        }
+        self.retire_endpoints(Instant::now()).await;
     }
 
     async fn register(
@@ -589,7 +616,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_endpoint_removes_the_old_one_first() {
+    async fn a_new_endpoint_registers_before_removing_the_old_one() {
         let (mut link, sent, _) = link(vec![]);
         link.apply(LinkSignal::Endpoint("a".into())).await;
         link.apply(LinkSignal::Endpoint("b".into())).await;
@@ -597,8 +624,8 @@ mod tests {
             calls(&sent),
             [
                 "PUT /endpoints/ Transport",
+                "PUT /endpoints/ Transport",
                 "DELETE /endpoints/a -",
-                "PUT /endpoints/ Transport"
             ]
         );
     }
@@ -681,8 +708,8 @@ mod tests {
                 "PUT /endpoints/ Transport InACall",
                 "PUT /endpoints/ Transport Presenting",
                 "PUT /endpoints/ Transport InAConferenceCall",
-                "DELETE /endpoints/a - -",
                 "PUT /endpoints/ Transport InAConferenceCall",
+                "DELETE /endpoints/a - -",
                 "PUT /endpoints/ Transport Available",
             ]
         );
@@ -721,22 +748,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_predecessor_delete_is_retried_until_removed() {
-        // Endpoint "a" registers Presenting; switching to "b" fails DELETE /endpoints/a (500),
-        // registers "b", and then retries DELETE /endpoints/a when retiring is cleared.
+    async fn a_failed_predecessor_delete_is_retried_after_current_endpoint_updates() {
+        // Endpoint "a" registers Presenting; switching to "b" registers "b" first, then fails
+        // DELETE /endpoints/a (500). Returning to Available publishes PUT Available before
+        // retrying DELETE /endpoints/a so a slow or rate-limited DELETE never delays Available.
         let (mut link, call_presence, sent, _) =
-            link_with_presence(vec![200, 200, 500, 200, 200, 200]);
+            link_with_presence(vec![200, 200, 200, 500, 200, 200]);
         link.apply(LinkSignal::Endpoint("a".into())).await;
         call_presence.send_replace(EndpointPresence::Presenting);
-        link.reconcile(false).await;
+        link.on_call_presence_changed().await;
 
         link.apply(LinkSignal::Endpoint("b".into())).await;
-        assert_eq!(link.retired_endpoints, vec!["a".to_owned()]);
+        assert_eq!(
+            link.retired_endpoints
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a"]
+        );
 
         call_presence.send_replace(EndpointPresence::Available);
-        link.retry.clear_transient();
-        link.retire_retry.clear_transient();
-        link.reconcile(false).await;
+        for entry in &mut link.retired_endpoints {
+            entry.retry.clear_transient();
+        }
+        link.on_call_presence_changed().await;
         assert!(link.retired_endpoints.is_empty());
 
         assert_eq!(
@@ -744,10 +779,74 @@ mod tests {
             [
                 "PUT /endpoints/ Transport Available",
                 "PUT /endpoints/ Transport Presenting",
-                "DELETE /endpoints/a - -",
                 "PUT /endpoints/ Transport Presenting",
                 "DELETE /endpoints/a - -",
                 "PUT /endpoints/ Transport Available",
+                "DELETE /endpoints/a - -",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn returning_to_available_bypasses_permanent_error_backoff() {
+        // InACall succeeds, Presenting fails with 403 (permanent 30 min backoff), and hangup
+        // back to Available must still PUT immediately without waiting 30 minutes.
+        let (mut link, call_presence, sent, resend) = link_with_presence(vec![200, 200, 403, 200]);
+        link.apply(LinkSignal::Endpoint("a".into())).await;
+        tokio::time::timeout(Duration::from_millis(500), resend.notified())
+            .await
+            .expect("initial resend");
+
+        call_presence.send_replace(EndpointPresence::InACall);
+        link.on_call_presence_changed().await;
+
+        call_presence.send_replace(EndpointPresence::Presenting);
+        link.on_call_presence_changed().await;
+        assert!(link.retry.permanent);
+        assert!(!link.retry.may_attempt(Instant::now() + seconds(29 * 60)));
+
+        call_presence.send_replace(EndpointPresence::Available);
+        link.on_call_presence_changed().await;
+        assert_eq!(link.applied_presence, Some(EndpointPresence::Available));
+        assert!(!link.retry.permanent);
+        tokio::time::timeout(Duration::from_millis(500), resend.notified())
+            .await
+            .expect("resend on return to available");
+
+        assert_eq!(
+            calls_with_activity(&sent),
+            [
+                "PUT /endpoints/ Transport Available",
+                "PUT /endpoints/ Transport InACall",
+                "PUT /endpoints/ Transport Presenting",
+                "PUT /endpoints/ Transport Available",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_permanently_failed_retired_delete_stays_queued_without_blocking_others() {
+        // Switching a -> b -> c: DELETE /endpoints/a gets 403 and stays queued behind its own
+        // permanent backoff while DELETE /endpoints/b still succeeds right after PUT c.
+        let (mut link, sent, _) = link(vec![200, 200, 403, 200, 200]);
+        link.apply(LinkSignal::Endpoint("a".into())).await;
+        link.apply(LinkSignal::Endpoint("b".into())).await;
+        assert_eq!(link.retired_endpoints.len(), 1);
+        assert_eq!(link.retired_endpoints[0].id, "a");
+        assert!(link.retired_endpoints[0].retry.permanent);
+
+        link.apply(LinkSignal::Endpoint("c".into())).await;
+        assert_eq!(link.retired_endpoints.len(), 1);
+        assert_eq!(link.retired_endpoints[0].id, "a");
+
+        assert_eq!(
+            calls(&sent),
+            [
+                "PUT /endpoints/ Transport",
+                "PUT /endpoints/ Transport",
+                "DELETE /endpoints/a -",
+                "PUT /endpoints/ Transport",
+                "DELETE /endpoints/b -",
             ]
         );
     }

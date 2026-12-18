@@ -100,7 +100,7 @@ pub enum BackendEvent {
     SignInHost(Option<String>),
     Engine(Arc<Engine>),
     Calls(Arc<CallLauncher>),
-    CallPresence(crate::call::actions::CallPresenceSlot),
+    CallPresence(crate::call::actions::CallPresenceHandle),
     Calendar(Vec<CalendarEvent>),
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
@@ -398,14 +398,13 @@ async fn supervise(
     let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
         let _ = ring_events.send(BackendEvent::Ring(event));
     });
-    let (call_presence, call_presence_rx) = crate::call::actions::CallPresenceHub::new();
+    let (call_presence, call_presence_rx) = crate::call::actions::CallPresenceHandle::new();
     let _ = events.send(BackendEvent::Calls(launcher.clone()));
-    let _ = events.send(BackendEvent::CallPresence(call_presence.slot()));
+    let _ = events.send(BackendEvent::CallPresence(call_presence));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
         home: home.clone(),
         launcher,
         activity: activity.clone(),
-        call_presence,
         presence: presence.clone(),
         watches,
     }));
@@ -419,7 +418,6 @@ pub struct OrgOpener {
     home: Home,
     launcher: Arc<CallLauncher>,
     activity: watch::Receiver<bool>,
-    call_presence: crate::call::actions::CallPresenceHub,
     presence: presence_link::Unregister,
     watches: OrgWatches,
 }
@@ -429,11 +427,12 @@ impl OrgOpener {
         self.watches.opened(tenant);
         let (events, receiver) = mpsc::unbounded_channel();
         let org = OrgBackend::open(&self.home, Some(tenant.to_owned()), store, &events);
+        let (call_presence, call_presence_rx) = crate::call::actions::CallPresenceHandle::new();
         let _ = events.send(BackendEvent::Calls(self.launcher.clone()));
-        let _ = events.send(BackendEvent::CallPresence(self.call_presence.slot()));
+        let _ = events.send(BackendEvent::CallPresence(call_presence));
         let task = crate::runtime::handle().spawn(org.run(
             self.activity.clone(),
-            self.call_presence.subscribe(),
+            call_presence_rx,
             self.presence.clone(),
             events,
         ));

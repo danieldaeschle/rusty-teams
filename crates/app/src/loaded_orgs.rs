@@ -557,12 +557,13 @@ mod tests {
             ..Mode::default()
         };
         let guest = org("00000000-0000-4000-8000-00000000fab2", "Fabrikam", true);
-        let (hub, presence_rx) = state::call::actions::CallPresenceHub::new();
+        let (home_presence, home_rx) = state::call::actions::CallPresenceHandle::new();
+        let (guest_presence, guest_rx) = state::call::actions::CallPresenceHandle::new();
         let home = cx.update(|cx| {
             cx.new(|_| {
                 let mut state = AppState::new(Arc::new(Store::open_in_memory().unwrap()), mode);
                 state.orgs.list = vec![org("home", "Contoso", false), guest.clone()];
-                state.set_call_presence(hub.slot());
+                state.set_call_presence(home_presence);
                 state
             })
         });
@@ -584,7 +585,7 @@ mod tests {
         cx.update(|cx| {
             let guest_state = orgs.read(cx).states()[1].clone();
             guest_state.update(cx, |state, cx| {
-                state.set_call_presence(hub.slot());
+                state.set_call_presence(guest_presence);
                 let mut model =
                     crate::call::CallModel::people("Bea", &[("8:orgid:bea".into(), "Bea".into())]);
                 model.apply(calling::CallUpdate::State(calling::CallState::Connected {
@@ -599,7 +600,8 @@ mod tests {
                     calling::VideoHub::new(upd_tx),
                 ));
                 state.sync_call_presence();
-                assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+                assert_eq!(*guest_rx.borrow(), chatsvc::EndpointPresence::InACall);
+                assert_eq!(*home_rx.borrow(), chatsvc::EndpointPresence::Available);
 
                 // Refusal while only a held call remains must wait for the held call to finish.
                 state.apply(
@@ -611,10 +613,10 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states().len(), 2);
-            assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::InACall);
+            assert_eq!(*guest_rx.borrow(), chatsvc::EndpointPresence::InACall);
+            assert_eq!(*home_rx.borrow(), chatsvc::EndpointPresence::Available);
 
-            // Even if a guest is removed directly while contributing presence, removal must
-            // withdraw its contribution and recompute from the surviving orgs.
+            // Removing the guest withdraws its presence back to Available without affecting home.
             let guest_state = orgs.read(cx).states()[1].clone();
             guest_state.update(cx, |_, cx| {
                 cx.emit(crate::app_state::AppEvent::Org(
@@ -625,7 +627,8 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
-            assert_eq!(*presence_rx.borrow(), chatsvc::EndpointPresence::Available);
+            assert_eq!(*guest_rx.borrow(), chatsvc::EndpointPresence::Available);
+            assert_eq!(*home_rx.borrow(), chatsvc::EndpointPresence::Available);
         });
     }
 }
