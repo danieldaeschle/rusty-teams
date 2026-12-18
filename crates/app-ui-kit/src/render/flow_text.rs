@@ -16,6 +16,7 @@ use super::selectable::{
 };
 
 const WRAP_TOLERANCE: f32 = 0.5;
+const TEXT_EDGE_TOLERANCE: f32 = 1.;
 
 #[derive(Clone)]
 pub struct FlowSegment {
@@ -643,6 +644,17 @@ impl FlowText {
     }
 }
 
+fn extend_to_line_end(
+    stretches: &mut Vec<(Pixels, Pixels)>,
+    text_right: Pixels,
+    line_right: Pixels,
+) {
+    match stretches.last_mut() {
+        Some((_, right)) if *right + px(TEXT_EDGE_TOLERANCE) >= text_right => *right = line_right,
+        _ => stretches.push((text_right, line_right)),
+    }
+}
+
 impl Element for FlowText {
     type RequestLayoutState = FlowRequest;
     type PrepaintState = FlowPrepaint;
@@ -827,8 +839,8 @@ impl Element for FlowText {
                     .get(index + 1)
                     .is_some_and(|next| next.fragment.line != painted.fragment.line)
                 && ranges.iter().skip(index + 1).any(Option::is_some);
-            if let Some((_, right)) = stretches.last_mut().filter(|_| reaches_line_end) {
-                *right = bounds.right();
+            if reaches_line_end {
+                extend_to_line_end(&mut stretches, painted.bounds.right(), bounds.right());
             }
             for (left, right) in stretches {
                 window.paint_quad(fill(
@@ -944,7 +956,9 @@ mod tests {
         VisualTestContext, Window, WindowBounds, WindowOptions, div, point, px, size,
     };
 
-    use super::{FlowLayout, FlowSegment, FlowText, Measured, build_lines, place};
+    use super::{
+        FlowLayout, FlowSegment, FlowText, Measured, build_lines, extend_to_line_end, place,
+    };
 
     const BASE_HEIGHT: f32 = 20.;
 
@@ -978,6 +992,20 @@ mod tests {
             px(14.),
             wrap_width,
         )
+    }
+
+    #[test]
+    fn a_highlight_to_the_line_end_skips_unselected_letters() {
+        let mut up_to_the_edge = vec![(px(0.), px(69.5))];
+        extend_to_line_end(&mut up_to_the_edge, px(70.), px(200.));
+        assert_eq!(up_to_the_edge, [(px(0.), px(200.))]);
+
+        let mut before_other_letters = vec![(px(40.), px(50.))];
+        extend_to_line_end(&mut before_other_letters, px(70.), px(200.));
+        assert_eq!(
+            before_other_letters,
+            [(px(40.), px(50.)), (px(70.), px(200.))]
+        );
     }
 
     #[test]

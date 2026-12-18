@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use smallvec::SmallVec;
-use unicode_bidi::{BidiInfo, Level};
+use unicode_bidi::BidiInfo;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::line_layout::{LineLayout, ShapedGlyph, ShapedRun, WrapBoundary, wrap_points};
@@ -166,7 +166,7 @@ pub(super) fn wrap_in_reading_order(
     let bidi = BidiInfo::new(text, None);
     let mut rows = RowBuilder::new(unwrapped, &bidi, cluster_starts);
     if wraps.is_empty() {
-        rows.row_levels = levels_of_row(&bidi, 0..unwrapped.len);
+        rows.direction_runs = direction_runs(&bidi, 0..unwrapped.len);
         rows.push(glyphs_in_visual_order(&glyphs, 0..unwrapped.len));
         return rows.finish();
     }
@@ -176,10 +176,13 @@ pub(super) fn wrap_in_reading_order(
         if row_start > 0 {
             rows.start_next_row(row_start);
         }
-        rows.row_levels = levels_of_row(&bidi, row_start..row_end);
-        for range in visual_ranges(&bidi, row_start..row_end) {
-            rows.push(glyphs_in_visual_order(&glyphs, range));
-        }
+        rows.direction_runs = direction_runs(&bidi, row_start..row_end);
+        let visual_glyphs = rows
+            .direction_runs
+            .iter()
+            .flat_map(|run| glyphs_in_visual_order(&glyphs, run.range.clone()))
+            .collect();
+        rows.push(visual_glyphs);
         row_start = row_end;
     }
     rows.finish()
@@ -236,29 +239,25 @@ fn glyphs_in_reading_order(layout: &LineLayout) -> Vec<ReadingGlyph<'_>> {
     glyphs
 }
 
-fn levels_of_row(bidi: &BidiInfo, row: Range<usize>) -> Vec<Level> {
-    let mut levels = bidi.levels.clone();
+struct DirectionRun {
+    range: Range<usize>,
+    rtl: bool,
+}
+
+fn direction_runs(bidi: &BidiInfo, row: Range<usize>) -> Vec<DirectionRun> {
+    let mut direction_runs = Vec::new();
     for paragraph in &bidi.paragraphs {
         let start = paragraph.range.start.max(row.start);
         let end = paragraph.range.end.min(row.end);
         if start < end {
-            let reordered = bidi.reordered_levels(paragraph, start..end);
-            levels[start..end].copy_from_slice(&reordered[start..end]);
+            let (levels, ranges) = bidi.visual_runs(paragraph, start..end);
+            direction_runs.extend(ranges.into_iter().map(|range| DirectionRun {
+                rtl: levels[range.start].is_rtl(),
+                range,
+            }));
         }
     }
-    levels
-}
-
-fn visual_ranges(bidi: &BidiInfo, row: Range<usize>) -> Vec<Range<usize>> {
-    bidi.paragraphs
-        .iter()
-        .filter_map(|paragraph| {
-            let start = paragraph.range.start.max(row.start);
-            let end = paragraph.range.end.min(row.end);
-            (start < end).then(|| bidi.visual_runs(paragraph, start..end).1)
-        })
-        .flatten()
-        .collect()
+    direction_runs
 }
 
 fn glyphs_in_visual_order<'a, 'b>(
@@ -273,7 +272,7 @@ fn glyphs_in_visual_order<'a, 'b>(
 }
 
 struct RowBuilder {
-    row_levels: Vec<Level>,
+    direction_runs: Vec<DirectionRun>,
     cluster_starts: Vec<usize>,
     layout: LineLayout,
     wrap_boundaries: SmallVec<[WrapBoundary; 1]>,
@@ -285,7 +284,7 @@ struct RowBuilder {
 impl RowBuilder {
     fn new(unwrapped: &LineLayout, bidi: &BidiInfo, cluster_starts: Vec<usize>) -> Self {
         Self {
-            row_levels: Vec::new(),
+            direction_runs: Vec::new(),
             cluster_starts,
             layout: LineLayout {
                 font_size: unwrapped.font_size,
@@ -362,7 +361,10 @@ impl RowBuilder {
         let row = self.wrap_boundaries.len();
         let left = left - self.row_x;
         let right = self.next_x - self.row_x;
-        let rtl = self.row_levels.get(index).is_some_and(Level::is_rtl);
+        let rtl = self
+            .direction_runs
+            .iter()
+            .any(|run| run.rtl && run.range.contains(&index));
         match self.glyph_boxes.visual.as_mut_slice() {
             [before @ .., cluster] if cluster.row == row && cluster.index == index => {
                 cluster.right = right;
