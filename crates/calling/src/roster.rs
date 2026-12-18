@@ -284,15 +284,20 @@ impl Roster {
         waits_in_lobby(&snapshot["participants"][own_mri])
     }
 
-    /// A roster that still shows you in the lobby after admission is out of
-    /// date: it cannot stand in for the meeting roster recovery asked for.
+    /// A roster that shows you in the lobby with an entry no newer than your
+    /// admission is out of date: it cannot stand in for the meeting roster
+    /// recovery asked for. A newer entry means you were sent back.
     pub(crate) fn outdated_lobby_view(&self, snapshot: &Value) -> bool {
+        let Some(own_mri) = self.own_mri.as_deref() else {
+            return false;
+        };
+        let listed_version = snapshot["participants"][own_mri]["version"]
+            .as_u64()
+            .unwrap_or_default();
         self.waiting_in(snapshot)
-            && self
-                .own_mri
-                .as_deref()
-                .and_then(|own_mri| self.is_in_lobby(own_mri))
-                == Some(false)
+            && self.members.iter().any(|member| {
+                member.mri == own_mri && !member.in_lobby && member.version >= listed_version
+            })
     }
 
     fn in_meeting(&self, snapshot: &Value) -> bool {
@@ -1621,6 +1626,10 @@ mod tests {
             roster
                 .outdated_lobby_view(&lobby_snapshot(13, json!({"8:orgid:me": waiting("Me", 8)})))
         );
+        assert!(!roster.outdated_lobby_view(&lobby_snapshot(
+            14,
+            json!({"8:orgid:me": waiting("Me", 14)})
+        )));
     }
 
     #[test]
