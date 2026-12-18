@@ -50,7 +50,7 @@ A PR that passes gets `status: needs review` and goes into the review queue. `ga
 
 ## Labels
 
-Labels say only what GitHub does not show on its own. Review state (approved, changes requested), drafts, assignees, linked pull requests and the reason an issue was closed (completed, not planned, duplicate) are GitHub's own and have no label. Issues have a type (Bug, Feature, Task) instead of a `bug` or `enhancement` label: the triage bot sets the type and then removes the `bug` label that the bug report form adds. On pull requests it sets `bug`, `enhancement` or `documentation` from the title type (`fix`, `feat`, `docs`).
+Labels say only what GitHub does not show on its own. Review state (approved, changes requested), drafts, assignees, linked pull requests and the reason an issue was closed (completed, not planned, duplicate) are GitHub's own and have no label. Issues have a type (Bug, Feature, Task) instead of a `bug` or `enhancement` label: the bug report form sets Bug, and the triage bot sets the type from a `Bug:` or `Feature:` title. Pull requests get no such label, because the title type (`fix`, `feat`, `docs`) already says it.
 
 | Label | Meaning | Set by |
 |---|---|---|

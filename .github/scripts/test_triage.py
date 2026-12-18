@@ -328,10 +328,10 @@ class KnownLabelTests(unittest.TestCase):
 
 
 class PullRequestTests(unittest.TestCase):
-    def test_fix_gets_bug_and_area(self):
+    def test_fix_gets_area(self):
         decision = decide("fix(chat): a sent image no longer blinks", LINUX_BUG, [], True, ["crates/app/src/views/conversation.rs"])
         self.assertIsNone(decision.issue_type)
-        self.assertEqual(labels_of(decision), {"bug", "area: chat"})
+        self.assertEqual(labels_of(decision), {"area: chat"})
         self.assertEqual(decision.missing, [])
         self.assertNotIn(LABEL_NEEDS_INFO, decision.add)
 
@@ -339,18 +339,16 @@ class PullRequestTests(unittest.TestCase):
         decision = decide("perf(sidebar): skip a layout pass", "", [], True)
         self.assertEqual(decision.add, ["area: chat"])
 
-    def test_breaking_change_keeps_its_kind(self):
-        self.assertEqual(decide("feat!: new settings file", "", [], True).add, ["enhancement"])
-
-    def test_docs_gets_documentation(self):
-        decision = decide("docs: describe the review gate", "", [], True)
-        self.assertEqual(decision.add, ["documentation"])
+    def test_pull_request_gets_no_kind_label(self):
+        self.assertEqual(decide("feat!: new settings file", "", [], True).add, [])
+        self.assertEqual(decide("fix: sent image no longer blinks", "", [], True).add, [])
+        self.assertEqual(decide("docs: describe the review gate", "", [], True).add, [])
 
     def test_x11_in_the_title(self):
         decision = decide("fix(calls): black screen on X11", "", [], True)
         self.assertEqual(
             labels_of(decision),
-            {"bug", "area: calls", "platform: linux", "wm: x11"},
+            {"area: calls", "platform: linux", "wm: x11"},
         )
 
     def test_arch_in_the_title(self):
