@@ -3,8 +3,11 @@ use std::path::Path;
 
 pub const AUTOSTART_FLAG: &str = "--autostart";
 const BACKGROUND_META_KEY: &str = "startup.open_in_background";
-#[cfg(any(not(windows), test))]
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 const ENTRY_ID: &str = "rusty-teams";
+/// The bundle id. System Settings > Login Items lists the agent under the app.
+#[cfg(any(target_os = "macos", test))]
+const BUNDLE_ID: &str = "app.rusty-teams.teams";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StartupSettings {
@@ -58,7 +61,7 @@ pub fn launched_by_autostart(arguments: impl IntoIterator<Item = String>) -> boo
         .any(|argument| argument == AUTOSTART_FLAG)
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn entry_path() -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base| {
         base.config_dir()
@@ -67,14 +70,120 @@ fn entry_path() -> Option<std::path::PathBuf> {
     })
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 fn entry_file_name(account: Option<&str>) -> String {
     format!("{}.desktop", store::account::scoped_for(ENTRY_ID, account))
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn entry(name: &str) -> io::Result<String> {
+    Ok(desktop_entry(
+        name,
+        &stable_executable(std::env::current_exe()?),
+    ))
+}
+
+/// macOS reads no XDG autostart folder: a login item is a LaunchAgent that runs at login.
+#[cfg(target_os = "macos")]
+fn entry_path() -> Option<std::path::PathBuf> {
+    directories::BaseDirs::new().map(|base| {
+        base.home_dir().join("Library/LaunchAgents").join(format!(
+            "{}.plist",
+            launch_agent_label(store::account::process().name())
+        ))
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn launch_agent_label(account: Option<&str>) -> String {
+    store::account::scoped_for(BUNDLE_ID, account).into_owned()
+}
+
+#[cfg(target_os = "macos")]
+fn entry(_name: &str) -> io::Result<String> {
+    let executable = installed_executable()?;
+    let account = store::account::process();
+    Ok(launch_agent(
+        &launch_agent_label(account.name()),
+        &executable,
+        &account.arguments(),
+    ))
+}
+
+/// The running app, unless macOS runs it from a translocated copy.
+#[cfg(target_os = "macos")]
+fn installed_executable() -> io::Result<std::path::PathBuf> {
+    let executable = std::env::current_exe()?;
+    if is_translocated(&executable) {
+        return Err(io::Error::other(
+            "move Rusty Teams to the Applications folder first",
+        ));
+    }
+    Ok(executable)
+}
+
+/// An app opened from Downloads without moving it runs from a copy that is gone after a restart.
+#[cfg(any(target_os = "macos", test))]
+fn is_translocated(executable: &Path) -> bool {
+    executable.to_string_lossy().contains("/AppTranslocation/")
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn launch_agent(label: &str, executable: &Path, account: &[String]) -> String {
+    let arguments = program_arguments(executable, account);
+    let label = xml_escape(label);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{label}</string>
+    <key>ProgramArguments</key>
+    <array>
+{arguments}    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>AbandonProcessGroup</key>
+    <true/>
+    <key>AssociatedBundleIdentifiers</key>
+    <string>{BUNDLE_ID}</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+/// One `<string>` line per argument: the app, its account and the autostart flag.
+#[cfg(any(target_os = "macos", test))]
+fn program_arguments(executable: &Path, account: &[String]) -> String {
+    std::iter::once(executable.display().to_string())
+        .chain(account.iter().cloned())
+        .chain(std::iter::once(AUTOSTART_FLAG.to_owned()))
+        .map(|argument| format!("        <string>{}</string>\n", xml_escape(&argument)))
+        .collect()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn is_enabled(_name: &str) -> bool {
     entry_path().is_some_and(|path| path.is_file())
+}
+
+/// Turning the item off under System Settings > General > Login Items keeps the plist.
+#[cfg(target_os = "macos")]
+pub fn is_enabled(_name: &str) -> bool {
+    entry_path().is_some_and(|path| path.is_file() && !needs_approval(&path))
 }
 
 #[cfg(not(windows))]
@@ -89,15 +198,43 @@ pub fn set_enabled(name: &str, enabled: bool) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    std::fs::write(
-        &path,
-        desktop_entry(name, &stable_executable(std::env::current_exe()?)),
-    )
+    std::fs::write(&path, entry(name)?)?;
+    ensure_allowed(&path)
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn ensure_allowed(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Shows the Login Items settings when the user switched the item off there before.
+#[cfg(target_os = "macos")]
+fn ensure_allowed(path: &Path) -> io::Result<()> {
+    if !needs_approval(path) {
+        return Ok(());
+    }
+    // SAFETY: a class method without arguments.
+    unsafe { objc2_service_management::SMAppService::openSystemSettingsLoginItems() };
+    Err(io::Error::other(
+        "allow Rusty Teams under System Settings > General > Login Items",
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn needs_approval(plist: &Path) -> bool {
+    use objc2_foundation::NSURL;
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+    let Some(url) = NSURL::from_file_path(plist) else {
+        return false;
+    };
+    // SAFETY: `url` is a valid file URL that outlives the call.
+    let status = unsafe { SMAppService::statusForLegacyURL(&url) };
+    status == SMAppServiceStatus::RequiresApproval
 }
 
 /// A Nix store path changes with every update, so a Nix install starts by name from `PATH`,
 /// where the user's profile links the current version.
-#[cfg(any(not(windows), test))]
+#[cfg(any(all(not(windows), not(target_os = "macos")), test))]
 fn stable_executable(executable: std::path::PathBuf) -> std::path::PathBuf {
     match executable.file_name() {
         Some(name) if executable.starts_with("/nix/store") => name.into(),
@@ -175,7 +312,8 @@ mod tests {
 
     use super::{
         AUTOSTART_FLAG, StartupSettings, command_with, desktop_entry, entry_file_name,
-        launch_command, launched_by_autostart, stable_executable,
+        is_translocated, launch_agent, launch_agent_label, launch_command, launched_by_autostart,
+        stable_executable,
     };
 
     #[test]
@@ -238,6 +376,43 @@ mod tests {
             stable_executable("/home/a/.local/share/rusty-teams/teams".into()),
             Path::new("/home/a/.local/share/rusty-teams/teams")
         );
+    }
+
+    #[test]
+    fn a_mac_login_item_is_a_launch_agent_that_runs_the_app_at_login() {
+        assert_eq!(launch_agent_label(None), "app.rusty-teams.teams");
+        assert_eq!(
+            launch_agent_label(Some("work")),
+            "app.rusty-teams.teams-work"
+        );
+        let agent = launch_agent(
+            "app.rusty-teams.teams-work",
+            Path::new("/Applications/R&D/Rusty Teams.app/Contents/MacOS/teams"),
+            &["--account".to_owned(), "work".to_owned()],
+        );
+        assert!(agent.contains("<string>app.rusty-teams.teams-work</string>"));
+        let arguments = [
+            "/Applications/R&amp;D/Rusty Teams.app/Contents/MacOS/teams",
+            "--account",
+            "work",
+            AUTOSTART_FLAG,
+        ]
+        .map(|argument| format!("        <string>{argument}</string>\n"))
+        .concat();
+        assert!(agent.contains(&format!("    <array>\n{arguments}    </array>\n")));
+        assert!(agent.contains("<key>RunAtLoad</key>\n    <true/>"));
+        assert!(agent.contains("<key>AbandonProcessGroup</key>\n    <true/>"));
+        assert!(agent.contains("<string>app.rusty-teams.teams</string>\n</dict>"));
+    }
+
+    #[test]
+    fn a_mac_app_run_from_a_translocated_copy_is_recognised() {
+        assert!(is_translocated(Path::new(
+            "/private/var/folders/x/AppTranslocation/1A2B/d/Rusty Teams.app/Contents/MacOS/teams"
+        )));
+        assert!(!is_translocated(Path::new(
+            "/Applications/Rusty Teams.app/Contents/MacOS/teams"
+        )));
     }
 
     #[test]

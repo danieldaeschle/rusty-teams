@@ -639,6 +639,7 @@ calls:
     moving_main: "Presúvame vás späť do hlavnej schôdzky"
     moving_room: "Presúvame vás do miestnosti %{room}"
     service_unreachable: "Nepodarilo sa spojiť so službou hovorov Teams. Skontrolujte pripojenie a skúste to znova."
+    sign_in_needed: "Ak chcete používať hovory a schôdze, Microsoft vyžaduje opätovné prihlásenie."
     captions_no_chat: "Tento hovor nemá chat na titulky a nahrávanie"
     mic_default_fallback: "Vybraný mikrofón sa počas zdieľania zvuku nepodarilo zachytiť, použije sa predvolený mikrofón"
     mic_unavailable_sharing: "Počas zdieľania zvuku sa mikrofón nepodarilo zachytiť, ostatní vás nepočujú"
@@ -1901,6 +1902,16 @@ fun_picker:
   recent: Nedávno použité
   custom: Vlastné
   all_emojis: Všetky emoji
+  category:
+    smileys: Smajlíky a emócie
+    people: Ľudia a telo
+    animals: Zvieratá a príroda
+    food: Jedlo a nápoje
+    travel: Cestovanie a miesta
+    activities: Aktivity
+    objects: Predmety
+    symbols: Symboly
+    flags: Vlajky
   search_emoji: Hľadať emoji
   search_gifs: Hľadať GIF-y
   search_stickers: Hľadať nálepky

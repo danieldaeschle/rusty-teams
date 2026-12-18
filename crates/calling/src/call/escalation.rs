@@ -8,6 +8,8 @@ pub(super) struct NextPeer {
     pub(super) remote_audio: Option<RtcAudioTrack>,
     pub(super) reply_tags: Vec<String>,
     pub(super) deadline: Option<Instant>,
+    pub(super) recovery: bool,
+    pub(super) recovery_answer: Option<String>,
     pub(super) connected: bool,
     pub(super) retargeted: bool,
 }
@@ -121,11 +123,12 @@ pub(super) async fn start_escalation(
     links: &CallbackLinks,
     media_leg_id: &str,
     acceptance_links: &BTreeMap<String, String>,
+    with_data_channel: bool,
 ) -> Result<NextPeer> {
     let url = acceptance_links
         .get("mediaRenegotiation")
         .ok_or_else(|| Error::Signaling("acceptance without a mediaRenegotiation link".into()))?;
-    let session = open_peer(factory, grant, &options.relay_host, false)?;
+    let session = open_peer(factory, grant, &options.relay_host, with_data_channel)?;
     let media = create_offer(&session.peer, factory, track, Layout::Conference, None).await?;
     let body = renegotiation_body(
         &remote.participant,
@@ -145,10 +148,14 @@ pub(super) async fn start_escalation(
         session,
         offered: Some(media),
         answered: None,
-        leg_links: acceptance_links.clone(),
+        // Promotion overlays only links assigned to this peer. The live leg
+        // may receive newer controls while the replacement negotiates.
+        leg_links: BTreeMap::new(),
         remote_audio: None,
         reply_tags,
         deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
+        recovery: false,
+        recovery_answer: None,
         connected: false,
         retargeted: false,
     })
@@ -177,10 +184,14 @@ pub(super) async fn escalate(
         links,
         media_leg_id,
         acceptance_links,
+        false,
     )
     .await
     {
-        Ok(pending) => {
+        Ok(mut pending) => {
+            // The mixer may assign callLeg only in its acceptance. Recovery
+            // calls start_escalation directly with the original leg's links.
+            pending.leg_links.clone_from(acceptance_links);
             timeline.record("escalation", "new peer connection, new offer sent");
             if let Some(media) = &pending.offered {
                 timeline.record_sdp("local offer", &media.signaled.sdp);
@@ -244,6 +255,7 @@ pub(super) fn video_lines_from_answer(
 }
 
 pub(super) async fn send_media_answer(
+    session: &mut PeerSession,
     remote: &RemoteCall,
     links: &CallbackLinks,
     reply_links: &BTreeMap<String, String>,
@@ -259,10 +271,15 @@ pub(super) async fn send_media_answer(
         &answered.answer_sdp,
         media_leg_id,
     );
+    let tag = body["mediaAnswer"]["links"]["mediaAcknowledgement"]
+        .as_str()
+        .and_then(callback_tag);
     let response = remote
         .signaling
         .post_json_body("POST mediaAnswer", url, body)
-        .await?;
+        .await;
+    session.note_answer(tag, &response);
+    let response = response?;
     Ok((nested_links(&response), object_keys(&response)))
 }
 

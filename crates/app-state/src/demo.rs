@@ -481,7 +481,11 @@ fn demo_chats() -> Vec<DemoChat> {
             members: group(&[(MARA_ID, "Mara Lindqvist"), (LEA_ID, "Lea Schneider")]),
             time: at(2, 10, 0),
             unread: false,
-            preview: Some((MARA_ID, "Mara Lindqvist", "Thanks for the release!")),
+            preview: Some((
+                MARA_ID,
+                "Mara Lindqvist",
+                "Thanks for the release! \u{1F602}",
+            )),
             deleted: false,
         },
         DemoChat {

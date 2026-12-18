@@ -1047,19 +1047,40 @@ impl Signaling {
         .await
     }
 
+    pub(crate) async fn refresh_call_links(&self, url: &str, links: &CallbackLinks) -> Result<()> {
+        self.post_json("POST callLeg refresh", url, call_links_body(links))
+            .await
+    }
+
     pub async fn keep_conversation_alive(
         &self,
         conversation: &Conversation,
         from: &Participant,
         callbacks: &CallbackLinks,
     ) -> Result<()> {
+        self.refresh_conversation_links(conversation, from, callbacks)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn refresh_conversation_links(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        callbacks: &CallbackLinks,
+    ) -> Result<Option<Value>> {
         let url = conversation.link("notificationLinks")?;
-        self.post_json(
-            "POST notificationLinks",
-            url,
-            notification_links_body(from, callbacks),
-        )
-        .await
+        let mut response = self
+            .post_json_body(
+                "POST notificationLinks",
+                url,
+                notification_links_body(from, callbacks),
+            )
+            .await?;
+        Ok(response
+            .get_mut("roster")
+            .filter(|v| v.is_object())
+            .map(Value::take))
     }
 }
 
@@ -1394,6 +1415,40 @@ pub fn escalation_answer_body(
             "mediaContent": media_content(answer_sdp, media_leg_id, false),
         },
     })
+}
+
+fn call_links_body(callbacks: &CallbackLinks) -> Value {
+    // Teams web updateKeepAliveUrl: replace the call and media controller URLs together.
+    let events = [
+        "mediaAcknowledgement",
+        "rejection",
+        "acknowledgement",
+        "mediaRenegotiation",
+        "replacement",
+        "progress",
+        "mediaAnswer",
+        "newMediaOffer",
+        "redirection",
+        "balanceUpdate",
+        "acceptance",
+        "controlVideoStreaming",
+        "dominantSpeakerInfo",
+        "csrcInfo",
+        "end",
+        "retargetCompletion",
+        "transfer",
+        "transferAcceptance",
+        "transferCompletion",
+        "holdCompletion",
+        "resumeCompletion",
+        "updateMediaDescriptions",
+        "monitorCompletion",
+        "updateCallStateCompletion",
+    ];
+    json!({"callParticipantUpdate": {
+        "links": link_map(&events, |name| callbacks.call(name)),
+        "clientContentForMediaController": media_controller_links(callbacks),
+    }})
 }
 
 pub fn notification_links_body(from: &Participant, callbacks: &CallbackLinks) -> Value {
@@ -1937,6 +1992,30 @@ mod tests {
                 .get("preheatProperties")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn reconnect_readdresses_roster_call_and_media_callbacks_on_the_same_route() {
+        let old = callbacks();
+        let new = CallbackLinks::new("https://example.test/new", old.call_id());
+        let conversation = notification_links_body(&from(), &new);
+        let call = call_links_body(&new);
+        let update = &call["callParticipantUpdate"];
+        for url in [
+            &conversation["roster"]["rosterUpdate"],
+            &conversation["links"]["conversationEnd"],
+            &update["links"]["mediaRenegotiation"],
+            &update["links"]["end"],
+            &update["clientContentForMediaController"]["controlVideoStreaming"],
+            &update["clientContentForMediaController"]["csrcInfo"],
+        ] {
+            assert!(
+                url.as_str()
+                    .unwrap()
+                    .starts_with("https://example.test/new/callAgent/call-1/")
+            );
+        }
+        assert_eq!(conversation["participants"]["from"], from().wire());
     }
 
     #[test]

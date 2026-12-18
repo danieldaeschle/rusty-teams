@@ -10,10 +10,42 @@ pub(super) enum PeerEvent {
 
 pub(super) struct PeerSession {
     pub(super) peer: PeerConnection,
+    // Moves with the peer on promotion. Only its latest answer owns controls.
+    pub(super) answer_ack: Option<String>,
+    #[cfg(test)]
+    pub(super) scripted_state: Option<PeerConnectionState>,
     pub(super) held_camera_mid: Option<String>,
     pub(super) events: mpsc::UnboundedReceiver<PeerEvent>,
-    pub(super) _data_channel: Option<DataChannel>,
+    pub(super) data_channel: Option<DataChannel>,
     pub(super) gathered: Gathered,
+}
+
+impl PeerSession {
+    pub(super) fn note_answer(
+        &mut self,
+        tag: Option<String>,
+        response: &Result<serde_json::Value>,
+    ) {
+        // A rejection leaves the previous answer in force. A lost transport
+        // response is different: Teams may still acknowledge the new answer.
+        if !matches!(response, Err(Error::Signaling(_))) {
+            self.answer_ack = tag;
+        }
+    }
+
+    pub(super) fn acknowledge(&mut self, tag: &str) -> bool {
+        self.answer_ack
+            .take_if(|expected| expected == tag)
+            .is_some()
+    }
+
+    pub(super) fn connected(&self) -> bool {
+        #[cfg(test)]
+        if let Some(state) = self.scripted_state {
+            return state == PeerConnectionState::Connected;
+        }
+        self.peer.connection_state() == PeerConnectionState::Connected
+    }
 }
 
 #[derive(Clone, Default)]
@@ -215,9 +247,12 @@ pub(super) fn open_peer(
     })));
     Ok(PeerSession {
         peer,
+        answer_ack: None,
+        #[cfg(test)]
+        scripted_state: None,
         held_camera_mid: None,
         events,
-        _data_channel: data_channel,
+        data_channel,
         gathered,
     })
 }

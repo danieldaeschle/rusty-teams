@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -586,7 +587,7 @@ fn marker_frame(row_group: SharedString) -> Div {
 }
 
 fn detail_text(text: String) -> Div {
-    div().truncate().child(text)
+    div().truncate().child(emoji_text(text))
 }
 
 struct ReactionImages<'a> {

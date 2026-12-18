@@ -301,11 +301,6 @@ def linux_facts(environment: Environment) -> tuple[list[str], list[str], list[st
     return distros, desktops, sessions
 
 
-def pr_kind_label(title: str) -> str | None:
-    kind = re.split(r"[(:!]", title, maxsplit=1)[0].strip().lower()
-    return {"fix": "bug", "feat": "enhancement", "docs": "documentation"}.get(kind)
-
-
 def decide(
     title: str,
     body: str,
@@ -325,11 +320,8 @@ def decide(
     decision = Decision()
     add: list[str] = []
 
-    if is_pull_request:
-        kind_label = pr_kind_label(title)
-        if kind_label:
-            add.append(kind_label)
-    elif opened and not current_type:
+    # A pull request gets no kind label: its title type (fix, feat, docs) already says it.
+    if not is_pull_request and opened and not current_type:
         decision.issue_type = issue_kind(title)
         if decision.issue_type:
             decision.remove.extend(label for label in ("bug", "enhancement") if label in labels)

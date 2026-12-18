@@ -3,7 +3,7 @@
 Run by .github/workflows/pr-gate.yml under pull_request_target: it reads the PR as data
 through the API and never checks out or runs code from the PR.
 
-Locally, before a PR leaves draft: `python3 .github/scripts/pr_gate.py --dry-run <number>`.
+Locally, after opening a PR or before marking it ready again: `python3 .github/scripts/pr_gate.py --dry-run <number>`.
 It prints what is missing and changes nothing on GitHub.
 """
 
@@ -233,7 +233,10 @@ def check(pull_request: PullRequest) -> list[str]:
     return missing
 
 
-def render_comment(missing: list[str]) -> str:
+def render_comment(missing: list[str], is_draft: bool = False) -> str:
+    if not missing and is_draft:
+        # A draft is never reviewed: say so, or the author waits for nothing.
+        return f"{COMMENT_MARKER}\n**PR gate: ready for review.** Everything is there: mark the PR ready for review so a maintainer sees it."
     if not missing:
         return f"{COMMENT_MARKER}\n**PR gate: ready for review.** Thanks, a maintainer will take a look."
     items = "\n".join(f"- [ ] {item}" for item in missing)
@@ -360,7 +363,7 @@ def run_gate(github: GitHub, number: int, enforce: bool) -> bool:
         print(f"#{number}: draft, gate runs when it is marked ready for review")
         return True
     missing = check(pull_request)
-    upsert_comment(github, number, render_comment(missing))
+    upsert_comment(github, number, render_comment(missing, is_draft))
     update_labels(github, number, pull_request.labels, ready=not missing)
     if missing and enforce and not is_draft:
         convert_to_draft(github, raw["node_id"])

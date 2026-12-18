@@ -5,7 +5,7 @@ import triage
 from triage import COMMENT_MARKER, LABEL_NEEDS_INFO, apply, issue_kind
 
 KNOWN = {
-    "bug", "enhancement", "documentation", LABEL_NEEDS_INFO, "status: accepted", "status: backlog",
+    "bug", "enhancement", "documentation", LABEL_NEEDS_INFO, "status: accepted", "priority: P3",
     "area: chat", "area: calls", "area: calendar", "area: search", "area: sharing", "area: sign-in",
     "platform: linux", "platform: windows", "platform: macos",
     "distro: ubuntu", "distro: fedora", "distro: debian", "distro: arch", "distro: opensuse", "distro: cachyos",
@@ -276,7 +276,7 @@ class IssueKindTests(unittest.TestCase):
 
 class EditTests(unittest.TestCase):
     def test_edit_does_not_restore_type_area_or_platform(self):
-        labels = ["bug", "enhancement", "status: backlog", "version: 0.9"]
+        labels = ["bug", "enhancement", "priority: P3", "version: 0.9"]
         decision = decide("Bug: chat message fails to send", LINUX_BUG, labels, False, opened=False)
         self.assertEqual((decision.issue_type, decision.add, decision.remove), (None, [], []))
 
@@ -328,10 +328,10 @@ class KnownLabelTests(unittest.TestCase):
 
 
 class PullRequestTests(unittest.TestCase):
-    def test_fix_gets_bug_and_area(self):
+    def test_fix_gets_area(self):
         decision = decide("fix(chat): a sent image no longer blinks", LINUX_BUG, [], True, ["crates/app/src/views/conversation.rs"])
         self.assertIsNone(decision.issue_type)
-        self.assertEqual(labels_of(decision), {"bug", "area: chat"})
+        self.assertEqual(labels_of(decision), {"area: chat"})
         self.assertEqual(decision.missing, [])
         self.assertNotIn(LABEL_NEEDS_INFO, decision.add)
 
@@ -339,18 +339,16 @@ class PullRequestTests(unittest.TestCase):
         decision = decide("perf(sidebar): skip a layout pass", "", [], True)
         self.assertEqual(decision.add, ["area: chat"])
 
-    def test_breaking_change_keeps_its_kind(self):
-        self.assertEqual(decide("feat!: new settings file", "", [], True).add, ["enhancement"])
-
-    def test_docs_gets_documentation(self):
-        decision = decide("docs: describe the review gate", "", [], True)
-        self.assertEqual(decision.add, ["documentation"])
+    def test_pull_request_gets_no_kind_label(self):
+        self.assertEqual(decide("feat!: new settings file", "", [], True).add, [])
+        self.assertEqual(decide("fix: sent image no longer blinks", "", [], True).add, [])
+        self.assertEqual(decide("docs: describe the review gate", "", [], True).add, [])
 
     def test_x11_in_the_title(self):
         decision = decide("fix(calls): black screen on X11", "", [], True)
         self.assertEqual(
             labels_of(decision),
-            {"bug", "area: calls", "platform: linux", "wm: x11"},
+            {"area: calls", "platform: linux", "wm: x11"},
         )
 
     def test_arch_in_the_title(self):
