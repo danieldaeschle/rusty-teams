@@ -408,7 +408,8 @@ pub(super) async fn create_offer(
         signaled,
         video,
         plan,
-        modalities: accepted_modalities(false),
+        // A new peer's offer views screen shares, like every other offer without our own.
+        modalities: offer_modalities(false, false),
     })
 }
 
@@ -1782,7 +1783,7 @@ mod re_offer_tests {
                         .all(|line| line.direction() == Some(INACTIVE))
                 );
             } else {
-                assert_eq!(modalities, ["Audio"]);
+                assert_eq!(modalities, ["Audio", "ScreenViewer"]);
                 assert_eq!(
                     directions_labelled(&signaled.sdp, "main-audio"),
                     ["sendrecv"]
