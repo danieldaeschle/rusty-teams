@@ -501,8 +501,10 @@ async fn apply_sync(
         }
     }
     for replace_key in withdraw {
-        if let Some(dbus_id) = history.take(&replace_key) {
-            let _ = close_notification(connection, dbus_id).await;
+        if let Some(dbus_id) = history.get(&replace_key)
+            && close_notification(connection, dbus_id).await.is_ok()
+        {
+            history.take(&replace_key);
         }
     }
     for note in visible {
