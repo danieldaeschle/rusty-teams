@@ -1409,7 +1409,7 @@ impl NotificationCenter {
     }
 
     fn reminders_quiet(&self, cx: &App) -> bool {
-        platform::system_quiet() || own_do_not_disturb(self.app.read(cx))
+        self.settings.all_off || platform::system_quiet() || own_do_not_disturb(self.app.read(cx))
     }
 
     fn on_rings_changed(&mut self, cx: &mut Context<Self>) {
