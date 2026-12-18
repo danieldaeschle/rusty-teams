@@ -1106,6 +1106,90 @@ mod tests {
         assert_eq!(tab.expressions().len(), 2);
     }
 
+    #[tokio::test]
+    async fn callers_queued_behind_a_refused_lookup_keep_the_refusal_reason() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = native_session(tab.clone()).await;
+        let callers: Vec<_> = (0..3)
+            .map(|_| {
+                let session = session.clone();
+                tokio::spawn(async move { session.access_token(App::Teams, &ic3(), false).await })
+            })
+            .collect();
+        settle().await;
+        tab.push(json!({
+            "noToken": true,
+            "refreshError": "interaction_required: Teams web asks to sign in again"
+        }));
+        for caller in callers {
+            let error = caller.await.unwrap().unwrap_err();
+            assert!(error.refresh_refused(), "expected refusal, got {error}");
+            assert!(
+                error.teams_session_expired(),
+                "expected expired session, got {error}"
+            );
+        }
+        assert_eq!(tab.expressions().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn access_token_queued_behind_a_refused_native_send_keeps_the_refusal_reason() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = native_session(tab.clone()).await;
+        let sender = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .send(Request::get("https://ic3.teams.office.com/v1/test"), &ic3())
+                    .await
+            })
+        };
+        settle().await;
+        let waiter = {
+            let session = session.clone();
+            tokio::spawn(async move { session.access_token(App::Teams, &ic3(), false).await })
+        };
+        settle().await;
+        // NativeHttp::token fails on the Teams tab; abort the sender's page-fallback wait once
+        // the queued access_token caller has received the shared refusal.
+        tab.push(json!({
+            "noToken": true,
+            "refreshError": "interaction_required: Teams web asks to sign in again"
+        }));
+        let error = waiter.await.unwrap().unwrap_err();
+        sender.abort();
+        assert!(error.refresh_refused(), "expected refusal, got {error}");
+        assert!(
+            error.teams_session_expired(),
+            "expected expired session, got {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn callers_queued_behind_login_required_keep_login_required() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = native_session(tab.clone()).await;
+        let callers: Vec<_> = (0..3)
+            .map(|_| {
+                let session = session.clone();
+                tokio::spawn(async move { session.access_token(App::Teams, &ic3(), false).await })
+            })
+            .collect();
+        settle().await;
+        tab.push(json!({
+            "noToken": true,
+            "refreshError": "the app is not granted Teams.AccessAsUser.All"
+        }));
+        for caller in callers {
+            let error = caller.await.unwrap().unwrap_err();
+            assert!(
+                matches!(error, Error::LoginRequired(ref message) if message.contains("Teams.AccessAsUser.All")),
+                "expected LoginRequired, got {error}"
+            );
+        }
+        assert_eq!(tab.expressions().len(), 1);
+    }
+
     #[test]
     fn one_batch_ending_keeps_the_forced_refresh_another_batch_still_needs() {
         let flag = std::sync::atomic::AtomicUsize::new(0);
