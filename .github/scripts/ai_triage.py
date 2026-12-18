@@ -108,7 +108,8 @@ def parse_suggestion(text: str, known_areas: set[str], model: str = "") -> Sugge
     if suggestion.issue_type == "Bug":
         suggestion.missing = [key for key in MISSING if key in missing]
     reason = data.get("reason")
-    suggestion.reason = reason[:200] if isinstance(reason, str) else ""
+    # Printed to the Actions log: no newlines or control characters, so it cannot start a workflow command.
+    suggestion.reason = re.sub(r"[\x00-\x1f\x7f]+", " ", reason)[:200].replace("::", ": :") if isinstance(reason, str) else ""
     return suggestion
 
 
@@ -144,7 +145,7 @@ def suggest(title: str, body: str, known_areas: set[str], token: str, models=MOD
             # 429: this model's quota is used up. 401/403: no `models: read`. Others: the service.
             print(f"::warning::{model} failed with HTTP {error.code}")
             continue
-        except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError) as error:
+        except Exception as error:  # noqa: BLE001 - any failure here must leave triage running
             print(f"::warning::{model} failed: {type(error).__name__}")
             continue
         if suggestion:
@@ -152,6 +153,17 @@ def suggest(title: str, body: str, known_areas: set[str], token: str, models=MOD
         print(f"::warning::{model} gave no usable answer")
     print("::warning::no model answered; triage goes on without a suggestion")
     return None
+
+
+def priority_set_by_bot(get, number: int) -> bool:
+    """Once the bot sets priorities, comparing with them would compare the model with itself."""
+    events = get(f"/issues/{number}/timeline?per_page=100")
+    actors = [
+        (event.get("actor") or {}).get("type")
+        for event in events
+        if event.get("event") == "labeled" and (event.get("label") or {}).get("name", "").startswith("priority: ")
+    ]
+    return bool(actors) and actors[-1] == "Bot"
 
 
 def evaluate(repository: str, token: str, count: int) -> int:
@@ -172,7 +184,8 @@ def evaluate(repository: str, token: str, count: int) -> int:
         for issue in batch:
             labels = [label["name"] for label in issue["labels"]]
             if "pull_request" not in issue and any(label.startswith("priority: ") for label in labels):
-                issues.append(issue)
+                if not priority_set_by_bot(get, issue["number"]):
+                    issues.append(issue)
         page += 1
     issues = issues[:count]
 
@@ -186,18 +199,18 @@ def evaluate(repository: str, token: str, count: int) -> int:
         # Stay under the per-minute limit of the free tier.
         time.sleep(5)
         if not got:
-            rows.append(f"| #{issue['number']} | no answer | | | |")
+            rows.append(f"| #{issue['number']} | no answer | | | | |")
             continue
         hits["answered"] += 1
         type_ok = got.issue_type == want_type
         area_ok = bool(want_areas) and bool(set(got.areas) & want_areas) or (not want_areas and not got.areas)
-        priority_ok = got.priority == want_priority
+        priority_ok = got.priority == want_priority or (want_priority == "P0" and got.possible_p0)
         hits["type"] += type_ok
         hits["area"] += area_ok
         hits["priority"] += priority_ok
         mark = lambda ok: "" if ok else " ✗"  # noqa: E731
         rows.append(
-            f"| #{issue['number']} | {got.issue_type}{mark(type_ok)} (want {want_type}) "
+            f"| #{issue['number']} | {got.model.split('/')[-1]} | {got.issue_type}{mark(type_ok)} (want {want_type}) "
             f"| {', '.join(a.removeprefix('area: ') for a in got.areas) or '-'}{mark(area_ok)} "
             f"(want {', '.join(a.removeprefix('area: ') for a in sorted(want_areas)) or '-'}) "
             f"| {got.priority}{mark(priority_ok)} (want {want_priority}){' P0?' if got.possible_p0 else ''} "
@@ -211,8 +224,8 @@ def evaluate(repository: str, token: str, count: int) -> int:
         f"Answered: {hits['answered']}/{len(issues)}. "
         f"Type: {hits['type']}/{answered}. Area: {hits['area']}/{answered}. Priority: {hits['priority']}/{answered}.",
         "",
-        "| Issue | Type | Area | Priority | Would ask for |",
-        "|---|---|---|---|---|",
+        "| Issue | Model | Type | Area | Priority | Would ask for |",
+        "|---|---|---|---|---|---|",
         *rows,
     ]
     text = "\n".join(report)

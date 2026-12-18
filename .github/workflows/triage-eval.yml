@@ -39,5 +39,6 @@ jobs:
       - name: Compare
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COUNT: ${{ inputs.count || '60' }}
+          # A PR run uses the same daily model quota as live triage, so it compares fewer issues.
+          COUNT: ${{ inputs.count || '15' }}
         run: python3 -I .github/scripts/ai_triage.py --eval "$COUNT"

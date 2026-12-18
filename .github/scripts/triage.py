@@ -415,13 +415,36 @@ def merge_suggestion(
     add: list[str] = []
     if not any(label.startswith("area: ") for label in current):
         add.extend(suggestion.areas)
-    if suggestion.priority and not any(label.startswith("priority: ") for label in current):
-        add.append(f"priority: {suggestion.priority}")
+    # A possible P0 gets P1 and a maintainer's look (p0_comment), never P0 itself.
+    priority = "P1" if suggestion.possible_p0 else suggestion.priority
+    if priority and not any(label.startswith("priority: ") for label in current):
+        add.append(f"priority: {priority}")
     if (decision.issue_type or current_type) == "Bug" and suggestion.missing:
         decision.missing += [key for key in suggestion.missing if key not in decision.missing]
         add.append(LABEL_NEEDS_INFO)
     decision.add += [label for label in dict.fromkeys(add) if label in known and label not in current]
     return decision
+
+
+def with_suggestion(github: "GitHub", raw: dict, comments: list[dict], decision: Decision):
+    known = {label["name"] for label in github.paged("/labels")}
+    labels = [label["name"] for label in raw.get("labels", [])]
+    current_type = (raw.get("type") or {}).get("name")
+    suggestion = ai_triage.suggest(
+        raw["title"], raw.get("body") or "", {label for label in known if label.startswith("area: ")}, github.token
+    )
+    if suggestion and suggestion.issue_type and not current_type and not decision.issue_type:
+        # The rules could not tell the type, so they skipped the environment check of a bug: run them again with it.
+        decision = decide(
+            raw["title"],
+            raw.get("body") or "",
+            labels,
+            False,
+            known=known,
+            current_type=suggestion.issue_type,
+            asked=any(is_request(comment) for comment in comments),
+        )
+    return suggestion, merge_suggestion(decision, suggestion, labels, current_type, known)
 
 
 def p0_comment(repository: str) -> str:
@@ -595,12 +618,11 @@ def main() -> int:
         return 0
     suggestion = None
     if opened and not is_pull_request:
-        known = {label["name"] for label in github.paged("/labels")}
-        suggestion = ai_triage.suggest(
-            raw["title"], raw.get("body") or "", {label for label in known if label.startswith("area: ")}, github.token
-        )
-        labels = [label["name"] for label in raw.get("labels", [])]
-        merge_suggestion(decision, suggestion, labels, (raw.get("type") or {}).get("name"), known)
+        try:
+            suggestion, decision = with_suggestion(github, raw, comments, decision)
+        except Exception as error:  # noqa: BLE001 - the rule-based labels must still be applied
+            print(f"::warning::model suggestion skipped: {type(error).__name__}")
+            suggestion = None
     apply(github, int(number), raw.get("node_id"), comments, decision)
     if suggestion and suggestion.possible_p0 and "priority: P1" in decision.add:
         github.request("POST", f"/issues/{number}/comments", {"body": p0_comment(repository)})

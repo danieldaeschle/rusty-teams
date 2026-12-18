@@ -66,6 +66,23 @@ class FallbackTests(unittest.TestCase):
         with mock.patch.object(ai_triage, "ask_model", side_effect=["nonsense", '{"type": "Task"}']):
             self.assertEqual(ai_triage.suggest("t", "b", AREAS, "token", models=("a", "b")).issue_type, "Task")
 
+    def test_any_error_tries_the_next_model(self):
+        answers = [ConnectionResetError(), TypeError(), '{"type": "Bug"}']
+
+        def fake(model, messages, token):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch.object(ai_triage, "ask_model", side_effect=fake):
+            self.assertEqual(ai_triage.suggest("t", "b", AREAS, "token", models=("a", "b", "c")).issue_type, "Bug")
+
+    def test_reason_cannot_start_a_workflow_command(self):
+        suggestion = parse_suggestion(json.dumps({"reason": "ok\n::add-mask::secret"}), AREAS)
+        self.assertNotIn("\n", suggestion.reason)
+        self.assertNotIn("::", suggestion.reason)
+
     def test_no_token_no_call(self):
         with mock.patch.object(ai_triage, "ask_model") as ask:
             self.assertIsNone(ai_triage.suggest("t", "b", AREAS, ""))
@@ -98,6 +115,24 @@ class MergeTests(unittest.TestCase):
         decision = triage.Decision(add=["area: chat"])
         triage.merge_suggestion(decision, None, [], None, KNOWN)
         self.assertEqual(decision, triage.Decision(add=["area: chat"]))
+
+    def test_possible_p0_becomes_p1(self):
+        decision = triage.Decision()
+        triage.merge_suggestion(decision, Suggestion("m", priority="P3", possible_p0=True), [], None, KNOWN)
+        self.assertEqual(decision.add, ["priority: P1"])
+
+    def test_model_bug_type_runs_the_environment_check(self):
+        github = mock.Mock()
+        github.token = "token"
+        github.paged.return_value = [{"name": name} for name in KNOWN]
+        raw = {"title": "Calls drop when the camera starts", "body": "It drops.", "labels": [], "type": None}
+        rules = triage.decide(raw["title"], raw["body"], [], False, known=KNOWN)
+        self.assertEqual(rules.missing, [])
+        with mock.patch.object(ai_triage, "suggest", return_value=Suggestion("m", "Bug", [], "P2")):
+            _, decision = triage.with_suggestion(github, raw, [], rules)
+        self.assertEqual(decision.issue_type, "Bug")
+        self.assertIn("app", decision.missing)
+        self.assertIn(triage.LABEL_NEEDS_INFO, decision.add)
 
     def test_p0_comment_names_the_owner(self):
         self.assertTrue(triage.p0_comment("someone/repo").startswith("@someone "))
