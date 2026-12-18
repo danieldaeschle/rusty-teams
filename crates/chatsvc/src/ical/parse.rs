@@ -1,4 +1,5 @@
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::Tz;
 
 use super::join::teams_join_url;
 use super::timezone::resolve_tzid;
@@ -9,6 +10,8 @@ pub struct ParsedEvent {
     pub href_hint: Option<String>,
     pub summary: String,
     pub start: DateTime<Utc>,
+    /// The zone of a DTSTART given with a TZID, so a series repeats on that zone's wall clock.
+    pub start_zone: Option<Tz>,
     pub end: DateTime<Utc>,
     pub all_day: bool,
     pub cancelled: bool,
@@ -85,6 +88,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     let mut url = None;
     let mut skype = None;
     let mut start = None;
+    let mut start_zone = None;
     let mut end = None;
     let mut duration = None;
     let mut all_day = false;
@@ -129,6 +133,9 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
                 let (dt, day) = parse_date_value(&params, &value)?;
                 start = Some(dt);
                 all_day = day;
+                start_zone = (!day && !value.ends_with('Z'))
+                    .then(|| param(&params, "TZID").and_then(resolve_tzid))
+                    .flatten();
             }
             "DTEND" => {
                 let (dt, day) = parse_date_value(&params, &value)?;
@@ -182,6 +189,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
         href_hint: None,
         summary,
         start,
+        start_zone,
         end,
         all_day,
         cancelled,
