@@ -20,6 +20,7 @@ use super::demo::{
 };
 use super::end_screen::{CallEndScreen, end_tone};
 use super::features::{TransferCandidate, room_closed_move};
+use super::launcher::sign_in_needed;
 use super::media::CallMedia;
 use super::mic::save_mic;
 use super::model::{ActiveCall, CallKind, CallModel, ConsultTransfer, ended_notice};
@@ -31,6 +32,7 @@ use super::report::{
 use super::ring::{MissedCall, RingOutcome};
 use super::target::{is_echo_chat, is_organizer, plan_for_chat};
 use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for};
+use crate::notice::NoticeAction;
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
@@ -881,11 +883,31 @@ impl AppState {
         match (next_move, end_screen) {
             (Some(next_move), _) => self.join_moved_call(next_move, cx),
             (None, Some(end_screen)) => self.call_end = Some(end_screen),
-            (None, None) => self.raise_notice(notice, None, cx),
+            (None, None) => match reason {
+                EndReason::Failed(message) if message == sign_in_needed() => {
+                    self.raise_sign_in_notice(cx)
+                }
+                _ => self.raise_notice(notice, None, cx),
+            },
         }
         self.refresh_call_history_after_call(cx);
         cx.emit(AppEvent::Call);
         cx.notify();
+    }
+
+    /// Calls need a new sign-in. Offers the sign-in window where the app has one and it helps;
+    /// Windows signs in through the embedded view.
+    pub(super) fn raise_sign_in_notice(&mut self, cx: &mut Context<Self>) {
+        let helps = self
+            .call_launcher
+            .as_ref()
+            .is_some_and(|launcher| launcher.teams_asks_for_sign_in());
+        let action = self.browser.clone().filter(|_| helps).map(|browser| {
+            NoticeAction::new(&app_base::ui_locale::tr("auth.sign_in"), move |_, _| {
+                browser.open_login_window(true)
+            })
+        });
+        self.raise_notice(sign_in_needed(), action, cx);
     }
 
     pub(super) fn send_call_command(&self, command: CallCommand) {

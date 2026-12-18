@@ -55,6 +55,11 @@ impl Error {
                     || detail.contains(ALL_REFRESH_TOKENS_EXPIRED)
         )
     }
+
+    /// Teams web itself flags that it needs a sign-in.
+    pub fn teams_asks_for_sign_in(&self) -> bool {
+        matches!(self, Error::NoFreshToken { detail, .. } if detail.contains(TEAMS_ASKS_TO_SIGN_IN))
+    }
 }
 
 /// The reasons `fetch.js` gives when every refresh token in Teams web has expired.
