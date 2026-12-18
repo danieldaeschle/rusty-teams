@@ -69,8 +69,8 @@ const NAME_PLATE_BACKGROUND: f32 = 0.6;
 const COMPACT_PLATE_BELOW: f32 = 200.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
-/// The share menu never gets shorter than this, even in a small call window.
-const SHARE_MENU_MIN_HEIGHT: f32 = 460.;
+/// The share menu keeps at least this much height for the list in a very short window.
+const SHARE_MENU_FLOOR_HEIGHT: f32 = 200.;
 /// Space the share menu leaves free: the title bar and call header above it, a margin below.
 const SHARE_MENU_RESERVED_HEIGHT: f32 = TITLE_BAR_HEIGHT + HEADER_HEIGHT + 2. * ISLAND_GAP + 24.;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
@@ -738,10 +738,10 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
     })
 }
 
-/// A fixed height showed about four windows and hid the rest below a scrollbar that only
-/// appears while scrolling, so the menu takes the height the call window has.
+/// The share menu fills the call window below the header, so the window list shows as many
+/// windows as fit and scrolls only for the rest.
 fn share_menu_max_height(window_height: f32) -> f32 {
-    (window_height - SHARE_MENU_RESERVED_HEIGHT).max(SHARE_MENU_MIN_HEIGHT)
+    (window_height - SHARE_MENU_RESERVED_HEIGHT).max(SHARE_MENU_FLOOR_HEIGHT)
 }
 
 fn share_items(
@@ -1947,21 +1947,24 @@ mod tests {
     use store::Store;
 
     use super::{
-        SHARE_MENU_MIN_HEIGHT, TileSize, mic_processing_items, music_mode_item, name_plate_metrics,
-        share_menu_max_height, share_switch_items,
+        SHARE_MENU_RESERVED_HEIGHT, TileSize, mic_processing_items, music_mode_item,
+        name_plate_metrics, share_menu_max_height, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
+    use crate::views::call_window::{CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE};
+    use crate::views::title_bar::TITLE_BAR_HEIGHT;
 
-    /// A tall call window lists more windows to share instead of about four; a small one keeps
-    /// the old height and scrolls.
+    /// The old fixed 460 px showed about four windows. The menu now grows with the call window
+    /// and, from the smallest call window up, ends above the window's bottom edge.
     #[test]
-    fn the_share_menu_grows_with_the_call_window() {
-        assert_eq!(share_menu_max_height(400.), SHARE_MENU_MIN_HEIGHT);
-        assert_eq!(
-            share_menu_max_height(1000.),
-            1000. - super::SHARE_MENU_RESERVED_HEIGHT
-        );
-        assert!(share_menu_max_height(1000.) > SHARE_MENU_MIN_HEIGHT);
+    fn the_share_menu_fills_the_call_window_and_stays_inside_it() {
+        let menu_top = TITLE_BAR_HEIGHT + super::HEADER_HEIGHT;
+        for height in [CALL_WINDOW_MIN_SIZE.1, CALL_WINDOW_SIZE.1, 1400.] {
+            let menu = share_menu_max_height(height);
+            assert!(menu_top + menu < height, "{height}: {menu}");
+            assert_eq!(menu, height - SHARE_MENU_RESERVED_HEIGHT);
+        }
+        assert!(share_menu_max_height(CALL_WINDOW_SIZE.1) > 460.);
     }
 
     /// The element took the picture's shape before, so a tall one ran out of the tile.
