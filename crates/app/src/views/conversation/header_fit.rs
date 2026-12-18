@@ -10,6 +10,8 @@ use crate::views::channel_tabs::header_title_width;
 /// The title keeps at least this much room before the chat header folds its buttons into the
 /// More menu. A shorter title keeps its own width.
 pub(crate) const TITLE_MIN_WIDTH: f32 = 120.;
+/// Gap between the title text and its External badge or rename button.
+pub(super) const TITLE_EXTRAS_GAP: f32 = 2.;
 
 /// What the chat header needs to show every button and still leave the title readable.
 ///
@@ -22,6 +24,7 @@ pub(super) struct HeaderFit {
     needed: RefCell<HashMap<String, f32>>,
     header_left: Rc<Cell<f32>>,
     title: Rc<Cell<f32>>,
+    title_extras: Rc<Cell<f32>>,
     tabs_slot: Rc<Cell<f32>>,
     tabs: Rc<Cell<f32>>,
     content_end: Rc<Cell<f32>>,
@@ -34,9 +37,14 @@ impl HeaderFit {
         if self.measuring.borrow().as_deref() == Some(chat_id) && self.content_end.get() > 0. {
             let content = self.content_end.get() - self.header_left.get() + HEADER_PADDING;
             let tab_slack = (self.tabs_slot.get() - self.tabs.get()).max(0.);
-            self.needed
-                .borrow_mut()
-                .insert(chat_id.to_owned(), content - self.title.get() - tab_slack);
+            let extras = match self.title_extras.get() {
+                width if width > 0. => width + TITLE_EXTRAS_GAP,
+                _ => 0.,
+            };
+            self.needed.borrow_mut().insert(
+                chat_id.to_owned(),
+                content - self.title.get() - tab_slack + extras,
+            );
         }
         let title_room = header_title_width(title).min(TITLE_MIN_WIDTH);
         self.needed
@@ -57,12 +65,28 @@ impl HeaderFit {
         true
     }
 
+    /// Forgets the parts this frame does not draw. Their recorders do not run, so a value from
+    /// another chat or an earlier layout would otherwise stay.
+    pub(super) fn drawing(&self, inline_tabs: bool, title_extras: bool) {
+        if !inline_tabs {
+            self.tabs_slot.set(0.);
+            self.tabs.set(0.);
+        }
+        if !title_extras {
+            self.title_extras.set(0.);
+        }
+    }
+
     pub(super) fn record_header(&self) -> impl IntoElement {
         record(&self.header_left, |bounds| f32::from(bounds.left()))
     }
 
     pub(super) fn record_title(&self) -> impl IntoElement {
         record(&self.title, |bounds| f32::from(bounds.size.width))
+    }
+
+    pub(super) fn record_title_extras(&self) -> impl IntoElement {
+        record(&self.title_extras, |bounds| f32::from(bounds.size.width))
     }
 
     pub(super) fn record_tabs_slot(&self) -> impl IntoElement {
@@ -105,7 +129,7 @@ fn record(cell: &Rc<Cell<f32>>, measure: fn(Bounds<Pixels>) -> f32) -> impl Into
 
 #[cfg(test)]
 mod tests {
-    use super::{HEADER_PADDING, HeaderFit, TITLE_MIN_WIDTH};
+    use super::{HEADER_PADDING, HeaderFit, TITLE_EXTRAS_GAP, TITLE_MIN_WIDTH};
 
     const LONG_TITLE: &str = "Release planning for the next quarter";
 
@@ -147,6 +171,36 @@ mod tests {
         let long = fit.needed_width("chat", LONG_TITLE).expect("measured");
         let short = fit.needed_width("chat", "Ann").expect("measured");
         assert!(short < long, "{short} is not below {long}");
+    }
+
+    #[test]
+    fn a_header_without_inline_tabs_drops_the_tab_room_of_an_earlier_one() {
+        let fit = HeaderFit::default();
+        drawn(&fit, "wide", 200., 400., 150., 900.);
+        drawn(&fit, "group", 0., 400., 150., 700.);
+        fit.drawing(false, false);
+        let content = 700. - 100. + HEADER_PADDING;
+        assert_eq!(
+            fit.needed_width("group", LONG_TITLE),
+            Some(content + TITLE_MIN_WIDTH)
+        );
+    }
+
+    #[test]
+    fn the_rename_button_and_badges_keep_their_room() {
+        let fit = HeaderFit::default();
+        drawn(&fit, "group", 0., 0., 0., 600.);
+        fit.title_extras.set(28.);
+        let content = 600. - 100. + HEADER_PADDING;
+        assert_eq!(
+            fit.needed_width("group", "Ann"),
+            Some(content + 28. + TITLE_EXTRAS_GAP + super::header_title_width("Ann"))
+        );
+        fit.drawing(true, false);
+        assert_eq!(
+            fit.needed_width("group", "Ann"),
+            Some(content + super::header_title_width("Ann"))
+        );
     }
 
     #[test]

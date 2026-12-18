@@ -12,7 +12,7 @@ use super::super::group_picture::{
 };
 use super::super::profile_card::opens_profile;
 use super::super::widgets::icon;
-use super::header_fit::HeaderFit;
+use super::header_fit::{HeaderFit, TITLE_EXTRAS_GAP};
 use crate::app_state::Selection;
 use crate::data::{is_one_on_one, one_on_one_bot, others};
 use crate::sidebar_model::{AvatarSpec, Face, group_picture};
@@ -308,6 +308,20 @@ impl ConversationView {
                 }
                 &self.header_fit
             });
+        let has_title_extras = external.is_some() || rename.is_some();
+        if let Some(fit) = fit {
+            fit.drawing(tabs.is_some(), has_title_extras);
+        }
+        let title_extras = has_title_extras.then(|| {
+            h_flex()
+                .relative()
+                .flex_none()
+                .gap(px(TITLE_EXTRAS_GAP))
+                .items_center()
+                .children(external)
+                .children(rename)
+                .children(fit.map(HeaderFit::record_title_extras))
+        });
         let inline_tabs = tabs.map(|tabs| {
             let tabs = match fit {
                 Some(fit) => h_flex()
@@ -355,7 +369,7 @@ impl ConversationView {
                     .child(
                         h_flex()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(px(TITLE_EXTRAS_GAP))
                             .items_center()
                             .child(
                                 div()
@@ -368,8 +382,7 @@ impl ConversationView {
                                         None => title.child(header_title),
                                     }),
                             )
-                            .children(external)
-                            .children(rename),
+                            .children(title_extras),
                     )
                     .when(!subline.is_empty(), |column| {
                         column.child(

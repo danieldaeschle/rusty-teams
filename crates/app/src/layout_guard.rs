@@ -1533,6 +1533,14 @@ mod frames {
                     describe(more),
                     describe(main)
                 );
+                if let Some(rename) = visual.debug_bounds(GROUP_NAME_BUTTON) {
+                    assert!(
+                        contains(title, rename),
+                        "{at}: the rename button {} is cut by the title {}",
+                        describe(rename),
+                        describe(title)
+                    );
+                }
                 if width >= FULL_FROM {
                     assert!(
                         visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some(),
