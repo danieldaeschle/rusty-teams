@@ -1652,7 +1652,7 @@ conversation:
     handoff_cancel_rollback_failed: "La session d'agent enregistrée reste détachée après l'annulation du transfert (%{error}). Rouvrez la conversation pour réessayer de la restaurer."
     history_save_failed: "Impossible d'enregistrer l'historique de la conversation d'agent : %{error}"
     codex_profile_unsupported: "Non envoyé : le panneau Agents ne peut pas appliquer le profil Codex \"%{profile}\" de %{name} (codex app-server n'accepte pas les profils), la question pourrait donc aller à un autre modèle ou fournisseur. Utilisez un agent Codex dont la commande ne nomme aucun profil, et choisissez le modèle dans le menu des modèles du panneau."
-    codex_provider_unsupported: "Non envoyé : le panneau Agents ne peut pas appliquer \"%{option}\" de %{name}, la question pourrait donc aller à un autre fournisseur de modèles que celui nommé dans sa commande. Utilisez un agent Codex dont la commande ne choisit aucun fournisseur."
+    codex_provider_unsupported: "Non envoyé : le panneau Agents ne peut pas appliquer \"%{option}\" de %{name}, la question pourrait donc aller à un autre fournisseur de modèles que celui nommé dans sa commande. Utilisez un agent dont la commande ne choisit aucun fournisseur."
     recovering: "Non envoyé : un agent encore actif à la fermeture de l'application est en cours d'arrêt. Réessayez dans un instant."
     insecure_http_blocked: "Non envoyé : %{name} utilise http:// non chiffré (%{url}), ce qui exposerait la clé API et la conversation Teams sur le réseau. Utilisez https://, ou http:// uniquement vers cet ordinateur (localhost)."
   notes:

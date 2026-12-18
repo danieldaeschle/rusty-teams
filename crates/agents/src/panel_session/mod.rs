@@ -515,8 +515,23 @@ const LAUNCHER_FLAGS: [&str; 12] = [
     "exec",
     "x",
 ];
-/// Launcher flags that consume the following token as their own argument.
-const LAUNCHER_VALUE_FLAGS: [&str; 4] = ["-p", "--package", "-u", "--unset"];
+/// Launcher flags that consume the following token as their own argument. Those that say where
+/// the program comes from (`uvx --from kimi-cli kimi`) are among them: without them the launcher
+/// would fetch whatever package has the program's name.
+const LAUNCHER_VALUE_FLAGS: [&str; 12] = [
+    "-p",
+    "--package",
+    "-u",
+    "--unset",
+    "--from",
+    "--with",
+    "--python",
+    "--index",
+    "--index-url",
+    "--default-index",
+    "--extra-index-url",
+    "--registry",
+];
 
 /// Normalizes a binary or package name (stripping path, Windows extension, npm scope/version)
 /// into the canonical CLI name (`@openai/codex@latest` -> `"codex"`,
@@ -536,9 +551,14 @@ fn normalized_cli_package(token: &str) -> String {
             .map_or(lower.clone(), |(name, _)| name.to_owned())
     };
     let name = normalized_program(&without_version);
+    // The package of an agent whose program has another name.
     match name.as_str() {
         "claude-code" => "claude".to_owned(),
         "gemini-cli" => "gemini".to_owned(),
+        "qwen-code" => "qwen".to_owned(),
+        "opencode-ai" => "opencode".to_owned(),
+        "kimi-cli" => "kimi".to_owned(),
+        "openhands-ai" => "openhands".to_owned(),
         _ => name,
     }
 }
@@ -789,15 +809,29 @@ pub fn ignored_panel_profile(profile: &AgentProfile) -> Option<String> {
         })
 }
 
-/// The option with which a Codex command picks its model provider. The panel cannot apply it: the
-/// chat could go to the provider in the user's Codex configuration instead, a cloud one say, where
-/// the command names a model on this computer.
+/// The option with which a Codex or Claude Code command picks its model provider. The panel
+/// cannot apply it: the chat could go to the provider in the user's own configuration instead, a
+/// cloud one say, where the command names a model on this computer or a gateway.
 pub fn ignored_panel_provider(profile: &AgentProfile) -> Option<String> {
-    if !profile.is_command() || detect_panel_protocol(profile) != PanelProtocol::CodexAppServer {
+    if !profile.is_command() {
         return None;
     }
+    let protocol = detect_panel_protocol(profile);
     let tokens = split_command(&profile.command);
     let (program_idx, _) = unwrap_launcher_command(&tokens);
+    if protocol == PanelProtocol::ClaudeStreamJson {
+        // A settings file may name another address (`ANTHROPIC_BASE_URL`), and it may allow
+        // tools too, so the panel never passes it on.
+        return tokens
+            .iter()
+            .skip(program_idx + 1)
+            .take_while(|token| *token != "--")
+            .find(|token| *token == "--settings" || token.starts_with("--settings="))
+            .map(|_| "--settings".to_owned());
+    }
+    if protocol != PanelProtocol::CodexAppServer {
+        return None;
+    }
     let picks_provider = |setting: &str| {
         let setting = setting.strip_prefix('=').unwrap_or(setting);
         let key = setting.split('=').next().unwrap_or_default();
@@ -1776,9 +1810,46 @@ mod tests {
         // of the launcher.
         let tokens = |command: &str| split_command(command);
         assert_eq!(
-            launcher_prefix(&tokens("uvx --with A=B claude"), 3),
+            launcher_prefix(&tokens("uvx --what A=B claude"), 3),
             ["claude"]
         );
+        // Where the launcher gets the program from stays: another package may have its name.
+        assert_eq!(
+            asked("uvx --python 3.12 --from kimi-cli kimi --yolo -p {prompt}"),
+            "uvx --python 3.12 --from kimi-cli kimi -p hi"
+        );
+        // An agent under the name of its package.
+        assert_eq!(
+            asked("npx -y @qwen-code/qwen-code@latest --yolo -p {prompt}"),
+            "npx -y @qwen-code/qwen-code@latest -p hi"
+        );
+        assert_eq!(
+            asked("npx -y opencode-ai run --continue {prompt}"),
+            "npx -y opencode-ai run hi"
+        );
+        assert_eq!(asked("uvx kimi-cli -C -p {prompt}"), "uvx kimi-cli -p hi");
+        assert_eq!(asked("kimi -c -S abc -p {prompt}"), "kimi -p hi");
+        assert_eq!(asked("qwen -c -p {prompt}"), "qwen -p hi");
+        assert_eq!(
+            asked("cursor-agent resume abc -p {prompt}"),
+            "cursor-agent --mode ask -p hi"
+        );
+        // Claude Code settings may name another address: said, not dropped in silence.
+        let picks = |command: &str| {
+            ignored_panel_provider(&AgentProfile {
+                command: command.to_owned(),
+                ..AgentProfile::claude_host()
+            })
+        };
+        assert_eq!(
+            picks("claude --settings gateway.json -p {prompt}").as_deref(),
+            Some("--settings")
+        );
+        assert_eq!(
+            picks("npx -y @anthropic-ai/claude-code --settings=gateway.json").as_deref(),
+            Some("--settings")
+        );
+        assert_eq!(picks("claude --model opus -p {prompt}"), None);
         assert_eq!(
             launcher_prefix(&tokens("npx --foo -y claude"), 3),
             ["-y", "claude"]

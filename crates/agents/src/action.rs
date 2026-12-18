@@ -66,13 +66,18 @@ const SESSION_FLAGS: [(&str, bool); 3] = [
     ("--continue", false),
 ];
 /// The same, for the short forms of one program.
-const PROGRAM_SESSION_FLAGS: [(&[&str], &str, bool); 6] = [
+const PROGRAM_SESSION_FLAGS: [(&[&str], &str, bool); 9] = [
     (
-        &["claude", "gemini", "qwen", "goose", "kiro-cli", "kiro", "q"],
+        &[
+            "claude", "gemini", "qwen", "goose", "kimi", "kiro-cli", "kiro", "q",
+        ],
         "-r",
         true,
     ),
-    (&["claude", "opencode"], "-c", false),
+    (&["claude", "opencode", "qwen", "kimi"], "-c", false),
+    (&["kimi"], "-C", false),
+    (&["kimi"], "-S", true),
+    (&["openhands"], "--last", false),
     (&["opencode"], "-s", true),
     (&["goose"], "--name", true),
     (&["goose"], "-n", true),
@@ -144,9 +149,13 @@ fn read_only_cursor(tokens: Vec<String>) -> Vec<String> {
     let (program_idx, _) = crate::panel_session::unwrap_launcher_command(&tokens);
     let mut kept: Vec<String> = tokens.first().cloned().into_iter().collect();
     kept.extend(crate::panel_session::launcher_prefix(&tokens, program_idx));
-    let mut tokens = tokens.into_iter().skip(program_idx + 1);
+    let mut tokens = tokens.into_iter().skip(program_idx + 1).peekable();
     kept.extend(["--mode", "ask"].map(String::from));
-    let own = without_session_choice("cursor-agent", tokens.by_ref().collect());
+    // `agent resume [chat]` goes on with the newest chat of the folder, or the one it names.
+    if tokens.next_if(|token| token == "resume").is_some() {
+        tokens.next_if(|chat| !chat.starts_with('-') && !chat.contains("{prompt}"));
+    }
+    let own = without_session_choice("cursor-agent", tokens.collect());
     let mut tokens = own.into_iter();
     while let Some(token) = tokens.next() {
         // What follows is the prompt, whatever it looks like.

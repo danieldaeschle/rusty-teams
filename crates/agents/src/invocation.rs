@@ -405,9 +405,9 @@ fn is_plain_session_id(session_id: &str) -> bool {
 /// saved mark does not have). Nothing when it is gone.
 pub(crate) const PROCESS_IDENTITY_FUNCTION: &str = r#"identity() { if [ -r /proc/self/stat ]; then s=$(cat "/proc/$1/stat" 2>/dev/null); [ -n "$s" ] || return 0; s=${s##*) }; set -- $s; echo "$(cat /proc/sys/kernel/random/boot_id)/${20}"; else set -- $(TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null); echo "$*"; fi; }"#;
 
-/// Ends process `$1`, with the process group it leads.
-const PROCESS_KILL: &str =
-    r#"kill -9 -- "-$1" 2>/dev/null || kill -9 "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
+/// Ends process `$1`, with the process group it leads. `-s KILL`, not `-9`: dash, which is `sh`
+/// on Debian and Ubuntu, takes no `--` after `-9`, and only the leader would be ended.
+const PROCESS_KILL: &str = r#"kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || ! kill -0 "$1" 2>/dev/null"#;
 
 /// How a process saved by an earlier launch is told from another one that got its id since.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

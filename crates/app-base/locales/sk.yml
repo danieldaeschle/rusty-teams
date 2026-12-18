@@ -1652,7 +1652,7 @@ conversation:
     handoff_cancel_rollback_failed: "Uložená relácia agenta zostáva po zrušení odovzdania odpojená (%{error}). Znova otvorte chat a skúste ju obnoviť."
     timed_out: "Agentovi to trvalo príliš dlho, preto bol zastavený."
     codex_profile_unsupported: "Neodoslané: panel Agenti nedokáže použiť profil Codex \"%{profile}\" agenta %{name} (codex app-server profily neprijíma), takže otázka by sa mohla dostať k inému modelu alebo poskytovateľovi. Použite agenta Codex, ktorého príkaz neuvádza žiadny profil, a model vyberte v ponuke modelov v paneli."
-    codex_provider_unsupported: "Neodoslané: panel Agenti nedokáže použiť \"%{option}\" agenta %{name}, takže otázka by sa mohla dostať k inému poskytovateľovi modelov, než akého uvádza jeho príkaz. Použite agenta Codex, ktorého príkaz nevyberá žiadneho poskytovateľa."
+    codex_provider_unsupported: "Neodoslané: panel Agenti nedokáže použiť \"%{option}\" agenta %{name}, takže otázka by sa mohla dostať k inému poskytovateľovi modelov, než akého uvádza jeho príkaz. Použite agenta, ktorého príkaz nevyberá žiadneho poskytovateľa."
     recovering: "Neodoslané: zastavuje sa agent, ktorý ešte bežal, keď sa aplikácia zatvorila. Skúste to o chvíľu znova."
     insecure_http_blocked: "Neodoslané: %{name} používa nešifrované http:// (%{url}), čím by sa kľúč API a chat Teams odhalili v sieti. Použite https://, alebo http:// iba pre tento počítač (localhost)."
   notes:

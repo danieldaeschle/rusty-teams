@@ -651,7 +651,11 @@ impl AgentRuns {
             return;
         }
         run.unconfirmed_stop = !confirmed;
-        if !confirmed && run.state == RunState::Stopped {
+        if confirmed {
+            // Gone: another process may get its id.
+            run.process_id = None;
+            run.process_identity = None;
+        } else if run.state == RunState::Stopped {
             run.mark_stop_unconfirmed();
         }
         self.persist(cx);
@@ -1463,9 +1467,10 @@ impl AgentRuns {
         let user_stopped = outcome
             .as_ref()
             .is_some_and(|outcome| outcome.status == RunStatus::Stopped);
-        run.unconfirmed_stop |= outcome
+        let stop_unconfirmed = outcome
             .as_ref()
             .is_some_and(|outcome| outcome.stop_unconfirmed);
+        run.unconfirmed_stop |= stop_unconfirmed;
         // A stop that still has to succeed needs it.
         if !run.unconfirmed_stop && !kill_pending {
             run.process_id = None;
@@ -1500,7 +1505,8 @@ impl AgentRuns {
                     log: stderr_tail,
                 };
             }
-            Some(RunStatus::Stopped) if run.unconfirmed_stop => run.mark_stop_unconfirmed(),
+            // Only a stop that was tried: one that is still to come is not a failure yet.
+            Some(RunStatus::Stopped) if stop_unconfirmed => run.mark_stop_unconfirmed(),
             Some(RunStatus::Stopped) => {
                 run.current_step = tr("agents.run.stopped");
                 run.state = RunState::Stopped;
@@ -1621,9 +1627,14 @@ impl AgentRuns {
                 .get(run_id)
                 .and_then(|run| kills::launch_stop(&self.settings, run));
             self.resume_queue.retain(|queued| *queued != run_id);
-            let process = self
-                .get(run_id)
-                .map(|run| (run.process_id, run.process_identity.clone()));
+            // What ran before the restart is only being stopped now. Saved as not stopped, which
+            // keeps the run and what its stop needs, until that is confirmed: the app may end
+            // again first, and the session must not be used beside a process that is still there.
+            if orphan_stop.is_some()
+                && let Some(run) = self.run_mut(run_id)
+            {
+                run.unconfirmed_stop = true;
+            }
             self.finish(
                 run_id,
                 Some(RunOutcome {
@@ -1633,17 +1644,6 @@ impl AgentRuns {
                 }),
                 cx,
             );
-            // What ran before the restart is only being stopped now. Saved as not stopped, with
-            // what the stop needs, until that is confirmed: the app may end again first, and the
-            // session must not be used beside a process that is still there.
-            if orphan_stop.is_some() {
-                if let (Some(run), Some((process_id, identity))) = (self.run_mut(run_id), process) {
-                    run.unconfirmed_stop = true;
-                    run.process_id = process_id;
-                    run.process_identity = identity;
-                }
-                self.persist(cx);
-            }
             if was_queued_for_resume {
                 self.run_kill(run_id, orphan_stop, cx);
             }
