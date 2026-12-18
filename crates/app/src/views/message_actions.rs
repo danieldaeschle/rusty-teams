@@ -12,7 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::reaction_picker::{DoneHandler, PickHandler, ReactionPicker};
+use super::reaction_picker::{DoneHandler, Offer, PickHandler, ReactionPicker};
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
 use crate::emoticons::emoji_presentation;
@@ -70,6 +70,7 @@ pub struct MessageMenu {
     pub quick: Vec<String>,
     pub mine: HashSet<String>,
     pub done: DoneHandler,
+    pub offer: Offer,
 }
 
 fn element_id(prefix: &str, key: &str) -> ElementId {
@@ -119,6 +120,7 @@ pub struct ReactionAdder {
     pub done: DoneHandler,
     pub mine: HashSet<String>,
     pub pin: OpenChange,
+    pub offer: Offer,
 }
 
 impl MessageMenu {
@@ -130,6 +132,7 @@ impl MessageMenu {
             done: self.done.clone(),
             mine: self.mine.clone(),
             pin: self.pin.clone(),
+            offer: self.offer,
         }
     }
 }
@@ -147,6 +150,7 @@ fn picker_popover(
         done,
         mine,
         pin,
+        offer,
     } = adder;
     let picker_reset = picker.clone();
     Popover::new(element_id(prefix, &key))
@@ -160,8 +164,15 @@ fn picker_popover(
         })
         .content(move |_, _, cx| {
             let popover = cx.entity().downgrade();
-            picker.update(cx, |picker, _| {
-                picker.set_target(react.clone(), done.clone(), popover, mine.clone())
+            picker.update(cx, |picker, cx| {
+                picker.set_target(
+                    react.clone(),
+                    done.clone(),
+                    popover,
+                    mine.clone(),
+                    offer,
+                    cx,
+                )
             });
             picker.clone()
         })

@@ -1951,6 +1951,16 @@ fun_picker:
   recent: Recently used
   custom: Custom
   all_emojis: All emojis
+  category:
+    smileys: Smileys and emotion
+    people: People and body
+    animals: Animals and nature
+    food: Food and drink
+    travel: Travel and places
+    activities: Activities
+    objects: Objects
+    symbols: Symbols
+    flags: Flags
   search_emoji: Search emoji
   search_gifs: Search GIFs
   search_stickers: Search stickers

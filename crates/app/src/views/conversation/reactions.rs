@@ -1,7 +1,7 @@
 use super::*;
 
 use super::super::message_actions::ReactionAdder;
-use super::super::reaction_picker::PickHandler;
+use super::super::reaction_picker::{Offer, PickHandler};
 use super::super::reaction_pills::{ReactionControls, ReactionPopover};
 use crate::emoticons;
 use crate::notice::short_error;
@@ -381,6 +381,16 @@ impl ConversationView {
             done,
             mine,
             pin,
+            offer: self.reaction_offer(),
+        }
+    }
+
+    /// A chat reacts through Teams reaction keys only; a channel also takes any emoji.
+    pub(super) fn reaction_offer(&self) -> Offer {
+        if self.chat_id().is_some() {
+            Offer::ChatReactions
+        } else {
+            Offer::Any
         }
     }
 }

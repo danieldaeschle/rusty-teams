@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,10 +9,12 @@ use chrono::{DateTime, Utc};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, ContentBlock, Implementation, ProgressNotificationParam, RequestMetaObject,
-    ServerCapabilities, ServerConfig,
+    CallToolResult, ContentBlock, CustomRequest, CustomResult, ErrorData, Implementation,
+    ListResourcesResult, PaginatedRequestParams, ProgressNotificationParam,
+    ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject, ServerCapabilities,
+    ServerConfig,
 };
-use rmcp::service::Peer;
+use rmcp::service::{Peer, RequestContext};
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -1276,6 +1278,12 @@ fn post_subject(
     Ok(Some(subject.to_owned()))
 }
 
+fn supports_cache_hints(context: &RequestContext<RoleServer>) -> bool {
+    context
+        .protocol_version()
+        .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28)
+}
+
 const FULL_INSTRUCTIONS: &str = "Read access to the user's Teams chats and channels from their local rusty-teams app; writing goes through write_message and add_reaction. \
 Only conversations the user allowed in rusty-teams Settings > MCP are visible; anything else looks like it does not exist. \
 Start with list_chats or list_channels, then read_messages or search_messages; use recent_messages to catch up on what is new across all allowed conversations (cached messages only). \
@@ -1297,14 +1305,68 @@ This endpoint is read-only: do not attempt to send, react to, or create anything
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TeamsTools {
     fn get_info(&self) -> ServerConfig {
-        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
-        info.server_info = Implementation::new("rusty-teams", env!("CARGO_PKG_VERSION"));
-        info.instructions = Some(if self.read_only {
-            READ_ONLY_INSTRUCTIONS.to_owned()
-        } else {
-            FULL_INSTRUCTIONS.to_owned()
-        });
-        info
+        let server_info = Implementation::new("rusty-teams", env!("CARGO_PKG_VERSION"));
+        // The skills say how to write and how to wait for events, which this endpoint refuses.
+        if self.read_only {
+            return ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+                .with_server_info(server_info)
+                .with_instructions(READ_ONLY_INSTRUCTIONS);
+        }
+        let mut extensions = BTreeMap::new();
+        extensions.insert(
+            crate::skills::SKILLS_EXTENSION.to_owned(),
+            crate::skills::extension_capability(),
+        );
+        let mut capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .build();
+        capabilities.extensions = Some(extensions);
+        ServerConfig::new(capabilities)
+            .with_server_info(server_info)
+            .with_instructions(FULL_INSTRUCTIONS)
+    }
+
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        self.skills_served()?;
+        crate::skills::handle_custom(&request, supports_cache_hints(&context))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        self.skills_served()?;
+        Ok(crate::skills::list_resources_result(supports_cache_hints(
+            &context,
+        )))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        self.skills_served()?;
+        crate::skills::read_resource(&request.uri, supports_cache_hints(&context))
+    }
+}
+
+impl TeamsTools {
+    fn skills_served(&self) -> Result<(), ErrorData> {
+        if self.read_only {
+            return Err(ErrorData::new(
+                rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+                "skills are not served on the read-only endpoint",
+                None,
+            ));
+        }
+        Ok(())
     }
 }
 

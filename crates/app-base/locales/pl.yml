@@ -1951,6 +1951,16 @@ fun_picker:
   recent: Ostatnio używane
   custom: Niestandardowe
   all_emojis: Wszystkie emoji
+  category:
+    smileys: "Buźki i emocje"
+    people: "Ludzie i ciało"
+    animals: "Zwierzęta i natura"
+    food: "Jedzenie i picie"
+    travel: "Podróże i miejsca"
+    activities: "Aktywności"
+    objects: "Przedmioty"
+    symbols: "Symbole"
+    flags: "Flagi"
   search_emoji: Szukaj emoji
   search_gifs: Szukaj GIF-ów
   search_stickers: Szukaj naklejek

@@ -1951,6 +1951,16 @@ fun_picker:
   recent: Récemment utilisés
   custom: "Personnalisés"
   all_emojis: Tous les emojis
+  category:
+    smileys: Smileys et émotions
+    people: Personnes et corps
+    animals: Animaux et nature
+    food: Nourriture et boissons
+    travel: Voyages et lieux
+    activities: Activités
+    objects: Objets
+    symbols: Symboles
+    flags: Drapeaux
   search_emoji: Rechercher un emoji
   search_gifs: Rechercher des GIF
   results: Résultats
