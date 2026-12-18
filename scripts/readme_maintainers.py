@@ -28,7 +28,7 @@ def avatar_data_uri(login):
     return f"data:image/{kind};base64," + base64.b64encode(data).decode()
 
 
-def card(login, name, role, avatar, name_color, role_color):
+def card(name, role, avatar, name_color, role_color):
     width = CELL_WIDTH
     height = TOP_MARGIN + AVATAR_SIZE + 62
     center_x = CELL_WIDTH // 2
@@ -53,7 +53,7 @@ def main():
     for login, name, role in MAINTAINERS:
         for theme, (name_color, role_color) in THEMES.items():
             path = OUTPUT_DIR / f"maintainers-{login}-{theme}.svg"
-            path.write_text(card(login, name, role, avatars[login], name_color, role_color))
+            path.write_text(card(name, role, avatars[login], name_color, role_color))
             print(path)
 
 
