@@ -336,5 +336,11 @@ class RerunTests(unittest.TestCase):
         self.assertEqual(len(github.calls), 1)
 
 
+class CommentTests(unittest.TestCase):
+    def test_passing_draft_is_told_to_mark_ready(self):
+        self.assertIn("mark the PR ready for review", pr_gate.render_comment([], is_draft=True))
+        self.assertIn("a maintainer will take a look", pr_gate.render_comment([]))
+
+
 if __name__ == "__main__":
     unittest.main()

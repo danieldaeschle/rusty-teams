@@ -162,8 +162,9 @@ pub(super) async fn prepare(
     let accept_mode = incoming
         .as_ref()
         .map_or(AcceptMode::Audio, |incoming| incoming.accept);
-    let (links, participant, mut callbacks, incoming_media) = match incoming {
+    let (mut links, participant, mut callbacks, incoming_media) = match incoming {
         Some(IncomingCall {
+            callback_changes: _,
             accept: _,
             notification,
             attached,
@@ -521,6 +522,8 @@ pub(super) async fn prepare(
             let modalities = accepted_modalities(
                 matches!(video_answer, AnswerVideo::Send(_)) && answered.camera_mid.is_some(),
             );
+            // The socket used for attach can change while ringing or gathering ICE.
+            links = inner.refresh_route(links.call_id());
             let acknowledged = setup_step(
                 control,
                 signaling.accept(
