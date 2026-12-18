@@ -19,7 +19,7 @@ use crate::updater::UpdatePaths;
 pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const RELEASES_URL: &str =
-    "https://api.github.com/repos/danieldaeschle/rusty-teams/releases?per_page=10";
+    "https://api.github.com/repos/danieldaeschle/rusty-teams/releases?per_page=30";
 /// The release asset this platform installs, and the magic bytes it must start with.
 #[cfg(test)]
 fn asset_suffix_for(os: &str, arch: &str) -> &'static str {
@@ -135,6 +135,11 @@ pub fn is_newer(tag: &str, running_tag: &str) -> bool {
     )
 }
 
+/// Whether `tag` carries a SemVer pre-release suffix such as `-nightly.*` or `-rc.*`.
+pub fn is_prerelease_tag(tag: &str) -> bool {
+    parse_version(tag).is_some_and(|version| !version.pre_release.is_empty())
+}
+
 const RELEASE_PAGE: &str = "https://github.com/danieldaeschle/rusty-teams/releases/tag/";
 
 /// The GitHub page for one tag. Installs that must not replace themselves open this.
@@ -149,32 +154,42 @@ pub struct TaggedRelease {
 }
 
 /// The newest release newer than `running_tag`, ignoring whether an asset exists.
-pub fn newest_release<'a>(running_tag: &str, releases: &'a [Release]) -> Option<&'a Release> {
+/// Pre-releases are included only when `include_prereleases` is true; older versions are never
+/// offered (no downgrade).
+pub fn newest_release<'a>(
+    running_tag: &str,
+    include_prereleases: bool,
+    releases: &'a [Release],
+) -> Option<&'a Release> {
     let running = parse_version(running_tag)?;
-    let follows_pre_releases = !running.pre_release.is_empty();
     releases
         .iter()
-        .filter(|release| !release.draft && (follows_pre_releases || !release.prerelease))
+        .filter(|release| !release.draft && (include_prereleases || !release.prerelease))
         .filter_map(|release| {
-            let version = parse_version(&release.tag_name).filter(|version| *version > running)?;
+            let version = parse_version(&release.tag_name)
+                .filter(|version| include_prereleases || version.pre_release.is_empty())
+                .filter(|version| *version > running)?;
             Some((version, release))
         })
         .max_by(|left, right| left.0.cmp(&right.0))
         .map(|(_, release)| release)
 }
 
-/// Pre-releases are offered only to a build that runs a pre-release itself.
+/// The newest installable release newer than `running_tag`. Pre-releases are included only when
+/// `include_prereleases` is true; older versions are never offered (no downgrade).
 pub fn newest_update<'a>(
     running_tag: &str,
+    include_prereleases: bool,
     releases: &'a [Release],
 ) -> Option<(&'a Release, &'a ReleaseAsset)> {
     let running = parse_version(running_tag)?;
-    let follows_pre_releases = !running.pre_release.is_empty();
     releases
         .iter()
-        .filter(|release| !release.draft && (follows_pre_releases || !release.prerelease))
+        .filter(|release| !release.draft && (include_prereleases || !release.prerelease))
         .filter_map(|release| {
-            let version = parse_version(&release.tag_name).filter(|version| *version > running)?;
+            let version = parse_version(&release.tag_name)
+                .filter(|version| include_prereleases || version.pre_release.is_empty())
+                .filter(|version| *version > running)?;
             let asset = release
                 .assets
                 .iter()
@@ -339,6 +354,7 @@ async fn get(
 /// Looks for a newer tag, without requiring an asset and without downloading.
 pub fn find_release(
     running_tag: &'static str,
+    include_prereleases: bool,
     cx: &App,
 ) -> Task<Result<Option<TaggedRelease>, String>> {
     let client = cx.http_client();
@@ -347,8 +363,10 @@ pub fn find_release(
             serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
                 .map_err(|error| error.to_string())?;
         Ok(
-            newest_release(running_tag, &releases).map(|release| TaggedRelease {
-                tag: release.tag_name.clone(),
+            newest_release(running_tag, include_prereleases, &releases).map(|release| {
+                TaggedRelease {
+                    tag: release.tag_name.clone(),
+                }
             }),
         )
     })
@@ -357,6 +375,7 @@ pub fn find_release(
 /// Looks for a release newer than `running_tag`, without downloading it.
 pub fn find_update(
     running_tag: &'static str,
+    include_prereleases: bool,
     cx: &App,
 ) -> Task<Result<Option<AvailableUpdate>, String>> {
     let client = cx.http_client();
@@ -365,15 +384,21 @@ pub fn find_update(
             serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
                 .map_err(|error| error.to_string())?;
         Ok(
-            newest_update(running_tag, &releases).map(|(release, asset)| AvailableUpdate {
-                tag: release.tag_name.clone(),
-                asset: asset.clone(),
-                signature_url: signature_asset(release, asset, release_signature::SIGNATURE_SUFFIX),
-                tag_signature_url: signature_asset(
-                    release,
-                    asset,
-                    release_signature::TAG_SIGNATURE_SUFFIX,
-                ),
+            newest_update(running_tag, include_prereleases, &releases).map(|(release, asset)| {
+                AvailableUpdate {
+                    tag: release.tag_name.clone(),
+                    asset: asset.clone(),
+                    signature_url: signature_asset(
+                        release,
+                        asset,
+                        release_signature::SIGNATURE_SUFFIX,
+                    ),
+                    tag_signature_url: signature_asset(
+                        release,
+                        asset,
+                        release_signature::TAG_SIGNATURE_SUFFIX,
+                    ),
+                }
             }),
         )
     })
@@ -400,10 +425,11 @@ pub fn download_update(
 /// Downloads a newer GitHub release into the update folder; the regular update poll installs it.
 pub fn fetch_update(
     running_tag: &'static str,
+    include_prereleases: bool,
     paths: UpdatePaths,
     cx: &App,
 ) -> Task<Result<Option<String>, String>> {
-    let find = find_update(running_tag, cx);
+    let find = find_update(running_tag, include_prereleases, cx);
     let client = cx.http_client();
     cx.background_executor().spawn(async move {
         let Some(update) = find.await? else {
@@ -485,30 +511,74 @@ mod tests {
     }
 
     #[test]
-    fn a_stable_build_takes_the_newest_stable_release_only() {
+    fn channel_controls_prereleases_without_ever_downgrading() {
         let releases = [
-            release("v0.3.0-rc.1", true),
+            release("v0.3.0-nightly.20261218", true),
+            release("v0.2.1-rc.1", true),
             release("v0.2.0", false),
             release("v0.1.0", false),
         ];
-        let (found, asset) = newest_update("v0.1.0", &releases).unwrap();
+        // Stable channel ignores pre-releases.
+        let (found, asset) = newest_update("v0.1.0", false, &releases).unwrap();
         assert_eq!(found.tag_name, "v0.2.0");
         assert!(asset.name.ends_with(ASSET_SUFFIX));
-        assert!(newest_update("v0.2.0", &releases).is_none());
-        let (found, _) = newest_update("v0.2.0-rc.1", &releases).unwrap();
-        assert_eq!(found.tag_name, "v0.3.0-rc.1");
+        assert!(newest_update("v0.2.0", false, &releases).is_none());
+
+        // Opting into nightlies from a stable build offers the newer nightly.
+        let (found, _) = newest_update("v0.2.0", true, &releases).unwrap();
+        assert_eq!(found.tag_name, "v0.3.0-nightly.20261218");
+
+        // Leaving nightlies while on v0.3.0-nightly.20261217 never downgrades to v0.2.0
+        // and ignores newer nightlies, waiting until v0.3.0 stable arrives.
+        assert!(newest_update("v0.3.0-nightly.20261217", false, &releases).is_none());
+        let with_stable = [
+            release("v0.3.0-nightly.20261219", true),
+            release("v0.3.0", false),
+            release("v0.2.0", false),
+        ];
+        let (found, _) = newest_update("v0.3.0-nightly.20261217", false, &with_stable).unwrap();
+        assert_eq!(found.tag_name, "v0.3.0");
+        assert_eq!(
+            newest_release("v0.3.0-nightly.20261217", false, &with_stable)
+                .map(|r| r.tag_name.as_str()),
+            Some("v0.3.0")
+        );
+
+        // Staying on nightlies keeps offering newer pre-releases.
+        let (found, _) = newest_update("v0.2.0-rc.1", true, &releases).unwrap();
+        assert_eq!(found.tag_name, "v0.3.0-nightly.20261218");
+
+        // Mismatched metadata (prerelease flag vs tag suffix) stays blocked on stable channel.
+        let mismatched = [
+            release("v0.3.0-nightly.20261218", false),
+            release("v0.3.0", true),
+        ];
+        assert!(newest_update("v0.2.0", false, &mismatched).is_none());
+        assert!(newest_release("v0.2.0", false, &mismatched).is_none());
+
+        assert!(is_prerelease_tag("v0.11.0-nightly.202612170836"));
+        assert!(is_prerelease_tag("v0.3.0-rc.1"));
+        assert!(!is_prerelease_tag("v0.10.1"));
+        assert!(!is_prerelease_tag("0356d1d-20261107T101752Z"));
     }
 
     #[test]
     fn a_release_without_a_windows_exe_or_a_dev_build_gets_nothing() {
         let mut bare = release("v0.2.0", false);
         bare.assets.clear();
-        assert!(newest_update("v0.1.0", &[bare.clone()]).is_none());
+        assert!(newest_update("v0.1.0", false, &[bare.clone()]).is_none());
         assert_eq!(
-            newest_release("v0.1.0", &[bare]).map(|release| release.tag_name.as_str()),
+            newest_release("v0.1.0", false, &[bare]).map(|release| release.tag_name.as_str()),
             Some("v0.2.0")
         );
-        assert!(newest_update("0356d1d-20261107T101752Z", &[release("v0.2.0", false)]).is_none());
+        assert!(
+            newest_update(
+                "0356d1d-20261107T101752Z",
+                true,
+                &[release("v0.2.0", false)]
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -553,9 +623,9 @@ mod tests {
             ..binary.clone()
         };
         release.assets = vec![tarball.clone()];
-        assert!(newest_update("v0.4.0", std::slice::from_ref(&release)).is_none());
+        assert!(newest_update("v0.4.0", false, std::slice::from_ref(&release)).is_none());
         release.assets = vec![tarball, binary];
-        let (_, asset) = newest_update("v0.4.0", std::slice::from_ref(&release)).unwrap();
+        let (_, asset) = newest_update("v0.4.0", false, std::slice::from_ref(&release)).unwrap();
         assert_eq!(asset.name, "rusty-teams-0.5.0-linux-amd64");
     }
 
