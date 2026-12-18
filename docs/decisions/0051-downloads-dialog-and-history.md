@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-16
 ---
 
-# ADR 0043: Downloads dialog and saved-file history
+# ADR 0051: Downloads dialog and saved-file history
 
 ## Context
 
