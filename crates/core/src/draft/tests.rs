@@ -1340,6 +1340,11 @@ fn a_pasted_highlight_and_font_colour_stay() {
             "<span style=\"color:#B6424C;background:#fff\">x</span>",
             "<span style=\"color:#B6424C;\">x</span>",
         ),
+        // A tinted dark page: the background stays, so its light text must too.
+        (
+            "<span style=\"color:#93a1a1;background-color:#002b36\">x</span>",
+            "<span style=\"color:#93A1A1;\"><span style=\"background-color:#002B36;\">x</span></span>",
+        ),
     ] {
         assert_eq!(
             pasted_html(&format!("{link}{html}")),
