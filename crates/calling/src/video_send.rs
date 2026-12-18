@@ -726,6 +726,16 @@ impl LocalVideo {
         }
     }
 
+    /// Permanently stops the current sharing transceiver so the next offer
+    /// rejects that m-line (`m=video 0`), matching how Teams ends direct 1:1 shares.
+    pub fn stop_share_line(&mut self) -> Option<String> {
+        let share = self.share_line()?;
+        let mid = share.mid();
+        let _ = share.stop();
+        self.forget_stopped_share_line();
+        mid
+    }
+
     pub fn share_sending(&self) -> bool {
         self.lines
             .as_ref()
