@@ -24,7 +24,9 @@ impl AppState {
         cx.notify();
         match (screen.kind, screen.meeting_target, screen.conversation_id) {
             (CallKind::Test, _, _) => self.start_test_call(cx),
-            (CallKind::Meeting, Some(target), _) if target.message_id.is_none() => {
+            (CallKind::Meeting, Some(target), _)
+                if target.message_id.is_none() && target.meeting_data.is_none() =>
+            {
                 self.rejoin_without_post(target, screen.title, cx)
             }
             (CallKind::Meeting, Some(target), _) => self.join_moved_call(
@@ -56,21 +58,40 @@ impl AppState {
         title: String,
         cx: &mut Context<Self>,
     ) {
-        if let Some(running) = self.own_running_meeting(&target) {
+        if let Some(running) = self.organizer_running_meeting(&target) {
             return self.rejoin_meeting(running, title, cx);
         }
-        let Some(launcher) = self.call_launcher.clone().filter(|_| !self.mode.demo) else {
+        let Some(session) = self.live_session.clone().filter(|_| !self.mode.demo) else {
             return self.rejoin_meeting(target, title, cx);
         };
         let thread_id = target.thread_id.clone();
         let receiver =
-            crate::runtime::spawn(async move { launcher.live_meeting(&thread_id).await });
+            crate::runtime::spawn(async move {
+                calling::meeting::fetch_live_meeting(&session, &thread_id)
+                    .await
+                    .map_err(|error| error.to_string())
+            });
         cx.spawn(async move |this, cx| {
-            let meeting = receiver.await.ok().flatten();
+            let lookup = receiver.await.unwrap_or_else(|_| Err(String::new()));
             this.update(cx, |state, cx| {
-                state.apply_live_meeting(target.thread_id.clone(), meeting, cx);
-                let target = state.own_running_meeting(&target).unwrap_or(target);
-                state.rejoin_meeting(target, title, cx);
+                // Another call or join started while the lookup ran: it wins.
+                if state.call.is_some() || state.prejoin.is_some() {
+                    return;
+                }
+                match lookup {
+                    Ok(meeting) => {
+                        state.apply_live_meeting(target.thread_id.clone(), meeting, cx);
+                        let target = state.organizer_running_meeting(&target).unwrap_or(target);
+                        state.rejoin_meeting(target, title, cx);
+                    }
+                    // Without knowing whether our meeting still runs, joining could start a
+                    // second one.
+                    Err(_) => state.raise_notice(
+                        app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                        None,
+                        cx,
+                    ),
+                }
             })
             .ok();
         })
@@ -78,10 +99,16 @@ impl AppState {
     }
 
     /// The running meeting of the target's conversation, when the target's organizer runs it.
-    fn own_running_meeting(&self, target: &MeetingTarget) -> Option<MeetingTarget> {
-        self.running_meeting(&target.thread_id)
+    /// A live state without a real post id ("0") still has no post to join.
+    fn organizer_running_meeting(&self, target: &MeetingTarget) -> Option<MeetingTarget> {
+        let mut running = self
+            .running_meeting(&target.thread_id)
             .filter(|meeting| organized_by(meeting, &target.organizer_id))
-            .and_then(|meeting| meeting.target())
+            .and_then(|meeting| meeting.target())?;
+        running.message_id = running
+            .message_id
+            .filter(|id| !id.trim().is_empty() && id.trim() != "0");
+        Some(running)
     }
 
     fn rejoin_meeting(&mut self, target: MeetingTarget, title: String, cx: &mut Context<Self>) {
@@ -203,6 +230,19 @@ mod tests {
                 .insert(CHANNEL.to_owned(), running("ME"));
         });
         assert_eq!(rejoined_post(&app, cx).as_deref(), Some("1790000000000"));
+    }
+
+    #[gpui_kit::test]
+    fn rejoining_while_the_live_state_has_no_post_yet_keeps_waiting_for_it(
+        cx: &mut TestAppContext,
+    ) {
+        let app = dropped_channel_meeting(cx);
+        app.update(cx, |state, _| {
+            let mut meeting = running("me");
+            meeting.message_id = Some("0".to_owned());
+            state.live_meetings.insert(CHANNEL.to_owned(), meeting);
+        });
+        assert_eq!(rejoined_post(&app, cx), None);
     }
 
     #[gpui_kit::test]
