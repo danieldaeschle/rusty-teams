@@ -338,6 +338,10 @@ tray:
   do_not_disturb: No molestar
   notifications: Notificaciones
   mute_sound: Silenciar el sonido
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} - empieza pronto"
+  meeting_started: "%{clock}  %{title} - empezó"
+  meeting_live: "%{clock}  %{title} - en curso ahora"
 notify:
   mark_read: Marcar como leído
   reply: Responder

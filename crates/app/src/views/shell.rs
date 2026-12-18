@@ -730,6 +730,12 @@ impl AppShell {
         if let Some(query) = switcher_query {
             shell.toggle_switcher(&query, window, cx);
         }
+        // Details asked for while no window was open, e.g. from the macOS menu bar.
+        if shell.state.read(cx).calendar_event_peek_request.is_some() {
+            cx.defer_in(window, |this, window, cx| {
+                this.open_calendar_event_peek(window, cx)
+            });
+        }
         if composer_text.is_some() || reply_to_last {
             cx.defer_in(window, move |this, window, cx| {
                 this.conversation.update(cx, |conversation, cx| {

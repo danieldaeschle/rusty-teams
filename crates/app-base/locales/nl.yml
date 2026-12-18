@@ -338,6 +338,10 @@ tray:
   do_not_disturb: Niet storen
   notifications: Meldingen
   mute_sound: Geluid dempen
+  meeting: "%{clock}  %{title}"
+  meeting_soon: "%{clock}  %{title} - begint zo"
+  meeting_started: "%{clock}  %{title} - gestart"
+  meeting_live: "%{clock}  %{title} - nu bezig"
 notify:
   mark_read: Markeren als gelezen
   reply: Beantwoorden

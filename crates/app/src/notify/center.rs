@@ -232,6 +232,8 @@ impl NotificationCenter {
             this.forget_tray_meetings();
             this.relocalize_tray();
             this.sync_tray(cx);
+            #[cfg(target_os = "macos")]
+            this.sync_tray_meetings(Instant::now(), cx);
         });
         let loaded = crate::loaded_orgs::handle(cx)
             .map(|orgs| orgs.read(cx).states())

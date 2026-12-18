@@ -9,7 +9,8 @@ use gpui_kit::Context;
 
 use super::reminder::{ReminderPhase, phase_at, reminder_source_events};
 use super::week_grid::is_effective_all_day;
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
+use crate::org_actions::OrgRequest;
 
 pub const MENU_MEETING_LIMIT: usize = 3;
 
@@ -23,12 +24,15 @@ pub struct MenuMeeting {
     pub mark: Option<ReminderPhase>,
 }
 
+/// Starts today, or started earlier and ends today: a block over several days is not today's meeting.
 fn is_listed(event: &CalendarEvent, now: DateTime<Utc>, offset: FixedOffset) -> bool {
     let today = now.with_timezone(&offset).date_naive();
+    let start_day = event.start.with_timezone(&offset).date_naive();
+    let end_day = event.end.with_timezone(&offset).date_naive();
     !event.cancelled
         && event.response != ResponseType::Declined
         && event.end > now
-        && event.start.with_timezone(&offset).date_naive() <= today
+        && (start_day == today || (start_day < today && end_day == today))
         && !is_effective_all_day(event, offset)
 }
 
@@ -87,7 +91,7 @@ impl AppState {
     }
 
     /// A meeting with a join link opens the pre-join screen like Join in Upcoming;
-    /// any other opens its details.
+    /// any other opens its details, in this org's window, which shows first.
     pub fn open_menu_meeting(&mut self, meeting: &MenuMeeting, cx: &mut Context<Self>) {
         let Some(event) = reminder_source_events(&self.calendar_events, &self.calendar_week)
             .into_iter()
@@ -96,10 +100,20 @@ impl AppState {
         else {
             return;
         };
-        match joinable_url(&event) {
-            Some(url) => self.join_calendar_meeting(Some(url), &meeting.title, cx),
-            None => self.request_calendar_event_peek(event, cx),
+        if let Some(url) = joinable_url(&event) {
+            let subject = event.subject.clone();
+            self.join_calendar_meeting(Some(url), &subject, cx);
+            return;
         }
+        if !self.shown
+            && let Some(home) = self.orgs.list.iter().find(|org| !org.guest).cloned()
+        {
+            cx.emit(AppEvent::Org(OrgRequest::Show {
+                org: home,
+                open_conversation: None,
+            }));
+        }
+        self.request_calendar_event_peek(event, cx);
     }
 }
 
@@ -154,6 +168,16 @@ mod tests {
         ];
         let meetings = listed(&events, at(10, 0));
         assert_eq!(ids(&meetings), ["running", "soon", "noon"]);
+    }
+
+    #[test]
+    fn a_block_over_several_days_is_left_out_but_one_ending_today_stays() {
+        let events = [
+            event("three-days", at(9, 0) - Duration::days(1), 3 * 24 * 60),
+            event("overnight", at(23, 0) - Duration::days(1), 12 * 60),
+        ];
+        let meetings = listed(&events, at(10, 0));
+        assert_eq!(ids(&meetings), ["overnight"]);
     }
 
     #[test]
