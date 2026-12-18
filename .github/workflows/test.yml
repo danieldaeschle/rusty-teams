@@ -13,9 +13,12 @@ on:
 permissions:
   contents: read
 
+# A pull request cancels its older runs. Each push to main gets its own group and always
+# finishes: a push only tests the files it changed, so a cancelled or replaced main run would
+# leave its code commit untested while later runs show green (#1141).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
