@@ -1029,13 +1029,26 @@ fn table_lines(rows: Vec<Vec<(String, Vec<Mark>)>>, header_rows: usize) -> Vec<D
             let cells: Vec<String> = row
                 .into_iter()
                 .map(|(text, marks)| {
-                    // Custom emoji become their `:name:`, as in the table's plain text.
+                    // One line first (same length, the marks keep their offsets), then custom
+                    // emoji become their `:name:` as in the table's plain text. Any marker
+                    // left would act as an object in the composer text: it becomes a space.
+                    let text = text.replace('\n', " ");
                     let text = if text.contains(CUSTOM_EMOJI_MARK) {
                         Draft::inline(&text, &marks).plain_text()
                     } else {
                         text
                     };
-                    text.replace(['\n', TABLE_MARK, RULE_MARK, CODE_HEADER_MARK], " ")
+                    text.replace(
+                        [
+                            TABLE_MARK,
+                            RULE_MARK,
+                            CODE_HEADER_MARK,
+                            OBJECT_MARK,
+                            IMAGE_SLOT,
+                            CUSTOM_EMOJI_MARK,
+                        ],
+                        " ",
+                    )
                 })
                 .collect();
             DraftLine::text(&cells.join("\t"))

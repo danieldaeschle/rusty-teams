@@ -3,6 +3,7 @@ use super::*;
 use super::lines::overlaps;
 use super::shortcuts::autolink_prefix;
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 impl Draft {
@@ -298,6 +299,9 @@ impl Draft {
     }
     pub(super) fn normalize_marks(&mut self) {
         let length = self.text.len();
+        let mut emoji_starts = HashSet::new();
+        let placeholder = CUSTOM_EMOJI_MARK.to_string();
+        let text = &self.text;
         let mut marks: Vec<Mark> = std::mem::take(&mut self.marks)
             .into_iter()
             .map(|mark| Mark {
@@ -305,6 +309,13 @@ impl Draft {
                 kind: mark.kind,
             })
             .filter(|mark| !mark.range.is_empty())
+            // A custom emoji covers exactly one placeholder, once: pasted metadata can say
+            // otherwise, and its plain text replaces each emoji's range in turn.
+            .filter(|mark| {
+                !matches!(mark.kind, MarkKind::CustomEmoji(_))
+                    || (text.get(mark.range.clone()) == Some(placeholder.as_str())
+                        && emoji_starts.insert(mark.range.start))
+            })
             .collect();
         marks.sort_by(|left, right| {
             left.kind

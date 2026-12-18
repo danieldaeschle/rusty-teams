@@ -1245,3 +1245,51 @@ fn a_copied_selection_that_ends_where_a_table_starts_pastes_no_table() {
     assert!(!draft.lines().iter().any(LineKind::is_table));
     assert!(draft.text().starts_with("ab"));
 }
+
+#[test]
+fn custom_emoji_marks_that_miss_their_placeholder_or_repeat_are_dropped() {
+    let emoji = |start, end| Mark {
+        range: start..end,
+        kind: MarkKind::CustomEmoji("team-party;demo-party".into()),
+    };
+    let line = DraftLine {
+        marks: vec![emoji(0, 13), emoji(0, 13), emoji(10, 13), emoji(10, 13)],
+        ..DraftLine::text("abcdefghij\u{FFF7}")
+    };
+    let draft = Draft::from_lines(&[line]);
+    assert_eq!(draft.marks().len(), 1);
+    assert_eq!(draft.plain_text(), "abcdefghij:team-party:");
+}
+
+#[test]
+fn oversized_table_cells_with_emoji_and_many_newlines_paste_quickly_and_without_markers() {
+    let mut long_row: Vec<String> = (0..100_000).map(|cell| cell.to_string()).collect();
+    long_row[1] = format!("\u{FFF7}{}x", "\n".repeat(50_000));
+    long_row[2] = "a\u{FFFC}b\u{FFF8}c\u{FFF7}d".into();
+    let emoji = serde_json::json!([
+        {"range": {"start": 0, "end": 3}, "kind": {"CustomEmoji": "team-party;demo-party"}},
+        {"range": {"start": 0, "end": 3}, "kind": {"CustomEmoji": "team-party;demo-party"}},
+    ]);
+    let lines = table_line_json(
+        serde_json::json!([long_row, ["z"]]),
+        serde_json::json!([[[], emoji]]),
+    );
+    let started = std::time::Instant::now();
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &lines);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    let first = draft.text().split('\n').next().unwrap();
+    let shown: String = first
+        .chars()
+        .take(20)
+        .chain(first.chars().skip(50_000).take(30))
+        .collect();
+    assert!(
+        first.starts_with(&format!(
+            // The emoji cell goes through `plain_text`, which drops object marks.
+            "0\t:team-party:{}x\tab c d\t3",
+            " ".repeat(50_000)
+        )),
+        "{shown:?}"
+    );
+}
