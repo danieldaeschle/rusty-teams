@@ -87,11 +87,15 @@ impl MicChain {
         self.dump(4, frame);
     }
 
-    /// The gain stays, because it follows the gain switch alone.
+    /// The gain stays, because it follows the gain switch alone. WebRTC noise suppression runs
+    /// in front of it, so it gets the noise limit for an already cleaned signal.
     fn fall_back_to_webrtc_noise_suppression(&mut self) {
         self.ml_noise = None;
         self.processing.noise_suppression = true;
         self.front = self.processing.front_module();
+        if let Some(gain) = self.gain.as_mut() {
+            gain.set_before_noise_suppression(false);
+        }
     }
 
     fn dump(&mut self, stage_index: usize, frame: &[i16]) {
@@ -111,14 +115,18 @@ mod tests {
     #[test]
     fn a_slow_deep_filter_hands_over_to_webrtc_noise_suppression() {
         let auto = MicSettings::default();
-        let mut chain = MicChain::new(auto.apm_config(), true, None);
+        let mut chain = MicChain::with_overload(auto.apm_config(), true, false, None);
+        assert!(chain.gain.as_ref().is_some_and(expects_noise_suppression));
         chain.fall_back_to_webrtc_noise_suppression();
         assert!(chain.ml_noise.is_none());
         assert!(chain.processing.noise_suppression);
         assert!(chain.front.is_some());
         assert!(
-            chain.gain.is_some(),
-            "gain control does not depend on DeepFilterNet"
+            chain
+                .gain
+                .as_ref()
+                .is_some_and(|gain| !expects_noise_suppression(gain)),
+            "gain control stays, behind WebRTC noise suppression now"
         );
     }
 
