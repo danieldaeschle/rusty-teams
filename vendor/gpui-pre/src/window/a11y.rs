@@ -231,10 +231,16 @@ impl A11y {
         self.focus_ids.insert(node_id, focus_id);
     }
 
+    /// Whether a node already took focus this frame.
+    pub(crate) fn focus_claimed(&self) -> bool {
+        self.nodes.focus.is_some()
+    }
+
     /// Report `node_id` as the currently-focused node, if it is present in the
     /// tree.
     ///
-    /// Must only be called once per frame.
+    /// Must only be called once per frame for a node in the tree; a node-less
+    /// element may call it after an outer element stood in for its focus.
     pub(crate) fn set_focus(&mut self, node_id: NodeId) {
         // A focused node must have been registered as focusable this frame.
         if !self.focus_ids.contains_key(&node_id) {
@@ -248,9 +254,11 @@ impl A11y {
             }
         }
         if self.nodes.has_node(node_id) {
-            // The focused element is properly exposed; reset the dedup so a
-            // later focus on a node-less element logs again.
-            self.last_focus_without_node = None;
+            // The focused element is properly exposed; reset the dedup so a later focus on
+            // a node-less element logs again, unless this node stands in for that element.
+            if self.focus_ids.get(&node_id) != self.last_focus_without_node.as_ref() {
+                self.last_focus_without_node = None;
+            }
             self.nodes.set_focus(node_id);
         } else if self.nodes.focus.is_none() {
             // The element registered a focus handle and an id, but never got a

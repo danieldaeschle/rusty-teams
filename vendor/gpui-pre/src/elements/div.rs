@@ -793,6 +793,7 @@ pub trait InteractiveElement: Sized {
 
     /// Report this element to assistive technology as the focused one while
     /// `focus_handle` has focus, for a control whose focus lives in an inner element.
+    /// Like [`role`][Self::role], it needs an id to produce a node.
     fn a11y_focused_by(mut self, focus_handle: &FocusHandle) -> Self {
         self.interactivity().a11y_focus_source = Some(focus_handle.clone());
         self
@@ -2308,6 +2309,21 @@ impl Interactivity {
         )
     }
 
+    /// Stands in for the inner element holding `a11y_focused_by`'s focus, unless an outer node already does.
+    fn report_a11y_focus_source(&self, global_id: Option<&GlobalElementId>, window: &mut Window) {
+        let (Some(source), Some(global_id)) = (self.a11y_focus_source.as_ref(), global_id) else {
+            return;
+        };
+        if !window.a11y.is_active() {
+            return;
+        }
+        let node_id = global_id.accesskit_node_id();
+        window.a11y.set_focusable(node_id, source.id);
+        if source.is_focused(window) && !window.a11y.focus_claimed() {
+            window.a11y.set_focus(node_id);
+        }
+    }
+
     /// Commit the bounds of this element according to this interactivity state's configured styles.
     pub fn prepaint<R>(
         &mut self,
@@ -2354,16 +2370,7 @@ impl Interactivity {
             }
         }
 
-        if let (Some(source), Some(global_id)) = (self.a11y_focus_source.as_ref(), global_id)
-            && window.a11y.is_active()
-        {
-            let node_id = global_id.accesskit_node_id();
-            window.a11y.set_focusable(node_id, source.id);
-            if source.is_focused(window) {
-                window.a11y.set_focus(node_id);
-            }
-        }
-
+        self.report_a11y_focus_source(global_id, window);
         if self.report_active_descendant_focus && window.a11y.is_active() {
             if let Some(global_id) = global_id {
                 window
