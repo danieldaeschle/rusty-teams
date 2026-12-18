@@ -556,16 +556,20 @@ async fn get_capabilities(connection: &Connection) -> Result<Vec<String>, String
         .map_err(|error| error.to_string())
 }
 
+/// A desktop that never answers must not stall the worker, so a close gives up after this.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
 async fn close_notification(connection: &Connection, id: u32) -> Result<(), String> {
-    connection
-        .call_method(
-            Some(SERVICE),
-            PATH,
-            Some(INTERFACE),
-            "CloseNotification",
-            &id,
-        )
+    let call = connection.call_method(
+        Some(SERVICE),
+        PATH,
+        Some(INTERFACE),
+        "CloseNotification",
+        &id,
+    );
+    tokio::time::timeout(CLOSE_TIMEOUT, call)
         .await
+        .map_err(|_| "CloseNotification timed out".to_string())?
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
