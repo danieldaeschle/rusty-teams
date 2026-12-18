@@ -278,10 +278,18 @@ Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.
 
 ### Maintainers
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="site/assets/img/maintainers-dark.svg">
-  <img src="site/assets/img/maintainers-light.svg" width="400" alt="Maintainers: Daniel Däschle (creator, maintainer) and Joe Mild (maintainer)">
-</picture>
+<a href="https://github.com/danieldaeschle">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/img/maintainers-danieldaeschle-dark.svg">
+    <img src="site/assets/img/maintainers-danieldaeschle-light.svg" width="200" alt="Daniel Däschle, creator and maintainer">
+  </picture>
+</a>
+<a href="https://github.com/d0dg3r">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/img/maintainers-d0dg3r-dark.svg">
+    <img src="site/assets/img/maintainers-d0dg3r-light.svg" width="200" alt="Joe Mild, maintainer">
+  </picture>
+</a>
 
 ### Everyone who contributed
 
