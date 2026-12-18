@@ -495,8 +495,9 @@ impl NotificationCenter {
             #[cfg(target_os = "linux")]
             if self.settings.all_off && self.desktop.is_some() {
                 // Messages that already left the stack are still in the desktop's history.
+                // `desktop_history` stays: an entry the desktop refuses to close is still
+                // withdrawn once its conversation is read.
                 self.desktop_clear_history = true;
-                self.desktop_history = Default::default();
             }
             self.sync_windows(cx);
             let ringing = self.home.read(cx).rings.is_ringing();
@@ -1470,7 +1471,10 @@ impl NotificationCenter {
 
     fn place_toast(&mut self, id: u64, slot: Slot, area: WorkArea, cx: &mut Context<Self>) {
         if !self.windows.contains_key(&id) {
-            self.open_toast_window(id, slot, area, cx);
+            // A dismissed toast is only fading out: with no window to fade, there is nothing to open.
+            if self.stack.get(id).is_some_and(|toast| !toast.dismissed) {
+                self.open_toast_window(id, slot, area, cx);
+            }
             return;
         }
         let offset = self
@@ -1507,7 +1511,8 @@ impl NotificationCenter {
     }
 
     fn sync_pill(&mut self, slot: Option<Slot>, area: WorkArea, cx: &mut Context<Self>) {
-        let Some(slot) = slot else {
+        // While everything is off only exempt test toasts are left, and "hide all" has nothing to hide.
+        let Some(slot) = slot.filter(|_| !self.settings.all_off) else {
             if let Some(pill) = self.pill.take() {
                 pill.handle
                     .update(cx, |_, window, _| window.remove_window())
