@@ -32,10 +32,13 @@ pub struct CallLauncher {
 }
 
 impl CallLauncher {
+    /// `on_consumer_refusal` runs when Microsoft refuses the account as a personal one: the
+    /// engine never starts, and it may be the only part of the app that sees the refusal.
     pub fn start(
         transport: Arc<dyn Transport>,
         ringable: bool,
         on_event: impl Fn(EngineEvent) + Send + 'static,
+        on_consumer_refusal: impl Future<Output = ()> + Send + 'static,
     ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
@@ -46,12 +49,16 @@ impl CallLauncher {
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
         let sessions = Arc::new(OnceCell::new());
         crate::runtime::handle().spawn(async move {
-            let (engine, mut events) = start_with_retry(
+            let Some((engine, mut events)) = start_with_retry(
                 || start_engine(transport.clone(), sessions.clone(), ringable),
                 &START_RETRY_STEPS,
                 START_RETRY_STEADY,
             )
-            .await;
+            .await
+            else {
+                on_consumer_refusal.await;
+                return;
+            };
             crate::diagnostics::record("calls: engine ready, registered with the registrar");
             engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
             engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
@@ -389,7 +396,13 @@ impl CallLauncher {
     }
 }
 
-async fn start_with_retry<T, E, F, S>(mut start: S, steps: &[Duration], steady: Duration) -> T
+/// Retries until the engine starts. `None` when Microsoft refuses the account as a personal one:
+/// that refusal is permanent, so retrying would only spin.
+async fn start_with_retry<T, E, F, S>(
+    mut start: S,
+    steps: &[Duration],
+    steady: Duration,
+) -> Option<T>
 where
     T: Send + 'static,
     E: std::fmt::Display + Send + 'static,
@@ -400,13 +413,13 @@ where
     let mut failures = 0usize;
     loop {
         let failure = match tokio::spawn(start()).await {
-            Ok(Ok(started)) => return started,
+            Ok(Ok(started)) => return Some(started),
             Ok(Err(error)) => error.to_string(),
             Err(join_error) => format!("start task panicked: {join_error}"),
         };
         if session::is_consumer_token_refused(&failure) {
             crate::diagnostics::record("calls: engine not started: personal account");
-            std::future::pending::<()>().await;
+            return None;
         }
         let delay = steps.get(failures).copied().unwrap_or(steady);
         failures += 1;
@@ -532,8 +545,73 @@ mod tests {
             &[Duration::ZERO],
             Duration::ZERO,
         ));
-        assert_eq!(started, 2);
+        assert_eq!(started, Some(2));
         assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_personal_account_refusal_stops_the_retries() {
+        let attempts = Arc::new(AtomicU32::new(0));
+        let counter = attempts.clone();
+        let started = start_with_retry(
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Err::<u32, _>(
+                        "no fresh token (token refresh failed in teams: invalid_request: \
+                         AADSTS9002332: Application is configured for use by Azure Active \
+                         Directory users only. Please do not use the /consumers endpoint)",
+                    )
+                }
+            },
+            &[Duration::ZERO],
+            Duration::ZERO,
+        )
+        .await;
+        assert_eq!(started, None);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    /// A browser whose Teams page refuses the account as a personal one.
+    struct PersonalAccount;
+
+    impl Transport for PersonalAccount {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async {
+                Err(session::Error::LoginRequired(
+                    "AADSTS9002332: Please do not use the /consumers endpoint".into(),
+                ))
+            })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_launcher_hands_a_personal_account_refusal_on() {
+        let (refused, heard) = tokio::sync::oneshot::channel();
+        let launcher = CallLauncher::start(Arc::new(PersonalAccount), false, |_| {}, async move {
+            let _ = refused.send(());
+        });
+        tokio::time::timeout(Duration::from_secs(5), heard)
+            .await
+            .expect("the refusal reaches the backend")
+            .unwrap();
+        assert!(launcher.engine().is_none());
     }
 
     #[tokio::test]

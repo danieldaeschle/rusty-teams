@@ -394,15 +394,18 @@ impl BrowserHost {
     /// Moves a managed visible Chrome window back to headless once Teams sign-in completes, matching WebView2 on Windows.
     async fn hide_after_login(self, browser: browser::Browser, headless_notify: Arc<Notify>) {
         let mut tracker = HideAfterLogin::default();
+        let mut follow_stable = 0u32;
         let mut shown_host = None;
         loop {
             tokio::time::sleep(HIDE_POLL).await;
             if browser.is_busy() {
                 tracker.stable = 0;
+                follow_stable = 0;
                 continue;
             }
             if !browser.is_visible_managed() {
                 tracker.reset();
+                follow_stable = 0;
                 self.publish_sign_in_host(&mut shown_host, None);
                 self.set_guest_sign_in_tenant(None);
                 self.set_guest_sign_in_since(None);
@@ -429,6 +432,31 @@ impl BrowserHost {
             } else {
                 teams_loaded && browser.teams_sign_in_ready().await
             };
+            // A work sign-in that ended on Teams Free is a personal account: follow it into the
+            // personal context (ADR 0031) instead of waiting for a Teams tab forever (issue
+            // #924). The stable checks keep a redirect through Teams Free from switching.
+            let follow = match personal_follow_candidate(
+                self.0.context == TeamsContext::Personal,
+                guest.as_deref(),
+                status.as_ref(),
+                session_ready,
+            ) {
+                Some(tab) => browser.personal_sign_in_ready(tab).await,
+                None => false,
+            };
+            follow_stable = if follow { follow_stable + 1 } else { 0 };
+            if follow_stable >= HIDE_STABLE_CHECKS {
+                app_base::diagnostics::record(
+                    "browser_sign_in: the work window signed in to Teams Free, following the personal account",
+                );
+                app_base::account_context::adopt_personal(&self.0.account, "");
+                // As on a refused consumer token: if the relaunch does not happen, the window
+                // goes back to headless and the banner offers to switch account.
+                let refused = crate::backend::ConnectionState::UnsupportedAccount;
+                let _ = self.0.ui_events.send(BackendEvent::Connection(refused));
+                let _ = self.0.ui_events.send(BackendEvent::SwitchToPersonal);
+                return;
+            }
             if sign_in_window_step(
                 &mut tracker,
                 &self.0.typed_email,
@@ -790,6 +818,28 @@ fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
             Some(browser::App::Teams) | Some(browser::App::Personal)
         ) && !tab.parked
     })
+}
+
+/// The Teams Free tab to follow when the visible work window has no ready work session and no
+/// sign-in page open: the sign-in ended on a personal Microsoft account (ADR 0031). The caller
+/// checks the tab's token and waits for [`HIDE_STABLE_CHECKS`] stable polls.
+fn personal_follow_candidate<'a>(
+    personal: bool,
+    guest: Option<&str>,
+    status: Option<&'a browser::Status>,
+    session_ready: bool,
+) -> Option<&'a browser::Tab> {
+    if personal || guest.is_some() || session_ready {
+        return None;
+    }
+    let status = status?;
+    if !status.running
+        || status.mode != browser::Mode::Visible
+        || status.login_state != browser::LoginState::NotRequired
+    {
+        return None;
+    }
+    status.personal_only_tab()
 }
 
 #[derive(Default)]
@@ -1406,6 +1456,50 @@ mod tests {
         for _ in 0..HIDE_STABLE_CHECKS + 2 {
             assert!(!tracker.step(Some(&stuck_login), true));
         }
+    }
+
+    #[test]
+    fn follows_teams_free_only_without_a_ready_work_session_or_login_page() {
+        let personal = status(
+            browser::Mode::Visible,
+            browser::LoginState::NotRequired,
+            vec![tab(Some(browser::App::Personal), false, false)],
+        );
+        assert!(personal_follow_candidate(false, None, Some(&personal), false).is_some());
+        // A ready work session wins over a leftover personal tab.
+        assert!(personal_follow_candidate(false, None, Some(&personal), true).is_none());
+        // The personal window never follows itself into another relaunch.
+        assert!(personal_follow_candidate(true, None, Some(&personal), false).is_none());
+        // A guest sign-in belongs to that tenant.
+        assert!(personal_follow_candidate(false, Some("tenant"), Some(&personal), false).is_none());
+        // A sign-in page still open means a sign-in is in flight.
+        let login = status(
+            browser::Mode::Visible,
+            browser::LoginState::Required,
+            vec![
+                tab(Some(browser::App::Personal), false, false),
+                tab(None, true, false),
+            ],
+        );
+        assert!(personal_follow_candidate(false, None, Some(&login), false).is_none());
+        // A work Teams tab is not a personal sign-in.
+        let teams = status(
+            browser::Mode::Visible,
+            browser::LoginState::NotRequired,
+            vec![
+                tab(Some(browser::App::Teams), false, false),
+                tab(Some(browser::App::Personal), false, false),
+            ],
+        );
+        assert!(personal_follow_candidate(false, None, Some(&teams), false).is_none());
+        // Only the visible window follows.
+        let headless = status(
+            browser::Mode::Headless,
+            browser::LoginState::NotRequired,
+            vec![tab(Some(browser::App::Personal), false, false)],
+        );
+        assert!(personal_follow_candidate(false, None, Some(&headless), false).is_none());
+        assert!(personal_follow_candidate(false, None, None, false).is_none());
     }
 
     #[test]

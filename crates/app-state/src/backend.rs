@@ -247,8 +247,9 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     std::future::pending::<()>().await;
 }
 
-/// One decision per session: the sync and realtime loops can refuse at the same time, and a
-/// second look at the marker (already written) would wrongly adopt the personal context.
+/// One decision per session: the sync and realtime loops and the call engine can refuse at the
+/// same time, and a second look at the marker (already written) would wrongly adopt the personal
+/// context.
 #[derive(Clone)]
 struct RefusalOnce {
     account: Account,
@@ -393,9 +394,23 @@ async fn supervise(
     let org = OrgBackend::open(&home, None, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
-    let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
-        let _ = ring_events.send(BackendEvent::Ring(event));
-    });
+    // The engine may be the only one to see the refusal: once Microsoft sends the tab to
+    // teams.live.com, sync and live only find no Teams tab, and the engine retries on its own
+    // schedule (issue #924).
+    let refusal = home.refusal.clone();
+    let refusal_events = events.clone();
+    let launcher = CallLauncher::start(
+        home.transport.clone(),
+        ringable,
+        move |event| {
+            let _ = ring_events.send(BackendEvent::Ring(event));
+        },
+        async move {
+            let state = ConnectionState::UnsupportedAccount;
+            let _ = refusal_events.send(BackendEvent::Connection(state));
+            refuse_consumer_token(&refusal, &refusal_events).await;
+        },
+    );
     let _ = events.send(BackendEvent::Calls(launcher.clone()));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
         home: home.clone(),
