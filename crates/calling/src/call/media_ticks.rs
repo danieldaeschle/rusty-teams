@@ -380,7 +380,6 @@ pub(super) async fn on_device_settle(
                     ),
                     true,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -478,7 +477,6 @@ pub(super) async fn on_next_peer_timeout(
                 ),
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );

@@ -639,6 +639,7 @@ calls:
     moving_main: "Przenoszenie z powrotem do głównego spotkania"
     moving_room: "Przenoszenie do: %{room}"
     service_unreachable: "Nie udało się połączyć z usługą połączeń Teams. Sprawdź połączenie i spróbuj ponownie."
+    sign_in_needed: "Microsoft wymaga ponownego zalogowania, aby można było korzystać z połączeń i spotkań."
     captions_no_chat: "To połączenie nie ma czatu na napisy i nagranie"
     mic_default_fallback: "Nie udało się przechwycić wybranego mikrofonu podczas udostępniania dźwięku, używany jest domyślny"
     mic_unavailable_sharing: "Nie udało się przechwycić mikrofonu podczas udostępniania dźwięku, inni Cię nie słyszą"

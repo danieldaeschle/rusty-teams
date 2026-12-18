@@ -639,6 +639,7 @@ calls:
     moving_main: "正在將您移回主會議"
     moving_room: "正在將您移至 %{room}"
     service_unreachable: "無法連線至 Teams 通話服務。請檢查網路連線並再試一次。"
+    sign_in_needed: "Microsoft 要求您重新登入，才能使用通話和會議。"
     captions_no_chat: "此通話沒有可用於字幕和錄製的聊天"
     mic_default_fallback: "分享系統音效時無法擷取所選麥克風，改用預設麥克風"
     mic_unavailable_sharing: "分享系統音效時無法擷取麥克風，其他人暫時聽不到您的聲音"

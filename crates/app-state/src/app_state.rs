@@ -207,6 +207,8 @@ pub struct AppState {
     pub org_unread: HashMap<String, HashSet<String>>,
     /// Tenant ids of the other orgs that refuse to renew their session until the user signs in.
     pub org_sign_in: HashSet<String>,
+    /// Tenant ids of guest orgs that removed the account; a later org list leaves them out.
+    pub gone_orgs: HashSet<String>,
     /// Whether the window shows this state's org. The others stay loaded behind it.
     pub shown: bool,
     /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
@@ -485,6 +487,7 @@ impl AppState {
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
             org_sign_in: HashSet::new(),
+            gone_orgs: HashSet::new(),
             shown: true,
             org_opener: None,
             call_elsewhere: false,
@@ -2166,6 +2169,7 @@ impl AppState {
             BackendEvent::GuestOrgRefused(tenant_id) => {
                 self.leave_refused_guest_org(&tenant_id, cx)
             }
+            BackendEvent::OrgGone(org_id) => self.org_gone(&org_id, cx),
             BackendEvent::OrgSignIn { org_id, needed } => {
                 let changed = if needed {
                     self.org_sign_in.insert(org_id)

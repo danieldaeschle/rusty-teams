@@ -1025,6 +1025,38 @@ pub fn emoji_label(text: SharedString, weight: FontWeight, color: Hsla) -> Style
     }
 }
 
+type TextStyles = Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>;
+type TextFamilies = Vec<(std::ops::Range<usize>, SharedString)>;
+
+/// Plain text, such as a message preview, whose emoji take the color emoji font. Everything else
+/// comes from the parent: weight, color, italics. Left to the system fallback, an installed font
+/// such as Segoe UI Emoji or DejaVu Sans can win and draw the emoji without color.
+pub fn emoji_text(text: impl Into<SharedString>) -> StyledText {
+    let text = text.into();
+    let (splits, families) = emoji_text_styles(&text);
+    let styled = StyledText::new(text);
+    if families.is_empty() {
+        return styled;
+    }
+    styled
+        .with_highlights(splits)
+        .with_font_family_overrides(families)
+}
+
+/// The font is set per run, so the empty highlights are needed: they give every emoji a run of
+/// its own.
+fn emoji_text_styles(text: &str) -> (TextStyles, TextFamilies) {
+    emoji_glyph_ranges(text)
+        .into_iter()
+        .map(|range| {
+            (
+                (range.clone(), gpui_kit::HighlightStyle::default()),
+                (range, SharedString::from(theme::EMOJI_FONT_FAMILY)),
+            )
+        })
+        .unzip()
+}
+
 fn emoji_label_runs(text: &str, weight: FontWeight, color: Hsla) -> Option<Vec<TextRun>> {
     let glyphs = emoji_glyph_ranges(text);
     if glyphs.is_empty() {
@@ -1449,8 +1481,8 @@ mod tests {
 
     use super::{
         ColumnWidth, IMAGE_CELL_MIN, MIN_CONTRAST, column_widths, contrast, emoji_glyph_ranges,
-        emoji_label_runs, hide_ranges, keycap_ranges, line_and_word_width, readable,
-        shrink_factors, split_highlights,
+        emoji_label_runs, emoji_text_styles, hide_ranges, keycap_ranges, line_and_word_width,
+        readable, shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
 
@@ -1617,6 +1649,36 @@ mod tests {
                 ("🤘".len(), emoji, FontWeight::BOLD),
                 (4, text, FontWeight::BOLD),
             ])
+        );
+    }
+
+    #[test]
+    fn every_emoji_of_a_preview_gets_a_run_in_the_emoji_font() {
+        let (splits, families) = emoji_text_styles("no emoji ✔");
+        assert!(splits.is_empty() && families.is_empty());
+
+        let text = "ok 😂👍 1\u{fe0f}\u{20e3}";
+        let (splits, families) = emoji_text_styles(text);
+        let emoji = ["😂", "👍", "1\u{fe0f}\u{20e3}"];
+        let split: Vec<_> = splits
+            .iter()
+            .map(|(range, _)| &text[range.clone()])
+            .collect();
+        let set: Vec<_> = families
+            .iter()
+            .map(|(range, _)| &text[range.clone()])
+            .collect();
+        assert_eq!(split, emoji);
+        assert_eq!(set, emoji);
+        assert!(
+            splits
+                .iter()
+                .all(|(_, style)| *style == HighlightStyle::default())
+        );
+        assert!(
+            families
+                .iter()
+                .all(|(_, family)| *family == theme::EMOJI_FONT_FAMILY)
         );
     }
     use gpui_kit::HighlightStyle;
