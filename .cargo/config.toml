@@ -26,3 +26,9 @@ rustflags = ["-C", "link-arg=-ObjC"]
 # Intel Macs: the x86_64 libwebrtc (webrtc-mac-x64-release) has the same unlinked ObjC categories.
 [target.x86_64-apple-darwin]
 rustflags = ["-C", "link-arg=-ObjC"]
+
+# `cargo t <filter>` tests the whole workspace with one feature set. `cargo test -p <package>` resolves
+# features for that package alone, so every new package builds GPUI, libwebrtc, tokio, reqwest and more
+# again in another variant: minutes and gigabytes each time. The filter picks the tests to run.
+[alias]
+t = "test --workspace"

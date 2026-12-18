@@ -13,8 +13,8 @@ Rusty Teams: a native Microsoft Teams client in Rust (GPUI). It must behave like
 |---|---|
 | Run with demo data | `cargo run -p app -- --demo` |
 | Format | `cargo fmt`, never `cargo fmt --all` |
-| Test | `cargo test -p <package> <module>`: only the changed module. The package is `name` in the crate's `Cargo.toml` (`crates/core` is `teams-core`). |
-| UI check | `cargo test -p app layout_guard`, then `cargo build -p app && scripts/headless-shot.sh "$(mktemp --suffix=.png)"`. Linux only, needs Xvfb, xdotool and ImageMagick. The script header lists the input options. |
+| Test | `cargo t <filter>`: alias for `cargo test --workspace`, the filter picks the changed module's tests (`cargo t engine::`, `cargo t presence_link`). Never `cargo test -p <package>`: each package resolves its own feature set and rebuilds GPUI, libwebrtc and more in another variant, minutes and gigabytes every time you switch. Never run `cargo t` without a filter locally: that is all tests. |
+| UI check | `cargo t layout_guard`, then `cargo build -p app && scripts/headless-shot.sh "$(mktemp --suffix=.png)"`. Linux only, needs Xvfb, xdotool and ImageMagick. The script header lists the input options. |
 
 Code under `cfg(windows)` is not compiled by tests on Linux or macOS. CI builds it on Windows. If you change it and cannot build it, say so in the PR.
 
