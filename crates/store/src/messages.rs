@@ -186,7 +186,8 @@ impl Store {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
             "SELECT message_id, created_at, json_extract(call_event_json, '$.recording.url'),
-                    json_extract(call_event_json, '$.recording.name')
+                    json_extract(call_event_json, '$.recording.name'),
+                    json_extract(call_event_json, '$.duration_seconds')
              FROM messages
              WHERE conversation_id = ?1 AND deleted = 0 AND {filter}
                AND call_event_json IS NOT NULL AND json_valid(call_event_json)
@@ -201,6 +202,9 @@ impl Store {
                     created_at: from_millis(row.get(1)?),
                     url: row.get(2)?,
                     name: row.get(3)?,
+                    duration_seconds: row
+                        .get::<_, Option<i64>>(4)?
+                        .and_then(|seconds| u64::try_from(seconds).ok()),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

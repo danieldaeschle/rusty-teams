@@ -103,9 +103,23 @@ pub struct ChannelRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedRecording {
     pub message_id: String,
+    /// When the recording became ready, about when it stopped.
     pub created_at: DateTime<Utc>,
     pub url: String,
     pub name: Option<String>,
+    pub duration_seconds: Option<u64>,
+}
+
+impl SavedRecording {
+    /// About when the recording began: ready time minus its length, or the ready time when
+    /// Teams gave no length.
+    pub fn started_at(&self) -> DateTime<Utc> {
+        self.duration_seconds
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(chrono::Duration::try_seconds)
+            .and_then(|length| self.created_at.checked_sub_signed(length))
+            .unwrap_or(self.created_at)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

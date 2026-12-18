@@ -33,6 +33,8 @@ const CHANNEL: &str = "19:channel@thread.tacv2";
 const MEETING_CHAT: &str = "19:meeting_abc@thread.v2";
 const LIVE_MEETING_CHAT: &str = "19:meeting_live@thread.v2";
 const HIDDEN_MEETING_CHAT: &str = "19:meeting_hidden@thread.v2";
+/// Allowed in Settings > MCP but not cached yet.
+const NEW_MEETING_CHAT: &str = "19:meeting_new@thread.v2";
 const RICH_MESSAGE: &str = "m5";
 const RICH_IMAGE: &str = "0-1a2b3c4d";
 const PIXEL_PNG: [u8; 67] = [
@@ -202,6 +204,10 @@ impl TeamsSource for FakeSource {
             // Two occurrences of one recurring meeting on the same day share its chat.
             meeting_on(8, "Sprint review", 9, MEETING_CHAT),
             meeting_on(8, "Sprint review", 14, MEETING_CHAT),
+            // Back to back: the first one's recording becomes ready during the second.
+            meeting_on(12, "Sprint review", 9, MEETING_CHAT),
+            meeting_on(12, "Sprint review", 10, MEETING_CHAT),
+            meeting_on(12, "Kickoff", 13, NEW_MEETING_CHAT),
         ];
         Box::pin(async move {
             Ok(meetings
@@ -308,6 +314,7 @@ impl Harness {
                 ALLOWED_CHAT.to_owned(),
                 MEETING_CHAT.to_owned(),
                 LIVE_MEETING_CHAT.to_owned(),
+                NEW_MEETING_CHAT.to_owned(),
             ])),
             channels: Access::Selected(BTreeSet::from([CHANNEL.to_owned()])),
             write,
@@ -444,10 +451,19 @@ fn seed(store: &Store) {
                 Utc.with_ymd_and_hms(2026, 9, 30, 10, 20, 0).unwrap(),
             ),
             // Finished ten minutes before the scheduled start of the morning occurrence.
-            recording_event(
+            // Began at 8:35, before the scheduled start.
+            recording_event_lasting(
                 MEETING_CHAT,
                 "a0",
                 Utc.with_ymd_and_hms(2026, 10, 8, 8, 50, 0).unwrap(),
+                900,
+            ),
+            // Began at 9:10 in the first back-to-back occurrence, ready during the second.
+            recording_event_lasting(
+                MEETING_CHAT,
+                "b0",
+                Utc.with_ymd_and_hms(2026, 10, 12, 10, 5, 0).unwrap(),
+                3300,
             ),
             recording_event(
                 MEETING_CHAT,
@@ -479,6 +495,16 @@ fn recording_url(message_id: &str) -> String {
 
 /// A stored "Recording is ready" event, as the engine saves it.
 fn recording_event(conversation_id: &str, message_id: &str, at: DateTime<Utc>) -> MessageRecord {
+    recording_event_lasting(conversation_id, message_id, at, 3600)
+}
+
+/// A recording that became ready at `at`, after `seconds` of recording.
+fn recording_event_lasting(
+    conversation_id: &str,
+    message_id: &str,
+    at: DateTime<Utc>,
+    seconds: u64,
+) -> MessageRecord {
     MessageRecord {
         conversation_id: conversation_id.to_owned(),
         message_id: message_id.to_owned(),
@@ -492,7 +518,7 @@ fn recording_event(conversation_id: &str, message_id: &str, at: DateTime<Utc>) -
                 "phase": "RecordingSaved",
                 "call_type": "Meeting",
                 "call_id": "call-1",
-                "duration_seconds": 3600,
+                "duration_seconds": seconds,
                 "initiator_id": null,
                 "initiator_name": null,
                 "participant_ids": [],
@@ -1170,6 +1196,31 @@ async fn list_meetings_flags_meetings_with_a_finished_recording() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["meetings"][0]["recording_id"], "a0");
     assert_eq!(body["meetings"][1]["recording_id"], "a2");
+
+    // The afternoon occurrence still owns its recording when the window stops before it.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-08T00:00:00Z", "end": "2026-10-08T12:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["recording_id"], "a0");
+
+    // A recording belongs to the occurrence it began in, not the one it became ready in.
+    // An allowed meeting chat that is not cached yet has no transcript, not "not checked".
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-12T00:00:00Z", "end": "2026-10-13T00:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"][0]["recording_id"], "b0");
+    assert_eq!(body["meetings"][1]["has_transcript"], false);
+    assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
+    assert_eq!(body["meetings"][2]["has_transcript"], false);
 
     let harness = Harness::start_with(true, true, false).await;
     let client = harness.client().await;
