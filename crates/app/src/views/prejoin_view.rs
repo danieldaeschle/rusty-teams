@@ -45,6 +45,7 @@ enum PreviewSource {
 fn preview_source(
     live: Option<(&CallModel, Option<String>)>,
     camera: &DeviceChoice,
+    picker: &[DeviceEntry],
     preferred: impl FnOnce() -> Vec<Option<String>>,
     background: &BackgroundPick,
     quality: VideoQuality,
@@ -64,13 +65,21 @@ fn preview_source(
                 PreviewSource::InUse
             };
         };
-        if matches!(camera, DeviceChoice::Device(key) if *key == running) {
-            return shared;
-        }
-        let Some(key) = preview_camera_key(&model.cameras, camera, preferred) else {
-            return PreviewSource::InUse;
+        let is_running =
+            |key: &str| key == running || (cfg!(windows) && key.eq_ignore_ascii_case(&running));
+        let key = match camera {
+            DeviceChoice::Device(key) if is_running(key) => return shared,
+            // The picker may know a newly attached camera that wasn't present
+            // when the live capture started. Its entry already has a stable key.
+            DeviceChoice::Device(key) if picker.iter().any(|entry| entry.choice == *camera) => {
+                key.clone()
+            }
+            _ => match preview_camera_key(&model.cameras, camera, preferred) {
+                Some(key) => key,
+                None => return PreviewSource::InUse,
+            },
         };
-        if running == key {
+        if is_running(&key) {
             return shared;
         }
         return PreviewSource::Capture(CameraSelection::Exact(key), quality);
@@ -292,6 +301,7 @@ impl PrejoinView {
                     .as_ref()
                     .map(|call| (&call.model, call.video.camera_key())),
                 &self.camera,
+                &self.cameras,
                 || {
                     if self.demo {
                         Vec::new()
@@ -763,6 +773,7 @@ mod tests {
                 preview_source(
                     Some((model, Some("preferred".into()))),
                     camera,
+                    &[],
                     || preferred.unwrap_or_default().to_vec(),
                     &BackgroundPick::Blur,
                     VideoQuality::Auto,
@@ -782,6 +793,29 @@ mod tests {
     }
 
     #[test]
+    fn a_new_camera_in_the_picker_does_not_open_the_old_default() {
+        let mut model = CallModel::meeting("Standup", false);
+        model.camera_on = true;
+        let device = |key: &str| CameraDevice {
+            key: key.into(),
+            name: key.into(),
+        };
+        model.cameras = vec![device("default"), device("live")];
+        let picker = calling::camera_entries(&[device("default"), device("new")]);
+        assert_eq!(
+            preview_source(
+                Some((&model, Some("live".into()))),
+                &DeviceChoice::Device("new".into()),
+                &picker,
+                || panic!("explicit picks do not need a default"),
+                &BackgroundPick::None,
+                VideoQuality::Auto,
+            ),
+            PreviewSource::Capture(CameraSelection::Exact("new".into()), VideoQuality::Auto)
+        );
+    }
+
+    #[test]
     fn a_preference_change_does_not_move_the_running_default_camera() {
         let mut model = CallModel::meeting("Standup", false);
         model.camera_on = true;
@@ -795,6 +829,7 @@ mod tests {
             preview_source(
                 Some((&model, Some("a".into()))),
                 camera,
+                &[],
                 || vec![Some("b".into())],
                 &background,
                 VideoQuality::Auto,
@@ -824,6 +859,7 @@ mod tests {
             preview_source(
                 Some((&model, Some("a".into()))),
                 &DeviceChoice::SystemDefault,
+                &[],
                 || vec![Some(preferred.get().into())],
                 &BackgroundPick::None,
                 VideoQuality::Auto,
@@ -846,6 +882,7 @@ mod tests {
             preview_source(
                 Some((model, None)),
                 &model.camera,
+                &[],
                 Vec::new,
                 &pick,
                 VideoQuality::Auto,
