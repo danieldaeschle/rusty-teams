@@ -57,17 +57,19 @@ pub fn expand_events(
 }
 
 /// The series in its DTSTART zone, so it keeps its wall-clock time and weekday across DST
-/// changes, or in UTC when it has none.
+/// changes, or in UTC when it has none. A start in the hour repeated when the clocks go back
+/// is ambiguous to rrule, so that series keeps the UTC form rather than disappearing.
 fn rule_set(master: &ParsedEvent, rrule: &str) -> Option<RRuleSet> {
-    let dtstart = match master.start_zone {
-        Some(zone) => format!(
-            "DTSTART;TZID={}:{}",
-            zone.name(),
-            master.start.with_timezone(&zone).format("%Y%m%dT%H%M%S")
-        ),
-        None => format!("DTSTART:{}", master.start.format("%Y%m%dT%H%M%SZ")),
-    };
-    format!("{dtstart}\nRRULE:{rrule}").parse().ok()
+    let zoned = master.start_zone.and_then(|zone| {
+        let local = master.start.with_timezone(&zone).format("%Y%m%dT%H%M%S");
+        format!("DTSTART;TZID={}:{local}\nRRULE:{rrule}", zone.name())
+            .parse()
+            .ok()
+    });
+    zoned.or_else(|| {
+        let start = master.start.format("%Y%m%dT%H%M%SZ");
+        format!("DTSTART:{start}\nRRULE:{rrule}").parse().ok()
+    })
 }
 
 fn occurrence_starts(
@@ -210,10 +212,11 @@ mod tests {
     }
 
     #[test]
-    fn a_zoned_series_ends_at_its_until() {
-        let ics = "BEGIN:VEVENT\nUID:weekly\nSUMMARY:Standup\nDTSTART;TZID=Europe/Berlin:20261019T100000\nDTEND;TZID=Europe/Berlin:20261019T103000\nRRULE:FREQ=WEEKLY;UNTIL=20261103T000000Z\nEND:VEVENT\n";
-        let window_start = Utc.with_ymd_and_hms(2026, 10, 19, 0, 0, 0).unwrap();
-        let window_end = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+    fn a_zoned_series_starting_in_the_repeated_hour_still_expands() {
+        // 02:30 happens twice in Berlin on 25 October 2026.
+        let ics = "BEGIN:VEVENT\nUID:daily\nSUMMARY:Backup\nDTSTART;TZID=Europe/Berlin:20261025T023000\nDTEND;TZID=Europe/Berlin:20261025T030000\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\n";
+        let window_start = Utc.with_ymd_and_hms(2026, 10, 24, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).unwrap();
         let expanded = expand_events(parse_calendar(ics), window_start, window_end);
         assert_eq!(expanded.len(), 3);
     }
