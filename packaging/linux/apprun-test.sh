@@ -202,7 +202,15 @@ for other in "Exec=/bin/echo \"$APPIMAGE\"" "Exec=\"$APPIMAGE.previous\"" \
   "Exec=env 'NOTE=hello world' /bin/echo '$APPIMAGE'" \
   "Exec=env NOTE=hello\\\\ '$APPIMAGE' /bin/echo" \
   "Exec=env 'not an assignment' '$APPIMAGE'" \
-  "$(printf 'Exec=/bin/echo\n[Desktop Action Inspect]\nExec="%s"' "$APPIMAGE")"; do
+  "Exec=env NOTE=hello\" world\" /bin/echo '$APPIMAGE'" \
+  "Exec=env NOTE=hello\" world\"'$APPIMAGE'" \
+  "Exec=env NOTE=hello' $APPIMAGE" \
+  "Exec=env NOTE=hello%%\" %U\" '$APPIMAGE'" \
+  "Exec=env -- NOTE=hello\" world\" '$APPIMAGE'" \
+  "Exec=\"/usr/bin/env.other\" NOTE=hello \"$APPIMAGE\"" \
+  "Exec=\"/usr/bin/env\" NOTE=hello /bin/echo \"$APPIMAGE\"" \
+  "$(printf 'Exec=/bin/echo\n[Desktop Action Inspect]\nExec="%s"' "$APPIMAGE")" \
+  "$(printf 'Exec=/bin/echo\n \t[Desktop Action Inspect] \t\nExec="%s"' "$APPIMAGE")"; do
   printf '[Desktop Entry]\nType=Application\nName=Other\n%s\n' "$other" >"$ext"
   "$APPDIR/AppRun" >/dev/null
   [[ -f "$DESKTOP" ]] || fail "unrelated launcher suppressed Rusty Teams: $other"
@@ -212,7 +220,16 @@ done
 # belong to the external entry; AppRun must leave that entry intact.
 for command in "\"$APPIMAGE\" --demo" "env THEME=dark DESKTOPINTEGRATION=1 '$APPIMAGE' %U" \
   "env 'NOTE=hello world' '$APPIMAGE' --demo" \
-  "/usr/bin/env \"NOTE=hello world\" MODE='another value' '$APPIMAGE'"; do
+  "/usr/bin/env \"NOTE=hello world\" MODE='another value' '$APPIMAGE'" \
+  "env NOTE=hello\" world\" '$APPIMAGE' --demo" \
+  "env NOTE=hello' big 'world '$APPIMAGE'" \
+  "env 'NO'TE='hello'\" big \"world MODE=''\"\" '$APPIMAGE'" \
+  "env NOTE=\"'x'\"'y'Z '$APPIMAGE'" \
+  "env NOTE=75%% '$APPIMAGE'" \
+  "env NOTE='75%%' '$APPIMAGE'" \
+  "env NOTE=75\"%%\" '$APPIMAGE'" \
+  "\"/usr/bin/env\" NOTE=hello\" world\" \"$APPIMAGE\"" \
+  "'env' NOTE='hello 'world '$APPIMAGE'"; do
   printf '[Desktop Entry]\nType=Application\nName=Custom\nExec=%s\n' "$command" >"$ext"
   cp "$ext" "$TMP/custom-before"
   "$APPDIR/AppRun" >/dev/null
@@ -234,6 +251,13 @@ for prefix in 'env ' ''; do
     [[ ! -e "$DESKTOP" ]] || fail "direct launcher with = not recognized"
   fi
 done
+rm "$ext"
+"$APPDIR/AppRun" >/dev/null
+
+# GIO accepts horizontal padding around the main group header.
+printf '\t [Desktop Entry] \t\nType=Application\nName=Custom\nExec="%s"\n' "$APPIMAGE" >"$ext"
+"$APPDIR/AppRun" >/dev/null
+[[ ! -e "$DESKTOP" ]] || fail "kept a duplicate for a padded main group"
 rm "$ext"
 "$APPDIR/AppRun" >/dev/null
 
