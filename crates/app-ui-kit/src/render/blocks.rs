@@ -410,10 +410,10 @@ impl Block {
     pub fn ends_rtl(&self) -> bool {
         match self {
             Block::Paragraph(inline) => inline.is_rtl(),
-            Block::List { items, .. } => items.last().is_some_and(|item| {
-                item.first().is_some_and(Block::starts_rtl)
-                    && item.last().is_some_and(Block::ends_rtl)
-            }),
+            Block::List { items, .. } => items
+                .last()
+                .and_then(|item| item.last())
+                .is_some_and(Block::ends_rtl),
             _ => false,
         }
     }
@@ -1051,7 +1051,24 @@ mod tests {
     }
 
     #[test]
-    fn a_list_ends_rtl_only_when_its_last_marker_is_on_the_right() {
+    fn the_paragraph_that_holds_the_time_decides_the_side_of_a_list() {
+        let arabic = "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}";
+        let list = |paragraphs: &[&str]| Block::List {
+            ordered: false,
+            start: 1,
+            items: vec![
+                paragraphs
+                    .iter()
+                    .map(|text| Block::Paragraph(Inline::plain(text)))
+                    .collect(),
+            ],
+        };
+        assert!(list(&["hello", arabic]).ends_rtl());
+        assert!(!list(&[arabic, "hello"]).ends_rtl());
+    }
+
+    #[test]
+    fn the_last_item_decides_the_side_of_a_list() {
         let list = |items: &[&str]| Block::List {
             ordered: false,
             start: 1,

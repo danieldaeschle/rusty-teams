@@ -12,7 +12,7 @@ use super::hooks::open_profile_link;
 use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
 use super::selectable::{
-    HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM, horizontal_extent,
+    HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM, horizontal_stretches,
 };
 
 const WRAP_TOLERANCE: f32 = 0.5;
@@ -608,37 +608,36 @@ impl FlowText {
                     continue;
                 }
                 let offset = painted.fragment.range.start;
-                let Some((from, to)) =
-                    horizontal_extent(start - offset..end - offset, &painted.layout)
-                else {
-                    continue;
-                };
-                let left = if start == pill.range.start {
-                    from - px(PILL_OUTSET)
-                } else {
-                    from
-                };
-                let right = if end == pill.range.end {
-                    to + px(PILL_OUTSET)
-                } else {
-                    to
-                };
-                let area = Bounds::from_corners(
-                    point(left, painted.bounds.top() + px(PILL_INSET_Y)),
-                    point(right, painted.bounds.bottom() - px(PILL_INSET_Y)),
-                );
+                let stretches = horizontal_stretches(start - offset..end - offset, &painted.layout);
+                let last = stretches.len().saturating_sub(1);
                 let (border_width, border_color) = match pill.border {
                     Some(color) => (px(1.), color),
                     None => (px(0.), transparent_black()),
                 };
-                window.paint_quad(quad(
-                    area,
-                    pill.radius,
-                    pill.fill,
-                    border_width,
-                    border_color,
-                    BorderStyle::Solid,
-                ));
+                for (index, (from, to)) in stretches.into_iter().enumerate() {
+                    let left = if index == 0 && start == pill.range.start {
+                        from - px(PILL_OUTSET)
+                    } else {
+                        from
+                    };
+                    let right = if index == last && end == pill.range.end {
+                        to + px(PILL_OUTSET)
+                    } else {
+                        to
+                    };
+                    let area = Bounds::from_corners(
+                        point(left, painted.bounds.top() + px(PILL_INSET_Y)),
+                        point(right, painted.bounds.bottom() - px(PILL_INSET_Y)),
+                    );
+                    window.paint_quad(quad(
+                        area,
+                        pill.radius,
+                        pill.fill,
+                        border_width,
+                        border_color,
+                        BorderStyle::Solid,
+                    ));
+                }
             }
         }
     }
@@ -818,11 +817,8 @@ impl Element for FlowText {
             }
             previous_end = Some(end_index);
             copied.push_str(&self.text[start_index..end_index].replace(CODE_PADDING, ""));
-            let Some((from, to)) =
-                horizontal_extent(range.start..end_index - offset, &painted.layout)
-            else {
-                continue;
-            };
+            let mut stretches =
+                horizontal_stretches(range.start..end_index - offset, &painted.layout);
             let line = &prepaint.lines[painted.fragment.line];
             let top = bounds.top() + line.top;
             let reaches_line_end = end_index >= painted.fragment.range.end
@@ -831,11 +827,15 @@ impl Element for FlowText {
                     .get(index + 1)
                     .is_some_and(|next| next.fragment.line != painted.fragment.line)
                 && ranges.iter().skip(index + 1).any(Option::is_some);
-            let right = if reaches_line_end { bounds.right() } else { to };
-            window.paint_quad(fill(
-                Bounds::from_corners(point(from, top), point(right, top + line.height)),
-                color,
-            ));
+            if let Some((_, right)) = stretches.last_mut().filter(|_| reaches_line_end) {
+                *right = bounds.right();
+            }
+            for (left, right) in stretches {
+                window.paint_quad(fill(
+                    Bounds::from_corners(point(left, top), point(right, top + line.height)),
+                    color,
+                ));
+            }
         }
         *participant.copied.borrow_mut() = copied;
 

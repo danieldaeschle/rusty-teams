@@ -15,7 +15,7 @@ use gpui_kit::{ElementId, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInp
 use unicode_bidi::BidiInfo;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::selectable::SelectableRichText;
+use super::selectable::{PillLine, SelectableRichText, horizontal_stretches, range_lines};
 
 const ADVANCE: f32 = 10.;
 const FONT_SIZE: f32 = 16.;
@@ -549,4 +549,46 @@ fn a_vowel_mark_stays_with_its_letter() {
             .expect("right-to-left text");
         assert!(caret == TEXT.len() || starts.contains(&caret));
     }
+}
+
+#[test]
+fn a_narrow_row_never_starts_with_a_vowel_mark() {
+    const TEXT: &str = "דָדָדָדָ";
+    let message = Painted::new(StyledText::new(TEXT), 3., true);
+    let rows = message.rows();
+    assert!(rows.len() > 1);
+    assert!(rows.iter().all(|row| row.starts_with('ד')));
+}
+
+#[test]
+fn the_caret_before_a_trailing_space_is_not_at_the_end_of_the_row() {
+    const TEXT: &str = "abc אבג דה";
+    let message = Painted::new(StyledText::new(TEXT), 8., false);
+    assert_eq!(message.rows(), ["abc אבג", "דה"]);
+    let space = "abc אבג".len();
+    assert_eq!(message.caret(space), (70., 0.));
+    assert_eq!(message.caret(space + 1), (80., 0.));
+}
+
+#[test]
+fn letters_between_two_selected_stretches_stay_unselected() {
+    const TEXT: &str = "abc אבג";
+    let message = Painted::new(StyledText::new(TEXT), 20., false);
+    let selected = horizontal_stretches(0.."abc א".len(), &message.layout);
+    assert_eq!(selected, [(px(0.), px(40.)), (px(60.), px(70.))]);
+}
+
+#[test]
+fn a_pill_after_a_wrap_starts_at_its_right_aligned_row() {
+    const TEXT: &str = "one two code";
+    let message = Painted::new(StyledText::new(TEXT), 8., true);
+    assert_eq!(message.rows(), ["one two", "code"]);
+    assert_eq!(
+        range_lines(TEXT, range_of(TEXT, "code"), &message.layout),
+        [PillLine {
+            left: px(40.),
+            right: px(80.),
+            top: px(ROW_HEIGHT),
+        }]
+    );
 }

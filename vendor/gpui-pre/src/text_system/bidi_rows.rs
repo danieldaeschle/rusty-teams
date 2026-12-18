@@ -147,14 +147,26 @@ pub(super) fn wrap_in_reading_order(
     max_lines: Option<usize>,
 ) -> ReorderedRows {
     let glyphs = glyphs_in_reading_order(unwrapped);
+    let cluster_starts: Vec<usize> = text
+        .grapheme_indices(true)
+        .map(|(start, _)| start)
+        .collect();
     let wraps = wrap_width.map_or_else(SmallVec::new, |wrap_width| {
-        let mut wraps = row_starts(&glyphs, text, unwrapped.width, wrap_width, max_lines);
+        let mut wraps = row_starts(
+            &glyphs,
+            text,
+            &cluster_starts,
+            unwrapped.width,
+            wrap_width,
+            max_lines,
+        );
         wraps.dedup();
         wraps
     });
     let bidi = BidiInfo::new(text, None);
-    let mut rows = RowBuilder::new(unwrapped, &bidi);
+    let mut rows = RowBuilder::new(unwrapped, &bidi, cluster_starts);
     if wraps.is_empty() {
+        rows.row_levels = levels_of_row(&bidi, 0..unwrapped.len);
         rows.push(glyphs_in_visual_order(&glyphs, 0..unwrapped.len));
         return rows.finish();
     }
@@ -164,6 +176,7 @@ pub(super) fn wrap_in_reading_order(
         if row_start > 0 {
             rows.start_next_row(row_start);
         }
+        rows.row_levels = levels_of_row(&bidi, row_start..row_end);
         for range in visual_ranges(&bidi, row_start..row_end) {
             rows.push(glyphs_in_visual_order(&glyphs, range));
         }
@@ -175,6 +188,7 @@ pub(super) fn wrap_in_reading_order(
 fn row_starts(
     glyphs: &[ReadingGlyph],
     text: &str,
+    cluster_starts: &[usize],
     line_width: Pixels,
     wrap_width: Pixels,
     max_lines: Option<usize>,
@@ -183,6 +197,7 @@ fn row_starts(
     let positions = glyphs.iter().filter_map(|reading| {
         let x = next_x;
         next_x += reading.advance;
+        cluster_starts.binary_search(&reading.glyph.index).ok()?;
         let character = text[reading.glyph.index..].chars().next()?;
         Some((reading.glyph.index, character, x))
     });
@@ -221,6 +236,19 @@ fn glyphs_in_reading_order(layout: &LineLayout) -> Vec<ReadingGlyph<'_>> {
     glyphs
 }
 
+fn levels_of_row(bidi: &BidiInfo, row: Range<usize>) -> Vec<Level> {
+    let mut levels = bidi.levels.clone();
+    for paragraph in &bidi.paragraphs {
+        let start = paragraph.range.start.max(row.start);
+        let end = paragraph.range.end.min(row.end);
+        if start < end {
+            let reordered = bidi.reordered_levels(paragraph, start..end);
+            levels[start..end].copy_from_slice(&reordered[start..end]);
+        }
+    }
+    levels
+}
+
 fn visual_ranges(bidi: &BidiInfo, row: Range<usize>) -> Vec<Range<usize>> {
     bidi.paragraphs
         .iter()
@@ -244,8 +272,8 @@ fn glyphs_in_visual_order<'a, 'b>(
     members
 }
 
-struct RowBuilder<'a> {
-    bidi: &'a BidiInfo<'a>,
+struct RowBuilder {
+    row_levels: Vec<Level>,
     cluster_starts: Vec<usize>,
     layout: LineLayout,
     wrap_boundaries: SmallVec<[WrapBoundary; 1]>,
@@ -254,15 +282,11 @@ struct RowBuilder<'a> {
     next_x: Pixels,
 }
 
-impl<'a> RowBuilder<'a> {
-    fn new(unwrapped: &LineLayout, bidi: &'a BidiInfo<'a>) -> Self {
+impl RowBuilder {
+    fn new(unwrapped: &LineLayout, bidi: &BidiInfo, cluster_starts: Vec<usize>) -> Self {
         Self {
-            bidi,
-            cluster_starts: bidi
-                .text
-                .grapheme_indices(true)
-                .map(|(start, _)| start)
-                .collect(),
+            row_levels: Vec::new(),
+            cluster_starts,
             layout: LineLayout {
                 font_size: unwrapped.font_size,
                 width: unwrapped.width,
@@ -338,7 +362,7 @@ impl<'a> RowBuilder<'a> {
         let row = self.wrap_boundaries.len();
         let left = left - self.row_x;
         let right = self.next_x - self.row_x;
-        let rtl = self.bidi.levels.get(index).is_some_and(Level::is_rtl);
+        let rtl = self.row_levels.get(index).is_some_and(Level::is_rtl);
         match self.glyph_boxes.visual.as_mut_slice() {
             [before @ .., cluster] if cluster.row == row && cluster.index == index => {
                 cluster.right = right;

@@ -256,13 +256,13 @@ fn paint_pills(pills: &[Pill], text: &str, layout: &TextLayout, window: &mut Win
 }
 
 #[derive(Debug, PartialEq)]
-struct PillLine {
-    left: Pixels,
-    right: Pixels,
-    top: Pixels,
+pub(super) struct PillLine {
+    pub(super) left: Pixels,
+    pub(super) right: Pixels,
+    pub(super) top: Pixels,
 }
 
-fn range_lines(text: &str, range: Range<usize>, layout: &TextLayout) -> Vec<PillLine> {
+pub(super) fn range_lines(text: &str, range: Range<usize>, layout: &TextLayout) -> Vec<PillLine> {
     match layout.reordered_bounds_for_range(range.clone()) {
         Some(stretches) => stretches
             .into_iter()
@@ -272,16 +272,19 @@ fn range_lines(text: &str, range: Range<usize>, layout: &TextLayout) -> Vec<Pill
                 top: bounds.top(),
             })
             .collect(),
-        None => pill_lines(text, range, layout.bounds().left(), |index| {
-            layout.position_for_index(index)
-        }),
+        None => pill_lines(
+            text,
+            range,
+            |index| layout.row_left_for_index(index),
+            |index| layout.position_for_index(index),
+        ),
     }
 }
 
 fn pill_lines(
     text: &str,
     range: Range<usize>,
-    line_left: Pixels,
+    row_left: impl Fn(usize) -> Option<Pixels>,
     position: impl Fn(usize) -> Option<Point<Pixels>>,
 ) -> Vec<PillLine> {
     let mut lines: Vec<PillLine> = Vec::new();
@@ -290,7 +293,8 @@ fn pill_lines(
     };
     let mut before = position(range.start);
     for (offset, character) in slice.char_indices() {
-        let after = position(range.start + offset + character.len_utf8());
+        let after_index = range.start + offset + character.len_utf8();
+        let after = position(after_index);
         let (Some(start), Some(end)) = (before, after) else {
             before = after;
             continue;
@@ -300,7 +304,11 @@ fn pill_lines(
             continue;
         }
         // gpui places a wrap-boundary index at the end of the previous line.
-        let left = if start.y == end.y { start.x } else { line_left };
+        let left = if start.y == end.y {
+            start.x
+        } else {
+            row_left(after_index).unwrap_or(end.x)
+        };
         let right = if character.is_whitespace() {
             left
         } else {
@@ -346,22 +354,22 @@ fn selected_bounds(range: Range<usize>, layout: &TextLayout) -> Vec<Bounds<Pixel
         .unwrap_or_default()
 }
 
-pub(super) fn horizontal_extent(
+pub(super) fn horizontal_stretches(
     range: Range<usize>,
     layout: &TextLayout,
-) -> Option<(Pixels, Pixels)> {
-    match layout.reordered_bounds_for_range(range.clone()) {
-        Some(stretches) => stretches
+) -> Vec<(Pixels, Pixels)> {
+    if let Some(stretches) = layout.reordered_bounds_for_range(range.clone()) {
+        return stretches
             .into_iter()
             .map(|bounds| (bounds.left(), bounds.right()))
-            .reduce(|(left, right), (next_left, next_right)| {
-                (left.min(next_left), right.max(next_right))
-            }),
-        None => Some((
-            layout.position_for_index(range.start)?.x,
-            layout.position_for_index(range.end)?.x,
-        )),
+            .collect();
     }
+    layout
+        .position_for_index(range.start)
+        .zip(layout.position_for_index(range.end))
+        .map(|(start, end)| (start.x, end.x))
+        .into_iter()
+        .collect()
 }
 
 fn selection_quads(
@@ -708,7 +716,7 @@ mod tests {
             })
         };
         assert_eq!(
-            pill_lines(text, 4..8, px(0.), position),
+            pill_lines(text, 4..8, |_| Some(px(0.)), position),
             vec![PillLine {
                 left: px(0.),
                 right: px(40.),
@@ -728,7 +736,7 @@ mod tests {
             })
         };
         assert_eq!(
-            pill_lines(text, 0..5, px(0.), position),
+            pill_lines(text, 0..5, |_| Some(px(0.)), position),
             vec![
                 PillLine {
                     left: px(0.),

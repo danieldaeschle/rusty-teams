@@ -992,6 +992,22 @@ impl TextLayout {
     }
 
     #[allow(missing_docs)]
+    pub fn row_left_for_index(&self, index: usize) -> Option<Pixels> {
+        let element_state = self.0.borrow();
+        let element_state = element_state.as_ref()?;
+        let bounds = element_state.bounds?;
+        let placed = element_state
+            .placed_lines(bounds)
+            .find(|placed| index <= placed.end())?;
+        let within = index.checked_sub(placed.start)?;
+        let position = placed
+            .line
+            .position_for_index(within, element_state.line_height)?;
+        let row = (position.y / element_state.line_height).round() as usize;
+        Some(element_state.row_origin(&placed, row, bounds).x)
+    }
+
+    #[allow(missing_docs)]
     pub fn reordered_bounds_for_range(&self, range: Range<usize>) -> Option<Vec<Bounds<Pixels>>> {
         let element_state = self.0.borrow();
         let element_state = element_state.as_ref()?;
