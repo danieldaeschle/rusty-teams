@@ -50,7 +50,7 @@ A PR that passes gets `status: needs review` and goes into the review queue. `ga
 
 ## Labels
 
-Labels say only what GitHub does not show on its own. Review state (approved, changes requested), drafts, assignees, linked pull requests and the reason an issue was closed (completed, not planned, duplicate) are GitHub's own and have no label. Issues have a type (Bug, Feature, Task) instead of a `bug` or `enhancement` label: the bug report form sets Bug, and the triage bot sets the type from a `Bug:` or `Feature:` title. Pull requests get no such label, because the title type (`fix`, `feat`, `docs`) already says it.
+Labels say only what GitHub does not show on its own. Review state (approved, changes requested), drafts, assignees, linked pull requests and the reason an issue was closed (completed, not planned, duplicate) are GitHub's own and have no label. Issues have a type (Bug, Feature, Task) instead of a `bug` or `enhancement` label: the bug report form sets Bug, and the triage bot sets the type from a `Bug:` or `Feature:` title, or from a model's reading of the issue. Pull requests get no such label, because the title type (`fix`, `feat`, `docs`) already says it.
 
 | Label | Meaning | Set by |
 |---|---|---|
@@ -59,9 +59,9 @@ Labels say only what GitHub does not show on its own. Review state (approved, ch
 | `status: needs review` | The PR passed the gate and waits for a maintainer | PR gate |
 | `status: needs testing` | Code reviewed, waits for a maintainer to test it with a real account. Replaces `status: needs review` | Maintainers |
 | `priority: P0` | Drop everything: the app does not start, calls fail for everyone, data loss, a security issue. A hotfix release if needed | Maintainers |
-| `priority: P1` | Next release: an important feature is broken, or the app clearly differs from Teams | Maintainers |
-| `priority: P2` | Normal: the default for accepted work | Maintainers |
-| `priority: P3` | Some day: nice to have, or a large feature without a plan (the backlog) | Maintainers |
+| `priority: P1` | Next release: an important feature is broken, or the app clearly differs from Teams | Maintainers, triage bot |
+| `priority: P2` | Normal: the default for accepted work | Maintainers, triage bot |
+| `priority: P3` | Some day: nice to have, or a large feature without a plan (the backlog) | Maintainers, triage bot |
 | `area: …`, `platform: …`, `distro: …`, `desktop: …`, `wm: …`, `version: …` | Where it happens. The version label is the minor release a bug was reported on | Triage bot, maintainers |
 | `deviation` | The app behaves differently from Teams where [GUARDRAILS.md](GUARDRAILS.md) says it must match | Maintainers |
 | `good first issue`, `help wanted` | A good start for new contributors, or a change we would like someone to pick up | Maintainers |
@@ -69,7 +69,9 @@ Labels say only what GitHub does not show on its own. Review state (approved, ch
 | `stale` | A PR stayed `status: needs info` for 10 days; it is closed 4 days later | Stale bot |
 | `dependencies` | A dependency update | Dependabot |
 
-Every open issue that a maintainer has triaged has exactly one priority. An issue without one has not been triaged yet. Pull requests carry no priority; they follow their issue. Only maintainers set priorities.
+Every open issue that a maintainer has triaged has exactly one priority. An issue without one has not been triaged yet. Pull requests carry no priority; they follow their issue.
+
+When an issue is opened, the triage bot asks a model on GitHub Models (`.github/scripts/ai_triage.py`) for the type, area, priority (P1 to P3) and missing details, and applies them only where nothing is set yet. It never sets `priority: P0` or `status: accepted` and never closes an issue; when it thinks an issue may be a P0 it sets P1 and asks a maintainer. Maintainers correct what it set, and the bot never undoes a correction. When the model quota is used up, the issue simply waits for a maintainer.
 
 ## Build and test
 

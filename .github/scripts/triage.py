@@ -24,6 +24,10 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
+# The workflow runs `python3 -I`, which leaves this directory off the import path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ai_triage  # noqa: E402
+
 COMMENT_MARKER = "<!-- triage -->"
 LABEL_NEEDS_INFO = "status: needs info"
 DEFAULT_REPOSITORY = "danieldaeschle/rusty-teams"
@@ -131,6 +135,7 @@ BULLETS = {
     "distro": "Distribution and its version, for example Ubuntu 26.04 or Fedora 43.",
     "desktop": "Desktop or window manager, for example GNOME, KDE, XFCE, COSMIC, or Hyprland.",
     "wm": "Session: Wayland or X11.",
+    **ai_triage.MISSING,
 }
 
 
@@ -146,7 +151,7 @@ class Decision:
         if not self.missing:
             return None
         lines = "\n".join(f"- {BULLETS[key]}" for key in self.missing)
-        return f"{COMMENT_MARKER}\nThis report is missing environment details, so it is marked needs info.\n\nPlease add:\n\n{lines}\n"
+        return f"{COMMENT_MARKER}\nThis report is missing details, so it is marked needs info.\n\nPlease add:\n\n{lines}\n"
 
 
 def strip_asides(text: str) -> str:
@@ -390,6 +395,40 @@ def decide(
     return decision
 
 
+def merge_suggestion(
+    decision: Decision,
+    suggestion: "ai_triage.Suggestion | None",
+    labels: list[str],
+    current_type: str | None,
+    known: set[str],
+) -> Decision:
+    """Adds what the model suggested where the rules above and the maintainers left a gap.
+
+    The model never overrides a label or type that is already there, and never adds
+    `status: accepted` or `priority: P0`: its values come from fixed lists in ai_triage.
+    """
+    if not suggestion:
+        return decision
+    if not decision.issue_type and not current_type and suggestion.issue_type:
+        decision.issue_type = suggestion.issue_type
+    current = labels + decision.add
+    add: list[str] = []
+    if not any(label.startswith("area: ") for label in current):
+        add.extend(suggestion.areas)
+    if suggestion.priority and not any(label.startswith("priority: ") for label in current):
+        add.append(f"priority: {suggestion.priority}")
+    if (decision.issue_type or current_type) == "Bug" and suggestion.missing:
+        decision.missing += [key for key in suggestion.missing if key not in decision.missing]
+        add.append(LABEL_NEEDS_INFO)
+    decision.add += [label for label in dict.fromkeys(add) if label in known and label not in current]
+    return decision
+
+
+def p0_comment(repository: str) -> str:
+    owner = repository.split("/", 1)[0]
+    return f"@{owner} The triage model thinks this may need `priority: P0`. It set `priority: P1`; please check."
+
+
 class GitHub:
     def __init__(self, repository: str, token: str):
         self.repository = repository
@@ -554,8 +593,20 @@ def main() -> int:
     if raw["user"]["type"] == "Bot":
         print(f"#{number}: bot")
         return 0
+    suggestion = None
+    if opened and not is_pull_request:
+        known = {label["name"] for label in github.paged("/labels")}
+        suggestion = ai_triage.suggest(
+            raw["title"], raw.get("body") or "", {label for label in known if label.startswith("area: ")}, github.token
+        )
+        labels = [label["name"] for label in raw.get("labels", [])]
+        merge_suggestion(decision, suggestion, labels, (raw.get("type") or {}).get("name"), known)
     apply(github, int(number), raw.get("node_id"), comments, decision)
+    if suggestion and suggestion.possible_p0 and "priority: P1" in decision.add:
+        github.request("POST", f"/issues/{number}/comments", {"body": p0_comment(repository)})
     print_decision(int(number), decision)
+    if suggestion:
+        print(f"  model {suggestion.model}: {suggestion.reason}")
     return 0
 
 

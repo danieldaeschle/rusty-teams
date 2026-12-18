@@ -1,0 +1,43 @@
+# Compares the triage model with the labels maintainers set on the latest issues,
+# so a change to the prompt or the model shows its effect before it is merged.
+# Read-only: it writes only the job summary.
+name: Triage eval
+
+on:
+  pull_request:
+    paths:
+      - .github/scripts/ai_triage.py
+      - .github/workflows/triage-eval.yml
+  workflow_dispatch:
+    inputs:
+      count:
+        description: Number of triaged issues to compare
+        default: "60"
+
+permissions:
+  contents: read
+  issues: read
+  models: read
+
+concurrency:
+  group: triage-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    name: Compare with maintainers
+    # A fork's token cannot read GitHub Models.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Compare
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COUNT: ${{ inputs.count || '60' }}
+        run: python3 -I .github/scripts/ai_triage.py --eval "$COUNT"
