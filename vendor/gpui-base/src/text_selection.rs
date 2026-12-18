@@ -1094,6 +1094,10 @@ struct ParticipantRegistration {
     participant: WeakEntity<SelectableTextState>,
     registration: Rc<TextSelectionRegistration>,
     generation: u64,
+    /// Counts up with every registration in the window, so it orders the
+    /// participants drawn in the same redraw as they were laid out. A cached
+    /// view that is replayed keeps its old numbers.
+    sequence: u64,
 }
 
 #[derive(Clone)]
@@ -1197,6 +1201,7 @@ struct WindowSelectionState {
     is_selecting: bool,
     did_hit_text: bool,
     frame_generation: u64,
+    last_sequence: u64,
     finish_frame_scheduled: bool,
     refresh_held_cursor: bool,
     mouse_down_prepared: bool,
@@ -1403,12 +1408,14 @@ impl WindowSelectionState {
                 .is_none_or(|previous| {
                     previous.registration.selection_edges != registration.selection_edges
                 });
+        self.last_sequence = self.last_sequence.wrapping_add(1);
         self.participants.insert(
             selection.entity_id(),
             ParticipantRegistration {
                 participant: selection.downgrade(),
                 registration: Rc::new(registration),
                 generation: self.frame_generation,
+                sequence: self.last_sequence,
             },
         );
         let id = selection.entity_id();
@@ -1513,16 +1520,22 @@ impl WindowSelectionState {
         });
     }
 
+    /// The selected participants' texts in the order they registered, which
+    /// the stable sort by document order keeps for participants that set none.
     fn copy_items(&self, cx: &App) -> Vec<CopyItem> {
-        self.participants
+        let mut items = self
+            .participants
             .values()
             .filter_map(|registration| {
                 let participant = registration.participant.upgrade()?;
-                participant
+                let item = participant
                     .read(cx)
-                    .copy_item(registration.registration.document_order)
+                    .copy_item(registration.registration.document_order)?;
+                Some((registration.sequence, item))
             })
-            .collect()
+            .collect::<Vec<_>>();
+        items.sort_by_key(|(sequence, _)| *sequence);
+        items.into_iter().map(|(_, item)| item).collect()
     }
 
     #[cfg(test)]
