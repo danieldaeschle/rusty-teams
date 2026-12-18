@@ -3,7 +3,7 @@ use gpui_kit::*;
 
 use crate::i18n::tr;
 
-use super::keyboard_layout::{self, LayoutBinding};
+use crate::keyboard_layout::{self, LayoutBinding};
 
 use super::actions::{
     COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink, InsertTableLine, NewChat,
