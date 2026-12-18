@@ -320,7 +320,7 @@ pub fn migrated_camera_choice(
 /// no device.
 pub const MISSING_CAMERA_DETAIL: &str = "saved camera not present, using the default camera";
 
-fn camera_listed(cameras: &[CameraDevice], key: &str) -> bool {
+fn listed_camera<'a>(cameras: &'a [CameraDevice], key: &str) -> Option<&'a CameraDevice> {
     let named = |camera: &CameraDevice| {
         if cfg!(windows) {
             camera.key.eq_ignore_ascii_case(key) || camera.name.eq_ignore_ascii_case(key)
@@ -328,14 +328,14 @@ fn camera_listed(cameras: &[CameraDevice], key: &str) -> bool {
             camera.key == key
         }
     };
-    if cameras.iter().any(named) {
-        return true;
+    if let Some(camera) = cameras.iter().find(|camera| named(camera)) {
+        return Some(camera);
     }
     // An old save holds the list position; it counts where the keys are not
     // positions themselves (Linux keys are node numbers).
     legacy_index(key)
         .and_then(|position| cameras.get(position as usize))
-        .is_some_and(|camera| legacy_index(&camera.key).is_none())
+        .filter(|camera| legacy_index(&camera.key).is_none())
 }
 
 /// The camera to open for a saved choice. A saved camera that is not listed
@@ -344,11 +344,33 @@ fn camera_listed(cameras: &[CameraDevice], key: &str) -> bool {
 /// list means the cameras could not be listed, so the choice is kept.
 pub fn camera_present_or_default(cameras: &[CameraDevice], choice: &DeviceChoice) -> DeviceChoice {
     match choice {
-        DeviceChoice::Device(key) if !cameras.is_empty() && !camera_listed(cameras, key) => {
+        DeviceChoice::Device(key)
+            if !cameras.is_empty() && listed_camera(cameras, key).is_none() =>
+        {
             DeviceChoice::SystemDefault
         }
         _ => choice.clone(),
     }
+}
+
+/// Resolve a preview against the live list: a busy camera can disappear from
+/// a second enumeration. Read the system preference only when it is needed.
+pub fn preview_camera_key(
+    cameras: &[CameraDevice],
+    choice: &DeviceChoice,
+    preferred: impl FnOnce() -> Vec<Option<String>>,
+) -> Option<String> {
+    if let DeviceChoice::Device(key) = choice {
+        if cameras.is_empty() {
+            return Some(key.clone());
+        }
+        if let Some(camera) = listed_camera(cameras, key) {
+            return Some(camera.key.clone());
+        }
+    }
+    let keys: Vec<_> = cameras.iter().map(|camera| camera.key.clone()).collect();
+    let position = crate::camera_default::default_position(&keys, &preferred())?;
+    Some(keys[position].clone())
 }
 
 /// Whether the call report gets the missing camera line: once per change.
@@ -613,6 +635,44 @@ struct V4l2Capability {
     capabilities: u32,
     device_caps: u32,
     reserved: [u32; 3],
+}
+
+/// An ordinary selection follows the system default if missing. A preview
+/// alongside a live camera may open only the device its guard approved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CameraSelection {
+    Saved(DeviceChoice),
+    Exact(String),
+}
+
+impl From<&DeviceChoice> for CameraSelection {
+    fn from(choice: &DeviceChoice) -> Self {
+        Self::Saved(choice.clone())
+    }
+}
+
+impl CameraSelection {
+    fn resolve(self, query: impl FnOnce() -> Vec<nokhwa::utils::CameraInfo>) -> ResolvedCamera {
+        let key = match self {
+            Self::Saved(choice) => return resolve_from(&choice, query()),
+            Self::Exact(key) => key,
+        };
+        // Do not re-enumerate or reinterpret a numeric AVFoundation uniqueID.
+        #[cfg(any(windows, target_os = "macos"))]
+        let index = CameraIndex::String(key.clone());
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let index = index_for_key(&key, &[]);
+        ResolvedCamera {
+            index,
+            windows_target: key.clone(),
+            masked: vec![key.clone()],
+            check: CameraCheck {
+                capture_key: Some(key),
+                saved_missing: false,
+                cameras: Vec::new(),
+            },
+        }
+    }
 }
 
 /// The camera an open uses, the Windows tuning target, the ids an open
@@ -1224,7 +1284,7 @@ fn direct_i420(
 }
 
 pub fn start_camera(
-    choice: &DeviceChoice,
+    choice: impl Into<CameraSelection>,
     quality: VideoQuality,
     blur: Arc<BlurSettings>,
     stats: Arc<CameraCaptureStats>,
@@ -1234,7 +1294,7 @@ pub fn start_camera(
     checked: impl FnOnce(CameraCheck) + Send + 'static,
 ) -> Result<Capture> {
     start_camera_with(
-        choice,
+        choice.into(),
         quality,
         blur,
         stats,
@@ -1287,7 +1347,7 @@ fn in_autorelease_pool<T>(step: impl FnOnce() -> T) -> T {
 /// preview) never waits for a driver.
 #[allow(clippy::too_many_arguments)]
 fn start_camera_with(
-    choice: &DeviceChoice,
+    choice: CameraSelection,
     quality: VideoQuality,
     blur: Arc<BlurSettings>,
     stats: Arc<CameraCaptureStats>,
@@ -1303,7 +1363,6 @@ fn start_camera_with(
     + Send
     + 'static,
 ) -> Result<Capture> {
-    let choice = choice.clone();
     // A thread that hangs in the driver must not keep the sink (and its
     // hub) or the failure report (and the update channel) alive.
     let deliver = StopSlot::new(deliver);
@@ -1324,7 +1383,7 @@ fn start_camera_with(
             windows_target,
             masked,
             check,
-        } = resolve_from(&choice, query_infos());
+        } = choice.resolve(query_infos);
         report_check(&thread_checked, &stop, check);
         if stop.load(Ordering::SeqCst) {
             // Replaced or stopped while listing: the camera stays closed.
@@ -1711,6 +1770,20 @@ mod tests {
     }
 
     #[test]
+    fn a_guarded_preview_never_falls_back_to_the_live_camera() {
+        let selected = CameraSelection::Exact("preview".into()).resolve(|| {
+            vec![nokhwa::utils::CameraInfo::new(
+                "Live",
+                "",
+                "live",
+                CameraIndex::Index(0),
+            )]
+        });
+        assert_eq!(selected.index, CameraIndex::String("preview".into()));
+        assert_eq!(selected.check.capture_key.as_deref(), Some("preview"));
+    }
+
+    #[test]
     fn windows_opens_the_same_link_after_an_earlier_camera_disconnects() {
         let listed = |keys: &[&str]| {
             keys.iter()
@@ -1777,7 +1850,7 @@ mod tests {
         opened: std::sync::mpsc::Sender<()>,
     ) -> Capture {
         start_camera_with(
-            &saved("0x1100000046d0892"),
+            CameraSelection::Saved(saved("0x1100000046d0892")),
             VideoQuality::default(),
             Arc::new(BlurSettings::default()),
             CameraCaptureStats::new(),

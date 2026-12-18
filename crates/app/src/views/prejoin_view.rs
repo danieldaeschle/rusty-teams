@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::list_cameras;
+use calling::camera::{CameraSelection, list_cameras, preview_camera_key};
 use calling::devices::{AudioDevice, DeviceLists, list_devices, shared_factory};
 use calling::{DeviceChoice, DeviceEntry, VideoKey, VideoQuality, camera_entries};
 use gpui_kit::assets::IconName;
@@ -39,13 +39,13 @@ enum PreviewSource {
     Off,
     LiveCall,
     InUse,
-    Capture(DeviceChoice, VideoQuality),
+    Capture(CameraSelection, VideoQuality),
 }
 
 fn preview_source(
     live: Option<(&CallModel, Option<String>)>,
     camera: &DeviceChoice,
-    preferred: Option<&[Option<String>]>,
+    preferred: impl FnOnce() -> Vec<Option<String>>,
     background: &BackgroundPick,
     quality: VideoQuality,
 ) -> PreviewSource {
@@ -56,7 +56,7 @@ fn preview_source(
             // The self-view already has the live background applied.
             PreviewSource::InUse
         };
-        let Some(running) = capture_key.map(DeviceChoice::Device) else {
+        let Some(running) = capture_key else {
             // Until capture resolves, a later preference cannot identify it.
             return if model.camera == *camera {
                 shared
@@ -64,33 +64,18 @@ fn preview_source(
                 PreviewSource::InUse
             };
         };
-        if running == *camera {
+        if matches!(camera, DeviceChoice::Device(key) if *key == running) {
             return shared;
         }
-        let selected = calling::camera::camera_present_or_default(&model.cameras, camera);
-        if selected == DeviceChoice::SystemDefault {
-            // Use the live list: a busy camera can disappear from a second enumeration.
-            let keys: Vec<_> = model
-                .cameras
-                .iter()
-                .map(|camera| camera.key.clone())
-                .collect();
-            let Some(position) =
-                preferred.and_then(|ids| calling::camera_default::default_position(&keys, ids))
-            else {
-                return PreviewSource::InUse;
-            };
-            let default = DeviceChoice::Device(keys[position].clone());
-            if running == default {
-                return shared;
-            }
-        } else if calling::camera::migrated_camera_choice(&selected, &model.cameras).as_ref()
-            == Some(&running)
-        {
+        let Some(key) = preview_camera_key(&model.cameras, camera, preferred) else {
+            return PreviewSource::InUse;
+        };
+        if running == key {
             return shared;
         }
+        return PreviewSource::Capture(CameraSelection::Exact(key), quality);
     }
-    PreviewSource::Capture(camera.clone(), quality)
+    PreviewSource::Capture(camera.into(), quality)
 }
 
 pub struct PrejoinView {
@@ -101,7 +86,6 @@ pub struct PrejoinView {
     preview: CameraPreview,
     options: JoinOptions,
     cameras: Vec<DeviceEntry>,
-    preferred_camera_ids: Option<Vec<Option<String>>>,
     devices: DeviceLists,
     camera: DeviceChoice,
     input: DeviceChoice,
@@ -190,7 +174,6 @@ impl PrejoinView {
             preview,
             options,
             cameras: camera_entries(&[]),
-            preferred_camera_ids: demo.then(Vec::new),
             devices: if demo {
                 demo_devices()
             } else {
@@ -267,15 +250,9 @@ impl PrejoinView {
 
     fn load_devices(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let (cameras, preferred, devices) = cx
+            let (cameras, devices) = cx
                 .background_executor()
-                .spawn(async {
-                    (
-                        list_cameras(),
-                        calling::camera_default::preferred_ids(),
-                        list_devices(&shared_factory()),
-                    )
-                })
+                .spawn(async { (list_cameras(), list_devices(&shared_factory())) })
                 .await;
             this.update(cx, |view, cx| {
                 if let Some(camera) = view
@@ -284,7 +261,6 @@ impl PrejoinView {
                 {
                     view.camera = camera;
                 }
-                view.preferred_camera_ids = Some(preferred);
                 view.cameras = camera_entries(&cameras);
                 view.devices = devices;
                 view.sync_preview(cx);
@@ -316,7 +292,13 @@ impl PrejoinView {
                     .as_ref()
                     .map(|call| (&call.model, call.video.camera_key())),
                 &self.camera,
-                self.preferred_camera_ids.as_deref(),
+                || {
+                    if self.demo {
+                        Vec::new()
+                    } else {
+                        calling::camera_default::preferred_ids()
+                    }
+                },
                 background,
                 quality,
             )
@@ -338,7 +320,7 @@ impl PrejoinView {
         }
         match &source {
             PreviewSource::Capture(camera, quality) if !self.demo => {
-                self.preview.start(camera, *quality)
+                self.preview.start(camera.clone(), *quality)
             }
             _ => self.preview.stop(cx),
         }
@@ -757,6 +739,7 @@ impl Render for PrejoinView {
 
 #[cfg(test)]
 mod tests {
+    use calling::camera::CameraSelection;
     use calling::{CameraDevice, DeviceChoice, VideoQuality};
 
     use super::{PreviewSource, preview_source};
@@ -780,7 +763,7 @@ mod tests {
                 preview_source(
                     Some((model, Some("preferred".into()))),
                     camera,
-                    preferred,
+                    || preferred.unwrap_or_default().to_vec(),
                     &BackgroundPick::Blur,
                     VideoQuality::Auto,
                 )
@@ -789,7 +772,7 @@ mod tests {
         assert_eq!(source(&model, &preferred, Some(&ids)), PreviewSource::InUse);
         assert_eq!(
             source(&model, &first, Some(&ids)),
-            PreviewSource::Capture(first, VideoQuality::Auto)
+            PreviewSource::Capture(CameraSelection::Exact("first".into()), VideoQuality::Auto)
         );
         model.camera = preferred;
         assert_eq!(
@@ -812,7 +795,7 @@ mod tests {
             preview_source(
                 Some((&model, Some("a".into()))),
                 camera,
-                Some(&[Some("b".into())]),
+                || vec![Some("b".into())],
                 &background,
                 VideoQuality::Auto,
             )
@@ -822,7 +805,36 @@ mod tests {
         assert_eq!(source(&a, BackgroundPick::Blur), PreviewSource::InUse);
         assert_eq!(
             source(&DeviceChoice::SystemDefault, BackgroundPick::None),
-            PreviewSource::Capture(DeviceChoice::SystemDefault, VideoQuality::Auto)
+            PreviewSource::Capture(CameraSelection::Exact("b".into()), VideoQuality::Auto)
+        );
+    }
+
+    #[test]
+    fn enabling_default_preview_checks_the_current_preference_and_pins_it() {
+        let mut model = CallModel::meeting("Standup", false);
+        model.camera_on = true;
+        model.cameras = ["a", "b"]
+            .map(|key| CameraDevice {
+                key: key.into(),
+                name: key.into(),
+            })
+            .to_vec();
+        let preferred = std::cell::Cell::new("b");
+        let source = || {
+            preview_source(
+                Some((&model, Some("a".into()))),
+                &DeviceChoice::SystemDefault,
+                || vec![Some(preferred.get().into())],
+                &BackgroundPick::None,
+                VideoQuality::Auto,
+            )
+        };
+        let approved = source();
+        preferred.set("a");
+        assert_eq!(source(), PreviewSource::LiveCall);
+        assert_eq!(
+            approved,
+            PreviewSource::Capture(CameraSelection::Exact("b".into()), VideoQuality::Auto)
         );
     }
 
@@ -834,7 +846,7 @@ mod tests {
             preview_source(
                 Some((model, None)),
                 &model.camera,
-                None,
+                Vec::new,
                 &pick,
                 VideoQuality::Auto,
             )

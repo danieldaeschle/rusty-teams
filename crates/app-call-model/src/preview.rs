@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 
 use calling::background::BackgroundPicture;
 use calling::blur::BlurSettings;
-use calling::camera::{CameraCaptureStats, start_camera};
+use calling::camera::{CameraCaptureStats, CameraSelection, start_camera};
 use calling::capture::Capture;
 use calling::video_frame::picture_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
-use calling::{BackgroundChoice, CallUpdate, CameraEffects, DeviceChoice, VideoHub, VideoKey};
+use calling::{BackgroundChoice, CallUpdate, CameraEffects, VideoHub, VideoKey};
 use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -88,7 +88,7 @@ impl CameraPreview {
         self.capture.borrow().is_some()
     }
 
-    pub fn start(&mut self, choice: &DeviceChoice, quality: calling::VideoQuality) {
+    pub fn start(&mut self, choice: impl Into<CameraSelection>, quality: calling::VideoQuality) {
         self.capture.take();
         *self.failure.lock().expect("preview failure lock") = None;
         self.frames.store(0, Ordering::Relaxed);
