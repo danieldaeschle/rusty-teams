@@ -8,6 +8,7 @@ use super::LINK_AT;
 use super::MARKDOWN_INDENT;
 use super::PASTED_BULLETS;
 use super::PLAIN_LANGUAGE;
+use super::paste_colors;
 
 use std::ops::Range;
 
@@ -824,13 +825,6 @@ fn fetchable_image(src: &str) -> bool {
         .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
 }
 
-/// Channels within 16 of each other: white, grey or black. The palettes' least saturated
-/// colour, pale rose #EBD3E1, spreads 24.
-fn neutral(color: u32) -> bool {
-    let [red, green, blue] = [color >> 16, color >> 8 & 0xff, color & 0xff];
-    red.max(green).max(blue) - red.min(green).min(blue) <= 16
-}
-
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
         Draft::from_lines(&markdown_lines(text, &mut std::iter::empty()))
@@ -868,26 +862,22 @@ impl Draft {
         builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
         let images = builder.images.take().unwrap_or_default();
         let mut draft = Draft::from_lines(&builder.finish());
-        // White, grey or black is the copied page's theme, not a colour the author picked: the
-        // Teams font and highlight palettes have none. Text on a kept highlight keeps its
-        // colour, or light text on a tinted dark background would turn dark on dark.
-        draft
-            .marks
-            .retain(|mark| !matches!(mark.kind, MarkKind::Highlight(color) if neutral(color)));
-        let highlights: Vec<_> = draft
-            .marks
-            .iter()
-            .filter(|mark| matches!(mark.kind, MarkKind::Highlight(_)))
-            .map(|mark| mark.range.clone())
+        // Colours snap to the Teams palettes or go, as in the Teams compose box: a page's
+        // background is no highlight, and a dark page's light text no font colour.
+        draft.marks = std::mem::take(&mut draft.marks)
+            .into_iter()
+            .filter_map(|mut mark| {
+                mark.kind = match mark.kind {
+                    MarkKind::Color(color) => MarkKind::Color(paste_colors::text_color(color)?),
+                    MarkKind::Highlight(color) => {
+                        MarkKind::Highlight(paste_colors::highlight(color)?)
+                    }
+                    kind => kind,
+                };
+                Some(mark)
+            })
             .collect();
-        draft.marks.retain(|mark| {
-            let on_highlight = || {
-                highlights
-                    .iter()
-                    .any(|range| range.start < mark.range.end && mark.range.start < range.end)
-            };
-            !matches!(mark.kind, MarkKind::Color(color) if neutral(color) && !on_highlight())
-        });
+        draft.normalize_marks();
         let formatted = !images.is_empty()
             || draft.lines.iter().any(|kind| *kind != LineKind::Text)
             || draft.marks.iter().any(|mark| {

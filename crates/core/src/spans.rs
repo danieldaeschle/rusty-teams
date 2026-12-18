@@ -926,7 +926,7 @@ pub fn parse_color(value: &str) -> Option<u32> {
         .map(|(_, hex)| *hex)
 }
 
-const NAMED_COLORS: [(&str, u32); 14] = [
+const NAMED_COLORS: [(&str, u32); 18] = [
     ("black", 0x000000),
     ("white", 0xffffff),
     ("red", 0xff0000),
@@ -941,6 +941,11 @@ const NAMED_COLORS: [(&str, u32); 14] = [
     ("teal", 0x008080),
     ("gray", 0x808080),
     ("grey", 0x808080),
+    // The rest of Word's highlight names.
+    ("silver", 0xc0c0c0),
+    ("navy", 0x000080),
+    ("maroon", 0x800000),
+    ("olive", 0x808000),
 ];
 
 fn code_block(element: ElementRef<'_>) -> Span {

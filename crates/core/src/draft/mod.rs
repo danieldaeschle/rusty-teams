@@ -442,6 +442,7 @@ mod edits;
 mod html;
 mod lines;
 mod marks;
+mod paste_colors;
 mod shortcuts;
 
 use edits::Journal;

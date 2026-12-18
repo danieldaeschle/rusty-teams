@@ -1304,7 +1304,8 @@ fn pasted_html(html: &str) -> String {
         .to_html()
 }
 
-/// A work item link copied from a tracker page: the title's span carries the page background.
+/// A work item link copied from a tracker page: the title's span carries the page's colours.
+/// Teams drops them; the cases match what its compose box kept for the same paste.
 #[test]
 fn a_pasted_page_background_is_not_a_highlight() {
     let link = "<a href=\"https://dev.azure.com/contoso/Demo/_workitems/edit/123\">\
@@ -1313,7 +1314,10 @@ fn a_pasted_page_background_is_not_a_highlight() {
         "background-color: rgb(248, 248, 248)",
         "background: #ffffff",
         "color: #e6e6e6; background-color: #1f1f1f",
-        "color: white; background: transparent",
+        "color: #93a1a1; background-color: #002b36",
+        "color: white; background: rgba(0, 0, 0, 0)",
+        "color: #808080",
+        "background: gray; mso-highlight: gray",
     ] {
         assert_eq!(
             pasted_html(&format!(
@@ -1323,42 +1327,33 @@ fn a_pasted_page_background_is_not_a_highlight() {
             "{style}"
         );
     }
-    // White on black is page theme even inside a `<mark>`: both go, so the text stays readable.
-    assert_eq!(
-        pasted_html(&format!(
-            "{link}<mark style=\"background:#000\">\
-             <span style=\"background:#000;color:#fff\">: Example title</span></mark>"
-        )),
-        format!("{link}: Example title")
-    );
 }
 
 #[test]
-fn a_pasted_highlight_and_font_colour_stay() {
+fn pasted_colours_snap_to_the_teams_palettes() {
     let link = "<a href=\"https://example.com\">link</a> ";
-    for (html, sent) in [
+    for (style, sent) in [
+        ("background-color:#FDD472", "background-color:#FDD472;"),
+        ("background-color:#ffff00", "background-color:#E5F18F;"),
         (
-            "<span style=\"background-color:#EBD3E1\">x</span>",
-            "<span style=\"background-color:#EBD3E1;\">x</span>",
+            "background:silver;mso-highlight:silver",
+            "background-color:#C7D4E8;",
         ),
-        (
-            "<mark>x</mark>",
-            "<span style=\"background-color:#FFFF00;\">x</span>",
-        ),
-        (
-            "<span style=\"color:#B6424C;background:#fff\">x</span>",
-            "<span style=\"color:#B6424C;\">x</span>",
-        ),
-        // A tinted dark page: the background stays, so its light text must too.
-        (
-            "<span style=\"color:#93a1a1;background-color:#002b36\">x</span>",
-            "<span style=\"color:#93A1A1;\"><span style=\"background-color:#002B36;\">x</span></span>",
-        ),
+        ("color:#ff0000", "color:#CD5937;"),
+        ("color:#B6424C", "color:#B6424C;"),
     ] {
         assert_eq!(
-            pasted_html(&format!("{link}{html}")),
-            format!("<a href=\"https://example.com\">link</a> {sent}"),
-            "{html}"
+            pasted_html(&format!("{link}<span style=\"{style}\">x</span>")),
+            format!("<a href=\"https://example.com\">link</a> <span style=\"{sent}\">x</span>"),
+            "{style}"
         );
     }
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"background-color:#ffff00\">a \
+             <span style=\"background-color:#ffffff\">b</span></span>"
+        )),
+        "<a href=\"https://example.com\">link</a> \
+         <span style=\"background-color:#E5F18F;\">a b</span>"
+    );
 }
