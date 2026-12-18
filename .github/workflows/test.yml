@@ -157,6 +157,7 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -164,8 +165,29 @@ jobs:
       # After the toolchain: staging runs `cargo metadata`.
       - uses: ./.github/actions/setup-windows
 
+      # MEASUREMENT ONLY (not for merge): why does the Windows build take 20 minutes?
+      - name: Measure the build
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
+        run: |
+          echo "cache-hit: ${CACHE_HIT:-none}"
+          du -sh target 2>/dev/null || echo "no target dir"
+          start=$(date +%s)
+          cargo test --no-run --timings --config "patch.crates-io.gpui-pre-windows.path=\"$GPUI_PRE_WINDOWS_PATCHED\"" 2> "$RUNNER_TEMP/fp.log" || { tail -50 "$RUNNER_TEMP/fp.log"; exit 1; }
+          echo "build seconds: $(( $(date +%s) - start ))"
+          echo "compiled crates: $(grep -c ' Compiling ' "$RUNNER_TEMP/fp.log")"
+          echo "--- first dirty reasons"
+          grep -E "dirty|stale" "$RUNNER_TEMP/fp.log" | sed -E 's/.*(dirty|stale)/\1/' | cut -c1-220 | head -40
+          echo "--- compiled crates"
+          grep ' Compiling ' "$RUNNER_TEMP/fp.log" | sed 's/.*Compiling //' | cut -d' ' -f1 | sort | tr '\n' ' '
+          echo
+
       - name: Tests
-        run: cargo test --config "patch.crates-io.gpui-pre-windows.path=\"$GPUI_PRE_WINDOWS_PATCHED\""
+        run: |
+          start=$(date +%s)
+          cargo test --config "patch.crates-io.gpui-pre-windows.path=\"$GPUI_PRE_WINDOWS_PATCHED\""
+          echo "test seconds: $(( $(date +%s) - start ))"
 
   macos:
     name: macOS check
