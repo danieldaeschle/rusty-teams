@@ -147,6 +147,10 @@ impl History {
         }
     }
 
+    fn unroute_all(&mut self) {
+        self.logical_keys.clear();
+    }
+
     fn take(&mut self, replace_key: &str) -> Option<u32> {
         self.order.retain(|kept| kept != replace_key);
         let dbus_id = self.by_replace.remove(replace_key)?;
@@ -547,6 +551,7 @@ async fn apply_sync(
     if clear_history {
         // An id the desktop failed to close stays, so turning the switch on again retries it.
         // A desktop that fails twice in a row is not answering: stop so it cannot hold the worker.
+        history.unroute_all();
         let mut failed_in_a_row = 0;
         let deadline = Instant::now() + CLEAR_BUDGET;
         for (replace_key, dbus_id) in history.entries() {
@@ -561,7 +566,6 @@ async fn apply_sync(
                 history.take(&replace_key);
                 failed_in_a_row = 0;
             } else {
-                history.unroute(&replace_key);
                 history.defer(&replace_key);
                 failed_in_a_row += 1;
                 if failed_in_a_row == CLEAR_GIVE_UP {
@@ -848,9 +852,14 @@ mod tests {
     fn an_unrouted_entry_is_kept_for_a_retry_but_no_longer_acts() {
         let mut history = History::default();
         history.keep("conversation:a".into(), 1, "message:a".into());
+        history.keep("conversation:b".into(), 2, "message:b".into());
         history.unroute("conversation:a");
         assert_eq!(history.get("conversation:a"), Some(1));
         assert!(history.logical_key(1).is_none());
+        assert!(history.logical_key(2).is_some());
+        history.unroute_all();
+        assert!(history.logical_key(2).is_none());
+        assert_eq!(history.get("conversation:b"), Some(2));
     }
 
     #[test]
