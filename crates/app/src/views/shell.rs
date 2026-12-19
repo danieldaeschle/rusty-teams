@@ -217,12 +217,8 @@ fn watch_releases(running_tag: &'static str, cx: &mut App) {
                 release_feed::fetch_update(running_tag, include_prereleases, paths, cx)
             });
             match fetch.await {
-                Ok(Some(tag))
-                    if !cx.update(|cx| crate::linux_update::nightly(cx))
-                        && release_feed::is_prerelease_tag(&tag) =>
-                {
-                    crate::linux_update::clear_staged_prerelease();
-                }
+                Ok(Some(_))
+                    if cx.update(|cx| crate::linux_update::discard_unallowed_staged(cx)) => {}
                 Ok(Some(tag)) => {
                     log::info!("release {tag} downloaded, installs once the app is idle")
                 }

@@ -280,11 +280,59 @@ async fn download_verified(
     Ok((bytes, Some(signature)))
 }
 
+const PRERELEASE_MARKER: &str = "prerelease";
+
+fn prerelease_marker(paths: &UpdatePaths) -> std::path::PathBuf {
+    paths.version_file.with_file_name(PRERELEASE_MARKER)
+}
+
+/// Whether the staged update is a pre-release: staging noted that GitHub marks the release a
+/// pre-release, or its tag carries a pre-release suffix.
+pub fn staged_is_prerelease(paths: &UpdatePaths) -> bool {
+    prerelease_marker(paths).exists()
+        || fs::read_to_string(&paths.version_file).is_ok_and(|tag| is_prerelease_tag(tag.trim()))
+}
+
+/// Deletes the staged update, its signature and its pre-release note.
+pub fn remove_staged(paths: &UpdatePaths) {
+    let _ = fs::remove_file(&paths.version_file);
+    let _ = fs::remove_file(&paths.update_exe);
+    let _ = fs::remove_file(release_signature::signature_path(&paths.update_exe));
+    let _ = fs::remove_file(prerelease_marker(paths));
+}
+
+/// Opting out of nightlies discards a staged pre-release, whatever its tag looks like.
+/// Returns whether something was discarded.
+pub fn discard_unallowed_staged(paths: &UpdatePaths, include_prereleases: bool) -> bool {
+    if include_prereleases || !staged_is_prerelease(paths) {
+        return false;
+    }
+    remove_staged(paths);
+    true
+}
+
+/// A newer release a previous run downloaded but did not install. A staged update that is not
+/// newer, or from a channel the user left, is deleted.
+pub fn staged_update(
+    paths: &UpdatePaths,
+    running_tag: &str,
+    include_prereleases: bool,
+) -> Option<String> {
+    let tag = fs::read_to_string(&paths.version_file).ok()?;
+    let tag = tag.trim();
+    if (include_prereleases || !staged_is_prerelease(paths)) && is_newer(tag, running_tag) {
+        return Some(tag.to_owned());
+    }
+    remove_staged(paths);
+    None
+}
+
 fn stage(
     paths: &UpdatePaths,
     tag: &str,
     bytes: &[u8],
     signature: Option<&str>,
+    prerelease: bool,
 ) -> Result<(), String> {
     let directory = paths
         .update_exe
@@ -292,6 +340,7 @@ fn stage(
         .ok_or_else(|| "no update directory".to_owned())?;
     fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let _ = fs::remove_file(&paths.version_file);
+    let _ = fs::remove_file(prerelease_marker(paths));
     let partial = partial_path(&paths.update_exe);
     fs::write(&partial, bytes).map_err(|error| error.to_string())?;
     #[cfg(unix)]
@@ -306,6 +355,9 @@ fn stage(
     if let Some(signature) = signature {
         fs::write(&signature_file, signature).map_err(|error| error.to_string())?;
     }
+    if prerelease {
+        fs::write(prerelease_marker(paths), "").map_err(|error| error.to_string())?;
+    }
     fs::write(&paths.version_file, tag).map_err(|error| error.to_string())
 }
 
@@ -316,6 +368,25 @@ pub struct AvailableUpdate {
     pub asset: ReleaseAsset,
     pub signature_url: Option<String>,
     pub tag_signature_url: Option<String>,
+    /// GitHub marks the release a pre-release, or its tag says so. Staging keeps this, so opting
+    /// out of nightlies also discards a pre-release whose tag has no suffix.
+    pub prerelease: bool,
+}
+
+impl AvailableUpdate {
+    fn of(release: &Release, asset: &ReleaseAsset) -> Self {
+        AvailableUpdate {
+            tag: release.tag_name.clone(),
+            asset: asset.clone(),
+            signature_url: signature_asset(release, asset, release_signature::SIGNATURE_SUFFIX),
+            tag_signature_url: signature_asset(
+                release,
+                asset,
+                release_signature::TAG_SIGNATURE_SUFFIX,
+            ),
+            prerelease: release.prerelease || is_prerelease_tag(&release.tag_name),
+        }
+    }
 }
 
 type HttpClient = std::sync::Arc<dyn gpui_kit::http_client::HttpClient>;
@@ -383,24 +454,8 @@ pub fn find_update(
         let releases: Vec<Release> =
             serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
                 .map_err(|error| error.to_string())?;
-        Ok(
-            newest_update(running_tag, include_prereleases, &releases).map(|(release, asset)| {
-                AvailableUpdate {
-                    tag: release.tag_name.clone(),
-                    asset: asset.clone(),
-                    signature_url: signature_asset(
-                        release,
-                        asset,
-                        release_signature::SIGNATURE_SUFFIX,
-                    ),
-                    tag_signature_url: signature_asset(
-                        release,
-                        asset,
-                        release_signature::TAG_SIGNATURE_SUFFIX,
-                    ),
-                }
-            }),
-        )
+        Ok(newest_update(running_tag, include_prereleases, &releases)
+            .map(|(release, asset)| AvailableUpdate::of(release, asset)))
     })
 }
 
@@ -418,7 +473,13 @@ pub fn download_update(
             return Ok(());
         }
         let (bytes, signature) = download_verified(&client, &update, Some(&progress)).await?;
-        stage(&paths, &update.tag, &bytes, signature.as_deref())
+        stage(
+            &paths,
+            &update.tag,
+            &bytes,
+            signature.as_deref(),
+            update.prerelease,
+        )
     })
 }
 
@@ -439,7 +500,13 @@ pub fn fetch_update(
             return Ok(None);
         }
         let (bytes, signature) = download_verified(&client, &update, None).await?;
-        stage(&paths, &update.tag, &bytes, signature.as_deref())?;
+        stage(
+            &paths,
+            &update.tag,
+            &bytes,
+            signature.as_deref(),
+            update.prerelease,
+        )?;
         Ok(Some(update.tag))
     })
 }
@@ -640,7 +707,7 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(pair.sign(EXECUTABLE_MAGIC).as_ref());
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
-        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, Some(&signature)).unwrap();
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, Some(&signature), false).unwrap();
         let verify =
             |file: &std::path::Path| release_signature::verify_file_with_keys(file, &[key]);
         assert!(already_staged_with_verifier(&paths, "v0.2.0", verify));
@@ -657,10 +724,82 @@ mod tests {
             asset: release("v0.2.0", false).assets.remove(0),
             signature_url: None,
             tag_signature_url: None,
+            prerelease: false,
         };
         let client = cx.update(|cx| cx.http_client());
         let error = download_verified(&client, &update, None).await.unwrap_err();
         assert!(error.contains("no release verification key"));
+    }
+
+    /// A release GitHub marks `prerelease: true` whose tag has no suffix, picked while "Receive
+    /// nightly builds" is on. The user turns the option off while it downloads.
+    #[test]
+    fn opting_out_while_a_flagged_prerelease_downloads_discards_it_for_good() {
+        let releases = [release("v0.3.0", true), release("v0.2.0", false)];
+        let running = "v0.1.0";
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+
+        // Release selection while opted in picks the flagged release.
+        let (release, asset) = newest_update(running, true, &releases).unwrap();
+        let update = AvailableUpdate::of(release, asset);
+        assert_eq!(update.tag, "v0.3.0");
+        assert!(!is_prerelease_tag(&update.tag));
+        assert!(update.prerelease);
+
+        // The download finishes after the opt-out: staging keeps the pre-release note ...
+        stage(
+            &paths,
+            &update.tag,
+            EXECUTABLE_MAGIC,
+            None,
+            update.prerelease,
+        )
+        .unwrap();
+        assert!(already_staged(&paths, "v0.3.0"));
+        assert!(staged_is_prerelease(&paths));
+
+        // ... so the opted-out handoff discards it instead of offering or installing it.
+        assert!(discard_unallowed_staged(&paths, false));
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
+        assert!(!already_staged(&paths, "v0.3.0"));
+
+        // After a restart nothing staged is offered, and the opted-out feed picks the stable one.
+        assert_eq!(staged_update(&paths, running, false), None);
+        let (release, asset) = newest_update(running, false, &releases).unwrap();
+        assert_eq!(AvailableUpdate::of(release, asset).tag, "v0.2.0");
+        assert!(!AvailableUpdate::of(release, asset).prerelease);
+    }
+
+    #[test]
+    fn a_staged_flagged_prerelease_is_dropped_at_the_next_start_once_nightlies_are_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        stage(&paths, "v0.3.0", EXECUTABLE_MAGIC, None, true).unwrap();
+
+        // Still opted in: it stays offered.
+        assert_eq!(
+            staged_update(&paths, "v0.1.0", true).as_deref(),
+            Some("v0.3.0")
+        );
+        assert!(paths.update_exe.exists());
+
+        // Opted out before the restart: it is deleted, and stays gone when nightlies return.
+        assert_eq!(staged_update(&paths, "v0.1.0", false), None);
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
+        assert!(!staged_is_prerelease(&paths));
+        assert_eq!(staged_update(&paths, "v0.1.0", true), None);
+
+        // A stable staged release survives opting out, and one that is not newer never stays.
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None, false).unwrap();
+        assert!(!discard_unallowed_staged(&paths, false));
+        assert_eq!(
+            staged_update(&paths, "v0.1.0", false).as_deref(),
+            Some("v0.2.0")
+        );
+        assert_eq!(staged_update(&paths, "v0.2.0", false), None);
     }
 
     #[test]
@@ -668,7 +807,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
         assert!(!already_staged(&paths, "v0.2.0"));
-        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None).unwrap();
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None, false).unwrap();
         assert_eq!(fs::read(&paths.update_exe).unwrap(), EXECUTABLE_MAGIC);
         #[cfg(unix)]
         {
