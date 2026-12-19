@@ -102,12 +102,13 @@ pub fn parse_language_settings(body: &Value) -> Result<LanguageSettings> {
         .and_then(Value::as_object)
         .ok_or_else(|| Error::UnexpectedAnswer("no language settings".into()))?;
     // An account that never saved language settings answers `{"userLanguageAccountSettings": {}}`.
+    // Any other section without a value is not an answer, so cached settings are kept.
     let unset = Map::new();
     let value = match section.get("value") {
-        None | Some(Value::Null) => &unset,
-        Some(value) => value
-            .as_object()
-            .ok_or_else(|| Error::UnexpectedAnswer("no language settings".into()))?,
+        None if section.is_empty() => &unset,
+        Some(Value::Null) => &unset,
+        Some(Value::Object(value)) => value,
+        _ => return Err(Error::UnexpectedAnswer("no language settings".into())),
     };
     let locale = |pointer: &str| {
         value
@@ -346,10 +347,13 @@ mod tests {
                 LanguageSettings::default()
             );
         }
-        assert!(parse_language_settings(&json!({"userLanguageAccountSettings": null})).is_err());
-        assert!(
-            parse_language_settings(&json!({"userLanguageAccountSettings": {"value": 1}})).is_err()
-        );
+        for body in [
+            json!({"userLanguageAccountSettings": null}),
+            json!({"userLanguageAccountSettings": {"value": 1}}),
+            json!({"userLanguageAccountSettings": {"error": "busy"}}),
+        ] {
+            assert!(parse_language_settings(&body).is_err(), "{body}");
+        }
     }
 
     #[test]
