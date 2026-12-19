@@ -67,14 +67,14 @@ impl AppState {
     pub fn rename_section(
         &mut self,
         folder_id: &str,
-        name: &str,
-        emoji: Option<&str>,
+        name: Option<&str>,
+        emoji: Option<Option<&str>>,
         cx: &mut Context<Self>,
     ) {
         let change = FolderChange::Rename {
             folder_id: folder_id.to_owned(),
-            name: name.to_owned(),
-            emoji: emoji.filter(|id| !id.is_empty()).map(str::to_owned),
+            name: name.map(str::to_owned),
+            emoji: emoji.map(|emoji| emoji.filter(|id| !id.is_empty()).map(str::to_owned)),
         };
         self.change_sections(change, "sidebar.rename_section", cx);
     }

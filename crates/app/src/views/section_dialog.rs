@@ -15,7 +15,7 @@ use crate::data::section_icon;
 use crate::emoji;
 use crate::emoticons;
 use crate::i18n::tr;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 
 const DIALOG_WIDTH: f32 = 380.;
 const ICON_BUTTON: f32 = 32.;
@@ -157,13 +157,21 @@ impl SectionNameForm {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::Change) {
-            self.rows = emoji_rows(emoji_choices(&self.query.read(cx).value()));
-            self.reset_scroll();
-            cx.notify();
+        match event {
+            InputEvent::Change => {
+                self.rows = emoji_rows(emoji_choices(&self.query.read(cx).value()));
+                self.reset_scroll();
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {
+                if let Some(glyph) = self.rows.first().and_then(|row| row.first()).copied() {
+                    self.choose_emoji(glyph, window, cx);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -219,8 +227,21 @@ impl SectionNameForm {
         let emoji = self.emoji.clone();
         self.state.update(cx, |state, cx| match target {
             SectionNameTarget::New => state.create_section(&name, emoji.as_deref(), cx),
-            SectionNameTarget::Rename { folder_id, .. } => {
-                state.rename_section(&folder_id, &name, emoji.as_deref(), cx)
+            SectionNameTarget::Rename {
+                folder_id,
+                name: original_name,
+                emoji: original_emoji,
+            } => {
+                let normalized_emoji = emoji.filter(|id| !id.is_empty());
+                let original_emoji = original_emoji.filter(|id| !id.is_empty());
+                let name = (name != original_name).then_some(name);
+                let emoji = (normalized_emoji != original_emoji).then_some(normalized_emoji);
+                state.rename_section(
+                    &folder_id,
+                    name.as_deref(),
+                    emoji.as_ref().map(|emoji| emoji.as_deref()),
+                    cx,
+                );
             }
         });
         true
@@ -329,9 +350,7 @@ impl SectionNameForm {
             .gap(px(6.))
             .p(px(8.))
             .rounded(px(8.))
-            .border_1()
-            .border_color(theme::border())
-            .bg(theme::surface_raised())
+            .flyout_surface()
             .capture_action(cx.listener(|form, _: &Escape, window, cx| {
                 form.close_picker(window, cx);
                 cx.stop_propagation();
