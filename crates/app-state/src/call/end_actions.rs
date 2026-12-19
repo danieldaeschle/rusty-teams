@@ -22,13 +22,14 @@ impl AppState {
         };
         cx.emit(AppEvent::Call);
         cx.notify();
+        let kept = screen.clone();
         match (screen.kind, screen.meeting_target, screen.conversation_id) {
             (CallKind::Test, _, _) => self.start_test_call(cx),
             (CallKind::Meeting, Some(target), _)
                 if real_post(target.message_id.as_deref()).is_none()
                     && target.meeting_data.is_none() =>
             {
-                self.rejoin_without_post(target, screen.title, cx)
+                self.rejoin_without_post(target, screen.title, kept, cx)
             }
             (CallKind::Meeting, Some(target), _) => self.join_moved_call(
                 PendingMove {
@@ -57,6 +58,7 @@ impl AppState {
         &mut self,
         target: MeetingTarget,
         title: String,
+        screen: CallEndScreen,
         cx: &mut Context<Self>,
     ) {
         if let Some(running) = self.organizer_running_meeting(&target) {
@@ -100,12 +102,19 @@ impl AppState {
                         state.rejoin_meeting(target, title, cx);
                     }
                     // Without knowing whether our meeting still runs, joining could start a
-                    // second one.
-                    Err(_) => state.raise_notice(
-                        app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
-                        None,
-                        cx,
-                    ),
+                    // second one. The end screen comes back so Retry stays at hand.
+                    Err(_) => {
+                        state.raise_notice(
+                            app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                            None,
+                            cx,
+                        );
+                        if state.call_end.is_none() {
+                            state.call_end = Some(screen);
+                            cx.emit(AppEvent::Call);
+                            cx.notify();
+                        }
+                    }
                 }
             })
             .ok();
