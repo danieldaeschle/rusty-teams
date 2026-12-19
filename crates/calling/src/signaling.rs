@@ -62,7 +62,6 @@ const CALL_LINK_NAMES: [&str; 5] = [
     "redirection",
     "end",
 ];
-const AUDIO_MODALITIES: [&str; 1] = ["Audio"];
 pub(crate) const MEETING_MESSAGE_ID: &str = "0";
 const RAISE_HANDS: &str = "raiseHands";
 const CANCEL_CODE: i64 = 487;
@@ -1446,13 +1445,17 @@ pub fn escalation_answer_body(
     callbacks: &CallbackLinks,
     answer_sdp: &str,
     media_leg_id: &str,
+    sharing: bool,
 ) -> Value {
     // A mixer re-offer during hold must not advertise Audio alongside an
-    // answer with every media direction inactive.
-    let modalities: &[&str] = if crate::hold::is_hold(answer_sdp).unwrap_or(false) {
-        &[]
+    // answer with every media direction inactive. Otherwise, like the Teams web
+    // client, a media answer says we view screen shares, or that we share while
+    // our own share runs. Without `ScreenViewer` the mixer accepts a screen
+    // source request but forwards no screen video.
+    let modalities = if crate::hold::is_hold(answer_sdp).unwrap_or(false) {
+        Vec::new()
     } else {
-        &AUDIO_MODALITIES
+        crate::hold::offer_modalities(false, sharing)
     };
     json!({
         "mediaAnswer": {
@@ -2408,16 +2411,42 @@ mod tests {
                 .ends_with("/call/rejection/")
         );
         let active = "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\n";
-        let answer = escalation_answer_body(&from, &callbacks, active, "AB");
-        assert_eq!(answer["mediaAnswer"]["callModalities"], json!(["Audio"]));
-        let held =
-            escalation_answer_body(&from, &callbacks, &crate::hold::all_inactive(active), "AB");
+        let answer = escalation_answer_body(&from, &callbacks, active, "AB", false);
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenViewer"])
+        );
+        let held = escalation_answer_body(
+            &from,
+            &callbacks,
+            &crate::hold::all_inactive(active),
+            "AB",
+            false,
+        );
         assert_eq!(held["mediaAnswer"]["callModalities"], json!([]));
         assert!(
             answer["mediaAnswer"]["links"]["mediaAcknowledgement"]
                 .as_str()
                 .unwrap()
                 .ends_with("/call/mediaAcknowledgement/")
+        );
+    }
+
+    #[test]
+    fn an_escalation_answer_says_it_views_screen_shares() {
+        let answer = escalation_answer_body(&from(), &callbacks(), "v=0\r\n", "AB", false);
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenViewer"])
+        );
+    }
+
+    #[test]
+    fn an_escalation_answer_while_we_share_says_it_shares() {
+        let answer = escalation_answer_body(&from(), &callbacks(), "v=0\r\n", "AB", true);
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenSharer"])
         );
     }
 
