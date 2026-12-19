@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -67,7 +67,7 @@ fn emoji_choices(query: &str) -> Vec<&'static str> {
     let found: Vec<&'static str> = if query.is_empty() {
         emoji::glyphs().collect()
     } else {
-        emoji::search(query, &[], 120)
+        emoji::search(query, &[], usize::MAX)
             .into_iter()
             .map(|found| found.glyph)
             .collect()
@@ -75,9 +75,15 @@ fn emoji_choices(query: &str) -> Vec<&'static str> {
     let mut seen = HashSet::new();
     found
         .into_iter()
-        .filter(|glyph| emoticons::resolve(None, glyph).is_some())
+        .filter(|glyph| chatsvc::emotion_key(glyph).is_some())
         .filter(|glyph| seen.insert(*glyph))
         .collect()
+}
+
+fn team_emoji_id(glyph: &str) -> Option<String> {
+    chatsvc::emotion_key(glyph)
+        .map(str::to_owned)
+        .or_else(|| emoticons::resolve(None, glyph).map(|resolved| resolved.emoticon.id.to_owned()))
 }
 
 fn emoji_rows(choices: Vec<&'static str>) -> Vec<Vec<&'static str>> {
@@ -95,6 +101,7 @@ struct SectionNameForm {
     picker_open: bool,
     query: Entity<InputState>,
     rows: Vec<Vec<&'static str>>,
+    scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -129,6 +136,7 @@ impl SectionNameForm {
             picker_open: false,
             query,
             rows: emoji_rows(emoji_choices("")),
+            scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -154,32 +162,53 @@ impl SectionNameForm {
     ) {
         if matches!(event, InputEvent::Change) {
             self.rows = emoji_rows(emoji_choices(&self.query.read(cx).value()));
+            self.reset_scroll();
             cx.notify();
         }
     }
 
+    fn reset_scroll(&self) {
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(Point::default());
+    }
+
     fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker_open {
+            self.close_picker(window, cx);
+            return;
+        }
         self.picker_open = true;
         self.rows = emoji_rows(emoji_choices(&self.query.read(cx).value()));
+        self.reset_scroll();
         self.query.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
-    fn choose_emoji(&mut self, glyph: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(resolved) = emoticons::resolve(None, glyph) else {
-            return;
-        };
-        self.emoji = Some(resolved.emoticon.id.to_owned());
+    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker_open = false;
         self.rows = emoji_rows(emoji_choices(""));
+        self.reset_scroll();
         self.query
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.picker_open = false;
+        self.name.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
-    fn remove_emoji(&mut self, cx: &mut Context<Self>) {
+    fn choose_emoji(&mut self, glyph: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = team_emoji_id(glyph) else {
+            return;
+        };
+        self.emoji = Some(id);
+        self.close_picker(window, cx);
+    }
+
+    fn remove_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.emoji = None;
-        cx.notify();
+        self.close_picker(window, cx);
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) -> bool {
@@ -198,7 +227,7 @@ impl SectionNameForm {
     }
 
     fn icon_button(&self, form: Entity<Self>) -> impl IntoElement {
-        let has_emoji = self.emoji.is_some();
+        let has_emoji = self.emoji.as_deref().is_some_and(|id| !id.is_empty());
         let glyph = section_icon(self.emoji.as_deref());
         let tooltip = if has_emoji {
             tr("section_dialog.icon_menu_header")
@@ -240,8 +269,8 @@ impl SectionNameForm {
                     let remove_form = menu_form.clone();
                     menu = menu.item(
                         PopupMenuItem::new(tr("section_dialog.icon_remove")).on_click(
-                            move |_, _, cx| {
-                                remove_form.update(cx, |form, cx| form.remove_emoji(cx));
+                            move |_, window, cx| {
+                                remove_form.update(cx, |form, cx| form.remove_emoji(window, cx));
                             },
                         ),
                     );
@@ -289,8 +318,10 @@ impl SectionNameForm {
                 },
             ),
         )
+        .track_scroll(&self.scroll)
         .w_full()
         .h(px(EMOJI_GRID_HEIGHT));
+        let form = cx.entity();
         v_flex()
             .id("section-emoji-picker")
             .debug_selector(|| "section-emoji-picker".into())
@@ -301,12 +332,31 @@ impl SectionNameForm {
             .border_1()
             .border_color(theme::border())
             .bg(theme::surface_raised())
+            .capture_action(cx.listener(|form, _: &Escape, window, cx| {
+                form.close_picker(window, cx);
+                cx.stop_propagation();
+            }))
             .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(tr("section_dialog.icon_menu_header")),
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(tr("section_dialog.icon_menu_header")),
+                    )
+                    .child(
+                        Button::new("section-emoji-close")
+                            .ghost()
+                            .size(px(22.))
+                            .p_0()
+                            .icon(IconName::X)
+                            .on_click(move |_, window, cx| {
+                                form.update(cx, |form, cx| form.close_picker(window, cx));
+                            }),
+                    ),
             )
             .child(
                 div()
@@ -393,12 +443,19 @@ pub fn open_section_name_dialog(
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_section_name, emoji_choices, emoji_rows};
+    use super::{clean_section_name, emoji_choices, emoji_rows, team_emoji_id};
 
     #[test]
     fn section_names_are_trimmed_and_never_empty() {
         assert_eq!(clean_section_name("  Todo "), Some("Todo".to_owned()));
         assert_eq!(clean_section_name("   "), None);
+    }
+
+    #[test]
+    fn picked_emoji_uses_the_primary_teams_icon_id() {
+        assert_eq!(team_emoji_id("\u{1f44d}").as_deref(), Some("like"));
+        assert_eq!(team_emoji_id("\u{1f44b}").as_deref(), Some("hi"));
+        assert_eq!(team_emoji_id("\u{1f680}").as_deref(), Some("launch"));
     }
 
     #[test]

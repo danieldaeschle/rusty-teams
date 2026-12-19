@@ -28,7 +28,7 @@ async fn main() {
     let before = pins.folders().await.expect("folders");
     println!("# before: {} folders", before.folders.len());
 
-    let created = match pins.create_folder(TEST_NAME).await {
+    let created = match pins.create_folder(TEST_NAME, None).await {
         Ok(folders) => folders,
         Err(error) => return println!("# create failed: {}", short(error)),
     };
@@ -41,7 +41,7 @@ async fn main() {
         position(&created, &folder_id)
     );
 
-    match pins.rename_folder(&folder_id, RENAMED).await {
+    match pins.rename_folder(&folder_id, RENAMED, None).await {
         Ok(folders) => println!(
             "# rename ok: name now '{}'",
             test_folder_id(&folders, RENAMED).map_or("missing", |_| RENAMED)

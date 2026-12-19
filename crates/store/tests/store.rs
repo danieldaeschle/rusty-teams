@@ -2362,6 +2362,39 @@ fn a_chat_keeps_the_older_page_link_of_the_chat_service() {
 }
 
 #[test]
+fn migration_to_v39_keeps_existing_folders_without_an_icon() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .replace_folders(
+                &[FolderRecord {
+                    id: "work".into(),
+                    name: "Work".into(),
+                    kind: "UserCreated".into(),
+                    expanded: true,
+                    conversation_ids: Vec::new(),
+                    emoji: None,
+                }],
+                &[],
+            )
+            .unwrap();
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("ALTER TABLE folders DROP COLUMN emoji; PRAGMA user_version = 38")
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let folders = store.folders().unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].name, "Work");
+    assert_eq!(folders[0].emoji, None);
+    assert_eq!(store.schema_version().unwrap(), store::latest_version());
+}
+
+#[test]
 fn migration_to_v38_forgets_the_time_of_lines_older_code_could_not_read() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("old.sqlite3");

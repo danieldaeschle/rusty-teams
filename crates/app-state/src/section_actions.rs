@@ -59,7 +59,7 @@ impl AppState {
     pub fn create_section(&mut self, name: &str, emoji: Option<&str>, cx: &mut Context<Self>) {
         let change = FolderChange::Create {
             name: name.to_owned(),
-            emoji: emoji.map(str::to_owned),
+            emoji: emoji.filter(|id| !id.is_empty()).map(str::to_owned),
         };
         self.change_sections(change, "sidebar.new_section", cx);
     }
@@ -74,7 +74,7 @@ impl AppState {
         let change = FolderChange::Rename {
             folder_id: folder_id.to_owned(),
             name: name.to_owned(),
-            emoji: emoji.map(str::to_owned),
+            emoji: emoji.filter(|id| !id.is_empty()).map(str::to_owned),
         };
         self.change_sections(change, "sidebar.rename_section", cx);
     }
