@@ -2,7 +2,8 @@
 //!
 //! The server advertises the event types the MCP connection can watch from the in-memory AgentHub
 //! and lets a client pull occurrences with `events/poll`. Poll mode is stateless on the server:
-//! the cursor is the hub's event sequence number, and `events/list` describes the payloads.
+//! cursors are opaque tokens over the hub's event sequence, and `events/list` describes the
+//! payloads.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -12,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::hub::{AgentHub, Event, EventKind};
+use crate::hub::{AgentHub, Event, EventKind, EventVisibility};
 
 pub const EVENTS_EXTENSION: &str = "io.modelcontextprotocol/events";
 const NOT_FOUND_CODE: i32 = -32023;
@@ -479,31 +480,59 @@ pub fn poll_result_for(
             now.checked_sub_signed(age)
                 .unwrap_or(DateTime::<Utc>::MIN_UTC)
         });
-    let (raw, raw_next, mut truncated) = hub.events_since(since);
+    let (scanned, mut truncated) = hub.events_since(since);
     let mut matching = Vec::new();
-    for event in raw {
+    let mut next_seq = since;
+    for item in scanned {
+        let event = item.event;
         if kind_name(&event.kind) != event_type.kind {
-            continue;
-        }
-        if let EventKind::FreeWritingChanged {
-            conversation_id,
-            closes_access: true,
-            ..
-        } = &event.kind
-            && !hub.conversation_authorized(conversation_id)
-        {
+            next_seq = event.seq;
             continue;
         }
         if conversation_id
             .as_deref()
             .is_some_and(|wanted| event.kind.conversation_id() != wanted)
         {
+            next_seq = event.seq;
             continue;
+        }
+        match item.visibility {
+            EventVisibility::Hidden => {
+                next_seq = event.seq;
+                continue;
+            }
+            EventVisibility::Unknown => {
+                // Fail closed for this in-scope occurrence, but leave it pending so a retry can
+                // deliver it once the lookup succeeds. Report the incomplete scan.
+                truncated = true;
+                break;
+            }
+            EventVisibility::Visible => {}
+        }
+        if let EventKind::FreeWritingChanged {
+            conversation_id,
+            closes_access: true,
+            ..
+        } = &event.kind
+        {
+            match hub.conversation_access(conversation_id) {
+                Ok(true) => {}
+                Ok(false) => {
+                    next_seq = event.seq;
+                    continue;
+                }
+                Err(()) => {
+                    truncated = true;
+                    break;
+                }
+            }
         }
         if cutoff.is_some_and(|cutoff| event.at < cutoff) {
             truncated = true;
+            next_seq = event.seq;
             continue;
         }
+        next_seq = event.seq;
         matching.push(event);
     }
     let limit = params
@@ -511,11 +540,9 @@ pub fn poll_result_for(
         .unwrap_or(DEFAULT_MAX_EVENTS)
         .min(MAX_MAX_EVENTS);
     let has_more = matching.len() > limit;
-    let next_seq = if has_more {
-        matching[limit - 1].seq
-    } else {
-        raw_next
-    };
+    if has_more {
+        next_seq = matching[limit - 1].seq;
+    }
     matching.truncate(limit);
     Ok(poll_result(
         matching,
