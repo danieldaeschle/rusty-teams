@@ -483,6 +483,7 @@ pub fn poll_result_for(
     let (scanned, mut truncated) = hub.events_since(since);
     let mut matching = Vec::new();
     let mut next_seq = since;
+    let mut first_expired_seq = None;
     for item in scanned {
         let event = item.event;
         if kind_name(&event.kind) != event_type.kind {
@@ -493,6 +494,13 @@ pub fn poll_result_for(
             .as_deref()
             .is_some_and(|wanted| event.kind.conversation_id() != wanted)
         {
+            next_seq = event.seq;
+            continue;
+        }
+        if cutoff.is_some_and(|cutoff| event.at < cutoff) {
+            // Expired occurrences never block replay behind a lookup failure. Truncation is
+            // decided later against the final cursor, after capping.
+            first_expired_seq.get_or_insert(event.seq);
             next_seq = event.seq;
             continue;
         }
@@ -527,11 +535,6 @@ pub fn poll_result_for(
                 }
             }
         }
-        if cutoff.is_some_and(|cutoff| event.at < cutoff) {
-            truncated = true;
-            next_seq = event.seq;
-            continue;
-        }
         next_seq = event.seq;
         matching.push(event);
     }
@@ -544,6 +547,9 @@ pub fn poll_result_for(
         next_seq = matching[limit - 1].seq;
     }
     matching.truncate(limit);
+    if first_expired_seq.is_some_and(|seq| seq <= next_seq) {
+        truncated = true;
+    }
     Ok(poll_result(
         matching,
         event_type.name,
@@ -793,6 +799,59 @@ mod tests {
         .0;
         assert!(second["events"].as_array().unwrap().is_empty());
         assert_eq!(second["truncated"], false);
+    }
+
+    #[test]
+    fn age_truncation_only_counts_expired_events_passed_by_the_cursor() {
+        let hub = hub();
+        let start = hub.events_cursor();
+        let now = Utc::now() + chrono::Duration::seconds(2);
+        hub.message_arrived("c1", "fresh-1", false, now, None, "one");
+        hub.message_arrived("c1", "fresh-2", false, now, None, "two");
+        hub.message_arrived("c1", "fresh-3", false, now, None, "three");
+        hub.message_arrived(
+            "c1",
+            "expired",
+            false,
+            now - chrono::Duration::seconds(120),
+            None,
+            "old",
+        );
+        let first = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": cursor_from_seq(hub.events_epoch(), start),
+                "maxEvents": 2,
+                "maxAgeMs": 60_000
+            }),
+            now,
+        )
+        .unwrap()
+        .0;
+        let events = first["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["data"]["message_id"], "fresh-1");
+        assert_eq!(events[1]["data"]["message_id"], "fresh-2");
+        assert_eq!(first["hasMore"], true);
+        assert_eq!(first["truncated"], false);
+        let second = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": first["cursor"],
+                "maxEvents": 2,
+                "maxAgeMs": 60_000
+            }),
+            now,
+        )
+        .unwrap()
+        .0;
+        let second_events = second["events"].as_array().unwrap();
+        assert_eq!(second_events.len(), 1);
+        assert_eq!(second_events[0]["data"]["message_id"], "fresh-3");
+        assert_eq!(second["hasMore"], false);
+        assert_eq!(second["truncated"], true);
     }
 
     #[test]
