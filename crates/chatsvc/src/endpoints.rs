@@ -93,9 +93,8 @@ impl ServiceEndpoints {
     /// regional service base. Non-default URLs (Graph, SharePoint, explicit custom regions, etc.)
     /// are returned unchanged.
     pub fn rewrite_url(&self, url: &str) -> String {
-        let pairs: [(&str, &str); 7] = [
+        let pairs: [(&str, &str); 6] = [
             (DEFAULT_MIDDLE_TIER, &self.middle_tier),
-            (DEFAULT_MIDDLE_TIER_LEGACY, &self.middle_tier),
             (DEFAULT_CSA, &self.csa),
             (DEFAULT_CHATSVC, &self.chatsvc),
             (DEFAULT_NSS, &self.nss),
@@ -109,6 +108,13 @@ impl ServiceEndpoints {
                 return format!("{target}{rest}");
             }
         }
+        // Only rewrite the legacy teams.microsoft.com MT host when discovery moved off the commercial default.
+        if self.middle_tier != DEFAULT_MIDDLE_TIER
+            && let Some(rest) = url.strip_prefix(DEFAULT_MIDDLE_TIER_LEGACY)
+            && (rest.is_empty() || rest.starts_with(['/', '?']))
+        {
+            return format!("{}{rest}", self.middle_tier);
+        }
         url.to_owned()
     }
 
@@ -118,13 +124,44 @@ impl ServiceEndpoints {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DiscoveredUrl {
+    url: String,
+    explicit: bool,
+}
+
+impl DiscoveredUrl {
+    fn explicit(url: String) -> Self {
+        DiscoveredUrl {
+            url,
+            explicit: true,
+        }
+    }
+
+    fn inferred(url: String) -> Self {
+        DiscoveredUrl {
+            url,
+            explicit: false,
+        }
+    }
+
+    fn merge(new: Option<Self>, previous: Option<&Self>) -> Option<Self> {
+        match (new, previous) {
+            (Some(new), Some(prev)) if !new.explicit && prev.explicit => Some(prev.clone()),
+            (Some(new), _) => Some(new),
+            (None, Some(prev)) => Some(prev.clone()),
+            (None, None) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct DiscoveredFields {
     middle_tier: Option<String>,
-    csa: Option<String>,
+    csa: Option<DiscoveredUrl>,
     chatsvc: Option<String>,
-    nss: Option<String>,
-    fabric: Option<String>,
+    nss: Option<DiscoveredUrl>,
+    fabric: Option<DiscoveredUrl>,
     ams: Option<String>,
     urlp: Option<String>,
     registrar: Option<String>,
@@ -156,14 +193,14 @@ impl DiscoveredFields {
     }
 
     fn merge_over(self, previous: &DiscoveredFields) -> DiscoveredFields {
-        // Newer explicit service bases replace earlier inferred ones, while active
-        // stateful routes (presence, trouter_host) stay pinned once discovered.
+        // Explicit service bases replace earlier inferred ones, inferred retries never
+        // overwrite explicit bases, and active stateful routes (presence, trouter_host) stay pinned.
         DiscoveredFields {
             middle_tier: self.middle_tier.or_else(|| previous.middle_tier.clone()),
-            csa: self.csa.or_else(|| previous.csa.clone()),
+            csa: DiscoveredUrl::merge(self.csa, previous.csa.as_ref()),
             chatsvc: self.chatsvc.or_else(|| previous.chatsvc.clone()),
-            nss: self.nss.or_else(|| previous.nss.clone()),
-            fabric: self.fabric.or_else(|| previous.fabric.clone()),
+            nss: DiscoveredUrl::merge(self.nss, previous.nss.as_ref()),
+            fabric: DiscoveredUrl::merge(self.fabric, previous.fabric.as_ref()),
             ams: self.ams.or_else(|| previous.ams.clone()),
             urlp: self.urlp.or_else(|| previous.urlp.clone()),
             registrar: self.registrar.or_else(|| previous.registrar.clone()),
@@ -176,10 +213,10 @@ impl DiscoveredFields {
         let defaults = ServiceEndpoints::default();
         ServiceEndpoints {
             middle_tier: self.middle_tier.unwrap_or(defaults.middle_tier),
-            csa: self.csa.unwrap_or(defaults.csa),
+            csa: self.csa.map(|v| v.url).unwrap_or(defaults.csa),
             chatsvc: self.chatsvc.unwrap_or(defaults.chatsvc),
-            nss: self.nss.unwrap_or(defaults.nss),
-            fabric: self.fabric.unwrap_or(defaults.fabric),
+            nss: self.nss.map(|v| v.url).unwrap_or(defaults.nss),
+            fabric: self.fabric.map(|v| v.url).unwrap_or(defaults.fabric),
             ams: self.ams.unwrap_or(defaults.ams),
             urlp: self.urlp.unwrap_or(defaults.urlp),
             registrar: self.registrar.unwrap_or(defaults.registrar),
@@ -368,21 +405,29 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
                 .and_then(|p| extract_region_after(&p.base, "/ups/"))
         });
 
-    let csa = csa_direct.or_else(|| match (front_origin.as_deref(), region_slug.as_deref()) {
-        (Some(origin), Some(region)) => Some(format!("{origin}/api/csa/{region}")),
-        _ => None,
+    let csa = csa_direct.map(DiscoveredUrl::explicit).or_else(|| {
+        match (front_origin.as_deref(), region_slug.as_deref()) {
+            (Some(origin), Some(region)) => Some(DiscoveredUrl::inferred(format!(
+                "{origin}/api/csa/{region}"
+            ))),
+            _ => None,
+        }
     });
 
     let nss = str_field("notificationSettingsService")
         .and_then(|raw| clean_service_url(raw, &TEAMS_FRONT_HOSTS))
-        .map(|url| strip_suffix_ci(&url, "/v1"))
+        .map(|url| DiscoveredUrl::explicit(strip_suffix_ci(&url, "/v1")))
         .or_else(|| match (front_origin.as_deref(), region_slug.as_deref()) {
-            (Some(origin), Some(region)) => Some(format!("{origin}/api/nss/{region}")),
+            (Some(origin), Some(region)) => Some(DiscoveredUrl::inferred(format!(
+                "{origin}/api/nss/{region}"
+            ))),
             _ => None,
         });
 
     let fabric = match (front_origin.as_deref(), region_slug.as_deref()) {
-        (Some(origin), Some(region)) => Some(format!("{origin}/fabric/{region}")),
+        (Some(origin), Some(region)) => {
+            Some(DiscoveredUrl::inferred(format!("{origin}/fabric/{region}")))
+        }
         _ => None,
     };
 
@@ -718,6 +763,27 @@ mod tests {
         );
         assert_eq!(endpoints.csa, "https://teams.microsoft.com/api/csa/gcc");
         assert_eq!(endpoints.chatsvc, "https://gcc.ng.msg.teams.microsoft.com");
+    }
+
+    #[test]
+    fn inferred_retry_never_overwrites_explicit_csa_or_nss_and_default_keeps_legacy_mt_host() {
+        let explicit = discover_from_region_gtms(&json!({
+            "chatServiceAggregator": "https://teams.cloud.microsoft/api/csa/amer",
+            "notificationSettingsService": "https://teams.cloud.microsoft/api/nss/amer"
+        }))
+        .unwrap();
+        let inferred = discover_from_region_gtms(&json!({
+            "presenceUPS": "https://teams.cloud.microsoft/ups/noam/",
+            "unifiedPresence": "https://noam.presence.teams.microsoft.com/"
+        }))
+        .unwrap();
+        let merged = inferred.merge_over(&explicit).into_endpoints();
+        assert_eq!(merged.csa, "https://teams.cloud.microsoft/api/csa/amer");
+        assert_eq!(merged.nss, "https://teams.cloud.microsoft/api/nss/amer");
+
+        // Commercial default keeps legacy teams.microsoft.com meeting-options read host intact.
+        let legacy = "https://teams.microsoft.com/api/mt/emea//beta/meetings/v1/options/x";
+        assert_eq!(ServiceEndpoints::default().rewrite_url(legacy), legacy);
     }
 
     #[test]
