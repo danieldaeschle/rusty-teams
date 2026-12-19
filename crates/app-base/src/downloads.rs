@@ -603,35 +603,81 @@ type FileIdentity = std::time::SystemTime;
 
 /// The file a user confirmed they want to replace, identified at confirmation time.
 ///
-/// On Unix the open handle keeps the original inode alive so its `(dev, ino)` identity cannot
-/// be reused by a successor before the download finishes. On Windows the volume serial and file
-/// index identify the file independently of its size.
+/// The retained open handle keeps the original file alive, so its identity cannot be reused by
+/// a successor before the download finishes. Only regular files are accepted.
 pub struct Replacement {
     identity: FileIdentity,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     _handle: std::fs::File,
 }
 
+#[cfg(target_os = "linux")]
+const OPEN_NONBLOCK: i32 = 0o4000;
+#[cfg(target_os = "macos")]
+const OPEN_NONBLOCK: i32 = 0x0004;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+const OPEN_NONBLOCK: i32 = 0;
+
+#[cfg(unix)]
+fn open_confirmed_file(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).custom_flags(OPEN_NONBLOCK);
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
+#[cfg(windows)]
+fn open_confirmed_file(path: &Path) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE so the final replace can proceed.
+    options.read(true).share_mode(0x0000_0007);
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
 impl Replacement {
-    /// Captures the identity of the file currently at `target`, or `None` if it cannot be opened.
+    /// Captures the identity of the regular file currently at `target`, or `None` otherwise.
     pub fn confirm(target: &Path) -> Option<Self> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let handle = std::fs::File::open(target).ok()?;
+            let handle = open_confirmed_file(target)?;
             let metadata = handle.metadata().ok()?;
             Some(Self {
                 identity: (metadata.dev(), metadata.ino()),
                 _handle: handle,
             })
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            let handle = open_confirmed_file(target)?;
+            Some(Self {
+                identity: file_identity_of(&handle)?,
+                _handle: handle,
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             Some(Self {
                 identity: file_identity(target)?,
             })
         }
     }
+}
+
+#[cfg(windows)]
+fn file_identity_of(file: &std::fs::File) -> Option<FileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((info.dwVolumeSerialNumber, index))
 }
 
 fn file_identity(path: &Path) -> Option<FileIdentity> {
@@ -643,16 +689,8 @@ fn file_identity(path: &Path) -> Option<FileIdentity> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle;
-        use windows::Win32::Foundation::HANDLE;
-        use windows::Win32::Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-        };
-        let file = std::fs::File::open(path).ok()?;
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
-        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-        Some((info.dwVolumeSerialNumber, index))
+        let file = open_confirmed_file(path)?;
+        file_identity_of(&file)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -1183,6 +1221,14 @@ mod tests {
         part.write(b"hi").unwrap();
         drop(part);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn replacement_confirmation_rejects_non_regular_targets() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(Replacement::confirm(&folder).is_none());
     }
 
     #[test]

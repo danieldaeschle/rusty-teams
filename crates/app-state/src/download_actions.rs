@@ -50,16 +50,29 @@ async fn save_file(
     part.finish().map_err(|error| short_error(&error))
 }
 
-pub(crate) fn load_saved_downloads(store: &store::Store) -> downloads::Downloads {
-    let entries = store
-        .meta(DOWNLOADS_META_KEY)
-        .ok()
-        .flatten()
-        .and_then(|json| serde_json::from_str::<Vec<downloads::DownloadEntry>>(&json).ok())
-        .unwrap_or_default();
+/// Loads saved downloads and reports whether the stored history could be read safely. When the
+/// read fails or the snapshot is unreadable, callers must not overwrite it with a partial history.
+pub(crate) fn load_saved_downloads(store: &store::Store) -> (downloads::Downloads, bool) {
+    let stored = match store.meta(DOWNLOADS_META_KEY) {
+        Ok(stored) => stored,
+        Err(error) => {
+            log::warn!("reading {DOWNLOADS_META_KEY} failed: {error}");
+            return (downloads::Downloads::default(), false);
+        }
+    };
+    let Some(json) = stored else {
+        return (downloads::Downloads::default(), true);
+    };
+    let entries = match serde_json::from_str::<Vec<downloads::DownloadEntry>>(&json) {
+        Ok(entries) => entries,
+        Err(error) => {
+            log::warn!("parsing {DOWNLOADS_META_KEY} failed: {error}");
+            return (downloads::Downloads::default(), false);
+        }
+    };
     let mut saved = downloads::Downloads::default();
     saved.restore_saved(entries);
-    saved
+    (saved, true)
 }
 
 impl AppState {
@@ -80,17 +93,17 @@ impl AppState {
         replace: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let replacement = if replace {
-            Replacement::confirm(&target)
-        } else {
-            None
-        };
         let source_title = selection_for(&self.sidebar, &key.conversation_id)
             .map(|selection| selection_title(&self.sidebar, &selection))
             .unwrap_or_else(|| tr("common.chat"));
         if !self.downloads.begin(&key, &card.name, &source_title) {
             return false;
         }
+        let replacement = if replace {
+            Replacement::confirm(&target)
+        } else {
+            None
+        };
         self.prune_download_requests();
         self.download_requests.insert(
             key.clone(),
@@ -200,6 +213,10 @@ impl AppState {
     }
 
     fn persist_downloads(&self) {
+        if !self.downloads_history_loaded {
+            log::warn!("{DOWNLOADS_META_KEY} was not loaded; keeping the existing snapshot");
+            return;
+        }
         let saved = self.downloads.saved_entries();
         let json = match serde_json::to_string(&saved) {
             Ok(json) => json,
@@ -216,5 +233,27 @@ impl AppState {
     fn notify_downloads(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppEvent::Downloads);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_history_loads_empty_and_remains_writable() {
+        let store = store::Store::open_in_memory().unwrap();
+        let (downloads, loaded) = load_saved_downloads(&store);
+        assert!(loaded);
+        assert!(downloads.entries().is_empty());
+    }
+
+    #[test]
+    fn corrupt_history_is_not_marked_safe_to_overwrite() {
+        let store = store::Store::open_in_memory().unwrap();
+        store.set_meta(DOWNLOADS_META_KEY, "not json").unwrap();
+        let (downloads, loaded) = load_saved_downloads(&store);
+        assert!(!loaded);
+        assert!(downloads.entries().is_empty());
     }
 }

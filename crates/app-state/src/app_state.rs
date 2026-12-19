@@ -246,6 +246,8 @@ pub struct AppState {
     pub scheduled_polling: bool,
     pub saved: SavedSet,
     pub downloads: app_base::downloads::Downloads,
+    /// Whether the saved history snapshot was read successfully and may be overwritten.
+    pub(crate) downloads_history_loaded: bool,
     pub(crate) download_requests:
         HashMap<crate::downloads::DownloadKey, crate::download_actions::DownloadRequest>,
     pub call_history: Vec<teams_core::CallLogEntry>,
@@ -523,6 +525,7 @@ impl AppState {
             scheduled_polling: false,
             saved: SavedSet::default(),
             downloads: Default::default(),
+            downloads_history_loaded: false,
             download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
@@ -615,7 +618,10 @@ impl AppState {
             section_changes: crate::section_actions::SectionChanges::default(),
         };
         state.local_previews = load_local_previews(&state.store);
-        state.downloads = crate::download_actions::load_saved_downloads(&state.store);
+        let (downloads, downloads_history_loaded) =
+            crate::download_actions::load_saved_downloads(&state.store);
+        state.downloads = downloads;
+        state.downloads_history_loaded = downloads_history_loaded;
         state.followed_presence = crate::presence_follow::load_followed(&state.store);
         state.collapsed = state.load_collapsed();
         state.call_share_sound = crate::call::load_share_sound(&state.store);
