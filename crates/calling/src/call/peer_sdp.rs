@@ -590,9 +590,9 @@ pub(super) async fn answer_offer_with(
         {
             let _ = share.set_direction(RtpTransceiverDirection::SendRecv);
             if let Some(track) = share_track {
-                let _ = share
-                    .sender()
-                    .set_track(Some(MediaStreamTrack::Video(track.clone())));
+                let sender = share.sender();
+                crate::video_send::prefer_share_encoder(&sender);
+                let _ = sender.set_track(Some(MediaStreamTrack::Video(track.clone())));
             }
         }
     } else if let (AnswerVideo::Send(camera), Some(mid)) = (video, &camera_mid) {
