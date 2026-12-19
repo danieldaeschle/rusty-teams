@@ -159,7 +159,12 @@ impl DiscoveredFields {
     }
 
     fn is_complete(&self) -> bool {
-        self.presence.is_some() && self.trouter_host.is_some()
+        self.middle_tier.is_some()
+            && self.csa.is_some()
+            && self.chatsvc.is_some()
+            && self.ams.is_some()
+            && self.presence.is_some()
+            && self.trouter_host.is_some()
     }
 
     fn merge_over(self, previous: &DiscoveredFields) -> DiscoveredFields {
@@ -309,8 +314,8 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
     });
     let presence = endpoint_from_answer(&presence_answer);
 
-    let ams_v2 = str_field("amsV2").and_then(|raw| clean_service_url(raw, &AMS_SERVICE_HOSTS));
-    let ams_v1 = str_field("ams").and_then(|raw| clean_service_url(raw, &AMS_SERVICE_HOSTS));
+    let ams_v2 = str_field("amsV2").and_then(|raw| clean_origin_url(raw, &AMS_SERVICE_HOSTS));
+    let ams_v1 = str_field("ams").and_then(|raw| clean_origin_url(raw, &AMS_SERVICE_HOSTS));
     let ams = ams_v2.clone().or(ams_v1);
 
     let urlp = str_field("urlPreview")
@@ -398,6 +403,14 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
         trouter_host,
     };
     (!fields.is_empty()).then_some(fields)
+}
+
+fn clean_origin_url(raw: &str, rules: &[HostRule]) -> Option<String> {
+    let url = trusted_https_url(raw, rules)?;
+    if url.query().is_some() || url.fragment().is_some() || url.path() != "/" {
+        return None;
+    }
+    Some(format!("https://{}", url.host_str()?))
 }
 
 fn clean_service_url(raw: &str, rules: &[HostRule]) -> Option<String> {
@@ -644,13 +657,16 @@ mod tests {
     fn partial_discovery_keeps_retry_eligibility_and_merges_without_losing_fields() {
         let first = discover_from_region_gtms(&json!({
             "middleTier": "https://teams.microsoft.com/api/mt/gcc",
+            "chatServiceAggregator": "https://teams.microsoft.com/api/csa/gcc",
+            "chatServiceAfd": "https://teams.microsoft.com/api/chatsvc/gcc",
+            "ams": "https://api.ams.gcc.teams.microsoft.com/",
             "unifiedPresence": "https://presence.gcc.teams.microsoft.com/"
         }))
         .unwrap();
         // Missing trouter_host keeps retry eligibility.
         assert!(!first.is_complete());
 
-        // A retry that omits middleTier but adds trouter_host merges over previously discovered fields.
+        // A retry that omits earlier fields but adds trouter_host merges over previously discovered fields.
         let second = discover_from_region_gtms(&json!({
             "calling_trouterUrl": "https://go-gcc.trouter.teams.microsoft.com/v4/c"
         }))
@@ -669,6 +685,14 @@ mod tests {
         assert_eq!(
             endpoints.trouter_host.as_deref(),
             Some("go-gcc.trouter.teams.microsoft.com")
+        );
+
+        // Non-root AMS paths are rejected so uploaded object URLs always start with `/v1/objects/`.
+        assert_eq!(
+            from_region_gtms(&json!({
+                "ams": "https://api.ams.gcc.teams.microsoft.com/prefixed"
+            })),
+            None
         );
     }
 

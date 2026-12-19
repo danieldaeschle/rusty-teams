@@ -790,7 +790,16 @@ impl NativeTrouter {
         if !surl.is_empty() {
             self.surl = surl.to_owned();
         }
-        let registrar = crate::endpoints::resolve(&self.session).await.registrar;
+        let pinned_host = self
+            .config
+            .host
+            .as_deref()
+            .is_some_and(super::host::is_trouter_host);
+        let registrar = if self.config.discover_host && !pinned_host {
+            crate::endpoints::resolve(&self.session).await.registrar
+        } else {
+            crate::endpoints::ServiceEndpoints::default().registrar
+        };
         let mut request = Request::with_body(
             Method::Post,
             registrar.clone(),
