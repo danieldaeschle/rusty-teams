@@ -763,6 +763,8 @@ pub struct DemoAccount {
 pub const DEMO_WOODGROVE_ORG: &str = "00000000-0000-4000-8000-00000000b00d";
 pub const DEMO_ADATUM_ORG: &str = "00000000-0000-4000-8000-00000000ada7";
 pub const DEMO_TAILSPIN_ORG: &str = "00000000-0000-4000-8000-000000007a15";
+pub const DEMO_FOURTH_COFFEE_ORG: &str = "00000000-0000-4000-8000-00000000c0ff";
+pub const DEMO_PROSEWARE_ORG: &str = "00000000-0000-4000-8000-000000009705";
 
 /// One account with its home org alone, and one with a guest org beside it.
 pub const EXTRA_ACCOUNTS: [DemoAccount; 2] = [
@@ -783,8 +785,24 @@ pub const EXTRA_ACCOUNTS: [DemoAccount; 2] = [
     },
 ];
 
+/// A demo account only "Add another account" opens, after the [`EXTRA_ACCOUNTS`] not loaded yet.
+pub const ADDED_ACCOUNTS: [DemoAccount; 1] = [DemoAccount {
+    name: "demo-fourth-coffee",
+    user_name: "Sasha Lindqvist",
+    email: "sasha.lindqvist@fourthcoffee.example",
+    orgs: &[
+        (DEMO_FOURTH_COFFEE_ORG, "Fourth Coffee", false),
+        (DEMO_PROSEWARE_ORG, "Proseware", true),
+    ],
+}];
+
+/// The demo accounts "Add another account" opens, in order: it skips the loaded ones.
+pub fn addable_accounts() -> impl Iterator<Item = &'static DemoAccount> {
+    EXTRA_ACCOUNTS.iter().chain(ADDED_ACCOUNTS.iter())
+}
+
 pub fn extra_account(name: &str) -> Option<&'static DemoAccount> {
-    EXTRA_ACCOUNTS.iter().find(|account| account.name == name)
+    addable_accounts().find(|account| account.name == name)
 }
 
 /// Gives a named demo account its address, and an extra one ([`EXTRA_ACCOUNTS`]) its own person

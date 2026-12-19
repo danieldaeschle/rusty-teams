@@ -180,6 +180,9 @@ pub struct AppState {
     /// One relaunch per session: the sync and realtime loops can both ask for one before
     /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
     relaunching: bool,
+    /// The account was added while the app ran ("Add another account"): its email prompt
+    /// offers Cancel, which closes it again. A first run has nothing to go back to.
+    pub added_while_running: bool,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
@@ -479,6 +482,7 @@ impl AppState {
             inline_video: None,
             diagnostics: Default::default(),
             relaunching: false,
+            added_while_running: false,
             store,
             engine: None,
             custom_emoji: if mode.demo {
@@ -2327,6 +2331,9 @@ impl AppState {
                 app_base::account_context::adopt_work(&self.account, email.to_owned());
             }
         }
+        // Interim: the next process reopens every listed account and shows this one, now on the
+        // path the email picked. This also holds for an account added while the app runs
+        // ("Add another account"); signing it in place, without the restart, is the follow-up.
         self.relaunch_process(cx, "cold start email");
     }
 }
@@ -2337,18 +2344,6 @@ impl AppState {
             return;
         }
         self.relaunch_process(cx, reason);
-    }
-
-    /// «Switch account» (banner/settings action): clears the persisted context and relaunches
-    /// onto the email prompt (ADR 0031), the same cold start a fresh install gets.
-    pub fn switch_account(&mut self, cx: &mut Context<Self>) {
-        self.diagnostics
-            .record("connection: switching account, back to the email prompt");
-        app_base::account_context::clear_and_skip_profile_detection(
-            &self.account,
-            &self.diagnostics,
-        );
-        self.relaunch_process(cx, "switch account");
     }
 
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever

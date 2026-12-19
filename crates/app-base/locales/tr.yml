@@ -1307,7 +1307,7 @@ status_menu:
   org_sign_in: "Bu kuruluşla ilgili bir sorun oluştu. Ayrıntılar için bu kuruluşa geçin."
   view_account: Hesabı görüntüle
   sign_out: Oturumu kapat
-  switch_account: Hesap değiştir
+  add_account: "Başka bir hesap ekle"
   set_status_message: Durum iletisi ayarla
   resume_notifications: Bildirimleri sürdür
   chat_list: Sohbet listesi

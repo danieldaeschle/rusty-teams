@@ -1307,7 +1307,7 @@ status_menu:
   org_sign_in: There was a problem with this organization. Switch to learn more.
   view_account: View account
   sign_out: "Sign out"
-  switch_account: Switch account
+  add_account: "Add another account"
   set_status_message: Set status message
   resume_notifications: Resume notifications
   chat_list: Chat list

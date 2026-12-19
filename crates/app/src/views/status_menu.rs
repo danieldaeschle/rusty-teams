@@ -461,7 +461,6 @@ fn settings_more_menu(
     let call_app = app.clone();
     let zoom_app = app.clone();
     let ring_app = app.clone();
-    let switch_account_app = app.clone();
     let demo = app.read(cx).mode.demo;
     let popup = popup
         .min_w(px(MENU_WIDTH))
@@ -512,18 +511,16 @@ fn settings_more_menu(
         .item(PopupMenuItem::element(move |_, cx| {
             super::window_zoom::menu_row(&zoom_app, cx)
         }));
-    // Clears the persisted account context and relaunches onto the email prompt (ADR 0031).
-    // Hidden in demo mode: the relaunch drops argv and would exit the demo without --demo.
-    let popup = if demo {
-        popup
-    } else {
+    // Teams desktop's "Add another account" (Microsoft support, "Manage accounts and
+    // organizations in Microsoft Teams"): the account opens beside the others, in this window.
+    let popup = if crate::loaded_accounts::next_account_to_add(cx).is_some() {
         popup.separator().item(
-            PopupMenuItem::new(tr("status_menu.switch_account"))
-                .icon(menu_icon(IconName::LogOut).text_color(theme::red_soft()))
-                .on_click(move |_, _, cx| {
-                    switch_account_app.update(cx, |state, cx| state.switch_account(cx));
-                }),
+            PopupMenuItem::new(tr("status_menu.add_account"))
+                .icon(menu_icon(IconName::UserPlus))
+                .on_click(move |_, _, cx| crate::loaded_accounts::add_account(cx)),
         )
+    } else {
+        popup
     };
     if !demo {
         return popup;

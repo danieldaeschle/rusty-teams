@@ -602,8 +602,11 @@ impl NotificationCenter {
             .cloned()
     }
 
+    /// Stops watching `state`: a closed guest org, or an org of a closed account, whose rings
+    /// and meeting reminders go too when it is the account's home org.
     pub fn forget_org(&mut self, state: &Entity<AppState>) {
         self.sources.retain(|source| source.state != *state);
+        self.homes.retain(|home| home != state);
     }
 
     /// Toasts for the new chat messages of another loaded org, beside the ones of the org the window shows.

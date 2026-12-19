@@ -1307,7 +1307,7 @@ status_menu:
   org_sign_in: V tejto organizácii sa vyskytol problém. Prepnite sa do nej a zistite viac.
   view_account: Zobraziť účet
   sign_out: "Odhlásiť sa"
-  switch_account: Prepnúť účet
+  add_account: "Pridať ďalšie konto"
   set_status_message: Nastaviť stavovú správu
   resume_notifications: Obnoviť upozornenia
   chat_list: Zoznam chatov

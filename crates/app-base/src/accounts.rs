@@ -57,6 +57,14 @@ impl Accounts {
         true
     }
 
+    /// Takes `slot` off the list. False when it is not listed. A shown slot that goes leaves
+    /// `shown` to the caller, which picks the account shown instead.
+    pub fn remove(&mut self, slot: &Slot) -> bool {
+        let before = self.slots.len();
+        self.slots.retain(|listed| listed != slot);
+        self.slots.len() != before
+    }
+
     /// The slot to show at start: the one shown last, else the first.
     pub fn shown_index(&self) -> usize {
         self.slots
@@ -64,6 +72,33 @@ impl Accounts {
             .position(|slot| *slot == self.shown)
             .unwrap_or(0)
     }
+}
+
+/// Names of the accounts added from the account menu: `account-2`, `account-3`, ...
+const ADDED_PREFIX: &str = "account-";
+const FIRST_ADDED: usize = 2;
+
+/// The folder name for an account added from the account menu: the first `account-N` (N from 2)
+/// that is neither taken by `slots` nor has a data folder `has_folder` reports, so an account
+/// closed earlier, whose folder stays, does not come back as a new one.
+pub fn next_free_slot<'a>(
+    slots: impl IntoIterator<Item = &'a Slot>,
+    has_folder: impl Fn(&Account) -> bool,
+) -> Option<Slot> {
+    let taken: Vec<&Slot> = slots.into_iter().collect();
+    (FIRST_ADDED..).take(1000).find_map(|number| {
+        let name = format!("{ADDED_PREFIX}{number}");
+        let account = Account::named(&name).ok()?;
+        let slot = Some(name);
+        (!taken.contains(&&slot) && !has_folder(&account)).then_some(slot)
+    })
+}
+
+/// Whether `account` has a data folder on disk.
+pub fn has_data_folder(account: &Account) -> bool {
+    account
+        .data_local_dir()
+        .is_some_and(|folder| folder.exists())
 }
 
 pub fn account(slot: &Slot) -> Result<Account, String> {
@@ -167,6 +202,34 @@ mod tests {
             start_list(Some(Accounts::default()), None, false).slots,
             [None]
         );
+    }
+
+    #[test]
+    fn removing_a_slot_keeps_the_others_in_order() {
+        let mut accounts = Accounts {
+            slots: vec![None, named("work"), named("home")],
+            shown: named("work"),
+        };
+        assert!(accounts.remove(&named("work")));
+        assert_eq!(accounts.slots, [None, named("home")]);
+        assert!(!accounts.remove(&named("work")));
+        assert!(accounts.remove(&None));
+        assert_eq!(accounts.slots, [named("home")]);
+    }
+
+    #[test]
+    fn an_added_account_takes_the_first_free_name_without_a_folder() {
+        let none = |_: &Account| false;
+        assert_eq!(next_free_slot(&[None], none), Some(named("account-2")));
+        assert_eq!(next_free_slot(&[], none), Some(named("account-2")));
+        let listed = [None, named("account-2"), named("work"), named("account-4")];
+        assert_eq!(next_free_slot(&listed, none), Some(named("account-3")));
+        // A closed account keeps its folder: its name is not handed out again.
+        let folders = |account: &Account| account.name() == Some("account-3");
+        assert_eq!(next_free_slot(&listed, folders), Some(named("account-5")));
+        let slot = next_free_slot(&listed, folders).unwrap();
+        assert!(account(&slot).is_ok(), "a valid account name");
+        assert_eq!(next_free_slot(&[], |_: &Account| true), None);
     }
 
     #[test]

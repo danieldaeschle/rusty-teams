@@ -24,8 +24,9 @@ use crate::views::shell::{AppShell, OpenTarget, Startup};
 pub struct OnExit {
     /// Shared by every account's presence links, so they unregister together.
     pub presence: presence_link::Unregister,
+    /// Each loaded account's sign-in browser, by the account it belongs to.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    browsers: Arc<Mutex<Vec<crate::linux_browser::BrowserHost>>>,
+    browsers: Arc<Mutex<Vec<(Slot, crate::linux_browser::BrowserHost)>>>,
 }
 
 impl OnExit {
@@ -35,7 +36,25 @@ impl OnExit {
             Ok(browsers) => browsers.clone(),
             Err(_) => return,
         };
-        for browser in browsers {
+        for (_, browser) in browsers {
+            browser.stop();
+        }
+    }
+
+    /// Stops the sign-in browser of `slot` and leaves it out of the ones quitting stops.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn stop_browser(&self, slot: &Slot) {
+        let stopped: Vec<_> = match self.browsers.lock() {
+            Ok(mut browsers) => {
+                let (stopped, kept) = std::mem::take(&mut *browsers)
+                    .into_iter()
+                    .partition(|(owner, _)| owner == slot);
+                *browsers = kept;
+                stopped
+            }
+            Err(_) => return,
+        };
+        for (_, browser) in stopped {
             browser.stop();
         }
     }
@@ -52,6 +71,8 @@ struct LoadedAccount {
 pub struct LoadedAccounts {
     accounts: Vec<LoadedAccount>,
     shown: usize,
+    /// The account shown before the shown one: closing the shown account goes back to it.
+    previous: Option<Slot>,
     /// The org the window shows: the shown account's shown org.
     window: Option<Entity<AppState>>,
     on_exit: OnExit,
@@ -71,7 +92,7 @@ pub struct Opener {
 pub enum LoadedAccountsEvent {
     /// The window shows another org, or should open `open` in the one it shows.
     Shown { open: Option<OpenTarget> },
-    /// A guest org was stopped; its views go.
+    /// A guest org, or an org of a closed account, was stopped; its views go.
     Closed(Entity<AppState>),
 }
 
@@ -85,6 +106,7 @@ pub fn install(on_exit: OnExit, cx: &mut App) -> Entity<LoadedAccounts> {
     let accounts = cx.new(|_| LoadedAccounts {
         accounts: Vec::new(),
         shown: 0,
+        previous: None,
         window: None,
         on_exit,
         list: Accounts::default(),
@@ -228,6 +250,42 @@ pub fn open_account(name: &str, cx: &mut App) {
     }
 }
 
+/// The account "Add another account" would open, `None` when it cannot add one: a demo with
+/// every demo account loaded, or a session that keeps no account list (`--database`,
+/// `--endpoint`), whose added account would be gone after the sign-in restart.
+pub fn next_account_to_add(cx: &App) -> Option<Slot> {
+    handle(cx)?.read(cx).next_slot()
+}
+
+/// "Add another account": opens a new account beside the others and shows it. A new real
+/// account shows the email prompt (ADR 0031); a demo opens its next fictional account. Deferred
+/// like [`show_account`].
+pub fn add_account(cx: &mut App) {
+    let Some(accounts) = handle(cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        accounts.update(cx, |accounts, cx| {
+            if let Some(slot) = accounts.next_slot() {
+                accounts.open_slot(slot, cx);
+            }
+        })
+    });
+}
+
+/// Closes the loaded account of `slot`, see [`LoadedAccounts::close_slot`]. Deferred: the email
+/// prompt's Cancel runs while the views of that account are being updated.
+pub fn close_account(slot: Slot, cx: &mut App) {
+    let Some(accounts) = handle(cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        accounts.update(cx, |accounts, cx| {
+            accounts.close_slot(&slot, cx);
+        })
+    });
+}
+
 /// The loaded org that holds the call, if one does.
 pub fn call_holder(cx: &App) -> Option<Entity<AppState>> {
     all_states(cx)
@@ -256,7 +314,7 @@ impl LoadedAccounts {
         if let Some(browser) = session.browser()
             && let Ok(mut browsers) = self.on_exit.browsers.lock()
         {
-            browsers.push(browser);
+            browsers.push((slot.clone(), browser));
         }
         let setup = session.guests();
         let store = session.store.clone();
@@ -312,6 +370,7 @@ impl LoadedAccounts {
     }
 
     /// Shows the account of `slot`, after opening it and adding it to the list when it is new.
+    /// A new account's email prompt offers Cancel, which closes it again.
     pub fn open_slot(&mut self, slot: Slot, cx: &mut Context<Self>) {
         if let Some(index) = self.accounts.iter().position(|loaded| loaded.slot == slot) {
             self.show(index, cx);
@@ -334,7 +393,7 @@ impl LoadedAccounts {
         if self.list.add(&slot) {
             self.save_list();
         }
-        let home = self.open(session, |_| {}, cx);
+        let home = self.open(session, |state| state.added_while_running = true, cx);
         if let Some(key) = notice {
             home.update(cx, |state, cx| {
                 state.raise_notice(app_base::ui_locale::tr(key), None, cx)
@@ -343,11 +402,83 @@ impl LoadedAccounts {
         self.show(self.accounts.len() - 1, cx);
     }
 
+    /// The account "Add another account" opens, see [`next_account_to_add`].
+    fn next_slot(&self) -> Option<Slot> {
+        let opener = self.opener.as_ref()?;
+        let loaded: Vec<&Slot> = self.accounts.iter().map(|loaded| &loaded.slot).collect();
+        if opener.arguments.demo {
+            return crate::demo::addable_accounts()
+                .map(|account| Some(account.name.to_owned()))
+                .find(|slot| !loaded.contains(&slot));
+        }
+        self.list_path.as_ref()?;
+        app_base::accounts::next_free_slot(
+            self.list.slots.iter().chain(loaded),
+            app_base::accounts::has_data_folder,
+        )
+    }
+
+    /// Closes the loaded account of `slot`: shows the account shown before it first when it is
+    /// the shown one, drops the views and notifications of its orgs, stops its sign-in browser
+    /// and takes it off the account list. Refused for the last account, an account not loaded
+    /// and one in a call. Its data folder stays, so its name is not handed out again.
+    pub fn close_slot(&mut self, slot: &Slot, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.index_of(slot) else {
+            return false;
+        };
+        if self.accounts.len() < 2 {
+            return false;
+        }
+        let states = self.accounts[index].orgs.read(cx).states();
+        if states.iter().any(|state| state.read(cx).call.is_some()) {
+            return false;
+        }
+        if index == self.shown {
+            let back = self
+                .previous
+                .as_ref()
+                .and_then(|previous| self.index_of(previous))
+                .filter(|back| *back != index)
+                .unwrap_or(usize::from(index == 0));
+            self.show(back, cx);
+        }
+        self.accounts.remove(index);
+        if self.shown > index {
+            self.shown -= 1;
+        }
+        if self.previous.as_ref() == Some(slot) {
+            self.previous = None;
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        self.on_exit.stop_browser(slot);
+        let center = crate::views::shell::notification_center(cx);
+        for state in &states {
+            if let Some(center) = &center {
+                center.update(cx, |center, _| center.forget_org(state));
+            }
+            cx.emit(LoadedAccountsEvent::Closed(state.clone()));
+            crate::views::shell::forget_org_parts(state, cx);
+        }
+        if self.list.remove(slot) {
+            self.save_list();
+        }
+        self.follow_call(cx);
+        cx.notify();
+        true
+    }
+
     fn set_shown(&mut self, index: usize) {
+        let before = self
+            .accounts
+            .get(self.shown)
+            .map(|loaded| loaded.slot.clone());
         self.shown = index;
         let Some(loaded) = self.accounts.get(index) else {
             return;
         };
+        if before.as_ref() != Some(&loaded.slot) {
+            self.previous = before;
+        }
         if self.list.shown != loaded.slot {
             self.list.shown = loaded.slot.clone();
             self.save_list();
@@ -1142,6 +1273,273 @@ pub(crate) mod tests {
         });
         // Opened while another account was shown: forwarded links go to the new one.
         center.read_with(cx, |center, _| assert_eq!(*center.calls(), added));
+    }
+
+    pub(crate) fn demo_opener() -> Opener {
+        Opener {
+            arguments: Arguments {
+                demo: true,
+                ..Arguments::default()
+            },
+            user_input: UserInput::new(),
+        }
+    }
+
+    /// [`two_accounts`] with their list kept at a file in `folder`, both listed.
+    pub(crate) fn two_listed_accounts(
+        folder: &std::path::Path,
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<LoadedAccounts>,
+        Entity<AppState>,
+        Entity<AppState>,
+        std::path::PathBuf,
+    ) {
+        let (accounts, first, second) = two_accounts(cx);
+        let path = folder.join(ACCOUNTS_FILE);
+        let list = Accounts {
+            slots: vec![slot(FIRST), slot(SECOND)],
+            shown: slot(FIRST),
+        };
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, _| {
+                accounts.keep_list(list, Some(path.clone()), demo_opener())
+            })
+        });
+        (accounts, first, second, path)
+    }
+
+    fn shown_slot(cx: &mut TestAppContext) -> app_base::accounts::Slot {
+        cx.update(|cx| {
+            super::rows(cx)
+                .into_iter()
+                .find(|row| row.shown)
+                .map(|row| row.slot)
+                .expect("an account is shown")
+        })
+    }
+
+    #[gpui_kit::test]
+    fn closing_the_shown_account_goes_back_to_the_one_shown_before(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let (accounts, first, _second, path) = two_listed_accounts(folder.path(), cx);
+        let third = open(&accounts, "loaded-accounts-third", cx);
+        let root = main_window(&first, cx);
+        let center = center(cx);
+        // First, then the third, then the second: closing the second goes back to the third.
+        cx.update(|cx| super::show_account(slot("loaded-accounts-third"), cx));
+        cx.run_until_parked();
+        cx.update(|cx| super::show_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        let second = cx.update(|cx| accounts.read(cx).shown(cx).unwrap());
+        assert_eq!(shown_state(&root, cx), second);
+        let second_states = cx.update(|cx| accounts.read(cx).accounts[1].orgs.read(cx).states());
+        let shells = root.read_with(cx, |root, _| root.shells.len());
+
+        cx.update(|cx| super::close_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        assert_eq!(shown_slot(cx), slot("loaded-accounts-third"));
+        assert_eq!(shown_state(&root, cx), third);
+        cx.update(|cx| {
+            assert_eq!(cx.global::<AppHandle>().0, third);
+            assert!(third.read(cx).shown);
+            assert_eq!(
+                accounts.read(cx).homes(cx),
+                vec![first.clone(), third.clone()]
+            );
+            let rows: Vec<_> = super::rows(cx).into_iter().map(|row| row.slot).collect();
+            assert_eq!(rows, [slot(FIRST), slot("loaded-accounts-third")]);
+            assert!(
+                super::all_states(cx)
+                    .iter()
+                    .all(|state| !second_states.contains(state))
+            );
+        });
+        let after = root.read_with(cx, |root, _| {
+            assert!(
+                root.shells
+                    .iter()
+                    .all(|(state, _)| !second_states.contains(state)),
+                "the closed account's views go"
+            );
+            root.shells.len()
+        });
+        assert_eq!(after, shells - 1);
+        // Call sounds and forwarded links follow the account shown now.
+        center.read_with(cx, |center, _| assert_eq!(*center.calls(), third));
+        let saved = Accounts::load(&path).unwrap();
+        assert_eq!(
+            saved.slots,
+            [slot(FIRST)],
+            "only listed accounts stay listed"
+        );
+        assert_eq!(saved.shown, slot("loaded-accounts-third"));
+    }
+
+    #[gpui_kit::test]
+    fn closing_an_account_behind_the_shown_one_leaves_the_window_alone(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let (accounts, first, second, path) = two_listed_accounts(folder.path(), cx);
+        let root = main_window(&first, cx);
+        let closed = cx.update(|cx| {
+            accounts.update(cx, |accounts, cx| accounts.close_slot(&slot(SECOND), cx))
+        });
+        assert!(closed);
+        cx.run_until_parked();
+        assert_eq!(shown_state(&root, cx), first);
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).homes(cx), vec![first.clone()]);
+            assert!(!super::all_states(cx).contains(&second));
+            assert!(first.read(cx).shown);
+        });
+        let saved = Accounts::load(&path).unwrap();
+        assert_eq!((saved.slots, saved.shown), (vec![slot(FIRST)], slot(FIRST)));
+
+        // The last account stays, and so does an account not loaded.
+        let refused = cx.update(|cx| {
+            accounts.update(cx, |accounts, cx| {
+                (
+                    accounts.close_slot(&slot(FIRST), cx),
+                    accounts.close_slot(&slot("loaded-accounts-gone"), cx),
+                )
+            })
+        });
+        assert_eq!(refused, (false, false));
+        cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx), vec![first.clone()]));
+        assert_eq!(Accounts::load(&path).unwrap().slots, [slot(FIRST)]);
+    }
+
+    #[gpui_kit::test]
+    fn an_account_in_a_call_is_not_closed(cx: &mut TestAppContext) {
+        let (accounts, first, second) = two_accounts(cx);
+        let _control = start_call(&second, cx);
+        let closed = cx.update(|cx| {
+            accounts.update(cx, |accounts, cx| accounts.close_slot(&slot(SECOND), cx))
+        });
+        assert!(!closed);
+        cx.update(|cx| {
+            assert_eq!(
+                accounts.read(cx).homes(cx),
+                vec![first.clone(), second.clone()]
+            )
+        });
+    }
+
+    #[gpui_kit::test]
+    fn adding_an_account_in_the_demo_opens_the_next_fictional_one_in_place(
+        cx: &mut TestAppContext,
+    ) {
+        let (accounts, homes) = demo_accounts("loaded-accounts-add", cx);
+        let root = main_window(&homes[0], cx);
+        // Without an opener nothing can be added.
+        cx.update(|cx| assert_eq!(super::next_account_to_add(cx), None));
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, _| {
+                accounts.keep_list(Accounts::default(), None, demo_opener())
+            })
+        });
+        let added = &crate::demo::ADDED_ACCOUNTS[0];
+        cx.update(|cx| assert_eq!(super::next_account_to_add(cx), Some(slot(added.name))));
+
+        cx.update(super::add_account);
+        cx.run_until_parked();
+        let shown = shown_state(&root, cx);
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).homes(cx).len(), 5);
+            assert_eq!(accounts.read(cx).shown(cx), Some(shown.clone()));
+            assert_eq!(cx.global::<AppHandle>().0, shown);
+            let state = shown.read(cx);
+            assert_eq!(state.own_email, added.email);
+            assert!(
+                !state.mode.needs_email_prompt,
+                "a demo account signs in at once"
+            );
+            let rows = super::rows(cx);
+            assert_eq!(
+                rows.last().map(|row| row.slot.clone()),
+                Some(slot(added.name))
+            );
+            assert!(rows.last().unwrap().shown);
+            let rail = super::accounts_with_orgs(cx);
+            let last = rail.last().unwrap();
+            assert_eq!(
+                last.me.as_ref().map(|me| me.1.as_str()),
+                Some(added.user_name)
+            );
+            assert_eq!(last.home_org.as_deref(), Some("Fourth Coffee"));
+            let orgs: Vec<_> = last.orgs.iter().map(|row| row.org.name.as_str()).collect();
+            assert_eq!(orgs, ["Fourth Coffee", "Proseware"]);
+            // Every demo account is loaded now: the menu offers no more.
+            assert_eq!(super::next_account_to_add(cx), None);
+        });
+        cx.update(super::add_account);
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx).len(), 5));
+    }
+
+    #[gpui_kit::test]
+    fn a_plain_demo_adds_the_demo_accounts_in_order_and_flags_them_as_added(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let accounts = cx.update(|cx| install(OnExit::default(), cx));
+        let first = open(&accounts, "loaded-accounts-plain", cx);
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, _| {
+                accounts.keep_list(Accounts::default(), None, demo_opener())
+            })
+        });
+        let mut added = Vec::new();
+        while let Some(next) = cx.update(|cx| super::next_account_to_add(cx)) {
+            added.push(next);
+            cx.update(super::add_account);
+            cx.run_until_parked();
+        }
+        let expected: Vec<_> = crate::demo::addable_accounts()
+            .map(|account| slot(account.name))
+            .collect();
+        assert_eq!(added, expected);
+        cx.update(|cx| {
+            let homes = accounts.read(cx).homes(cx);
+            assert_eq!(homes.len(), 1 + expected.len());
+            assert!(!first.read(cx).added_while_running, "opened at start");
+            assert!(
+                homes[1..]
+                    .iter()
+                    .all(|home| home.read(cx).added_while_running)
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn outside_the_demo_an_added_account_is_a_free_account_folder_of_a_kept_list(
+        cx: &mut TestAppContext,
+    ) {
+        let (accounts, _first, _second) = two_accounts(cx);
+        let folder = tempfile::tempdir().unwrap();
+        let opener = || Opener {
+            arguments: Arguments::default(),
+            user_input: UserInput::new(),
+        };
+        let list = Accounts {
+            slots: vec![None, slot("account-2")],
+            shown: None,
+        };
+        let path = folder.path().join(ACCOUNTS_FILE);
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, _| {
+                accounts.keep_list(list.clone(), Some(path), opener())
+            })
+        });
+        let next = cx
+            .update(|cx| super::next_account_to_add(cx))
+            .expect("a free account name");
+        let name = next.as_deref().unwrap();
+        let number: usize = name.strip_prefix("account-").unwrap().parse().unwrap();
+        assert!(number >= 3, "{name}: account-2 is listed");
+        // `--database` or `--endpoint` keep no list: the account would not outlive the restart.
+        cx.update(|cx| accounts.update(cx, |accounts, _| accounts.keep_list(list, None, opener())));
+        cx.update(|cx| assert_eq!(super::next_account_to_add(cx), None));
     }
 
     #[gpui_kit::test]

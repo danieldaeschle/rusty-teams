@@ -1307,7 +1307,7 @@ status_menu:
   org_sign_in: Un problème est survenu avec cette organisation. Changez de compte pour en savoir plus.
   view_account: Afficher le compte
   sign_out: "Se déconnecter"
-  switch_account: "Changer de compte"
+  add_account: "Ajouter un autre compte"
   set_status_message: "Définir le message d'état"
   resume_notifications: Reprendre les notifications
   chat_list: Liste des conversations

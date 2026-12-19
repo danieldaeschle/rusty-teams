@@ -1262,7 +1262,7 @@ status_menu:
   org_sign_in: この組織で問題が発生しました。詳細を確認するには切り替えてください。
   view_account: アカウントを表示
   sign_out: "サインアウト"
-  switch_account: アカウントを切り替える
+  add_account: "別のアカウントを追加"
   set_status_message: ステータス メッセージを設定
   resume_notifications: 通知を再開
   chat_list: チャット リスト

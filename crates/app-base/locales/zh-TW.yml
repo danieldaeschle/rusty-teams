@@ -1307,7 +1307,7 @@ status_menu:
   org_sign_in: 這個組織發生問題，請切換過去以深入了解。
   view_account: 檢視帳戶
   sign_out: "登出"
-  switch_account: 切換帳戶
+  add_account: "新增其他帳戶"
   set_status_message: 設定狀態訊息
   resume_notifications: 恢復通知
   chat_list: 聊天清單

@@ -1307,7 +1307,7 @@ status_menu:
   org_sign_in: Wystąpił problem z tą organizacją. Przełącz się, aby dowiedzieć się więcej.
   view_account: Wyświetl konto
   sign_out: "Wyloguj się"
-  switch_account: Przełącz konto
+  add_account: "Dodaj inne konto"
   set_status_message: Ustaw komunikat o stanie
   resume_notifications: Wznów powiadomienia
   chat_list: Lista czatów

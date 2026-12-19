@@ -748,7 +748,7 @@ status_menu:
   guest_org: "%{name} (Convidado)"
   view_account: Ver conta
   sign_out: "Sair"
-  switch_account: "Alternar conta"
+  add_account: "Adicionar outra conta"
   set_status_message: Definir mensagem de status
   resume_notifications: Retomar notificações
   chat_list: Lista de chats

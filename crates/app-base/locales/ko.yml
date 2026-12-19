@@ -1307,7 +1307,7 @@ status_menu:
   org_sign_in: "이 조직에 문제가 있습니다. 자세한 내용을 보려면 이 조직으로 전환하세요."
   view_account: "계정 보기"
   sign_out: "로그아웃"
-  switch_account: "계정 전환"
+  add_account: "다른 계정 추가"
   set_status_message: "상태 메시지 설정"
   resume_notifications: "알림 다시 시작"
   chat_list: "채팅 목록"

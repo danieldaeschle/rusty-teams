@@ -723,7 +723,7 @@ status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Account bekijken
   sign_out: "Afmelden"
-  switch_account: "Van account wisselen"
+  add_account: "Een ander account toevoegen"
   set_status_message: Statusbericht instellen
   resume_notifications: Meldingen hervatten
   chat_list: Chatlijst

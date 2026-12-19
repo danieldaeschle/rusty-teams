@@ -723,7 +723,7 @@ status_menu:
   guest_org: "%{name} (Invitado)"
   view_account: Ver cuenta
   sign_out: "Cerrar sesión"
-  switch_account: "Cambiar de cuenta"
+  add_account: "Agregar otra cuenta"
   set_status_message: Establecer mensaje de estado
   resume_notifications: Reanudar notificaciones
   chat_list: Lista de chats

@@ -1307,7 +1307,7 @@ status_menu:
   org_sign_in: З цією організацією виникла проблема. Перейдіть до неї, щоб дізнатися більше.
   view_account: Переглянути обліковий запис
   sign_out: "Вийти"
-  switch_account: Змінити обліковий запис
+  add_account: "Додати інший обліковий запис"
   set_status_message: Указати опис стану
   resume_notifications: Відновити сповіщення
   chat_list: Список чатів
