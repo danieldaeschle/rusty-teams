@@ -20,7 +20,9 @@ use super::desktop_payload::{
 use super::incoming::IncomingTracker;
 use super::layout::{self, MEETING_HEIGHT, Slot, ring_height};
 use super::meeting_view::MeetingToastView;
-use super::platform::{self, NativeHandle, Tray, TrayCommand, TrayPresence, WorkArea};
+use super::platform::{
+    self, NativeHandle, Tray, TrayCommand, TrayPresence, TrayPresenceKind, WorkArea,
+};
 #[cfg(target_os = "linux")]
 use super::platform::{
     BusNotification, DesktopNotifications, NotificationEvent, NotificationImage,
@@ -2658,14 +2660,30 @@ fn own_do_not_disturb(state: &AppState) -> bool {
     own_presence(state) == PresenceKind::DoNotDisturb
 }
 
+fn tray_presence_kind(kind: PresenceKind) -> TrayPresenceKind {
+    match kind {
+        PresenceKind::Available => TrayPresenceKind::Available,
+        PresenceKind::Busy => TrayPresenceKind::Busy,
+        PresenceKind::DoNotDisturb => TrayPresenceKind::DoNotDisturb,
+        PresenceKind::Away => TrayPresenceKind::Away,
+        PresenceKind::OutOfOffice => TrayPresenceKind::OutOfOffice,
+        PresenceKind::Offline => TrayPresenceKind::Offline,
+        PresenceKind::Unknown => TrayPresenceKind::Unknown,
+    }
+}
+
 fn tray_presence_from(state: &AppState, mention: bool) -> TrayPresence {
-    let summary = own_status::state_summary(&state.own_status, own_presence(state), &Local::now());
+    let live = own_presence(state);
+    let summary = own_status::state_summary(&state.own_status, live, &Local::now());
     let title = match &summary.until {
         Some(until) => format!("{} {until}", summary.label),
         None => summary.label.to_owned(),
     };
+    // `summary.presence` is the forced status where there is one, so the dot and the title agree.
+    let kind = tray_presence_kind(summary.presence);
     TrayPresence::new(
         title,
+        kind,
         state.own_status.forced.map(|forced| forced.kind),
         mention,
     )
