@@ -20,9 +20,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::background::BackgroundPicture;
 use crate::blur::BlurSettings;
 use crate::camera::{
-    CameraBinding, CameraCaptureStats, CameraCheck, CameraDevice, CameraSelection,
-    MISSING_CAMERA_DETAIL, camera_present_or_default, camera_restart_needed,
-    missing_camera_changed, start_camera,
+    CameraBinding, CameraCaptureStats, CameraCheck, CameraDevice, CameraInventory, CameraSelection,
+    MISSING_CAMERA_DETAIL, default_camera_key_for_inventory, missing_camera_changed,
+    resolved_choice_for_inventory, start_camera,
 };
 use crate::capture::Capture;
 use crate::control::{CallCommand, CallUpdate};
@@ -1175,20 +1175,37 @@ impl LocalVideo {
     /// `camera_list_needed_for` asked for it, else empty. The pick is then
     /// reported as if the capture had restarted.
     pub fn keeps_camera_for(&self, wanted: &DeviceChoice, cameras: Vec<CameraDevice>) -> bool {
-        let running = self.running_camera();
-        if running.is_none() || camera_restart_needed(&cameras, running.as_ref(), wanted) {
+        self.keeps_camera_for_inventory(wanted, CameraInventory::from_cameras(cameras))
+    }
+
+    /// Status-aware counterpart to [`keeps_camera_for`] so partial discovery
+    /// failures neither mark a saved camera missing nor restart a running
+    /// DirectShow default without an established replacement.
+    pub fn keeps_camera_for_inventory(
+        &self,
+        wanted: &DeviceChoice,
+        inventory: CameraInventory,
+    ) -> bool {
+        let Some(running) = self.running_camera() else {
+            return false;
+        };
+        let resolved = resolved_choice_for_inventory(&inventory, wanted);
+        if running != resolved {
             return false;
         }
-        let resolved = camera_present_or_default(&cameras, wanted);
         if resolved == DeviceChoice::SystemDefault
             && let Some(running_key) = self.running_dshow_default_key()
-            && cameras
-                .first()
-                .is_some_and(|first| !first.key.eq_ignore_ascii_case(&running_key))
+            && let Some(replacement_key) = default_camera_key_for_inventory(&inventory)
+            && !replacement_key.eq_ignore_ascii_case(&running_key)
         {
             return false;
         }
         let saved_missing = resolved != *wanted;
+        let cameras = if inventory.media_foundation_ok && inventory.directshow_ok {
+            inventory.cameras
+        } else {
+            Vec::new()
+        };
         self.camera_checked(wanted.clone(), Arc::default())(CameraCheck {
             capture_key: None,
             saved_missing,
@@ -1897,6 +1914,58 @@ mod tests {
                     name: "Camera (NVIDIA Broadcast)".into(),
                 },
             ],
+        ));
+        // If Media Foundation enumeration failed while DirectShow returned a
+        // different camera first, keep the running DirectShow capture rather
+        // than restarting without an established replacement default.
+        assert!(video.keeps_camera_for_inventory(
+            &DeviceChoice::SystemDefault,
+            CameraInventory {
+                cameras: vec![
+                    CameraDevice {
+                        key: "dshow:@device:sw:other-virtual".into(),
+                        name: "Other Virtual Camera".into(),
+                    },
+                    CameraDevice {
+                        key: dshow_key.into(),
+                        name: "Camera (NVIDIA Broadcast)".into(),
+                    },
+                ],
+                media_foundation_ok: false,
+                directshow_ok: true,
+            },
+        ));
+        // When both backends enumerate cleanly and another DirectShow camera is
+        // now the default (MF confirmed empty), restart onto the new default.
+        assert!(!video.keeps_camera_for_inventory(
+            &DeviceChoice::SystemDefault,
+            CameraInventory {
+                cameras: vec![
+                    CameraDevice {
+                        key: "dshow:@device:sw:other-virtual".into(),
+                        name: "Other Virtual Camera".into(),
+                    },
+                    CameraDevice {
+                        key: dshow_key.into(),
+                        name: "Camera (NVIDIA Broadcast)".into(),
+                    },
+                ],
+                media_foundation_ok: true,
+                directshow_ok: true,
+            },
+        ));
+        // Applying a saved Media Foundation choice while MF enumeration failed
+        // must restart to attempt that choice instead of keeping DirectShow.
+        assert!(!video.keeps_camera_for_inventory(
+            &DeviceChoice::Device(r"\\?\usb#vid_0bda#{e5323777}\global".into()),
+            CameraInventory {
+                cameras: vec![CameraDevice {
+                    key: dshow_key.into(),
+                    name: "Camera (NVIDIA Broadcast)".into(),
+                }],
+                media_foundation_ok: false,
+                directshow_ok: true,
+            },
         ));
     }
 

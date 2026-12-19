@@ -295,12 +295,9 @@ fn enumerate_monikers() -> Result<Vec<(DShowDeviceInfo, IMoniker)>, String> {
             CoCreateInstance(&CLSID_SystemDeviceEnum, None, CLSCTX_INPROC_SERVER)
                 .map_err(|error| format!("DirectShow device enumerator: {error}"))?;
         let mut moniker_enumerator: Option<IEnumMoniker> = None;
-        if device_enumerator
+        device_enumerator
             .CreateClassEnumerator(&CLSID_VideoInputDeviceCategory, &mut moniker_enumerator, 0)
-            .is_err()
-        {
-            return Ok(Vec::new());
-        }
+            .map_err(|error| format!("DirectShow CreateClassEnumerator: {error}"))?;
         let Some(moniker_enumerator) = moniker_enumerator else {
             return Ok(Vec::new());
         };
@@ -309,7 +306,10 @@ fn enumerate_monikers() -> Result<Vec<(DShowDeviceInfo, IMoniker)>, String> {
             let mut slot: [Option<IMoniker>; 1] = [None];
             let mut fetched = 0u32;
             let status = moniker_enumerator.Next(&mut slot, Some(&mut fetched));
-            if status.is_err() || fetched == 0 {
+            if status.is_err() {
+                return Err(format!("DirectShow IEnumMoniker::Next: {status:?}"));
+            }
+            if fetched == 0 {
                 break;
             }
             let Some(moniker) = slot[0].take() else {
@@ -349,10 +349,6 @@ pub(crate) fn try_list_dshow_devices() -> Result<Vec<DShowDeviceInfo>, String> {
     enumerate_monikers().map(|items| items.into_iter().map(|(info, _)| info).collect())
 }
 
-pub(crate) fn list_dshow_devices() -> Vec<DShowDeviceInfo> {
-    try_list_dshow_devices().unwrap_or_default()
-}
-
 pub(crate) struct DShowFrame {
     pub format: DShowVideoFormat,
     pub bytes: Vec<u8>,
@@ -369,6 +365,8 @@ struct FrameSlotState {
     latest: Option<DShowFrame>,
     stream_ended: bool,
     stopped: bool,
+    flushing: bool,
+    flush_generation: u64,
 }
 
 struct FrameSlot {
@@ -383,14 +381,25 @@ impl FrameSlot {
                 latest: None,
                 stream_ended: false,
                 stopped: false,
+                flushing: false,
+                flush_generation: 0,
             }),
             ready: Condvar::new(),
         })
     }
 
-    fn push(&self, frame: DShowFrame) {
+    /// Captures the current flush generation if the slot is accepting samples.
+    fn admit_sample(&self) -> Option<u64> {
+        let guard = self.state.lock().ok()?;
+        if guard.stopped || guard.flushing {
+            return None;
+        }
+        Some(guard.flush_generation)
+    }
+
+    fn push(&self, frame: DShowFrame, flush_generation: u64) {
         if let Ok(mut guard) = self.state.lock() {
-            if guard.stopped {
+            if guard.stopped || guard.flushing || guard.flush_generation != flush_generation {
                 return;
             }
             guard.latest = Some(frame);
@@ -413,11 +422,19 @@ impl FrameSlot {
         }
     }
 
-    fn flush(&self) {
+    fn begin_flush(&self) {
         if let Ok(mut guard) = self.state.lock() {
+            guard.flushing = true;
+            guard.flush_generation = guard.flush_generation.wrapping_add(1);
             guard.latest = None;
             guard.stream_ended = false;
             self.ready.notify_all();
+        }
+    }
+
+    fn end_flush(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.flushing = false;
         }
     }
 
@@ -466,17 +483,15 @@ struct PinConnection {
 // `PinConnection` mutex without calling methods on stored peer COM interfaces.
 unsafe impl Send for PinConnection {}
 
-/// Shared streaming state flags so `Receive` can drop samples immediately during
-/// `BeginFlush` or after `SinkFilter::Stop` without contending on `PinConnection`.
+/// Shared filter stop state so `Receive` rejects samples after `SinkFilter::Stop`
+/// and `Disconnect` enforces `VFW_E_NOT_STOPPED` while paused or running.
 struct SinkFlowFlags {
-    flushing: AtomicBool,
     stopped: AtomicBool,
 }
 
 impl SinkFlowFlags {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            flushing: AtomicBool::new(false),
             stopped: AtomicBool::new(true),
         })
     }
@@ -578,17 +593,31 @@ impl IEnumMediaTypes_Impl for MediaTypeListEnum_Impl {
         let Ok(mut position) = self.position.lock() else {
             return E_FAIL;
         };
-        let mut fetched = 0u32;
-        while fetched < media_type_count && *position < self.items.len() {
-            match unsafe { alloc_media_type_copy(&self.items[*position].0) } {
-                Ok(copy) => {
-                    unsafe { media_types_out.add(fetched as usize).write(copy) };
-                    *position += 1;
-                    fetched += 1;
+        let available = self.items.len().saturating_sub(*position);
+        let to_fetch = (media_type_count as usize).min(available);
+        let mut staged: Vec<*mut AM_MEDIA_TYPE> = Vec::with_capacity(to_fetch);
+        for offset in 0..to_fetch {
+            match unsafe { alloc_media_type_copy(&self.items[*position + offset].0) } {
+                Ok(copy) => staged.push(copy),
+                Err(error) => {
+                    for pointer in staged {
+                        unsafe {
+                            free_media_type_fields(&mut *pointer);
+                            CoTaskMemFree(Some(pointer.cast()));
+                        }
+                    }
+                    if !fetched_out.is_null() {
+                        unsafe { fetched_out.write(0) };
+                    }
+                    return error.code();
                 }
-                Err(error) => return error.code(),
             }
         }
+        let fetched = staged.len() as u32;
+        for (offset, copy) in staged.into_iter().enumerate() {
+            unsafe { media_types_out.add(offset).write(copy) };
+        }
+        *position += fetched as usize;
         if !fetched_out.is_null() {
             unsafe { fetched_out.write(fetched) };
         }
@@ -647,9 +676,12 @@ struct SinkInputPin {
 
 impl SinkInputPin {
     fn deliver_sample(&self, sample: &IMediaSample) -> windows::core::Result<()> {
-        if self.flow.flushing.load(Ordering::Acquire) || self.flow.stopped.load(Ordering::Acquire) {
+        if self.flow.stopped.load(Ordering::Acquire) {
             return Err(S_FALSE.into());
         }
+        let Some(flush_generation) = self.frames.admit_sample() else {
+            return Err(S_FALSE.into());
+        };
         let mut dynamic_format = None;
         unsafe {
             if let Ok(media_type_pointer) = sample.GetMediaType() {
@@ -688,7 +720,8 @@ impl SinkInputPin {
             return Ok(());
         }
         let bytes = unsafe { std::slice::from_raw_parts(pointer, actual_len as usize) }.to_vec();
-        self.frames.push(DShowFrame { format, bytes });
+        self.frames
+            .push(DShowFrame { format, bytes }, flush_generation);
         Ok(())
     }
 }
@@ -844,13 +877,12 @@ impl IPin_Impl for SinkInputPin_Impl {
     }
 
     fn BeginFlush(&self) -> windows::core::Result<()> {
-        self.flow.flushing.store(true, Ordering::Release);
-        self.frames.flush();
+        self.frames.begin_flush();
         Ok(())
     }
 
     fn EndFlush(&self) -> windows::core::Result<()> {
-        self.flow.flushing.store(false, Ordering::Release);
+        self.frames.end_flush();
         Ok(())
     }
 
@@ -1418,15 +1450,28 @@ pub(crate) struct DirectShowCamera {
 }
 
 impl DirectShowCamera {
-    pub(crate) fn open(device: &DShowDeviceInfo, quality: VideoQuality) -> Result<Self, String> {
+    pub(crate) fn open(
+        device: &DShowDeviceInfo,
+        quality: VideoQuality,
+        stop: &AtomicBool,
+    ) -> Result<Option<Self>, String> {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         let com = ComApartment::enter()?;
         let moniker = find_moniker(device)?;
+        if stop.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         let source_filter: IBaseFilter = unsafe { moniker.BindToObject(None, None) }
             .map_err(|error| format!("open DirectShow camera: {error}"))?;
         let pin_candidates = find_video_output_pins(&source_filter)?;
 
         let mut last_error = None;
         for candidate in pin_candidates {
+            if stop.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
             let parsed_formats: Vec<DShowVideoFormat> = candidate
                 .media_types
                 .iter()
@@ -1445,6 +1490,9 @@ impl DirectShowCamera {
                 .map(Some)
                 .chain(std::iter::once(None));
             for mode_index in attempts {
+                if stop.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
                 let (explicit_mode, preferred) = match mode_index {
                     Some(index) => (
                         Some(&candidate.media_types[index]),
@@ -1468,7 +1516,7 @@ impl DirectShowCamera {
                             .active_format
                             .map(|format| format.label())
                             .unwrap_or_else(|| "DirectShow".to_owned());
-                        return Ok(Self {
+                        let camera = Self {
                             label,
                             offered,
                             frames: running.frames,
@@ -1481,7 +1529,12 @@ impl DirectShowCamera {
                             sink_pin: running.sink_pin,
                             pin_connection: running.pin_connection,
                             _com: com,
-                        });
+                        };
+                        if stop.load(Ordering::SeqCst) {
+                            drop(camera);
+                            return Ok(None);
+                        }
+                        return Ok(Some(camera));
                     }
                     Err(error) => last_error = Some(error),
                 }
@@ -1523,5 +1576,49 @@ impl Drop for DirectShowCamera {
             let _ = self.graph.RemoveFilter(&self.source_filter);
         }
         clear_pin_connection(&self.pin_connection);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_frame() -> DShowFrame {
+        DShowFrame {
+            format: DShowVideoFormat {
+                pixel_format: DShowPixelFormat::Rgb32,
+                width: 4,
+                height: 4,
+                stride_pixels: 4,
+                buffer_height: 4,
+                frame_rate: 30,
+                bottom_up: true,
+            },
+            bytes: vec![0; 64],
+        }
+    }
+
+    #[test]
+    fn begin_flush_discards_in_flight_samples_even_after_end_flush() {
+        let slot = FrameSlot::new();
+        let stop = AtomicBool::new(false);
+        let pre_flush_gen = slot.admit_sample().expect("admitted before flush");
+        slot.begin_flush();
+        assert!(slot.admit_sample().is_none(), "rejected while flushing");
+        slot.end_flush();
+        // Sample admitted before BeginFlush must not enqueue after EndFlush.
+        slot.push(dummy_frame(), pre_flush_gen);
+        assert!(matches!(
+            slot.wait_next(Duration::from_millis(10), &stop),
+            DShowRead::TimedOut
+        ));
+        // Fresh post-flush sample is accepted.
+        let post_flush_gen = slot.admit_sample().expect("admitted after end_flush");
+        assert_ne!(post_flush_gen, pre_flush_gen);
+        slot.push(dummy_frame(), post_flush_gen);
+        assert!(matches!(
+            slot.wait_next(Duration::from_millis(50), &stop),
+            DShowRead::Frame(_, _)
+        ));
     }
 }
