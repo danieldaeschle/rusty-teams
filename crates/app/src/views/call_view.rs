@@ -70,11 +70,6 @@ const COMPACT_PLATE_BELOW: f32 = 200.;
 /// The badge row (8 + 24 px) above a compact name plate (22 + 4 px), 4 px apart, rounded up for
 /// the plate's text. A shorter tile carries its badges inside the name plate.
 const BADGES_ABOVE_PLATE_MIN: f32 = 64.;
-/// Flex shrink of a name plate's caption against the name's 1. A plate too narrow for both takes
-/// the width from the caption until it is gone; the name gives up less than a hundredth of a pixel
-/// before that. A caption with a zero flex basis would keep the name whole too, but the plate takes
-/// its own width from the bases, so the caption would never show.
-const CAPTION_SHRINK: f32 = 1_000_000.;
 const NAME_PLATE_NAME: &str = "call/name-plate/name";
 const NAME_PLATE_CAPTION: &str = "call/name-plate/caption";
 /// Gap between an avatar and the name below it.
@@ -400,21 +395,30 @@ fn name_plate(
         .text_color(theme::white())
         .children(badges)
         .child(
-            div()
+            // The name never shrinks below its text while the row has room for it, so the caption
+            // gives up all of its width first. Past that the name is held to the row and truncates.
+            h_flex()
                 .min_w_0()
-                .truncate()
-                .debug_selector(|| NAME_PLATE_NAME.into())
-                .child(name.to_owned()),
-        )
-        .children(caption.map(|caption| {
-            div()
-                .min_w_0()
-                .flex_shrink(CAPTION_SHRINK)
+                .gap(px(4.))
+                .items_center()
                 .overflow_hidden()
-                .whitespace_nowrap()
-                .debug_selector(|| NAME_PLATE_CAPTION.into())
-                .child(caption)
-        }))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(relative(1.))
+                        .truncate()
+                        .debug_selector(|| NAME_PLATE_NAME.into())
+                        .child(name.to_owned()),
+                )
+                .children(caption.map(|caption| {
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .debug_selector(|| NAME_PLATE_CAPTION.into())
+                        .child(caption)
+                })),
+        )
 }
 
 /// Whether the avatar, its ring, the name and the caption fit stacked in the tile.
@@ -2295,7 +2299,7 @@ mod tests {
         cx: &mut TestAppContext,
         name: &str,
         caption: bool,
-    ) -> (f32, Option<(f32, f32)>) {
+    ) -> (f32, Option<(f32, f32)>, f32) {
         let name = name.to_owned();
         let (_, cx) = cx.add_window_view(|_, _| PlateHost { name, caption });
         cx.run_until_parked();
@@ -2306,7 +2310,11 @@ mod tests {
         let caption = cx
             .debug_bounds(super::NAME_PLATE_CAPTION)
             .map(|bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height)));
-        (f32::from(name.size.width), caption)
+        (
+            f32::from(name.size.width),
+            caption,
+            f32::from(name.origin.x + name.size.width),
+        )
     }
 
     /// The name keeps its whole width while it fits; the caption only gets what is left and stays on
@@ -2332,8 +2340,13 @@ mod tests {
         let mut squeezed = 0;
         for end in (3..=full.len()).step_by(2) {
             let name = &full[..end];
-            let (alone, _) = plate_widths(cx, name, false);
-            let (beside, caption) = plate_widths(cx, name, true);
+            let (alone, _, _) = plate_widths(cx, name, false);
+            let (beside, caption, right) = plate_widths(cx, name, true);
+            let content_right = plate.inset + plate.padding_x + room;
+            assert!(
+                right <= content_right + 0.01,
+                "{name:?}: the name ends at {right} px, past the plate's content at {content_right} px"
+            );
             let (caption, height) = caption.expect("caption rendered");
             assert!(
                 height <= caption_height + 0.01,
@@ -2341,7 +2354,7 @@ mod tests {
             );
             if alone < room_alone - 0.5 {
                 assert!(
-                    (beside - alone).abs() < 0.01,
+                    beside == alone,
                     "{name:?}: name {alone} px alone, {beside} px beside a {caption} px caption"
                 );
                 if alone + caption_width + 4. > room + 0.01 {
