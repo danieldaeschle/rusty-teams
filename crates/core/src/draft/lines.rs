@@ -69,6 +69,30 @@ pub(super) fn numbered_marker(line: &str) -> Option<(usize, u32)> {
     Some((digits + 2, line[..digits].parse().ok()?))
 }
 
+/// New markers by line, in order, for `splice_each`: a splice per line would make changing
+/// many lines quadratic.
+#[derive(Default)]
+struct NewMarkers {
+    lines: Vec<usize>,
+    edits: Vec<(Range<usize>, String)>,
+}
+
+impl NewMarkers {
+    fn push(&mut self, line: usize, marker: Range<usize>, new: String) {
+        debug_assert!(self.lines.last().is_none_or(|last| *last < line));
+        self.lines.push(line);
+        self.edits.push((marker, new));
+    }
+    /// The number line `at` starts with, counting its new marker.
+    fn number(&self, text: &str, ranges: &[Range<usize>], at: usize) -> Option<u32> {
+        let head = match self.lines.binary_search(&at) {
+            Ok(found) => self.edits[found].1.as_str(),
+            Err(_) => &text[ranges[at].clone()],
+        };
+        numbered_marker(head).map(|(_, number)| number)
+    }
+}
+
 impl Draft {
     pub fn line_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges = Vec::with_capacity(self.lines.len());
@@ -309,7 +333,7 @@ impl Draft {
                 };
                 (index, target)
             })
-            .collect();
+            .collect::<Vec<_>>();
         self.set_line_kinds(kinds);
         self.repair(0);
         true
@@ -356,7 +380,7 @@ impl Draft {
                     && *current != target
             })
             .map(|index| (index, target.clone()))
-            .collect();
+            .collect::<Vec<_>>();
         self.set_line_kinds(kinds);
         self.repair(0);
     }
@@ -666,12 +690,9 @@ impl Draft {
         self.repair(end)
     }
     /// `set_line_kind` for each inserted line, in order, but the first when it keeps its kind.
-    /// The markers go into the text in one pass: a splice per line would make a paste of
-    /// many lines quadratic.
     fn set_pasted_kinds(&mut self, index: usize, lines: &[DraftLine], line_was_empty: bool) {
         let ranges = self.line_ranges();
-        // Line index and marker, by line.
-        let mut markers: Vec<(usize, String)> = Vec::new();
+        let mut markers = NewMarkers::default();
         let mut rest = lines.len();
         for (position, line) in lines.iter().enumerate() {
             let line_index = index + position;
@@ -688,35 +709,20 @@ impl Draft {
             }
             self.lines[line_index] = line.kind.clone();
             let expected = self.expected_marker_with(line_index, line.number, &|at| {
-                // A marker this paste adds is the start of its line.
-                let head = match markers.binary_search_by_key(&at, |(line, _)| *line) {
-                    Ok(found) => markers[found].1.as_str(),
-                    Err(_) => &self.text[ranges[at].clone()],
-                };
-                numbered_marker(head).map(|(_, number)| number)
+                markers.number(&self.text, &ranges, at)
             });
             if !expected.is_empty() {
-                markers.push((line_index, expected));
+                let start = ranges[line_index].start;
+                markers.push(line_index, start..start, expected);
             }
         }
-        self.insert_line_markers(&ranges, &markers);
+        self.splice_each(&markers.edits, 0);
         for (position, line) in lines.iter().enumerate().skip(rest) {
             let first_and_kept = position == 0 && !line_was_empty;
             if !first_and_kept && line.kind != self.lines[index + position] {
                 self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
             }
         }
-    }
-    /// Puts each marker at the start of its line, as one `splice` each would.
-    fn insert_line_markers(&mut self, ranges: &[Range<usize>], markers: &[(usize, String)]) {
-        let edits: Vec<(Range<usize>, String)> = markers
-            .iter()
-            .map(|(line, marker)| {
-                let start = ranges[*line].start;
-                (start..start, marker.clone())
-            })
-            .collect();
-        self.splice_each(&edits, 0);
     }
     /// `insert_lines` for a paste. A table at its end keeps a line below it for the caret and
     /// the text that followed, as a table at its start gets a line above.
@@ -942,37 +948,20 @@ impl Draft {
         let expected = self.expected_marker(index, number);
         self.replace_marker(marker, &expected, cursor)
     }
-    /// `set_line_kind` for each line in turn, with no number of its own. The lines are in
-    /// order, and their markers go into the text in one pass: a splice per line would make
-    /// changing many lines quadratic.
-    fn set_line_kinds(&mut self, kinds: Vec<(usize, LineKind)>) {
+    /// `set_line_kind` for each line in turn, in order, with no number of its own.
+    fn set_line_kinds(&mut self, kinds: impl IntoIterator<Item = (usize, LineKind)>) {
         let ranges = self.line_ranges();
-        // Line index, old marker and new marker, by line.
-        let mut markers: Vec<(usize, Range<usize>, String)> = Vec::with_capacity(kinds.len());
+        let mut markers = NewMarkers::default();
         for (index, kind) in kinds {
-            debug_assert!(markers.last().is_none_or(|(line, ..)| *line < index));
             let line = ranges[index].clone();
             let length = marker_len(&self.lines[index], &self.text[line.clone()]);
-            let marker = line.start..line.start + length;
             self.lines[index] = kind;
-            let expected = self.expected_marker_with(index, None, &|at| {
-                // A changed line counts with its new marker.
-                let head = match markers.binary_search_by_key(&at, |(line, ..)| *line) {
-                    Ok(found) if markers[found].2.is_empty() => {
-                        &self.text[markers[found].1.end..ranges[at].end]
-                    }
-                    Ok(found) => markers[found].2.as_str(),
-                    Err(_) => &self.text[ranges[at].clone()],
-                };
-                numbered_marker(head).map(|(_, number)| number)
-            });
-            markers.push((index, marker, expected));
+            // Only an ordered item's number counts, and its new marker always holds one.
+            let expected = self
+                .expected_marker_with(index, None, &|at| markers.number(&self.text, &ranges, at));
+            markers.push(index, line.start..line.start + length, expected);
         }
-        let edits: Vec<(Range<usize>, String)> = markers
-            .into_iter()
-            .map(|(_, marker, expected)| (marker, expected))
-            .collect();
-        self.splice_each(&edits, 0);
+        self.splice_each(&markers.edits, 0);
     }
     pub(super) fn replace_marker(
         &mut self,
@@ -1045,9 +1034,7 @@ impl Draft {
         let mut cursor = self.repair_objects(cursor);
         cursor = self.repair_code_headers(cursor);
         let ranges = self.line_ranges();
-        // Line index and new marker of each item to renumber. They go into the text in one
-        // pass: a splice per item would make renumbering a long list quadratic.
-        let mut renumbered: Vec<(usize, Range<usize>, String)> = Vec::new();
+        let mut renumbered = NewMarkers::default();
         for index in 0..self.lines.len() {
             let kind = self.lines[index].clone();
             if kind.is_list_continuation() {
@@ -1062,12 +1049,7 @@ impl Draft {
             }
             let line = ranges[index].clone();
             let expected = self.expected_marker_with(index, None, &|at| {
-                // A renumbered item counts with its new marker.
-                let head = match renumbered.binary_search_by_key(&at, |(line, ..)| *line) {
-                    Ok(found) => renumbered[found].2.as_str(),
-                    Err(_) => &self.text[ranges[at].clone()],
-                };
-                numbered_marker(head).map(|(_, number)| number)
+                renumbered.number(&self.text, &ranges, at)
             });
             let current = &self.text[line.clone()];
             if current.starts_with(&expected) {
@@ -1075,16 +1057,12 @@ impl Draft {
             }
             match numbered_marker(current) {
                 Some((length, _)) if kind.list_ordered() == Some(true) => {
-                    renumbered.push((index, line.start..line.start + length, expected));
+                    renumbered.push(index, line.start..line.start + length, expected);
                 }
                 _ => self.lines[index] = kind.exit_list(),
             }
         }
-        let edits: Vec<(Range<usize>, String)> = renumbered
-            .into_iter()
-            .map(|(_, marker, expected)| (marker, expected))
-            .collect();
-        self.splice_each(&edits, cursor)
+        self.splice_each(&renumbered.edits, cursor)
     }
 }
 

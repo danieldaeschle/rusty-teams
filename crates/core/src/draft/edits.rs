@@ -70,9 +70,13 @@ impl Journal {
     /// `record` for each of `edits` in turn, in one pass over the journal. Each edit is a range
     /// of the text before any of them and the length it inserts, in order with text between
     /// them; `text` is the text after them all.
-    pub(super) fn record_all(&mut self, edits: &[(Range<usize>, usize)], text: &str) {
+    pub(super) fn record_all(
+        &mut self,
+        edits: impl IntoIterator<Item = (Range<usize>, usize)>,
+        text: &str,
+    ) {
         let mut edits = edits
-            .iter()
+            .into_iter()
             .filter(|(range, inserted)| !range.is_empty() || *inserted > 0)
             .peekable();
         if edits.peek().is_none() {
@@ -115,7 +119,7 @@ impl Journal {
                 if let Some((range, inserted)) =
                     edits.next_if(|(range, _)| range.start <= group.end)
                 {
-                    new_delta += *inserted as isize - range.len() as isize;
+                    new_delta += inserted as isize - range.len() as isize;
                     group.end = group.end.max(range.end);
                     has_new = true;
                     continue;
@@ -374,11 +378,10 @@ impl Draft {
         self.text = text;
         self.marks = marks;
         self.normalize_marks();
-        let recorded: Vec<(Range<usize>, usize)> = edits
+        let recorded = edits
             .iter()
-            .map(|(range, replacement)| (range.clone(), replacement.len()))
-            .collect();
-        self.journal.record_all(&recorded, &self.text);
+            .map(|(range, replacement)| (range.clone(), replacement.len()));
+        self.journal.record_all(recorded, &self.text);
         cursor
     }
 

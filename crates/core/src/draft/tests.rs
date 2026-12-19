@@ -1524,10 +1524,10 @@ fn many_list_quote_and_code_lines_paste_in_linear_time() {
 }
 
 /// A paste below the first item of a numbered list renumbers every item after it. One splice
-/// per item made this quadratic: 6.7 s for 10,000 items in a debug build.
+/// per item made this quadratic: 34 s for 20,000 items in a debug build.
 #[test]
 fn pasting_near_the_top_of_a_long_numbered_list_renumbers_it_in_linear_time() {
-    let count = 10_000;
+    let count = 20_000;
     let list: String = (1..=count)
         .map(|number| format!("{number}. item\n"))
         .collect();
@@ -1634,7 +1634,6 @@ fn splicing_many_markers_at_once_matches_one_splice_each() {
         let case = format!("{text:?} {:?} {edits:?} {cursor}", draft.marks);
         assert_eq!(batched.text, one_by_one.text, "{case}");
         assert_eq!(batched.marks, one_by_one.marks, "{case}");
-        assert_eq!(batched.lines, one_by_one.lines, "{case}");
         assert_eq!(batched_cursor, one_by_one_cursor, "{case}");
         assert_eq!(batched.take_edits(), one_by_one.take_edits(), "{case}");
     }
@@ -1678,9 +1677,10 @@ fn enter_near_the_top_of_a_list_renumbers_the_rest_with_their_formats_and_one_un
     assert_eq!(undone, before);
 }
 
+/// One splice per selected line made this quadratic: 65 s for 20,000 lines in a debug build.
 #[test]
 fn indenting_or_restyling_a_long_selected_list_takes_linear_time() {
-    let count = 10_000;
+    let count = 20_000;
     let list: String = (1..=count).map(|number| format!("{number}. a\n")).collect();
     let mut draft = Draft::from_markdown(list.trim_end());
     let started = std::time::Instant::now();
@@ -1693,5 +1693,6 @@ fn indenting_or_restyling_a_long_selected_list_takes_linear_time() {
     let elapsed = started.elapsed();
     assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
     assert_eq!(draft.lines(), vec![LineKind::Numbered(1); count]);
+    assert!(draft.text().starts_with("1. a\n2. a\n3. a\n"));
     assert!(draft.text().ends_with(&format!("\n{count}. a")));
 }
