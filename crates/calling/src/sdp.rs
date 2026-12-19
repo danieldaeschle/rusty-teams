@@ -820,8 +820,8 @@ pub fn to_browser_answer(
                 browser_rtp_line(
                     teams_line,
                     offered_line,
-                    signaled.role,
-                    stream_index as u32,
+                    signaled,
+                    stream_index,
                     index == 0,
                     &answer.session,
                 )
@@ -1036,8 +1036,8 @@ fn with_fmtp_parameters(fmtp: &str, parameters: &[(&str, &str)]) -> String {
 fn browser_rtp_line(
     teams_line: &Media,
     offered: &Media,
-    role: LineRole,
-    stream_index: u32,
+    signaled: &SignaledLine,
+    stream_index: usize,
     carries_candidates: bool,
     session: &Session,
 ) -> Media {
@@ -1171,7 +1171,22 @@ fn browser_rtp_line(
                 .map(|value| Attribute::new("candidate", browser_candidate(value))),
         );
     }
-    attributes.extend(stream_ssrc_attributes(teams_line, stream_index, role));
+    if signaled.role == LineRole::ScreenShare
+        && signaled.browser_mids.len() > 1
+        && teams_line.has("x-multi-stream")
+    {
+        if let Some((primary, rtx)) =
+            folded_share_ssrcs(teams_line, stream_index, signaled.browser_mids.len())
+        {
+            attributes.extend(ssrc_attributes(primary, rtx, signaled.role));
+        }
+    } else {
+        attributes.extend(stream_ssrc_attributes(
+            teams_line,
+            stream_index as u32,
+            signaled.role,
+        ));
+    }
     attributes.push(Attribute::flag("rtcp-mux"));
     if teams_line.has("rtcp-rsize") {
         attributes.push(Attribute::flag("rtcp-rsize"));
@@ -1455,12 +1470,7 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
                     source,
                     mid,
                     role,
-                    // folded_mids places the carrier last, but for a share it
-                    // receives the base SSRC and the extra mids start at one.
-                    folded.map(|count| match role {
-                        LineRole::ScreenShare => (index + 1) % count,
-                        _ => index,
-                    }),
+                    folded.map(|count| (index, count)),
                     index == 0 && lines.is_empty(),
                     &teams.session,
                 )
@@ -1525,7 +1535,7 @@ fn browser_rtp_from_teams(
     source: &Media,
     mid: &str,
     role: LineRole,
-    folded_index: Option<usize>,
+    folded: Option<(usize, usize)>,
     carries_candidate: bool,
     session: &Session,
 ) -> Media {
@@ -1558,13 +1568,13 @@ fn browser_rtp_from_teams(
             }
             "ssrc" => {
                 let placeholder = value.contains("fake_attribute") || value.starts_with("1 ");
-                if folded_index.is_none() && !placeholder {
+                if folded.is_none() && !placeholder {
                     signals_ssrc = true;
                     attributes.push(attribute.clone());
                 }
             }
             "ssrc-group" => {
-                if folded_index.is_none() {
+                if folded.is_none() {
                     ssrc_groups.push(attribute.clone());
                 }
             }
@@ -1611,10 +1621,9 @@ fn browser_rtp_from_teams(
     attributes.push(Attribute::new("mid", mid));
     if signals_ssrc {
         attributes.extend(ssrc_groups);
-    } else if let Some(index) = folded_index {
+    } else if let Some((index, count)) = folded {
         if role == LineRole::ScreenShare
-            && source.port != "0"
-            && let Some((primary, rtx)) = folded_share_ssrcs(source, index)
+            && let Some((primary, rtx)) = folded_share_ssrcs(source, index, count)
         {
             // A shared media-level track id would override the per-stream msids.
             attributes.retain(|attribute| attribute.name != "msid");
@@ -1641,11 +1650,17 @@ fn browser_rtp_from_teams(
 
 /// Teams web assigns substream zero to the original presentation mid. Unlike
 /// gallery lines, additional presentation streams follow it in SSRC order.
-fn folded_share_ssrcs(source: &Media, index: usize) -> Option<(u32, Option<u32>)> {
-    let mut fields = source
-        .value("x-multi-stream")?
-        .split_ascii_whitespace()
-        .skip(1);
+fn folded_share_ssrcs(
+    source: &Media,
+    browser_index: usize,
+    browser_count: usize,
+) -> Option<(u32, Option<u32>)> {
+    // The browser plan keeps the carrier last, including on same-peer reoffers.
+    let index = (browser_index + 1) % browser_count;
+    let mut fields = source.value("x-multi-stream")?.split_ascii_whitespace();
+    if source.port == "0" || index >= fields.next()?.parse::<usize>().ok()? {
+        return None;
+    }
     let start = fields.next()?.parse::<u32>().ok()?;
     let stride = fields.next()?.parse::<u32>().ok()?;
     let offset = stride.checked_mul(u32::try_from(index).ok()?)?;
@@ -2114,6 +2129,38 @@ mod tests {
         assert_eq!(line("3").values("ssrc").count(), 4);
         assert!(!line("3").has("msid") && !line("3-0").has("msid"));
         assert!(!line("3").has("x-multi-stream"));
+    }
+
+    #[test]
+    fn a_same_peer_answer_keeps_the_folded_share_on_the_subscribed_carrier() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video");
+        let remote = from_teams_offer(&offer).unwrap();
+        let signaled = to_teams_offer(&remote.browser_sdp, &remote.plan(), &mut counter()).unwrap();
+        let answer = offer.replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=x-multi-stream:2 5000 80 40\r\na=x-source-streamid:72",
+        );
+        let streams = stream_lines(&answer, &signaled.lines).unwrap();
+        let carrier = streams
+            .iter()
+            .find(|stream| stream.source_stream_id == Some(72))
+            .unwrap();
+        assert_eq!(carrier.browser_mid, "3");
+        let browser = to_browser_answer(&answer, &signaled, &remote.browser_sdp).unwrap();
+        let browser = parse(&browser).unwrap();
+        let pairs: Vec<_> = browser
+            .media
+            .iter()
+            .filter_map(|line| Some((line.mid()?, line.value("ssrc-group")?)))
+            .collect();
+        assert_eq!(pairs, [("3-0", "FID 5080 5120"), ("3", "FID 5000 5040")]);
+
+        let reduced = answer.replace("2 5000 80 40", "1 5000 80 40");
+        let browser = to_browser_answer(&reduced, &signaled, &remote.browser_sdp).unwrap();
+        let browser = parse(&browser).unwrap();
+        let line = |mid: &str| browser.media.iter().find(|m| m.mid() == Some(mid)).unwrap();
+        assert_eq!(line("3").value("ssrc-group"), Some("FID 5000 5040"));
+        assert!(!line("3-0").has("ssrc") && !line("3-0").has("ssrc-group"));
     }
 
     #[test]
