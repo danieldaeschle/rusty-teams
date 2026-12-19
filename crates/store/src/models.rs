@@ -72,6 +72,7 @@ pub struct FolderRecord {
     pub name: String,
     pub kind: String,
     pub expanded: bool,
+    pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
 }
 

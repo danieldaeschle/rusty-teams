@@ -14,7 +14,7 @@ use store::{
     ChannelNotificationLevel, ChannelNotifications, ChannelRecord, MessageImportance, SidebarTeam,
     Store,
 };
-use teams_core::{ChatSection, team_avatar_key};
+use teams_core::{ChatSection, FolderSort, team_avatar_key};
 
 use super::activity_panel::ActivityPanel;
 use super::avatar::{spec_avatar, team_avatar, with_presence};
@@ -33,7 +33,7 @@ use crate::channel_menu::{
 };
 use crate::chat_actions::TITLE_LIMIT;
 use crate::chat_filter::{ChatFilter, filtered_sections, has_no_matches};
-use crate::data::{AvatarState, Directory, is_pending_folder};
+use crate::data::{AvatarState, Directory, FAVORITES_PLACEHOLDER_ID, is_pending_folder};
 use crate::format;
 use crate::i18n::{tr, tr_args};
 use crate::local_previews::LocalPreview;
@@ -164,10 +164,15 @@ pub fn channel_row_selector(channel_id: &str) -> String {
     format!("channel-row/{channel_id}")
 }
 
+pub fn section_header_selector(section_id: &str) -> String {
+    format!("section-header/{section_id}")
+}
+
 #[derive(Clone)]
 struct DraggedChat {
     id: String,
     title: String,
+    folder_id: Option<String>,
 }
 
 struct DragGhost {
@@ -197,8 +202,14 @@ struct SectionMenuTarget {
     previous_id: Option<String>,
     next_id: Option<String>,
     movable: bool,
+    sort: Option<FolderSort>,
     read_only: bool,
 }
+
+const SECTION_SORTS: [(&str, FolderSort); 2] = [
+    ("sidebar.sort_custom", FolderSort::Custom),
+    ("sidebar.sort_most_recent", FolderSort::MostRecent),
+];
 
 fn section_menu_targets(
     sections: &[Section],
@@ -212,6 +223,18 @@ fn section_menu_targets(
         .filter(|folder_id| !is_pending_folder(folder_id))
         .collect();
     let movable = |section: &Section| movable_ids.contains(section.id.as_str());
+    let sort = |section: &Section| {
+        matches!(section.kind, SectionKind::Favorites | SectionKind::Folder)
+            .then(|| {
+                directory
+                    .folders
+                    .iter()
+                    .find(|folder| folder.id == section.id)
+                    .map(|folder| folder.sort)
+            })
+            .flatten()
+            .filter(|_| movable(section) && section.id != FAVORITES_PLACEHOLDER_ID)
+    };
     sections
         .iter()
         .enumerate()
@@ -229,6 +252,7 @@ fn section_menu_targets(
                 .find(|other| movable(other))
                 .map(|other| other.id.clone()),
             movable: movable(section),
+            sort: sort(section),
             read_only,
         })
         .collect()
@@ -283,6 +307,23 @@ fn section_menu(
     target: &SectionMenuTarget,
 ) -> PopupMenu {
     let mut popup = popup;
+    if let Some(current) = target.sort {
+        popup = SECTION_SORTS
+            .iter()
+            .fold(popup.label(tr("sidebar.sort")), |popup, (label, sort)| {
+                let (sort_state, folder_id, sort) = (state.clone(), target.id.clone(), *sort);
+                popup.item(
+                    PopupMenuItem::new(tr(label))
+                        .checked(sort == current)
+                        .disabled(target.read_only)
+                        .on_click(move |_, _, cx| {
+                            sort_state
+                                .update(cx, |state, cx| state.sort_section(&folder_id, sort, cx));
+                        }),
+                )
+            })
+            .separator();
+    }
     if target.user_created {
         let rename_state = state.clone();
         let rename_target = SectionNameTarget::Rename {
@@ -894,6 +935,7 @@ impl SidebarView {
         let menu_state = self.state.clone();
         h_flex()
             .id(SharedString::from(format!("section-{}", section.id)))
+            .debug_selector(|| section_header_selector(&section.id))
             .h(px(SECTION_HEIGHT))
             .mt(px(SECTION_GAP))
             .mx(px(6.))
@@ -912,6 +954,10 @@ impl SidebarView {
                             .border_color(theme::accent())
                     })
                     .on_drop(cx.listener(move |this, dragged: &DraggedChat, _, cx| {
+                        // Already in this section: moving would only push it to the end of the order.
+                        if dragged.folder_id == drop_target {
+                            return;
+                        }
                         let target = drop_target.clone();
                         this.state.update(cx, |state, cx| {
                             state.move_chat(&dragged.id, target.as_deref(), cx)
@@ -1240,12 +1286,14 @@ impl SidebarView {
         let dragged = DraggedChat {
             id: item.id.clone(),
             title: item.title.clone(),
+            folder_id: item.folder_id.clone(),
         };
         let menu_context = menu.clone();
-        let reorder_folder = item
+        let drop_folder = item
             .folder_id
             .clone()
             .filter(|folder_id| !is_pending_folder(folder_id));
+        let reorderable = item.reorderable;
         let target = ChatMenuTarget {
             id: item.id.clone(),
             title: item.title.clone(),
@@ -1293,12 +1341,21 @@ impl SidebarView {
                 let title = dragged.title.clone();
                 cx.new(|_| DragGhost { title })
             })
-            .when_some(reorder_folder, |row, folder_id| {
+            .when_some(drop_folder, |row, folder_id| {
                 let (drop_state, target_id) = (self.state.clone(), item.id.clone());
                 row.drag_over::<DraggedChat>(|style, _, _, _| style.bg(theme::drop_background()))
                     .on_drop(move |dragged: &DraggedChat, _, cx| {
+                        // Teams reorders only under Custom; elsewhere the chat just joins the section.
+                        let in_section = dragged.folder_id.as_deref() == Some(folder_id.as_str());
+                        if !reorderable && in_section {
+                            return;
+                        }
                         drop_state.update(cx, |state, cx| {
-                            state.drop_chat_on(&dragged.id, &target_id, &folder_id, cx)
+                            if reorderable {
+                                state.drop_chat_on(&dragged.id, &target_id, &folder_id, cx)
+                            } else {
+                                state.move_chat(&dragged.id, Some(&folder_id), cx)
+                            }
                         });
                     })
             })
@@ -2532,11 +2589,15 @@ impl Render for SidebarView {
 mod tests {
     use std::collections::HashSet;
 
+    use teams_core::FolderSort;
+
     use super::{
         QUICK_VIEWS, QuickView, drop_target, parse_collapsed_teams, quick_view_button_id,
-        quick_view_selector, serialize_collapsed_teams, team_expanded,
+        quick_view_selector, section_menu_targets, serialize_collapsed_teams, team_expanded,
     };
-    use crate::data::PENDING_FOLDER_PREFIX;
+    use crate::data::{
+        Directory, FAVORITES_PLACEHOLDER_ID, FolderInfo, FolderKind, PENDING_FOLDER_PREFIX,
+    };
     use crate::sidebar_model::{Section, SectionKind};
 
     fn section(id: &str, kind: SectionKind) -> Section {
@@ -2565,6 +2626,57 @@ mod tests {
         assert_eq!(
             drop_target(&section("recent", SectionKind::Others)),
             Some(None)
+        );
+    }
+
+    #[test]
+    fn sort_is_offered_on_favorites_and_custom_sections_the_server_knows() {
+        let folder = |id: &str, kind, sort| FolderInfo {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            kind,
+            expanded: None,
+            sort,
+            conversation_ids: Vec::new(),
+        };
+        let pending = format!("{PENDING_FOLDER_PREFIX}1");
+        let mut directory = Directory::default();
+        directory.folders = vec![
+            folder("fav", FolderKind::Favorites, FolderSort::Custom),
+            folder("work", FolderKind::UserCreated, FolderSort::MostRecent),
+            folder(&pending, FolderKind::UserCreated, FolderSort::Custom),
+            folder("recent", FolderKind::Recent, FolderSort::MostRecent),
+        ];
+        let sections = [
+            section("fav", SectionKind::Favorites),
+            section("work", SectionKind::Folder),
+            section(&pending, SectionKind::Folder),
+            section("recent", SectionKind::Others),
+        ];
+        let sorts: Vec<Option<FolderSort>> = section_menu_targets(&sections, &directory, false)
+            .into_iter()
+            .map(|target| target.sort)
+            .collect();
+        assert_eq!(
+            sorts,
+            [
+                Some(FolderSort::Custom),
+                Some(FolderSort::MostRecent),
+                None,
+                None
+            ]
+        );
+
+        let mut placeholder = Directory::default();
+        placeholder.folders = vec![folder(
+            FAVORITES_PLACEHOLDER_ID,
+            FolderKind::Favorites,
+            FolderSort::Custom,
+        )];
+        let sections = [section(FAVORITES_PLACEHOLDER_ID, SectionKind::Favorites)];
+        assert_eq!(
+            section_menu_targets(&sections, &placeholder, false)[0].sort,
+            None
         );
     }
 
