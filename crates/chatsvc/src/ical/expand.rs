@@ -111,9 +111,10 @@ fn rule_dates(
     let Ok(set) = text.parse::<RRuleSet>() else {
         return Vec::new();
     };
-    // rrule's bounds are inclusive; the window is half-open, in whole seconds as RRULE is.
+    // rrule's bounds are inclusive and the window is half-open, so the upper bound is the last
+    // nanosecond before its end (a whole second earlier would drop a date in a fractional end).
     let after = Tz::UTC.from_utc_datetime(&window_start.naive_utc());
-    let before = Tz::UTC.from_utc_datetime(&(window_end - Duration::seconds(1)).naive_utc());
+    let before = Tz::UTC.from_utc_datetime(&(window_end - Duration::nanoseconds(1)).naive_utc());
     set.after(after)
         .before(before)
         .all(limit)
@@ -152,22 +153,10 @@ fn zoned_rule_starts(
     // The window is in instants and the expansion in local times. An occurrence at instant `t`
     // sits at `t` plus the zone's offset there, or the offset of the day before when its time
     // is skipped, so the local window spans the window shifted by the smallest and largest
-    // offsets in effect a day around its ends; that also covers a zone moving across the date
-    // line. Only the occurrences whose instant falls inside the window are kept, and only then
-    // is the cap applied, so the margin cannot use it up.
-    let offset = |instant: DateTime<Utc>| {
-        let offset = zone.offset_from_utc_datetime(&instant.naive_utc()).fix();
-        Duration::seconds(offset.local_minus_utc().into())
-    };
-    let offsets = [
-        window_start - Duration::days(1),
-        window_start,
-        window_end - Duration::days(1),
-        window_end,
-    ]
-    .map(offset);
-    let earliest = offsets.iter().copied().min().unwrap_or_default();
-    let latest = offsets.iter().copied().max().unwrap_or_default();
+    // offsets in effect from a day before it to its end; that also covers a zone moving across
+    // the date line. Only the occurrences whose instant falls inside the window are kept, and
+    // only then is the cap applied, so the margin cannot use it up.
+    let (earliest, latest) = offset_range(zone, window_start - Duration::days(1), window_end);
     let mut starts: Vec<_> = rule_dates(
         Utc.from_utc_datetime(&local_start),
         &rrule,
@@ -185,6 +174,33 @@ fn zoned_rule_starts(
     starts.dedup();
     starts.truncate(usize::from(MAX_OCCURRENCES));
     starts
+}
+
+/// Most offset samples taken across a window; a longer window is sampled more sparsely.
+const MAX_OFFSET_SAMPLES: i32 = 10_000;
+
+/// The smallest and largest offsets of `zone` from `from` to `to`, sampled hourly (more
+/// sparsely past `MAX_OFFSET_SAMPLES` hours) and at both ends, so any offset in effect for an
+/// hour or more is seen.
+fn offset_range(
+    zone: chrono_tz::Tz,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> (Duration, Duration) {
+    let offset = |instant: DateTime<Utc>| {
+        let offset = zone.offset_from_utc_datetime(&instant.naive_utc()).fix();
+        Duration::seconds(offset.local_minus_utc().into())
+    };
+    let step = ((to - from) / MAX_OFFSET_SAMPLES).max(Duration::hours(1));
+    let (mut earliest, mut latest) = (offset(to), offset(to));
+    let mut at = from;
+    while at < to {
+        let here = offset(at);
+        earliest = earliest.min(here);
+        latest = latest.max(here);
+        at += step;
+    }
+    (earliest, latest)
 }
 
 /// An `UNTIL=…Z` rule part as its key and instant; `None` for any other part.
@@ -425,5 +441,28 @@ mod tests {
                 utc(2026, 1, 5, 9, 0)
             ]
         );
+    }
+
+    #[test]
+    fn a_series_keeps_a_start_just_before_a_fractional_window_end() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\nDTEND:20260101T093000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        let end = utc(2026, 1, 6, 9, 0) + Duration::milliseconds(500);
+        let starts = occurrence_starts(master, utc(2026, 1, 5, 12, 0), end);
+        assert_eq!(starts, vec![utc(2026, 1, 6, 9, 0)]);
+    }
+
+    #[test]
+    fn a_zoned_series_follows_an_offset_that_starts_and_ends_inside_the_window() {
+        // Casablanca moves from +01 to +00 on 15 February 2026 and back on 22 March; the window
+        // starts and ends on +01, so the +00 weeks lie only inside it.
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Africa/Casablanca:20260201T120000\nDTEND;TZID=Africa/Casablanca:20260201T130000\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        let starts = occurrence_starts(master, utc(2026, 2, 14, 0, 0), utc(2026, 3, 25, 0, 0));
+        assert_eq!(starts.len(), 39);
+        assert_eq!(starts[0], utc(2026, 2, 14, 11, 0));
+        assert_eq!(starts[1], utc(2026, 2, 15, 12, 0));
+        assert_eq!(starts[35], utc(2026, 3, 21, 12, 0));
+        assert_eq!(starts[36], utc(2026, 3, 22, 11, 0));
     }
 }
