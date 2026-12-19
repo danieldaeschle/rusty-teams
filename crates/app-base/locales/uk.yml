@@ -305,6 +305,10 @@ settings:
     theme_light: Світла
     theme_dark: Темна
     theme_high_contrast: Висока контрастність
+    font: Шрифт
+    font_detail: Шрифт для Rusty Teams
+    font_teams: Шрифт Teams
+    font_system: Системний шрифт
     language:
       title: Мова
       detail: Мова Rusty Teams та елементів керування

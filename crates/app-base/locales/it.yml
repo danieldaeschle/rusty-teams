@@ -305,6 +305,10 @@ settings:
     theme_light: Chiaro
     theme_dark: Scuro
     theme_high_contrast: Contrasto elevato
+    font: Carattere
+    font_detail: Carattere di Rusty Teams
+    font_teams: Carattere Teams
+    font_system: Carattere di sistema
     language:
       title: Lingua
       detail: Lingua di Rusty Teams e dei controlli

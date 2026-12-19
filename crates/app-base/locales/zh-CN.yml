@@ -305,6 +305,10 @@ settings:
     theme_light: 浅色
     theme_dark: 深色
     theme_high_contrast: 高对比度
+    font: 字体
+    font_detail: Rusty Teams 使用的字体
+    font_teams: Teams 字体
+    font_system: 系统字体
     language:
       title: 语言
       detail: Rusty Teams 界面和控件使用的语言

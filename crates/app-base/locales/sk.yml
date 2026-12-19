@@ -305,6 +305,10 @@ settings:
     theme_light: Svetlá
     theme_dark: Tmavá
     theme_high_contrast: Vysoký kontrast
+    font: Písmo
+    font_detail: Písmo aplikácie Rusty Teams
+    font_teams: Písmo Teams
+    font_system: Systémové písmo
     language:
       title: Jazyk
       detail: Jazyk aplikácie Rusty Teams a jej ovládacích prvkov
