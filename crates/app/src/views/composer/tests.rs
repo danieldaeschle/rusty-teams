@@ -1050,6 +1050,34 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn images_deleted_from_the_text_make_room_for_the_files_of_a_proposal(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        for _ in 0..8 {
+            paste_image(&mut typist, 2);
+            typist.press("backspace");
+        }
+        let files: Vec<mcp::ProposalFile> = (1..=4)
+            .map(|number| mcp::ProposalFile {
+                name: format!("report-{number}.pdf"),
+                path: None,
+                bytes: std::sync::Arc::new(b"%PDF".to_vec()),
+            })
+            .collect();
+        let composer = typist.composer.clone();
+        let names: Vec<String> = typist.cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                assert!(composer.is_empty(cx));
+                assert_eq!(composer.tray.items().len(), 8);
+                composer.add_proposal_files(&files, cx);
+                let items = composer.tray.items().iter();
+                items.map(|item| item.name.clone()).collect()
+            })
+        });
+        let expected: Vec<String> = files.into_iter().map(|file| file.name).collect();
+        assert_eq!(names, expected);
+    }
+
+    #[gpui_kit::test]
     fn proposal_images_join_the_tray_and_big_ones_become_uploads_in_a_channel(
         cx: &mut TestAppContext,
     ) {
