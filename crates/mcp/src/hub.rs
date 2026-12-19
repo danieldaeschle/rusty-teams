@@ -425,6 +425,21 @@ pub struct Event {
     pub id: String,
 }
 
+/// Visibility of a hub event for the strict MCP Events feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventVisibility {
+    Visible,
+    Hidden,
+    /// The store lookup failed; the event must stay pending for an in-scope subscription.
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ScannedEvent {
+    pub event: Event,
+    pub visibility: EventVisibility,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiEvent {
     ProposalChanged(Proposal),
@@ -1478,29 +1493,30 @@ impl AgentHub {
         &self.epoch
     }
 
-    /// Visible events after `since`, the latest sequence number, and whether the ring buffer had
-    /// already dropped events the caller asked for.
-    pub fn events_since(&self, since: u64) -> (Vec<Event>, u64, bool) {
+    /// Events after `since` with their strict visibility, plus whether the ring buffer had
+    /// already dropped events the caller asked for. Events with a failed lookup are returned as
+    /// `Unknown` so the subscription can decide whether they are in scope.
+    pub(crate) fn events_since(&self, since: u64) -> (Vec<ScannedEvent>, bool) {
         let state = self.lock();
         let policy = effective_policy(&state);
         let dropped = state
             .events
             .front()
             .is_some_and(|first| first.seq > since.saturating_add(1));
-        let mut events = Vec::new();
-        let mut next = since;
-        for event in state.events.iter().filter(|event| event.seq > since) {
-            match event.kind.visible_to_events(&self.store, &policy) {
-                Ok(true) => {
-                    next = event.seq;
-                    events.push(event.clone());
-                }
-                Ok(false) => next = event.seq,
-                // A failed store lookup must not let the poll cursor move past this event.
-                Err(()) => break,
-            }
-        }
-        (events, next.max(since), dropped)
+        let events = state
+            .events
+            .iter()
+            .filter(|event| event.seq > since)
+            .map(|event| ScannedEvent {
+                event: event.clone(),
+                visibility: match event.kind.visible_to_events(&self.store, &policy) {
+                    Ok(true) => EventVisibility::Visible,
+                    Ok(false) => EventVisibility::Hidden,
+                    Err(()) => EventVisibility::Unknown,
+                },
+            })
+            .collect();
+        (events, dropped)
     }
 
     /// Whether the current policy allows subscribing to events, optionally narrowed to one chat.
@@ -1517,7 +1533,12 @@ impl AgentHub {
 
     /// Whether one conversation is readable under the current policy.
     pub fn conversation_authorized(&self, conversation_id: &str) -> bool {
-        conversation_readable(
+        self.conversation_access(conversation_id).unwrap_or(false)
+    }
+
+    /// Fallible readability check for event polling: a lookup failure is distinct from a denial.
+    pub(crate) fn conversation_access(&self, conversation_id: &str) -> Result<bool, ()> {
+        conversation_access(
             &self.store,
             &effective_policy(&self.lock()),
             conversation_id,
