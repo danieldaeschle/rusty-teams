@@ -76,6 +76,10 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.meeting_chats"),
             tr("settings.notifications.likes_reactions"),
             tr("settings.notifications.teams_channels"),
+            tr("settings.notifications.team_mentions"),
+            tr("settings.notifications.channel_mentions"),
+            tr("settings.notifications.personal_mentions"),
+            tr("settings.notifications.everyone_mentions"),
             tr("settings.notifications.show_preview"),
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
@@ -407,6 +411,18 @@ mod tests {
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::Calls, "calls"));
         assert!(matches(SettingsSection::Notifications, "weekly pause"));
+        for query in [
+            "Team @mentions",
+            "Channel @mentions",
+            "Personal @mentions",
+            "Everyone in chat @mentions",
+        ] {
+            assert_eq!(
+                first_match(query, true),
+                Some(SettingsSection::Notifications),
+                "{query}",
+            );
+        }
         assert!(matches(SettingsSection::Calendar, "full view"));
         assert!(!matches(SettingsSection::Appearance, "receipts"));
         assert!(matches(SettingsSection::Appearance, "  "));
