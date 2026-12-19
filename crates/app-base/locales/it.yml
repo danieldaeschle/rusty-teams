@@ -477,6 +477,7 @@ sign_out:
   title: "Disconnettersi?"
   body: "%{app} si riavvia e rimuove questo account da questo dispositivo: l'accesso, le chat memorizzate nella cache, le bozze e le impostazioni dell'app. Le tue chat restano in Teams."
   in_call: Sei ancora in una chiamata. La disconnessione termina la chiamata.
+  other_account: "Se accedi come %{typed}, %{signed_in} viene prima disconnesso da questo dispositivo."
   demo: La disconnessione non è disponibile in modalità demo.
   custom_session: "La disconnessione non è disponibile quando l'app viene eseguita con --database o --endpoint."
   incomplete: "La disconnessione non è stata completata. Riavvia l'app per riprovare."

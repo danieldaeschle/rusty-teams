@@ -132,6 +132,13 @@ pub enum AppEvent {
     Refresh,
 }
 
+/// A work email typed at the cold-start prompt while another work account is signed in here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColdStartAccountChange {
+    pub typed: String,
+    pub signed_in: String,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Mode {
     pub demo: bool,
@@ -166,6 +173,9 @@ pub struct AppState {
     /// One relaunch per session: the sync and realtime loops can both ask for one before
     /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
     relaunching: bool,
+    /// Set while the cold-start prompt has to ask: the typed work email names another account
+    /// than the one signed in on this device. The prompt takes it and asks.
+    pub cold_start_account_change: Option<ColdStartAccountChange>,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
@@ -449,6 +459,7 @@ impl AppState {
             #[cfg(windows)]
             task_dialog_host: None,
             relaunching: false,
+            cold_start_account_change: None,
             store,
             engine: None,
             custom_emoji: if mode.demo {
@@ -2237,6 +2248,7 @@ impl AppState {
         if email.is_empty() {
             return;
         }
+        self.cold_start_account_change = None;
         cx.spawn(async move |this, cx| {
             // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
             let lookup_email = email.clone();
@@ -2267,11 +2279,41 @@ impl AppState {
                 app_base::account_context::adopt_personal(&self.account, email.to_owned());
             }
             session::RealmKind::Work | session::RealmKind::Unknown => {
+                // The kept work profile would sign its own account in again, whatever was typed
+                // (issue #567), so that account has to be signed out first, and the user is asked.
+                // `own_email` was loaded from the home org's work cache (`me_email`) at startup.
+                // Only an explicit `Work` answer triggers the question: a failed lookup (`Unknown`)
+                // must not ask to sign the account out.
+                if let Some(signed_in) = other_work_account(&self.own_email, realm, email) {
+                    self.cold_start_account_change = Some(ColdStartAccountChange {
+                        typed: email.to_owned(),
+                        signed_in,
+                    });
+                    cx.notify();
+                    return;
+                }
                 app_base::account_context::adopt_work(&self.account, email.to_owned());
             }
         }
         self.relaunch_process(cx, "cold start email");
     }
+
+    /// The work path for `email` without the question, for a session a sign-out cannot remove.
+    pub fn adopt_cold_start_work_email(&mut self, email: &str, cx: &mut Context<Self>) {
+        app_base::account_context::adopt_work(&self.account, email.to_owned());
+        self.relaunch_process(cx, "cold start email");
+    }
+}
+
+/// Returns the cached work account's email when Microsoft answered `Work` for `typed` and it
+/// names a different account than `cached`.
+fn other_work_account(cached: &str, realm: session::RealmKind, typed: &str) -> Option<String> {
+    if realm != session::RealmKind::Work {
+        return None;
+    }
+    let (cached, typed) = (cached.trim(), typed.trim());
+    (!cached.is_empty() && !typed.is_empty() && cached.to_lowercase() != typed.to_lowercase())
+        .then(|| cached.to_owned())
 }
 
 impl AppState {
@@ -2738,6 +2780,64 @@ mod tests {
         ))));
         assert!(!AppState::writes_read_horizon(Some(&chat("c2", "", false))));
         assert!(!AppState::writes_read_horizon(None));
+    }
+
+    #[test]
+    fn only_another_work_email_than_the_cached_one_names_another_account() {
+        let work = session::RealmKind::Work;
+        assert_eq!(
+            super::other_work_account("", work, "bob@contoso.example"),
+            None
+        );
+        assert_eq!(
+            super::other_work_account(" ", work, "bob@contoso.example"),
+            None
+        );
+        assert_eq!(
+            super::other_work_account("Ada@Contoso.example", work, " ada@contoso.example "),
+            None
+        );
+        assert_eq!(
+            super::other_work_account("Ada@Contoso.example", work, ""),
+            None
+        );
+        assert_eq!(
+            super::other_work_account("Ada@Contoso.example", work, "bob@contoso.example")
+                .as_deref(),
+            Some("Ada@Contoso.example")
+        );
+        for realm in [session::RealmKind::Unknown, session::RealmKind::Personal] {
+            assert_eq!(
+                super::other_work_account("Ada@Contoso.example", realm, "bob@contoso.example"),
+                None
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn another_signed_in_work_account_is_asked_about_before_anything_is_saved(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let account = store::account::Account::named("cold-start-test-asks").unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.account = account.clone();
+                state.own_email = "ada@contoso.example".to_owned();
+                state.finish_cold_start_email("bob@contoso.example", session::RealmKind::Work, cx);
+                assert_eq!(
+                    state.cold_start_account_change,
+                    Some(super::ColdStartAccountChange {
+                        typed: "bob@contoso.example".to_owned(),
+                        signed_in: "ada@contoso.example".to_owned(),
+                    })
+                );
+            })
+        });
+        // Neither a context nor a restart: the answer is still out.
+        assert!(!account.data_local_dir().unwrap().exists());
     }
 
     #[gpui_kit::test]

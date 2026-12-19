@@ -477,6 +477,7 @@ sign_out:
   title: "Wylogować się?"
   body: "%{app} uruchomi się ponownie i usunie to konto z tego urządzenia: logowanie, zapisane czaty, wersje robocze i ustawienia aplikacji. Twoje czaty zostają w Teams."
   in_call: "Nadal trwa połączenie. Wylogowanie je zakończy."
+  other_account: "Logowanie jako %{typed} najpierw wyloguje konto %{signed_in} z tego urządzenia."
   demo: "Wylogowanie nie jest dostępne w trybie demonstracyjnym."
   custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database lub --endpoint."
   incomplete: "Wylogowanie nie zostało dokończone. Uruchom aplikację ponownie, aby spróbować jeszcze raz."

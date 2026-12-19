@@ -256,6 +256,7 @@ fn main() {
     app_base::linux_gpu::leave_sleeping_chips_alone();
     let account = store::account::process().clone();
     let mut sign_out_notice = None;
+    let mut sign_out_held = false;
     if !arguments.demo && arguments.database.is_none() {
         let relaunch_value = std::env::var(updater::RELAUNCH_ENV).ok();
         if let Some(value) = &relaunch_value {
@@ -275,14 +276,16 @@ fn main() {
         {
             return;
         }
-        sign_out_notice = sign_out::finish_pending(&account);
+        let finished = sign_out::finish_pending(&account);
+        sign_out_notice = finished.notice;
+        sign_out_held = finished.left_to_retry;
     }
     if !arguments.demo {
         views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
-    let mut session = AccountSession::open(account, &arguments);
+    let mut session = AccountSession::open(account, &arguments, sign_out_held);
     let store = session.store.clone();
     let stored_diag = store
         .meta(diagnostics::DIAGNOSTICS_SETTING_KEY)

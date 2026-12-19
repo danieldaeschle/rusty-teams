@@ -189,6 +189,25 @@ pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountC
     adopted
 }
 
+/// Part of removing the work account for another work account (ADR 0031). The empty work
+/// profile would sign the Windows account in through OS single sign-on whatever is typed, so
+/// the work sign-in runs without it until `Online` and Microsoft's page asks for the account
+/// (ADR 0034). The work profile went with the old account, so that start must not drop the
+/// new sign-in's profile once more. An error fails the removal, so the next start tries again.
+#[cfg(windows)]
+pub fn first_sign_in_without_os_sso(account: &Account) -> std::io::Result<()> {
+    let root = account
+        .data_local_dir()
+        .ok_or_else(|| std::io::Error::other("no data folder"))?;
+    first_sign_in_without_os_sso_in(&root)
+}
+
+#[cfg(any(windows, test))]
+fn first_sign_in_without_os_sso_in(root: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    std::fs::write(root.join(OS_SSO_REFUSED_FILE), OS_SSO_PROFILE_DROPPED)
+}
+
 /// Deletes the persisted context, so the next cold start asks for an email again
 /// ("switch account", ADR 0031).
 pub fn clear(account: &Account) {
@@ -290,7 +309,14 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
         Err(error) => {
             let _ = std::fs::remove_file(&marker);
             crate::diagnostics::record(format!("switch account: cannot clear context: {error}"));
+            return;
         }
+    }
+    // A refusal marker from the account switched away from would keep OS single sign-on off
+    // and the work profile as it is, and a work profile that still holds a personal account
+    // would then follow it into the personal path again at every start (ADR 0034).
+    if let Some(root) = context_path.parent() {
+        clear_os_sso_refused_in(root);
     }
 }
 
@@ -370,6 +396,25 @@ mod tests {
         clear_os_sso_refused_in(root);
         assert!(!os_sso_refused_in(root));
         assert!(!os_sso_profile_dropped_in(root));
+    }
+
+    #[test]
+    fn the_first_sign_in_for_another_work_account_runs_without_os_sso() {
+        let temp = tempfile::tempdir().unwrap();
+        // The data folder may be gone with the old account.
+        let root = temp.path().join("data");
+        first_sign_in_without_os_sso_in(&root).unwrap();
+        assert!(os_sso_refused_in(&root));
+        assert!(
+            os_sso_profile_dropped_in(&root),
+            "the start keeps the profile the new sign-in fills"
+        );
+        clear_os_sso_refused_in(&root);
+        assert!(!os_sso_refused_in(&root), "`Online` turns it on again");
+
+        let blocked = temp.path().join("not-a-folder");
+        std::fs::write(&blocked, "").unwrap();
+        assert!(first_sign_in_without_os_sso_in(&blocked).is_err());
     }
 
     #[cfg(not(windows))]
@@ -566,9 +611,15 @@ mod tests {
         let profile_root = temp.path().join("profiles");
         std::fs::create_dir_all(&work_profile_markers(&profile_root, None)[0]).unwrap();
         let skip_marker = skip_profile_detection_marker(&context_path);
+        let state = context_path.parent().unwrap();
+        assert!(mark_os_sso_refused_in(state));
 
         clear_and_skip_profile_detection_in(&context_path);
         assert!(skip_marker.is_file());
+        assert!(
+            !os_sso_refused_in(state),
+            "the old account's refusal does not hold for the next one"
+        );
         assert_eq!(
             load_or_detect_existing_in(&context_path, Some(&profile_root), None),
             None

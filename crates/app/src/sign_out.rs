@@ -5,6 +5,10 @@
 //! holds them, so signing out leaves a marker file and restarts. The next start removes the
 //! profile and the account's files before it opens anything, then shows the sign-in as on a
 //! first start. During a call the app hangs up first, like quitting does.
+//!
+//! The cold-start prompt asks for the same sign-out when another work email than the signed-in
+//! account's was typed (ADR 0031). That one removes the work account alone and then signs in
+//! with the typed email.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -16,10 +20,29 @@ use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::*;
 use store::account::Account;
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, ColdStartAccountChange};
 
 /// Left in the data folder by a sign-out; the next start removes the account and then this file.
 const MARKER_FILE: &str = "sign-out-pending";
+/// First word of the marker of a sign-out that removes the work account alone. The attempt
+/// number follows it.
+const WORK_ONLY: &str = "work";
+/// First word of that marker before its first start. The work email the start signs in with
+/// follows it.
+const NEXT_EMAIL: &str = "work-email";
+/// The entries of [`ACCOUNT_ENTRIES`] that go with the work account. `images` is the picture
+/// cache of both contexts: what the personal context had in it loads again.
+const WORK_ENTRIES: [&str; 4] = [
+    app_base::orgs::ORGS_FILE,
+    app_base::account_context::OS_SSO_REFUSED_FILE,
+    "images",
+    "banners",
+];
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const BOTH_CONTEXTS: [app_base::account_context::TeamsContext; 2] = [
+    app_base::account_context::TeamsContext::Work,
+    app_base::account_context::TeamsContext::Personal,
+];
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
 const ACCOUNT_ENTRIES: [&str; 7] = [
@@ -33,7 +56,7 @@ const ACCOUNT_ENTRIES: [&str; 7] = [
 ];
 /// The WebView2 profiles of both contexts, in the data folder (Windows has no managed
 /// Chromium profile). Must match `WEBVIEW_FOLDER` in `crates/app/src/main.rs`.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const WEBVIEW_FOLDERS: [&str; 2] = ["WebView2", "WebView2-personal"];
 /// Every org's cache: `cache.sqlite3`, `cache-<tenant id>.sqlite3` and their `-wal`/`-shm`.
 const CACHE_PREFIX: &str = "cache";
@@ -48,6 +71,8 @@ const HANG_UP_POLL: Duration = Duration::from_millis(100);
 /// One budget for all files, so a locked folder cannot hold the start for long.
 const REMOVE_WAIT: Duration = Duration::from_secs(10);
 const REMOVE_POLL: Duration = Duration::from_millis(250);
+/// How long the marker of a finished sign-out may stay locked before the start gives up on it.
+const RETIRE_WAIT: Duration = Duration::from_secs(2);
 /// The OS keyring may wait on an unlock prompt; the start does not wait longer than this.
 const KEYRING_WAIT: Duration = Duration::from_secs(5);
 /// A start that cannot finish the sign-out tries again on the next start, at most this often,
@@ -62,6 +87,34 @@ const BROWSER_STOP_WAIT: Duration = Duration::from_secs(15);
 
 /// Asks before signing out; the dialog says what goes away and that a call ends.
 pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+    confirm_with(state, None, window, cx);
+}
+
+/// Asks before the work email typed at the cold-start prompt replaces the account that is
+/// signed in on this device. A yes signs that account out, and the next start signs in with the
+/// typed email. Without a yes nothing changes and the prompt takes another email. The personal
+/// context stays signed in either way.
+pub fn confirm_account_change(
+    state: &Entity<AppState>,
+    change: ColdStartAccountChange,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if custom_session(std::env::args()) {
+        state.update(cx, |state, cx| {
+            state.adopt_cold_start_work_email(&change.typed, cx)
+        });
+        return;
+    }
+    confirm_with(state, Some(change), window, cx);
+}
+
+fn confirm_with(
+    state: &Entity<AppState>,
+    change: Option<ColdStartAccountChange>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let unavailable = if state.read(cx).mode.demo {
         Some("sign_out.demo")
     } else if custom_session(std::env::args()) {
@@ -76,11 +129,23 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     let state = crate::loaded_orgs::call_or_shown(cx).unwrap_or_else(|| state.clone());
     let app = [("app", app_base::APP_NAME)];
     let mut description = tr_with("sign_out.body", &app);
+    if let Some(change) = &change {
+        let accounts = [
+            ("signed_in", change.signed_in.as_str()),
+            ("typed", change.typed.as_str()),
+        ];
+        description = format!(
+            "{}\n\n{description}",
+            tr_with("sign_out.other_account", &accounts)
+        );
+    }
     if state.read(cx).in_call() {
         description = format!("{description}\n\n{}", tr("sign_out.in_call"));
     }
+    let next_email = change.map(|change| change.typed);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let state = state.clone();
+        let next_email = next_email.clone();
         let cancel = Button::new("sign-out-cancel")
             .label(tr("common.cancel"))
             .on_click(|_, window, cx| window.close_dialog(cx));
@@ -89,7 +154,7 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
             .danger()
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                start(state.clone(), cx);
+                start(state.clone(), next_email.clone(), cx);
             });
         alert
             .title(tr("sign_out.title"))
@@ -106,9 +171,10 @@ fn custom_session(arguments: impl IntoIterator<Item = String>) -> bool {
 }
 
 /// Hangs up a running call and waits for it to end, then restarts into the sign-out.
-fn start(state: Entity<AppState>, cx: &mut App) {
+/// `next_email` is the work email the next start signs in with; without one it asks.
+fn start(state: Entity<AppState>, next_email: Option<String>, cx: &mut App) {
     if !state.read(cx).in_call() {
-        restart(&state, cx);
+        restart(&state, next_email.as_deref(), cx);
         return;
     }
     state.update(cx, |state, cx| state.hang_up_all(cx));
@@ -124,22 +190,43 @@ fn start(state: Entity<AppState>, cx: &mut App) {
             }
             cx.background_executor().timer(HANG_UP_POLL).await;
         }
-        cx.update(|cx| restart(&state, cx));
+        cx.update(|cx| restart(&state, next_email.as_deref(), cx));
     })
     .detach();
 }
 
-fn restart(state: &Entity<AppState>, cx: &mut App) {
+fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
     let result = marker_path(&state.read(cx).account)
         .ok_or_else(|| std::io::Error::other("no data folder"))
         .and_then(|marker| {
             if let Some(parent) = marker.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&marker, b"")?;
+            // The email travels in the marker and nowhere else: saved as the account context
+            // now, it would meet the old session if this restart or the removal failed.
+            // A marker that is there but cannot be read may ask for both contexts: it must not
+            // be narrowed, so this sign-out waits for it.
+            let unfinished = match std::fs::read_to_string(&marker) {
+                Ok(text) => Some(text),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            let pending = Pending::after(unfinished.as_deref(), next_email);
+            write_marker(&marker, &pending)?;
+            // For a work email confirmed at the prompt the restart takes the account alone, as
+            // the prompt's own relaunch does: `--personal` would put the personal context in
+            // its place.
+            let arguments = match next_email {
+                Some(_) => store::account::process()
+                    .arguments()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                None => app_base::start_flags::current_restart_arguments(),
+            };
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
-                    .args(app_base::start_flags::current_restart_arguments())
+                    .args(arguments)
                     .env(
                         app_base::updater::RELAUNCH_ENV,
                         std::process::id().to_string(),
@@ -147,9 +234,13 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
                     .spawn()
             });
             // Without the new process nobody would finish the sign-out, and the next manual
-            // start would remove the account unasked: take the marker back.
+            // start would remove the account unasked: take the marker back, or put back the one
+            // of a sign-out that had not finished.
             if spawned.is_err() {
-                let _ = std::fs::remove_file(&marker);
+                let _ = match &unfinished {
+                    Some(text) => write_marker(&marker, &Pending::read(text)),
+                    None => std::fs::remove_file(&marker),
+                };
             }
             spawned.map(|_| ())
         });
@@ -169,45 +260,226 @@ fn marker_path(account: &Account) -> Option<PathBuf> {
         .map(|folder| folder.join(MARKER_FILE))
 }
 
+/// What the start's [`finish_pending`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Finished {
+    /// The text key of the notice the window shows.
+    pub notice: Option<&'static str>,
+    /// A later start retries the sign-out. This one asks for an email instead of signing in:
+    /// that retry would remove a sign-in made now.
+    pub left_to_retry: bool,
+}
+
 /// Runs at start, before the store, the orgs and the sign-in browser open: after a sign-out,
-/// removes the session and the account's files of both contexts. Linux and macOS find their
-/// sign-in browser profiles themselves, Windows the WebView2 folders.
+/// removes the session and the account's files of both contexts, or of the work context alone
+/// when the marker says so. Linux and macOS find their sign-in browser profiles themselves,
+/// Windows the WebView2 folders.
 ///
 /// When something cannot be removed the marker stays, so the next start tries again (up to
-/// [`MAX_ATTEMPTS`] starts). Returns the text key of the notice the window shows then.
-pub fn finish_pending(account: &Account) -> Option<&'static str> {
-    let marker = marker_path(account).filter(|marker| marker.exists())?;
-    let data_dir = marker.parent()?;
-    let attempt = attempts(&std::fs::read_to_string(&marker).unwrap_or_default()) + 1;
+/// [`MAX_ATTEMPTS`] starts).
+pub fn finish_pending(account: &Account) -> Finished {
+    let Some(marker) = marker_path(account).filter(|marker| marker.exists()) else {
+        return Finished::default();
+    };
+    let Some(data_dir) = marker.parent() else {
+        return Finished::default();
+    };
+    finish_pending_with(
+        &marker,
+        |work_only| remove_account(account, data_dir, work_only),
+        |email| {
+            app_base::account_context::adopt_work(account, email);
+        },
+    )
+}
+
+/// The marker's part of [`finish_pending`]. `remove` removes the account, or its work context
+/// alone, and returns what it could not remove. `adopt_email` saves the typed work email once
+/// the work context and the marker are gone.
+fn finish_pending_with(
+    marker: &Path,
+    remove: impl FnOnce(bool) -> Vec<String>,
+    adopt_email: impl FnOnce(&str),
+) -> Finished {
+    let text = match read_marker(marker) {
+        Ok(text) => text,
+        Err(error) => {
+            // Unread, the marker could ask for less than both contexts: remove nothing. Do not
+            // hold the prompt either, or a permanently unreadable marker would lock every start.
+            app_base::diagnostics::record(format!(
+                "sign-out: marker unreadable, nothing removed: {error}"
+            ));
+            return Finished {
+                notice: Some("sign_out.incomplete"),
+                left_to_retry: false,
+            };
+        }
+    };
+    let pending = Pending::read(&text);
+    let attempt = pending.attempts.saturating_add(1);
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
-    let failed = remove_account(account, data_dir);
+    let failed = remove(pending.work_only);
     if failed.is_empty() {
-        let _ = std::fs::remove_file(&marker);
         app_base::diagnostics::record("sign-out: account removed from this device");
-        return None;
+        if let Err(error) = retire(marker) {
+            app_base::diagnostics::record(format!("sign-out: marker not removed: {error}"));
+            return Finished {
+                notice: Some("sign_out.incomplete"),
+                left_to_retry: true,
+            };
+        }
+        // The email is saved only here and only once the marker is gone. Earlier it could meet
+        // the old account's session or cache.
+        if let Some(email) = pending.next_email.as_deref() {
+            adopt_email(email);
+        }
+        return Finished::default();
     }
     let failed = failed.join("; ");
-    if attempt < MAX_ATTEMPTS && std::fs::write(&marker, attempt.to_string()).is_ok() {
+    let retry = Pending {
+        attempts: attempt,
+        work_only: pending.work_only,
+        next_email: None,
+    };
+    if attempt < MAX_ATTEMPTS && write_marker(marker, &retry).is_ok() {
         app_base::diagnostics::record(format!("sign-out: tries again on the next start: {failed}"));
-        return Some("sign_out.incomplete");
+        return Finished {
+            notice: Some("sign_out.incomplete"),
+            left_to_retry: true,
+        };
     }
-    let _ = std::fs::remove_file(&marker);
+    let _ = retire(marker);
     app_base::diagnostics::record(format!("sign-out: given up: {failed}"));
-    Some("sign_out.given_up")
+    Finished {
+        notice: Some("sign_out.given_up"),
+        left_to_retry: false,
+    }
 }
 
 fn attempts(marker_text: &str) -> u32 {
     marker_text.trim().parse().unwrap_or(0)
 }
 
-/// Removes the session and the account's files of both contexts. Returns what could not be
-/// removed.
-fn remove_account(account: &Account, data_dir: &Path) -> Vec<String> {
-    #[cfg(windows)]
-    let _ = account;
+/// Reads the marker, retrying a moment: a scanner may hold it at start. Unread, the start would
+/// sign in, and the next one would remove that sign-in.
+fn read_marker(marker: &Path) -> std::io::Result<String> {
+    let deadline = Instant::now() + RETIRE_WAIT;
+    loop {
+        match std::fs::read_to_string(marker) {
+            Err(error)
+                if error.kind() != std::io::ErrorKind::NotFound && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            read => return read,
+        }
+    }
+}
+
+/// Removes the marker, retrying a moment as the account's own files are: a scanner may still
+/// hold it after the read.
+fn retire(marker: &Path) -> std::io::Result<()> {
+    match remove_all(&[marker.to_path_buf()], Instant::now() + RETIRE_WAIT).pop() {
+        Some((_, error)) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Writes the marker whole or not at all: a marker cut short would ask the next start for
+/// another removal than the one confirmed.
+fn write_marker(marker: &Path, pending: &Pending) -> std::io::Result<()> {
+    let staged = marker.with_extension("new");
+    std::fs::write(&staged, pending.text())?;
+    std::fs::rename(&staged, marker).inspect_err(|_| {
+        let _ = std::fs::remove_file(&staged);
+    })
+}
+
+/// What the marker asks of the next start. An ordinary sign-out leaves it empty, and a start
+/// that could not finish writes the number of its attempt. The sign-out for another work email
+/// writes `work-email <email>`, and `work <attempt>` once a start could not finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pending {
+    /// The starts that already tried.
+    attempts: u32,
+    /// Only the work account goes. The personal context stays signed in.
+    work_only: bool,
+    /// The work email the start signs in with once the work account is gone. Only the first
+    /// start has it: one that could not finish asks for an email, like any sign-out.
+    next_email: Option<String>,
+}
+
+impl Pending {
+    fn first(next_email: Option<&str>) -> Pending {
+        Pending {
+            attempts: 0,
+            work_only: next_email.is_some(),
+            next_email: next_email.map(str::to_owned),
+        }
+    }
+
+    /// What a confirmed sign-out leaves for the next start, `unfinished` being the text of a
+    /// marker that is still there. A sign-out of both contexts that has not finished stays
+    /// one: the question for another work email must not narrow it to the work account.
+    fn after(unfinished: Option<&str>, next_email: Option<&str>) -> Pending {
+        match unfinished.map(Pending::read) {
+            Some(pending) if !pending.work_only => Pending::first(None),
+            _ => Pending::first(next_email),
+        }
+    }
+
+    /// Only an empty marker or a bare attempt number signs out both contexts. Text that is
+    /// neither, as from a write cut short, removes the work context alone: the narrower
+    /// removal loses nothing that was not confirmed.
+    fn read(marker_text: &str) -> Pending {
+        let text = marker_text.trim();
+        let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
+        match word {
+            NEXT_EMAIL => Pending {
+                attempts: 0,
+                work_only: true,
+                next_email: Some(rest.trim().to_owned()).filter(|email| !email.is_empty()),
+            },
+            WORK_ONLY => Pending {
+                attempts: attempts(rest),
+                work_only: true,
+                next_email: None,
+            },
+            _ if text.is_empty() || text.parse::<u32>().is_ok() => Pending {
+                attempts: attempts(text),
+                work_only: false,
+                next_email: None,
+            },
+            _ => Pending {
+                attempts: 0,
+                work_only: true,
+                next_email: None,
+            },
+        }
+    }
+
+    fn text(&self) -> String {
+        match (&self.next_email, self.work_only) {
+            (Some(email), _) => format!("{NEXT_EMAIL} {email}"),
+            (None, true) => format!("{WORK_ONLY} {}", self.attempts),
+            (None, false) if self.attempts == 0 => String::new(),
+            (None, false) => self.attempts.to_string(),
+        }
+    }
+}
+
+/// Removes the session and the account's files: of both contexts, or with `work_only` those of
+/// the work context alone. Returns what could not be removed.
+fn remove_account(account: &Account, data_dir: &Path, work_only: bool) -> Vec<String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let contexts: &[app_base::account_context::TeamsContext] = if work_only {
+        &[app_base::account_context::TeamsContext::Work]
+    } else {
+        &BOTH_CONTEXTS
+    };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let running = stop_sign_in_browsers(account);
+        let running = stop_sign_in_browsers(account, contexts);
         if !running.is_empty() {
             // A running browser keeps the old session and signs the app back in, so removing
             // the caches now would only lose them again: leave everything for the next start.
@@ -217,32 +489,86 @@ fn remove_account(account: &Account, data_dir: &Path) -> Vec<String> {
                 .collect();
         }
     }
-    remove_calendar_credentials(&account_paths(data_dir));
-    // Listed after the caches were read: opening one may have left its journal files.
-    let mut targets = account_paths(data_dir);
+    let paths = match removed_paths(data_dir, work_only) {
+        Ok(paths) => paths,
+        Err(error) => return vec![format!("{}: cannot list: {error}", data_dir.display())],
+    };
+    remove_calendar_credentials(&paths);
+    // Listed again after the caches were read: opening one may have left its journal files.
+    let mut targets = match removed_paths(data_dir, work_only) {
+        Ok(paths) => paths,
+        Err(error) => return vec![format!("{}: cannot list: {error}", data_dir.display())],
+    };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    targets.extend(browser_profiles(account));
+    targets.extend(browser_profiles(account, contexts));
     #[cfg(windows)]
-    targets.extend(WEBVIEW_FOLDERS.map(|name| data_dir.join(name)));
-    remove_all(&targets, Instant::now() + REMOVE_WAIT)
+    targets.extend(webview_paths(data_dir, work_only));
+    let failed = remove_all(&targets, Instant::now() + REMOVE_WAIT)
         .into_iter()
-        .map(|(path, error)| format!("{}: {error}", path.display()))
+        .map(|(path, error)| format!("{}: {error}", path.display()));
+    // Part of the removal: unwritten, OS single sign-on would sign the Windows account in after
+    // the start that asks for the email relaunches. The next start tries again.
+    #[cfg(windows)]
+    let os_sso_error = work_only
+        .then(|| app_base::account_context::first_sign_in_without_os_sso(account).err())
+        .flatten()
+        .map(|error| format!("OS single sign-on not turned off: {error}"));
+    #[cfg(not(windows))]
+    let os_sso_error = None::<String>;
+    failed.chain(os_sso_error).collect()
+}
+
+/// The WebView2 profiles a sign-out removes: both, or with `work_only` the work one.
+#[cfg(any(windows, test))]
+fn webview_paths(data_dir: &Path, work_only: bool) -> Vec<PathBuf> {
+    // The work folder is the first of the two.
+    WEBVIEW_FOLDERS
+        .iter()
+        .take(if work_only { 1 } else { WEBVIEW_FOLDERS.len() })
+        .map(|name| data_dir.join(name))
         .collect()
 }
 
 /// The account's files and folders in the data folder. Logs, crash reports and caches that
-/// are not the account's (sounds, backgrounds) stay.
-fn account_paths(data_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(data_dir) else {
-        return Vec::new();
+/// are not the account's (sounds, backgrounds) stay. A folder that cannot be listed is an
+/// error, not an empty folder: a cache left unlisted would meet the next sign-in.
+fn account_paths(data_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(data_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_str().is_some_and(is_account_entry))
-        .map(|entry| entry.path())
-        .collect();
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(is_account_entry) {
+            paths.push(entry.path());
+        }
+    }
     paths.sort();
-    paths
+    Ok(paths)
+}
+
+/// What a sign-out removes from the data folder: the account's files and folders, or with
+/// `work_only` those of the work context.
+fn removed_paths(data_dir: &Path, work_only: bool) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = account_paths(data_dir)?;
+    if work_only {
+        paths.retain(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_work_entry)
+        });
+    }
+    Ok(paths)
+}
+
+/// The personal cache, `account-context.json` and the unused `images-personal` are not the work
+/// context's.
+fn is_work_entry(name: &str) -> bool {
+    let personal_cache = app_base::account_context::TeamsContext::Personal.database_file();
+    WORK_ENTRIES.contains(&name)
+        || (cache_suffix(name).is_some() && !name.starts_with(personal_cache))
 }
 
 fn is_account_entry(name: &str) -> bool {
@@ -301,12 +627,15 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
     }
 }
 
-/// The managed sign-in browser profiles of both contexts (Chromium and Firefox), their mode
+/// The managed sign-in browser profiles of `contexts` (Chromium and Firefox), their mode
 /// files and the MCAS marker of the old tenant. A Flatpak browser's profiles are in its own
 /// data folder unless the app runs as a Flatpak too; every known one is cleared, since the user
 /// may have switched browsers.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn browser_profiles(account: &Account) -> Vec<PathBuf> {
+fn browser_profiles(
+    account: &Account,
+    contexts: &[app_base::account_context::TeamsContext],
+) -> Vec<PathBuf> {
     let Some(config) = crate::linux_browser::account_browser_config(
         account,
         app_base::account_context::TeamsContext::Work,
@@ -319,40 +648,47 @@ fn browser_profiles(account: &Account) -> Vec<PathBuf> {
     let flatpak_folders = directories::BaseDirs::new()
         .map(|base| browser::flatpak_profile_folders(base.home_dir()))
         .unwrap_or_default();
-    profile_paths(account, parent, &flatpak_folders)
+    profile_paths(account, contexts, parent, &flatpak_folders)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn profile_paths(account: &Account, parent: &Path, flatpak_folders: &[PathBuf]) -> Vec<PathBuf> {
-    use app_base::account_context::TeamsContext;
-    [
-        TeamsContext::Work.chrome_profile_name(),
-        TeamsContext::Work.firefox_profile_name(),
-        TeamsContext::Personal.chrome_profile_name(),
-        TeamsContext::Personal.firefox_profile_name(),
-    ]
-    .into_iter()
-    .map(|name| account.scoped(name).into_owned())
-    .flat_map(|name| {
-        let mut paths = vec![
-            parent.join(&name),
-            parent.join(format!("{name}.mode")),
-            parent.join(format!("{name}.mcas")),
-        ];
-        paths.extend(flatpak_folders.iter().map(|folder| folder.join(&name)));
-        paths
-    })
-    .collect()
+fn profile_paths(
+    account: &Account,
+    contexts: &[app_base::account_context::TeamsContext],
+    parent: &Path,
+    flatpak_folders: &[PathBuf],
+) -> Vec<PathBuf> {
+    contexts
+        .iter()
+        .flat_map(|context| {
+            [
+                context.chrome_profile_name(),
+                context.firefox_profile_name(),
+            ]
+        })
+        .map(|name| account.scoped(name).into_owned())
+        .flat_map(|name| {
+            let mut paths = vec![
+                parent.join(&name),
+                parent.join(format!("{name}.mode")),
+                parent.join(format!("{name}.mcas")),
+            ];
+            paths.extend(flatpak_folders.iter().map(|folder| folder.join(&name)));
+            paths
+        })
+        .collect()
 }
 
 /// The previous process stops its browser when it quits. A browser still running on the
 /// profile would keep the old session in memory and write it back, so it is stopped first,
 /// and killed when it does not close.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn stop_sign_in_browsers(account: &Account) -> Vec<String> {
-    use app_base::account_context::TeamsContext;
+fn stop_sign_in_browsers(
+    account: &Account,
+    contexts: &[app_base::account_context::TeamsContext],
+) -> Vec<String> {
     let mut errors = Vec::new();
-    for context in [TeamsContext::Work, TeamsContext::Personal] {
+    for &context in contexts {
         let Some(config) = crate::linux_browser::account_browser_config(account, context) else {
             continue;
         };
@@ -467,6 +803,7 @@ mod tests {
         }
         std::fs::create_dir(root.path().join("images")).unwrap();
         let names: Vec<String> = account_paths(root.path())
+            .unwrap()
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
@@ -492,6 +829,7 @@ mod tests {
     fn both_contexts_go_with_their_browser_profiles_and_mode_and_tenant_files() {
         let names: Vec<String> = super::profile_paths(
             &store::account::Account::default(),
+            &super::BOTH_CONTEXTS,
             std::path::Path::new("/data"),
             &[],
         )
@@ -520,6 +858,7 @@ mod tests {
         let folders = browser::flatpak_profile_folders(std::path::Path::new("/home/joe"));
         let paths = super::profile_paths(
             &store::account::Account::default(),
+            &super::BOTH_CONTEXTS,
             std::path::Path::new("/data"),
             &folders,
         );
@@ -539,6 +878,330 @@ mod tests {
                 .any(|path| path.starts_with("/home/joe/.var") && path.extension().is_some()),
             "mode and MCAS files stay next to the host profiles"
         );
+    }
+
+    #[test]
+    fn another_work_email_takes_the_work_account_and_leaves_the_personal_context() {
+        for name in [
+            "cache.sqlite3",
+            "cache.sqlite3-wal",
+            "cache-aaaa-01.sqlite3",
+            "cache-aaaa-01.sqlite3-shm",
+            "orgs.json",
+            "os-sso-refused",
+            "images",
+            "banners",
+        ] {
+            assert!(super::is_work_entry(name), "{name}");
+        }
+        for name in [
+            "cache-personal.sqlite3",
+            "cache-personal.sqlite3-wal",
+            "images-personal",
+            "account-context.json",
+            "diagnostics.log",
+        ] {
+            assert!(!super::is_work_entry(name), "{name}");
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        for name in [
+            "account-context.json",
+            "cache-personal.sqlite3",
+            "cache.sqlite3",
+            "orgs.json",
+        ] {
+            std::fs::write(root.path().join(name), b"x").unwrap();
+        }
+        let names = |work_only| -> Vec<String> {
+            super::removed_paths(root.path(), work_only)
+                .unwrap()
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(names(true), ["cache.sqlite3", "orgs.json"]);
+        assert_eq!(
+            names(false),
+            [
+                "account-context.json",
+                "cache-personal.sqlite3",
+                "cache.sqlite3",
+                "orgs.json"
+            ]
+        );
+    }
+
+    #[test]
+    fn another_work_email_takes_only_the_work_webview_profile() {
+        let data = std::path::Path::new("data");
+        assert_eq!(
+            super::webview_paths(data, true),
+            [data.join("WebView2")],
+            "the personal session stays"
+        );
+        assert_eq!(
+            super::webview_paths(data, false),
+            [data.join("WebView2"), data.join("WebView2-personal")]
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn another_work_email_takes_only_the_work_browser_profiles() {
+        let paths = super::profile_paths(
+            &store::account::Account::default(),
+            &[app_base::account_context::TeamsContext::Work],
+            std::path::Path::new("/data"),
+            &[],
+        );
+        assert!(paths.contains(&std::path::PathBuf::from("/data/rusty-teams-chrome")));
+        assert!(paths.contains(&std::path::PathBuf::from("/data/rusty-teams-firefox")));
+        assert!(
+            !paths
+                .iter()
+                .any(|path| path.display().to_string().contains("personal")),
+            "the personal session stays"
+        );
+    }
+
+    #[test]
+    fn the_marker_says_what_the_next_start_removes_and_signs_in_with() {
+        use super::Pending;
+        let plain = Pending::first(None);
+        assert_eq!(plain.text(), "");
+        assert_eq!(Pending::read(""), plain);
+        // A sign-out that could not finish, as written before this marker had words.
+        let retried = Pending::read("2\n");
+        assert_eq!((retried.attempts, retried.work_only), (2, false));
+        assert_eq!(retried.text(), "2");
+
+        let first = Pending::first(Some("bob@contoso.example"));
+        assert_eq!(first.text(), "work-email bob@contoso.example");
+        assert_eq!(Pending::read(&first.text()), first);
+        assert!(first.work_only);
+
+        let again = Pending::read("work 1");
+        assert_eq!(
+            (again.attempts, again.work_only, again.next_email.clone()),
+            (1, true, None)
+        );
+        assert_eq!(again.text(), "work 1");
+        // A marker cut short, or text no version wrote, stays with the work context: only an
+        // empty marker or a bare attempt number removes both.
+        for cut in [
+            "work-email",
+            "work-email ",
+            "work",
+            "work-e",
+            "w",
+            "2 x",
+            "junk",
+        ] {
+            let pending = Pending::read(cut);
+            assert!(pending.work_only && pending.next_email.is_none(), "{cut}");
+        }
+    }
+
+    #[test]
+    fn the_marker_is_written_whole() {
+        use super::Pending;
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("sign-out-pending");
+        std::fs::write(&marker, "1").unwrap();
+        let pending = Pending::first(Some("bob@contoso.example"));
+        super::write_marker(&marker, &pending).unwrap();
+        assert_eq!(
+            Pending::read(&std::fs::read_to_string(&marker).unwrap()),
+            pending
+        );
+        let names: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["sign-out-pending"], "no staged copy is left");
+    }
+
+    #[test]
+    fn an_unfinished_sign_out_of_both_contexts_is_not_narrowed_to_the_work_account() {
+        use super::Pending;
+        let email = Some("bob@contoso.example");
+        // No marker, or one of an earlier work-only sign-out: the work account alone.
+        for unfinished in [None, Some("work 1"), Some("work 2")] {
+            assert_eq!(
+                Pending::after(unfinished, email).text(),
+                "work-email bob@contoso.example",
+                "{unfinished:?}"
+            );
+        }
+        // The ordinary sign-out that could not finish still removes both contexts.
+        for unfinished in ["", "1", "2"] {
+            let pending = Pending::after(Some(unfinished), email);
+            assert!(
+                !pending.work_only && pending.next_email.is_none(),
+                "{unfinished}"
+            );
+        }
+        assert_eq!(Pending::after(None, None).text(), "");
+        assert_eq!(Pending::after(Some("work 1"), None).text(), "");
+    }
+
+    fn finished(
+        marker_text: &str,
+        left: &[&str],
+    ) -> (
+        super::Finished,
+        Option<String>,
+        Option<bool>,
+        Option<String>,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("sign-out-pending");
+        std::fs::write(&marker, marker_text).unwrap();
+        let removed = std::cell::Cell::new(None);
+        let adopted = std::cell::RefCell::new(None);
+        let result = super::finish_pending_with(
+            &marker,
+            |work_only| {
+                removed.set(Some(work_only));
+                left.iter().map(|path| (*path).to_owned()).collect()
+            },
+            |email| *adopted.borrow_mut() = Some(email.to_owned()),
+        );
+        (
+            result,
+            std::fs::read_to_string(&marker).ok(),
+            removed.get(),
+            adopted.into_inner(),
+        )
+    }
+
+    #[test]
+    fn only_a_finished_removal_signs_in_with_the_typed_email() {
+        use super::Finished;
+        let held = Finished {
+            notice: Some("sign_out.incomplete"),
+            left_to_retry: true,
+        };
+        let given_up = Finished {
+            notice: Some("sign_out.given_up"),
+            left_to_retry: false,
+        };
+        assert_eq!(
+            finished("work-email bob@contoso.example", &[]),
+            (
+                Finished::default(),
+                None,
+                Some(true),
+                Some("bob@contoso.example".to_owned()),
+            )
+        );
+        // Something of the old account is left: the email must not meet it, and this start
+        // holds the prompt so a retry cannot wipe a sign-in made in between.
+        assert_eq!(
+            finished("work-email bob@contoso.example", &["cache.sqlite3"]),
+            (held, Some("work 1".to_owned()), Some(true), None)
+        );
+        // The retry stays with the work account and asks for an email afterwards.
+        assert_eq!(
+            finished("work 1", &[]),
+            (Finished::default(), None, Some(true), None)
+        );
+        assert_eq!(
+            finished("work 2", &["cache.sqlite3"]),
+            (given_up, None, Some(true), None)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_marker_removes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        // A folder in its place cannot be read as text.
+        let marker = root.path().join("sign-out-pending");
+        std::fs::create_dir(&marker).unwrap();
+        let result = super::finish_pending_with(
+            &marker,
+            |_| panic!("nothing is removed"),
+            |_| panic!("no email is adopted"),
+        );
+        assert_eq!(
+            result,
+            super::Finished {
+                notice: Some("sign_out.incomplete"),
+                left_to_retry: false,
+            }
+        );
+        assert!(marker.exists(), "the next start tries again");
+    }
+
+    #[test]
+    fn an_ordinary_sign_out_removes_both_contexts_and_asks_for_an_email() {
+        use super::Finished;
+        assert_eq!(
+            finished("", &[]),
+            (Finished::default(), None, Some(false), None)
+        );
+        assert_eq!(
+            finished("", &["cache.sqlite3"]),
+            (
+                Finished {
+                    notice: Some("sign_out.incomplete"),
+                    left_to_retry: true,
+                },
+                Some("1".to_owned()),
+                Some(false),
+                None,
+            )
+        );
+        assert_eq!(
+            finished("2", &["cache.sqlite3"]),
+            (
+                Finished {
+                    notice: Some("sign_out.given_up"),
+                    left_to_retry: false,
+                },
+                None,
+                Some(false),
+                None,
+            )
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_marker_held_a_moment_is_still_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("sign-out-pending");
+        std::fs::write(&marker, "work 1").unwrap();
+        // Shared with nobody, as a scanner may open it.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&marker)
+            .unwrap();
+        assert!(std::fs::read_to_string(&marker).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        assert_eq!(super::read_marker(&marker).unwrap(), "work 1");
+        release.join().unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_not_taken_for_an_empty_one() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            account_paths(&root.path().join("missing"))
+                .unwrap()
+                .is_empty()
+        );
+        // A file where the data folder should be cannot be listed.
+        let file = root.path().join("data");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(account_paths(&file).is_err());
+        assert!(super::removed_paths(&file, true).is_err());
     }
 
     #[test]
