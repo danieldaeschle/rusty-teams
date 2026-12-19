@@ -1880,6 +1880,8 @@ mod frames {
             }
             for neighbour in TITLE_NEIGHBOURS {
                 match visual.debug_bounds(neighbour) {
+                    // Checked above: a narrow title bar may hide the arrows.
+                    None if *neighbour == "shell/title-bar/navigation" => {}
                     None => found.push(format!("@{width}x{height}: {neighbour} was not rendered")),
                     Some(bounds) if overlaps(search, bounds) => found.push(format!(
                         "@{width}x{height}: search {} overlaps {neighbour} {}",
