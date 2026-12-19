@@ -374,9 +374,28 @@ pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
     let mut fragment = Html::parse_fragment(html);
     word_lists::normalize(&mut fragment);
     space_paragraphs(&mut fragment);
+    unmark(&mut fragment);
     let mut spans = convert_children(fragment.root_element());
     tidy(&mut spans, false);
     spans
+}
+
+/// Teams pastes a `<mark>` as plain text: only its own styles count, like a span's.
+fn unmark(fragment: &mut Html) {
+    let marks: Vec<_> = fragment
+        .root_element()
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .filter(|element| element.value().name() == "mark")
+        .map(|element| element.id())
+        .collect();
+    for id in marks {
+        if let Some(mut node) = fragment.tree.get_mut(id)
+            && let Node::Element(element) = node.value()
+        {
+            element.name.local = "span".into();
+        }
+    }
 }
 
 /// A bottom margin from this size reads as an empty line: Word's 8pt spacing does.
@@ -904,6 +923,18 @@ pub fn parse_color(value: &str) -> Option<u32> {
         .or_else(|| value.strip_prefix("rgb("))
         .and_then(|rest| rest.strip_suffix(')'))
     {
+        // Fully transparent is no colour, as in a browser.
+        if arguments.split(',').nth(3).is_some_and(|alpha| {
+            let alpha = alpha.trim();
+            alpha
+                .strip_suffix('%')
+                .unwrap_or(alpha)
+                .trim()
+                .parse::<f32>()
+                == Ok(0.)
+        }) {
+            return None;
+        }
         let channels: Vec<u32> = arguments
             .split(',')
             .take(3)
@@ -926,7 +957,7 @@ pub fn parse_color(value: &str) -> Option<u32> {
         .map(|(_, hex)| *hex)
 }
 
-const NAMED_COLORS: [(&str, u32); 14] = [
+const NAMED_COLORS: [(&str, u32); 18] = [
     ("black", 0x000000),
     ("white", 0xffffff),
     ("red", 0xff0000),
@@ -941,6 +972,11 @@ const NAMED_COLORS: [(&str, u32); 14] = [
     ("teal", 0x008080),
     ("gray", 0x808080),
     ("grey", 0x808080),
+    // The rest of Word's highlight names.
+    ("silver", 0xc0c0c0),
+    ("navy", 0x000080),
+    ("maroon", 0x800000),
+    ("olive", 0x808000),
 ];
 
 fn code_block(element: ElementRef<'_>) -> Span {
@@ -1295,6 +1331,31 @@ mod tests {
             children.contains(&Span::Text(format!(" {expected}"))),
             "{children:?}"
         );
+    }
+
+    #[test]
+    fn a_received_mark_is_yellow_and_a_pasted_one_plain() {
+        assert_eq!(
+            html_to_spans("<mark>x</mark>"),
+            vec![Span::Colored {
+                color: None,
+                background: Some(MARK_BACKGROUND),
+                children: vec![Span::Text("x".into())],
+            }]
+        );
+        assert_eq!(
+            pasted_html_to_spans("<mark>x</mark>"),
+            vec![Span::Text("x".into())]
+        );
+    }
+
+    #[test]
+    fn word_highlight_names_and_transparent_colours_parse() {
+        assert_eq!(parse_color("silver"), Some(0xc0c0c0));
+        assert_eq!(parse_color("Navy"), Some(0x000080));
+        assert_eq!(parse_color("rgba(255, 255, 0, 0)"), None);
+        assert_eq!(parse_color("rgba(255, 255, 0, 0%)"), None);
+        assert_eq!(parse_color("rgba(255, 255, 0, 0.5)"), Some(0xffff00));
     }
 
     /// French sets a no-break space or a narrow one before `?`; neither becomes a plain
