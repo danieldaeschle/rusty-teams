@@ -540,12 +540,16 @@ mod tests {
     use gpui_kit::base::TextSelection;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Bounds, Context, FontWeight, HighlightStyle, IntoElement,
-        ParentElement as _, Point, Render, Styled as _, TestAppContext, Window, WindowBounds,
-        WindowOptions, div, point, px, size,
+        AnyView, AnyWindowHandle, AppContext as _, Bounds, Context, Entity, FontWeight,
+        HighlightStyle, IntoElement, ParentElement as _, Point, Render, StyleRefinement,
+        Styled as _, TestAppContext, Window, WindowBounds, WindowOptions, div, point, px, size,
     };
 
+    use teams_core::Align;
+
     use super::{PillLine, SelectableRichText, pill_lines};
+    use crate::render::blocks::{Inline, Script, Segment, StyleFlags};
+    use crate::render::{Block, TableCell, render_blocks};
 
     const TEXT: &str = "plain bold link";
 
@@ -601,6 +605,150 @@ mod tests {
             .unwrap();
         assert_eq!(selected, TEXT);
         assert_eq!(cx.opened_url(), None);
+    }
+
+    /// Chat messages one below the other, each drawn the way the chat draws its text.
+    struct Messages(Vec<Vec<Block>>);
+
+    impl Render for Messages {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let messages = self.0.iter().enumerate().map(|(index, blocks)| {
+                render_blocks(blocks, &format!("message-{index}"), false, cx)
+            });
+            div().flex().flex_col().w(px(400.)).children(messages)
+        }
+    }
+
+    /// The messages in a cached view, as the shell shows a conversation.
+    struct Shell(Entity<Messages>);
+
+    impl Render for Shell {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let messages = AnyView::from(self.0.clone());
+            div()
+                .size_full()
+                .child(messages.cached(StyleRefinement::default().size_full()))
+        }
+    }
+
+    /// What a drag from the first message to below the last one copies, and the same drag upwards.
+    /// Each drag gets a fresh window, because the order was random per window. It is copied again
+    /// after a frame that replays the messages instead of drawing them.
+    fn copies_of_a_drag_over(messages: &[Vec<Block>], cx: &mut TestAppContext) -> Vec<String> {
+        let (top, bottom) = (point(px(1.), px(1.)), point(px(399.), px(599.)));
+        let mut copies = Vec::new();
+        for (from, to) in [(top, bottom), (bottom, top)] {
+            let (handle, shell) = cx.update(|cx| {
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(400.), px(600.)),
+                    })),
+                    ..Default::default()
+                };
+                let messages = cx.new(|_| Messages(messages.to_vec()));
+                let shell = cx.new(|_| Shell(messages));
+                let window = gpui_kit::open_window(options, cx, |_, _| shell.clone());
+                (window.expect("open test window").0, shell)
+            });
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.drag(from, to, cx);
+                window.render_frame(cx);
+                copies.push(TextSelection::selected_text(window, cx));
+            })
+            .unwrap();
+            shell.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| {
+                copies.push(TextSelection::selected_text(window, cx));
+                window.remove_window();
+            })
+            .unwrap();
+        }
+        copies
+    }
+
+    const FRESH_WINDOWS: usize = 20;
+
+    #[gpui_kit::test]
+    fn copied_messages_keep_the_chat_order(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let paragraph = |text: &str| vec![Block::Paragraph(Inline::plain(text))];
+        let messages = ["first", "second", "third"].map(paragraph);
+        for _ in 0..FRESH_WINDOWS {
+            for copied in copies_of_a_drag_over(&messages, cx) {
+                assert_eq!(copied, "first\nsecond\nthird");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn copied_blocks_keep_their_order_inside_a_message(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let paragraph = |text: &str| Block::Paragraph(Inline::plain(text));
+        let raised = |text: &str| {
+            Block::Paragraph(Inline {
+                text: text.to_owned(),
+                segments: vec![Segment {
+                    range: 0..text.len(),
+                    style: StyleFlags {
+                        script: Some(Script::Super),
+                        ..Default::default()
+                    },
+                    link: None,
+                    emoji: None,
+                }],
+            })
+        };
+        let cell = |text: &str| TableCell {
+            inline: Inline::plain(text),
+            images: Vec::new(),
+            align: Align::default(),
+        };
+        let messages = [
+            vec![paragraph("before")],
+            vec![
+                Block::Quote(vec![paragraph("quote"), raised("raised quote")]),
+                raised("raised"),
+                Block::List {
+                    ordered: false,
+                    start: 1,
+                    items: vec![vec![paragraph("one")], vec![paragraph("two")]],
+                },
+                Block::Code {
+                    language: None,
+                    code: "code".to_owned(),
+                },
+                Block::CodeLine {
+                    code: "code line".to_owned(),
+                },
+                Block::Table {
+                    header: true,
+                    rows: vec![vec![cell("a1"), cell("b1")], vec![cell("a2"), cell("b2")]],
+                },
+            ],
+        ];
+        let expected = [
+            "before",
+            "quote",
+            "raised quote",
+            "raised",
+            "one",
+            "two",
+            "code",
+            "code line",
+            "a1",
+            "b1",
+            "a2",
+            "b2",
+        ]
+        .join("\n");
+        for _ in 0..FRESH_WINDOWS {
+            for copied in copies_of_a_drag_over(&messages, cx) {
+                assert_eq!(copied, expected);
+            }
+        }
     }
 
     #[gpui_kit::test]

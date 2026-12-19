@@ -40,6 +40,7 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 | `src/tooltip.rs` | `TooltipRequest::while_alive(Weak<()>)`; the overlay drops content whose trigger token is gone, checked on render and on the next frame | the trigger's element state is dropped only after a frame without it, so the check runs one frame later |
 | `src/root.rs` | `Root::content_sized()` / `is_content_sized()` | marks a window opened at its content's size (toasts, call cards), so a plugin's client-side frame grows the window instead of cutting the content |
 | `src/scrollbar.rs` | a press on the bar also needs the bar's hitbox hovered, not only its bounds | a popover drawn over a scrollbar (the profile card) occludes it; without the check a press to select card text jumped or dragged the list behind |
+| `src/text_selection.rs` | `ParticipantRegistration.sequence`, `WindowSelectionState.last_sequence`; `copy_items` returns the texts in the order they registered | participants without a document order copied in the random order of the `participants` map; a document order on each would also cut the selection to the numbers between its two ends, so a drag ending below a table would lose the last row's other cells |
 
 ## Limits
 
