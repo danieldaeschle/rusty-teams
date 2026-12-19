@@ -11,6 +11,9 @@ doctest = false
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+socket2 = "0.6"
+
 [dependencies]
 agents.workspace = true
 calling.workspace = true
