@@ -382,17 +382,13 @@ impl ConversationView {
                         cx,
                     );
                 };
-                if !self.send_edit(outgoing, window, cx) {
-                    return;
-                }
-                ReactionOutcome::Accepted
+                return self.send_edit(outgoing, Some(proposal_id.to_owned()), window, cx);
             }
             MessageAction::Delete => {
                 if self.own_record(message_id, cx).is_none() {
                     ReactionOutcome::Stale
-                } else if self.delete(message_id, cx) {
-                    ReactionOutcome::Accepted
                 } else {
+                    self.delete(message_id, Some(proposal_id.to_owned()), cx);
                     return;
                 }
             }

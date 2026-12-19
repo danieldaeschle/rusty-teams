@@ -312,6 +312,7 @@ pub struct ConversationView {
     current: Option<Current>,
     pending: Vec<MessageRow>,
     saving_edits: HashSet<String>,
+    deleting_messages: HashSet<String>,
     pending_counter: usize,
     pending_outgoing: HashMap<String, Outgoing>,
     sent_previews: VecDeque<(String, Vec<LocalImage>)>,
@@ -987,6 +988,7 @@ impl ConversationView {
             current: None,
             pending: Vec::new(),
             saving_edits: HashSet::new(),
+            deleting_messages: HashSet::new(),
             pending_counter: 0,
             pending_outgoing: HashMap::new(),
             sent_previews: VecDeque::new(),
@@ -1754,7 +1756,7 @@ impl ConversationView {
             edit: own.then(|| action(|this, key, window, cx| this.begin_edit(key, window, cx))),
             delete: own.then(|| {
                 action(|this, key, _, cx| {
-                    this.delete(key, cx);
+                    this.delete(key, None, cx);
                 })
             }),
             mark_unread: (in_chat && !own)

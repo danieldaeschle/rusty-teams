@@ -12,7 +12,7 @@ use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::notice::short_error;
 use crate::outbox::{deliver, new_outbox_id, outbox_record};
-use crate::rows::{api_reaction, reaction_glyph, reply_excerpt};
+use crate::rows::{api_reaction, own_reaction_glyph, reaction_glyph, reply_excerpt};
 use crate::runtime;
 use crate::views::attachment_tray::Destination;
 use crate::views::composer::{Outgoing, ReplyPreview};
@@ -195,6 +195,16 @@ fn apply_change(
         return;
     };
     let store = state.read(cx).store.clone();
+    let removal = if let MessageAction::Unreact { emoji } = &reaction.action {
+        let Some(me) = crate::data::me(&store) else {
+            agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+            reacting.borrow_mut().remove(&reaction.id);
+            return;
+        };
+        own_reaction_glyph(&teams_core::reactions(&record), emoji, Some(&me.user_id))
+    } else {
+        None
+    };
     let edited = match &reaction.action {
         MessageAction::Edit { text, mentions } => Some(direct_edit(&record, text, mentions)),
         _ => None,
@@ -217,15 +227,14 @@ fn apply_change(
                         )
                         .await
                 }
-                MessageAction::Unreact { emoji } => {
-                    engine
-                        .unset_reaction(
-                            &conversation_id,
-                            &message_id,
-                            &api_reaction(&reaction_glyph(&emoji)),
-                        )
-                        .await
-                }
+                MessageAction::Unreact { .. } => match removal {
+                    Some(glyph) => {
+                        engine
+                            .unset_reaction(&conversation_id, &message_id, &api_reaction(&glyph))
+                            .await
+                    }
+                    None => Ok(()),
+                },
                 MessageAction::Delete => {
                     engine
                         .soft_delete_message(&conversation_id, &message_id)

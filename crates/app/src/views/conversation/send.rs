@@ -35,7 +35,7 @@ impl ConversationView {
                 self.send_scheduled_edit(outgoing, window, cx)
             }
             Some(_) => {
-                self.send_edit(outgoing, window, cx);
+                self.send_edit(outgoing, None, window, cx);
             }
             None => self.send(outgoing, window, cx),
         }
@@ -769,14 +769,15 @@ impl ConversationView {
     pub(super) fn send_edit(
         &mut self,
         outgoing: Outgoing,
+        proposal_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         let Some(edit) = outgoing.edit.clone() else {
-            return false;
+            return;
         };
         let Some(conversation_id) = self.conversation_id() else {
-            return false;
+            return;
         };
         let state = self.app.read(cx);
         let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
@@ -787,11 +788,16 @@ impl ConversationView {
         let engine = engine.filter(|_| !mode.read_only);
         if !mode.demo && engine.is_none() && personal_session.is_none() {
             self.notice = Some(crate::i18n::tr("conversation.notice.read_only_edit"));
-            self.show_main_composer(cx);
-            self.composer
-                .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+            if proposal_id.is_none() {
+                self.show_main_composer(cx);
+                self.composer
+                    .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+            }
             cx.notify();
-            return false;
+            return;
+        }
+        if self.saving_edits.contains(&edit.message_id) && proposal_id.is_some() {
+            return;
         }
         let original = self.own_record(&edit.message_id, cx);
         let preserved = original
@@ -810,7 +816,16 @@ impl ConversationView {
         }
         if mode.demo {
             self.rebuild(false, cx);
-            return true;
+            if let Some(proposal_id) = &proposal_id {
+                crate::agent_api::resolve_reaction_proposal(
+                    &conversation_id,
+                    &edit.message_id,
+                    proposal_id,
+                    mcp::ReactionOutcome::Accepted,
+                    cx,
+                );
+            }
+            return;
         }
         let message_id = edit.message_id.clone();
         self.saving_edits.insert(message_id.clone());
@@ -844,40 +859,53 @@ impl ConversationView {
                 .map_err(|error| error.to_string())
             }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
             let failed = !matches!(receiver.await, Ok(Ok(())));
-            this.update_in(cx, |this, window, cx| {
-                this.saving_edits.remove(&message_id);
-                if failed && let Some(record) = &original {
-                    let _ = store.upsert_messages(std::slice::from_ref(record));
-                    if record.subject.is_none() {
-                        let _ =
-                            store.clear_message_subject(&edited_conversation, &record.message_id);
-                    }
+            if failed && let Some(record) = &original {
+                let _ = store.upsert_messages(std::slice::from_ref(record));
+                if record.subject.is_none() {
+                    let _ = store.clear_message_subject(&edited_conversation, &record.message_id);
                 }
-                this.rebuild(false, cx);
-                let same_chat = this.conversation_id().as_deref() == Some(&*edited_conversation);
-                if failed && !same_chat {
-                    this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
-                    cx.notify();
-                } else if failed {
-                    this.show_main_composer(cx);
-                    if !this.composer.read(cx).is_editing() {
-                        this.notice =
-                            Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
-                        this.composer.update(cx, |composer, cx| {
-                            composer.begin_edit(outgoing.clone(), window, cx)
-                        });
-                    } else {
+            }
+            if !failed && let Some(proposal_id) = &proposal_id {
+                cx.update(|cx| {
+                    crate::agent_api::resolve_reaction_proposal(
+                        &edited_conversation,
+                        &message_id,
+                        proposal_id,
+                        mcp::ReactionOutcome::Accepted,
+                        cx,
+                    );
+                });
+            }
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    this.saving_edits.remove(&message_id);
+                    this.rebuild(false, cx);
+                    let same_chat =
+                        this.conversation_id().as_deref() == Some(&*edited_conversation);
+                    if failed && (!same_chat || proposal_id.is_some()) {
                         this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
+                        cx.notify();
+                    } else if failed {
+                        this.show_main_composer(cx);
+                        if !this.composer.read(cx).is_editing() {
+                            this.notice =
+                                Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
+                            this.composer.update(cx, |composer, cx| {
+                                composer.begin_edit(outgoing.clone(), window, cx)
+                            });
+                        } else {
+                            this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
+                        }
+                        cx.notify();
                     }
-                    cx.notify();
-                }
-            })
-            .ok();
+                })
+                .ok();
+            });
         })
         .detach();
-        true
     }
 
     pub(super) fn retry(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {

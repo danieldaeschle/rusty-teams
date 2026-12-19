@@ -7,18 +7,35 @@ use crate::restorable_deletes::restore_failed_notice;
 use crate::runtime;
 
 impl ConversationView {
-    pub(super) fn delete(&mut self, message_id: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn delete(
+        &mut self,
+        message_id: &str,
+        proposal_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(record) = self.own_record(message_id, cx) else {
-            return false;
+            return;
         };
+        if self.deleting_messages.contains(message_id) {
+            return;
+        }
         let state = self.app.read(cx);
         let (mode, engine) = (state.mode, state.engine.clone());
         let engine = engine.filter(|_| !mode.read_only);
         let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
         if mode.demo {
             self.remember_delete(&record, cx);
+            if let Some(proposal_id) = &proposal_id {
+                crate::agent_api::resolve_reaction_proposal(
+                    &record.conversation_id,
+                    message_id,
+                    proposal_id,
+                    mcp::ReactionOutcome::Accepted,
+                    cx,
+                );
+            }
             self.store_deleted(record, true, cx);
-            return true;
+            return;
         }
         if engine.is_none() && personal_session.is_none() {
             let message = if mode.context == app_base::account_context::TeamsContext::Personal {
@@ -27,9 +44,10 @@ impl ConversationView {
                 crate::i18n::tr("conversation.notice.read_only_not_deleted")
             };
             self.show_notice(&message, cx);
-            return false;
+            return;
         }
         self.remember_delete(&record, cx);
+        self.deleting_messages.insert(message_id.to_owned());
         let (conversation_id, message_id) = (record.conversation_id, record.message_id);
         let (failed_conversation, failed_message) = (conversation_id.clone(), message_id.clone());
         let receiver = runtime::spawn(async move {
@@ -48,11 +66,28 @@ impl ConversationView {
         });
         cx.spawn(async move |this, cx| {
             let error = match receiver.await {
-                Ok(Ok(())) => return,
-                Ok(Err(error)) => short_error(&error),
-                Err(_) => "cancelled".to_owned(),
+                Ok(Ok(())) => None,
+                Ok(Err(error)) => Some(short_error(&error)),
+                Err(_) => Some("cancelled".to_owned()),
             };
+            if error.is_none()
+                && let Some(proposal_id) = &proposal_id
+            {
+                cx.update(|cx| {
+                    crate::agent_api::resolve_reaction_proposal(
+                        &failed_conversation,
+                        &failed_message,
+                        proposal_id,
+                        mcp::ReactionOutcome::Accepted,
+                        cx,
+                    );
+                });
+            }
             this.update(cx, |this, cx| {
+                this.deleting_messages.remove(&failed_message);
+                let Some(error) = error else {
+                    return;
+                };
                 this.app.update(cx, |state, _| {
                     state
                         .restorable_deletes
@@ -61,7 +96,7 @@ impl ConversationView {
                 this.show_notice(
                     &crate::i18n::tr_with(
                         "conversation.notice.delete_failed",
-                        &[("error", &error.to_string())],
+                        &[("error", &error)],
                     ),
                     cx,
                 );
@@ -69,7 +104,6 @@ impl ConversationView {
             .ok();
         })
         .detach();
-        true
     }
 
     pub(super) fn undo_delete(&mut self, message_id: &str, cx: &mut Context<Self>) {

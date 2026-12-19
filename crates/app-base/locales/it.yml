@@ -1682,6 +1682,9 @@ conversation:
   no_posts: Non ci sono ancora post in questo canale
 proposal:
   send_and_allow: Invia e consenti per
+  pill_unreact: "rimuovi %{emoji}"
+  pill_delete: "elimina questo messaggio"
+  pill_edit: "modifica il testo in"
   duration_minutes: "%{minutes} min"
   duration_hours: "%{hours} h"
   duration_hours_minutes: "%{hours} h %{minutes} min"
@@ -2662,6 +2665,9 @@ agent_api:
   could_not_create: "Impossibile creare %{subject}: %{reason}"
   proposes_reply: "%{agent} propone una risposta"
   proposes_reaction: "%{agent} propone una reazione"
+  proposes_edit: "%{agent} propone una modifica"
+  proposes_delete: "%{agent} propone di eliminare un messaggio"
+  proposes_unreact: "%{agent} propone di rimuovere una reazione"
   headline_in: "%{title} in %{chat}"
   reaction_to: "%{glyph} a: %{excerpt}"
   not_in_contacts: "%{name} (non presente nei tuoi contatti)"

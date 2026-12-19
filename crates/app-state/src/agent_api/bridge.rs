@@ -20,7 +20,7 @@ use super::image_scale::downscale;
 use super::source::AppSource;
 use super::{AgentApi, ProposalEntry, ProposalPicture, ProposalStatus, Thumbnail};
 use crate::backend::Engine;
-use crate::rows::reaction_glyph;
+use crate::rows::{has_own_reaction, is_own_reaction, reaction_glyph};
 use crate::runtime;
 
 const PREVIEW_CHARACTERS: usize = 200;
@@ -398,10 +398,12 @@ pub fn expire_reaction_proposals(
     my_user_id: Option<&str>,
 ) {
     for reaction in hub.pending_reactions(conversation_id) {
-        let message = store
-            .messages_by_id(conversation_id, std::slice::from_ref(&reaction.message_id))
-            .ok()
-            .and_then(|mut found| found.remove(&reaction.message_id));
+        let Ok(mut messages) =
+            store.messages_by_id(conversation_id, std::slice::from_ref(&reaction.message_id))
+        else {
+            continue;
+        };
+        let message = messages.remove(&reaction.message_id);
         let outcome = match (message, &reaction.action) {
             (Some(message), MessageAction::Delete) if message.deleted => {
                 Some(ReactionOutcome::Accepted)
@@ -411,10 +413,11 @@ pub fn expire_reaction_proposals(
             (Some(message), MessageAction::React { emoji }) => {
                 own_reaction_outcome(&message, &reaction, emoji, my_user_id)
             }
-            (Some(message), MessageAction::Unreact { emoji }) => {
-                (!has_own_reaction(&message, emoji, my_user_id))
-                    .then_some(ReactionOutcome::Accepted)
-            }
+            (Some(message), MessageAction::Unreact { emoji }) => my_user_id
+                .filter(|&user| {
+                    !has_own_reaction(&teams_core::reactions(&message), emoji, Some(user))
+                })
+                .map(|_| ReactionOutcome::Accepted),
             (Some(_), MessageAction::Edit { .. } | MessageAction::Delete) => None,
         };
         if let Some(outcome) = outcome {
@@ -454,16 +457,8 @@ fn own_reactions(
     let wanted = reaction_glyph(emoji);
     teams_core::reactions(message)
         .into_iter()
-        .filter(|reaction| {
-            my_user_id.is_some()
-                && reaction.user_id.as_deref() == my_user_id
-                && reaction_glyph(&reaction.reaction_type) == wanted
-        })
+        .filter(|reaction| is_own_reaction(reaction, &wanted, my_user_id))
         .collect()
-}
-
-fn has_own_reaction(message: &MessageRecord, emoji: &str, my_user_id: Option<&str>) -> bool {
-    !own_reactions(message, emoji, my_user_id).is_empty()
 }
 
 pub fn spawn_message_bridge(engine: Arc<Engine>, hub: Arc<AgentHub>, source: Arc<AppSource>) {
@@ -806,6 +801,34 @@ mod tests {
             })
             .count();
         assert_eq!(accepted, 2);
+    }
+
+    #[test]
+    fn reaction_removal_waits_for_the_user_and_matches_skin_tones() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_messages(&[message("m", "sender", &[("👍🏽", ME)])])
+            .unwrap();
+        let hub = hub_with(&store);
+        hub.add_reaction_proposal(NewReactionProposal {
+            conversation_id: CONVERSATION.to_owned(),
+            message_id: "m".to_owned(),
+            action: MessageAction::Unreact {
+                emoji: "👍".to_owned(),
+            },
+            ..NewReactionProposal::default()
+        })
+        .unwrap();
+
+        expire_reaction_proposals(&hub, &store, CONVERSATION, Some(ME));
+        assert_eq!(hub.pending_reactions(CONVERSATION).len(), 1);
+        store
+            .upsert_messages(&[message("m", "sender", &[])])
+            .unwrap();
+        expire_reaction_proposals(&hub, &store, CONVERSATION, None);
+        assert_eq!(hub.pending_reactions(CONVERSATION).len(), 1);
+        expire_reaction_proposals(&hub, &store, CONVERSATION, Some(ME));
+        assert!(hub.pending_reactions(CONVERSATION).is_empty());
     }
 
     #[test]

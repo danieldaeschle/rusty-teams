@@ -502,7 +502,11 @@ const MAX_TONE_VARIANTS: usize = 3;
 
 pub type PendingReactions = HashMap<String, Vec<(String, bool)>>;
 
-fn is_own_reaction(reaction: &ReactionInfo, wanted: &str, my_user_id: Option<&str>) -> bool {
+pub(crate) fn is_own_reaction(
+    reaction: &ReactionInfo,
+    wanted: &str,
+    my_user_id: Option<&str>,
+) -> bool {
     my_user_id.is_some()
         && reaction.user_id.as_deref() == my_user_id
         && same_reaction(&reaction_glyph(&reaction.reaction_type), wanted)
