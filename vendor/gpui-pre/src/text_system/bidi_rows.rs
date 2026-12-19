@@ -166,7 +166,7 @@ pub(super) fn wrap_in_reading_order(
     let bidi = BidiInfo::new(text, None);
     let mut rows = RowBuilder::new(unwrapped, &bidi, cluster_starts);
     if wraps.is_empty() {
-        rows.direction_runs = direction_runs(&bidi, 0..unwrapped.len);
+        rows.set_row_directions(&direction_runs(&bidi, 0..unwrapped.len));
         rows.push(glyphs_in_visual_order(&glyphs, 0..unwrapped.len));
         return rows.finish();
     }
@@ -176,9 +176,9 @@ pub(super) fn wrap_in_reading_order(
         if row_start > 0 {
             rows.start_next_row(row_start);
         }
-        rows.direction_runs = direction_runs(&bidi, row_start..row_end);
-        let visual_glyphs = rows
-            .direction_runs
+        let direction_runs = direction_runs(&bidi, row_start..row_end);
+        rows.set_row_directions(&direction_runs);
+        let visual_glyphs = direction_runs
             .iter()
             .flat_map(|run| glyphs_in_visual_order(&glyphs, run.range.clone()))
             .collect();
@@ -272,7 +272,7 @@ fn glyphs_in_visual_order<'a, 'b>(
 }
 
 struct RowBuilder {
-    direction_runs: Vec<DirectionRun>,
+    rtl_ranges: Vec<Range<usize>>,
     cluster_starts: Vec<usize>,
     layout: LineLayout,
     wrap_boundaries: SmallVec<[WrapBoundary; 1]>,
@@ -284,7 +284,7 @@ struct RowBuilder {
 impl RowBuilder {
     fn new(unwrapped: &LineLayout, bidi: &BidiInfo, cluster_starts: Vec<usize>) -> Self {
         Self {
-            direction_runs: Vec::new(),
+            rtl_ranges: Vec::new(),
             cluster_starts,
             layout: LineLayout {
                 font_size: unwrapped.font_size,
@@ -316,6 +316,24 @@ impl RowBuilder {
         });
         self.glyph_boxes.row_starts.push(row_start);
         self.row_x = self.next_x;
+    }
+
+    fn set_row_directions(&mut self, direction_runs: &[DirectionRun]) {
+        self.rtl_ranges = direction_runs
+            .iter()
+            .filter(|run| run.rtl)
+            .map(|run| run.range.clone())
+            .collect();
+        self.rtl_ranges.sort_by_key(|range| range.start);
+    }
+
+    fn is_rtl(&self, index: usize) -> bool {
+        let following = self
+            .rtl_ranges
+            .partition_point(|range| range.start <= index);
+        following
+            .checked_sub(1)
+            .is_some_and(|range| self.rtl_ranges[range].contains(&index))
     }
 
     fn push(&mut self, glyphs: Vec<&ReadingGlyph>) {
@@ -361,10 +379,7 @@ impl RowBuilder {
         let row = self.wrap_boundaries.len();
         let left = left - self.row_x;
         let right = self.next_x - self.row_x;
-        let rtl = self
-            .direction_runs
-            .iter()
-            .any(|run| run.rtl && run.range.contains(&index));
+        let rtl = self.is_rtl(index);
         match self.glyph_boxes.visual.as_mut_slice() {
             [before @ .., cluster] if cluster.row == row && cluster.index == index => {
                 cluster.right = right;
