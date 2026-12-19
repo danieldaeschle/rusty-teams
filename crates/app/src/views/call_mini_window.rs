@@ -188,6 +188,7 @@ pub(super) fn speaker_speaking(model: &CallModel) -> bool {
 pub(super) struct ControlIds {
     pub mute: &'static str,
     pub back: &'static str,
+    pub hide: &'static str,
     pub leave: &'static str,
 }
 
@@ -197,6 +198,7 @@ pub(super) fn controls_row(
     ids: ControlIds,
     group: &'static str,
     on_back: impl Fn(&mut App) + 'static,
+    on_hide: impl Fn(&mut App) + 'static,
 ) -> Div {
     h_flex()
         .absolute()
@@ -204,7 +206,7 @@ pub(super) fn controls_row(
         .right_0()
         .bottom_0()
         .h(px(CONTROLS_HEIGHT))
-        .gap(px(10.))
+        .gap(px(8.))
         .items_center()
         .justify_center()
         .bg(hsla(0., 0., 0., SHADE_BACKGROUND))
@@ -221,7 +223,24 @@ pub(super) fn controls_row(
             )
             .size(px(CONTROL_SIZE))
             .tooltip(|window, cx| Tooltip::new(tr("calls.mini.back_to_call")).build(window, cx))
-            .on_click(move |_, _, cx| on_back(cx)),
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                on_back(cx);
+            }),
+        )
+        .child(
+            round_control(
+                ids.hide,
+                IconName::Minus,
+                theme::surface_raised(),
+                theme::text(),
+            )
+            .size(px(CONTROL_SIZE))
+            .tooltip(|window, cx| Tooltip::new(tr("calls.mini.hide")).build(window, cx))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                on_hide(cx);
+            }),
         )
         .child(leave_button(app, model, ids.leave, true))
 }
@@ -235,7 +254,8 @@ impl Render for MiniWindowView {
         let model = &call.model;
         let now = Instant::now();
         let (status, _) = status_line(model, now);
-        let windows = self.windows.clone();
+        let windows_for_back = self.windows.clone();
+        let windows_for_hide = self.windows.clone();
         let sharing = self.windows.read(cx).sharing();
         let speaking = speaker_speaking(model);
         let speaker_name = speaker_name_chip(state, model, now);
@@ -285,10 +305,12 @@ impl Render for MiniWindowView {
                     ControlIds {
                         mute: "call-mini-window-mute",
                         back: "call-mini-window-back",
+                        hide: "call-mini-window-hide",
                         leave: "call-mini-window-leave",
                     },
                     "call-mini-window",
-                    move |cx| windows.update(cx, |windows, cx| windows.return_to_call(cx)),
+                    move |cx| windows_for_back.update(cx, |windows, cx| windows.return_to_call(cx)),
+                    move |cx| windows_for_hide.update(cx, |windows, cx| windows.hide_mini(cx)),
                 )
                 .when(sharing, |row| {
                     row.child(

@@ -161,6 +161,7 @@ pub struct CallWindows {
     gallery_seen: Option<(i32, i32)>,
     gallery_layout: GalleryLayout,
     speaker_only: bool,
+    mini_hidden_call: Option<u64>,
     minimized_for_share: bool,
     ticks: u32,
 }
@@ -250,6 +251,7 @@ impl CallWindows {
             gallery_seen: None,
             gallery_layout: gallery_layout(0, true, f32::MAX),
             speaker_only: false,
+            mini_hidden_call: None,
             minimized_for_share: false,
             ticks: 0,
         };
@@ -294,7 +296,25 @@ impl CallWindows {
 
     pub fn toggle_speaker_only(&mut self, cx: &mut Context<Self>) {
         self.speaker_only = !self.speaker_only;
+        if self.speaker_only {
+            self.mini_hidden_call = None;
+        }
         cx.notify();
+    }
+
+    pub fn hide_mini(&mut self, cx: &mut Context<Self>) {
+        let Some(call_id) = self.app.read(cx).call.as_ref().map(|call| call.id) else {
+            return;
+        };
+        if self.mini_hidden_call != Some(call_id) {
+            self.mini_hidden_call = Some(call_id);
+            let controller = cx.entity();
+            // Defer closing until GPUI returns the mini window to App::windows after click dispatch.
+            cx.defer(move |cx| {
+                controller.update(cx, |this, cx| this.sync_monitor(cx));
+            });
+            cx.notify();
+        }
     }
 
     pub fn share_text(&self) -> String {
@@ -326,6 +346,7 @@ impl CallWindows {
     }
 
     pub fn return_to_call(&mut self, cx: &mut Context<Self>) {
+        self.mini_hidden_call = None;
         self.raise_stage(cx);
         self.app.update(cx, |state, cx| state.show_call(true, cx));
     }
@@ -385,6 +406,7 @@ impl CallWindows {
         self.stage = None;
         self.stage_native = None;
         self.minimized = false;
+        self.mini_hidden_call = None;
         self.minimized_for_share = false;
         self.seen_viewing = None;
     }
@@ -547,6 +569,9 @@ impl CallWindows {
         let minimized = self.stage_native.is_some_and(platform::window_minimized);
         if self.minimized && !minimized {
             self.minimized_for_share = false;
+        }
+        if !minimized {
+            self.mini_hidden_call = None;
         }
         self.minimized = minimized;
         if !self.minimized {
@@ -785,12 +810,18 @@ impl CallWindows {
     }
 
     fn sync_monitor(&mut self, cx: &mut Context<Self>) {
-        let in_call = self.app.read(cx).call.is_some();
+        let current_call = self.app.read(cx).call.as_ref().map(|call| call.id);
+        let in_call = current_call.is_some();
+        let mini_hidden = current_call.is_some() && self.mini_hidden_call == current_call;
+        if !mini_hidden {
+            self.mini_hidden_call = None;
+        }
         let plan = overlay_plan(
             in_call,
             self.local_share_mode(),
             self.minimized,
             self.speaker_only,
+            mini_hidden,
         );
         let work = self.work_area.or_else(|| display_work_area(cx));
         match (plan.monitor, work) {
