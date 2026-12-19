@@ -300,6 +300,8 @@ settings:
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
     color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
+    sharepoint_folder_colors: "SharePoint klasör renklerini kullan"
+    sharepoint_folder_colors_detail: "Varsa SharePoint'te ayarlanan renkleri göster, yoksa tema rengini kullan"
     theme: Tema
     theme_detail: Teams için kullanılacak tema
     theme_detail_locked_light: Bu renk şeması her zaman açıktır. Yüksek karşıtlık yine geçerlidir

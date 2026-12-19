@@ -300,6 +300,8 @@ settings:
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
     color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
+    sharepoint_folder_colors: "Use SharePoint folder colors"
+    sharepoint_folder_colors_detail: "Show the colors set in SharePoint when available, otherwise use the theme color"
     theme: Theme
     theme_detail: The theme to use for Teams
     theme_detail_locked_light: This color scheme is always light. High contrast still applies

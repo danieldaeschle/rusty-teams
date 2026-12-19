@@ -300,6 +300,8 @@ settings:
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
+    sharepoint_folder_colors: "Používať farby priečinkov SharePointu"
+    sharepoint_folder_colors_detail: "Zobrazovať farby nastavené v SharePointe, ak sú dostupné, inak použiť farbu motívu"
     theme: Téma
     theme_detail: Téma používaná v aplikácii Teams
     theme_detail_locked_light: Táto farebná schéma je vždy svetlá. Vysoký kontrast stále platí

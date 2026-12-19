@@ -300,6 +300,8 @@ settings:
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
     color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
+    sharepoint_folder_colors: "使用 SharePoint 資料夾色彩"
+    sharepoint_folder_colors_detail: "若 SharePoint 中已設定色彩，則顯示該色彩，否則使用佈景主題色彩"
     theme: 佈景主題
     theme_detail: Teams 使用的外觀主題
     theme_detail_locked_light: 此配色方案一律為淺色。高對比仍然適用

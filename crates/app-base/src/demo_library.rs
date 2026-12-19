@@ -110,6 +110,7 @@ impl DemoLibrary {
             modified_at: Some(Utc::now() - age),
             modified_by: Some(AUTHORS[id.len() % AUTHORS.len()].to_owned()),
             child_count,
+            folder_color: None,
             download_url: None,
         }
     }
@@ -118,9 +119,18 @@ impl DemoLibrary {
         let specs = format!("{root_id}-specs");
         let notes = format!("{root_id}-notes");
         let year = format!("{specs}-2026");
-        let spec_folder = self.entry(&specs, "Specs", Some(0), 0);
-        let note_folder = self.entry(&notes, "Meeting notes", Some(0), 0);
-        let year_folder = self.entry(&year, "2026", Some(0), 0);
+        let spec_folder = DriveEntry {
+            folder_color: Some("darkBlue".into()),
+            ..self.entry(&specs, "Specs", Some(0), 0)
+        };
+        let note_folder = DriveEntry {
+            folder_color: Some("darkOrange".into()),
+            ..self.entry(&notes, "Meeting notes", Some(0), 0)
+        };
+        let year_folder = DriveEntry {
+            folder_color: Some("darkGreen".into()),
+            ..self.entry(&year, "2026", Some(0), 0)
+        };
         let files = |library: &Self, parent: &str, list: &[(&str, u64)]| -> Vec<DriveEntry> {
             list.iter()
                 .map(|(name, size)| library.entry(&format!("{parent}-{name}"), name, None, *size))
@@ -152,12 +162,11 @@ mod tests {
         assert_eq!(entries.iter().filter(|entry| !entry.is_folder()).count(), 6);
         let specs = entries.iter().find(|entry| entry.name == "Specs").unwrap();
         assert_eq!(specs.child_count, Some(3));
+        assert_eq!(specs.folder_color.as_deref(), Some("darkBlue"));
         let inner = library.children(&specs.id);
-        assert!(
-            inner
-                .iter()
-                .any(|entry| entry.is_folder() && entry.child_count == Some(1))
-        );
+        assert!(inner.iter().any(|entry| entry.is_folder()
+            && entry.child_count == Some(1)
+            && entry.folder_color.as_deref() == Some("darkGreen")));
     }
 
     #[test]
@@ -170,5 +179,6 @@ mod tests {
         let listed = library.children(&root.id);
         let created = listed.iter().find(|entry| entry.id == first.id).unwrap();
         assert_eq!(created.child_count, Some(1));
+        assert_eq!(created.folder_color, None);
     }
 }

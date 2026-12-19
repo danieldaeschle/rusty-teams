@@ -242,6 +242,8 @@ settings:
   appearance:
     color_scheme: Kleurenschema
     color_scheme_detail: De kleuren voor Rusty Teams
+    sharepoint_folder_colors: "SharePoint-mapkleuren gebruiken"
+    sharepoint_folder_colors_detail: "Toon indien beschikbaar de kleuren die in SharePoint zijn ingesteld, anders de themakleur"
     theme: Thema
     theme_detail: Het thema voor Teams
     theme_follow_os: Thema van het besturingssysteem volgen
