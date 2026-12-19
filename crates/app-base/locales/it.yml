@@ -299,8 +299,11 @@ settings:
   appearance:
     color_scheme: Combinazione di colori
     color_scheme_detail: I colori da usare per Rusty Teams
+    color_scheme_detail_custom: "I colori da usare per Rusty Teams. Aggiungi i tuoi come file .toml in %{path}"
     theme: Tema
     theme_detail: Il tema da usare per Teams
+    theme_detail_locked_light: Questa combinazione di colori è sempre chiara. Il contrasto elevato resta attivo
+    theme_detail_locked_dark: Questa combinazione di colori è sempre scura. Il contrasto elevato resta attivo
     theme_follow_os: Segui il tema del sistema operativo
     theme_light: Chiaro
     theme_dark: Scuro

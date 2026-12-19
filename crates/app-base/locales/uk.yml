@@ -299,8 +299,11 @@ settings:
   appearance:
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
+    color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"
     theme: Тема
     theme_detail: Тема для Teams
+    theme_detail_locked_light: Ця колірна схема завжди світла. Висока контрастність і далі діє
+    theme_detail_locked_dark: Ця колірна схема завжди темна. Висока контрастність і далі діє
     theme_follow_os: Як в операційній системі
     theme_light: Світла
     theme_dark: Темна

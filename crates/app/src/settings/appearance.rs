@@ -8,7 +8,7 @@ use crate::active_locale;
 use crate::app_state::AppState;
 use crate::appearance::{FontChoice, ThemeChoice};
 use crate::i18n::tr;
-use crate::theme::{self, Palette};
+use crate::theme::{self, Palette, Shade};
 use app_base::ui_locale::LocalePreference;
 
 const TILE_WIDTH: f32 = 168.;
@@ -47,19 +47,33 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             })
         })
         .collect();
-    let scheme_tiles = theme::SCHEMES.into_iter().map(|scheme| {
+    let chosen_shade = active_appearance::chosen_shade(cx);
+    let scheme_tiles = theme::schemes().into_iter().map(|scheme| {
         let app = app.clone();
         tile(
             SharedString::from(format!("settings-color-scheme-{}", scheme.id)),
             scheme.name,
             scheme.id == current.color_scheme.id,
-            scheme_preview(scheme.palette(theme::shade())),
+            scheme_preview(scheme.palette(scheme.effective_shade(chosen_shade))),
         )
         .on_click(move |_, _, cx| {
             let store = app.read(cx).store.clone();
             active_appearance::set_color_scheme(scheme, &store, cx);
         })
     });
+    let theme_detail = match current.color_scheme.locked_shade {
+        Some(Shade::Light) => tr("settings.appearance.theme_detail_locked_light"),
+        Some(Shade::Dark) => tr("settings.appearance.theme_detail_locked_dark"),
+        _ => tr("settings.appearance.theme_detail"),
+    };
+    let scheme_detail = match theme::custom::themes_dir() {
+        Some(dir) => {
+            let args =
+                std::collections::HashMap::from([("path".to_owned(), dir.display().to_string())]);
+            crate::i18n::tr_args("settings.appearance.color_scheme_detail_custom", &args)
+        }
+        None => tr("settings.appearance.color_scheme_detail"),
+    };
     let theme_choices = ThemeChoice::ALL
         .into_iter()
         .map(|choice| {
@@ -110,7 +124,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(caption(tr("settings.caption.theme")))
         .child(control_row(
             tr("settings.appearance.theme"),
-            tr("settings.appearance.theme_detail"),
+            theme_detail,
             select_with_width(
                 "settings-theme",
                 current.theme.label(),
@@ -122,7 +136,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .when(cfg!(target_os = "linux"), |page| page.child(font_row))
         .child(choice_group(
             tr("settings.appearance.color_scheme"),
-            tr("settings.appearance.color_scheme_detail"),
+            scheme_detail,
             scheme_tiles,
         ))
 }
