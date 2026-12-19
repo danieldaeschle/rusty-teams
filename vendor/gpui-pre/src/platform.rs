@@ -300,6 +300,15 @@ impl GraphicalEnvironment {
         }) {
             command.env_remove(DRIVERS_LEFT_OUT);
         }
+        // The font list the app writes for itself (`app_base::linux_fonts`) has no system aliases.
+        const FONTS_LEFT_OUT: &str = "FONTCONFIG_FILE";
+        if std::env::var_os(FONTS_LEFT_OUT).is_some_and(|value| {
+            std::path::Path::new(&value)
+                .components()
+                .any(|component| component.as_os_str() == "fontconfig-emoji")
+        }) {
+            command.env_remove(FONTS_LEFT_OUT);
+        }
     }
 
     /// Returns the compositor this environment selects: Wayland, then X11, then headless.
