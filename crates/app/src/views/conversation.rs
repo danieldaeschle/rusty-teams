@@ -1000,6 +1000,22 @@ impl ConversationView {
         if let Some(api) = crate::agent_api::handle(cx) {
             subscriptions.push(cx.observe(&api, |this, _, cx| this.sync_reaction_pills(cx)));
         }
+        if let Some(super::shell::UserActive(active)) = cx.try_global() {
+            let mut active = active.clone();
+            cx.spawn(async move |this, cx| {
+                while active.changed().await.is_ok() {
+                    let back = *active.borrow_and_update();
+                    if back
+                        && this
+                            .update(cx, |this, cx| this.mark_read(ReadTrigger::Activation, cx))
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let typing_measure = Rc::new(TypingMeasure::default());
         let typing_pulse = cx.new({
             let typing_measure = typing_measure.clone();
