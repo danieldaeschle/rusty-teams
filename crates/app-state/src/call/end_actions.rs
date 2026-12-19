@@ -68,12 +68,11 @@ impl AppState {
         let thread_id = target.thread_id.clone();
         // A join opened (and maybe closed) or a call placed meanwhile makes this lookup stale.
         let generation = (self.prejoin_count, self.call_count);
-        let receiver =
-            crate::runtime::spawn(async move {
-                calling::meeting::fetch_live_meeting(&session, &thread_id)
-                    .await
-                    .map_err(|error| error.to_string())
-            });
+        let receiver = crate::runtime::spawn(async move {
+            calling::meeting::fetch_live_meeting(&session, &thread_id)
+                .await
+                .map_err(|error| error.to_string())
+        });
         cx.spawn(async move |this, cx| {
             let lookup = receiver.await.unwrap_or_else(|_| Err(String::new()));
             this.update(cx, |state, cx| {
@@ -203,6 +202,9 @@ mod tests {
 
     fn running(organizer: &str) -> LiveMeeting {
         LiveMeeting {
+            subject: None,
+            started_at: None,
+            attendance: Default::default(),
             thread_id: CHANNEL.to_owned(),
             message_id: Some("1790000000000".to_owned()),
             conversation_url: None,
