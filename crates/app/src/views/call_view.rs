@@ -70,8 +70,13 @@ const COMPACT_PLATE_BELOW: f32 = 200.;
 /// The badge row (8 + 24 px) above a compact name plate (22 + 4 px), 4 px apart, rounded up for
 /// the plate's text. A shorter tile carries its badges inside the name plate.
 const BADGES_ABOVE_PLATE_MIN: f32 = 64.;
-/// How much faster a name plate's caption gives up width than the name.
-const CAPTION_SHRINK: f32 = 100.;
+/// Flex shrink of a name plate's caption against the name's 1. A plate too narrow for both takes
+/// the width from the caption until it is gone; the name gives up less than a hundredth of a pixel
+/// before that. A caption with a zero flex basis would keep the name whole too, but the plate takes
+/// its own width from the bases, so the caption would never show.
+const CAPTION_SHRINK: f32 = 1_000_000.;
+const NAME_PLATE_NAME: &str = "call/name-plate/name";
+const NAME_PLATE_CAPTION: &str = "call/name-plate/caption";
 /// Gap between an avatar and the name below it.
 const AVATAR_NAME_GAP: f32 = 12.;
 /// One line of the 14 px name below an avatar, and of the 12 px caption with its 2 px gap, at
@@ -394,13 +399,19 @@ fn name_plate(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::white())
         .children(badges)
-        .child(div().min_w_0().truncate().child(name.to_owned()))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .debug_selector(|| NAME_PLATE_NAME.into())
+                .child(name.to_owned()),
+        )
         .children(caption.map(|caption| {
-            // Shrinks well before the name, so a narrow plate keeps the name and clips the caption.
             div()
                 .min_w_0()
                 .flex_shrink(CAPTION_SHRINK)
                 .overflow_hidden()
+                .debug_selector(|| NAME_PLATE_CAPTION.into())
                 .child(caption)
         }))
 }
@@ -2238,5 +2249,98 @@ mod tests {
             avatar: 96.,
         });
         assert_eq!((stage.text_size, stage.inset), (12., 8.));
+    }
+
+    const PLATE_TILE: TileSize = TileSize {
+        width: 400.,
+        height: 225.,
+        avatar: 96.,
+    };
+
+    struct PlateHost {
+        name: String,
+        caption: bool,
+    }
+
+    impl gpui_kit::Render for PlateHost {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _};
+            let caption = self.caption.then(|| {
+                gpui_kit::div()
+                    .text_size(gpui_kit::px(12.))
+                    .child("Ringing")
+                    .into_any_element()
+            });
+            gpui_kit::div()
+                .relative()
+                .w(gpui_kit::px(PLATE_TILE.width))
+                .h(gpui_kit::px(PLATE_TILE.height))
+                .child(super::name_plate(
+                    PLATE_TILE,
+                    &self.name,
+                    caption,
+                    false,
+                    &super::TileExtras::default(),
+                ))
+        }
+    }
+
+    fn plate_widths(cx: &mut TestAppContext, name: &str, caption: bool) -> (f32, Option<f32>) {
+        let name = name.to_owned();
+        let (_, cx) = cx.add_window_view(|_, _| PlateHost { name, caption });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mut width = |selector| {
+            cx.debug_bounds(selector)
+                .map(|bounds| f32::from(bounds.size.width))
+        };
+        (
+            width(super::NAME_PLATE_NAME).expect("name rendered"),
+            width(super::NAME_PLATE_CAPTION),
+        )
+    }
+
+    /// The name keeps its whole width while it fits; the caption only gets what is left.
+    #[gpui_kit::test]
+    fn the_caption_never_takes_width_from_the_name(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let plate = super::name_plate_metrics(PLATE_TILE);
+        let span = PLATE_TILE.width - 3. * plate.inset;
+        // A plate with a caption may take the whole span, one with the name alone a share of it.
+        let room = span - 2. * plate.padding_x;
+        let room_alone = span * plate.max_width_share - 2. * plate.padding_x;
+        let full = "Maximilian Alexander Featherstonehaugh-Whittington the Third";
+        let caption_width = plate_widths(cx, "Ann", true).1.expect("caption rendered");
+        assert!(
+            caption_width > 20.,
+            "caption beside a short name: {caption_width} px"
+        );
+        let mut squeezed = 0;
+        for end in (3..=full.len()).step_by(2) {
+            let name = &full[..end];
+            let (alone, _) = plate_widths(cx, name, false);
+            let (beside, caption) = plate_widths(cx, name, true);
+            let caption = caption.expect("caption rendered");
+            if alone < room_alone - 0.5 {
+                assert!(
+                    (beside - alone).abs() < 0.01,
+                    "{name:?}: name {alone} px alone, {beside} px beside a {caption} px caption"
+                );
+                if alone + caption_width + 4. > room + 0.01 {
+                    squeezed += 1;
+                }
+            }
+        }
+        assert!(
+            squeezed > 0,
+            "no name length squeezed the caption: room {room}, alone {room_alone}, caption {caption_width}"
+        );
     }
 }
