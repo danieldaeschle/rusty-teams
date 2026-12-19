@@ -1,7 +1,7 @@
 //! Color schemes read from the user's theme files in `~/.config/rusty-teams/themes`.
 //!
 //! A theme file is flat TOML with `key = "#rrggbb"` lines. The keys are named after what the
-//! app uses them for, see `docs/decisions/0046-theme-files.md`:
+//! app uses them for, see `docs/decisions/0054-theme-files.md`:
 //!
 //! | Key | Meaning |
 //! |---|---|
