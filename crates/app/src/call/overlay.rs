@@ -165,8 +165,13 @@ pub struct CallWindows {
     ticks: u32,
 }
 
+/// The main display, or on Wayland, which names none, the top-left one: without a work
+/// area the share bar never opens. The compositor places it there, so only the size counts.
 fn display_work_area(cx: &App) -> Option<WorkArea> {
-    let bounds = cx.primary_display()?.bounds();
+    let bounds = match cx.primary_display() {
+        Some(display) => display.bounds(),
+        None => top_left(cx.displays().iter().map(|display| display.bounds()))?,
+    };
     let left = f32::from(bounds.origin.x) as i32;
     let top = f32::from(bounds.origin.y) as i32;
     Some(WorkArea {
@@ -175,6 +180,15 @@ fn display_work_area(cx: &App) -> Option<WorkArea> {
         right: left + f32::from(bounds.size.width) as i32,
         bottom: top + f32::from(bounds.size.height) as i32,
         scale: 1.,
+    })
+}
+
+/// The display nearest the top-left corner, so the choice does not depend on list order.
+fn top_left(displays: impl Iterator<Item = Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
+    displays.min_by(|a, b| {
+        (f32::from(a.origin.y), f32::from(a.origin.x))
+            .partial_cmp(&(f32::from(b.origin.y), f32::from(b.origin.x)))
+            .unwrap_or(std::cmp::Ordering::Equal)
     })
 }
 
@@ -890,6 +904,14 @@ impl CallWindows {
         follow: bool,
         cx: &mut Context<Self>,
     ) {
+        // Wayland makes the bar an ordinary window the user can close; open it again.
+        if self
+            .windows
+            .get(&role)
+            .is_some_and(|placed| placed.handle.update(cx, |_, _, _| ()).is_err())
+        {
+            self.windows.remove(&role);
+        }
         match self.windows.get_mut(&role) {
             Some(placed) => {
                 if placed.rect.is_none() || follow && placed.rect != Some(rect) {
@@ -974,8 +996,8 @@ impl CallWindows {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppState, PreviewOwner};
-    use gpui_kit::{App, AppContext as _, TestAppContext};
+    use super::{AppState, PreviewOwner, top_left};
+    use gpui_kit::{App, AppContext as _, Bounds, Pixels, TestAppContext, point, px, size};
 
     #[gpui_kit::test]
     fn preview_lifetime_follows_the_guest_even_with_matching_home_join_id(cx: &mut TestAppContext) {
@@ -1010,5 +1032,29 @@ mod tests {
             guest.update(cx, |state, cx| assert!(state.cancel_pending_join(id, cx)));
             assert!(!owner.pending(cx));
         });
+    }
+
+    fn display(x: f32, y: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(1920.), px(1080.)))
+    }
+
+    #[test]
+    fn top_left_picks_the_display_at_the_origin_whatever_the_order() {
+        let right = display(1920., 0.);
+        let left = display(0., 0.);
+        assert_eq!(top_left([right, left].into_iter()), Some(left));
+        assert_eq!(top_left([left, right].into_iter()), Some(left));
+    }
+
+    #[test]
+    fn top_left_prefers_the_upper_display() {
+        let lower = display(0., 1080.);
+        let upper = display(1920., 0.);
+        assert_eq!(top_left([lower, upper].into_iter()), Some(upper));
+    }
+
+    #[test]
+    fn top_left_without_displays_is_none() {
+        assert_eq!(top_left(std::iter::empty()), None);
     }
 }
