@@ -12,19 +12,22 @@
 //! directories. Distributions such as NixOS keep every system font outside
 //! `$XDG_DATA_DIRS/fonts` and name those directories only in `/etc/fonts`.
 //!
-//! This `FONTCONFIG_FILE` is for the app process only. Chrome must not
-//! inherit the app-generated `fontconfig-emoji` conf (`browser::launch`
-//! strips that path on spawn) — the dirs-only file breaks Segoe/Arial
-//! fallback on the Microsoft login page. A user-provided
-//! `FONTCONFIG_FILE` is left alone for both the app and Chrome.
+//! This `FONTCONFIG_FILE` is for the app process only. Programs it starts
+//! must not inherit the app-generated `fontconfig-emoji` conf: the dirs-only
+//! file has none of the system's aliases, so a file manager or Chrome draws
+//! with whatever face comes first. [`keep_from`], `browser::launch` and
+//! GPUI's `GraphicalEnvironment::apply_to` strip that path on spawn. A
+//! user-provided `FONTCONFIG_FILE` is left alone for the app and its children.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use fontconfig_parser::FontConfig;
 
 const FONT_EXTENSIONS: &[&str] = &["ttf", "ttc", "otf", "otc"];
+const OWN_DIR: &str = "fontconfig-emoji";
 
 /// A system color-emoji file that would win the "Noto Color Emoji" lookup.
 pub fn is_system_color_emoji_file(name: &str) -> bool {
@@ -47,7 +50,7 @@ pub fn hide_system_color_emoji() {
     let Some(cache) = store::account::process().dirs() else {
         return;
     };
-    let staging = cache.cache_dir().join("fontconfig-emoji");
+    let staging = cache.cache_dir().join(OWN_DIR);
     let _ = fs::remove_dir_all(&staging);
     if fs::create_dir_all(&staging).is_err() {
         return;
@@ -66,6 +69,19 @@ pub fn hide_system_color_emoji() {
     }
     unsafe { std::env::set_var("FONTCONFIG_FILE", &config) };
     log::info!("emoji fontconfig {}", config.display());
+}
+
+/// Takes the app's own font list out of a program it starts. A value the user set stays.
+pub fn keep_from(command: &mut std::process::Command) {
+    if std::env::var_os("FONTCONFIG_FILE").is_some_and(|value| is_own(&value)) {
+        command.env_remove("FONTCONFIG_FILE");
+    }
+}
+
+fn is_own(value: &OsStr) -> bool {
+    Path::new(value)
+        .components()
+        .any(|component| component.as_os_str() == OWN_DIR)
 }
 
 /// The system fontconfig as fontdb loads it without `FONTCONFIG_FILE`
@@ -221,6 +237,17 @@ mod tests {
         assert!(is_system_color_emoji_file("NotoColorEmoji-emojicompat.ttf"));
         assert!(!is_system_color_emoji_file("NotoSans-Regular.ttf"));
         assert!(!is_system_color_emoji_file("NotoEmoji-Regular.ttf"));
+    }
+
+    #[test]
+    fn only_the_apps_own_font_list_is_taken_from_programs_it_starts() {
+        assert!(is_own(OsStr::new(
+            "/home/a/.cache/rustyteams/fontconfig-emoji/fonts.conf"
+        )));
+        assert!(!is_own(OsStr::new("/home/a/.config/fontconfig/fonts.conf")));
+        assert!(!is_own(OsStr::new(
+            "/home/a/fontconfig-emoji-backup/fonts.conf"
+        )));
     }
 
     #[test]
