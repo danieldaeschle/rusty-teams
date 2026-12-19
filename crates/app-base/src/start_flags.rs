@@ -51,6 +51,16 @@ pub fn current_restart_arguments() -> Vec<OsString> {
     restart_arguments(std::env::args_os().skip(1))
 }
 
+/// Restart arguments, plus a message link still waiting for its chat.
+pub fn restart_arguments_with_link(open_link: Option<&str>) -> Vec<OsString> {
+    let mut arguments = current_restart_arguments();
+    if let Some(link) = open_link.filter(|link| !link.is_empty()) {
+        arguments.push(OPEN_LINK_FLAG.into());
+        arguments.push(link.into());
+    }
+    arguments
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +90,21 @@ mod tests {
         assert_eq!(
             restart_arguments(current),
             arguments(&["--demo", "--database", "cache.sqlite3", "--autostart"])
+        );
+    }
+
+    #[test]
+    fn a_restart_keeps_a_pending_message_link() {
+        let mut kept = restart_arguments(arguments(&["--demo", OPEN_LINK_FLAG, "old"]));
+        kept.push(OPEN_LINK_FLAG.into());
+        kept.push("msteams:/l/message/19:a/1".into());
+        assert_eq!(
+            kept,
+            arguments(&["--demo", OPEN_LINK_FLAG, "msteams:/l/message/19:a/1"])
+        );
+        assert_eq!(
+            restart_arguments_with_link(None),
+            current_restart_arguments()
         );
     }
 }

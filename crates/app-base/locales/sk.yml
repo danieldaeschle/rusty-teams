@@ -1634,6 +1634,8 @@ conversation:
     load_post_failed: "Príspevok sa nepodarilo načítať: %{error}"
     load_replies_failed: "Nepodarilo sa načítať všetky odpovede: %{error}"
     message_not_found: "Správu sa nepodarilo nájsť"
+    link_unreadable: "Tento odkaz neotvorí správu v Teamse"
+    link_other_org: "Táto správa je v %{name}. Prepnite na %{name} a otvorte odkaz znova"
     no_access: "Nemáte prístup k tomuto chatu"
     not_connected: "nepripojené"
     posted_without_banner: "Príspevok bol odoslaný, ale Teams neprijal banner."

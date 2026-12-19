@@ -208,11 +208,7 @@ pub fn install_and_relaunch(paths: &UpdatePaths, open_link: Option<&str>) -> Res
     let files = RealFileSystem;
     let completed = apply_plan(&files, &swap_plan(paths))?;
     // A message link still waiting for its chat opens in the new version.
-    let mut arguments = crate::start_flags::current_restart_arguments();
-    if let Some(link) = open_link {
-        arguments.push(crate::orgs::OPEN_LINK_FLAG.into());
-        arguments.push(link.into());
-    }
+    let arguments = crate::start_flags::restart_arguments_with_link(open_link);
     match Command::new(&paths.exe)
         .args(arguments)
         .env(RELAUNCH_ENV, std::process::id().to_string())

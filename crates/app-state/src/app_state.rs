@@ -2305,7 +2305,11 @@ impl AppState {
             browser.stop();
         }
         let mut command = std::process::Command::new(executable);
-        command.args(store::account::process().arguments()).env(
+        command.args(store::account::process().arguments());
+        if let Some(link) = self.pending_link_to_keep() {
+            command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
+        }
+        command.env(
             app_base::updater::RELAUNCH_ENV,
             std::process::id().to_string(),
         );
@@ -2782,7 +2786,7 @@ mod tests {
                 assert!(state.pending_link.is_none());
                 assert_eq!(
                     notice_text(state),
-                    Some("This link does not open a Teams message")
+                    Some(app_base::ui_locale::tr("conversation.notice.link_unreadable").as_str())
                 );
             })
         });
@@ -2807,7 +2811,10 @@ mod tests {
                 state.open_pending_link(cx);
                 assert!(state.pending_link.is_none());
                 assert_eq!(state.pending_jump, None);
-                assert_eq!(notice_text(state), Some("Could not find that message"));
+                assert_eq!(
+                    notice_text(state),
+                    Some(app_base::ui_locale::tr("conversation.notice.message_not_found").as_str())
+                );
             })
         });
     }
@@ -2828,7 +2835,31 @@ mod tests {
         cx.update(|cx| {
             let state = app.read(cx);
             assert!(state.pending_link.is_none());
-            assert_eq!(notice_text(state), Some("Could not find that message"));
+            assert_eq!(
+                notice_text(state),
+                Some(app_base::ui_locale::tr("conversation.notice.message_not_found").as_str())
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_link_gives_up_after_the_first_sync_without_its_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link("msteams:/l/message/19%3Aa%40thread.v2/1791368000000", cx);
+                assert!(state.pending_link.is_some());
+                state.last_sync = Some(chrono::Utc::now());
+                state.open_pending_link(cx);
+                assert!(state.pending_link.is_none());
+                assert_eq!(state.pending_jump, None);
+                assert_eq!(
+                    notice_text(state),
+                    Some(app_base::ui_locale::tr("conversation.notice.message_not_found").as_str())
+                );
+            })
         });
     }
 

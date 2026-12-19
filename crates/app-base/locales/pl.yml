@@ -1634,6 +1634,8 @@ conversation:
     load_post_failed: "Nie udało się wczytać wpisu: %{error}"
     load_replies_failed: "Nie udało się wczytać wszystkich odpowiedzi: %{error}"
     message_not_found: "Nie znaleziono wiadomości"
+    link_unreadable: "Ten link nie otwiera wiadomości Teams"
+    link_other_org: "Ta wiadomość jest w %{name}. Przełącz na %{name} i otwórz link ponownie"
     no_access: "Brak dostępu do tego czatu"
     not_connected: "brak połączenia"
     posted_without_banner: "Opublikowano, ale Teams nie przyjął banera."

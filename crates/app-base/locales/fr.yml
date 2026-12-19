@@ -1634,6 +1634,8 @@ conversation:
     load_post_failed: "Impossible de charger la publication : %{error}"
     load_replies_failed: "Impossible de charger toutes les réponses : %{error}"
     message_not_found: "Message introuvable"
+    link_unreadable: "Ce lien n'ouvre pas un message Teams"
+    link_other_org: "Ce message est dans %{name}. Passez à %{name} et ouvrez à nouveau le lien"
     no_access: "Aucun accès à cette conversation"
     not_connected: "non connecté"
     posted_without_banner: "Publication envoyée, mais Teams n'a pas pris en compte la bannière."
