@@ -11,6 +11,10 @@ Most of this code is written with AI agents, and that is welcome here. Just say 
 | 3 | Search open pull requests and issues for the same topic. For a feature, open an issue first and wait for the `status: accepted` label. |
 | 4 | Read the notes under [docs/decisions/](docs/decisions/README.md) for the area you touch. |
 
+### Linux: X11
+
+Wayland is the supported Linux session. X11 is a best-effort fallback, not a fully supported target. Before implementing an X11-only fix, ask in the existing issue (or open one) whether the change is in scope. Maintainers may accept targeted fixes for serious problems, such as crashes, on a case-by-case basis. A `wm: x11` label records the affected session; it does not mean an X11-only fix has been accepted.
+
 ## AI use
 
 | Rule | Detail |

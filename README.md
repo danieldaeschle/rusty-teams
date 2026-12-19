@@ -110,6 +110,8 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 
 ## Platforms
 
+**Linux:** Wayland is the supported session. X11 is available as a best-effort fallback, but some features may not work there. See the [X11 contribution policy](CONTRIBUTING.md#linux-x11) before working on an X11-only fix.
+
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Download | `.exe` (x64, ARM64) | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` (Apple Silicon, macOS 14+) |
