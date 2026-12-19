@@ -15,6 +15,8 @@ mod nav;
 mod notifications;
 mod regional;
 mod rows;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod sign_in_browser_form;
 
 #[cfg(test)]
 pub use dialog::metrics;

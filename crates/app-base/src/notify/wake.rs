@@ -26,6 +26,14 @@ impl Waker {
             .unwrap_or_else(|poison| poison.into_inner())
             .try_send(());
     }
+
+    /// True once the loop's receiving end is gone.
+    pub fn is_closed(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .is_closed()
+    }
 }
 
 impl Clone for Waker {
