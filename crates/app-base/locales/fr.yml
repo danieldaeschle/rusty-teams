@@ -1165,6 +1165,9 @@ agents:
     actions_header: ACTIONS, DANS CET ORDRE DANS LE MENU
     write_with: Écrire avec
     rewrite_hint: "Réécrit dans la zone de rédaction et dans le panneau de l'assistant de conversation. Microsoft Copilot nécessite une licence."
+    rewrite_hint_composer: "Réécrit uniquement dans la zone de rédaction. Microsoft Copilot nécessite une licence."
+    show_agents: "Afficher les agents au lieu de Copilot dans les conversations"
+    show_agents_detail: "Ouvre un panneau Agents depuis l'en-tête de la conversation. Écrire avec ne modifie alors que le bouton de la zone de rédaction."
     answer_with: "Répondre avec %{name}"
     new_action: Nouvelle action
     custom_agent: Agent personnalisé
@@ -1612,6 +1615,23 @@ conversation:
     suggest_open: "Quels sont les points en suspens ?"
     suggest_summary: "Résumer cette conversation"
     unavailable: "%{name} nécessite un compte connecté."
+  agents:
+    close: "Fermer Agents"
+    choose_agent: "Choisissez un agent"
+    failed: "%{name} n'a pas pu répondre :"
+    greeting: "Demandez à un agent au sujet de cette conversation"
+    mcp_unavailable: "Les outils Teams ne sont pas disponibles ; cette réponse n'utilise donc que les messages de la conversation : %{error}"
+    message_to: "Demander à %{name} au sujet de cette conversation"
+    no_agents: "Aucun agent n'est configuré. Ajoutez-en un dans Paramètres > Agents."
+    note: "Les réponses restent dans ce panneau. Rien n'est envoyé dans la conversation."
+    open: "Ouvrir Agents"
+    reading: "%{name} lit la conversation…"
+    stopped: "L'agent s'est arrêté."
+    suggest_decisions: "Quelles décisions ont été prises ?"
+    suggest_open: "Quels sont les points en suspens ?"
+    suggest_summary: "Résumer cette conversation"
+    timed_out: "L'agent a mis trop de temps et a été arrêté."
+    title: "Agents"
   notes:
     text: "Cette conversation est juste pour vous... avec vous. Utilisez-la pour vos brouillons, envoyez-vous des fichiers ou découvrez un peu mieux les fonctionnalités de la conversation."
     title: "Voici votre espace"

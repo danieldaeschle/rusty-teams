@@ -36,6 +36,7 @@ impl ConversationView {
         };
         self.channel_details_open = false;
         self.close_copilot();
+        self.close_agents_chat();
         if let Some(panel) = &self.find_panel {
             panel.update(cx, |panel, cx| panel.focus(window, cx));
             return;

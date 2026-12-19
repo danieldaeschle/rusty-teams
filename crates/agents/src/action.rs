@@ -26,10 +26,13 @@ pub const ANSWER_WORKING_DIR: &str = "~/.rusty-teams/answer";
 pub const BUILD_WORKING_DIR: &str = "~/.rusty-teams/build";
 const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
+/// The chat Agents panel is read-only: never offer the write, reaction, meeting or wakeup tools.
+const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools Write,Edit,MultiEdit,NotebookEdit,Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
 /// Copilot CLI rejects the Claude Code flags above. These give the same rights:
 /// the `teams` MCP server's tools, or file edits without asking (#518).
 const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
 const COPILOT_BUILD_ARGS: &str = "--allow-tool=write";
+const COPILOT_PANEL_ARGS: &str = "--allow-tool=teams --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
 const LEGACY_BUILD_ARGS: &str = "--permission-mode auto";
 const LEGACY_WORKING_DIR: &str = "~";
@@ -76,6 +79,19 @@ impl AgentAction {
         }
     }
 
+    /// Read-only action for the chat Agents panel: its MCP access never includes write tools.
+    pub fn ask_chat(agent_id: &str) -> Self {
+        Self {
+            id: "ask-chat".to_string(),
+            label: "Ask about this chat".to_string(),
+            agent_id: agent_id.to_string(),
+            working_dir: ANSWER_WORKING_DIR.to_string(),
+            prompt_template: String::new(),
+            ask_extra_instructions: false,
+            extra_args: PANEL_ANSWER_ARGS.to_string(),
+        }
+    }
+
     pub fn build_this(agent_id: &str) -> Self {
         Self {
             id: "build-this".to_string(),
@@ -93,16 +109,17 @@ impl AgentAction {
     /// Cursor and Antigravity get none, as they reject them. Args the user changed,
     /// and the defaults for any other program, are passed as they are.
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
-        let (answer, build) = if profile.output == OutputFormat::CopilotJsonl {
-            (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS)
+        let (answer, build, panel) = if profile.output == OutputFormat::CopilotJsonl {
+            (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS, COPILOT_PANEL_ARGS)
         } else if rejects_claude_flags(&profile.command) {
-            ("", "")
+            ("", "", "")
         } else {
             return &self.extra_args;
         };
         match self.extra_args.as_str() {
             ANSWER_ARGS => answer,
             BUILD_ARGS => build,
+            PANEL_ANSWER_ARGS => panel,
             other => other,
         }
     }
@@ -202,6 +219,70 @@ mod tests {
             ..AgentAction::build_this("copilot")
         };
         assert_eq!(edited.extra_args_for(&copilot), "--allow-all-tools");
+    }
+
+    #[test]
+    fn the_chat_panel_action_denies_every_write_tool() {
+        let claude_action = AgentAction::ask_chat("claude");
+        let claude = claude_action.extra_args_for(&AgentProfile::claude_host());
+        assert!(claude.contains("--disallowedTools"));
+        for built_in in [
+            "Write",
+            "Edit",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash",
+            "BashOutput",
+            "KillShell",
+            "WebFetch",
+            "WebSearch",
+            "Task",
+        ] {
+            assert!(claude.contains(built_in), "{built_in}");
+        }
+        for tool in [
+            "list_chats",
+            "list_channels",
+            "read_messages",
+            "recent_messages",
+            "get_image",
+            "search_messages",
+            "find_availability",
+            "list_meetings",
+            "get_transcript",
+        ] {
+            assert!(claude.contains(&format!("mcp__teams__{tool}")), "{tool}");
+        }
+        for tool in [
+            "write_message",
+            "add_reaction",
+            "create_meeting",
+            "wait_for_event",
+            "schedule_wakeup",
+        ] {
+            assert!(claude.contains(&format!("mcp__teams__{tool}")), "{tool}");
+        }
+        let copilot_action = AgentAction::ask_chat("copilot");
+        let copilot = copilot_action.extra_args_for(&AgentProfile::copilot_host());
+        for rule in ["--deny-tool=write", "--deny-tool=shell", "--deny-tool=url"] {
+            assert!(copilot.contains(rule), "{rule}");
+        }
+        for tool in [
+            "write_message",
+            "add_reaction",
+            "create_meeting",
+            "wait_for_event",
+            "schedule_wakeup",
+        ] {
+            assert!(
+                copilot.contains(&format!("--deny-tool=teams({tool})")),
+                "{tool}"
+            );
+        }
+        assert_eq!(
+            AgentAction::ask_chat("codex").extra_args_for(&AgentProfile::codex_host()),
+            ""
+        );
     }
 
     #[test]
