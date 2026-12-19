@@ -148,24 +148,29 @@ fn zoned_rule_starts(
         })
         .collect::<Vec<_>>()
         .join(";");
-    // The window is in instants and the expansion in local times: widen it by a day either
-    // way, keep the occurrences whose instant falls inside it, and only then apply the cap,
-    // so the extra day cannot use it up.
+    // The window is in instants and the expansion in local times, which differ by at most a
+    // DST shift (two hours anywhere today): widen it by three hours either way, keep the
+    // occurrences whose instant falls inside it, and only then apply the cap, so the margin
+    // cannot use it up. The candidates stay bounded by a few times the cap.
     let local_window =
         |instant: DateTime<Utc>| Utc.from_utc_datetime(&instant.with_timezone(&zone).naive_local());
-    rule_dates(
+    let mut starts: Vec<_> = rule_dates(
         Utc.from_utc_datetime(&local_start),
         &rrule,
-        local_window(window_start) - Duration::days(1),
-        local_window(window_end) + Duration::days(1),
-        u16::MAX,
+        local_window(window_start) - Duration::hours(3),
+        local_window(window_end) + Duration::hours(3),
+        MAX_OCCURRENCES * 4,
     )
     .into_iter()
     .filter_map(|local| wall_clock_instant(zone, local.naive_utc()))
     .filter(|start| *start >= window_start && *start < window_end)
     .filter(|start| until.is_none_or(|until| *start <= until))
-    .take(usize::from(MAX_OCCURRENCES))
-    .collect()
+    .collect();
+    // A skipped local time and a real one can land on the same instant.
+    starts.sort();
+    starts.dedup();
+    starts.truncate(usize::from(MAX_OCCURRENCES));
+    starts
 }
 
 /// An `UNTIL=…Z` rule part as its key and instant; `None` for any other part.
@@ -364,5 +369,16 @@ mod tests {
         let starts = occurrence_starts(master, utc(2026, 6, 10, 12, 0), utc(2026, 6, 10, 13, 0));
         assert_eq!(starts.len(), 60);
         assert_eq!(starts[0], utc(2026, 6, 10, 12, 0));
+    }
+
+    #[test]
+    fn a_frequent_zoned_series_counts_each_instant_once_across_the_skipped_hour() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20260101T000000\nDTEND;TZID=Europe/Berlin:20260101T000100\nRRULE:FREQ=MINUTELY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        // 00:00Z to 09:00Z on 29 March: 540 distinct minutes, more than the cap.
+        let starts = occurrence_starts(master, utc(2026, 3, 29, 0, 0), utc(2026, 3, 29, 9, 0));
+        assert_eq!(starts.len(), 512);
+        assert!(starts.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(starts[511], utc(2026, 3, 29, 8, 31));
     }
 }
