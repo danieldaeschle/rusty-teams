@@ -1547,6 +1547,17 @@ impl NotificationCenter {
         if !self.home.read(cx).rings.is_empty() {
             self.home.update(cx, |state, cx| state.tick_rings(cx));
         }
+        // Reminders belong to home, but the visible Teams list can be a guest org.
+        let utc = Utc::now();
+        for org in std::iter::once(&self.home).chain((self.app != self.home).then_some(&self.app)) {
+            if org
+                .read(cx)
+                .next_live_check()
+                .is_none_or(|next| utc >= next)
+            {
+                org.update(cx, |state, cx| state.tick_live_meetings(utc, cx));
+            }
+        }
         if self
             .home
             .read(cx)
@@ -1654,7 +1665,13 @@ impl NotificationCenter {
             .next_check()
             .and_then(|next| (next - Utc::now()).to_std().ok())
             .unwrap_or_default();
-        until_reminder.clamp(TICK, IDLE_TICK)
+        let until_live = [&self.home, &self.app]
+            .into_iter()
+            .filter_map(|org| org.read(cx).next_live_check())
+            .min()
+            .map(|next| (next - Utc::now()).to_std().unwrap_or_default())
+            .unwrap_or(IDLE_TICK);
+        until_reminder.min(until_live).clamp(TICK, IDLE_TICK)
     }
 
     fn repeat_urgent(&mut self, cx: &mut Context<Self>) {

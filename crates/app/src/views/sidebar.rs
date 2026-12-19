@@ -2153,12 +2153,7 @@ fn mention_badge(badge: MentionBadge) -> AnyElement {
 }
 
 fn live_camera() -> impl IntoElement {
-    let color = if theme::shade().is_dark() {
-        theme::color(0x7f85f5)
-    } else {
-        theme::meeting_avatar()
-    };
-    symbol("meeting_live", 15., color)
+    symbol("meeting_live", 15., theme::accent_text())
 }
 
 fn notification_badge(level: ChannelNotificationLevel) -> Option<impl IntoElement> {

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::component::{
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    button::{Button, ButtonVariants as _},
     h_flex,
 };
 use gpui_kit::*;
@@ -22,7 +22,9 @@ impl MeetingBanner {
         // Prejoin opens and closes with a state notification, without a call event.
         let subscription = cx.observe(&state, |this, state, cx| {
             let state = state.read(cx);
-            if this.tick.is_some() || !state.live_meetings.is_empty() {
+            if !state.shown {
+                this.tick = None;
+            } else if this.tick.is_some() || !state.live_meetings.is_empty() {
                 cx.notify();
             }
         });
@@ -95,7 +97,7 @@ impl Render for MeetingBanner {
             .h(px(34.))
             .px(px(12.))
             .gap(px(12.))
-            .bg(theme::meeting_avatar().opacity(if theme::shade().is_dark() { 0.42 } else { 0.14 }))
+            .bg(theme::bubble_own())
             .text_color(theme::text())
             .text_size(px(14.))
             .child(
@@ -104,8 +106,8 @@ impl Render for MeetingBanner {
                     .flex_none()
                     .rounded(px(4.))
                     .justify_center()
-                    .bg(theme::meeting_avatar())
-                    .child(symbol("meeting_live", 16., theme::white())),
+                    .bg(theme::accent())
+                    .child(symbol("meeting_live", 16., theme::on_accent())),
             )
             .child(
                 div()
@@ -119,13 +121,7 @@ impl Render for MeetingBanner {
             .child(faces)
             .child(
                 Button::new("live-meeting-join")
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .color(theme::meeting_avatar())
-                            .foreground(theme::white())
-                            .hover(theme::color(0x444791))
-                            .active(theme::color(0x393b78)),
-                    )
+                    .primary()
                     .rounded(px(4.))
                     .h(px(25.))
                     .label(tr(if active.is_some() {

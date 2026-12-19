@@ -14,6 +14,7 @@ const CHECK_EVERY_SECONDS: i64 = 1;
 /// Outside every reminder window; also catches calendar edits that did not call `recheck`.
 const IDLE_CHECK_SECONDS: i64 = 60;
 const LIVE_POLL_SECONDS: i64 = 30;
+const DISCOVERY_BATCH: usize = 6;
 
 fn in_banner_window(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
     is_eligible(event)
@@ -145,6 +146,7 @@ pub struct MeetingToasts {
     next_id: u64,
     next_check: Option<DateTime<Utc>>,
     last_live_poll: Option<DateTime<Utc>>,
+    discovered: HashSet<String>,
     outlook: OutlookReminders,
 }
 
@@ -235,9 +237,7 @@ impl MeetingToasts {
             .filter_map(|event| event.thread_id.clone())
             .chain(channels)
             .collect();
-        if !candidates.is_empty() {
-            self.last_live_poll = Some(now);
-        }
+        self.last_live_poll = Some(now);
         candidates
     }
 
@@ -354,8 +354,85 @@ fn reminder_source_events<'a>(
 }
 
 impl AppState {
+    pub fn next_live_check(&self) -> Option<DateTime<Utc>> {
+        let poll = self.meeting_toasts.last_live_poll? + Duration::seconds(LIVE_POLL_SECONDS);
+        Some(
+            self.live_meetings
+                .values()
+                .filter_map(|meeting| DateTime::from_timestamp(meeting.expiration?, 0))
+                .fold(poll, std::cmp::min),
+        )
+    }
+
+    pub(super) fn live_channels(&mut self) -> Vec<String> {
+        let mut channels = Vec::new();
+        let mut remaining = DISCOVERY_BATCH;
+        for team in &self.sidebar.teams {
+            for channel in &team.channels {
+                let id = &channel.id;
+                if self.live_meetings.contains_key(id)
+                    || self.directory.pinned_channels.contains(id)
+                {
+                    channels.push(id.clone());
+                } else if remaining > 0
+                    && !team.hidden
+                    && !self.meeting_toasts.discovered.contains(id)
+                    && crate::sidebar_model::channel_shown(team, id)
+                {
+                    // Once discovered, ThreadUpdate and NewMessage take over.
+                    self.meeting_toasts.discovered.insert(id.clone());
+                    channels.push(id.clone());
+                    remaining -= 1;
+                }
+            }
+        }
+        channels
+    }
+
+    pub(super) fn retry_live_discovery(&mut self, thread: &str) {
+        self.meeting_toasts.discovered.remove(thread);
+    }
+
+    pub fn tick_live_meetings(&mut self, now: DateTime<Utc>, cx: &mut Context<Self>) {
+        let before = self.live_meetings.len();
+        self.live_meetings
+            .retain(|_, meeting| meeting.is_running(now.timestamp()));
+        if before != self.live_meetings.len() {
+            cx.emit(AppEvent::LiveMeeting);
+            cx.notify();
+        }
+        if self
+            .meeting_toasts
+            .last_live_poll
+            .is_some_and(|last| now - last < Duration::seconds(LIVE_POLL_SECONDS))
+        {
+            return;
+        }
+        let channels = if self.shown
+            && !self.mode.read_only
+            && !self.mode.demo
+            && self.call_launcher.is_some()
+        {
+            self.live_channels()
+        } else {
+            Vec::new()
+        };
+        let events = reminder_source_events(&self.calendar_events, &self.calendar_week);
+        for thread in self
+            .meeting_toasts
+            .live_candidates(&events, now, channels.into_iter())
+        {
+            self.fetch_live_meeting(&thread, cx);
+        }
+    }
+
     pub fn meeting_banner(&self) -> Option<(&calling::meeting::LiveMeeting, String)> {
-        if self.mode.read_only || self.prejoin.is_some() || self.live_meetings.is_empty() {
+        if !self.shown
+            || self.call_elsewhere
+            || self.mode.read_only
+            || self.prejoin.is_some()
+            || self.live_meetings.is_empty()
+        {
             return None;
         }
         if let Some(call) = &self.call {
@@ -449,24 +526,9 @@ impl AppState {
             .filter_map(|event| event.thread_id.clone())
             .filter(|thread_id| self.running_meeting(thread_id).is_some())
             .collect();
-        let channels = self
-            .sidebar
-            .teams
-            .iter()
-            .flat_map(|team| &team.channels)
-            .filter(|channel| {
-                self.live_meetings.contains_key(&channel.id)
-                    || self.directory.pinned_channels.contains(&channel.id)
-            })
-            .map(|channel| channel.id.clone());
-        let live_candidates = self.meeting_toasts.live_candidates(&events, now, channels);
         let update = self
             .meeting_toasts
             .update(&events, &live_threads, now, show);
-        // The fetches answer later; starting them after the update changes nothing.
-        for thread_id in live_candidates {
-            self.fetch_live_meeting(&thread_id, cx);
-        }
         if (in_call && self.meeting_toasts.clear()) || update.changed {
             cx.emit(AppEvent::MeetingReminder);
             cx.notify();
