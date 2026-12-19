@@ -312,33 +312,41 @@ pub enum EventKind {
     },
 }
 
-fn conversation_kind(store: &Store, conversation_id: &str) -> Option<ConversationKind> {
-    if let Ok(Some(chat)) = store.chat(conversation_id) {
-        return Some(if chat.kind.eq_ignore_ascii_case("meeting") {
+fn conversation_kind(store: &Store, conversation_id: &str) -> Result<Option<ConversationKind>, ()> {
+    if let Some(chat) = store.chat(conversation_id).map_err(|_| ())? {
+        return Ok(Some(if chat.kind.eq_ignore_ascii_case("meeting") {
             ConversationKind::Meeting
         } else {
             ConversationKind::Chat
-        });
+        }));
     }
-    if let Ok(Some(_)) = store.channel(conversation_id) {
-        return Some(ConversationKind::Channel);
+    if store.channel(conversation_id).map_err(|_| ())?.is_some() {
+        return Ok(Some(ConversationKind::Channel));
     }
-    None
+    Ok(None)
 }
 
-fn conversation_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -> bool {
+fn conversation_access(
+    store: &Store,
+    policy: &AgentPolicy,
+    conversation_id: &str,
+) -> Result<bool, ()> {
     if !policy.enabled {
-        return false;
+        return Ok(false);
     }
     if policy.granted.contains(conversation_id) {
-        return true;
+        return Ok(true);
     }
-    match conversation_kind(store, conversation_id) {
+    Ok(match conversation_kind(store, conversation_id)? {
         Some(kind) => policy.can_read(kind, conversation_id),
         // Unresolved conversations fail closed rather than inheriting access from the other
         // conversation kind; explicit grants above remain effective.
         None => false,
-    }
+    })
+}
+
+fn conversation_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -> bool {
+    conversation_access(store, policy, conversation_id).unwrap_or(false)
 }
 
 impl EventKind {
@@ -356,14 +364,15 @@ impl EventKind {
     }
 
     /// Strict visibility for `events/poll`: known conversation kinds use their own permission.
-    fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> bool {
+    /// A store lookup error is returned as `Err` so the polling window stops before that event.
+    fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> Result<bool, ()> {
         match self {
-            EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
+            EventKind::MeetingResolved { .. } => Ok(policy.can_organize_meetings()),
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
-            } => policy.enabled,
-            other => conversation_readable(store, policy, other.conversation_id()),
+            } => Ok(policy.enabled),
+            other => conversation_access(store, policy, other.conversation_id()),
         }
     }
 
@@ -411,6 +420,9 @@ pub struct Event {
     /// When the event was recorded, used by the MCP Events poll cursor.
     #[serde(skip)]
     pub at: DateTime<Utc>,
+    /// Opaque per-event identifier for MCP Events occurrences; never derived from the sequence.
+    #[serde(skip)]
+    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1475,14 +1487,20 @@ impl AgentHub {
             .events
             .front()
             .is_some_and(|first| first.seq > since.saturating_add(1));
-        let events = state
-            .events
-            .iter()
-            .filter(|event| event.seq > since)
-            .filter(|event| event.kind.visible_to_events(&self.store, &policy))
-            .cloned()
-            .collect();
-        (events, state.last_seq.max(since), dropped)
+        let mut events = Vec::new();
+        let mut next = since;
+        for event in state.events.iter().filter(|event| event.seq > since) {
+            match event.kind.visible_to_events(&self.store, &policy) {
+                Ok(true) => {
+                    next = event.seq;
+                    events.push(event.clone());
+                }
+                Ok(false) => next = event.seq,
+                // A failed store lookup must not let the poll cursor move past this event.
+                Err(()) => break,
+            }
+        }
+        (events, next.max(since), dropped)
     }
 
     /// Whether the current policy allows subscribing to events, optionally narrowed to one chat.
@@ -1831,6 +1849,7 @@ fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
         seq: state.last_seq,
         kind,
         at,
+        id: uuid::Uuid::new_v4().simple().to_string(),
     });
 }
 
