@@ -26,6 +26,8 @@ from typing import Any
 
 COMMENT_MARKER = "<!-- triage -->"
 LABEL_NEEDS_INFO = "status: needs info"
+# Authors whose issues never get a needs-info request.
+MAINTAINER_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 DEFAULT_REPOSITORY = "danieldaeschle/rusty-teams"
 
 SCOPE_AREA = {
@@ -312,9 +314,12 @@ def decide(
     opened: bool = True,
     current_type: str | None = None,
     asked: bool = False,
+    maintainer: bool = False,
 ) -> Decision:
     """`known` is every label in the repository. `asked` is true when this script's
-    needs-info comment is already on the issue."""
+    needs-info comment is already on the issue. `maintainer` is true when the author owns
+    the repository or works on it: their issues describe a found problem, not a report
+    that needs the reporter's setup, so they get no needs-info request."""
     files = files or []
     environment = environment_of(title, body or "", title_only=is_pull_request)
     decision = Decision()
@@ -352,7 +357,7 @@ def decide(
     issue_type = current_type or issue_kind(title)
     is_bug = not is_pull_request and (issue_type == "Bug" or (not issue_type and "bug" in labels))
     # An edit never starts a new request: the issue may have been triaged without one.
-    if is_bug and (opened or asked):
+    if is_bug and not maintainer and (opened or asked):
         missing = []
         if not version:
             missing.append("app")
@@ -511,6 +516,7 @@ def load(github: GitHub, number: int, is_pull_request: bool, opened: bool) -> tu
         opened=opened,
         current_type=(raw.get("type") or {}).get("name"),
         asked=any(is_request(comment) for comment in comments),
+        maintainer=raw.get("author_association") in MAINTAINER_ASSOCIATIONS,
     )
     return raw, comments, decision
 
