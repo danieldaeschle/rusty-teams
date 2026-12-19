@@ -1084,23 +1084,29 @@ impl TeamsTools {
             let meetings = self.source.calendar(start, end).await.map_err(failure)?;
             return Ok(render(json!({ "meetings": meetings })));
         }
-        // A later occurrence of the same chat can claim a recording that began up to the grace
-        // period after a returned meeting ends, so the calendar is read that far ahead.
+        // Neighbouring occurrences of the same chat compete for a recording: an earlier one can
+        // own a recording that began before a returned meeting, a later one a recording that
+        // began up to the grace period after it ends. The calendar is read that far each way.
         let reach = chrono::Duration::hours(RECORDING_GRACE_HOURS)
             + chrono::Duration::minutes(RECORDING_EARLY_MINUTES);
         let mut around = self
             .source
-            .calendar(start, end + reach)
+            .calendar(start - reach, end + reach)
             .await
             .map_err(failure)?;
+        let mut read_until = end + reach;
         let in_window = |meeting: &Meeting| meeting.start < end && meeting.end > start;
         let needed = around
             .iter()
             .filter(|meeting| in_window(meeting))
             .map(|meeting| meeting.end + reach)
             .max();
-        if let Some(needed) = needed.filter(|needed| *needed > end + reach) {
-            around = self.source.calendar(start, needed).await.map_err(failure)?;
+        if let Some(needed) = needed.filter(|needed| *needed > read_until) {
+            // Without the wider read, the meetings it was for stay unchecked.
+            if let Ok(wider) = self.source.calendar(start - reach, needed).await {
+                around = wider;
+                read_until = needed;
+            }
         }
         let mut meetings: Vec<Meeting> = around
             .iter()
@@ -1112,6 +1118,9 @@ impl TeamsTools {
             let Some(chat_id) = meeting.meeting_chat_id.clone() else {
                 continue;
             };
+            if meeting.end + reach > read_until {
+                continue;
+            }
             // A failed check leaves this meeting unchecked (null) and the others listed.
             if !meeting_chat_readable(&store, &policy, &chat_id).unwrap_or(false) {
                 continue;
@@ -1146,7 +1155,10 @@ impl TeamsTools {
         }
         let store = self.store()?;
         let chat_id = params.meeting_chat_id.as_str();
-        self.readable_kind(&store, chat_id)?;
+        // An allowed meeting chat counts before the app has cached it, as in list_meetings.
+        if !meeting_chat_readable(&store, &policy, chat_id)? {
+            return Err(NOT_ALLOWED.to_owned());
+        }
         let chosen = match params.recording_id.as_deref() {
             Some(recording_id) => Some(
                 store
@@ -1177,11 +1189,11 @@ impl TeamsTools {
                         .into_iter()
                         .find(|stored| stored.url == url)
                 });
-                let created_at = transcript.created_at.or_else(|| {
-                    recording
-                        .as_ref()
-                        .map(|stored| timestamp(stored.created_at))
-                });
+                // The recording's own date; the transcript can be created a day later.
+                let created_at = recording
+                    .as_ref()
+                    .map(|stored| timestamp(stored.created_at))
+                    .or(transcript.created_at);
                 Ok(render(json!({
                     "meeting_chat_id": params.meeting_chat_id,
                     "recording_id": recording.map(|stored| stored.message_id),
@@ -1317,7 +1329,12 @@ fn meeting_chat_readable(
     policy: &AgentPolicy,
     chat_id: &str,
 ) -> Result<bool, String> {
-    let kind = conversation_kind(store, chat_id)?.unwrap_or(ConversationKind::Meeting);
+    let kind = match conversation_kind(store, chat_id)? {
+        Some(kind) => kind,
+        // Not cached yet: only a meeting chat id counts, so an unknown channel stays hidden.
+        None if chat_id.starts_with("19:meeting_") => ConversationKind::Meeting,
+        None => return Ok(false),
+    };
     Ok(policy.can_read(kind, chat_id))
 }
 

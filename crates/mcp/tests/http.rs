@@ -282,7 +282,8 @@ impl TeamsSource for FakeSource {
             Ok(Transcript {
                 recording_url: Some(recording.url),
                 recording_name: recording.name,
-                created_at: None,
+                // Transcripts are often created a day after the recording.
+                created_at: Some("2026-10-01T09:00:00Z".to_owned()),
                 turns: vec![TranscriptTurn {
                     speaker: "Ada Example".to_owned(),
                     start_seconds: 0.0,
@@ -1237,6 +1238,27 @@ async fn list_meetings_flags_meetings_with_a_finished_recording() {
     assert_eq!(body["meetings"][1]["has_transcript"], false);
     assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
     assert_eq!(body["meetings"][2]["has_transcript"], false);
+
+    // Listed alone, the second occurrence still leaves the first one's recording alone.
+    let (_, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-12T10:00:00Z", "end": "2026-10-12T11:00:00Z"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
+
+    // has_transcript false for an allowed chat that is not cached yet: get_transcript can try.
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": NEW_MEETING_CHAT}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(body.contains("no finished recording"), "{body}");
 
     let harness = Harness::start_with(true, true, false).await;
     let client = harness.client().await;
