@@ -14,6 +14,7 @@ pub mod call;
 mod http_identity;
 mod i18n;
 mod inline_video;
+mod keyboard_layout;
 #[cfg(test)]
 mod layout_guard;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -386,6 +387,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             app_menu::bind_keys(cx);
             bind_keys(cx);
+            keyboard_layout::follow_layout_changes(cx);
             let mut events = None;
             let guests = session.guests();
             let state = cx.new(|_| {

@@ -113,9 +113,11 @@ fn main() {
     let webrtc_include = webrtc_dir.join("include");
     let webrtc_lib = webrtc_dir.join("lib");
 
-    if !webrtc_dir.exists() {
-        webrtc_sys_build::download_webrtc().unwrap();
-    }
+    // Always route through download_webrtc: it verifies an existing cache against
+    // the pinned SHA-256 stamp (re-fetching an unstamped or mismatched one) and
+    // returns early for a matching cache or an LK_CUSTOM_WEBRTC build. Guarding on
+    // `webrtc_dir.exists()` here would link a stale or tampered cache unchecked.
+    webrtc_sys_build::download_webrtc().unwrap();
 
     builder.includes(&[
         path::PathBuf::from("./include"),

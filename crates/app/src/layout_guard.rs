@@ -177,7 +177,9 @@ mod frames {
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::channel_files::DownloadSource;
     use crate::demo;
-    use crate::render::{CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG};
+    use crate::render::{
+        CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, TABLE_SCROLL_TAG, TABLE_TAG,
+    };
     use crate::reopen_view::{self, LastView};
     use crate::settings::select_selector;
     use crate::settings::{item_selector, label, label_selector, metrics};
@@ -1486,6 +1488,69 @@ mod frames {
             describe(disc),
             describe(bar)
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_header_keeps_its_title_and_buttons_at_every_width(cx: &mut TestAppContext) {
+        use crate::views::conversation::HEADER_TITLE_MIN_WIDTH;
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        // From where the chat list still shows to wide enough for every button.
+        const WIDTHS: [f32; 14] = [
+            900., 950., 1000., 1050., 1100., 1150., 1200., 1250., 1300., 1350., 1400., 1600.,
+            1920., 1000.,
+        ];
+        const FULL_FROM: f32 = 1600.;
+        const HEADER_PADDING: f32 = 20.;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for chat in [MEMBERS_CHAT, REACTION_CHAT] {
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.select(Selection::Chat(chat.to_owned()), cx)
+                })
+            });
+            for width in WIDTHS {
+                visual.simulate_resize(size(px(width), px(800.)));
+                collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+                let at = format!("{chat} at {width} px");
+                let main = visual
+                    .debug_bounds("shell/islands/main")
+                    .expect("main island");
+                let title = visual
+                    .debug_bounds(CHAT_HEADER_TITLE_TAG)
+                    .expect("chat header title");
+                let more = visual
+                    .debug_bounds(CHAT_HEADER_MORE_TAG)
+                    .expect("chat header More button");
+                assert!(
+                    f32::from(title.size.width) >= HEADER_TITLE_MIN_WIDTH,
+                    "{at}: the title is squeezed to {}",
+                    describe(title)
+                );
+                assert!(
+                    (f32::from(main.right() - more.right()) - HEADER_PADDING).abs() < TOLERANCE,
+                    "{at}: More {} is not {HEADER_PADDING} px inside the conversation {}",
+                    describe(more),
+                    describe(main)
+                );
+                if let Some(rename) = visual.debug_bounds(GROUP_NAME_BUTTON) {
+                    assert!(
+                        contains(title, rename),
+                        "{at}: the rename button {} is cut by the title {}",
+                        describe(rename),
+                        describe(title)
+                    );
+                }
+                if width >= FULL_FROM {
+                    assert!(
+                        visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some(),
+                        "{at}: the header folded although every button fits"
+                    );
+                }
+            }
+        }
     }
 
     #[gpui_kit::test]
@@ -3243,6 +3308,72 @@ mod frames {
             })
             .collect();
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// A table message with `columns` columns of long words, in a window `window` wide.
+    fn open_table_chat(cx: &mut TestAppContext, columns: usize, window: f32) -> VisualTestContext {
+        const CHAT: &str = "demo-chat-priya";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(window), px(800.)));
+        let cell = |tag: &str, n: usize| {
+            format!("<{tag}>{tag}{n} words that keep going for a while</{tag}>")
+        };
+        let head: String = (0..columns).map(|n| cell("th", n)).collect();
+        let body: String = (0..columns).map(|n| cell("td", n)).collect();
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let record = store::MessageRecord {
+                    conversation_id: CHAT.to_owned(),
+                    message_id: "wide-table".to_owned(),
+                    sender_id: Some("someone-else".to_owned()),
+                    sender_name: Some("Priya".to_owned()),
+                    created_at: chrono::Utc::now().max(demo::at(0, 10, 48)),
+                    body_html: format!("<table><thead><tr>{head}</tr></thead><tbody><tr>{body}</tr></tbody></table>"),
+                    links_json: "[]".to_owned(),
+                    attachments_json: "[]".to_owned(),
+                    reactions_json: "[]".to_owned(),
+                    mentions_json: "[]".to_owned(),
+                    ..Default::default()
+                };
+                state.store.upsert_messages(&[record]).expect("store message");
+                state.select(Selection::Chat(CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(TABLE_TAG));
+        visual
+    }
+
+    #[gpui_kit::test]
+    fn a_wide_table_scrolls_sideways(cx: &mut TestAppContext) {
+        let mut visual = open_table_chat(cx, 40, 900.);
+        let viewport = visual.debug_bounds(TABLE_SCROLL_TAG).expect("scroll area");
+        let table = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert!(viewport.right() <= px(900.));
+        assert!(table.right() > viewport.right());
+
+        visual.simulate_event(ScrollWheelEvent {
+            position: viewport.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-80.))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        let viewport = visual.debug_bounds(TABLE_SCROLL_TAG).expect("scroll area");
+        let after_vertical = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert_eq!(after_vertical.left(), table.left());
+
+        visual.simulate_event(ScrollWheelEvent {
+            position: viewport.center(),
+            delta: ScrollDelta::Pixels(point(viewport.right() - table.right(), px(0.))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        let scrolled = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert!(
+            scrolled.left() < table.left(),
+            "the table must scroll sideways"
+        );
+        assert!((scrolled.right() - viewport.right()).abs() <= px(1.));
     }
 
     #[gpui_kit::test]

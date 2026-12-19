@@ -15,6 +15,117 @@ use crate::app_state::AppState;
 const CACHE_KEEP_DAYS: i64 = 90;
 const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
 
+const DEMO_ALLHANDS_BANNER: &str = concat!(
+    "data:image/png;base64,",
+    "iVBORw0KGgoAAAANSUhEUgAAAWgAAABgCAIAAAC/o39bAAAaSElEQVR42u3dd7cUVd7F8XkNhAs8q3PPa5mZJ40zgBIUE5gI",
+    "CigKSJJ4gUvOmAEVs4KKYAQMGGYMOPN2fPqcOtVVfbu7zt676vS9rKdr7T9Yd7GQP/Sz7Av1+/6hNHtn53aV5rQ3ajbXbcpf",
+    "njb7z2gb3P4r2ka3/25tU7L/aW1zsv/d0rlnpvzVbepft5rdtrV850G7Q2Z3RTvstijakWhTZ++YOntnsjmt7Uo2d7Rjt+9O",
+    "bY/ZHe3tNZtnNm3emNv8aPsqS541e6C155I92NrzyR56obVpdx50u+tQaoenLUrviNnd0Y663RPtmNu9x6bfezzZfa2daK/6",
+    "6Ksde+y11M5XVyabvuTZ6Q+095zbg9Ged3uotReSPdzai+2NPPJSai+PLE3vzMgys9pT79Weet9sbXsX3Na1drG9kUdfGXn0",
+    "1WSPvdaxledTe31kVbIZq96Ysbq9N80eb+8tsyeivd1afcsnZs+09mmyrZ91bNvnrc146j2792esTe/CjHXtXTRb7zZz/Qdm",
+    "T0f70G1DtI+SbbyUXmPPN6l929ib3o3GWHvfzdzyycxn2vvUbGu0z9y2mc3a9rnb9ta+6NiOL1O7Omtnetdm7TJrHvm5eeQX",
+    "s6Pt/Wp2LNpNt+M3Z+35etaeb9z2tvZte/8xduMPIBxT/rJ+AHDEavjhmPr3HQOAw6kBwJGoERKO6opXQDimLzk9ADisGhAc",
+    "IyteGQAcTg0AjliNsHA0dn8NwmHUCA+HVQOCw6qRGw6rRnA4ygsPgnAYNcLDUVlyGoSjQ41gcBg1MDisGsHhiNXww2HUCA9H",
+    "ooYPjpQaAeEwamBwzNxyZQBwxGr44Zi1++sC4IjVCAuHUQODw6kRGA6rBgTHtIUHBgCHUwOAI1YjLBy1J98D4XBqBIajvuUK",
+    "CMeMJ98dABxODQAOq0ZwOJqHfwbhMGrkh2PKn9cPAI7SwgMgHFP/vn0AcFQWnwbhMGqEhyNRwwdHSo2AcNSefBeEI1EjJBxW",
+    "DQgOo0Z4OBI1fHDEaoSFo3n4JxAOp0ZOOIwa4eFoqQHCYdUIDodRA4PDqREYjuqKcyAc0xefHgAcVg0IjpEV5wYAR33zFRAO",
+    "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",
+    "5iiX/ssAAAAASUVORK5CYII=",
+);
+
+const DEMO_ALLHANDS_BUTTON: &str = concat!(
+    "data:image/png;base64,",
+    "iVBORw0KGgoAAAANSUhEUgAAALQAAAAwCAIAAAA3jserAAAB70lEQVR42u3dx27CQBRAUf4gvZIQfi+99957+baQXgnpfRUp",
+    "OzLWvIwHTQyG7PAd3QUaLC/QkZ7LgtjXd5boz2L8BFQAR0X7vtShSkmdqUrpwKvLqvtQVWXqUR1JvVJ177FXn1X/ialGNaA6",
+    "lQZNZ6raIavh85xGzutGLqRR06XXmFe9bvwqpwnVtapBNWlKe035NU7f+M3oMtJspkm6bZrLbf5O1axb0N1Li1J88SG+lNvy",
+    "o6llRfckrZqeW9aeW+3WX/w2vBIbr9Km6S2xJbXptt/9dnQfqqRq1/SZ3JPAAQ5wgAMc4AAHOMABDnCAAxzgAAc4wAEOcIAD",
+    "HOAABzjAAQ5wgAMc5YEj6ywbh94Jg8M9j4vDPcbGoXdcHLIfGoc+3sWh9zWObN6lcQR9a+PIfx5wgKMccQgFZ6wIiCJx2ETc",
+    "sSL7zlgRIgE4DIuixkp4HPnHikBxxopFRHCU4VgBBziKxlHaWCkNR9BY+f1cygUpOMABjujhsIik/4MjaOW/IHVxlHZBCg5w",
+    "gIOxsiKf3YdgjBVwgINb2UIXpEFjBRzgiBKO8I/Pg1YUHp+HuZWN9LsVcEQUB6/seWUPDnCAAxzgAAc4wAEOcIADHOAABzjA",
+    "AQ5wgAMc4AAHOMABDnCAAxzgCMJBxL8mUBH9AAgrbCDajfn8AAAAAElFTkSuQmCC",
+);
+
 /// One calendar source that did not load for the visible range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarLoadFailure {
@@ -771,7 +882,7 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
             ResponseType::Tentative,
         ),
         (
-            "1:1 Jonas",
+            "Q4 all-hands",
             "Jonas Ortega",
             3,
             10 * 60,
@@ -824,7 +935,7 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
             }
         })
         .map(|mut event| {
-            if event.subject == "1:1 Jonas" {
+            if event.subject == "Q4 all-hands" {
                 with_demo_details(&mut event);
             }
             event
@@ -896,14 +1007,18 @@ fn with_demo_details(event: &mut CalendarEvent) {
         attendee("Lena Brandt", ResponseType::NotResponded, false),
     ];
     event.location = Some("Microsoft Teams meeting".to_owned());
-    event.body_html = Some(
-        "<p>Release 42 follow-up and the hiring plan.</p>\
+    event.body_html = Some(format!(
+        "<p>Q4 all-hands follow-up and the hiring plan.</p>\
+         <p><img src=\"{banner}\" alt=\"Q4 all-hands banner\" width=\"360\" height=\"96\"></p>\
+         <p>Use the button below to join the all-hands session.</p>\
+         <p><a href=\"https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo\"><img src=\"{click}\" alt=\"Click here\" width=\"180\" height=\"48\"></a></p>\
          <p>________________________________________________________________________________</p>\
          <p><b>Microsoft Teams meeting</b></p>\
          <p><span style=\"font-size:24px\">Join: <a href=\"https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo\">https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo</a></span></p>\
-         <p>Meeting ID: 123 456 789 0<br>Passcode: demo</p>"
-            .to_owned(),
-    );
+         <p>Meeting ID: 123 456 789 0<br>Passcode: demo</p>",
+        banner = DEMO_ALLHANDS_BANNER,
+        click = DEMO_ALLHANDS_BUTTON,
+    ));
 }
 
 #[cfg(test)]
@@ -917,7 +1032,7 @@ mod tests {
 
     use super::{
         CalendarLoadFailure, cached_events, dates_range, keep_failed_sources, load_summary,
-        save_cached_events, take_source,
+        save_cached_events, take_source, with_demo_details,
     };
     use crate::app_state::{AppState, Mode};
 
@@ -1038,6 +1153,29 @@ mod tests {
                 assert_ne!(state.calendar_scroll_to_now, shifted);
             })
         });
+    }
+
+    #[test]
+    fn the_demo_event_body_has_a_banner_and_a_linked_click_image() {
+        let mut event = CalendarEvent::default();
+        with_demo_details(&mut event);
+        let html = event.body_html.unwrap();
+        let images: Vec<(Option<String>, Option<String>)> = teams_core::calendar_body_parts(&html)
+            .into_iter()
+            .filter_map(|part| match part {
+                teams_core::CalendarBodyPart::Image { link, alt, .. } => Some((link, alt)),
+                teams_core::CalendarBodyPart::Content(_) => None,
+            })
+            .collect();
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].1.as_deref(), Some("Q4 all-hands banner"));
+        assert_eq!(
+            images[1].0.as_deref(),
+            Some(
+                "https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo"
+            )
+        );
+        assert_eq!(images[1].1.as_deref(), Some("Click here"));
     }
 
     #[gpui_kit::test]

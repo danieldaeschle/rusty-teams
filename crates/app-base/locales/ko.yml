@@ -639,6 +639,7 @@ calls:
     moving_main: "주 모임으로 돌아가는 중"
     moving_room: "%{room}(으)로 이동 중"
     service_unreachable: "Teams 통화 서비스에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요."
+    sign_in_needed: "통화와 모임을 사용하려면 Microsoft에 다시 로그인해야 합니다."
     captions_no_chat: "이 통화에는 캡션과 녹음/녹화에 사용할 채팅이 없습니다"
     mic_default_fallback: "소리를 공유하는 동안 선택한 마이크를 캡처할 수 없어 기본 마이크를 사용합니다"
     mic_unavailable_sharing: "소리를 공유하는 동안 마이크를 캡처할 수 없어 다른 사람에게 내 목소리가 들리지 않습니다"

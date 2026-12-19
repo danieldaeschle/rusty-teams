@@ -26,10 +26,94 @@ use anyhow::{anyhow, Context, Result};
 use fs2::FileExt;
 use regex::Regex;
 use reqwest::StatusCode;
+use sha2::{Digest, Sha256};
 
 pub const SCRATH_PATH: &str = "livekit_webrtc";
 pub const WEBRTC_TAG: &str = "webrtc-89d790b";
 pub const IGNORE_DEFINES: [&str; 2] = ["CR_CLANG_REVISION", "CR_XCODE_VERSION"];
+
+/// Name of the stamp file written inside a verified extraction. It records the
+/// SHA-256 of the archive it came from, so a shared cache is only reused when it
+/// still matches the hash pinned for `WEBRTC_TAG`.
+const SHA256_STAMP: &str = ".livekit-webrtc-sha256";
+
+/// Expected SHA-256 of each prebuilt libwebrtc archive for `WEBRTC_TAG`, keyed by
+/// `webrtc_triple()` (the LiveKit release asset `webrtc-{triple}.zip`).
+///
+/// Pinning the hash turns the download in `download_webrtc` from "whatever the
+/// server returned" into "exactly the bytes we vetted": a swapped release asset,
+/// a man-in-the-middle, or a corrupted transfer fails the build instead of being
+/// extracted and linked into the app. A triple with no entry here has nothing to
+/// verify against, so the build refuses it rather than trusting an unchecked file.
+///
+/// Values are the `sha256:` digests GitHub reports for the assets of
+/// `https://github.com/livekit/rust-sdks/releases/tag/webrtc-89d790b`,
+/// cross-checked against a local SHA-256 of the downloaded archive. Regenerate the
+/// whole table when `WEBRTC_TAG` changes.
+fn expected_sha256() -> Option<&'static str> {
+    Some(match webrtc_triple().as_str() {
+        "android-arm-release" => {
+            "6d6fc019b8b5335d07cedd5138ffb3cffca0930d3d2efa4a2744d2bf69e3dda3"
+        }
+        "android-arm64-release" => {
+            "81880a4cda27474497ac5277e841ae110ede73e81d0e767606de4bdace8ac82c"
+        }
+        "android-x64-release" => {
+            "f10f1c7615906d56c41c6206805669d28f3c905ecca57e7b5ab624601655fb1d"
+        }
+        "ios-device-arm64-release" => {
+            "b93f1b1971e46b2f48ab9db04969ab0028ce0d6219e56cf8a5be01ab2c8b2d5b"
+        }
+        "ios-simulator-arm64-release" => {
+            "7e27e3903d958c3c999786e88ffdaa1e3b72201909775d4d25cf66dd62188b33"
+        }
+        "linux-arm64-release" => {
+            "f716b10eade18dd11b03b9f93b50cee2ca2eec73b975a63f2ae9ea2a35706420"
+        }
+        "linux-x64-release" => {
+            "b167adad5291cea0e4d66a0454d9d52d2ad714e6b0ed70f4410317d3ebde70c5"
+        }
+        "mac-arm64-release" => {
+            "9f25fea48588deac18d68e120d18b33af7ef10f921f74b7c57f66b642262c348"
+        }
+        "mac-x64-release" => {
+            "04eea79951eaefc1054099464f949f6dcfab9bc7460c16004811abc4f9ec15d4"
+        }
+        "win-arm64-release" => {
+            "b07a3a23fc7f98a7335e0f2334767fa4f0ed1c505e120c9b28ce114fb6fe12f4"
+        }
+        "win-x64-release" => {
+            "5c2349c960bae4f06f71c102f58552d0d09c912a142811acfcadfb7c883cbf58"
+        }
+        _ => return None,
+    })
+}
+
+/// Lowercase hex SHA-256 of a file, hashed in a streaming fashion so the archive
+/// (100-280 MB) never has to be held in memory at once.
+fn sha256_file(path: &path::Path) -> Result<String> {
+    let mut file = fs::File::open(path)
+        .with_context(|| format!("Failed to open {path:?} for hashing"))?;
+    let mut hasher = Sha256::new();
+    io::copy(&mut file, &mut hasher).context("Failed to read file while hashing")?;
+    let digest = hasher.finalize();
+    use std::fmt::Write as _;
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+/// Whether an already-extracted directory carries a verification stamp matching
+/// `expected`. A missing or differing stamp (an old cache, a half-written one, or
+/// a tampered shared directory) counts as unverified.
+fn cached_extraction_matches(dir: &path::Path, expected: &str) -> bool {
+    match fs::read_to_string(dir.join(SHA256_STAMP)) {
+        Ok(stamp) => stamp.trim() == expected,
+        Err(_) => false,
+    }
+}
 
 pub fn target_os() -> String {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
@@ -197,6 +281,16 @@ pub fn configure_jni_symbols() -> Result<()> {
 }
 
 pub fn download_webrtc() -> Result<()> {
+    let webrtc_dir = webrtc_dir();
+
+    // A custom build supplied via LK_CUSTOM_WEBRTC is the user's own: we have no
+    // published hash for it, so trust it as-is and never hash-check or discard it.
+    // Return before touching the shared scratch dir and lock, so a custom build
+    // does not require the scratch path to be writable.
+    if custom_dir().is_some() && webrtc_dir.exists() {
+        return Ok(());
+    }
+
     let dir = scratch::path(SCRATH_PATH);
     // temporary fix to avoid github workflow issue
     fs::create_dir_all(&dir).context("Failed to create scratch_path")?;
@@ -204,9 +298,25 @@ pub fn download_webrtc() -> Result<()> {
         .context("Failed to create lock file for WebRTC download")?;
     flock.lock_exclusive().context("Failed to acquire exclusive lock for WebRTC download")?;
 
-    let webrtc_dir = webrtc_dir();
+    // The hash we require this platform's archive to match. No pin means we have
+    // nothing to verify against, so refuse rather than link an unchecked download.
+    let expected = expected_sha256().ok_or_else(|| {
+        anyhow!(
+            "no pinned SHA-256 for libwebrtc {} / {}; add its release-asset hash to expected_sha256()",
+            WEBRTC_TAG,
+            webrtc_triple()
+        )
+    })?;
+
     if webrtc_dir.exists() {
-        return Ok(());
+        // Only reuse a cached extraction that was stamped by a verified download of
+        // this exact archive. A missing or mismatched stamp (an older cache, or a
+        // shared directory swapped out from under us) is discarded and re-fetched.
+        if cached_extraction_matches(&webrtc_dir, expected) {
+            return Ok(());
+        }
+        fs::remove_dir_all(&webrtc_dir)
+            .context("Failed to remove unverified cached WebRTC directory")?;
     }
 
     let mut resp = reqwest::blocking::get(download_url());
@@ -235,9 +345,26 @@ pub fn download_webrtc() -> Result<()> {
         .write(true)
         .read(true)
         .create(true)
+        // Truncate: a leftover larger `webrtc.zip` from an interrupted run would
+        // otherwise keep its trailing bytes and fail the SHA-256 check below.
+        .truncate(true)
         .open(&tmp_path)
         .context("Failed to create temporary file for WebRTC download")?;
     resp.copy_to(&mut file).context("Failed to write WebRTC download to temporary file")?;
+
+    // Verify the archive against the pinned hash before extracting anything. A
+    // mismatch means the bytes are not the release asset we vetted, so stop here
+    // instead of unpacking and linking them.
+    let actual = sha256_file(&tmp_path).context("Failed to hash WebRTC download")?;
+    if actual != expected {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(anyhow!(
+            "SHA-256 mismatch for {}: expected {}, downloaded {}",
+            download_url(),
+            expected,
+            actual
+        ));
+    }
 
     // Extract into a sibling temp dir, then atomically rename into place so concurrent
     // observers see either no `webrtc_dir` or a fully-populated one — never the partially-
@@ -254,6 +381,11 @@ pub fn download_webrtc() -> Result<()> {
     fs::rename(tmp_extract.join(webrtc_triple()), &webrtc_dir)
         .context("Failed to move extracted WebRTC into place")?;
     let _ = fs::remove_dir_all(&tmp_extract);
+
+    // Stamp the verified extraction so later builds (and other crates sharing this
+    // cache) can trust it without re-downloading.
+    fs::write(webrtc_dir.join(SHA256_STAMP), expected)
+        .context("Failed to write WebRTC verification stamp")?;
 
     #[cfg(unix)]
     ensure_owner_readable(&webrtc_dir).context("Failed to normalize libwebrtc file permissions")?;
