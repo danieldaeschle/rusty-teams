@@ -81,6 +81,7 @@ pub struct FolderRecord {
     pub expanded: bool,
     pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

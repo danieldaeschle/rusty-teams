@@ -2653,6 +2653,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Name des Abschnitts"
   rename: "Umbenennen"
+  icon_add_tooltip: "Abschnittssymbol hinzufügen"
+  icon_menu_header: "Symbol des Abschnitts"
+  icon_change: "Symbol ändern"
+  icon_remove: "Symbol entfernen"
 share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"

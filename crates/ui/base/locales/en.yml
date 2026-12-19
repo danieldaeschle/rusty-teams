@@ -2653,6 +2653,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Section name"
   rename: "Rename"
+  icon_add_tooltip: "Add section icon"
+  icon_menu_header: "Section icon"
+  icon_change: "Change icon"
+  icon_remove: "Remove icon"
 share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"

@@ -26,6 +26,8 @@ pub struct Folder {
     /// Raw `sortType` as the server sends it, e.g. `UserDefinedCustomOrder` or `MostRecent`.
     pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
+    /// Teams emoji metadata id for a user-created section icon, when one is set.
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +139,11 @@ fn parse_folder(folder: &Value) -> Option<Folder> {
                     .collect()
             })
             .unwrap_or_default(),
+        emoji: folder
+            .get("emojiMetadataId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -271,6 +278,29 @@ fn keeps_folders(before: &Folders, after: &Folders) -> bool {
     })
 }
 
+fn normalized_emoji(emoji: Option<&str>) -> Option<&str> {
+    emoji.filter(|id| !id.is_empty())
+}
+
+fn folder_emoji_field(emoji: Option<&str>) -> Value {
+    json!(normalized_emoji(emoji).unwrap_or(""))
+}
+
+fn folder_create_fields(name: &str, emoji: Option<&str>) -> Value {
+    json!({
+        "folderName": name,
+        "emojiMetadataId": folder_emoji_field(emoji),
+        "actions": [{"action": "AddFolder"}],
+    })
+}
+
+fn folder_rename_fields(name: &str, emoji: Option<&str>) -> Value {
+    json!({
+        "folderName": name,
+        "emojiMetadataId": folder_emoji_field(emoji),
+    })
+}
+
 impl<T: CsaTransport> Pins<T> {
     pub async fn folders(&self) -> Result<Folders> {
         let url = format!("{}/conversationFolders?{FOLDER_QUERY}", self.base_url);
@@ -312,26 +342,33 @@ impl<T: CsaTransport> Pins<T> {
         .await
     }
 
-    pub async fn create_folder(&self, name: &str) -> Result<Folders> {
+    pub async fn create_folder(&self, name: &str, emoji: Option<&str>) -> Result<Folders> {
         self.write(|_| {
             Ok(Some(FolderWrite::reread(
                 Method::Post,
                 None,
-                json!({"folderName": name, "actions": [{"action": "AddFolder"}]}),
+                folder_create_fields(name, emoji),
             )))
         })
         .await
     }
 
-    pub async fn rename_folder(&self, folder_id: &str, name: &str) -> Result<Folders> {
+    pub async fn rename_folder(
+        &self,
+        folder_id: &str,
+        name: &str,
+        emoji: Option<&str>,
+    ) -> Result<Folders> {
+        let emoji = normalized_emoji(emoji);
         self.write(|state| {
-            if state.user_created(folder_id)?.name == name {
+            let folder = state.user_created(folder_id)?;
+            if folder.name == name && folder.emoji.as_deref() == emoji {
                 return Ok(None);
             }
             Ok(Some(FolderWrite::reread(
                 Method::Put,
                 Some(folder_id),
-                json!({"folderName": name}),
+                folder_rename_fields(name, emoji),
             )))
         })
         .await
@@ -600,6 +637,7 @@ mod tests {
                     expanded: true,
                     sort_type: None,
                     conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+                    emoji: None,
                 })
                 .collect(),
             order: Vec::new(),
@@ -679,6 +717,44 @@ mod tests {
                 "supportsSliceItems": true,
                 "isExpanded": false,
             })
+        );
+    }
+
+    #[test]
+    fn folder_icons_read_emoji_metadata_and_ignore_empty_values() {
+        let body = json!({
+            "folderHierarchyVersion": 2,
+            "conversationFolders": [
+                {"id": "a", "name": "Work", "folderType": "UserCreated", "emojiMetadataId": "rocket", "conversationFolderItems": []},
+                {"id": "b", "name": "Cleared", "folderType": "UserCreated", "emojiMetadataId": "", "conversationFolderItems": []},
+                {"id": "c", "name": "Plain", "folderType": "UserCreated", "conversationFolderItems": []},
+                {"id": "f", "name": "Favorites", "folderType": "Favorites", "emojiMetadataId": "star", "conversationFolderItems": []}
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        assert_eq!(parsed.folders[0].emoji.as_deref(), Some("rocket"));
+        assert_eq!(parsed.folders[1].emoji, None);
+        assert_eq!(parsed.folders[2].emoji, None);
+        assert_eq!(parsed.folders[3].emoji.as_deref(), Some("star"));
+    }
+
+    #[test]
+    fn create_and_rename_send_the_icon_and_an_empty_value_clears_it() {
+        assert_eq!(
+            folder_create_fields("Work", Some("rocket")),
+            json!({"folderName": "Work", "emojiMetadataId": "rocket", "actions": [{"action": "AddFolder"}]})
+        );
+        assert_eq!(
+            folder_create_fields("Work", None),
+            json!({"folderName": "Work", "emojiMetadataId": "", "actions": [{"action": "AddFolder"}]})
+        );
+        assert_eq!(
+            folder_rename_fields("Work", Some("rocket")),
+            json!({"folderName": "Work", "emojiMetadataId": "rocket"})
+        );
+        assert_eq!(
+            folder_rename_fields("Work", Some("")),
+            json!({"folderName": "Work", "emojiMetadataId": ""})
         );
     }
 }

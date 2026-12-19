@@ -44,6 +44,7 @@ impl FakeFolders {
             expanded: true,
             sort_type: None,
             conversation_ids: ids(items),
+            emoji: None,
         };
         Arc::new(FakeFolders {
             state: Mutex::new(vec![
@@ -230,20 +231,26 @@ impl FolderSource for FakeFolders {
             self.calls.lock().unwrap().push(format!("{change:?}"));
             let mut state = self.state.lock().unwrap();
             match change {
-                FolderChange::Create { name } => state.push(ChatFolder {
+                FolderChange::Create { name, emoji } => state.push(ChatFolder {
                     id: name.clone(),
                     name,
                     kind: FolderKind::UserCreated,
                     expanded: true,
                     sort_type: None,
                     conversation_ids: Vec::new(),
+                    emoji,
                 }),
-                FolderChange::Rename { folder_id, name } => {
-                    state
+                FolderChange::Rename {
+                    folder_id,
+                    name,
+                    emoji,
+                } => {
+                    let folder = state
                         .iter_mut()
                         .find(|folder| folder.id == folder_id)
-                        .unwrap()
-                        .name = name;
+                        .unwrap();
+                    folder.name = name;
+                    folder.emoji = emoji;
                 }
                 FolderChange::Delete { folder_id } => state.retain(|folder| folder.id != folder_id),
                 FolderChange::Move {
@@ -455,19 +462,29 @@ async fn folder_create_rename_move_and_delete_update_the_cache() {
     engine
         .change_folders(FolderChange::Create {
             name: "todo".into(),
+            emoji: Some("launch".into()),
         })
         .await
         .unwrap();
     assert_eq!(names(&engine), ["fav", "work", "todo"]);
+    assert_eq!(
+        engine.chat_folders().unwrap()[2].emoji.as_deref(),
+        Some("launch")
+    );
     assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
 
     engine
         .change_folders(FolderChange::Rename {
             folder_id: "todo".into(),
             name: "later".into(),
+            emoji: Some("star".into()),
         })
         .await
         .unwrap();
+    assert_eq!(
+        engine.chat_folders().unwrap()[2].emoji.as_deref(),
+        Some("star")
+    );
     engine
         .change_folders(FolderChange::Move {
             folder_id: "todo".into(),
@@ -553,6 +570,7 @@ async fn a_section_created_during_a_slow_folder_read_survives_it() {
         engine
             .change_folders(FolderChange::Create {
                 name: "todo".into(),
+                emoji: None,
             })
             .await
             .unwrap();

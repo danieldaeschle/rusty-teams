@@ -2653,6 +2653,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "Názov sekcie"
   rename: "Premenovať"
+  icon_add_tooltip: "Pridať ikonu sekcie"
+  icon_menu_header: "Ikona sekcie"
+  icon_change: "Zmeniť ikonu"
+  icon_remove: "Odstrániť ikonu"
 share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"

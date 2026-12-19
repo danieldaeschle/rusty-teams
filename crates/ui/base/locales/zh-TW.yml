@@ -2653,6 +2653,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "區段名稱"
   rename: "重新命名"
+  icon_add_tooltip: "新增區段圖示"
+  icon_menu_header: "區段圖示"
+  icon_change: "變更圖示"
+  icon_remove: "移除圖示"
 share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"

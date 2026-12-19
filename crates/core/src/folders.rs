@@ -42,6 +42,7 @@ pub struct ChatFolder {
     /// Raw `sortType` from the server; [`FolderSort::of`] reads it.
     pub sort_type: Option<String>,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 /// The sorts Teams offers for Favorites and custom sections (section menu > Sort).
@@ -73,10 +74,12 @@ impl FolderSort {
 pub enum FolderChange {
     Create {
         name: String,
+        emoji: Option<String>,
     },
     Rename {
         folder_id: String,
         name: String,
+        emoji: Option<String>,
     },
     Delete {
         folder_id: String,
@@ -421,9 +424,17 @@ impl FolderSource for ChatsvcFolderSource {
     fn change_folders(&self, change: FolderChange) -> BoxFuture<'_, Result<Vec<ChatFolder>>> {
         Box::pin(async move {
             let folders = match &change {
-                FolderChange::Create { name } => self.pins.create_folder(name).await?,
-                FolderChange::Rename { folder_id, name } => {
-                    self.pins.rename_folder(folder_id, name).await?
+                FolderChange::Create { name, emoji } => {
+                    self.pins.create_folder(name, emoji.as_deref()).await?
+                }
+                FolderChange::Rename {
+                    folder_id,
+                    name,
+                    emoji,
+                } => {
+                    self.pins
+                        .rename_folder(folder_id, name, emoji.as_deref())
+                        .await?
                 }
                 FolderChange::Delete { folder_id } => self.pins.delete_folder(folder_id).await?,
                 FolderChange::Move {
@@ -458,6 +469,7 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
             expanded: folder.expanded,
             sort_type: folder.sort_type,
             conversation_ids: folder.conversation_ids,
+            emoji: folder.emoji,
         })
         .collect()
 }
@@ -608,6 +620,7 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         expanded: folder.expanded,
         sort_type: folder.sort_type.clone(),
         conversation_ids: folder.conversation_ids.clone(),
+        emoji: folder.emoji.clone(),
     }
 }
 
@@ -625,6 +638,7 @@ fn from_record(record: FolderRecord) -> ChatFolder {
         expanded: record.expanded,
         sort_type: record.sort_type,
         conversation_ids: record.conversation_ids,
+        emoji: record.emoji,
     }
 }
 

@@ -1309,6 +1309,7 @@ pub fn seed_directory(state: &mut AppState) {
             sort: FolderSort::Custom,
             // Teams keeps a favorite channel in Favorites next to the chats.
             conversation_ids: ids(&["demo-chat-mara", DEMO_EXTRA_TABS_CHANNEL, RELEASE_CHAT]),
+            emoji: None,
         },
         FolderInfo {
             id: CUSTOMERS_FOLDER.to_owned(),
@@ -1322,6 +1323,7 @@ pub fn seed_directory(state: &mut AppState) {
                 "demo-chat-customer-3",
                 "demo-chat-customer-4",
             ]),
+            emoji: Some("handshake".to_owned()),
         },
         FolderInfo {
             id: ATLAS_FOLDER.to_owned(),
@@ -1331,6 +1333,7 @@ pub fn seed_directory(state: &mut AppState) {
             // Sorted by recency; switching to Custom shows the saved order.
             sort: FolderSort::MostRecent,
             conversation_ids: ids(&["demo-chat-jonas", "demo-chat-atlas"]),
+            emoji: Some("launch".to_owned()),
         },
         FolderInfo {
             id: TODO_FOLDER.to_owned(),
@@ -1339,6 +1342,7 @@ pub fn seed_directory(state: &mut AppState) {
             expanded: None,
             sort: FolderSort::Custom,
             conversation_ids: Vec::new(),
+            emoji: None,
         },
     ];
     state.bot_apps.insert(BOT_CHAT.to_owned(), vec![bot_app()]);

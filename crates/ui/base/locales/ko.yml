@@ -2653,6 +2653,10 @@ scheduled_toolbar:
 section_dialog:
   name_placeholder: "섹션 이름"
   rename: "이름 바꾸기"
+  icon_add_tooltip: "섹션 아이콘 추가"
+  icon_menu_header: "섹션 아이콘"
+  icon_change: "아이콘 변경"
+  icon_remove: "아이콘 제거"
 share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"

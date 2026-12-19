@@ -747,6 +747,7 @@ mod tests {
                 expanded: None,
                 sort: teams_core::FolderSort::Custom,
                 conversation_ids: ids.into_iter().map(String::from).collect(),
+                emoji: None,
             });
         }
         assert_eq!(
