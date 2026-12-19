@@ -588,6 +588,7 @@ fn org_emoji_keep_their_image_and_name() {
             Span::CustomEmoji {
                 name: "crying_cat".to_owned(),
                 url: source.to_owned(),
+                glyph: None,
             },
         ]
     );

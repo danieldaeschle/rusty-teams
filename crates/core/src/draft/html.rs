@@ -768,7 +768,7 @@ impl SpanLines<'_> {
                         .get_or_insert_default()
                         .push(hosted_content_url.trim().to_owned());
                 }
-                Span::CustomEmoji { name, url } => {
+                Span::CustomEmoji { name, url, .. } => {
                     if let Some(key) = custom_emoji_key(name, url) {
                         self.append(
                             &CUSTOM_EMOJI_MARK.to_string(),
