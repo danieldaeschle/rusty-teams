@@ -791,14 +791,14 @@ impl ConversationView {
         let current = self.app.read(cx).downloads.state(&key).cloned();
         match downloads::click_action(current.as_ref()) {
             ClickAction::Ignore => {}
-            ClickAction::Reveal(path) => {
+            ClickAction::Reveal(path) if path.exists() => {
                 let folder = downloads::saved_folder(&path);
-                match downloads::reveal_target(&path, path.exists(), folder) {
+                match downloads::reveal_target(&path, true, folder) {
                     RevealTarget::File(path) => downloads::reveal_in_file_manager(&path),
                     RevealTarget::Folder(folder) => cx.open_with_system(&folder),
                 }
             }
-            ClickAction::Start => {
+            ClickAction::Start | ClickAction::Reveal(_) => {
                 let (demo, ask) = {
                     let state = self.app.read(cx);
                     (state.mode.demo, downloads::load_ask_where(&state.store))
@@ -1151,7 +1151,6 @@ impl ConversationView {
             | AppEvent::StatusMessage
             | AppEvent::CalendarEventPeek
             | AppEvent::Settings(_)
-            | AppEvent::DownloadsDialog
             | AppEvent::Profile
             | AppEvent::CallHistory
             | AppEvent::CustomEmoji

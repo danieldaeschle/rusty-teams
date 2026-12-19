@@ -25,18 +25,40 @@ pub enum DownloadState {
     Failed(String),
 }
 
+fn path_bytes(path: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        path.to_string_lossy().as_bytes().to_vec()
+    }
+}
+
+fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        PathBuf::from(OsString::from_vec(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
 impl Serialize for DownloadState {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             DownloadState::Saving(percent) => {
                 serializer.serialize_newtype_variant("DownloadState", 0, "Saving", percent)
             }
-            DownloadState::Saved(path) => serializer.serialize_newtype_variant(
-                "DownloadState",
-                1,
-                "Saved",
-                path.to_string_lossy().as_ref(),
-            ),
+            DownloadState::Saved(path) => {
+                serializer.serialize_newtype_variant("DownloadState", 1, "Saved", &path_bytes(path))
+            }
             DownloadState::Failed(reason) => {
                 serializer.serialize_newtype_variant("DownloadState", 2, "Failed", reason)
             }
@@ -47,14 +69,21 @@ impl Serialize for DownloadState {
 impl<'de> Deserialize<'de> for DownloadState {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum SavedPath {
+            Text(String),
+            Bytes(Vec<u8>),
+        }
+        #[derive(Deserialize)]
         enum Wire {
             Saving(u8),
-            Saved(String),
+            Saved(SavedPath),
             Failed(String),
         }
         Ok(match Wire::deserialize(deserializer)? {
             Wire::Saving(percent) => DownloadState::Saving(percent),
-            Wire::Saved(path) => DownloadState::Saved(PathBuf::from(path)),
+            Wire::Saved(SavedPath::Text(path)) => DownloadState::Saved(PathBuf::from(path)),
+            Wire::Saved(SavedPath::Bytes(bytes)) => DownloadState::Saved(path_from_bytes(bytes)),
             Wire::Failed(reason) => DownloadState::Failed(reason),
         })
     }
@@ -252,6 +281,7 @@ impl Downloads {
         if !matches!(entry.state, DownloadState::Saving(_)) {
             return;
         }
+        let mut saved_path = None;
         entry.state = match outcome {
             Ok(path) => {
                 if let Some(name) = path.file_name() {
@@ -260,10 +290,18 @@ impl Downloads {
                         entry.name = name.into_owned();
                     }
                 }
+                saved_path = Some(path.clone());
                 DownloadState::Saved(path)
             }
             Err(reason) => DownloadState::Failed(reason),
         };
+        if let Some(path) = saved_path {
+            let current = key.clone();
+            self.entries.retain(|entry| {
+                entry.key == current
+                    || !matches!(&entry.state, DownloadState::Saved(saved) if saved == &path)
+            });
+        }
         self.prune_history();
     }
 }
@@ -1045,8 +1083,17 @@ mod tests {
                 b'/', b't', b'm', b'p', b'/', 0xff,
             ]))),
         };
+        let original = entry.key.clone();
+        let expected = match &entry.state {
+            DownloadState::Saved(path) => path.as_os_str().as_encoded_bytes().to_vec(),
+            _ => unreachable!(),
+        };
         let json = serde_json::to_string(&[entry]).unwrap();
         let restored: Vec<DownloadEntry> = serde_json::from_str(&json).unwrap();
-        assert!(matches!(restored[0].state, DownloadState::Saved(_)));
+        assert_eq!(restored[0].key, original);
+        let DownloadState::Saved(path) = &restored[0].state else {
+            panic!("expected saved entry");
+        };
+        assert_eq!(path.as_os_str().as_encoded_bytes(), expected);
     }
 }

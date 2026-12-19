@@ -3599,8 +3599,7 @@ mod frames {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
-        visual.update(|_, cx| state.update(cx, |state, cx| state.open_downloads(cx)));
-        visual.run_until_parked();
+        open_downloads_popover(&mut visual);
         visual.update(|window, cx| window.render_frame(cx));
         assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_some());
         let empty = visual
@@ -3637,11 +3636,8 @@ mod frames {
                 "download row {index} has no height"
             );
         }
-        let close = visual
-            .debug_bounds("downloads-close")
-            .expect("downloads close button");
-        visual.simulate_mouse_down(close.center(), MouseButton::Left, Default::default());
-        visual.simulate_mouse_up(close.center(), MouseButton::Left, Default::default());
+        assert!(visual.debug_bounds("downloads-close").is_some());
+        visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         visual.update(|window, cx| window.render_frame(cx));
         assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_none());
@@ -3669,10 +3665,9 @@ mod frames {
                         cx,
                     );
                 }
-                state.open_downloads(cx);
             });
         });
-        visual.run_until_parked();
+        open_downloads_popover(&mut visual);
         visual.update(|window, cx| window.render_frame(cx));
         let dialog = visual
             .debug_bounds(DOWNLOADS_DIALOG_TAG)
@@ -3687,6 +3682,15 @@ mod frames {
             .expect("downloads close button");
         assert!(f32::from(close.top()) >= 0.);
         assert!(f32::from(close.bottom()) <= 480.);
+    }
+
+    fn open_downloads_popover(visual: &mut VisualTestContext) {
+        let trigger = visual
+            .debug_bounds(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG)
+            .expect("downloads button rendered");
+        visual.simulate_mouse_down(trigger.center(), MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(trigger.center(), MouseButton::Left, Default::default());
+        visual.run_until_parked();
     }
 
     const NAV_LABEL_SIZES: [(f32, f32); 3] = [(960., 640.), (1280., 800.), (1920., 1080.)];

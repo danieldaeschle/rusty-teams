@@ -424,7 +424,6 @@ fn settings_more_menu(
     app: &Entity<AppState>,
 ) -> PopupMenu {
     let settings_app = app.clone();
-    let downloads_app = app.clone();
     let chat_list_app = app.clone();
     let translation_app = app.clone();
     let notification_app = app.clone();
@@ -442,13 +441,6 @@ fn settings_more_menu(
                     settings_app.update(cx, |state, cx| {
                         state.open_settings(SettingsSection::General, cx)
                     });
-                }),
-        )
-        .item(
-            PopupMenuItem::new(tr("downloads.title"))
-                .icon(menu_icon(IconName::Download))
-                .on_click(move |_, _, cx| {
-                    downloads_app.update(cx, |state, cx| state.open_downloads(cx));
                 }),
         )
         .separator()

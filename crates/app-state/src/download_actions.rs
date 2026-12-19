@@ -71,10 +71,6 @@ impl AppState {
         Some(request)
     }
 
-    pub fn open_downloads(&mut self, cx: &mut Context<Self>) {
-        cx.emit(AppEvent::DownloadsDialog);
-    }
-
     pub fn start_download(
         &mut self,
         key: DownloadKey,

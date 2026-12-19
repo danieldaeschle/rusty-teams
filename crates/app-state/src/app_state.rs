@@ -98,7 +98,6 @@ pub enum AppEvent {
     Saved,
     /// Download entries or their progress changed.
     Downloads,
-    DownloadsDialog,
     CallHistory,
     Translation,
     Spellcheck,
