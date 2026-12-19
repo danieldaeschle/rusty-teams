@@ -847,6 +847,9 @@ impl<R: Remote> SyncEngine<R> {
         keep_newer: bool,
         fill_unknown: bool,
     ) -> Result<Delta> {
+        if records.is_empty() {
+            return Ok(Delta::default());
+        }
         let ids: Vec<String> = records
             .iter()
             .map(|record| record.message_id.clone())
@@ -860,10 +863,20 @@ impl<R: Remote> SyncEngine<R> {
             }
         }
         if keep_newer {
+            // Even a copy equal to the initial read may have changed concurrently. Let the
+            // Store apply its freshness decision in the write transaction to every preview
+            // candidate. Unchanged rows are still skipped by the conditional SQL upsert.
             let kept = self.store.upsert_older_messages(&records)?;
             records.retain(|record| !kept.contains(&record.message_id));
         } else {
-            self.store.upsert_messages(&records)?;
+            let to_upsert: Vec<MessageRecord> = records
+                .iter()
+                .filter(|record| existing.get(&record.message_id) != Some(*record))
+                .cloned()
+                .collect();
+            if !to_upsert.is_empty() {
+                self.store.upsert_messages(&to_upsert)?;
+            }
         }
         self.update_chat_preview(&records, fill_unknown)?;
         let mut delta = Delta::default();

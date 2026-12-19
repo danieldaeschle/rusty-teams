@@ -12,43 +12,63 @@ const SENDER_FILTER: &str = "from:";
 pub const HIGHLIGHT_START: char = '\u{1}';
 pub const HIGHLIGHT_END: char = '\u{2}';
 
-pub(crate) fn index_message(connection: &Connection, message: &MessageRecord) -> Result<()> {
+pub(crate) fn index_message(
+    connection: &Connection,
+    message: &MessageRecord,
+    body: &str,
+) -> Result<()> {
     let existing: Option<i64> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT id FROM search_keys WHERE conversation_id = ?1 AND message_id = ?2",
+        )?
+        .query_row(
             params![message.conversation_id, message.message_id],
             |row| row.get(0),
         )
         .optional()?;
-    let body = if message.deleted {
-        String::new()
-    } else {
-        plain_text(&message.body_html)
-    };
     if body.is_empty() {
         if let Some(id) = existing {
-            connection.execute("DELETE FROM message_search WHERE rowid = ?1", [id])?;
-            connection.execute("DELETE FROM search_keys WHERE id = ?1", [id])?;
+            connection
+                .prepare_cached("DELETE FROM message_search WHERE rowid = ?1")?
+                .execute([id])?;
+            connection
+                .prepare_cached("DELETE FROM search_keys WHERE id = ?1")?
+                .execute([id])?;
         }
         return Ok(());
     }
+    let sender = message.sender_name.as_deref().unwrap_or_default();
     let id = match existing {
         Some(id) => {
-            connection.execute("DELETE FROM message_search WHERE rowid = ?1", [id])?;
+            let current: Option<(String, String)> = connection
+                .prepare_cached("SELECT body, sender FROM message_search WHERE rowid = ?1")?
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            if current
+                .as_ref()
+                .is_some_and(|(indexed_body, indexed_sender)| {
+                    indexed_body == body && indexed_sender == sender
+                })
+            {
+                return Ok(());
+            }
+            connection
+                .prepare_cached("DELETE FROM message_search WHERE rowid = ?1")?
+                .execute([id])?;
             id
         }
         None => {
-            connection.execute(
-                "INSERT INTO search_keys (conversation_id, message_id) VALUES (?1, ?2)",
-                params![message.conversation_id, message.message_id],
-            )?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO search_keys (conversation_id, message_id) VALUES (?1, ?2)",
+                )?
+                .execute(params![message.conversation_id, message.message_id])?;
             connection.last_insert_rowid()
         }
     };
-    connection.execute(
-        "INSERT INTO message_search (rowid, body, sender) VALUES (?1, ?2, ?3)",
-        params![id, body, message.sender_name.as_deref().unwrap_or_default()],
-    )?;
+    connection
+        .prepare_cached("INSERT INTO message_search (rowid, body, sender) VALUES (?1, ?2, ?3)")?
+        .execute(params![id, body, sender])?;
     Ok(())
 }
 
@@ -68,7 +88,8 @@ pub(crate) fn backfill(transaction: &Transaction<'_>) -> Result<()> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for message in &rows {
-        index_message(transaction, message)?;
+        let body = plain_text(&message.body_html);
+        index_message(transaction, message, &body)?;
     }
     Ok(())
 }
