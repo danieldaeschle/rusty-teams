@@ -413,6 +413,8 @@ pub struct AgentHub {
     proposal_permits: Arc<Semaphore>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
+    /// Identifies this process's event sequence so cursors from an earlier run are detected.
+    epoch: String,
 }
 
 impl AgentHub {
@@ -426,6 +428,7 @@ impl AgentHub {
             proposal_permits: Arc::new(Semaphore::new(PROPOSAL_PERMITS)),
             store,
             ui,
+            epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
     }
 
@@ -1399,17 +1402,25 @@ impl AgentHub {
             }
             return;
         }
-        self.push(EventKind::NewMessage {
-            conversation_id: conversation_id.to_owned(),
-            message_id: message_id.to_owned(),
-            sender,
-            preview: preview.to_owned(),
-        });
+        self.push_at(
+            EventKind::NewMessage {
+                conversation_id: conversation_id.to_owned(),
+                message_id: message_id.to_owned(),
+                sender,
+                preview: preview.to_owned(),
+            },
+            created_at,
+        );
     }
 
     /// The latest sequence number, used as the cursor for "start from now".
     pub fn events_cursor(&self) -> u64 {
         self.lock().last_seq
+    }
+
+    /// Identifies this process's event sequence; cursors carry it to detect restarts.
+    pub fn events_epoch(&self) -> &str {
+        &self.epoch
     }
 
     /// Visible events after `since`, the latest sequence number, and whether the ring buffer had
@@ -1432,10 +1443,18 @@ impl AgentHub {
     }
 
     /// Whether the current policy allows subscribing to events, optionally narrowed to one chat.
-    pub fn events_authorized(&self, conversation_id: Option<&str>) -> bool {
+    pub fn events_authorized(&self, conversation_id: Option<&str>, meeting_events: bool) -> bool {
         let state = self.lock();
         let policy = effective_policy(&state);
+        if meeting_events {
+            return policy.can_organize_meetings();
+        }
         conversation_id.map_or(policy.enabled, |id| policy.can_read_any_kind(id))
+    }
+
+    /// Whether one conversation is readable under the current policy.
+    pub fn conversation_authorized(&self, conversation_id: &str) -> bool {
+        effective_policy(&self.lock()).can_read_any_kind(conversation_id)
     }
 
     pub async fn wait_events(&self, since: Option<u64>, timeout: Duration) -> (Vec<Event>, u64) {
@@ -1698,6 +1717,11 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
+    fn push_at(&self, kind: EventKind, at: DateTime<Utc>) {
+        push_event_at(&mut self.lock(), kind, at);
+        self.wake.notify_waiters();
+    }
+
     fn lock(&self) -> MutexGuard<'_, HubState> {
         self.state
             .lock()
@@ -1746,6 +1770,10 @@ fn now_millis() -> DateTime<Utc> {
 }
 
 fn push_event(state: &mut HubState, kind: EventKind) {
+    push_event_at(state, kind, Utc::now());
+}
+
+fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
     state.last_seq += 1;
     if state.events.len() == EVENT_CAPACITY {
         state.events.pop_front();
@@ -1753,7 +1781,7 @@ fn push_event(state: &mut HubState, kind: EventKind) {
     state.events.push_back(Event {
         seq: state.last_seq,
         kind,
-        at: Utc::now(),
+        at,
     });
 }
 

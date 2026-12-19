@@ -23,6 +23,7 @@ struct EventType {
     title: &'static str,
     description: &'static str,
     kind: &'static str,
+    conversation_filter: bool,
     payload_schema: fn() -> Value,
 }
 
@@ -32,6 +33,7 @@ const EVENT_TYPES: &[EventType] = &[
         title: "Message received",
         description: "A new message arrived in an allowed chat, channel or meeting chat.",
         kind: "message_received",
+        conversation_filter: true,
         payload_schema: message_payload,
     },
     EventType {
@@ -39,6 +41,7 @@ const EVENT_TYPES: &[EventType] = &[
         title: "User typing",
         description: "Someone started typing in an allowed conversation.",
         kind: "user_typing",
+        conversation_filter: true,
         payload_schema: conversation_payload,
     },
     EventType {
@@ -46,6 +49,7 @@ const EVENT_TYPES: &[EventType] = &[
         title: "Message sent",
         description: "A message was sent in an allowed conversation.",
         kind: "user_sent",
+        conversation_filter: true,
         payload_schema: conversation_payload,
     },
     EventType {
@@ -53,6 +57,7 @@ const EVENT_TYPES: &[EventType] = &[
         title: "Draft resolved",
         description: "The user sent, edited, discarded or rejected a proposed message.",
         kind: "proposal_resolved",
+        conversation_filter: true,
         payload_schema: proposal_payload,
     },
     EventType {
@@ -60,6 +65,7 @@ const EVENT_TYPES: &[EventType] = &[
         title: "Reaction proposal resolved",
         description: "The user accepted, discarded or replaced a proposed reaction.",
         kind: "reaction_resolved",
+        conversation_filter: true,
         payload_schema: reaction_proposal_payload,
     },
     EventType {
@@ -67,6 +73,7 @@ const EVENT_TYPES: &[EventType] = &[
         title: "Reaction changed",
         description: "The reactions on one of the user's own recent messages changed.",
         kind: "reaction_changed",
+        conversation_filter: true,
         payload_schema: reaction_changed_payload,
     },
     EventType {
@@ -74,6 +81,7 @@ const EVENT_TYPES: &[EventType] = &[
         title: "Free writing changed",
         description: "The user granted or ended a review-free writing window.",
         kind: "free_writing_changed",
+        conversation_filter: true,
         payload_schema: free_writing_payload,
     },
     EventType {
@@ -81,6 +89,7 @@ const EVENT_TYPES: &[EventType] = &[
         title: "Meeting proposal resolved",
         description: "The user accepted or discarded a proposed meeting.",
         kind: "meeting_resolved",
+        conversation_filter: false,
         payload_schema: meeting_payload,
     },
 ];
@@ -92,13 +101,20 @@ impl EventType {
             "title": self.title,
             "description": self.description,
             "delivery": ["poll"],
-            "inputSchema": input_schema(),
+            "inputSchema": input_schema(self.conversation_filter),
             "payloadSchema": (self.payload_schema)(),
         })
     }
 }
 
-fn input_schema() -> Value {
+fn input_schema(conversation_filter: bool) -> Value {
+    if !conversation_filter {
+        return json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        });
+    }
     json!({
         "type": "object",
         "properties": {
@@ -164,7 +180,18 @@ fn reaction_changed_payload() -> Value {
         "properties": {
             "conversation_id": {"type": "string"},
             "message_id": {"type": "string"},
-            "reactions": {"type": "array"}
+            "reactions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "emoji": {"type": "string"},
+                        "count": {"type": "integer"},
+                        "mine": {"type": "boolean"}
+                    },
+                    "required": ["emoji", "count", "mine"]
+                }
+            }
         },
         "required": ["conversation_id", "message_id", "reactions"]
     })
@@ -228,12 +255,14 @@ struct PollParams {
     max_events: Option<usize>,
 }
 
-fn cursor_from_seq(seq: u64) -> String {
-    format!("seq:{seq}")
+fn cursor_from_seq(epoch: &str, seq: u64) -> String {
+    format!("v1:{epoch}:{seq}")
 }
 
-fn seq_from_cursor(cursor: &str) -> Option<u64> {
-    cursor.strip_prefix("seq:")?.parse().ok()
+fn parse_cursor(cursor: &str) -> Option<(&str, u64)> {
+    let rest = cursor.strip_prefix("v1:")?;
+    let (epoch, seq) = rest.rsplit_once(':')?;
+    Some((epoch, seq.parse().ok()?))
 }
 
 fn not_found() -> ErrorData {
@@ -252,19 +281,28 @@ fn forbidden(reason: &'static str) -> ErrorData {
     )
 }
 
-fn conversation_argument(arguments: Option<&Value>) -> Result<Option<String>, ErrorData> {
+fn conversation_argument(
+    arguments: Option<&Value>,
+    conversation_filter: bool,
+) -> Result<Option<String>, ErrorData> {
     let Some(arguments) = arguments else {
         return Ok(None);
     };
-    if arguments.is_null() {
-        return Ok(None);
-    }
     let Some(object) = arguments.as_object() else {
         return Err(ErrorData::invalid_params(
             "arguments must be an object",
             None,
         ));
     };
+    if !conversation_filter {
+        if object.is_empty() {
+            return Ok(None);
+        }
+        return Err(ErrorData::invalid_params(
+            "this event type takes no arguments",
+            None,
+        ));
+    }
     if let Some(unknown) = object.keys().find(|key| key.as_str() != "conversation_id") {
         return Err(ErrorData::invalid_params(
             format!("unknown subscription argument: {unknown}"),
@@ -272,7 +310,7 @@ fn conversation_argument(arguments: Option<&Value>) -> Result<Option<String>, Er
         ));
     }
     match object.get("conversation_id") {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(Value::String(id)) if !id.is_empty() => Ok(Some(id.clone())),
         Some(_) => Err(ErrorData::invalid_params(
             "conversation_id must be a non-empty string",
@@ -281,15 +319,32 @@ fn conversation_argument(arguments: Option<&Value>) -> Result<Option<String>, Er
     }
 }
 
-fn occurrence(event: &Event, name: &str) -> Value {
+fn event_id(event: &Event, epoch: &str) -> String {
+    match &event.kind {
+        EventKind::NewMessage {
+            conversation_id,
+            message_id,
+            ..
+        } => format!("teams:message:{conversation_id}:{message_id}"),
+        EventKind::ProposalResolved { proposal_id, .. } => {
+            format!("teams:proposal:{proposal_id}")
+        }
+        EventKind::ReactionResolved { proposal_id, .. } => {
+            format!("teams:reaction-proposal:{proposal_id}")
+        }
+        _ => format!("teams:{}:{}", epoch, event.seq),
+    }
+}
+
+fn occurrence(event: &Event, name: &str, epoch: &str) -> Value {
     let mut data = serde_json::to_value(&event.kind).unwrap_or(Value::Null);
     if let Some(object) = data.as_object_mut() {
         object.remove("type");
     }
     json!({
-        "eventId": format!("teams:{}", event.seq),
+        "eventId": event_id(event, epoch),
         "name": name,
-        "timestamp": event.at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        "timestamp": event.at.to_rfc3339_opts(SecondsFormat::Millis, true),
         "data": data,
     })
 }
@@ -297,11 +352,15 @@ fn occurrence(event: &Event, name: &str) -> Value {
 fn poll_result(
     events: Vec<Event>,
     name: &str,
+    epoch: &str,
     cursor: &str,
     truncated: bool,
     has_more: bool,
 ) -> CustomResult {
-    let occurrences: Vec<Value> = events.iter().map(|event| occurrence(event, name)).collect();
+    let occurrences: Vec<Value> = events
+        .iter()
+        .map(|event| occurrence(event, name, epoch))
+        .collect();
     CustomResult::new(json!({
         "resultType": "complete",
         "events": occurrences,
@@ -328,33 +387,66 @@ pub fn poll_result_for(
         .iter()
         .find(|event| event.name == name)
         .ok_or_else(not_found)?;
-    let conversation_id = conversation_argument(params.arguments.as_ref())?;
-    if !hub.events_authorized(conversation_id.as_deref()) {
+    let conversation_id =
+        conversation_argument(params.arguments.as_ref(), event_type.conversation_filter)?;
+    if !hub.events_authorized(conversation_id.as_deref(), !event_type.conversation_filter) {
         return Err(forbidden("conversation not allowed"));
     }
+    if params.max_events == Some(0) {
+        return Err(ErrorData::invalid_params(
+            "maxEvents must be at least 1",
+            None,
+        ));
+    }
+    let epoch = hub.events_epoch().to_owned();
+    let current = hub.events_cursor();
     let cursor = match params.cursor {
         None => {
             return Ok(poll_result(
                 Vec::new(),
                 event_type.name,
-                &cursor_from_seq(hub.events_cursor()),
+                &epoch,
+                &cursor_from_seq(&epoch, current),
                 false,
                 false,
             ));
         }
         Some(cursor) => cursor,
     };
-    let since = seq_from_cursor(&cursor)
-        .ok_or_else(|| ErrorData::invalid_params("cursor is invalid", None))?;
+    let Some((cursor_epoch, since)) = parse_cursor(&cursor) else {
+        return Err(ErrorData::invalid_params("cursor is invalid", None));
+    };
+    if cursor_epoch != epoch || since > current {
+        return Ok(poll_result(
+            Vec::new(),
+            event_type.name,
+            &epoch,
+            &cursor_from_seq(&epoch, current),
+            true,
+            false,
+        ));
+    }
     let cutoff = params
         .max_age_ms
         .and_then(|age| i64::try_from(age).ok())
         .and_then(chrono::Duration::try_milliseconds)
-        .map(|age| now - age);
+        .map(|age| {
+            now.checked_sub_signed(age)
+                .unwrap_or(DateTime::<Utc>::MIN_UTC)
+        });
     let (raw, raw_next, mut truncated) = hub.events_since(since);
     let mut matching = Vec::new();
     for event in raw {
         if kind_name(&event.kind) != event_type.kind {
+            continue;
+        }
+        if let EventKind::FreeWritingChanged {
+            conversation_id,
+            closes_access: true,
+            ..
+        } = &event.kind
+            && !hub.conversation_authorized(conversation_id)
+        {
             continue;
         }
         if conversation_id
@@ -372,7 +464,7 @@ pub fn poll_result_for(
     let limit = params
         .max_events
         .unwrap_or(DEFAULT_MAX_EVENTS)
-        .clamp(1, MAX_MAX_EVENTS);
+        .min(MAX_MAX_EVENTS);
     let has_more = matching.len() > limit;
     let next_seq = if has_more {
         matching[limit - 1].seq
@@ -383,12 +475,12 @@ pub fn poll_result_for(
     Ok(poll_result(
         matching,
         event_type.name,
-        &cursor_from_seq(next_seq),
+        &epoch,
+        &cursor_from_seq(&epoch, next_seq),
         truncated,
         has_more,
     ))
 }
-
 pub fn handle_custom(
     request: &CustomRequest,
     hub: &AgentHub,
@@ -464,7 +556,7 @@ mod tests {
             &hub,
             &json!({
                 "name": "teams.message_received",
-                "cursor": cursor_from_seq(start),
+                "cursor": cursor_from_seq(hub.events_epoch(), start),
                 "maxEvents": 10
             }),
             Utc::now(),
@@ -502,7 +594,7 @@ mod tests {
             &json!({
                 "name": "teams.message_received",
                 "arguments": {"conversation_id": "c1"},
-                "cursor": cursor_from_seq(start),
+                "cursor": cursor_from_seq(hub.events_epoch(), start),
                 "maxEvents": 2
             }),
             Utc::now(),
@@ -558,7 +650,7 @@ mod tests {
             &hub,
             &json!({
                 "name": "teams.message_received",
-                "cursor": cursor_from_seq(start),
+                "cursor": cursor_from_seq(hub.events_epoch(), start),
                 "maxAgeMs": 0
             }),
             Utc::now() + chrono::Duration::seconds(1),
@@ -572,7 +664,7 @@ mod tests {
             &hub,
             &json!({
                 "name": "teams.message_received",
-                "cursor": cursor_from_seq(start),
+                "cursor": cursor_from_seq(hub.events_epoch(), start),
                 "maxAgeMs": u64::MAX
             }),
             Utc::now(),
@@ -580,6 +672,94 @@ mod tests {
         .unwrap()
         .0;
         assert_eq!(huge["truncated"], false);
+    }
+
+    #[test]
+    fn stale_cursor_from_another_epoch_is_truncated_and_reset() {
+        let first = hub();
+        let old_cursor = cursor_from_seq(first.events_epoch(), 1);
+        let restarted = hub();
+        restarted.message_arrived("c1", "m1", false, Utc::now(), None, "hi");
+        let result = poll_result_for(
+            &restarted,
+            &json!({"name": "teams.message_received", "cursor": old_cursor}),
+            Utc::now(),
+        )
+        .unwrap()
+        .0;
+        assert_eq!(result["truncated"], true);
+        assert!(result["events"].as_array().unwrap().is_empty());
+        let fresh = result["cursor"].as_str().unwrap().to_owned();
+        restarted.message_arrived("c1", "m2", false, Utc::now(), None, "new");
+        let after = poll_result_for(
+            &restarted,
+            &json!({"name": "teams.message_received", "cursor": fresh}),
+            Utc::now(),
+        )
+        .unwrap()
+        .0;
+        assert_eq!(after["truncated"], false);
+        assert_eq!(after["events"][0]["data"]["message_id"], "m2");
+    }
+
+    #[test]
+    fn message_event_uses_the_message_occurrence_time() {
+        let hub = hub();
+        let start = hub.events_cursor();
+        let when = Utc::now() - chrono::Duration::minutes(60);
+        hub.message_arrived("c1", "m1", false, when, None, "hi");
+        let result = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": cursor_from_seq(hub.events_epoch(), start)
+            }),
+            Utc::now(),
+        )
+        .unwrap()
+        .0;
+        assert_eq!(
+            result["events"][0]["timestamp"],
+            when.to_rfc3339_opts(SecondsFormat::Millis, true)
+        );
+        let huge = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": cursor_from_seq(hub.events_epoch(), start),
+                "maxAgeMs": 10_000_000_000_000_000u64
+            }),
+            Utc::now(),
+        );
+        assert!(huge.is_ok());
+    }
+
+    #[test]
+    fn meeting_events_require_meeting_permission_and_take_no_filter() {
+        let hub = hub();
+        let start = hub.events_cursor();
+        // The hub policy from tests has no meeting permission.
+        let error = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.meeting_resolved",
+                "cursor": crate::events::tests::cursor_from_seq(hub.events_epoch(), start)
+            }),
+            Utc::now(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode(FORBIDDEN_CODE));
+        let invalid = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "arguments": {"conversation_id": null},
+                "cursor": null
+            }),
+            Utc::now(),
+        )
+        .unwrap_err();
+        assert_eq!(invalid.code, ErrorCode::INVALID_PARAMS);
     }
 
     #[test]
