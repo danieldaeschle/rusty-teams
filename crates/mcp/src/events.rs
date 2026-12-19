@@ -346,17 +346,14 @@ pub fn poll_result_for(
     };
     let since = seq_from_cursor(&cursor)
         .ok_or_else(|| ErrorData::invalid_params("cursor is invalid", None))?;
-    let cutoff = params.max_age_ms.map(|age| {
-        let age = i64::try_from(age).unwrap_or(i64::MAX);
-        now - chrono::Duration::milliseconds(age)
-    });
+    let cutoff = params
+        .max_age_ms
+        .and_then(|age| i64::try_from(age).ok())
+        .and_then(chrono::Duration::try_milliseconds)
+        .map(|age| now - age);
     let (raw, raw_next, mut truncated) = hub.events_since(since);
     let mut matching = Vec::new();
     for event in raw {
-        if cutoff.is_some_and(|cutoff| event.at < cutoff) {
-            truncated = true;
-            continue;
-        }
         if kind_name(&event.kind) != event_type.kind {
             continue;
         }
@@ -364,6 +361,10 @@ pub fn poll_result_for(
             .as_deref()
             .is_some_and(|wanted| event.kind.conversation_id() != wanted)
         {
+            continue;
+        }
+        if cutoff.is_some_and(|cutoff| event.at < cutoff) {
+            truncated = true;
             continue;
         }
         matching.push(event);
@@ -546,6 +547,39 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn max_age_skips_old_events_and_reports_truncation() {
+        let hub = hub();
+        let start = hub.events_cursor();
+        hub.message_arrived("c1", "m1", false, Utc::now(), None, "hi");
+        let result = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": cursor_from_seq(start),
+                "maxAgeMs": 0
+            }),
+            Utc::now() + chrono::Duration::seconds(1),
+        )
+        .unwrap()
+        .0;
+        assert!(result["events"].as_array().unwrap().is_empty());
+        assert_eq!(result["truncated"], true);
+        assert!(result["cursor"].as_str().is_some());
+        let huge = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": cursor_from_seq(start),
+                "maxAgeMs": u64::MAX
+            }),
+            Utc::now(),
+        )
+        .unwrap()
+        .0;
+        assert_eq!(huge["truncated"], false);
     }
 
     #[test]
