@@ -110,11 +110,10 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 
 ## Platforms
 
-**Linux:** Wayland is the supported session. X11 is available as a best-effort fallback, but some features may not work there. See the [X11 contribution policy](CONTRIBUTING.md#linux-x11) before working on an X11-only fix.
-
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Download | `.exe` (x64, ARM64) | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` (Apple Silicon, macOS 14+) |
+| Desktop session | — | Wayland (supported); X11 (best-effort fallback) | — |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Tray | Yes | StatusNotifierItem | Menu bar |
 | Updates | Download in the background, restart when idle | Asks, when installed under `~/.local`. Flatpak does not check | Opens the release page |
@@ -134,6 +133,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 <details>
 <summary><b>Linux details</b></summary>
 
+- **X11-only fixes:** check the [X11 contribution policy](CONTRIBUTING.md#linux-x11) before starting work.
 - **Install:** on first start the app offers to install itself to `~/.local/share/rusty-teams/teams` and add a menu entry. Settings > General can install, replace or remove it. A deb, rpm, Flatpak, Nix or AppImage install brings its own menu entry, so the app neither offers nor shows the install there; a copy installed before can still be removed.
 - **Tray:** any StatusNotifierItem host, also from the Flatpak: KDE Plasma natively, GNOME with the AppIndicator extension, a Quickshell bar on Hyprland.
 - **Window id:** `rusty-teams`, for window manager rules.
