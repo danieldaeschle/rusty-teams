@@ -97,10 +97,18 @@ impl LanguageSettings {
 }
 
 pub fn parse_language_settings(body: &Value) -> Result<LanguageSettings> {
-    let value = body
-        .pointer("/userLanguageAccountSettings/value")
+    let section = body
+        .get("userLanguageAccountSettings")
         .and_then(Value::as_object)
         .ok_or_else(|| Error::UnexpectedAnswer("no language settings".into()))?;
+    // An account that never saved language settings answers `{"userLanguageAccountSettings": {}}`.
+    let unset = Map::new();
+    let value = match section.get("value") {
+        None | Some(Value::Null) => &unset,
+        Some(value) => value
+            .as_object()
+            .ok_or_else(|| Error::UnexpectedAnswer("no language settings".into()))?,
+    };
     let locale = |pointer: &str| {
         value
             .get(pointer)
@@ -325,6 +333,23 @@ mod tests {
                 .unwrap();
         assert_eq!(settings, LanguageSettings::default());
         assert!(parse_language_settings(&json!({})).is_err());
+    }
+
+    #[test]
+    fn an_account_that_never_saved_settings_gets_the_defaults() {
+        for body in [
+            json!({"userLanguageAccountSettings": {}}),
+            json!({"userLanguageAccountSettings": {"value": null}}),
+        ] {
+            assert_eq!(
+                parse_language_settings(&body).unwrap(),
+                LanguageSettings::default()
+            );
+        }
+        assert!(parse_language_settings(&json!({"userLanguageAccountSettings": null})).is_err());
+        assert!(
+            parse_language_settings(&json!({"userLanguageAccountSettings": {"value": 1}})).is_err()
+        );
     }
 
     #[test]
