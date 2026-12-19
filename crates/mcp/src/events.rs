@@ -367,7 +367,7 @@ fn conversation_argument(
     }
 }
 
-fn event_id(event: &Event, epoch: &str) -> String {
+fn event_id(event: &Event) -> String {
     match &event.kind {
         EventKind::NewMessage {
             conversation_id,
@@ -375,25 +375,24 @@ fn event_id(event: &Event, epoch: &str) -> String {
             ..
         } => format!("teams:message:{conversation_id}:{message_id}"),
         EventKind::ProposalResolved { proposal_id, .. } => {
-            format!("teams:proposal:{proposal_id}:{epoch}:{}", event.seq)
+            format!("teams:proposal:{proposal_id}:{}", event.id)
         }
         EventKind::ReactionResolved { proposal_id, .. } => {
-            format!(
-                "teams:reaction-proposal:{proposal_id}:{epoch}:{}",
-                event.seq
-            )
+            format!("teams:reaction-proposal:{proposal_id}:{}", event.id)
         }
-        _ => format!("teams:{}:{}", epoch, event.seq),
+        // Non-message occurrences use an opaque per-event ID, not the hub sequence, so
+        // scoped feeds do not reveal how many filtered or unrelated events fell between them.
+        _ => format!("teams:{}", event.id),
     }
 }
 
-fn occurrence(event: &Event, name: &str, epoch: &str) -> Value {
+fn occurrence(event: &Event, name: &str) -> Value {
     let mut data = serde_json::to_value(&event.kind).unwrap_or(Value::Null);
     if let Some(object) = data.as_object_mut() {
         object.remove("type");
     }
     json!({
-        "eventId": event_id(event, epoch),
+        "eventId": event_id(event),
         "name": name,
         "timestamp": event.at.to_rfc3339_opts(SecondsFormat::Millis, true),
         "data": data,
@@ -403,15 +402,11 @@ fn occurrence(event: &Event, name: &str, epoch: &str) -> Value {
 fn poll_result(
     events: Vec<Event>,
     name: &str,
-    epoch: &str,
     cursor: &str,
     truncated: bool,
     has_more: bool,
 ) -> CustomResult {
-    let occurrences: Vec<Value> = events
-        .iter()
-        .map(|event| occurrence(event, name, epoch))
-        .collect();
+    let occurrences: Vec<Value> = events.iter().map(|event| occurrence(event, name)).collect();
     CustomResult::new(json!({
         "resultType": "complete",
         "events": occurrences,
@@ -456,7 +451,6 @@ pub fn poll_result_for(
             return Ok(poll_result(
                 Vec::new(),
                 event_type.name,
-                &epoch,
                 &cursor_from_seq(&epoch, current),
                 false,
                 false,
@@ -470,7 +464,6 @@ pub fn poll_result_for(
             return Ok(poll_result(
                 Vec::new(),
                 event_type.name,
-                &epoch,
                 &cursor_from_seq(&epoch, current),
                 true,
                 false,
@@ -486,9 +479,8 @@ pub fn poll_result_for(
             now.checked_sub_signed(age)
                 .unwrap_or(DateTime::<Utc>::MIN_UTC)
         });
-    let (raw, _raw_next, mut truncated) = hub.events_since(since);
+    let (raw, raw_next, mut truncated) = hub.events_since(since);
     let mut matching = Vec::new();
-    let mut last_matching_seq = None;
     for event in raw {
         if kind_name(&event.kind) != event_type.kind {
             continue;
@@ -508,7 +500,6 @@ pub fn poll_result_for(
         {
             continue;
         }
-        last_matching_seq = Some(event.seq);
         if cutoff.is_some_and(|cutoff| event.at < cutoff) {
             truncated = true;
             continue;
@@ -523,13 +514,12 @@ pub fn poll_result_for(
     let next_seq = if has_more {
         matching[limit - 1].seq
     } else {
-        last_matching_seq.unwrap_or(since)
+        raw_next
     };
     matching.truncate(limit);
     Ok(poll_result(
         matching,
         event_type.name,
-        &epoch,
         &cursor_from_seq(&epoch, next_seq),
         truncated,
         has_more,
@@ -742,6 +732,40 @@ mod tests {
         .unwrap()
         .0;
         assert_eq!(huge["truncated"], false);
+    }
+
+    #[test]
+    fn exhausted_truncated_scan_advances_the_cursor() {
+        let hub = hub();
+        let start = hub.events_cursor();
+        for _ in 0..1001 {
+            hub.user_typing("c1");
+        }
+        let first = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": cursor_from_seq(hub.events_epoch(), start)
+            }),
+            Utc::now(),
+        )
+        .unwrap()
+        .0;
+        assert!(first["events"].as_array().unwrap().is_empty());
+        assert_eq!(first["truncated"], true);
+        assert_eq!(first["hasMore"], false);
+        let second = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": first["cursor"]
+            }),
+            Utc::now(),
+        )
+        .unwrap()
+        .0;
+        assert!(second["events"].as_array().unwrap().is_empty());
+        assert_eq!(second["truncated"], false);
     }
 
     #[test]
