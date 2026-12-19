@@ -13,7 +13,7 @@ use crate::data::{AvatarState, Directory, Presence, PresenceKind};
 use crate::format;
 use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme;
-use crate::views::profile_card::opens_profile;
+use crate::views::profile_card::opens_profile_on_avatar;
 use crate::views::widgets::{Corner, corner_badge, icon, symbol};
 
 const PAIR_RATIO: f32 = 24. / 36.;
@@ -374,7 +374,7 @@ pub fn member_stack(
     let mut stack = div().flex().flex_none().w(px(width)).items_center();
     for (index, face) in faces.iter().take(LIMIT).enumerate() {
         stack = stack.child(
-            opens_profile(
+            opens_profile_on_avatar(
                 div().id(ElementId::Name(format!("member-face-{index}").into())),
                 face.user_id.as_deref().filter(|_| opens_profiles),
             )

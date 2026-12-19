@@ -53,7 +53,8 @@ pub struct ProfileCard {
     app: Entity<AppState>,
     user_id: String,
     history: Vec<String>,
-    anchor: Point<Pixels>,
+    anchor: Option<Point<Pixels>>,
+    dismissed: bool,
     contact_open: bool,
     organization_open: bool,
     reports_open: bool,
@@ -101,6 +102,26 @@ pub fn opens_profile(element: Stateful<Div>, user_id: Option<&str>) -> Stateful<
     }
 }
 
+pub fn opens_profile_on_avatar(element: Stateful<Div>, user_id: Option<&str>) -> Stateful<Div> {
+    let Some(user_id) = user_id else {
+        return element;
+    };
+    opens_profile(previews_profile(element, user_id), Some(user_id))
+}
+
+pub fn previews_profile(element: Stateful<Div>, user_id: &str) -> Stateful<Div> {
+    let user_id = user_id.to_owned();
+    element.hoverable_tooltip(move |window, cx| {
+        let app = cx.global::<AppHandle>().0.clone();
+        app.update(cx, |state, cx| {
+            state.request_profile(&user_id, false, cx);
+            state.request_avatars(vec![user_id.clone()], cx);
+        });
+        cx.new(|cx| ProfileCard::build(app, user_id.clone(), None, window, cx))
+            .into()
+    })
+}
+
 impl ProfileCard {
     pub fn new(
         app: Entity<AppState>,
@@ -109,16 +130,33 @@ impl ProfileCard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(app, user_id, Some(anchor), window, cx)
+    }
+
+    fn build(
+        app: Entity<AppState>,
+        user_id: String,
+        anchor: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
         let observation = cx.observe(&app, |_, _, cx| cx.notify());
         let selection_scope = TextSelectionScopeId::new();
-        gpui_kit::component::set_overlay_text_selection_scope(Some(selection_scope), window, cx);
+        if anchor.is_some() {
+            window.focus(&focus_handle, cx);
+            gpui_kit::component::set_overlay_text_selection_scope(
+                Some(selection_scope),
+                window,
+                cx,
+            );
+        }
         ProfileCard {
             app,
             user_id,
             history: Vec::new(),
             anchor,
+            dismissed: false,
             contact_open: true,
             organization_open: true,
             reports_open: false,
@@ -137,7 +175,7 @@ impl ProfileCard {
         cx: &mut Context<Self>,
     ) {
         self.history.clear();
-        self.anchor = anchor;
+        self.anchor = Some(anchor);
         self.show(user_id, false, window, cx);
     }
 
@@ -174,7 +212,16 @@ impl ProfileCard {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
+            self.close(cx);
+        }
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.anchor.is_some() {
             cx.emit(ProfileCardEvent::Close);
+        } else {
+            self.dismissed = true;
+            cx.notify();
         }
     }
 
@@ -339,7 +386,7 @@ impl ProfileCard {
                         let user_id = chat_id.clone();
                         this.app
                             .update(cx, |state, cx| state.open_chat_with(&user_id, cx));
-                        cx.emit(ProfileCardEvent::Close);
+                        this.close(cx);
                     })),
                 )
                 .child(
@@ -352,7 +399,7 @@ impl ProfileCard {
                         let user_id = video_id.clone();
                         this.app
                             .update(cx, |state, cx| state.call_person(&user_id, true, cx));
-                        cx.emit(ProfileCardEvent::Close);
+                        this.close(cx);
                     })),
                 )
                 .child(
@@ -365,7 +412,7 @@ impl ProfileCard {
                         let user_id = audio_id.clone();
                         this.app
                             .update(cx, |state, cx| state.call_person(&user_id, false, cx));
-                        cx.emit(ProfileCardEvent::Close);
+                        this.close(cx);
                     })),
                 )
                 .child(
@@ -376,7 +423,7 @@ impl ProfileCard {
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         open_new_meeting_with(this.app.clone(), vec![invitee.clone()], window, cx);
-                        cx.emit(ProfileCardEvent::Close);
+                        this.close(cx);
                     })),
                 )
                 .child(
@@ -404,9 +451,9 @@ impl ProfileCard {
             .when_some(mail_email, |row, address| {
                 row.child(
                     icon_action("profile-email", IconName::Mail, tr("profile_card.email"))
-                        .on_click(cx.listener(move |_, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             app_base::open_link::open_url(cx, &mailto_url(&address));
-                            cx.emit(ProfileCardEvent::Close);
+                            this.close(cx);
                         })),
                 )
             })
@@ -420,7 +467,7 @@ impl ProfileCard {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.app
                             .update(cx, |state, cx| state.copy_profile_email(&address, cx));
-                        cx.emit(ProfileCardEvent::Close);
+                        this.close(cx);
                     })),
                 )
             })
@@ -798,6 +845,9 @@ fn action_button(id: &'static str, label: String, glyph: IconName, filled: bool)
 
 impl Render for ProfileCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.dismissed {
+            return div().into_any_element();
+        }
         let entry_state = self
             .app
             .read(cx)
@@ -845,6 +895,9 @@ impl Render for ProfileCard {
             .child(header)
             .children(body)
             .text_selection_scope(self.selection_scope);
+        let Some(anchor) = self.anchor else {
+            return card.into_any_element();
+        };
         let offset = point(px(CLICK_OFFSET), px(CLICK_OFFSET));
         div()
             .id("profile-layer")
@@ -864,13 +917,14 @@ impl Render for ProfileCard {
             .child(
                 deferred(
                     anchored()
-                        .position(self.anchor + offset)
+                        .position(anchor + offset)
                         .anchor(Anchor::TopLeft)
                         .snap_to_window_with_margin(px(CARD_MARGIN))
                         .child(card),
                 )
                 .with_priority(2),
             )
+            .into_any_element()
     }
 }
 

@@ -16,7 +16,7 @@ use super::jumbo_emoji::jumbo_row;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{AppearKind, appear};
-use super::profile_card::opens_profile;
+use super::profile_card::{opens_profile, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
@@ -937,7 +937,7 @@ fn others_row(
         .gap(px(AVATAR_GAP))
         .items_start()
         .child(
-            opens_profile(
+            opens_profile_on_avatar(
                 div().id(ElementId::Name(format!("author-avatar-{index}").into())),
                 profile_user.filter(|_| first),
             )
