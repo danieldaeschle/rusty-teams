@@ -326,6 +326,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "core-foundation-sys 0.8.7",
  "directories",
+ "fontconfig-parser",
  "futures-channel",
  "futures-util",
  "gpui-kit",

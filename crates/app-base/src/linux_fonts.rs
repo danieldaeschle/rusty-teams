@@ -7,6 +7,11 @@
 //! so this module rewrites those directories and leaves the system color
 //! emoji file out. An existing `FONTCONFIG_FILE` is left alone.
 //!
+//! The directories are the `<dir>` entries of the system fontconfig, read the
+//! way fontdb reads them when `FONTCONFIG_FILE` is unset, plus the XDG font
+//! directories. Distributions such as NixOS keep every system font outside
+//! `$XDG_DATA_DIRS/fonts` and name those directories only in `/etc/fonts`.
+//!
 //! This `FONTCONFIG_FILE` is for the app process only. Chrome must not
 //! inherit the app-generated `fontconfig-emoji` conf (`browser::launch`
 //! strips that path on spawn) — the dirs-only file breaks Segoe/Arial
@@ -16,6 +21,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use fontconfig_parser::FontConfig;
 
 const FONT_EXTENSIONS: &[&str] = &["ttf", "ttc", "otf", "otc"];
 
@@ -45,7 +52,7 @@ pub fn hide_system_color_emoji() {
     if fs::create_dir_all(&staging).is_err() {
         return;
     }
-    let dirs: Vec<PathBuf> = font_roots()
+    let dirs: Vec<PathBuf> = font_roots(&system_fontconfig())
         .into_iter()
         .enumerate()
         .filter_map(|(index, root)| publish_root(&root, &staging, index))
@@ -61,8 +68,28 @@ pub fn hide_system_color_emoji() {
     log::info!("emoji fontconfig {}", config.display());
 }
 
-fn font_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
+/// The system fontconfig as fontdb loads it without `FONTCONFIG_FILE`
+/// (`load_fontconfig` in fontdb 0.23: re-check it when fontdb moves).
+fn system_fontconfig() -> FontConfig {
+    let mut fontconfig = FontConfig::default();
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    let read_global = match config_home {
+        Some(config_home) => fontconfig
+            .merge_config(&config_home.join("fontconfig/fonts.conf"))
+            .is_err(),
+        None => true,
+    };
+    if read_global {
+        let _ = fontconfig.merge_config(Path::new("/etc/fonts/local.conf"));
+    }
+    let _ = fontconfig.merge_config(Path::new("/etc/fonts/fonts.conf"));
+    fontconfig
+}
+
+fn font_roots(fontconfig: &FontConfig) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = fontconfig.dirs.iter().map(|dir| dir.path.clone()).collect();
     let data_dirs =
         std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".to_owned());
     for dir in data_dirs.split(':').filter(|dir| !dir.is_empty()) {
@@ -220,6 +247,22 @@ mod tests {
             fs::read(published.join("liberation/LiberationSans.ttf")).unwrap(),
             b"serif"
         );
+    }
+
+    #[test]
+    fn font_roots_include_a_dir_named_only_by_fontconfig() {
+        let temp = tempfile::tempdir().unwrap();
+        let fonts = temp.path().join("store-fonts");
+        fs::create_dir_all(&fonts).unwrap();
+        let config = temp.path().join("fonts.conf");
+        fs::write(
+            &config,
+            format!("<fontconfig><dir>{}</dir></fontconfig>", fonts.display()),
+        )
+        .unwrap();
+        let mut fontconfig = FontConfig::default();
+        fontconfig.merge_config(&config).unwrap();
+        assert!(font_roots(&fontconfig).contains(&fonts));
     }
 
     #[test]
