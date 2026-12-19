@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use app_base::channel_files::DownloadSource;
-use app_base::downloads::{self, DownloadKey, PartFile};
+use app_base::downloads::{self, DownloadKey, PartFile, Replacement};
 use app_base::ui_locale::tr;
 use gpui_kit::Context;
 use teams_core::FileCard;
@@ -34,10 +34,10 @@ async fn save_file(
     card: &FileCard,
     target: &Path,
     source: &DownloadSource,
-    replace: bool,
+    replacement: Option<Replacement>,
     events: &UnboundedSender<DownloadEvent>,
 ) -> Result<PathBuf, String> {
-    let mut part = PartFile::create_at(target, replace).map_err(|error| short_error(&error))?;
+    let mut part = PartFile::create_at(target, replacement).map_err(|error| short_error(&error))?;
     let write = |bytes: &[u8]| part.write(bytes);
     let progress = |percent| {
         let _ = events.send(DownloadEvent::Progress(percent));
@@ -80,6 +80,11 @@ impl AppState {
         replace: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        let replacement = if replace {
+            Replacement::confirm(&target)
+        } else {
+            None
+        };
         let source_title = selection_for(&self.sidebar, &key.conversation_id)
             .map(|selection| selection_title(&self.sidebar, &selection))
             .unwrap_or_else(|| tr("common.chat"));
@@ -111,7 +116,7 @@ impl AppState {
                         return;
                     }
                 }
-                let outcome = downloads::write_demo_file(&target, replace)
+                let outcome = downloads::write_demo_file(&target, replacement)
                     .map_err(|error| short_error(&error));
                 this.update(cx, |state, cx| state.finish_download(&key, outcome, cx))
                     .ok();
@@ -125,7 +130,7 @@ impl AppState {
         };
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
         drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &target, &source, replace, &sender).await;
+            let outcome = save_file(&engine, &card, &target, &source, replacement, &sender).await;
             let _ = sender.send(DownloadEvent::Finished(outcome));
         }));
         cx.spawn(async move |this, cx| {

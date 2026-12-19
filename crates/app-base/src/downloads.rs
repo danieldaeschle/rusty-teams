@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -408,6 +409,76 @@ pub fn numbered_name(file_name: &str, number: usize) -> String {
     format!("{}{suffix}{extension}", truncate_on_boundary(stem, budget))
 }
 
+fn numbered_os_name(file_name: &OsStr, number: usize) -> OsString {
+    if let Some(file_name) = file_name.to_str() {
+        return OsString::from(numbered_name(file_name, number));
+    }
+    numbered_raw_os_name(file_name, number)
+}
+
+#[cfg(unix)]
+fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let bytes = file_name.as_bytes();
+    let (stem, extension) = match bytes.iter().rposition(|&byte| byte == b'.') {
+        Some(dot) if dot > 0 && bytes.len() - dot <= MAX_EXTENSION_BYTES => {
+            (&bytes[..dot], &bytes[dot..])
+        }
+        _ => (bytes, &b""[..]),
+    };
+    let suffix = if number == 0 {
+        String::new()
+    } else {
+        format!(" ({number})")
+    };
+    let budget = MAX_NAME_BYTES.saturating_sub(PART_OVERHEAD + suffix.len() + extension.len());
+    let mut end = stem.len().min(budget);
+    while end > 0 && end < stem.len() && (stem[end] & 0xc0) == 0x80 {
+        end -= 1;
+    }
+    let mut out = Vec::with_capacity(end + suffix.len() + extension.len());
+    out.extend_from_slice(&stem[..end]);
+    out.extend_from_slice(suffix.as_bytes());
+    out.extend_from_slice(extension);
+    OsString::from_vec(out)
+}
+
+#[cfg(windows)]
+fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let units: Vec<u16> = file_name.encode_wide().collect();
+    let (stem, extension) = match units.iter().rposition(|&unit| unit == u16::from(b'.')) {
+        Some(dot) if dot > 0 && units.len() - dot <= MAX_EXTENSION_BYTES => {
+            (&units[..dot], &units[dot..])
+        }
+        _ => (&units[..], &[][..]),
+    };
+    let suffix: Vec<u16> = if number == 0 {
+        Vec::new()
+    } else {
+        format!(" ({number})").encode_utf16().collect()
+    };
+    let budget = MAX_NAME_BYTES.saturating_sub(PART_OVERHEAD + suffix.len() + extension.len());
+    let mut end = stem.len().min(budget);
+    if end > 0
+        && end < stem.len()
+        && (0xdc00..=0xdfff).contains(&stem[end])
+        && (0xd800..=0xdbff).contains(&stem[end - 1])
+    {
+        end -= 1;
+    }
+    let mut out = Vec::with_capacity(end + suffix.len() + extension.len());
+    out.extend_from_slice(&stem[..end]);
+    out.extend_from_slice(&suffix);
+    out.extend_from_slice(extension);
+    OsString::from_wide(&out)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
+    OsString::from(numbered_name(&file_name.to_string_lossy(), number))
+}
+
 pub fn pick_downloads_directory(download: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
     download.or(home).unwrap_or_else(std::env::temp_dir)
 }
@@ -526,9 +597,42 @@ fn reveal_command(path: &Path) -> std::process::Command {
 #[cfg(unix)]
 type FileIdentity = (u64, u64);
 #[cfg(windows)]
-type FileIdentity = (u64, u64);
+type FileIdentity = (u32, u64);
 #[cfg(not(any(unix, windows)))]
 type FileIdentity = std::time::SystemTime;
+
+/// The file a user confirmed they want to replace, identified at confirmation time.
+///
+/// On Unix the open handle keeps the original inode alive so its `(dev, ino)` identity cannot
+/// be reused by a successor before the download finishes. On Windows the volume serial and file
+/// index identify the file independently of its size.
+pub struct Replacement {
+    identity: FileIdentity,
+    #[cfg(unix)]
+    _handle: std::fs::File,
+}
+
+impl Replacement {
+    /// Captures the identity of the file currently at `target`, or `None` if it cannot be opened.
+    pub fn confirm(target: &Path) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let handle = std::fs::File::open(target).ok()?;
+            let metadata = handle.metadata().ok()?;
+            Some(Self {
+                identity: (metadata.dev(), metadata.ino()),
+                _handle: handle,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Self {
+                identity: file_identity(target)?,
+            })
+        }
+    }
+}
 
 fn file_identity(path: &Path) -> Option<FileIdentity> {
     #[cfg(unix)]
@@ -539,9 +643,16 @@ fn file_identity(path: &Path) -> Option<FileIdentity> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        let metadata = std::fs::metadata(path).ok()?;
-        Some((metadata.creation_time(), metadata.file_size()))
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let file = std::fs::File::open(path).ok()?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        Some((info.dwVolumeSerialNumber, index))
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -552,8 +663,7 @@ fn file_identity(path: &Path) -> Option<FileIdentity> {
 pub struct PartFile {
     file: tempfile::NamedTempFile,
     target: PathBuf,
-    replace: bool,
-    replace_identity: Option<FileIdentity>,
+    replacement: Option<Replacement>,
 }
 
 /// The name the save dialog proposes: the first one in `directory` that is not taken.
@@ -567,10 +677,10 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
 
 impl PartFile {
     /// Writes a uniquely named `<target>.XXXXXX.part` next to `target` (same folder, so the rename
-    /// stays on one filesystem). `finish` renames it over `target` only when `replace` is set (the
-    /// user confirmed the overwrite) and the same file is still there; otherwise it claims a free
-    /// name. Dropping it unfinished deletes it.
-    pub fn create_at(target: &Path, replace: bool) -> std::io::Result<Self> {
+    /// stays on one filesystem). `finish` renames it over `target` only when `replacement` names
+    /// the same file that is still there (the user confirmed replacing it); otherwise it claims a
+    /// free name. Dropping it unfinished deletes it.
+    pub fn create_at(target: &Path, replacement: Option<Replacement>) -> std::io::Result<Self> {
         let name = target
             .file_name()
             .ok_or_else(|| std::io::Error::other("the target has no file name"))?;
@@ -590,12 +700,10 @@ impl PartFile {
             builder.permissions(std::fs::Permissions::from_mode(0o666));
         }
         let file = builder.tempfile_in(directory)?;
-        let replace_identity = replace.then(|| file_identity(target)).flatten();
         Ok(PartFile {
             file,
             target: target.to_path_buf(),
-            replace: replace_identity.is_some(),
-            replace_identity,
+            replacement,
         })
     }
 
@@ -606,29 +714,26 @@ impl PartFile {
     /// Returns the path actually written. A target that did not exist at `create_at` is claimed
     /// with create_new, so a download that finished first is never overwritten: this one moves
     /// to the next numbered name.
+    ///
+    /// When the user confirmed replacing an existing file, `finish` checks that the same file is
+    /// still at `target` before renaming over it. There is still a narrow window between that check
+    /// and the unconditional rename: another writer replacing `target` in that window would be
+    /// overwritten. Closing it would need an atomic conditional-replace primitive.
     pub fn finish(mut self) -> std::io::Result<PathBuf> {
         self.file.flush()?;
-        if self.replace
-            && self
-                .replace_identity
-                .as_ref()
-                .is_some_and(|identity| file_identity(&self.target).as_ref() == Some(identity))
+        if let Some(replacement) = &self.replacement
+            && file_identity(&self.target).as_ref() == Some(&replacement.identity)
         {
             self.file
                 .persist(&self.target)
                 .map_err(|error| error.error)?;
             return Ok(self.target);
         }
-        let file_name = self
-            .target
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let file_name = self.target.file_name().unwrap().to_os_string();
         for number in 0usize.. {
             let candidate = self
                 .target
-                .with_file_name(numbered_name(&file_name, number));
+                .with_file_name(numbered_os_name(&file_name, number));
             // Close the claim file before persist: Windows cannot replace an open file.
             match std::fs::OpenOptions::new()
                 .write(true)
@@ -653,8 +758,11 @@ impl PartFile {
     }
 }
 
-pub fn write_demo_file(target: &Path, replace: bool) -> std::io::Result<PathBuf> {
-    let mut part = PartFile::create_at(target, replace)?;
+pub fn write_demo_file(
+    target: &Path,
+    replacement: Option<Replacement>,
+) -> std::io::Result<PathBuf> {
+    let mut part = PartFile::create_at(target, replacement)?;
     part.write(DEMO_CONTENT)?;
     part.finish()
 }
@@ -1004,7 +1112,7 @@ mod tests {
     fn part_file_is_renamed_on_finish() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
-        let mut part = PartFile::create_at(&target, false).unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"hi").unwrap();
         assert_eq!(part_files(directory.path()), 1);
         assert_eq!(part.finish().unwrap(), target);
@@ -1016,7 +1124,7 @@ mod tests {
     fn a_missing_download_folder_is_created() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("Downloads").join("a.txt");
-        let mut part = PartFile::create_at(&target, false).unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"hi").unwrap();
         assert_eq!(part.finish().unwrap(), target);
     }
@@ -1041,8 +1149,8 @@ mod tests {
         let target = directory.path().join("a.txt");
         let theirs = directory.path().join("a.txt.part");
         std::fs::write(&theirs, b"mine").unwrap();
-        let mut first = PartFile::create_at(&target, false).unwrap();
-        let mut second = PartFile::create_at(&target, false).unwrap();
+        let mut first = PartFile::create_at(&target, None).unwrap();
+        let mut second = PartFile::create_at(&target, None).unwrap();
         first.write(b"first").unwrap();
         second.write(b"second").unwrap();
         let first_path = first.finish().unwrap();
@@ -1061,7 +1169,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
-        let mut part = PartFile::create_at(&target, false).unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"hi").unwrap();
         drop(part);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
@@ -1071,7 +1179,7 @@ mod tests {
     #[test]
     fn a_failed_download_claims_no_name() {
         let directory = tempfile::tempdir().unwrap();
-        let mut part = PartFile::create_at(&directory.path().join("a.txt"), false).unwrap();
+        let mut part = PartFile::create_at(&directory.path().join("a.txt"), None).unwrap();
         part.write(b"hi").unwrap();
         drop(part);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
@@ -1082,7 +1190,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
-        let mut part = PartFile::create_at(&target, true).unwrap();
+        let replacement = Replacement::confirm(&target).unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
         part.write(b"new").unwrap();
         assert_eq!(part.finish().unwrap(), target);
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
@@ -1094,7 +1203,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
-        let mut part = PartFile::create_at(&target, false).unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"new").unwrap();
         assert_eq!(part.finish().unwrap(), directory.path().join("a (1).txt"));
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
@@ -1109,7 +1218,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
-        let mut part = PartFile::create_at(&target, true).unwrap();
+        let replacement = Replacement::confirm(&target).unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
         std::fs::remove_file(&target).unwrap();
         std::fs::write(&target, b"successor").unwrap();
         part.write(b"new").unwrap();
@@ -1122,10 +1232,12 @@ mod tests {
     }
 
     #[test]
-    fn replacement_confirmation_does_not_apply_when_target_is_gone_at_staging() {
+    fn replacement_confirmation_requires_target_at_confirmation() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
-        let mut part = PartFile::create_at(&target, true).unwrap();
+        let replacement = Replacement::confirm(&target);
+        assert!(replacement.is_none());
+        let mut part = PartFile::create_at(&target, replacement).unwrap();
         std::fs::write(&target, b"successor").unwrap();
         part.write(b"new").unwrap();
         assert_eq!(part.finish().unwrap(), directory.path().join("a (1).txt"));
@@ -1134,6 +1246,24 @@ mod tests {
             std::fs::read(directory.path().join("a (1).txt")).unwrap(),
             b"new"
         );
+    }
+
+    #[test]
+    fn confirmed_replacement_survives_target_growth() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::write(&target, b"old").unwrap();
+        let replacement = Replacement::confirm(&target).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&target)
+            .unwrap()
+            .write_all(b" more")
+            .unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
+        part.write(b"new").unwrap();
+        assert_eq!(part.finish().unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
     #[test]
@@ -1189,6 +1319,21 @@ mod tests {
             panic!("expected saved entry");
         };
         assert_eq!(path.as_os_str().as_encoded_bytes(), expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn numbered_fallback_keeps_non_utf8_basename_bytes() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let name = OsString::from_vec(vec![b'a', 0xff, b'.', b't', b'x', b't']);
+        assert_eq!(
+            numbered_os_name(&name, 0).as_bytes(),
+            &[b'a', 0xff, b'.', b't', b'x', b't']
+        );
+        assert_eq!(
+            numbered_os_name(&name, 1).as_bytes(),
+            &[b'a', 0xff, b' ', b'(', b'1', b')', b'.', b't', b'x', b't']
+        );
     }
 
     #[cfg(windows)]
