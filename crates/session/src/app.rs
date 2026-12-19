@@ -47,58 +47,45 @@ impl App {
         }
     }
 
-    /// The start URL on the same origin as `tab_url`, so waking a parked tab keeps its cache.
-    pub fn start_url_like(self, tab_url: &str) -> &'static str {
-        if let Ok(parsed) = url::Url::parse(tab_url)
-            && parsed.scheme() == "https"
+    fn tab_host(tab_url: &str) -> Option<String> {
+        let parsed = url::Url::parse(tab_url).ok()?;
+        let valid = parsed.scheme() == "https"
             && parsed.port().is_none()
             && parsed.username().is_empty()
-            && parsed.password().is_none()
-            && let Some(host) = parsed.host_str()
-        {
-            match (self, host) {
-                (App::Teams, "teams.microsoft.com") => return "https://teams.microsoft.com/",
-                (App::Teams, "teams.microsoft.com.mcas.ms") => {
-                    return "https://teams.microsoft.com.mcas.ms/";
-                }
-                (App::Teams, "gov.teams.microsoft.us") => {
-                    return "https://gov.teams.microsoft.us/";
-                }
-                (App::Teams, "dod.teams.microsoft.us") => {
-                    return "https://dod.teams.microsoft.us/";
-                }
-                _ => {}
+            && parsed.password().is_none();
+        valid
+            .then(|| parsed.host_str().map(str::to_owned))
+            .flatten()
+    }
+
+    /// The start URL on the same origin as `tab_url`, so waking a parked tab keeps its cache.
+    pub fn start_url_like(self, tab_url: &str) -> &'static str {
+        match (self, Self::tab_host(tab_url).as_deref()) {
+            (App::Teams, Some("teams.microsoft.com")) => "https://teams.microsoft.com/",
+            (App::Teams, Some("teams.microsoft.com.mcas.ms")) => {
+                "https://teams.microsoft.com.mcas.ms/"
             }
+            (App::Teams, Some("gov.teams.microsoft.us")) => "https://gov.teams.microsoft.us/",
+            (App::Teams, Some("dod.teams.microsoft.us")) => "https://dod.teams.microsoft.us/",
+            _ => self.start_url(is_mcas_url(tab_url)),
         }
-        self.start_url(is_mcas_url(tab_url))
     }
 
     /// The park URL on the same origin as `tab_url`, so parking keeps the tab's MSAL cache.
     pub fn park_url_like(self, tab_url: &str) -> &'static str {
-        if let Ok(parsed) = url::Url::parse(tab_url)
-            && parsed.scheme() == "https"
-            && parsed.port().is_none()
-            && parsed.username().is_empty()
-            && parsed.password().is_none()
-            && let Some(host) = parsed.host_str()
-        {
-            match (self, host) {
-                (App::Teams, "teams.microsoft.com") => {
-                    return "https://teams.microsoft.com/robots.txt";
-                }
-                (App::Teams, "teams.microsoft.com.mcas.ms") => {
-                    return "https://teams.microsoft.com.mcas.ms/robots.txt";
-                }
-                (App::Teams, "gov.teams.microsoft.us") => {
-                    return "https://gov.teams.microsoft.us/robots.txt";
-                }
-                (App::Teams, "dod.teams.microsoft.us") => {
-                    return "https://dod.teams.microsoft.us/robots.txt";
-                }
-                _ => {}
+        match (self, Self::tab_host(tab_url).as_deref()) {
+            (App::Teams, Some("teams.microsoft.com")) => "https://teams.microsoft.com/robots.txt",
+            (App::Teams, Some("teams.microsoft.com.mcas.ms")) => {
+                "https://teams.microsoft.com.mcas.ms/robots.txt"
             }
+            (App::Teams, Some("gov.teams.microsoft.us")) => {
+                "https://gov.teams.microsoft.us/robots.txt"
+            }
+            (App::Teams, Some("dod.teams.microsoft.us")) => {
+                "https://dod.teams.microsoft.us/robots.txt"
+            }
+            _ => self.park_url(is_mcas_url(tab_url)),
         }
-        self.park_url(is_mcas_url(tab_url))
     }
 
     pub fn is_park_url(self, url: &str) -> bool {

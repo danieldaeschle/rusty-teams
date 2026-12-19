@@ -14,6 +14,7 @@ use session::{App, Method, Request, Scope, Session};
 use tokio::sync::Mutex;
 use url::Url;
 
+use crate::links::{AMS_OBJECT_HOSTS, LINK_PROXY_HOSTS};
 use crate::presence::{PresenceEndpoint, endpoint_from_answer};
 use crate::realtime::is_trouter_host;
 
@@ -49,23 +50,6 @@ const CHATSVC_SERVICE_HOSTS: [HostRule; 8] = [
     HostRule::Exact("dod.teams.microsoft.us"),
     HostRule::Domain("ng.msg.teams.microsoft.com"),
     HostRule::Domain("ng.msg.teams.microsoft.us"),
-];
-
-const AMS_SERVICE_HOSTS: [HostRule; 9] = [
-    HostRule::Domain("asyncgw.teams.microsoft.com"),
-    HostRule::Domain("asyncgw.teams.microsoft.us"),
-    HostRule::Domain("asm.skype.com"),
-    HostRule::Domain("asm.skype.us"),
-    HostRule::Domain("ams.gcc.teams.microsoft.com"),
-    HostRule::Domain("ams.teams.microsoft.com"),
-    HostRule::Domain("ams.teams.microsoft.us"),
-    HostRule::Domain("ams.gov.teams.microsoft.us"),
-    HostRule::Domain("ams.dod.teams.microsoft.us"),
-];
-
-const ASYNCGW_HOSTS: [HostRule; 2] = [
-    HostRule::Domain("asyncgw.teams.microsoft.com"),
-    HostRule::Domain("asyncgw.teams.microsoft.us"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,8 +137,12 @@ impl DiscoveredFields {
         self.middle_tier.is_none()
             && self.csa.is_none()
             && self.chatsvc.is_none()
-            && self.presence.is_none()
+            && self.nss.is_none()
+            && self.fabric.is_none()
             && self.ams.is_none()
+            && self.urlp.is_none()
+            && self.registrar.is_none()
+            && self.presence.is_none()
             && self.trouter_host.is_none()
     }
 
@@ -168,17 +156,17 @@ impl DiscoveredFields {
     }
 
     fn merge_over(self, previous: &DiscoveredFields) -> DiscoveredFields {
-        // Keep already-discovered fields stable so retries for missing services never
-        // mutate an active presence or Trouter route out from under a running client.
+        // Newer explicit service bases replace earlier inferred ones, while active
+        // stateful routes (presence, trouter_host) stay pinned once discovered.
         DiscoveredFields {
-            middle_tier: previous.middle_tier.clone().or(self.middle_tier),
-            csa: previous.csa.clone().or(self.csa),
-            chatsvc: previous.chatsvc.clone().or(self.chatsvc),
-            nss: previous.nss.clone().or(self.nss),
-            fabric: previous.fabric.clone().or(self.fabric),
-            ams: previous.ams.clone().or(self.ams),
-            urlp: previous.urlp.clone().or(self.urlp),
-            registrar: previous.registrar.clone().or(self.registrar),
+            middle_tier: self.middle_tier.or_else(|| previous.middle_tier.clone()),
+            csa: self.csa.or_else(|| previous.csa.clone()),
+            chatsvc: self.chatsvc.or_else(|| previous.chatsvc.clone()),
+            nss: self.nss.or_else(|| previous.nss.clone()),
+            fabric: self.fabric.or_else(|| previous.fabric.clone()),
+            ams: self.ams.or_else(|| previous.ams.clone()),
+            urlp: self.urlp.or_else(|| previous.urlp.clone()),
+            registrar: self.registrar.or_else(|| previous.registrar.clone()),
             presence: previous.presence.clone().or(self.presence),
             trouter_host: previous.trouter_host.clone().or(self.trouter_host),
         }
@@ -266,9 +254,13 @@ async fn discover(session: &Session) -> Option<DiscoveredFields> {
     {
         return Some(discovered);
     }
-    // Fallback only for commercial-origin tabs (e.g. GCC Moderate tabs on teams.cloud.microsoft
-    // that hit CORS on teams.microsoft.com): never send sovereign-cloud tokens to commercial hosts.
-    if answer.get("commercialOrigin").and_then(Value::as_bool) != Some(true) {
+    // Fallback only for commercial-origin tabs on network/CORS (status 0) or 401
+    // (e.g. GCC Moderate tabs on teams.cloud.microsoft): never send sovereign-cloud tokens
+    // to commercial hosts, and don't fall back on 5xx server errors.
+    let status = answer.get("status").and_then(Value::as_u64).unwrap_or(0);
+    if answer.get("commercialOrigin").and_then(Value::as_bool) != Some(true)
+        || !matches!(status, 0 | 401)
+    {
         return None;
     }
     let fallback = session
@@ -292,22 +284,28 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
     }
     let str_field = |key: &str| object.get(key).and_then(Value::as_str);
 
-    let middle_tier = str_field("middleTierAfd")
-        .or_else(|| str_field("middleTier"))
-        .and_then(|raw| clean_service_url(raw, &TEAMS_FRONT_HOSTS))
+    let middle_tier = ["middleTierAfd", "middleTier"]
+        .into_iter()
+        .filter_map(str_field)
+        .find_map(|raw| clean_service_url(raw, &TEAMS_FRONT_HOSTS))
         .map(|url| strip_suffix_ci(&url, "/beta"));
 
-    let csa_direct = str_field("chatServiceAggregator")
-        .or_else(|| str_field("teamsAndChannelsService"))
-        .or_else(|| str_field("csaAfd"))
-        .or_else(|| str_field("csa"))
-        .and_then(|raw| clean_service_url(raw, &CHATSVC_SERVICE_HOSTS))
-        .map(|url| strip_suffix_ci(&url, "/api/v1/teams"))
-        .map(|url| strip_suffix_ci(&url, "/api/v1"));
+    let csa_direct = [
+        "chatServiceAggregator",
+        "teamsAndChannelsService",
+        "csaAfd",
+        "csa",
+    ]
+    .into_iter()
+    .filter_map(str_field)
+    .find_map(|raw| clean_service_url(raw, &CHATSVC_SERVICE_HOSTS))
+    .map(|url| strip_suffix_ci(&url, "/api/v1/teams"))
+    .map(|url| strip_suffix_ci(&url, "/api/v1"));
 
-    let chatsvc = str_field("chatServiceAfd")
-        .or_else(|| str_field("chatService"))
-        .and_then(|raw| clean_service_url(raw, &CHATSVC_SERVICE_HOSTS))
+    let chatsvc = ["chatServiceAfd", "chatService"]
+        .into_iter()
+        .filter_map(str_field)
+        .find_map(|raw| clean_service_url(raw, &CHATSVC_SERVICE_HOSTS))
         .map(|url| strip_suffix_ci(&url, "/v1"));
 
     let presence_answer = json!({
@@ -316,12 +314,12 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
     });
     let presence = endpoint_from_answer(&presence_answer);
 
-    let ams_v2 = str_field("amsV2").and_then(|raw| clean_origin_url(raw, &AMS_SERVICE_HOSTS));
-    let ams_v1 = str_field("ams").and_then(|raw| clean_origin_url(raw, &AMS_SERVICE_HOSTS));
+    let ams_v2 = str_field("amsV2").and_then(|raw| clean_origin_url(raw, &AMS_OBJECT_HOSTS));
+    let ams_v1 = str_field("ams").and_then(|raw| clean_origin_url(raw, &AMS_OBJECT_HOSTS));
     let ams = ams_v2.clone().or(ams_v1);
 
     let urlp = str_field("urlPreview")
-        .and_then(|raw| clean_service_url(raw, &ASYNCGW_HOSTS))
+        .and_then(|raw| clean_service_url(raw, &LINK_PROXY_HOSTS))
         .map(|url| strip_suffix_ci(&url, "/info"))
         .and_then(|url| {
             if url.ends_with("/urlp/v1/url") {
@@ -335,7 +333,7 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
         .or_else(|| {
             ams_v2
                 .as_deref()
-                .filter(|raw| trusted_https_url(raw, &ASYNCGW_HOSTS).is_some())
+                .filter(|raw| trusted_https_url(raw, &LINK_PROXY_HOSTS).is_some())
                 .map(|base| format!("{base}/urlp/v1/url"))
         });
 
@@ -430,10 +428,11 @@ fn clean_service_url(raw: &str, rules: &[HostRule]) -> Option<String> {
 }
 
 fn strip_suffix_ci(value: &str, suffix: &str) -> String {
-    if value.len() >= suffix.len()
-        && value[value.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-    {
-        value[..value.len() - suffix.len()].to_owned()
+    let Some(split) = value.len().checked_sub(suffix.len()) else {
+        return value.to_owned();
+    };
+    if value.is_char_boundary(split) && value[split..].eq_ignore_ascii_case(suffix) {
+        value[..split].to_owned()
     } else {
         value.to_owned()
     }
@@ -668,8 +667,11 @@ mod tests {
         // Missing trouter_host keeps retry eligibility.
         assert!(!first.is_complete());
 
-        // A retry that omits earlier fields but adds trouter_host merges over previously discovered fields.
+        // A retry that omits earlier fields but adds trouter_host merges over previously discovered fields,
+        // and explicit service bases replace earlier inferred ones while active presence stays pinned.
         let second = discover_from_region_gtms(&json!({
+            "chatServiceAggregator": "https://teams.microsoft.com/api/csa/amer",
+            "unifiedPresence": "https://other.presence.teams.microsoft.com/",
             "calling_trouterUrl": "https://go-gcc.trouter.teams.microsoft.com/v4/c"
         }))
         .unwrap();
@@ -680,6 +682,7 @@ mod tests {
             endpoints.middle_tier,
             "https://teams.microsoft.com/api/mt/gcc"
         );
+        assert_eq!(endpoints.csa, "https://teams.microsoft.com/api/csa/amer");
         assert_eq!(
             endpoints.presence.resource,
             "https://presence.gcc.teams.microsoft.com"
@@ -696,6 +699,25 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[test]
+    fn falls_back_to_secondary_keys_when_primary_key_is_empty_or_unrecognized() {
+        let gtms = json!({
+            "middleTierAfd": "",
+            "middleTier": "https://teams.microsoft.com/api/mt/gcc",
+            "chatServiceAggregator": "https://chatsvcagg.teams.microsoft.com/api/v1",
+            "teamsAndChannelsService": "https://teams.microsoft.com/api/csa/gcc/api/v1/teams",
+            "chatServiceAfd": "not a url",
+            "chatService": "https://gcc.ng.msg.teams.microsoft.com/v1"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.middle_tier,
+            "https://teams.microsoft.com/api/mt/gcc"
+        );
+        assert_eq!(endpoints.csa, "https://teams.microsoft.com/api/csa/gcc");
+        assert_eq!(endpoints.chatsvc, "https://gcc.ng.msg.teams.microsoft.com");
     }
 
     #[test]

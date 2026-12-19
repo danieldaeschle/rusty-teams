@@ -44,7 +44,13 @@ fn app_origins(start_urls: &[String]) -> Vec<String> {
         }
         for origin in app.origins() {
             if origin.ends_with(".microsoft.us")
-                && !start_urls.iter().any(|url| url.starts_with(origin))
+                && !start_urls.iter().any(|url| {
+                    url::Url::parse(url).ok().is_some_and(|parsed| {
+                        parsed.scheme() == "https"
+                            && parsed.port().is_none()
+                            && parsed.host_str() == origin.strip_prefix("https://")
+                    })
+                })
             {
                 continue;
             }

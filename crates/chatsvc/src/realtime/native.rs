@@ -465,6 +465,18 @@ impl NativeTrouter {
     }
 
     async fn connect(&mut self) -> Result<Connection, ConnectStop> {
+        if self.registered_at.is_none()
+            && self.retry > 0
+            && self.config.discover_host
+            && let Ok((host, registrar)) = timeout(
+                CONNECT_TIMEOUT,
+                super::host::resolve(&self.session, &self.config),
+            )
+            .await
+        {
+            self.host = host;
+            self.registrar = registrar;
+        }
         let token = match self.token().await {
             Ok(token) => token,
             Err(error) => {

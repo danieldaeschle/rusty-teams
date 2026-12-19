@@ -11,11 +11,10 @@ use crate::error::{Error, Result};
 use crate::messages::{ConversationRef, MessageTransport, Messages, encode, ensure_success};
 
 const URLP_BASE: &str = "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url";
-pub const LINK_PROXY_HOST_SUFFIX: &str = ".asyncgw.teams.microsoft.com";
 const LIST_VIEW: &str = "msnp24Equivalent";
 const HOSTED_CONTENTS_SEGMENT: &str = "/hostedContents/";
 const HOSTED_URL_KEY: &str = ",url=";
-const LINK_PROXY_HOSTS: [HostRule; 2] = [
+pub(crate) const LINK_PROXY_HOSTS: [HostRule; 2] = [
     HostRule::Domain("asyncgw.teams.microsoft.com"),
     HostRule::Domain("asyncgw.teams.microsoft.us"),
 ];
@@ -28,7 +27,7 @@ const AMS_HOSTS: [HostRule; 7] = [
     HostRule::Domain("ams.gov.teams.microsoft.us"),
     HostRule::Domain("ams.dod.teams.microsoft.us"),
 ];
-const AMS_OBJECT_HOSTS: [HostRule; 9] = [
+pub(crate) const AMS_OBJECT_HOSTS: [HostRule; 9] = [
     AMS_HOSTS[0],
     AMS_HOSTS[1],
     AMS_HOSTS[2],
