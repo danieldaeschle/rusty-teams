@@ -327,10 +327,13 @@ fn event_id(event: &Event, epoch: &str) -> String {
             ..
         } => format!("teams:message:{conversation_id}:{message_id}"),
         EventKind::ProposalResolved { proposal_id, .. } => {
-            format!("teams:proposal:{proposal_id}")
+            format!("teams:proposal:{proposal_id}:{epoch}:{}", event.seq)
         }
         EventKind::ReactionResolved { proposal_id, .. } => {
-            format!("teams:reaction-proposal:{proposal_id}")
+            format!(
+                "teams:reaction-proposal:{proposal_id}:{epoch}:{}",
+                event.seq
+            )
         }
         _ => format!("teams:{}:{}", epoch, event.seq),
     }
@@ -469,8 +472,9 @@ pub fn poll_result_for(
     let next_seq = if has_more {
         matching[limit - 1].seq
     } else {
-        raw_next
+        matching.last().map_or(since, |event| event.seq)
     };
+    let _ = raw_next;
     matching.truncate(limit);
     Ok(poll_result(
         matching,
@@ -760,6 +764,70 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(invalid.code, ErrorCode::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn channel_only_access_does_not_expose_denied_chats() {
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        store
+            .upsert_chats(&[store::ChatRecord {
+                id: "chat-1".into(),
+                kind: "group".into(),
+                title: "Hidden chat".into(),
+                ..store::ChatRecord::default()
+            }])
+            .unwrap();
+        store
+            .upsert_teams(&[store::TeamRecord {
+                id: "team-1".into(),
+                name: "Team".into(),
+            }])
+            .unwrap();
+        store
+            .upsert_channels(&[store::ChannelRecord {
+                id: "chan-1".into(),
+                team_id: "team-1".into(),
+                name: "General".into(),
+                membership_type: None,
+                last_message_at: None,
+                unread: false,
+            }])
+            .unwrap();
+        let policy = crate::AgentPolicy {
+            enabled: true,
+            chats: crate::Access::None,
+            channels: crate::Access::All,
+            ..crate::AgentPolicy::default()
+        };
+        let (ui, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let hub = AgentHub::new(store, policy, ui);
+        let start = hub.events_cursor();
+        hub.message_arrived("chat-1", "m-chat", false, Utc::now(), None, "secret");
+        hub.message_arrived("chan-1", "m-chan", false, Utc::now(), None, "channel");
+        let result = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "cursor": cursor_from_seq(hub.events_epoch(), start)
+            }),
+            Utc::now(),
+        )
+        .unwrap()
+        .0;
+        let events = result["events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["data"]["conversation_id"], "chan-1");
+        let hidden = poll_result_for(
+            &hub,
+            &json!({
+                "name": "teams.message_received",
+                "arguments": {"conversation_id": "chat-1"},
+                "cursor": cursor_from_seq(hub.events_epoch(), start)
+            }),
+            Utc::now(),
+        )
+        .unwrap_err();
+        assert_eq!(hidden.code, ErrorCode(FORBIDDEN_CODE));
     }
 
     #[test]
