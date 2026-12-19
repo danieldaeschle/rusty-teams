@@ -193,6 +193,9 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     fn refresh_recent(&self, conversation_ids: Vec<String>) -> SourceFuture<'_, ()>;
 
+    /// The meetings that overlap `start..end`, including one that began before `start` or ends
+    /// after `end`, as the Teams calendar view returns them. `list_meetings` relies on this to see
+    /// the neighbours of a listed meeting.
     fn calendar(
         &self,
         _start: DateTime<Utc>,

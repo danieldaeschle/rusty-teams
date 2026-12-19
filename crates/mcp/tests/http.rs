@@ -220,6 +220,9 @@ impl TeamsSource for FakeSource {
             // A short occurrence, then a long one that starts five minutes after it ends.
             meeting_between(14, "Sprint review", (9, 30), (10, 25)),
             meeting_between(14, "Sprint review workshop", (10, 30), (18, 0)),
+            // A long occurrence that began more than the reach before the next one.
+            meeting_between(15, "Sprint review marathon", (0, 0), (9, 25)),
+            meeting_between(15, "Sprint review", (9, 30), (10, 30)),
         ];
         let too_wide = self.calendar_limit.is_some_and(|limit| end - start > limit);
         Box::pin(async move {
@@ -228,7 +231,8 @@ impl TeamsSource for FakeSource {
             }
             Ok(meetings
                 .into_iter()
-                .filter(|meeting| meeting.start >= start && meeting.start < end)
+                // Like the Teams calendar view: every meeting that overlaps the interval.
+                .filter(|meeting| meeting.start < end && meeting.end > start)
                 .collect())
         })
     }
@@ -1328,6 +1332,35 @@ async fn list_meetings_reads_neighbours_from_the_start_of_a_meeting_that_began_e
     assert_eq!(body["meetings"][0]["title"], "Sprint review workshop");
     assert_eq!(body["meetings"][0]["has_transcript"], false);
     assert_eq!(body["meetings"][0]["recording_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn list_meetings_sees_a_neighbour_that_began_before_the_read() {
+    let harness = Harness::start_with(true, true, true).await;
+    store_recordings(
+        &harness.store,
+        // Began at 9:20, in the long occurrence, ten minutes before the next one.
+        &[recording_event_lasting(
+            MEETING_CHAT,
+            "m0",
+            Utc.with_ymd_and_hms(2026, 10, 15, 9, 30, 0).unwrap(),
+            600,
+        )],
+    );
+    let client = harness.client().await;
+    // The read starts at 3:00, after the long occurrence began: the calendar still returns it
+    // because it overlaps, so the recording stays with it.
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-15T09:30:00Z", "end": "2026-10-15T10:30:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["title"], "Sprint review");
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
 }
 
 #[tokio::test]
