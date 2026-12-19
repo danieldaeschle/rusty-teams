@@ -3517,6 +3517,9 @@ mod tests {
                 assert!(state.call_chat_target().is_none());
                 let started =
                     |message_id: &str, organizer: Option<&str>| calling::meeting::LiveMeeting {
+                        subject: None,
+                        started_at: None,
+                        attendance: Default::default(),
                         thread_id: channel.into(),
                         message_id: Some(message_id.into()),
                         conversation_url: None,
