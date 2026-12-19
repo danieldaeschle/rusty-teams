@@ -300,6 +300,8 @@ settings:
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
     color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"
+    sharepoint_folder_colors: "Використовувати кольори папок SharePoint"
+    sharepoint_folder_colors_detail: "Відображати кольори, задані в SharePoint, якщо вони доступні, інакше використовувати колір теми"
     theme: Тема
     theme_detail: Тема для Teams
     theme_detail_locked_light: Ця колірна схема завжди світла. Висока контрастність і далі діє

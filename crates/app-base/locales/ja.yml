@@ -282,6 +282,8 @@ settings:
   appearance:
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
+    sharepoint_folder_colors: "SharePoint のフォルダーの色を使用する"
+    sharepoint_folder_colors_detail: "SharePoint で設定された色を使用できる場合は表示し、それ以外はテーマの色を使用します"
     theme: テーマ
     theme_detail: Teams で使うテーマ
     theme_follow_os: オペレーティング システムのテーマに従う

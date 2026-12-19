@@ -8,6 +8,7 @@ const APP_ICON_KEY: &str = "app_icon";
 const THEME_KEY: &str = "theme";
 const ZOOM_KEY: &str = "zoom";
 const FONT_KEY: &str = "font";
+const SHAREPOINT_FOLDER_COLORS_KEY: &str = "sharepoint_folder_colors";
 pub const ZOOM_STEPS: [f32; 14] = [
     0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3., 4.,
 ];
@@ -157,6 +158,7 @@ pub struct AppearanceSettings {
     pub theme: ThemeChoice,
     pub zoom: f32,
     pub font: FontChoice,
+    pub sharepoint_folder_colors: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -168,6 +170,7 @@ impl Default for AppearanceSettings {
             theme: ThemeChoice::default(),
             zoom: DEFAULT_ZOOM,
             font: FontChoice::default(),
+            sharepoint_folder_colors: false,
         }
     }
 }
@@ -239,12 +242,13 @@ pub fn save(store: &Store, settings: &AppearanceSettings) {
 
 fn serialize(settings: &AppearanceSettings) -> String {
     format!(
-        "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{FONT_KEY}={}",
+        "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{FONT_KEY}={}\n{SHAREPOINT_FOLDER_COLORS_KEY}={}",
         settings.pending_scheme.unwrap_or(settings.color_scheme.id),
         settings.app_icon.key(),
         settings.theme.key(),
         settings.zoom,
-        settings.font.key()
+        settings.font.key(),
+        settings.sharepoint_folder_colors
     )
 }
 
@@ -268,6 +272,9 @@ fn parse(text: &str) -> AppearanceSettings {
                 if let Some(choice) = ThemeChoice::from_key(value) {
                     settings.theme = choice;
                 }
+            }
+            Some((SHAREPOINT_FOLDER_COLORS_KEY, value)) => {
+                settings.sharepoint_folder_colors = value == "true";
             }
             Some((ZOOM_KEY, value)) => {
                 if let Ok(zoom) = value.parse::<f32>() {
@@ -296,6 +303,7 @@ mod tests {
         assert_eq!(settings.app_icon, AppIcon::RustyTeams);
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert_eq!(settings.zoom, 1.);
+        assert!(!settings.sharepoint_folder_colors);
     }
 
     #[test]
@@ -307,6 +315,7 @@ mod tests {
             theme: ThemeChoice::FollowOperatingSystem,
             zoom: 1.25,
             font: FontChoice::System,
+            sharepoint_folder_colors: true,
         };
         assert_eq!(parse(&serialize(&settings)), settings);
     }
@@ -357,6 +366,7 @@ mod tests {
             theme: ThemeChoice::Light,
             zoom: 0.9,
             font: FontChoice::System,
+            sharepoint_folder_colors: true,
         };
         save(&store, &changed);
         assert_eq!(load(&store), changed);
@@ -367,6 +377,8 @@ mod tests {
         let settings = parse("color_scheme=teams\napp_icon=rusty-teams");
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert_eq!(settings.zoom, DEFAULT_ZOOM);
+        assert!(!settings.sharepoint_folder_colors);
+        assert!(!parse("sharepoint_folder_colors=invalid").sharepoint_folder_colors);
         assert_eq!(parse("zoom=1.3").zoom, 1.25);
     }
 

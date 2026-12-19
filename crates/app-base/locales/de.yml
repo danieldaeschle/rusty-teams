@@ -300,6 +300,8 @@ settings:
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
     color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
+    sharepoint_folder_colors: "SharePoint-Ordnerfarben verwenden"
+    sharepoint_folder_colors_detail: "Die in SharePoint festgelegten Farben anzeigen, sofern verfügbar, sonst die Designfarbe verwenden"
     theme: Design
     theme_detail: Das Design für Teams
     theme_detail_locked_light: Dieses Farbschema ist immer hell. Hoher Kontrast gilt weiterhin

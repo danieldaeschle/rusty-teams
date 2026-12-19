@@ -2,7 +2,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::rows::{Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled};
+use super::rows::{
+    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled, toggle_row,
+};
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
@@ -105,6 +107,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             font_choices,
         ),
     );
+    let folder_colors_app = app.clone();
     v_flex()
         .w_full()
         .child(caption(&tr("settings.caption.language")))
@@ -139,6 +142,20 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             scheme_detail,
             scheme_tiles,
         ))
+        .child(
+            toggle_row(
+                "settings-sharepoint-folder-colors",
+                tr("settings.appearance.sharepoint_folder_colors"),
+                tr("settings.appearance.sharepoint_folder_colors_detail"),
+                theme::text_muted(),
+                current.sharepoint_folder_colors,
+            )
+            .on_click(move |_, _, cx| {
+                let store = folder_colors_app.read(cx).store.clone();
+                let enabled = active_appearance::current(cx).sharepoint_folder_colors;
+                active_appearance::set_sharepoint_folder_colors(!enabled, &store, cx);
+            }),
+        )
 }
 
 fn choice_group(
