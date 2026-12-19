@@ -8,7 +8,7 @@ use crate::connection_banner::BannerText;
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
 
-const BANNER_HEIGHT: f32 = 32.;
+pub(crate) const BANNER_HEIGHT: f32 = 32.;
 const BANNER_TEXT_SIZE: f32 = 12.;
 const BANNER_ICON_SIZE: f32 = 14.;
 

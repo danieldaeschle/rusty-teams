@@ -1,5 +1,6 @@
 pub(crate) mod chat_list_resize;
 mod meeting_banner;
+pub(crate) use meeting_banner::MEETING_BANNER_HEIGHT;
 pub(crate) mod rail_flyout;
 mod team_keys;
 

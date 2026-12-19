@@ -11,6 +11,9 @@ use crate::i18n::tr;
 use crate::theme;
 use crate::views::{avatar::person_avatar, widgets::symbol};
 
+/// The live meeting strip between the title bar (or the connection banner) and the islands.
+pub(crate) const MEETING_BANNER_HEIGHT: f32 = 34.;
+
 pub(super) struct MeetingBanner {
     state: Entity<AppState>,
     tick: Option<Task<()>>,
@@ -95,7 +98,7 @@ impl Render for MeetingBanner {
         h_flex()
             .debug_selector(|| "shell/live-meeting".into())
             .flex_none()
-            .h(px(34.))
+            .h(px(MEETING_BANNER_HEIGHT))
             .px(px(12.))
             .gap(px(12.))
             .bg(theme::bubble_own())

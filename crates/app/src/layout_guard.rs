@@ -1135,7 +1135,9 @@ pub(crate) mod frames {
     }
 
     /// Checks the account group at each size: inside the rail, below the app items, the window's
-    /// org visible, and "more" exactly where `more` says the icons do not all fit.
+    /// org visible, and "more" exactly where `more` says the icons do not all fit. A narrow
+    /// window folds the rail: the group is checked in the menu button's flyout, which stays open
+    /// when "more" is pressed.
     fn check_account_rail(
         cx: &mut TestAppContext,
         handle: gpui_kit::AnyWindowHandle,
@@ -1152,14 +1154,26 @@ pub(crate) mod frames {
         visual.run_until_parked();
         visual.update(|window, cx| window.render_frame(cx));
         std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+        use crate::views::shell::rail_flyout::{RAIL_FLYOUT_TAG, SHOW_APPS_TAG};
         for &(width, height, more) in sizes {
             visual.simulate_resize(size(px(width), px(height)));
             let window = Bounds {
                 origin: point(px(0.), px(0.)),
                 size: size(px(width), px(height)),
             };
+            let folded = app_ui_kit::layout::rail_collapsed(width);
+            if folded {
+                collect(&mut visual, Some(SHOW_APPS_TAG));
+                if visual.debug_bounds(RAIL_FLYOUT_TAG).is_none() {
+                    let button = visual.debug_bounds(SHOW_APPS_TAG).expect("menu button");
+                    visual.simulate_click(button.center(), Default::default());
+                }
+            }
             let tags = collect(&mut visual, Some(rail::ACCOUNTS_SHOWN_TAG));
             let mut expected = GUARDED.to_vec();
+            if folded {
+                expected.push(RAIL_FLYOUT_TAG);
+            }
             expected.extend([
                 rail::APPS_TAG,
                 rail::ACCOUNTS_TAG,
@@ -1211,6 +1225,24 @@ pub(crate) mod frames {
                 shown.top() >= group.top() && shown.top() >= apps.bottom(),
                 "{width}x{height}: shown inside the group, under the apps"
             );
+            if folded && more {
+                let flyout = bounds_of(RAIL_FLYOUT_TAG).expect("the flyout");
+                assert!(
+                    contains(flyout, rail_bounds),
+                    "{width}x{height}: rail {} leaves the flyout {}",
+                    describe(rail_bounds),
+                    describe(flyout)
+                );
+                let button = bounds_of(rail::ACCOUNTS_MORE_TAG).expect("more");
+                visual.simulate_click(button.center(), Default::default());
+                collect(&mut visual, None);
+                assert!(
+                    visual.debug_bounds(RAIL_FLYOUT_TAG).is_some(),
+                    "{width}x{height}: \"more\" keeps the flyout open for its menu"
+                );
+                visual.simulate_keystrokes("escape");
+                collect(&mut visual, None);
+            }
         }
     }
 
@@ -1218,13 +1250,18 @@ pub(crate) mod frames {
     fn the_account_group_sits_at_the_bottom_of_the_rail_below_the_apps(cx: &mut TestAppContext) {
         let names = ["layout-guard-rail-one", "layout-guard-rail-two"];
         let handle = mount_accounts(cx, &names, true, (1, 0));
-        // At 480 high the app items leave 91 px below the group's line: two icons with the
-        // separator between the accounts need 99, so the shown one stays beside "more".
+        // At 480 high the demo's live meeting strip and the app items leave 57 px below the
+        // group's line (51 in the folded rail's flyout): too little for an icon beside "more",
+        // so the shown one stays alone.
         check_account_rail(
             cx,
             handle,
             1.,
-            &[(640., 480., true), (800., 480., true), (1280., 800., false)],
+            &[
+                (640., 480., false),
+                (800., 480., false),
+                (1280., 800., false),
+            ],
         );
     }
 
@@ -1245,6 +1282,7 @@ pub(crate) mod frames {
             1.,
             &[
                 (640., 480., true),
+                (700., 800., true),
                 (800., 480., true),
                 (1280., 800., true),
                 (1920., 1080., false),

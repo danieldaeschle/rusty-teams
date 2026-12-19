@@ -653,6 +653,11 @@ impl MainRoot {
                         shell
                     }
                 };
+                // A switch from the folded rail's flyout leaves it closed for the next visit.
+                if shell != self.shown {
+                    self.shown
+                        .update(cx, |shown, cx| shown.close_rail_flyout(cx));
+                }
                 self.shown = shell;
                 cx.notify();
             }

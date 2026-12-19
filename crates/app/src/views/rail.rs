@@ -9,6 +9,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::connection_banner::BANNER_HEIGHT;
+use super::shell::MEETING_BANNER_HEIGHT;
 use super::shortcuts::keys_for_label;
 use super::sidebar::{SidebarTab, SidebarView};
 use super::status_menu::{MENU_WIDTH, switch_row};
@@ -24,7 +26,7 @@ use crate::sidebar_model::{any_unread_channel, unread_chat_count};
 use crate::theme;
 use app_base::accounts::Slot;
 use app_base::orgs::Org;
-use app_ui_kit::layout::{ISLAND_GAP, RAIL_ITEM_WIDTH, RAIL_WIDTH};
+use app_ui_kit::layout::{ISLAND_GAP, RAIL_ITEM_WIDTH, RAIL_WIDTH, rail_collapsed};
 
 const ITEM_HEIGHT: f32 = 52.;
 const ITEM_GAP: f32 = 2.;
@@ -165,9 +167,8 @@ const ACCOUNT_SEPARATOR_WIDTH: f32 = 24.;
 const ACCOUNT_SEPARATOR_SPACE: f32 = 2. * ACCOUNT_SEPARATOR_INSET + 1.;
 const SIGN_IN_SIZE: f32 = 14.;
 const SIGN_IN_ICON_SIZE: f32 = 10.;
-/// The connection banner above the islands: `BANNER_HEIGHT` in `views/connection_banner.rs` and
-/// the gap below it.
-const BANNER_SPACE: f32 = 32. + ISLAND_GAP;
+/// The connection banner above the islands and the gap below it.
+const BANNER_SPACE: f32 = BANNER_HEIGHT + ISLAND_GAP;
 
 /// What an account group icon shows when clicked. Accounts go by their slot, not their place in
 /// the list: a menu open while an account goes must not pick its neighbour.
@@ -289,12 +290,13 @@ fn org_label(org: &Org) -> String {
     }
 }
 
-/// The room the account group has: the rail below the title bar and the connection banner,
-/// above the islands' bottom gap, less the app items. Known before layout, so the group needs
-/// no measuring frame.
-fn group_height(window_height: f32, banner: bool, app_items: usize) -> f32 {
-    let banner = if banner { BANNER_SPACE } else { 0. };
-    let rail = window_height - TITLE_BAR_HEIGHT - banner - ISLAND_GAP;
+/// The room the account group has: the rail below the title bar and the banners `above` the
+/// islands, above the islands' bottom gap, less the app items. A `folded` rail sits in the
+/// title bar menu's flyout, which keeps a gap above it too. Known before layout, so the group
+/// needs no measuring frame.
+fn group_height(window_height: f32, above: f32, folded: bool, app_items: usize) -> f32 {
+    let flyout = if folded { ISLAND_GAP } else { 0. };
+    let rail = window_height - TITLE_BAR_HEIGHT - above - ISLAND_GAP - flyout;
     let apps = app_items as f32 * ITEM_HEIGHT + app_items.saturating_sub(1) as f32 * ITEM_GAP;
     rail - apps
 }
@@ -541,6 +543,9 @@ fn rail_event(event: &AppEvent) -> bool {
             | AppEvent::Activity
             | AppEvent::Selection
             | AppEvent::Refresh
+            // The live meeting strip above the islands takes room from the account group.
+            | AppEvent::LiveMeeting
+            | AppEvent::Call
     )
 }
 
@@ -705,6 +710,8 @@ fn more_icon(icons: &[AccountIcon], hidden: &[usize]) -> AnyElement {
         .flex_none()
         .w(px(RAIL_ITEM_WIDTH))
         .h(px(ACCOUNT_SLOT_HEIGHT))
+        // The folded rail's flyout closes on a release inside it: the menu opens instead.
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             Button::new("rail-accounts-more")
                 .ghost()
@@ -741,12 +748,27 @@ fn more_menu(popup: PopupMenu, rows: &[AccountIcon]) -> PopupMenu {
     popup
 }
 
+/// The height of the banners the shell shows above the islands.
+fn banners_above(state: &AppState) -> f32 {
+    let connection = if state.connection_banner_text().is_some() {
+        BANNER_SPACE
+    } else {
+        0.
+    };
+    let meeting = if state.meeting_banner().is_some() {
+        MEETING_BANNER_HEIGHT
+    } else {
+        0.
+    };
+    connection + meeting
+}
+
 impl Render for RailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.sidebar.read(cx).tab();
         let activity_unread = self.activity.read(cx).feed().bell_count()
             + crate::agent_api::unseen_proposal_count(cx);
-        let (unread_chats, channel_dot, calendar, show_channels, calls, show_agents, banner) = {
+        let (unread_chats, channel_dot, calendar, show_channels, calls, show_agents, above) = {
             let state = self.state.read(cx);
             let caps = state.mode.capabilities();
             (
@@ -756,7 +778,7 @@ impl Render for RailView {
                 caps.teams_and_channels,
                 caps.calls(),
                 caps.mcp_agents,
-                state.connection_banner_text().is_some(),
+                banners_above(state),
             )
         };
         let agents = if show_agents {
@@ -786,9 +808,11 @@ impl Render for RailView {
             .flex_none()
             .items_center()
             .pt(px(0.));
+        let viewport = window.viewport_size();
         let height = group_height(
-            f32::from(window.viewport_size().height),
-            banner,
+            f32::from(viewport.height),
+            above,
+            rail_collapsed(f32::from(viewport.width)),
             items.len(),
         );
         let items = items.iter().map(|item| self.item(item, item.tab == active));
@@ -817,9 +841,9 @@ mod tests {
 
     use super::{
         ACCOUNT_SEPARATOR_SPACE, ACCOUNT_SLOT_GAP, ACCOUNT_SLOT_HEIGHT, AccountIcon, AccountTarget,
-        IconFace, RailBadge, SEPARATOR_SPACE, SHADE_STEPS, account_icons, column_height,
-        count_badge_for, display_label, fit_icons, group_height, rail_items, separates, tile_color,
-        tooltip_text,
+        BANNER_SPACE, IconFace, MEETING_BANNER_HEIGHT, RailBadge, SEPARATOR_SPACE, SHADE_STEPS,
+        account_icons, column_height, count_badge_for, display_label, fit_icons, group_height,
+        rail_items, separates, tile_color, tooltip_text,
     };
     use crate::i18n::tr;
     use crate::loaded_accounts::tests::{FIRST, SECOND, demo_accounts, guest, slot, two_accounts};
@@ -1220,18 +1244,22 @@ mod tests {
     #[test]
     fn the_group_gets_the_rail_height_the_app_items_leave() {
         // 480 high: 48 title bar, 6 bottom gap, five items of 52 with four gaps of 2.
-        assert_eq!(group_height(480., false, 5), 158.);
+        assert_eq!(group_height(480., 0., false, 5), 158.);
         // The connection banner takes its 32 and the gap below it.
-        assert_eq!(group_height(480., true, 5), 120.);
+        assert_eq!(group_height(480., BANNER_SPACE, false, 5), 120.);
+        // The live meeting strip takes its 34.
+        assert_eq!(group_height(480., MEETING_BANNER_HEIGHT, false, 5), 124.);
+        // The folded rail's flyout keeps a gap above the rail.
+        assert_eq!(group_height(480., 0., true, 5), 152.);
         // 158 holds three icons of one account; 120 two.
         assert_eq!(
-            fit_icons(&icons(3, 3, 0), group_height(480., false, 5))
+            fit_icons(&icons(3, 3, 0), group_height(480., 0., false, 5))
                 .0
                 .len(),
             3
         );
         assert_eq!(
-            fit_icons(&icons(3, 3, 0), group_height(480., true, 5))
+            fit_icons(&icons(3, 3, 0), group_height(480., BANNER_SPACE, false, 5))
                 .0
                 .len(),
             1

@@ -95,7 +95,7 @@ impl AppShell {
     }
 
     /// Also called on Escape and whenever the app changes, so a keyboard switch closes it too.
-    pub(super) fn close_rail_flyout(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_rail_flyout(&mut self, cx: &mut Context<Self>) {
         if self.rail_flyout {
             self.rail_flyout = false;
             cx.notify();
