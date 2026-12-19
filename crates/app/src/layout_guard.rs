@@ -1852,25 +1852,31 @@ mod frames {
                     describe(search)
                 ));
             }
-            let arrows = visual
-                .debug_bounds("shell/title-bar/navigation")
-                .expect("back and forward rendered");
-            let leading = visual
-                .debug_bounds("shell/title-bar/leading")
-                .expect("leading rendered");
-            if overlaps(arrows, leading) {
+            // A narrow title bar may hide the arrows so the search keeps its room.
+            let arrows = visual.debug_bounds("shell/title-bar/navigation");
+            if centered && arrows.is_none() {
                 found.push(format!(
-                    "@{width}x{height}: arrows {} overlap the leading items {}",
-                    describe(arrows),
-                    describe(leading)
+                    "@{width}x{height}: back and forward were not rendered"
                 ));
             }
-            // Teams puts Back and Forward right before the search field.
-            let arrows_to_search = f32::from(search.left() - arrows.right());
-            if !(0. ..=12.).contains(&arrows_to_search) {
-                found.push(format!(
-                    "@{width}x{height}: arrows end {arrows_to_search:.1} px before the search"
-                ));
+            if let Some(arrows) = arrows {
+                let leading = visual
+                    .debug_bounds("shell/title-bar/leading")
+                    .expect("leading rendered");
+                if overlaps(arrows, leading) {
+                    found.push(format!(
+                        "@{width}x{height}: arrows {} overlap the leading items {}",
+                        describe(arrows),
+                        describe(leading)
+                    ));
+                }
+                // Teams puts Back and Forward right before the search field.
+                let arrows_to_search = f32::from(search.left() - arrows.right());
+                if !(0. ..=12.).contains(&arrows_to_search) {
+                    found.push(format!(
+                        "@{width}x{height}: arrows end {arrows_to_search:.1} px before the search"
+                    ));
+                }
             }
             for neighbour in TITLE_NEIGHBOURS {
                 match visual.debug_bounds(neighbour) {
