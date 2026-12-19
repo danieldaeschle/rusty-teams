@@ -604,7 +604,8 @@ type FileIdentity = std::time::SystemTime;
 /// The file a user confirmed they want to replace, identified at confirmation time.
 ///
 /// The retained open handle keeps the original file alive, so its identity cannot be reused by
-/// a successor before the download finishes. Only regular files are accepted.
+/// a successor while the download runs. On Windows it is released immediately before the final
+/// rename (MoveFileEx cannot replace an open file). Only regular files are accepted.
 pub struct Replacement {
     identity: FileIdentity,
     #[cfg(any(unix, windows))]
@@ -762,6 +763,10 @@ impl PartFile {
         if let Some(replacement) = &self.replacement
             && file_identity(&self.target).as_ref() == Some(&replacement.identity)
         {
+            // MoveFileEx cannot replace a file while another handle to it is open, so release the
+            // Windows confirmation handle immediately before the rename. Unix can keep it open.
+            #[cfg(windows)]
+            drop(self.replacement.take());
             self.file
                 .persist(&self.target)
                 .map_err(|error| error.error)?;
