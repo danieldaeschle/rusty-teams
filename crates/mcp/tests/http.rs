@@ -824,6 +824,20 @@ async fn serves_mcp_events_poll_subscriptions() {
         panic!("expected MCP error");
     };
     assert_eq!(error.code, ErrorCode::METHOD_NOT_FOUND);
+
+    let legacy = harness.client().await;
+    assert!(legacy.peer_info().unwrap().protocol_version < ProtocolVersion::V_2026_07_28);
+    let legacy_list = legacy
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/list",
+            Some(json!({})),
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = legacy_list else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::METHOD_NOT_FOUND);
 }
 
 #[tokio::test]
