@@ -63,6 +63,7 @@
     }
   };
   const forward = (message) => {
+    if (state.closed) return;
     state.queue.push(message);
     if (state.queue.length > MAX_QUEUE) state.queue.shift();
     flush();
@@ -222,6 +223,7 @@
       if (event.name === 'trouter.connected') {
         try {
           await register(event.args[0].surl);
+          if (state.closed || state.socket !== socket) return;
           state.ready = true;
           transmitActivity(false);
           state.retry = 0;
@@ -327,8 +329,11 @@
           unregistered = response.status;
         } catch (error) {}
       }
+      const ownsGlobal = window[GLOBAL_NAME] === api;
       shutdown();
-      try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
+      if (ownsGlobal) {
+        try { sessionStorage.removeItem(EPID_KEY); } catch (error) {}
+      }
       return {unregistered};
     },
   };
