@@ -180,6 +180,13 @@ pub fn accounts_with_orgs(cx: &App) -> Vec<AccountOrgs> {
 /// Shows `org` of the loaded account of `slot` in the window, showing that account first when
 /// another one is shown. Deferred like [`show_account`].
 pub fn show_org(slot: Slot, org: Org, cx: &mut App) {
+    open_in_org(slot, org, None, cx);
+}
+
+/// Shows `org` of the loaded account of `slot` like [`show_org`], and opens `conversation` there:
+/// a notification may come from an account the window does not show. Deferred like
+/// [`show_account`]: a toast click runs while the notification center is being updated.
+pub fn open_in_org(slot: Slot, org: Org, conversation: Option<String>, cx: &mut App) {
     let Some(accounts) = handle(cx) else {
         return;
     };
@@ -191,7 +198,7 @@ pub fn show_org(slot: Slot, org: Org, cx: &mut App) {
         }) else {
             return;
         };
-        if shown.read(cx).orgs.is_active(&org) {
+        if conversation.is_none() && shown.read(cx).orgs.is_active(&org) {
             accounts.update(cx, |accounts, cx| {
                 if accounts.shown != index {
                     accounts.show(index, cx);
@@ -199,16 +206,25 @@ pub fn show_org(slot: Slot, org: Org, cx: &mut App) {
             });
         } else {
             // Asked by the user: the account's orgs show it, which shows the account too.
-            shown.update(cx, |state, cx| state.switch_org(&org, None, cx));
+            shown.update(cx, |state, cx| {
+                state.switch_org(&org, conversation.as_deref(), cx)
+            });
         }
     });
 }
 
-/// `--account`: shows that account, after opening it when it is not loaded yet.
+/// The account `state` belongs to, as the account list names it.
+pub fn slot_of(state: &Entity<AppState>, cx: &App) -> Slot {
+    app_base::accounts::slot_of(&state.read(cx).account)
+}
+
+/// `--account`: shows that account, after opening it when it is not loaded yet. Deferred: the
+/// forwarded command is read while the notification center is being updated, and opening and
+/// showing an account update the center.
 pub fn open_account(name: &str, cx: &mut App) {
     if let Some(accounts) = handle(cx) {
         let slot = Some(name.to_owned());
-        accounts.update(cx, |accounts, cx| accounts.open_slot(slot, cx));
+        cx.defer(move |cx| accounts.update(cx, |accounts, cx| accounts.open_slot(slot, cx)));
     }
 }
 
@@ -219,7 +235,7 @@ pub fn call_holder(cx: &App) -> Option<Entity<AppState>> {
         .find(|state| state.read(cx).call.is_some())
 }
 
-/// The org a quit or a sign-out asks about: the one that holds the call, else the shown one.
+/// The org a quit asks about: the one that holds the call, else the shown one.
 pub fn call_or_shown(cx: &App) -> Option<Entity<AppState>> {
     call_holder(cx).or_else(|| handle(cx)?.read(cx).shown(cx))
 }
@@ -679,6 +695,7 @@ pub(crate) mod tests {
     use crate::Arguments;
     use crate::account_session::AccountSession;
     use crate::app_state::{AppEvent, AppHandle, AppState};
+    use crate::call::remote_command::RemoteCommand;
     use crate::org_actions::OrgRequest;
     use crate::views::shell::Startup;
 
@@ -735,7 +752,7 @@ pub(crate) mod tests {
         })
     }
 
-    fn start_call(state: &Entity<AppState>, cx: &mut TestAppContext) -> CallControl {
+    pub(crate) fn start_call(state: &Entity<AppState>, cx: &mut TestAppContext) -> CallControl {
         let (handle, control) = call_channel();
         let call = ActiveCall::new(
             1,
@@ -955,12 +972,11 @@ pub(crate) mod tests {
         cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(first.clone())));
     }
 
-    #[gpui_kit::test]
-    fn picking_another_account_shows_its_views_in_the_same_window(cx: &mut TestAppContext) {
-        let (accounts, first, second) = two_accounts(cx);
+    /// The main window of `first`, the shown account, with the notification center its views make.
+    fn main_window(first: &Entity<AppState>, cx: &mut TestAppContext) -> Entity<super::MainRoot> {
         let root = cx.update(|cx| {
             crate::theme::apply(cx);
-            crate::views::shell::install_globals(&first, UserInput::new(), cx);
+            crate::views::shell::install_globals(first, UserInput::new(), cx);
             crate::agents::install(first.clone(), cx);
             gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| super::MainRoot::new(None, Startup::default(), window, cx))
@@ -969,15 +985,29 @@ pub(crate) mod tests {
             .1
         });
         cx.run_until_parked();
-        let shown_state = |cx: &mut TestAppContext| {
-            root.read_with(cx, |root, _| {
-                root.shells
-                    .iter()
-                    .find(|(_, shell)| *shell == root.shown)
-                    .map(|(state, _)| state.clone())
-                    .expect("the shown views belong to a state")
-            })
-        };
+        root
+    }
+
+    fn shown_state(root: &Entity<super::MainRoot>, cx: &mut TestAppContext) -> Entity<AppState> {
+        root.read_with(cx, |root, _| {
+            root.shells
+                .iter()
+                .find(|(_, shell)| *shell == root.shown)
+                .map(|(state, _)| state.clone())
+                .expect("the shown views belong to a state")
+        })
+    }
+
+    fn center(cx: &mut TestAppContext) -> Entity<crate::notify::NotificationCenter> {
+        cx.update(|cx| crate::views::shell::notification_center(cx))
+            .expect("the main window made the notification center")
+    }
+
+    #[gpui_kit::test]
+    fn picking_another_account_shows_its_views_in_the_same_window(cx: &mut TestAppContext) {
+        let (accounts, first, second) = two_accounts(cx);
+        let root = main_window(&first, cx);
+        let shown_state = |cx: &mut TestAppContext| shown_state(&root, cx);
         assert_eq!(shown_state(cx), first);
 
         cx.update(|cx| super::show_account(slot(SECOND), cx));
@@ -1049,6 +1079,127 @@ pub(crate) mod tests {
             assert_eq!(accounts.read(cx).shown(cx), Some(first.clone()));
         });
         assert_eq!(Accounts::load(&path).unwrap().shown, running);
+    }
+
+    #[gpui_kit::test]
+    fn an_account_forwarded_by_a_second_start_opens_while_the_notification_center_runs(
+        cx: &mut TestAppContext,
+    ) {
+        let (accounts, first, second) = two_accounts(cx);
+        let opener = Opener {
+            arguments: Arguments {
+                demo: true,
+                ..Arguments::default()
+            },
+            user_input: UserInput::new(),
+        };
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, _| {
+                accounts.keep_list(Accounts::default(), None, opener)
+            })
+        });
+        let root = main_window(&first, cx);
+        let center = center(cx);
+        let forward = |name: &str, cx: &mut TestAppContext| {
+            let command = RemoteCommand::OpenAccount(name.to_owned()).encode();
+            cx.update(|cx| {
+                center.update(cx, |center, cx| {
+                    center.run_remote_commands(vec![command], cx)
+                })
+            });
+            cx.run_until_parked();
+        };
+
+        // A loaded account is shown.
+        forward(SECOND, cx);
+        assert_eq!(shown_state(&root, cx), second);
+        cx.update(|cx| assert_eq!(cx.global::<AppHandle>().0, second));
+
+        // A new account opens beside the others and is shown.
+        forward("loaded-accounts-forwarded", cx);
+        let added = shown_state(&root, cx);
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).homes(cx).len(), 3);
+            assert_eq!(accounts.read(cx).shown(cx), Some(added.clone()));
+            assert_eq!(
+                added.read(cx).own_email,
+                crate::demo::account_email("loaded-accounts-forwarded")
+            );
+            assert!(added.read(cx).shown && !second.read(cx).shown);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_message_toast_of_another_account_opens_its_chat_in_that_account(cx: &mut TestAppContext) {
+        let (accounts, first, second) = two_accounts(cx);
+        let root = main_window(&first, cx);
+        let center = center(cx);
+        let chat = cx.update(|cx| second.read(cx).sidebar.chats[0].id.clone());
+        let toast = cx.update(|cx| {
+            center.update(cx, |center, cx| {
+                center.present_message_from(&second, &chat, cx)
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| center.update(cx, |center, cx| center.activate(toast, cx)));
+        cx.run_until_parked();
+        assert_eq!(shown_state(&root, cx), second);
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).shown(cx), Some(second.clone()));
+            assert!(second.read(cx).shown && !first.read(cx).shown);
+            assert!(super::rows(cx)[1].shown);
+            let selected = second
+                .read(cx)
+                .selection
+                .as_ref()
+                .map(|selection| selection.conversation_id().to_owned());
+            assert_eq!(selected, Some(chat.clone()), "the toast's chat is open");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_toast_that_came_while_its_account_was_shown_opens_there_after_a_switch(
+        cx: &mut TestAppContext,
+    ) {
+        let (accounts, first, second) = two_accounts(cx);
+        let root = main_window(&first, cx);
+        let center = center(cx);
+        // Not a chat either account has open: showing that chat withdraws its toast.
+        let chat = cx.update(|cx| {
+            let open: Vec<_> = [&first, &second]
+                .iter()
+                .filter_map(|state| state.read(cx).selection.clone())
+                .map(|selection| selection.conversation_id().to_owned())
+                .collect();
+            first
+                .read(cx)
+                .sidebar
+                .chats
+                .iter()
+                .map(|chat| chat.id.clone())
+                .find(|id| !open.contains(id))
+                .expect("the demo has a chat that is not open")
+        });
+        let toast = cx.update(|cx| {
+            center.update(cx, |center, cx| {
+                center.present_message_from(&first, &chat, cx)
+            })
+        });
+        cx.update(|cx| super::show_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        assert_eq!(shown_state(&root, cx), second);
+        cx.update(|cx| center.update(cx, |center, cx| center.activate(toast, cx)));
+        cx.run_until_parked();
+        assert_eq!(shown_state(&root, cx), first);
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).shown(cx), Some(first.clone()));
+            let selected = first
+                .read(cx)
+                .selection
+                .as_ref()
+                .map(|selection| selection.conversation_id().to_owned());
+            assert_eq!(selected, Some(chat.clone()), "the toast's chat is open");
+        });
     }
 
     #[gpui_kit::test]

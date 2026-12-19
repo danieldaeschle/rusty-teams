@@ -67,7 +67,9 @@ const BROWSER_CLOSE_WAIT: Duration = Duration::from_secs(4);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const BROWSER_STOP_WAIT: Duration = Duration::from_secs(15);
 
-/// Asks before signing out; the dialog says what goes away and that a call ends.
+/// Asks before signing out the account of `state`, the one whose menu was used; the dialog says
+/// what goes away and that a call ends. The restart quits the whole app, so a call in any loaded
+/// account ends, but only this account is signed out.
 pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     let unavailable = if state.read(cx).mode.demo {
         Some("sign_out.demo")
@@ -80,10 +82,10 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
         state.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
         return;
     }
-    let state = crate::loaded_accounts::call_or_shown(cx).unwrap_or_else(|| state.clone());
+    let state = state.clone();
     let app = [("app", app_base::APP_NAME)];
     let mut description = tr_with("sign_out.body", &app);
-    if state.read(cx).in_call() {
+    if call_to_end(&state, cx).is_some() {
         description = format!("{description}\n\n{}", tr("sign_out.in_call"));
     }
     window.open_alert_dialog(cx, move |alert, _, _| {
@@ -112,19 +114,32 @@ fn custom_session(arguments: impl IntoIterator<Item = String>) -> bool {
         .any(|argument| CUSTOM_SESSION_FLAGS.contains(&argument.as_str()))
 }
 
-/// Hangs up a running call and waits for it to end, then restarts into the sign-out.
+/// The org whose call the sign-out's restart ends: `state`'s own, else any loaded org's, as
+/// one call runs at a time across accounts.
+fn call_to_end(state: &Entity<AppState>, cx: &App) -> Option<Entity<AppState>> {
+    std::iter::once(state.clone())
+        .chain(crate::loaded_accounts::all_states(cx))
+        .find(|state| state.read(cx).in_call())
+}
+
+/// Hangs up a running call, in whichever account holds it, and waits for it to end, then
+/// restarts into the sign-out of `state`'s account.
 fn start(state: Entity<AppState>, cx: &mut App) {
-    if !state.read(cx).in_call() {
+    start_with(state, restart, cx);
+}
+
+fn start_with(state: Entity<AppState>, restart: fn(&Entity<AppState>, &mut App), cx: &mut App) {
+    let Some(call) = call_to_end(&state, cx) else {
         restart(&state, cx);
         return;
-    }
-    state.update(cx, |state, cx| state.hang_up_all(cx));
+    };
+    call.update(cx, |call, cx| call.hang_up_all(cx));
     let started = Instant::now();
     cx.spawn(async move |cx| {
         loop {
             let waiting = cx.update(|cx| {
-                let state = state.read(cx);
-                state.in_call() || state.call_reports_awaiting_diagnostics()
+                let call = call.read(cx);
+                call.in_call() || call.call_reports_awaiting_diagnostics()
             });
             if !waiting || started.elapsed() >= HANG_UP_WAIT {
                 break;
@@ -416,9 +431,14 @@ mod tests {
     #[cfg(unix)]
     use std::time::Instant;
 
+    use calling::CallCommand;
+    use gpui_kit::{App, Entity, Global, TestAppContext};
+
     #[cfg(unix)]
     use super::remove_all;
     use super::{account_paths, attempts, custom_session, is_account_entry, remove};
+    use crate::app_state::{AppEvent, AppState};
+    use crate::loaded_accounts::tests::{FIRST, SECOND, start_call, two_accounts};
 
     #[test]
     fn counts_the_starts_that_tried() {
@@ -600,5 +620,67 @@ mod tests {
         assert!(!free.exists());
         let left: Vec<_> = left.into_iter().map(|(path, _)| path).collect();
         assert_eq!(left, [inside]);
+    }
+
+    struct Restarted(Entity<AppState>);
+
+    impl Global for Restarted {}
+
+    fn record_restart(state: &Entity<AppState>, cx: &mut App) {
+        cx.set_global(Restarted(state.clone()));
+    }
+
+    fn restarted(cx: &mut TestAppContext) -> Option<Entity<AppState>> {
+        cx.update(|cx| {
+            cx.try_global::<Restarted>()
+                .map(|restarted| restarted.0.clone())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn signing_out_one_account_during_a_call_in_another_hangs_up_there_and_signs_out_this_one(
+        cx: &mut TestAppContext,
+    ) {
+        let (_accounts, first, second) = two_accounts(cx);
+        let mut control = start_call(&first, cx);
+        cx.update(|cx| {
+            assert_eq!(super::call_to_end(&second, cx), Some(first.clone()));
+            super::start_with(second.clone(), record_restart, cx);
+        });
+        cx.run_until_parked();
+        assert!(matches!(
+            control.try_recv_command(),
+            Some(CallCommand::Hangup)
+        ));
+        assert_eq!(restarted(cx), None, "waits for the call to end");
+
+        cx.update(|cx| {
+            first.update(cx, |state, cx| {
+                state.call = None;
+                cx.emit(AppEvent::Call);
+            })
+        });
+        cx.executor().advance_clock(super::HANG_UP_POLL);
+        cx.run_until_parked();
+        let signed_out = restarted(cx).expect("the sign-out restarts");
+        assert_eq!(signed_out, second);
+        cx.update(|cx| {
+            let slot = crate::loaded_accounts::slot_of(&signed_out, cx);
+            assert_eq!(slot.as_deref(), Some(SECOND));
+            assert_eq!(
+                crate::loaded_accounts::slot_of(&first, cx).as_deref(),
+                Some(FIRST)
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn signing_out_without_a_call_restarts_at_once_for_that_account(cx: &mut TestAppContext) {
+        let (_accounts, _first, second) = two_accounts(cx);
+        cx.update(|cx| {
+            assert_eq!(super::call_to_end(&second, cx), None);
+            super::start_with(second.clone(), record_restart, cx);
+        });
+        assert_eq!(restarted(cx), Some(second));
     }
 }
