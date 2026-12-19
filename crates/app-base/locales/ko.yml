@@ -299,8 +299,11 @@ settings:
   appearance:
     color_scheme: "색 구성표"
     color_scheme_detail: "Rusty Teams에 사용할 색"
+    color_scheme_detail_custom: "Rusty Teams에 사용할 색. %{path}에 .toml 파일로 직접 추가할 수 있습니다"
     theme: "테마"
     theme_detail: "Teams에서 사용할 테마"
+    theme_detail_locked_light: "이 색 구성표는 항상 밝게 표시됩니다. 고대비는 그대로 적용됩니다"
+    theme_detail_locked_dark: "이 색 구성표는 항상 어둡게 표시됩니다. 고대비는 그대로 적용됩니다"
     theme_follow_os: "운영 체제 테마 적용"
     theme_light: "밝게"
     theme_dark: "어둡게"

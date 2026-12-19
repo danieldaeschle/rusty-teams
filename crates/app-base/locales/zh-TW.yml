@@ -299,8 +299,11 @@ settings:
   appearance:
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
+    color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
     theme: 佈景主題
     theme_detail: Teams 使用的外觀主題
+    theme_detail_locked_light: 此配色方案一律為淺色。高對比仍然適用
+    theme_detail_locked_dark: 此配色方案一律為深色。高對比仍然適用
     theme_follow_os: 跟隨作業系統主題
     theme_light: 淺色
     theme_dark: 深色

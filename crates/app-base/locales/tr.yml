@@ -299,8 +299,11 @@ settings:
   appearance:
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
+    color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
     theme: Tema
     theme_detail: Teams için kullanılacak tema
+    theme_detail_locked_light: Bu renk şeması her zaman açıktır. Yüksek karşıtlık yine geçerlidir
+    theme_detail_locked_dark: Bu renk şeması her zaman koyudur. Yüksek karşıtlık yine geçerlidir
     theme_follow_os: İşletim sistemi temasını izle
     theme_light: Açık
     theme_dark: Koyu

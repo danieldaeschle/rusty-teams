@@ -299,8 +299,11 @@ settings:
   appearance:
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
+    color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
     theme: Téma
     theme_detail: Téma používaná v aplikácii Teams
+    theme_detail_locked_light: Táto farebná schéma je vždy svetlá. Vysoký kontrast stále platí
+    theme_detail_locked_dark: Táto farebná schéma je vždy tmavá. Vysoký kontrast stále platí
     theme_follow_os: Prispôsobiť téme operačného systému
     theme_light: Svetlá
     theme_dark: Tmavá
