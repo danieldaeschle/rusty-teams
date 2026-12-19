@@ -11,7 +11,7 @@ use store::{
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
 
-use crate::policy::AgentPolicy;
+use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{MeetingDraft, ReactionInfo};
 
 const EVENT_CAPACITY: usize = 1000;
@@ -252,7 +252,46 @@ pub enum EventKind {
     },
 }
 
+fn conversation_kind(store: &Store, conversation_id: &str) -> Result<Option<ConversationKind>, ()> {
+    if let Some(chat) = store.chat(conversation_id).map_err(|_| ())? {
+        return Ok(Some(if chat.kind.eq_ignore_ascii_case("meeting") {
+            ConversationKind::Meeting
+        } else {
+            ConversationKind::Chat
+        }));
+    }
+    if store.channel(conversation_id).map_err(|_| ())?.is_some() {
+        return Ok(Some(ConversationKind::Channel));
+    }
+    Ok(None)
+}
+
+fn conversation_access(
+    store: &Store,
+    policy: &AgentPolicy,
+    conversation_id: &str,
+) -> Result<bool, ()> {
+    if !policy.enabled {
+        return Ok(false);
+    }
+    if policy.granted.contains(conversation_id) {
+        return Ok(true);
+    }
+    Ok(match conversation_kind(store, conversation_id)? {
+        Some(kind) => policy.can_read(kind, conversation_id),
+        // Unresolved conversations fail closed rather than inheriting access from the other
+        // conversation kind; explicit grants above remain effective.
+        None => false,
+    })
+}
+
+fn conversation_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -> bool {
+    conversation_access(store, policy, conversation_id).unwrap_or(false)
+}
+
 impl EventKind {
+    /// Visibility for the `wait_for_event` tool. It keeps the older union check so a legacy
+    /// waiter still receives the notice when a user-granted write window closes.
     fn visible(&self, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
@@ -261,6 +300,19 @@ impl EventKind {
                 ..
             } => policy.enabled,
             other => policy.can_read_any_kind(other.conversation_id()),
+        }
+    }
+
+    /// Strict visibility for `events/poll`: known conversation kinds use their own permission.
+    /// A store lookup error is returned as `Err` so the polling window stops before that event.
+    fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> Result<bool, ()> {
+        match self {
+            EventKind::MeetingResolved { .. } => Ok(policy.can_organize_meetings()),
+            EventKind::FreeWritingChanged {
+                closes_access: true,
+                ..
+            } => Ok(policy.enabled),
+            other => conversation_access(store, policy, other.conversation_id()),
         }
     }
 
@@ -293,6 +345,27 @@ pub struct Event {
     pub seq: u64,
     #[serde(flatten)]
     pub kind: EventKind,
+    /// When the event was recorded, used by the MCP Events poll cursor.
+    #[serde(skip)]
+    pub at: DateTime<Utc>,
+    /// Opaque per-event identifier for MCP Events occurrences; never derived from the sequence.
+    #[serde(skip)]
+    pub id: String,
+}
+
+/// Visibility of a hub event for the strict MCP Events feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventVisibility {
+    Visible,
+    Hidden,
+    /// The store lookup failed; the event must stay pending for an in-scope subscription.
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ScannedEvent {
+    pub event: Event,
+    pub visibility: EventVisibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -332,6 +405,8 @@ pub struct AgentHub {
     proposal_permits: Arc<Semaphore>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
+    /// Identifies this process's event sequence so cursors from an earlier run are detected.
+    epoch: String,
 }
 
 impl AgentHub {
@@ -345,6 +420,7 @@ impl AgentHub {
             proposal_permits: Arc::new(Semaphore::new(PROPOSAL_PERMITS)),
             store,
             ui,
+            epoch: uuid::Uuid::new_v4().simple().to_string(),
         })
     }
 
@@ -927,12 +1003,77 @@ impl AgentHub {
             }
             return;
         }
-        self.push(EventKind::NewMessage {
-            conversation_id: conversation_id.to_owned(),
-            message_id: message_id.to_owned(),
-            sender,
-            preview: preview.to_owned(),
-        });
+        self.push_at(
+            EventKind::NewMessage {
+                conversation_id: conversation_id.to_owned(),
+                message_id: message_id.to_owned(),
+                sender,
+                preview: preview.to_owned(),
+            },
+            created_at,
+        );
+    }
+
+    /// The latest sequence number, used as the cursor for "start from now".
+    pub fn events_cursor(&self) -> u64 {
+        self.lock().last_seq
+    }
+
+    /// Identifies this process's event sequence; cursors carry it to detect restarts.
+    pub fn events_epoch(&self) -> &str {
+        &self.epoch
+    }
+
+    /// Events after `since` with their strict visibility, plus whether the ring buffer had
+    /// already dropped events the caller asked for. Events with a failed lookup are returned as
+    /// `Unknown` so the subscription can decide whether they are in scope.
+    pub(crate) fn events_since(&self, since: u64) -> (Vec<ScannedEvent>, bool) {
+        let state = self.lock();
+        let policy = effective_policy(&state);
+        let dropped = state
+            .events
+            .front()
+            .is_some_and(|first| first.seq > since.saturating_add(1));
+        let events = state
+            .events
+            .iter()
+            .filter(|event| event.seq > since)
+            .map(|event| ScannedEvent {
+                event: event.clone(),
+                visibility: match event.kind.visible_to_events(&self.store, &policy) {
+                    Ok(true) => EventVisibility::Visible,
+                    Ok(false) => EventVisibility::Hidden,
+                    Err(()) => EventVisibility::Unknown,
+                },
+            })
+            .collect();
+        (events, dropped)
+    }
+
+    /// Whether the current policy allows subscribing to events, optionally narrowed to one chat.
+    pub fn events_authorized(&self, conversation_id: Option<&str>, meeting_events: bool) -> bool {
+        let state = self.lock();
+        let policy = effective_policy(&state);
+        if meeting_events {
+            return policy.can_organize_meetings();
+        }
+        conversation_id.map_or(policy.enabled, |id| {
+            conversation_readable(&self.store, &policy, id)
+        })
+    }
+
+    /// Whether one conversation is readable under the current policy.
+    pub fn conversation_authorized(&self, conversation_id: &str) -> bool {
+        self.conversation_access(conversation_id).unwrap_or(false)
+    }
+
+    /// Fallible readability check for event polling: a lookup failure is distinct from a denial.
+    pub(crate) fn conversation_access(&self, conversation_id: &str) -> Result<bool, ()> {
+        conversation_access(
+            &self.store,
+            &effective_policy(&self.lock()),
+            conversation_id,
+        )
     }
 
     pub async fn wait_events(&self, since: Option<u64>, timeout: Duration) -> (Vec<Event>, u64) {
@@ -1100,6 +1241,11 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
+    fn push_at(&self, kind: EventKind, at: DateTime<Utc>) {
+        push_event_at(&mut self.lock(), kind, at);
+        self.wake.notify_waiters();
+    }
+
     fn lock(&self) -> MutexGuard<'_, HubState> {
         self.state
             .lock()
@@ -1135,6 +1281,10 @@ fn now_millis() -> DateTime<Utc> {
 }
 
 fn push_event(state: &mut HubState, kind: EventKind) {
+    push_event_at(state, kind, Utc::now());
+}
+
+fn push_event_at(state: &mut HubState, kind: EventKind, at: DateTime<Utc>) {
     state.last_seq += 1;
     if state.events.len() == EVENT_CAPACITY {
         state.events.pop_front();
@@ -1142,6 +1292,8 @@ fn push_event(state: &mut HubState, kind: EventKind) {
     state.events.push_back(Event {
         seq: state.last_seq,
         kind,
+        at,
+        id: uuid::Uuid::new_v4().simple().to_string(),
     });
 }
 
