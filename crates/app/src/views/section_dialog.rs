@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -157,7 +157,7 @@ impl SectionNameForm {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -165,11 +165,6 @@ impl SectionNameForm {
                 self.rows = emoji_rows(emoji_choices(&self.query.read(cx).value()));
                 self.reset_scroll();
                 cx.notify();
-            }
-            InputEvent::PressEnter { .. } => {
-                if let Some(glyph) = self.rows.first().and_then(|row| row.first()).copied() {
-                    self.choose_emoji(glyph, window, cx);
-                }
             }
             _ => {}
         }
@@ -353,6 +348,12 @@ impl SectionNameForm {
             .flyout_surface()
             .capture_action(cx.listener(|form, _: &Escape, window, cx| {
                 form.close_picker(window, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|form, _: &Enter, window, cx| {
+                if let Some(glyph) = form.rows.first().and_then(|row| row.first()).copied() {
+                    form.choose_emoji(glyph, window, cx);
+                }
                 cx.stop_propagation();
             }))
             .child(
