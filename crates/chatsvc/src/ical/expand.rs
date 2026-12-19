@@ -111,8 +111,9 @@ fn rule_dates(
     let Ok(set) = text.parse::<RRuleSet>() else {
         return Vec::new();
     };
-    let after = Tz::UTC.from_utc_datetime(&(window_start - Duration::seconds(1)).naive_utc());
-    let before = Tz::UTC.from_utc_datetime(&window_end.naive_utc());
+    // rrule's bounds are inclusive; the window is half-open, in whole seconds as RRULE is.
+    let after = Tz::UTC.from_utc_datetime(&window_start.naive_utc());
+    let before = Tz::UTC.from_utc_datetime(&(window_end - Duration::seconds(1)).naive_utc());
     set.after(after)
         .before(before)
         .all(limit)
@@ -148,17 +149,30 @@ fn zoned_rule_starts(
         })
         .collect::<Vec<_>>()
         .join(";");
-    // The window is in instants and the expansion in local times, which differ by at most a
-    // DST shift (two hours anywhere today): widen it by three hours either way, keep the
-    // occurrences whose instant falls inside it, and only then apply the cap, so the margin
-    // cannot use it up. The candidates stay bounded by a few times the cap.
-    let local_window =
-        |instant: DateTime<Utc>| Utc.from_utc_datetime(&instant.with_timezone(&zone).naive_local());
+    // The window is in instants and the expansion in local times. An occurrence at instant `t`
+    // sits at `t` plus the zone's offset there, or the offset of the day before when its time
+    // is skipped, so the local window spans the window shifted by the smallest and largest
+    // offsets in effect a day around its ends; that also covers a zone moving across the date
+    // line. Only the occurrences whose instant falls inside the window are kept, and only then
+    // is the cap applied, so the margin cannot use it up.
+    let offset = |instant: DateTime<Utc>| {
+        let offset = zone.offset_from_utc_datetime(&instant.naive_utc()).fix();
+        Duration::seconds(offset.local_minus_utc().into())
+    };
+    let offsets = [
+        window_start - Duration::days(1),
+        window_start,
+        window_end - Duration::days(1),
+        window_end,
+    ]
+    .map(offset);
+    let earliest = offsets.iter().copied().min().unwrap_or_default();
+    let latest = offsets.iter().copied().max().unwrap_or_default();
     let mut starts: Vec<_> = rule_dates(
         Utc.from_utc_datetime(&local_start),
         &rrule,
-        local_window(window_start) - Duration::hours(3),
-        local_window(window_end) + Duration::hours(3),
+        window_start + earliest,
+        window_end + latest + Duration::seconds(1),
         MAX_OCCURRENCES * 4,
     )
     .into_iter()
@@ -380,5 +394,36 @@ mod tests {
         assert_eq!(starts.len(), 512);
         assert!(starts.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(starts[511], utc(2026, 3, 29, 8, 31));
+    }
+
+    #[test]
+    fn a_zoned_series_keeps_its_day_when_the_zone_skips_it_across_the_date_line() {
+        // Samoa skipped Friday 30 December 2011; its 10:00 is read with the offset from
+        // before the jump (-10:00), so it lands at 20:00Z inside the window.
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Pacific/Apia:20111223T100000\nDTEND;TZID=Pacific/Apia:20111223T110000\nRRULE:FREQ=WEEKLY;BYDAY=FR\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        let starts = occurrence_starts(master, utc(2011, 12, 30, 18, 0), utc(2011, 12, 31, 0, 0));
+        assert_eq!(starts, vec![utc(2011, 12, 30, 20, 0)]);
+    }
+
+    #[test]
+    fn a_series_without_a_zone_stays_inside_the_half_open_window() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\nDTEND:20260101T093000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        // The window ends exactly at the 6 January occurrence and starts a second after the
+        // 2 January one, so neither belongs to it.
+        let starts = occurrence_starts(
+            master,
+            utc(2026, 1, 2, 9, 0) + Duration::seconds(1),
+            utc(2026, 1, 6, 9, 0),
+        );
+        assert_eq!(
+            starts,
+            vec![
+                utc(2026, 1, 3, 9, 0),
+                utc(2026, 1, 4, 9, 0),
+                utc(2026, 1, 5, 9, 0)
+            ]
+        );
     }
 }
