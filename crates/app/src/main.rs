@@ -86,6 +86,8 @@ struct Arguments {
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
     open_link: Option<String>,
+    /// The experimental account group in the rail, off unless asked for.
+    account_rail: bool,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -118,6 +120,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             "--type" => arguments.composer_text = input.next(),
             "--reply-last" => arguments.reply_to_last = true,
             "--channels-tab" => arguments.channels_tab = true,
+            views::rail::ACCOUNT_RAIL_FLAG => arguments.account_rail = true,
             autostart::AUTOSTART_FLAG => arguments.autostart = true,
             "--demo-sync" => {
                 arguments.demo_sync = input
@@ -190,7 +193,15 @@ fn start_list(arguments: &Arguments, path: Option<&Path>) -> Accounts {
     }
     let saved = path.and_then(Accounts::load);
     let default_used = arguments.demo || saved.is_some() || default_account_used();
-    app_base::accounts::start_list(saved, arguments.account.as_deref(), default_used)
+    let mut list =
+        app_base::accounts::start_list(saved, arguments.account.as_deref(), default_used);
+    // `--demo --account multiple` tries several accounts: the demo's extra ones come too.
+    if arguments.demo && arguments.account.as_deref() == Some(crate::demo::MULTIPLE_ACCOUNTS) {
+        for account in &crate::demo::EXTRA_ACCOUNTS {
+            list.add(&Some(account.name.to_owned()));
+        }
+    }
+    list
 }
 
 /// Whether the default account's folder holds an account: a saved context or a signed-in cache.
@@ -453,6 +464,9 @@ fn main() {
             app_menu::bind_keys(cx);
             bind_keys(cx);
             keyboard_layout::follow_layout_changes(cx);
+            if arguments.account_rail {
+                views::rail::enable_account_rail(cx);
+            }
             let accounts = loaded_accounts::install(loaded_on_exit.clone(), cx);
             let channels_tab = arguments.channels_tab;
             let homes: Vec<_> = sessions
@@ -646,5 +660,43 @@ mod tests {
         assert!(arguments.demo && arguments.read_only && arguments.autostart);
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
+    }
+
+    #[test]
+    fn a_demo_with_a_named_account_loads_the_default_one_and_that_one() {
+        let demo = parse(&["--demo"]).expect("parsed");
+        let alone = super::start_list(&demo, None);
+        assert_eq!(alone.slots, [None]);
+        let named = parse(&["--demo", "--account", "second"]).expect("parsed");
+        let list = super::start_list(&named, None);
+        assert_eq!(list.slots, [None, Some("second".to_owned())]);
+        assert_eq!(list.shown, Some("second".to_owned()));
+    }
+
+    #[test]
+    fn a_demo_with_multiple_accounts_loads_the_demo_extra_accounts_too() {
+        let multiple = crate::demo::MULTIPLE_ACCOUNTS;
+        let arguments = parse(&["--demo", "--account", multiple]).expect("parsed");
+        let list = super::start_list(&arguments, None);
+        assert_eq!(
+            list.slots,
+            [
+                None,
+                Some(multiple.to_owned()),
+                Some("demo-woodgrove".to_owned()),
+                Some("demo-adatum".to_owned()),
+            ]
+        );
+        assert_eq!(list.shown, Some(multiple.to_owned()));
+        // Without the demo the name is just an account.
+        let real = parse(&["--account", multiple]).expect("parsed");
+        assert!(!real.demo);
+    }
+
+    #[test]
+    fn the_account_rail_is_off_unless_asked_for() {
+        assert!(!parse(&["--demo"]).expect("parsed").account_rail);
+        let arguments = parse(&["--demo", crate::views::rail::ACCOUNT_RAIL_FLAG]).expect("parsed");
+        assert!(arguments.account_rail);
     }
 }

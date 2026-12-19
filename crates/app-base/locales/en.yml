@@ -442,6 +442,7 @@ rail:
   calendar_short: Calendar
   calls: Calls
   agents: Agents
+  accounts_more: More accounts
   shortcut_activity: Open Activity
   shortcut_chats: Show Chats
   shortcut_channels: Show Channels

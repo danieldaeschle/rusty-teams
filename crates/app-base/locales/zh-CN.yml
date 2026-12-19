@@ -442,6 +442,7 @@ rail:
   calendar_short: 日历
   calls: 通话
   agents: 智能体
+  accounts_more: 更多帐户
   shortcut_activity: 打开“活动”
   shortcut_chats: 显示“聊天”
   shortcut_channels: 显示“频道”

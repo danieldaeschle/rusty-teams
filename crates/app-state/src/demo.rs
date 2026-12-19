@@ -746,8 +746,84 @@ pub fn start_session(state: &Entity<AppState>, cx: &mut App) {
     });
 }
 
+/// `--demo --account multiple`: the default demo account, this named mirror of it and the
+/// [`EXTRA_ACCOUNTS`], to try several accounts. Any other name loads the default and that one.
+pub const MULTIPLE_ACCOUNTS: &str = "multiple";
+
+/// A demo account of its own person and orgs, loaded with [`MULTIPLE_ACCOUNTS`]. Names and
+/// companies are fictional.
+pub struct DemoAccount {
+    pub name: &'static str,
+    pub user_name: &'static str,
+    pub email: &'static str,
+    /// Id, name and whether it is a guest org; the first is the home org.
+    pub orgs: &'static [(&'static str, &'static str, bool)],
+}
+
+pub const DEMO_WOODGROVE_ORG: &str = "00000000-0000-4000-8000-00000000b00d";
+pub const DEMO_ADATUM_ORG: &str = "00000000-0000-4000-8000-00000000ada7";
+pub const DEMO_TAILSPIN_ORG: &str = "00000000-0000-4000-8000-000000007a15";
+
+/// One account with its home org alone, and one with a guest org beside it.
+pub const EXTRA_ACCOUNTS: [DemoAccount; 2] = [
+    DemoAccount {
+        name: "demo-woodgrove",
+        user_name: "Rowan Reyes",
+        email: "rowan.reyes@woodgrove.example",
+        orgs: &[(DEMO_WOODGROVE_ORG, "Woodgrove Bank", false)],
+    },
+    DemoAccount {
+        name: "demo-adatum",
+        user_name: "Kai Morgan",
+        email: "kai.morgan@adatum.example",
+        orgs: &[
+            (DEMO_ADATUM_ORG, "Adatum", false),
+            (DEMO_TAILSPIN_ORG, "Tailspin Toys", true),
+        ],
+    },
+];
+
+pub fn extra_account(name: &str) -> Option<&'static DemoAccount> {
+    EXTRA_ACCOUNTS.iter().find(|account| account.name == name)
+}
+
+/// Gives a named demo account its address, and an extra one ([`EXTRA_ACCOUNTS`]) its own person
+/// and orgs, a new chat message in its guest orgs included.
+pub fn name_account(state: &mut AppState, name: &str) {
+    state.own_email = account_email(name);
+    let Some(account) = extra_account(name) else {
+        return;
+    };
+    if let Some(me) = &mut state.directory.me {
+        me.display_name = account.user_name.to_owned();
+    }
+    state.orgs.replace_list(
+        account
+            .orgs
+            .iter()
+            .map(|(id, name, guest)| app_base::orgs::Org {
+                id: (*id).to_owned(),
+                name: (*name).to_owned(),
+                guest: *guest,
+            })
+            .collect(),
+    );
+    state.org_sign_in.clear();
+    state.org_unread.clear();
+    for (id, _, _) in account.orgs.iter().filter(|(_, _, guest)| *guest) {
+        state
+            .org_unread
+            .entry((*id).to_owned())
+            .or_default()
+            .insert(guest_chat_id(id, "project"));
+    }
+}
+
 /// The demo user's address in a named demo account, so two demo accounts can be told apart.
 pub fn account_email(name: &str) -> String {
+    if let Some(account) = extra_account(name) {
+        return account.email.to_owned();
+    }
     match DEMO_USER_EMAIL.split_once('@') {
         Some((user, domain)) => format!("{user}+{name}@{domain}"),
         None => DEMO_USER_EMAIL.to_owned(),

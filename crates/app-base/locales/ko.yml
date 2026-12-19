@@ -442,6 +442,7 @@ rail:
   calendar_short: "일정"
   calls: "통화"
   agents: "에이전트"
+  accounts_more: "계정 더 보기"
   shortcut_activity: "활동 열기"
   shortcut_chats: "채팅 열기"
   shortcut_channels: "채널 열기"

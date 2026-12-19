@@ -442,6 +442,7 @@ rail:
   calendar_short: "Takvim"
   calls: Aramalar
   agents: Agent'lar
+  accounts_more: Diğer hesaplar
   shortcut_activity: Etkinlik'i aç
   shortcut_chats: Sohbetleri göster
   shortcut_channels: Kanalları göster

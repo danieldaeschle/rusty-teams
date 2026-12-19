@@ -232,6 +232,15 @@ impl LoadedOrgs {
         let state = self.setup.open_state(org, &self.home, cx);
         if self.setup.mode.demo {
             crate::demo::start_guest_session(&state, cx);
+            // The same person as in the home org, which a named demo account may have renamed.
+            let (email, me) = {
+                let home = self.home.read(cx);
+                (home.own_email.clone(), home.directory.me.clone())
+            };
+            state.update(cx, |state, _| {
+                state.own_email = email;
+                state.directory.me = me;
+            });
         }
         cx.emit(LoadedOrgsEvent::Opened(state.clone()));
         self.guests.push(Guest {

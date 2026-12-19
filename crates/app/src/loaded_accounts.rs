@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use app_base::accounts::{Accounts, Slot};
+use app_base::orgs::Org;
 use app_base::presence_link;
 use app_base::user_activity::UserInput;
 use gpui_kit::*;
@@ -113,6 +114,8 @@ pub fn homes(cx: &App) -> Vec<Entity<AppState>> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountRow {
     pub index: usize,
+    /// Which account it is; a click targets this, as positions move when accounts go.
+    pub slot: Slot,
     /// The signed-in address, else the signed-in name, else the account's folder name.
     pub label: String,
     /// Chats with new messages across the account's orgs.
@@ -125,18 +128,79 @@ pub fn rows(cx: &App) -> Vec<AccountRow> {
     handle(cx).map_or_else(Vec::new, |accounts| accounts.read(cx).rows(cx))
 }
 
-/// Shows the loaded account at `index` in the window, in the org it showed last. Deferred: a menu
-/// click may run while the loaded accounts or a state they update are being updated.
-pub fn show_account(index: usize, cx: &mut App) {
+/// Shows the loaded account of `slot` in the window, in the org it showed last. Deferred: a menu
+/// click may run while the loaded accounts or a state they update are being updated. An account
+/// that is no longer loaded is left alone.
+pub fn show_account(slot: Slot, cx: &mut App) {
     let Some(accounts) = handle(cx) else {
         return;
     };
     cx.defer(move |cx| {
         accounts.update(cx, |accounts, cx| {
-            if accounts.shown != index {
+            if let Some(index) = accounts.index_of(&slot)
+                && accounts.shown != index
+            {
                 accounts.show(index, cx);
             }
         })
+    });
+}
+
+/// One org of a loaded account, in the account menu's org order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrgRow {
+    pub org: Org,
+    /// Chats with new messages in the org.
+    pub unread: usize,
+    /// The org the account shows; the window's org when the account is shown.
+    pub active: bool,
+    /// The org needs the user to sign in again.
+    pub sign_in: bool,
+}
+
+/// A loaded account with its orgs, for the experimental account rail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountOrgs {
+    pub row: AccountRow,
+    /// Who is signed in to the account's home org: user id and name, for its picture.
+    pub me: Option<(String, String)>,
+    /// The name of the account's home org, if known.
+    pub home_org: Option<String>,
+    /// Its orgs as the account menu lists them; none when the account has only its home org.
+    pub orgs: Vec<OrgRow>,
+}
+
+/// The loaded accounts with their orgs, in the account menu's order.
+pub fn accounts_with_orgs(cx: &App) -> Vec<AccountOrgs> {
+    handle(cx).map_or_else(Vec::new, |accounts| {
+        accounts.read(cx).accounts_with_orgs(cx)
+    })
+}
+
+/// Shows `org` of the loaded account of `slot` in the window, showing that account first when
+/// another one is shown. Deferred like [`show_account`].
+pub fn show_org(slot: Slot, org: Org, cx: &mut App) {
+    let Some(accounts) = handle(cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        let loaded = accounts.read(cx);
+        let Some((index, shown)) = loaded.index_of(&slot).map(|index| {
+            let orgs = loaded.accounts[index].orgs.read(cx);
+            (index, orgs.shown().clone())
+        }) else {
+            return;
+        };
+        if shown.read(cx).orgs.is_active(&org) {
+            accounts.update(cx, |accounts, cx| {
+                if accounts.shown != index {
+                    accounts.show(index, cx);
+                }
+            });
+        } else {
+            // Asked by the user: the account's orgs show it, which shows the account too.
+            shown.update(cx, |state, cx| state.switch_org(&org, None, cx));
+        }
     });
 }
 
@@ -191,8 +255,7 @@ impl LoadedAccounts {
         if mode.demo {
             crate::demo::start_session(&home, cx);
             if let Some(name) = slot.as_deref() {
-                let email = crate::demo::account_email(name);
-                home.update(cx, |state, _| state.own_email = email);
+                home.update(cx, |state, _| crate::demo::name_account(state, name));
             }
         }
         if let Some(events) = events {
@@ -295,9 +358,56 @@ impl LoadedAccounts {
             .enumerate()
             .map(|(index, loaded)| AccountRow {
                 index,
+                slot: loaded.slot.clone(),
                 label: account_label(&loaded.slot, loaded.orgs.read(cx).home().read(cx)),
                 unread: loaded.unread,
                 shown: index == self.shown,
+            })
+            .collect()
+    }
+
+    fn index_of(&self, slot: &Slot) -> Option<usize> {
+        self.accounts.iter().position(|loaded| loaded.slot == *slot)
+    }
+
+    pub fn accounts_with_orgs(&self, cx: &App) -> Vec<AccountOrgs> {
+        self.rows(cx)
+            .into_iter()
+            .zip(&self.accounts)
+            .map(|(row, loaded)| {
+                let orgs = loaded.orgs.read(cx);
+                let (home, shown) = (orgs.home().read(cx), orgs.shown().read(cx));
+                let home_id = home.org().map(|org| org.id.clone());
+                let orgs = home
+                    .switchable_orgs()
+                    .iter()
+                    .map(|org| {
+                        let active = shown.orgs.is_active(org);
+                        let unread = if Some(&org.id) == home_id.as_ref() {
+                            crate::notify::unread_conversation_ids(&home.sidebar).len()
+                        } else {
+                            home.org_unread.get(&org.id).map_or(0, |chats| chats.len())
+                        };
+                        OrgRow {
+                            org: org.clone(),
+                            unread,
+                            active,
+                            sign_in: !active && home.org_sign_in.contains(&org.id),
+                        }
+                    })
+                    .collect();
+                let me = home
+                    .directory
+                    .me
+                    .as_ref()
+                    .map(|me| (me.user_id.clone(), me.display_name.clone()));
+                let home_org = home.org().map(|org| org.name.clone());
+                AccountOrgs {
+                    row,
+                    me,
+                    home_org,
+                    orgs,
+                }
             })
             .collect()
     }
@@ -555,7 +665,7 @@ impl Render for MainRoot {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::call::{ActiveCall, CallModel};
     use app_base::orgs::Org;
     use calling::{CallCommand, CallControl, call_channel};
@@ -572,7 +682,7 @@ mod tests {
     use crate::org_actions::OrgRequest;
     use crate::views::shell::Startup;
 
-    fn open(
+    pub(crate) fn open(
         accounts: &Entity<LoadedAccounts>,
         name: &str,
         cx: &mut TestAppContext,
@@ -586,7 +696,34 @@ mod tests {
         cx.update(|cx| accounts.update(cx, |accounts, cx| accounts.open(session, |_| {}, cx)))
     }
 
-    fn guest(home: &Entity<AppState>, cx: &mut TestAppContext) -> Org {
+    /// The demo with several accounts, as `--demo --account multiple` loads them: the default
+    /// one, a named mirror of it, and the demo's two extra accounts. Own names keep tests apart.
+    pub(crate) fn demo_accounts(
+        mirror: &str,
+        cx: &mut TestAppContext,
+    ) -> (Entity<LoadedAccounts>, Vec<Entity<AppState>>) {
+        cx.update(gpui_kit::init);
+        let accounts = cx.update(|cx| install(OnExit::default(), cx));
+        let names = [format!("{mirror}-default"), mirror.to_owned()]
+            .into_iter()
+            .chain(
+                crate::demo::EXTRA_ACCOUNTS
+                    .iter()
+                    .map(|account| account.name.to_owned()),
+            );
+        let homes = names.map(|name| open(&accounts, &name, cx)).collect();
+        cx.run_until_parked();
+        (accounts, homes)
+    }
+
+    pub(crate) const FIRST: &str = "loaded-accounts-first";
+    pub(crate) const SECOND: &str = "loaded-accounts-second";
+
+    pub(crate) fn slot(name: &str) -> app_base::accounts::Slot {
+        Some(name.to_owned())
+    }
+
+    pub(crate) fn guest(home: &Entity<AppState>, cx: &mut TestAppContext) -> Org {
         cx.update(|cx| {
             home.read(cx)
                 .orgs
@@ -617,13 +754,14 @@ mod tests {
         control
     }
 
-    fn two_accounts(
+    /// Two demo accounts, [`FIRST`] shown and [`SECOND`] behind it.
+    pub(crate) fn two_accounts(
         cx: &mut TestAppContext,
     ) -> (Entity<LoadedAccounts>, Entity<AppState>, Entity<AppState>) {
         cx.update(gpui_kit::init);
         let accounts = cx.update(|cx| install(OnExit::default(), cx));
-        let first = open(&accounts, "loaded-accounts-first", cx);
-        let second = open(&accounts, "loaded-accounts-second", cx);
+        let first = open(&accounts, FIRST, cx);
+        let second = open(&accounts, SECOND, cx);
         cx.run_until_parked();
         (accounts, first, second)
     }
@@ -680,6 +818,144 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_rail_lists_each_account_with_its_orgs_in_menu_order_and_their_unread(
+        cx: &mut TestAppContext,
+    ) {
+        let (loaded, first, _second) = two_accounts(cx);
+        cx.update(|cx| {
+            let homes = loaded.read(cx).homes(cx);
+            let accounts = super::accounts_with_orgs(cx);
+            assert_eq!(accounts.len(), 2);
+            assert_eq!(
+                accounts
+                    .iter()
+                    .map(|account| account.row.clone())
+                    .collect::<Vec<_>>(),
+                super::rows(cx)
+            );
+            for (account, home) in accounts.iter().zip(&homes) {
+                let home = home.read(cx);
+                let names: Vec<_> = account.orgs.iter().map(|row| row.org.clone()).collect();
+                assert_eq!(names, home.switchable_orgs(), "the menu's org order");
+                let me = home.directory.me.clone().expect("the demo user");
+                assert_eq!(account.me, Some((me.user_id, me.display_name)));
+                assert_eq!(account.home_org, home.org().map(|org| org.name.clone()));
+                assert_eq!(
+                    account.orgs[0].unread,
+                    crate::notify::unread_conversation_ids(&home.sidebar).len()
+                );
+                assert!(account.orgs[0].active && !account.orgs[0].org.guest);
+                assert!(account.orgs[1..].iter().all(|row| !row.active));
+                assert_eq!(
+                    account.orgs.iter().map(|row| row.unread).sum::<usize>(),
+                    account.row.unread,
+                    "the orgs add up to the account's count"
+                );
+                assert!(
+                    account.orgs[1].unread > 0,
+                    "the demo's guest org has a new chat"
+                );
+                assert!(
+                    account.orgs[2].sign_in,
+                    "the demo's other guest org asks to sign in"
+                );
+                assert!(!account.orgs[0].sign_in && !account.orgs[1].sign_in);
+            }
+            first.update(cx, |state, _| {
+                let home = state.orgs.list[0].clone();
+                state.orgs.replace_list(vec![home]);
+            });
+            assert!(super::accounts_with_orgs(cx)[0].orgs.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_extra_accounts_have_their_own_person_and_orgs(cx: &mut TestAppContext) {
+        let (_accounts, homes) = demo_accounts("loaded-accounts-demo", cx);
+        cx.update(|cx| {
+            let accounts = super::accounts_with_orgs(cx);
+            let orgs: Vec<_> = homes
+                .iter()
+                .map(|home| home.read(cx).orgs.list.len())
+                .collect();
+            assert_eq!(orgs, [3, 3, 1, 2]);
+            let people: Vec<_> = accounts
+                .iter()
+                .map(|account| account.me.clone().expect("a demo person").1)
+                .collect();
+            assert_eq!(people[0], people[1], "the named mirror is the same person");
+            assert_eq!(&people[2..], ["Rowan Reyes", "Kai Morgan"]);
+            let labels: std::collections::HashSet<_> =
+                accounts.iter().map(|account| &account.row.label).collect();
+            assert_eq!(labels.len(), 4, "every account has its own address");
+            let home_orgs: Vec<_> = accounts
+                .iter()
+                .map(|account| account.home_org.clone().unwrap_or_default())
+                .collect();
+            assert_eq!(
+                home_orgs,
+                ["Contoso", "Contoso", "Woodgrove Bank", "Adatum"]
+            );
+            // Every account has chats with new messages, the guest org of the last one too.
+            assert!(accounts.iter().all(|account| account.row.unread > 0));
+            assert!(accounts[3].orgs[1].unread > 0);
+            assert!(accounts[2].orgs.is_empty(), "one org needs no org icons");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_rail_click_shows_the_account_or_org_in_place(cx: &mut TestAppContext) {
+        let (accounts, first, second) = two_accounts(cx);
+        let (first_guest, second_guest) = (guest(&first, cx), guest(&second, cx));
+        let shown = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let state = accounts.read(cx).shown(cx).expect("an account is shown");
+                let index = super::rows(cx).iter().position(|row| row.shown);
+                (index, state.read(cx).org().cloned())
+            })
+        };
+        let home_org = cx.update(|cx| first.read(cx).org().cloned());
+
+        // An org of the shown account.
+        cx.update(|cx| super::show_org(slot(FIRST), first_guest.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (Some(0), Some(first_guest.clone())));
+
+        // An org of another account: that account is shown, in that org.
+        cx.update(|cx| super::show_org(slot(SECOND), second_guest.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (Some(1), Some(second_guest.clone())));
+        cx.update(|cx| {
+            let window = accounts.read(cx).shown(cx).unwrap();
+            assert!(window.read(cx).shown && !first.read(cx).shown);
+            assert_eq!(cx.global::<AppHandle>().0, window);
+        });
+
+        // An account: it comes back in the org it showed last.
+        cx.update(|cx| super::show_account(slot(FIRST), cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (Some(0), Some(first_guest.clone())));
+
+        // The org another account shows already: that account is shown.
+        cx.update(|cx| super::show_org(slot(SECOND), second_guest.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (Some(1), Some(second_guest.clone())));
+
+        // An account that is not loaded (any more) changes nothing.
+        cx.update(|cx| super::show_account(slot("loaded-accounts-gone"), cx));
+        cx.update(|cx| super::show_org(slot("loaded-accounts-gone"), first_guest.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (Some(1), Some(second_guest.clone())));
+
+        // Back to the first account's home org.
+        let home = home_org.clone().expect("the home org");
+        cx.update(|cx| super::show_org(slot(FIRST), home, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (Some(0), home_org));
+        cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(first.clone())));
+    }
+
+    #[gpui_kit::test]
     fn picking_another_account_shows_its_views_in_the_same_window(cx: &mut TestAppContext) {
         let (accounts, first, second) = two_accounts(cx);
         let root = cx.update(|cx| {
@@ -704,7 +980,7 @@ mod tests {
         };
         assert_eq!(shown_state(cx), first);
 
-        cx.update(|cx| super::show_account(1, cx));
+        cx.update(|cx| super::show_account(slot(SECOND), cx));
         cx.run_until_parked();
         assert_eq!(shown_state(cx), second);
         cx.update(|cx| {
@@ -713,7 +989,7 @@ mod tests {
             assert!(super::rows(cx)[1].shown);
         });
 
-        cx.update(|cx| super::show_account(0, cx));
+        cx.update(|cx| super::show_account(slot(FIRST), cx));
         cx.run_until_parked();
         assert_eq!(shown_state(cx), first);
         let shells = root.read_with(cx, |root, _| root.shells.len());

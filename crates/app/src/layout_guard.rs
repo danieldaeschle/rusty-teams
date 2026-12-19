@@ -172,11 +172,13 @@ pub(crate) mod frames {
     };
     use gpui_kit::Entity;
 
+    use crate::account_session::AccountSession;
     use crate::app_state::{AppHandle, AppState, Mode, QuickView, Selection};
     use crate::call::side_panel::{SIDE_PANEL_WIDTH, SIDE_PANELS_MAX_SHARE};
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::channel_files::DownloadSource;
     use crate::demo;
+    use crate::loaded_accounts::{self, MainRoot, OnExit};
     use crate::render::{
         CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, TABLE_SCROLL_TAG, TABLE_TAG,
     };
@@ -235,6 +237,7 @@ pub(crate) mod frames {
         POST_AVATAR_TAG, POST_BODY_TAG, POST_CARD_TAG, POST_FOOTER_AVATAR_TAG,
     };
     use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
+    use crate::views::rail;
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
     use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
@@ -268,6 +271,7 @@ pub(crate) mod frames {
     };
     use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
     use std::rc::Rc;
+    use store::account::Account;
     use teams_core::{ChatSection, FileCard, FileKind};
 
     fn runway_margin(width: f32) -> f32 {
@@ -714,6 +718,7 @@ pub(crate) mod frames {
             .chain(SETTINGS_TAGS)
             .chain(MEMBERS_TAGS)
             .chain(EDGE_DIVIDERS)
+            .chain(RAIL_ACCOUNT_TAGS)
             .filter_map(|path| visual.debug_bounds(path).map(|bounds| (*path, bounds)))
             .collect()
     }
@@ -1060,6 +1065,220 @@ pub(crate) mod frames {
         let (width, height) = SIZES[1];
         let zoomed = [(width / ZOOM_STEP, height / ZOOM_STEP)];
         check_layout(cx, &zoomed, ZOOM_STEP, &[]);
+    }
+
+    /// The experimental account group at the bottom of the rail (`--experimental-account-rail`).
+    const RAIL_ACCOUNT_TAGS: &[&str] = &[
+        rail::APPS_TAG,
+        rail::ACCOUNTS_TAG,
+        rail::ACCOUNTS_ICONS_TAG,
+        rail::ACCOUNTS_SHOWN_TAG,
+        rail::ACCOUNTS_MORE_TAG,
+    ];
+
+    /// Opens the main window on demo accounts named `names`, with the account group turned on.
+    /// Each demo account has three orgs, unless `home_only`. `show` picks the shown account and
+    /// its org by position in the account menu before the window opens.
+    fn mount_accounts(
+        cx: &mut TestAppContext,
+        names: &[&str],
+        home_only: bool,
+        show: (usize, usize),
+    ) -> gpui_kit::AnyWindowHandle {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            crate::theme::apply(cx);
+            bind_keys(cx);
+            rail::enable_account_rail(cx);
+        });
+        let accounts = cx.update(|cx| loaded_accounts::install(OnExit::default(), cx));
+        for name in names {
+            let arguments = crate::Arguments {
+                demo: true,
+                ..crate::Arguments::default()
+            };
+            let account = Account::named(name).expect("a valid account name");
+            let session = AccountSession::open(account, &arguments, Default::default());
+            let home = cx.update(|cx| {
+                accounts.update(cx, |accounts, cx| accounts.open(session, |_| {}, cx))
+            });
+            if home_only {
+                cx.update(|cx| {
+                    home.update(cx, |state, _| {
+                        let home_org = state.orgs.list[0].clone();
+                        state.orgs.replace_list(vec![home_org]);
+                    })
+                });
+            }
+        }
+        cx.run_until_parked();
+        let (account, org) = show;
+        cx.update(|cx| {
+            let account = &loaded_accounts::accounts_with_orgs(cx)[account];
+            let slot = account.row.slot.clone();
+            match account.orgs.get(org).map(|row| row.org.clone()) {
+                Some(target) => loaded_accounts::show_org(slot, target, cx),
+                None => loaded_accounts::show_account(slot, cx),
+            }
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let shown = accounts.read(cx).shown(cx).expect("an account is shown");
+            install_globals(&shown, UserInput::new(), cx);
+            crate::agents::install(shown, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| MainRoot::new(None, Startup::default(), window, cx))
+            })
+            .expect("open test window")
+            .0
+        })
+    }
+
+    /// Checks the account group at each size: inside the rail, below the app items, the window's
+    /// org visible, and "more" exactly where `more` says the icons do not all fit.
+    fn check_account_rail(
+        cx: &mut TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        zoom: f32,
+        sizes: &[(f32, f32, bool)],
+    ) {
+        let platform_scale = cx
+            .update_window(handle, |_, window, _| window.scale_factor())
+            .expect("test window");
+        cx.simulate_window_scale_factor_change(handle, platform_scale * zoom);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        // The islands rise into place after the start (`splash::CONTENT_RISE`, wall-clock
+        // timed): sampled before it ends they sit a few pixels low and leave the window.
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        std::thread::sleep(crate::views::splash::CONTENT_RISE * 2);
+        for &(width, height, more) in sizes {
+            visual.simulate_resize(size(px(width), px(height)));
+            let window = Bounds {
+                origin: point(px(0.), px(0.)),
+                size: size(px(width), px(height)),
+            };
+            let tags = collect(&mut visual, Some(rail::ACCOUNTS_SHOWN_TAG));
+            let mut expected = GUARDED.to_vec();
+            expected.extend([
+                rail::APPS_TAG,
+                rail::ACCOUNTS_TAG,
+                rail::ACCOUNTS_ICONS_TAG,
+                rail::ACCOUNTS_SHOWN_TAG,
+            ]);
+            if more {
+                expected.push(rail::ACCOUNTS_MORE_TAG);
+            }
+            let found = violations(&tags, window, &expected);
+            assert!(
+                found.is_empty(),
+                "{width}x{height} at {zoom}: {:#?}",
+                found.iter().map(|(_, message)| message).collect::<Vec<_>>()
+            );
+            let bounds_of = |path: &str| {
+                tags.iter()
+                    .find(|(tag, _)| *tag == path)
+                    .map(|(_, bounds)| *bounds)
+            };
+            assert_eq!(
+                bounds_of(rail::ACCOUNTS_MORE_TAG).is_some(),
+                more,
+                "{width}x{height}: \"more\" shown when the icons do not fit"
+            );
+            let apps = bounds_of(rail::APPS_TAG).expect("app items");
+            let rail_bounds = bounds_of("shell/islands/rail").expect("rail");
+            let group = bounds_of(rail::ACCOUNTS_TAG).expect("account group");
+            assert!(
+                group.top() >= apps.bottom(),
+                "{width}x{height}: under the apps"
+            );
+            assert_eq!(
+                group.bottom(),
+                rail_bounds.bottom(),
+                "{width}x{height}: at the bottom"
+            );
+            // The group clips what overflows it: every visible icon, the first one included,
+            // lies fully inside it.
+            let icons = bounds_of(rail::ACCOUNTS_ICONS_TAG).expect("the visible icons");
+            assert!(
+                contains(group, icons),
+                "{width}x{height}: icons {} clipped by the group {}",
+                describe(icons),
+                describe(group)
+            );
+            let shown = bounds_of(rail::ACCOUNTS_SHOWN_TAG).expect("the window's org");
+            assert!(
+                shown.top() >= group.top() && shown.top() >= apps.bottom(),
+                "{width}x{height}: shown inside the group, under the apps"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_account_group_sits_at_the_bottom_of_the_rail_below_the_apps(cx: &mut TestAppContext) {
+        let names = ["layout-guard-rail-one", "layout-guard-rail-two"];
+        let handle = mount_accounts(cx, &names, true, (1, 0));
+        // At 480 high the app items leave 91 px below the group's line: two icons with the
+        // separator between the accounts need 99, so the shown one stays beside "more".
+        check_account_rail(
+            cx,
+            handle,
+            1.,
+            &[(640., 480., true), (800., 480., true), (1280., 800., false)],
+        );
+    }
+
+    #[gpui_kit::test]
+    fn many_accounts_and_orgs_go_behind_more_and_keep_the_shown_org(cx: &mut TestAppContext) {
+        let names = [
+            "layout-guard-rail-many-a",
+            "layout-guard-rail-many-b",
+            "layout-guard-rail-many-c",
+            "layout-guard-rail-many-d",
+        ];
+        // Four accounts of three orgs: 12 icons and 3 separators between accounts. The last
+        // account in its first guest org: the 11th icon.
+        let handle = mount_accounts(cx, &names, false, (3, 1));
+        check_account_rail(
+            cx,
+            handle,
+            1.,
+            &[
+                (640., 480., true),
+                (800., 480., true),
+                (1280., 800., true),
+                (1920., 1080., false),
+            ],
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_account_group_holds_at_a_zoomed_step(cx: &mut TestAppContext) {
+        let names = [
+            "layout-guard-rail-zoom-a",
+            "layout-guard-rail-zoom-b",
+            "layout-guard-rail-zoom-c",
+        ];
+        let handle = mount_accounts(cx, &names, false, (2, 1));
+        let (width, height) = SIZES[1];
+        check_account_rail(
+            cx,
+            handle,
+            ZOOM_STEP,
+            &[(width / ZOOM_STEP, height / ZOOM_STEP, true)],
+        );
+    }
+
+    #[gpui_kit::test]
+    fn without_the_flag_the_rail_has_no_account_group(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(800.), px(480.)));
+        let tags = collect(&mut visual, Some("shell/islands/rail"));
+        assert!(
+            tags.iter().all(|(tag, _)| !RAIL_ACCOUNT_TAGS.contains(tag)),
+            "{tags:?}"
+        );
     }
 
     fn check_layout(

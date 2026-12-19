@@ -16,6 +16,7 @@ use super::widgets::{count_badge, icon, menu_icon, symbol};
 use crate::app_state::AppState;
 use crate::data::{Person, PresenceKind};
 use crate::i18n::{tr, tr_with};
+use crate::loaded_accounts::AccountRow;
 use crate::notify::pause;
 use crate::own_status::{
     STATUS_CHOICES, STATUS_DURATIONS, StateSummary, StatusDuration, choice_label, duration_target,
@@ -330,33 +331,34 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
         .separator()
 }
 
-/// One row per account loaded in the window, below the orgs, like the profile-picture menu of
-/// new Teams: the shown one checked and the others with their count of chats with new messages;
-/// picking another shows it in place. A single account lists none.
+/// One row per other account loaded in the window, below the orgs of the shown one, like the
+/// profile-picture menu of new Teams: each with its count of chats with new messages; picking
+/// one shows it in place. With no other account the section is left out.
 fn account_items(popup: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
-    let rows = crate::loaded_accounts::rows(cx);
-    if rows.len() < 2 {
+    let rows = other_accounts(crate::loaded_accounts::rows(cx));
+    if rows.is_empty() {
         return popup;
     }
     rows.into_iter()
         .fold(popup, |popup, row| {
-            let unread = if row.shown { 0 } else { row.unread };
-            let (index, shown) = (row.index, row.shown);
+            let slot = row.slot;
             popup.item(
-                switch_row(row.label, false, unread)
-                    .checked(shown)
-                    .on_click(move |_, _, cx| {
-                        if !shown {
-                            crate::loaded_accounts::show_account(index, cx);
-                        }
-                    }),
+                switch_row(row.label, false, row.unread).on_click(move |_, _, cx| {
+                    crate::loaded_accounts::show_account(slot.clone(), cx);
+                }),
             )
         })
         .separator()
 }
 
+/// The accounts the menu offers to switch to: every loaded one but the shown one, whose orgs the
+/// menu lists above.
+fn other_accounts(rows: Vec<AccountRow>) -> Vec<AccountRow> {
+    rows.into_iter().filter(|row| !row.shown).collect()
+}
+
 /// An org or account row: its name, the sign-in sign, and the unread count at the end.
-fn switch_row(label: String, sign_in: bool, unread: usize) -> PopupMenuItem {
+pub(crate) fn switch_row(label: String, sign_in: bool, unread: usize) -> PopupMenuItem {
     PopupMenuItem::element(move |_, _| {
         h_flex()
             .w_full()
@@ -644,4 +646,30 @@ fn duration_item(
             };
             app.update(cx, |state, cx| state.set_own_availability(Some(forced), cx));
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::other_accounts;
+    use crate::loaded_accounts::AccountRow;
+
+    fn row(index: usize, shown: bool) -> AccountRow {
+        AccountRow {
+            index,
+            slot: Some(format!("account-{index}")),
+            label: format!("user{index}@example.com"),
+            unread: index,
+            shown,
+        }
+    }
+
+    #[test]
+    fn the_account_rows_list_only_the_accounts_not_shown() {
+        assert_eq!(
+            other_accounts(vec![row(0, false), row(1, true), row(2, false)]),
+            [row(0, false), row(2, false)]
+        );
+        assert!(other_accounts(vec![row(0, true)]).is_empty());
+        assert!(other_accounts(Vec::new()).is_empty());
+    }
 }

@@ -416,6 +416,7 @@ rail:
   calendar: 予定表
   calls: 通話
   agents: エージェント
+  accounts_more: その他のアカウント
   shortcut_activity: アクティビティを開く
   shortcut_chats: チャットを表示
   shortcut_channels: チャネルを表示
