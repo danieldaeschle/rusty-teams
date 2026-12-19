@@ -84,10 +84,16 @@ pub(crate) fn flatpak_export_dirs(data_dir: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `path` sits in a directory shaped like a Flatpak export folder.
+pub(crate) fn looks_like_flatpak_export(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|parent| parent.ends_with(FLATPAK_EXPORTS))
+}
+
 /// The app ID and engine of a Flatpak browser export such as
 /// `/var/lib/flatpak/exports/bin/org.mozilla.firefox`.
 pub(crate) fn flatpak_browser(path: &Path) -> Option<(&'static str, Engine)> {
-    if !path.parent()?.ends_with(FLATPAK_EXPORTS) {
+    if !looks_like_flatpak_export(path) {
         return None;
     }
     let name = path.file_name()?.to_str()?;
@@ -307,7 +313,7 @@ pub enum Engine {
 impl Engine {
     /// The engine of `path` when it is one of the supported browsers, else `None`.
     pub fn classify(path: &Path) -> Option<Engine> {
-        if let Some((_, engine)) = flatpak_browser(path) {
+        if let Some(engine) = Self::classify_executable(path) {
             return Some(engine);
         }
         let image = path.to_string_lossy();
@@ -317,15 +323,7 @@ impl Engine {
         if crate::process::is_chrome_image(&image) {
             return Some(Engine::Chromium);
         }
-        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-            if LINUX_FIREFOX_NAMES.contains(&name) {
-                return Some(Engine::Firefox);
-            }
-            if LINUX_CHROME_NAMES.contains(&name) {
-                return Some(Engine::Chromium);
-            }
-        }
-        crate::sign_in_choice::bundle_engine(path)
+        None
     }
 
     /// The engine of an executable the user picked by path. Exact executable names only:
