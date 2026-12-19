@@ -104,7 +104,7 @@ fn office_scheme_for(url: &Url) -> Option<&'static str> {
 fn office_scheme_for_file_name(file_name: &str) -> Option<&'static str> {
     let (_, extension) = file_name.rsplit_once('.')?;
     match extension.to_ascii_lowercase().as_str() {
-        "doc" | "docx" | "docm" | "dotx" | "dotm" => Some("ms-word"),
+        "doc" | "docx" | "docm" | "dot" | "dotx" | "dotm" => Some("ms-word"),
         "xls" | "xlsx" | "xlsm" | "xlsb" | "xltx" | "xltm" => Some("ms-excel"),
         "ppt" | "pptx" | "pptm" | "ppsx" | "ppsm" | "potx" | "potm" => Some("ms-powerpoint"),
         "vsdx" | "vsdm" => Some("ms-visio"),
@@ -199,6 +199,10 @@ mod tests {
             (
                 "HTTPS://CONTOSO.SharePoint.com/A.DOCX",
                 "ms-word:ofe|u|https://contoso.sharepoint.com/A.DOCX",
+            ),
+            (
+                "https://contoso.sharepoint.com/old/template.DOT",
+                "ms-word:ofe|u|https://contoso.sharepoint.com/old/template.DOT",
             ),
             (
                 "https://contoso.sharepoint.com/flow.vsdx",
