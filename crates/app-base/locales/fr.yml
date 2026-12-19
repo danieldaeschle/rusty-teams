@@ -2334,6 +2334,7 @@ attachments:
   limit_one: "%{max} pièces jointes maximum par message. 1 fichier n'a pas été ajouté."
   loading_image: "Chargement de l'image"
   not_shared: "Votre organisation n'autorise pas le partage avec cette conversation. Les personnes concernées devront peut-être demander l'accès."
+  files_external: Impossible d'envoyer des fichiers dans les conversations avec des personnes extérieures à votre organisation.
   read_failed: "Impossible de lire %{name}."
   reading: "Lecture…"
   sent_as_file: "%{size}, envoyé en tant que fichier"

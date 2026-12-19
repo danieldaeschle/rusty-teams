@@ -2334,6 +2334,7 @@ attachments:
   limit_one: "每条消息最多可添加 %{max} 个附件。有 1 个文件未添加。"
   loading_image: "正在加载图片"
   not_shared: "你的组织不允许在此聊天中共享。其他人可能需要申请访问权限。"
+  files_external: "无法在有组织外部人员的聊天中发送文件。"
   read_failed: "无法读取 %{name}。"
   reading: "正在读取…"
   sent_as_file: "%{size}，将作为文件发送"

@@ -2334,6 +2334,7 @@ attachments:
   limit_one: "Maximal %{max} Anhänge pro Nachricht. 1 Datei wurde nicht hinzugefügt."
   loading_image: "Bild wird geladen"
   not_shared: "Ihre Organisation erlaubt das Teilen mit diesem Chat nicht. Möglicherweise müssen die Personen Zugriff anfordern."
+  files_external: "Dateien können nicht in Chats mit Personen ausserhalb Ihrer Organisation gesendet werden."
   read_failed: "%{name} konnte nicht gelesen werden."
   reading: "Wird gelesen ..."
   sent_as_file: "%{size}, als Datei gesendet"

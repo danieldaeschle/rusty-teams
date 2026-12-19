@@ -371,7 +371,7 @@ impl Render for Composer {
                     picker.clone()
                 })
         });
-        let attach = can_attach.then(|| self.render_attach_button(cx));
+        let attach = (can_attach && !self.files_refused(cx)).then(|| self.render_attach_button(cx));
         let markdown_mode = self.app.read(cx).markdown_mode;
         let post_layout = self.post_layout();
         let format_open = (self.format_bar_open() || post_layout) && !markdown_mode;
