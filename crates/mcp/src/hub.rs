@@ -330,16 +330,33 @@ fn conversation_readable(store: &Store, policy: &AgentPolicy, conversation_id: &
     if !policy.enabled {
         return false;
     }
+    if policy.granted.contains(conversation_id) {
+        return true;
+    }
     match conversation_kind(store, conversation_id) {
         Some(kind) => policy.can_read(kind, conversation_id),
-        // Conversations not yet cached keep the older union check; known chats and channels use
-        // their actual kind so channels=All cannot expose a denied chat (and vice versa).
-        None => policy.can_read_any_kind(conversation_id),
+        // Unresolved conversations fail closed rather than inheriting access from the other
+        // conversation kind; explicit grants above remain effective.
+        None => false,
     }
 }
 
 impl EventKind {
-    fn visible(&self, store: &Store, policy: &AgentPolicy) -> bool {
+    /// Visibility for the `wait_for_event` tool. It keeps the older union check so a legacy
+    /// waiter still receives the notice when a user-granted write window closes.
+    fn visible(&self, policy: &AgentPolicy) -> bool {
+        match self {
+            EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
+            EventKind::FreeWritingChanged {
+                closes_access: true,
+                ..
+            } => policy.enabled,
+            other => policy.can_read_any_kind(other.conversation_id()),
+        }
+    }
+
+    /// Strict visibility for `events/poll`: known conversation kinds use their own permission.
+    fn visible_to_events(&self, store: &Store, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
             EventKind::FreeWritingChanged {
@@ -1462,7 +1479,7 @@ impl AgentHub {
             .events
             .iter()
             .filter(|event| event.seq > since)
-            .filter(|event| event.kind.visible(&self.store, &policy))
+            .filter(|event| event.kind.visible_to_events(&self.store, &policy))
             .cloned()
             .collect();
         (events, state.last_seq.max(since), dropped)
@@ -1603,7 +1620,7 @@ impl AgentHub {
             .events
             .iter()
             .filter(|event| event.seq > cursor)
-            .filter(|event| event.kind.visible(&self.store, &policy))
+            .filter(|event| event.kind.visible(&policy))
             .filter(|event| match (&event.kind, writers) {
                 (
                     EventKind::ProposalResolved {
