@@ -358,10 +358,7 @@ fn may_forget_sign_in(last: Option<Instant>, now: Instant) -> bool {
 /// Windows has no sign-in window that the app opens: the hidden WebView shows itself once Teams
 /// goes to the Microsoft page. With a dead login Teams stays on its cached chats and never goes.
 async fn send_teams_to_sign_in(session: &Session, last: &mut Option<Instant>) {
-    if !cfg!(windows)
-        || crate::connection_banner::sign_in_on_phone()
-        || !may_forget_sign_in(*last, Instant::now())
-    {
+    if !cfg!(windows) || !may_forget_sign_in(*last, Instant::now()) {
         return;
     }
     match session.forget_dead_sign_in().await {
