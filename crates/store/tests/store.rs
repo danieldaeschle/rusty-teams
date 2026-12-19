@@ -1554,6 +1554,37 @@ fn first_message_after_from_others_skips_own_and_deleted() {
 }
 
 #[test]
+fn marking_many_chats_read_keeps_each_last_message_time() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[
+            chat("a", "Alpha", Some(at(5))),
+            chat("b", "Beta", Some(at(8))),
+        ])
+        .unwrap();
+    let times = store
+        .chat_last_message_times(&["a".into(), "b".into(), "missing".into()])
+        .unwrap();
+    assert_eq!(times.get("a").copied().flatten(), Some(at(5)));
+    assert_eq!(times.get("b").copied().flatten(), Some(at(8)));
+    assert!(times.get("missing").is_none());
+    store
+        .mark_chats_read(&["a".into(), "b".into()], at(12))
+        .unwrap();
+    assert!(!store.chat("a").unwrap().unwrap().unread);
+    assert!(!store.chat("b").unwrap().unwrap().unread);
+    assert_eq!(
+        store.chat("a").unwrap().unwrap().last_message_at,
+        Some(at(5))
+    );
+    assert_eq!(
+        store.chat("a").unwrap().unwrap().members.len(),
+        2,
+        "the batched member load still fills every chat"
+    );
+}
+
+#[test]
 fn a_team_is_found_by_id() {
     let store = Store::open_in_memory().unwrap();
     store

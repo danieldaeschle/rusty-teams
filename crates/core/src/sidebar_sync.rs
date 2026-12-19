@@ -151,10 +151,30 @@ impl<R: Remote> SyncEngine<R> {
             .filter(|state| state.hidden == Some(true))
             .map(|state| state.id.as_str())
             .collect();
+        let timed_ids: Vec<String> = states
+            .unwrap_or_default()
+            .iter()
+            .filter(|state| state.hidden_at_ms.is_some())
+            .map(|state| state.id.clone())
+            .collect();
+        // A store error stops this refresh. Swallowing it used to leave a hidden chat visible.
+        let last_times = if timed_ids.is_empty() {
+            HashMap::new()
+        } else {
+            self.store.chat_last_message_times(&timed_ids)?
+        };
         let hidden_by_time: Vec<&str> = states
             .unwrap_or_default()
             .iter()
-            .filter(|state| self.cached_chat_hidden_by_time(state))
+            .filter(|state| {
+                let Some(hidden_at_ms) = state.hidden_at_ms else {
+                    return false;
+                };
+                match last_times.get(&state.id) {
+                    Some(last) => last.is_none_or(|at| at.timestamp_millis() <= hidden_at_ms),
+                    None => false,
+                }
+            })
             .map(|state| state.id.as_str())
             .collect();
         let now = Utc::now();
@@ -174,18 +194,6 @@ impl<R: Remote> SyncEngine<R> {
         })?;
         self.store.remove_chats(&hidden)?;
         Ok(())
-    }
-
-    fn cached_chat_hidden_by_time(&self, state: &ConversationState) -> bool {
-        let Some(hidden_at_ms) = state.hidden_at_ms else {
-            return false;
-        };
-        match self.store.chat(&state.id) {
-            Ok(Some(chat)) => chat
-                .last_message_at
-                .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms),
-            _ => false,
-        }
     }
 
     async fn refresh_app_channel_horizon(&self) -> i64 {

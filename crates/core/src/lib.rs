@@ -174,7 +174,10 @@ pub use graph::{
 };
 pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
-pub use links::{LinkPreview, first_public_link, is_public_link, link_preview, public_links};
+pub use links::{
+    LinkPreview, first_public_link, is_public_link, link_preview, link_preview_with_attachments,
+    public_links,
+};
 pub use mapping::{chat_record, message_record};
 pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_text_to_html};
 pub use markdown_preview::{PreviewPart, markdown_preview, preview_image_url};
@@ -211,10 +214,11 @@ pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};
 pub use stored::{
     AttachmentInfo, EditPreserved, FileCard, FileKind, GroupMentionKind, ImageKind, ImageRef,
     MentionInfo, PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards,
-    attachments, can_delete, can_edit, card_texts, copy_text, edit_preserved, files, images,
-    linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_quote,
-    message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
-    readable_text, translated_spans, user_mention_inputs,
+    adaptive_cards_from_attachments, attachments, can_delete, can_edit, card_texts, copy_text,
+    edit_preserved, files, files_from_attachments, images, linked_message_spans,
+    linked_message_spans_with, mentions, mentions_whole_chat, message_quote, message_spans,
+    preview_language, quote_html, quotes, reaction_summaries, reactions, readable_text,
+    translated_spans, user_mention_inputs,
 };
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};

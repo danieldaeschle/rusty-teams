@@ -13,11 +13,15 @@ pub const HIGHLIGHT_START: char = '\u{1}';
 pub const HIGHLIGHT_END: char = '\u{2}';
 
 pub(crate) fn index_message(connection: &Connection, message: &MessageRecord) -> Result<()> {
-    let existing: Option<i64> = connection
+    let mut find = connection.prepare_cached(
+        "SELECT k.id, s.body, s.sender FROM search_keys k
+         LEFT JOIN message_search s ON s.rowid = k.id
+         WHERE k.conversation_id = ?1 AND k.message_id = ?2",
+    )?;
+    let existing: Option<(i64, Option<String>, Option<String>)> = find
         .query_row(
-            "SELECT id FROM search_keys WHERE conversation_id = ?1 AND message_id = ?2",
             params![message.conversation_id, message.message_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
     let body = if message.deleted {
@@ -26,29 +30,39 @@ pub(crate) fn index_message(connection: &Connection, message: &MessageRecord) ->
         plain_text(&message.body_html)
     };
     if body.is_empty() {
-        if let Some(id) = existing {
-            connection.execute("DELETE FROM message_search WHERE rowid = ?1", [id])?;
-            connection.execute("DELETE FROM search_keys WHERE id = ?1", [id])?;
+        if let Some((id, _, _)) = existing {
+            connection
+                .prepare_cached("DELETE FROM message_search WHERE rowid = ?1")?
+                .execute([id])?;
+            connection
+                .prepare_cached("DELETE FROM search_keys WHERE id = ?1")?
+                .execute([id])?;
         }
         return Ok(());
     }
+    let sender = message.sender_name.as_deref().unwrap_or_default();
     let id = match existing {
-        Some(id) => {
-            connection.execute("DELETE FROM message_search WHERE rowid = ?1", [id])?;
+        Some((_, Some(old_body), Some(old_sender))) if old_body == body && old_sender == sender => {
+            return Ok(());
+        }
+        Some((id, _, _)) => {
+            connection
+                .prepare_cached("DELETE FROM message_search WHERE rowid = ?1")?
+                .execute([id])?;
             id
         }
         None => {
-            connection.execute(
-                "INSERT INTO search_keys (conversation_id, message_id) VALUES (?1, ?2)",
-                params![message.conversation_id, message.message_id],
-            )?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO search_keys (conversation_id, message_id) VALUES (?1, ?2)",
+                )?
+                .execute(params![message.conversation_id, message.message_id])?;
             connection.last_insert_rowid()
         }
     };
-    connection.execute(
-        "INSERT INTO message_search (rowid, body, sender) VALUES (?1, ?2, ?3)",
-        params![id, body, message.sender_name.as_deref().unwrap_or_default()],
-    )?;
+    connection
+        .prepare_cached("INSERT INTO message_search (rowid, body, sender) VALUES (?1, ?2, ?3)")?
+        .execute(params![id, body, sender])?;
     Ok(())
 }
 

@@ -155,6 +155,19 @@ impl Store {
         Ok(())
     }
 
+    pub fn mark_chats_read(&self, chat_ids: &[String], read_at: DateTime<Utc>) -> Result<()> {
+        if chat_ids.is_empty() {
+            return Ok(());
+        }
+        let connection = self.lock()?;
+        let mut statement = connection.prepare_cached(
+            "UPDATE chats SET unread = 0, last_read_at = ?2
+             WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        statement.execute(params![json_ids(chat_ids), to_millis(read_at)])?;
+        Ok(())
+    }
+
     pub fn mark_chat_unread(&self, chat_id: &str, last_read_at: DateTime<Utc>) -> Result<()> {
         let connection = self.lock()?;
         connection.execute(
@@ -335,18 +348,51 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
 }
 
 fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> Result<()> {
-    let mut statement = connection.prepare_cached(
-        "SELECT user_id, display_name FROM chat_members WHERE chat_id = ?1 ORDER BY position",
-    )?;
-    for chat in chats {
-        chat.members = statement
-            .query_map([&chat.id], |row| {
+    if chats.is_empty() {
+        return Ok(());
+    }
+    if chats.len() == 1 {
+        let mut statement = connection.prepare_cached(
+            "SELECT user_id, display_name FROM chat_members WHERE chat_id = ?1 ORDER BY position",
+        )?;
+        chats[0].members = statement
+            .query_map([&chats[0].id], |row| {
                 Ok(MemberRecord {
                     user_id: row.get(0)?,
                     display_name: row.get(1)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        return Ok(());
+    }
+    let chat_ids: Vec<String> = chats.iter().map(|chat| chat.id.clone()).collect();
+    // A repeated id keeps the last slot. Sidebar ids are unique, and `members` starts empty,
+    // so `push` fills that one slot.
+    let index: HashMap<&str, usize> = chat_ids
+        .iter()
+        .enumerate()
+        .map(|(position, id)| (id.as_str(), position))
+        .collect();
+    debug_assert_eq!(index.len(), chat_ids.len());
+    let mut statement = connection.prepare_cached(
+        "SELECT chat_id, user_id, display_name FROM chat_members
+         WHERE chat_id IN (SELECT value FROM json_each(?1))
+         ORDER BY chat_id, position",
+    )?;
+    let rows = statement.query_map([json_ids(&chat_ids)], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            MemberRecord {
+                user_id: row.get(1)?,
+                display_name: row.get(2)?,
+            },
+        ))
+    })?;
+    for row in rows {
+        let (chat_id, member) = row?;
+        if let Some(&position) = index.get(chat_id.as_str()) {
+            chats[position].members.push(member);
+        }
     }
     Ok(())
 }

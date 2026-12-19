@@ -117,12 +117,11 @@ impl Store {
     /// Whether `user_id` wrote in the conversation, over the whole cached history.
     pub fn has_message_from(&self, conversation_id: &str, user_id: &str) -> Result<bool> {
         let connection = self.read()?;
-        Ok(connection.query_row(
+        let mut statement = connection.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM messages
              WHERE conversation_id = ?1 AND sender_id = ?2 AND call_event_json IS NULL)",
-            params![conversation_id, user_id],
-            |row| row.get(0),
-        )?)
+        )?;
+        Ok(statement.query_row(params![conversation_id, user_id], |row| row.get(0))?)
     }
 
     /// How many recording events of the conversation are cached, when the newest arrived, and
@@ -170,11 +169,13 @@ impl Store {
         not_from_user_id: &str,
     ) -> Result<usize> {
         let connection = self.read()?;
-        let count: i64 = connection.query_row(
+        let mut statement = connection.prepare_cached(
             "SELECT COUNT(*) FROM messages
              WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
                AND call_event_json IS NULL
                AND (sender_id IS NULL OR sender_id != ?3)",
+        )?;
+        let count: i64 = statement.query_row(
             params![
                 conversation_id,
                 optional_to_millis(after).unwrap_or(i64::MIN),
@@ -193,14 +194,15 @@ impl Store {
         not_from_user_id: &str,
     ) -> Result<MessageImportance> {
         let connection = self.read()?;
-        let last: Option<(Option<String>, Option<String>, i64)> = connection
-            .query_row(
-                "SELECT importance, sender_id, created_at FROM messages
-                 WHERE conversation_id = ?1 AND deleted = 0 AND call_event_json IS NULL
-                 ORDER BY created_at DESC, message_id DESC LIMIT 1",
-                params![conversation_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
+        let mut statement = connection.prepare_cached(
+            "SELECT importance, sender_id, created_at FROM messages
+             WHERE conversation_id = ?1 AND deleted = 0 AND call_event_json IS NULL
+             ORDER BY created_at DESC, message_id DESC LIMIT 1",
+        )?;
+        let last: Option<(Option<String>, Option<String>, i64)> = statement
+            .query_row(params![conversation_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
             .optional()?;
         let Some((importance, sender_id, created_at)) = last else {
             return Ok(MessageImportance::Normal);
@@ -221,13 +223,15 @@ impl Store {
         not_from_user_id: &str,
     ) -> Result<Option<String>> {
         let connection = self.read()?;
-        Ok(connection
+        let mut statement = connection.prepare_cached(
+            "SELECT message_id FROM messages
+             WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
+               AND call_event_json IS NULL
+               AND (sender_id IS NULL OR sender_id != ?3)
+             ORDER BY created_at ASC, message_id ASC LIMIT 1",
+        )?;
+        Ok(statement
             .query_row(
-                "SELECT message_id FROM messages
-                 WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
-                   AND call_event_json IS NULL
-                   AND (sender_id IS NULL OR sender_id != ?3)
-                 ORDER BY created_at ASC, message_id ASC LIMIT 1",
                 params![
                     conversation_id,
                     optional_to_millis(after).unwrap_or(i64::MIN),
@@ -310,12 +314,16 @@ impl Store {
         root_id: &str,
         message_id: &str,
     ) -> Result<bool> {
-        Ok(self.read()?.query_row(
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM messages WHERE conversation_id = ?1
              AND message_id = ?2 AND COALESCE(reply_to_id, message_id) = ?3)",
-            params![conversation_id, message_id, root_id],
-            |row| row.get(0),
-        )?)
+        )?;
+        Ok(
+            statement.query_row(params![conversation_id, message_id, root_id], |row| {
+                row.get(0)
+            })?,
+        )
     }
 
     /// Oldest-first root and replies of one channel thread.
@@ -327,7 +335,10 @@ impl Store {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
             "SELECT {MESSAGE_COLUMNS} FROM messages
-             WHERE conversation_id = ?1 AND (message_id = ?2 OR reply_to_id = ?2)
+             WHERE conversation_id = ?1 AND message_id = ?2
+             UNION ALL
+             SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE conversation_id = ?1 AND reply_to_id = ?2 AND message_id != ?2
              ORDER BY created_at ASC, message_id ASC"
         ))?;
         let messages = statement
@@ -530,23 +541,23 @@ impl Store {
         user_id: &str,
     ) -> Result<bool> {
         let connection = self.read()?;
-        Ok(connection.query_row(
+        let mut statement = connection.prepare_cached(
             "SELECT EXISTS (
                 SELECT 1 FROM messages
-                WHERE conversation_id = ?1 AND sender_id = ?3 AND deleted = 0
-                  AND (message_id = ?2 OR reply_to_id = ?2))",
-            params![conversation_id, root_id, user_id],
-            |row| row.get(0),
-        )?)
+                WHERE conversation_id = ?1 AND message_id = ?2 AND sender_id = ?3 AND deleted = 0
+             ) OR EXISTS (
+                SELECT 1 FROM messages
+                WHERE conversation_id = ?1 AND reply_to_id = ?2 AND sender_id = ?3 AND deleted = 0
+             )",
+        )?;
+        Ok(statement.query_row(params![conversation_id, root_id, user_id], |row| row.get(0))?)
     }
 
     pub fn message_count(&self, conversation_id: &str) -> Result<usize> {
         let connection = self.read()?;
-        let count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM messages WHERE conversation_id = ?1",
-            [conversation_id],
-            |row| row.get(0),
-        )?;
+        let mut statement = connection
+            .prepare_cached("SELECT COUNT(*) FROM messages WHERE conversation_id = ?1")?;
+        let count: i64 = statement.query_row([conversation_id], |row| row.get(0))?;
         Ok(count as usize)
     }
 }
