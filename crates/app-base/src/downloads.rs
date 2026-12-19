@@ -730,6 +730,13 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
         .expect("the numbering never runs out")
 }
 
+fn target_directory(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
 impl PartFile {
     /// Writes a short, randomly named `.part` file next to `target` (same folder, so the rename
     /// stays on one filesystem). `finish` renames it over `target` only when `replacement` names
@@ -739,11 +746,14 @@ impl PartFile {
         target
             .file_name()
             .ok_or_else(|| std::io::Error::other("the target has no file name"))?;
-        let directory = match target.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
+        let directory = target_directory(target);
         std::fs::create_dir_all(directory)?;
+        // tempfile passes both paths straight to Win32. Use the extended form of the
+        // directory for staging, so even a long parent path can be published.
+        #[cfg(windows)]
+        let publish_directory = directory.canonicalize()?;
+        #[cfg(windows)]
+        let directory = publish_directory.as_path();
         let mut builder = tempfile::Builder::new();
         builder.suffix(PART_SUFFIX);
         // tempfile defaults to 0600; a download gets the usual 0666 minus the user's umask.
@@ -774,23 +784,34 @@ impl PartFile {
     /// overwritten. Closing it would need an atomic conditional-replace primitive.
     pub fn finish(mut self) -> std::io::Result<PathBuf> {
         self.file.flush()?;
+        #[cfg(windows)]
+        let extended_target = {
+            let directory = target_directory(&self.target).canonicalize()?;
+            // The original folder may have changed during the download. Do not
+            // publish to the old folder and then report the new folder as Saved.
+            if self.file.path().parent() != Some(directory.as_path()) {
+                return Err(std::io::Error::other("the download folder changed"));
+            }
+            directory.join(self.target.file_name().unwrap())
+        };
+        #[cfg(windows)]
+        let target = extended_target.as_path();
+        #[cfg(not(windows))]
+        let target = self.target.as_path();
         if let Some(replacement) = &self.replacement
-            && file_identity(&self.target).as_ref() == Some(&replacement.identity)
+            && file_identity(target).as_ref() == Some(&replacement.identity)
         {
             // MoveFileEx cannot replace a file while another handle to it is open, so release the
             // Windows confirmation handle immediately before the rename. Unix can keep it open.
             #[cfg(windows)]
             drop(self.replacement.take());
-            self.file
-                .persist(&self.target)
-                .map_err(|error| error.error)?;
+            self.file.persist(target).map_err(|error| error.error)?;
             return Ok(self.target);
         }
-        let file_name = self.target.file_name().unwrap().to_os_string();
+        let file_name = target.file_name().unwrap();
         for number in 0usize.. {
-            let candidate = self
-                .target
-                .with_file_name(numbered_os_name(&file_name, number));
+            let numbered = numbered_os_name(file_name, number);
+            let candidate = target.with_file_name(&numbered);
             // Close the claim file before persist: Windows cannot replace an open file.
             match std::fs::OpenOptions::new()
                 .write(true)
@@ -800,7 +821,7 @@ impl PartFile {
             {
                 Ok(()) => {
                     return match self.file.persist(&candidate) {
-                        Ok(_) => Ok(candidate),
+                        Ok(_) => Ok(self.target.with_file_name(numbered)),
                         Err(error) => {
                             let _ = std::fs::remove_file(&candidate);
                             Err(error.error)
@@ -1208,6 +1229,35 @@ mod tests {
         let target = directory.path().join(format!("{}.pdf", "é".repeat(130)));
         let part = PartFile::create_at(&target, None).unwrap();
         assert_eq!(part.finish().unwrap(), target);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_as_replaces_and_reports_the_selected_path_in_a_long_windows_directory() {
+        use std::os::windows::ffi::OsStrExt as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let base_length = directory.path().as_os_str().encode_wide().count();
+        // Put both the staging file and destination over MAX_PATH.
+        let nested = directory
+            .path()
+            .join("a".repeat(248usize.saturating_sub(base_length)));
+        let target = nested.join("the selected report.pdf");
+        assert!(target.as_os_str().encode_wide().count() > 260);
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(&target, b"old").unwrap();
+
+        let replacement = Replacement::confirm(&target).unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
+        assert!(matches!(
+            part.file.path().components().next(),
+            Some(std::path::Component::Prefix(prefix)) if prefix.kind().is_verbatim()
+        ));
+        part.write(b"new").unwrap();
+
+        assert_eq!(part.finish().unwrap(), target);
+        assert_eq!(std::fs::read(target).unwrap(), b"new");
+        assert_eq!(part_files(&nested), 0);
     }
 
     #[cfg(windows)]
