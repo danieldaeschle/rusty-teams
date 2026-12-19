@@ -1,13 +1,26 @@
-let authz;
-try {
-  authz = await fetch('https://teams.cloud.microsoft/api/authsvc/v1.0/authz', {
-    method: 'POST',
-    headers: {Authorization: 'Bearer ' + token},
-  });
-} catch (error) {
-  return {error: 'authz_unreachable'};
+const authzOrigins = [location.origin];
+if (location.origin !== 'https://teams.microsoft.com') {
+  authzOrigins.push('https://teams.microsoft.com');
 }
-if (!authz.ok) return {error: 'authz_http_' + authz.status};
+let authz = null;
+let lastError = 'authz_unreachable';
+for (const origin of authzOrigins) {
+  try {
+    const attempt = await fetch(origin + '/api/authsvc/v1.0/authz', {
+      method: 'POST',
+      headers: {Authorization: 'Bearer ' + token},
+    });
+    if (attempt.ok) {
+      authz = attempt;
+      break;
+    }
+    lastError = 'authz_http_' + attempt.status;
+    if (attempt.status !== 401) break;
+  } catch (error) {
+    lastError = 'authz_unreachable';
+  }
+}
+if (!authz) return {error: lastError};
 let skypeToken = null;
 try {
   skypeToken = (await authz.json()).tokens.skypeToken;

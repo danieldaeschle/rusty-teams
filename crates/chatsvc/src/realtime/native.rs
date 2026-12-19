@@ -19,7 +19,6 @@ use super::host::ic3_scope;
 use super::liveness::Liveness;
 use super::runner::CallbackPipes;
 
-const REGISTRAR: &str = "https://teams.cloud.microsoft/registrar/prod/V2/registrations";
 const UI_VERSION: &str = "1415/26091712213";
 const CLIENT_VERSION: &str = "2026.36.01.1";
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -789,9 +788,10 @@ impl NativeTrouter {
         if !surl.is_empty() {
             self.surl = surl.to_owned();
         }
+        let registrar = crate::endpoints::resolve(&self.session).await.registrar;
         let mut request = Request::with_body(
             Method::Post,
-            REGISTRAR,
+            registrar,
             registration_body(self.config.ringable, &self.endpoint_id, &self.surl),
         );
         request.headers.extend([
@@ -820,7 +820,8 @@ impl NativeTrouter {
         if self.registered_at.is_none() {
             return;
         }
-        let mut request = Request::get(format!("{REGISTRAR}/{}", self.endpoint_id));
+        let registrar = crate::endpoints::resolve(&self.session).await.registrar;
+        let mut request = Request::get(format!("{registrar}/{}", self.endpoint_id));
         request.method = Method::Delete;
         request
             .headers

@@ -1,0 +1,527 @@
+//! Per-tenant Teams service endpoint discovery from `POST /api/authsvc/v1.0/authz` (`regionGtms`).
+//!
+//! Commercial tenants default to `teams.cloud.microsoft` (`emea`), while Microsoft 365 Government
+//! (GCC, GCC High, DoD) and non-EMEA commercial tenants receive their cloud- and region-specific
+//! service URLs in `regionGtms`.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use session::trusted_url::{HostRule, trusted_https_url};
+use session::{App, Method, Request, Scope, Session};
+use tokio::sync::Mutex;
+use url::Url;
+
+use crate::presence::{PresenceEndpoint, endpoint_from_answer};
+use crate::realtime::is_trouter_host;
+
+const DISCOVER_BODY: &str = include_str!("../assets/region_gtms.js");
+const FALLBACK_AUTHZ_URL: &str = "https://teams.microsoft.com/api/authsvc/v1.0/authz";
+const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(5 * 60);
+
+const DEFAULT_MIDDLE_TIER: &str = "https://teams.cloud.microsoft/api/mt/emea";
+const DEFAULT_MIDDLE_TIER_LEGACY: &str = "https://teams.microsoft.com/api/mt/emea";
+const DEFAULT_CSA: &str = "https://teams.cloud.microsoft/api/csa/emea";
+const DEFAULT_CHATSVC: &str = "https://teams.cloud.microsoft/api/chatsvc/emea";
+const DEFAULT_NSS: &str = "https://teams.cloud.microsoft/api/nss/emea";
+const DEFAULT_FABRIC: &str = "https://teams.cloud.microsoft/fabric/emea";
+const DEFAULT_AMS: &str = "https://de-prod.asyncgw.teams.microsoft.com";
+const DEFAULT_URLP: &str = "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url";
+const DEFAULT_REGISTRAR: &str = "https://teams.cloud.microsoft/registrar/prod/V2/registrations";
+
+const TEAMS_FRONT_HOSTS: [HostRule; 6] = [
+    HostRule::Exact("teams.cloud.microsoft"),
+    HostRule::Exact("teams.cloud.microsoft.mcas.ms"),
+    HostRule::Exact("teams.microsoft.com"),
+    HostRule::Exact("teams.microsoft.com.mcas.ms"),
+    HostRule::Exact("gov.teams.microsoft.us"),
+    HostRule::Exact("dod.teams.microsoft.us"),
+];
+
+const CHATSVC_SERVICE_HOSTS: [HostRule; 8] = [
+    HostRule::Exact("teams.cloud.microsoft"),
+    HostRule::Exact("teams.cloud.microsoft.mcas.ms"),
+    HostRule::Exact("teams.microsoft.com"),
+    HostRule::Exact("teams.microsoft.com.mcas.ms"),
+    HostRule::Exact("gov.teams.microsoft.us"),
+    HostRule::Exact("dod.teams.microsoft.us"),
+    HostRule::Domain("ng.msg.teams.microsoft.com"),
+    HostRule::Domain("ng.msg.teams.microsoft.us"),
+];
+
+const AMS_SERVICE_HOSTS: [HostRule; 9] = [
+    HostRule::Domain("asyncgw.teams.microsoft.com"),
+    HostRule::Domain("asyncgw.teams.microsoft.us"),
+    HostRule::Domain("asm.skype.com"),
+    HostRule::Domain("asm.skype.us"),
+    HostRule::Domain("ams.gcc.teams.microsoft.com"),
+    HostRule::Domain("ams.teams.microsoft.com"),
+    HostRule::Domain("ams.teams.microsoft.us"),
+    HostRule::Domain("ams.gov.teams.microsoft.us"),
+    HostRule::Domain("ams.dod.teams.microsoft.us"),
+];
+
+const ASYNCGW_HOSTS: [HostRule; 2] = [
+    HostRule::Domain("asyncgw.teams.microsoft.com"),
+    HostRule::Domain("asyncgw.teams.microsoft.us"),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceEndpoints {
+    pub middle_tier: String,
+    pub csa: String,
+    pub chatsvc: String,
+    pub nss: String,
+    pub fabric: String,
+    pub ams: String,
+    pub urlp: String,
+    pub registrar: String,
+    pub presence: PresenceEndpoint,
+    pub trouter_host: Option<String>,
+}
+
+impl Default for ServiceEndpoints {
+    fn default() -> Self {
+        ServiceEndpoints {
+            middle_tier: DEFAULT_MIDDLE_TIER.to_owned(),
+            csa: DEFAULT_CSA.to_owned(),
+            chatsvc: DEFAULT_CHATSVC.to_owned(),
+            nss: DEFAULT_NSS.to_owned(),
+            fabric: DEFAULT_FABRIC.to_owned(),
+            ams: DEFAULT_AMS.to_owned(),
+            urlp: DEFAULT_URLP.to_owned(),
+            registrar: DEFAULT_REGISTRAR.to_owned(),
+            presence: PresenceEndpoint::default(),
+            trouter_host: None,
+        }
+    }
+}
+
+impl ServiceEndpoints {
+    /// AMS base URL with trailing slash, matching `ams_upload.js` / `ams_group_picture.js`.
+    pub fn ams_base(&self) -> String {
+        format!("{}/", self.ams.trim_end_matches('/'))
+    }
+
+    /// Rewrites a default commercial (`emea`) service URL to this tenant's discovered cloud and
+    /// regional service base. Non-default URLs (Graph, SharePoint, explicit custom regions, etc.)
+    /// are returned unchanged.
+    pub fn rewrite_url(&self, url: &str) -> String {
+        let pairs: [(&str, &str); 7] = [
+            (DEFAULT_MIDDLE_TIER, &self.middle_tier),
+            (DEFAULT_MIDDLE_TIER_LEGACY, &self.middle_tier),
+            (DEFAULT_CSA, &self.csa),
+            (DEFAULT_CHATSVC, &self.chatsvc),
+            (DEFAULT_NSS, &self.nss),
+            (DEFAULT_FABRIC, &self.fabric),
+            (DEFAULT_URLP, &self.urlp),
+        ];
+        for (default_prefix, target) in pairs {
+            if let Some(rest) = url.strip_prefix(default_prefix)
+                && (rest.is_empty() || rest.starts_with(['/', '?']))
+            {
+                return format!("{target}{rest}");
+            }
+        }
+        url.to_owned()
+    }
+
+    pub fn rewrite_request(&self, mut request: Request) -> Request {
+        request.url = self.rewrite_url(&request.url);
+        request
+    }
+}
+
+struct Known {
+    endpoints: ServiceEndpoints,
+    retry_at: Option<Instant>,
+}
+
+static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::new(Mutex::default);
+
+pub async fn resolve(session: &Session) -> ServiceEndpoints {
+    let tenant = session.tenant().map(str::to_owned);
+    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
+        && known
+            .retry_at
+            .is_none_or(|retry_at| Instant::now() < retry_at)
+    {
+        return known.endpoints.clone();
+    }
+    let discovered = discover(session).await;
+    let known = Known {
+        retry_at: discovered
+            .is_none()
+            .then(|| Instant::now() + RETRY_AFTER_FAILURE),
+        endpoints: discovered.unwrap_or_default(),
+    };
+    let endpoints = known.endpoints.clone();
+    ENDPOINTS.lock().await.insert(tenant, known);
+    endpoints
+}
+
+async fn discover(session: &Session) -> Option<ServiceEndpoints> {
+    let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
+    if let Ok(answer) = session
+        .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
+        .await
+        && let Some(gtms) = answer.get("regionGtms")
+        && let Some(endpoints) = from_region_gtms(gtms)
+    {
+        return Some(endpoints);
+    }
+    // Fallback for GCC tenants whose tab stayed on teams.cloud.microsoft and hit CORS on
+    // teams.microsoft.com: NativeHttp has no CORS restriction.
+    let answer = session
+        .request(Method::Post, FALLBACK_AUTHZ_URL, &scope, None)
+        .await
+        .ok()?;
+    if !answer.is_success() {
+        return None;
+    }
+    from_region_gtms(answer.body.get("regionGtms")?)
+}
+
+pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
+    let object = gtms.as_object()?;
+    if object.is_empty() {
+        return None;
+    }
+    let str_field = |key: &str| object.get(key).and_then(Value::as_str);
+
+    let middle_tier = str_field("middleTierAfd")
+        .or_else(|| str_field("middleTier"))
+        .and_then(|raw| clean_service_url(raw, &TEAMS_FRONT_HOSTS))
+        .map(|url| strip_suffix_ci(&url, "/beta"));
+
+    let csa_direct = str_field("teamsAndChannelsService")
+        .or_else(|| str_field("chatServiceAggregator"))
+        .or_else(|| str_field("csaAfd"))
+        .or_else(|| str_field("csa"))
+        .and_then(|raw| clean_service_url(raw, &CHATSVC_SERVICE_HOSTS))
+        .map(|url| strip_suffix_ci(&url, "/api/v1"));
+
+    let chatsvc = str_field("chatServiceAfd")
+        .or_else(|| str_field("chatService"))
+        .and_then(|raw| clean_service_url(raw, &CHATSVC_SERVICE_HOSTS))
+        .map(|url| strip_suffix_ci(&url, "/v1"));
+
+    let presence_answer = json!({
+        "afd": object.get("presenceUPS").cloned().unwrap_or(Value::Null),
+        "direct": object.get("unifiedPresence").cloned().unwrap_or(Value::Null),
+    });
+    let presence = endpoint_from_answer(&presence_answer);
+
+    let ams_v2 = str_field("amsV2").and_then(|raw| clean_service_url(raw, &AMS_SERVICE_HOSTS));
+    let ams_v1 = str_field("ams").and_then(|raw| clean_service_url(raw, &AMS_SERVICE_HOSTS));
+    let ams = ams_v2.clone().or(ams_v1);
+
+    let urlp = str_field("urlPreview")
+        .and_then(|raw| clean_service_url(raw, &ASYNCGW_HOSTS))
+        .or_else(|| {
+            ams_v2
+                .as_deref()
+                .filter(|raw| trusted_https_url(raw, &ASYNCGW_HOSTS).is_some())
+                .map(|base| format!("{base}/urlp/v1/url"))
+        });
+
+    let trouter_host = str_field("calling_trouterUrl")
+        .and_then(|raw| Url::parse(raw).ok())
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .filter(|host| is_trouter_host(host));
+
+    let front_origin = middle_tier
+        .as_deref()
+        .or(csa_direct.as_deref())
+        .or(chatsvc.as_deref())
+        .or_else(|| presence.as_ref().map(|p| p.base.as_str()))
+        .and_then(teams_front_origin);
+
+    let region_slug = csa_direct
+        .as_deref()
+        .and_then(|url| extract_region_after(url, "/api/csa/"))
+        .or_else(|| {
+            chatsvc
+                .as_deref()
+                .and_then(|url| extract_region_after(url, "/api/chatsvc/"))
+        })
+        .or_else(|| {
+            middle_tier
+                .as_deref()
+                .and_then(|url| extract_region_after(url, "/api/mt/"))
+        })
+        .or_else(|| {
+            presence
+                .as_ref()
+                .and_then(|p| extract_region_after(&p.base, "/ups/"))
+        });
+
+    let csa = csa_direct.or_else(|| match (front_origin.as_deref(), region_slug.as_deref()) {
+        (Some(origin), Some(region)) => Some(format!("{origin}/api/csa/{region}")),
+        _ => None,
+    });
+
+    let nss = str_field("notificationSettingsService")
+        .and_then(|raw| clean_service_url(raw, &TEAMS_FRONT_HOSTS))
+        .map(|url| strip_suffix_ci(&url, "/v1"))
+        .or_else(|| match (front_origin.as_deref(), region_slug.as_deref()) {
+            (Some(origin), Some(region)) => Some(format!("{origin}/api/nss/{region}")),
+            _ => None,
+        });
+
+    let fabric = match (front_origin.as_deref(), region_slug.as_deref()) {
+        (Some(origin), Some(region)) => Some(format!("{origin}/fabric/{region}")),
+        _ => None,
+    };
+
+    let registrar = front_origin
+        .as_deref()
+        .map(|origin| format!("{origin}/registrar/prod/V2/registrations"));
+
+    if middle_tier.is_none()
+        && csa.is_none()
+        && chatsvc.is_none()
+        && presence.is_none()
+        && ams.is_none()
+        && trouter_host.is_none()
+    {
+        return None;
+    }
+
+    let defaults = ServiceEndpoints::default();
+    Some(ServiceEndpoints {
+        middle_tier: middle_tier.unwrap_or(defaults.middle_tier),
+        csa: csa.unwrap_or(defaults.csa),
+        chatsvc: chatsvc.unwrap_or(defaults.chatsvc),
+        nss: nss.unwrap_or(defaults.nss),
+        fabric: fabric.unwrap_or(defaults.fabric),
+        ams: ams.unwrap_or(defaults.ams),
+        urlp: urlp.unwrap_or(defaults.urlp),
+        registrar: registrar.unwrap_or(defaults.registrar),
+        presence: presence.unwrap_or(defaults.presence),
+        trouter_host,
+    })
+}
+
+fn clean_service_url(raw: &str, rules: &[HostRule]) -> Option<String> {
+    let url = trusted_https_url(raw, rules)?;
+    if url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    let host = url.host_str()?;
+    let path = url.path().trim_end_matches('/');
+    if path.is_empty() {
+        Some(format!("https://{host}"))
+    } else {
+        Some(format!("https://{host}{path}"))
+    }
+}
+
+fn strip_suffix_ci(value: &str, suffix: &str) -> String {
+    if value.len() >= suffix.len()
+        && value[value.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    {
+        value[..value.len() - suffix.len()].to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+fn teams_front_origin(raw: &str) -> Option<String> {
+    let url = trusted_https_url(raw, &TEAMS_FRONT_HOSTS)?;
+    Some(format!("https://{}", url.host_str()?))
+}
+
+fn extract_region_after(raw: &str, marker: &str) -> Option<String> {
+    let url = Url::parse(raw).ok()?;
+    let rest = url.path().strip_prefix(marker)?;
+    let segment = rest.split('/').next()?;
+    // Skip partitioned MT paths like `/api/mt/part/amer-02` where the first segment is `part`.
+    if segment.is_empty()
+        || segment == "part"
+        || !segment
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return None;
+    }
+    Some(segment.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_gcc_moderate_region_gtms_and_rewrites_urls() {
+        let gtms = json!({
+            "middleTier": "https://teams.microsoft.com/api/mt/gcc/",
+            "chatServiceAggregator": "https://teams.microsoft.com/api/csa/gcc/api/v1/",
+            "chatServiceAfd": "https://teams.microsoft.com/api/chatsvc/gcc/",
+            "chatService": "https://gcc.ng.msg.teams.microsoft.com",
+            "presenceUPS": "https://teams.microsoft.com/ups/gcc/",
+            "unifiedPresence": "https://presence.gcc.teams.microsoft.com/",
+            "ams": "https://gcc-api.asm.skype.com",
+            "amsV2": "https://gcc-prod.asyncgw.teams.microsoft.com/",
+            "calling_trouterUrl": "https://go-gcc.trouter.teams.microsoft.com/v4/c"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.middle_tier,
+            "https://teams.microsoft.com/api/mt/gcc"
+        );
+        assert_eq!(endpoints.csa, "https://teams.microsoft.com/api/csa/gcc");
+        assert_eq!(
+            endpoints.chatsvc,
+            "https://teams.microsoft.com/api/chatsvc/gcc"
+        );
+        assert_eq!(endpoints.nss, "https://teams.microsoft.com/api/nss/gcc");
+        assert_eq!(endpoints.fabric, "https://teams.microsoft.com/fabric/gcc");
+        assert_eq!(
+            endpoints.ams,
+            "https://gcc-prod.asyncgw.teams.microsoft.com"
+        );
+        assert_eq!(
+            endpoints.urlp,
+            "https://gcc-prod.asyncgw.teams.microsoft.com/urlp/v1/url"
+        );
+        assert_eq!(
+            endpoints.registrar,
+            "https://teams.microsoft.com/registrar/prod/V2/registrations"
+        );
+        assert_eq!(
+            endpoints.presence,
+            PresenceEndpoint {
+                base: "https://teams.microsoft.com/ups/gcc/v1".into(),
+                resource: "https://presence.gcc.teams.microsoft.com".into(),
+            }
+        );
+        assert_eq!(
+            endpoints.trouter_host.as_deref(),
+            Some("go-gcc.trouter.teams.microsoft.com")
+        );
+
+        assert_eq!(
+            endpoints.rewrite_url("https://teams.cloud.microsoft/api/mt/emea/beta/users/tenants"),
+            "https://teams.microsoft.com/api/mt/gcc/beta/users/tenants"
+        );
+        assert_eq!(
+            endpoints.rewrite_url(
+                "https://teams.cloud.microsoft/api/csa/emea/api/v1/teams/users/me/conversationFolders"
+            ),
+            "https://teams.microsoft.com/api/csa/gcc/api/v1/teams/users/me/conversationFolders"
+        );
+        assert_eq!(
+            endpoints.rewrite_url(
+                "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/conversations"
+            ),
+            "https://teams.microsoft.com/api/chatsvc/gcc/v1/users/ME/conversations"
+        );
+        assert_eq!(
+            endpoints.rewrite_url(
+                "https://teams.cloud.microsoft/api/nss/emea/v1/me/notificationSettings/channels/batch"
+            ),
+            "https://teams.microsoft.com/api/nss/gcc/v1/me/notificationSettings/channels/batch"
+        );
+        assert_eq!(
+            endpoints.rewrite_url(
+                "https://teams.cloud.microsoft/fabric/emea/templates/api/teams/g/channels"
+            ),
+            "https://teams.microsoft.com/fabric/gcc/templates/api/teams/g/channels"
+        );
+        assert_eq!(
+            endpoints.rewrite_url(
+                "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url/info?url=https%3A%2F%2Fexample.com"
+            ),
+            "https://gcc-prod.asyncgw.teams.microsoft.com/urlp/v1/url/info?url=https%3A%2F%2Fexample.com"
+        );
+        // Unrelated URLs stay untouched.
+        assert_eq!(
+            endpoints.rewrite_url("https://graph.microsoft.com/v1.0/me"),
+            "https://graph.microsoft.com/v1.0/me"
+        );
+    }
+
+    #[test]
+    fn parses_gcc_high_us_gov_region_gtms() {
+        let gtms = json!({
+            "middleTier": "https://gov.teams.microsoft.us/api/mt/usgov",
+            "chatServiceAggregator": "https://gov.teams.microsoft.us/api/csa/usgov",
+            "chatService": "https://amer.ng.msg.teams.microsoft.us/v1",
+            "unifiedPresence": "https://presence.teams.microsoft.us/",
+            "calling_trouterUrl": "https://go.trouter.teams.microsoft.us/v4/c"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.middle_tier,
+            "https://gov.teams.microsoft.us/api/mt/usgov"
+        );
+        assert_eq!(endpoints.chatsvc, "https://amer.ng.msg.teams.microsoft.us");
+        assert_eq!(
+            endpoints.presence,
+            PresenceEndpoint {
+                base: "https://presence.teams.microsoft.us/v1".into(),
+                resource: "https://presence.teams.microsoft.us".into(),
+            }
+        );
+        assert_eq!(
+            endpoints.registrar,
+            "https://gov.teams.microsoft.us/registrar/prod/V2/registrations"
+        );
+        assert_eq!(
+            endpoints.trouter_host.as_deref(),
+            Some("go.trouter.teams.microsoft.us")
+        );
+    }
+
+    #[test]
+    fn handles_partitioned_commercial_mt_paths() {
+        let gtms = json!({
+            "middleTier": "https://teams.cloud.microsoft/api/mt/part/amer-02",
+            "chatServiceAggregator": "https://teams.cloud.microsoft/api/csa/amer",
+            "chatServiceAfd": "https://teams.cloud.microsoft/api/chatsvc/amer",
+            "presenceUPS": "https://teams.cloud.microsoft/ups/noam/",
+            "unifiedPresence": "https://noam.presence.teams.microsoft.com/"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.middle_tier,
+            "https://teams.cloud.microsoft/api/mt/part/amer-02"
+        );
+        assert_eq!(endpoints.nss, "https://teams.cloud.microsoft/api/nss/amer");
+        assert_eq!(
+            endpoints.fabric,
+            "https://teams.cloud.microsoft/fabric/amer"
+        );
+    }
+
+    #[test]
+    fn derives_gcc_csa_from_presence_and_mt_when_csa_key_is_absent() {
+        let gtms = json!({
+            "middleTier": "https://teams.cloud.microsoft/api/mt/part/usgov-01",
+            "presenceUPS": "https://teams.cloud.microsoft/ups/gcc/",
+            "unifiedPresence": "https://presence.gcc.teams.microsoft.com/",
+            "ams": "https://api.ams.gcc.teams.microsoft.com"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(endpoints.csa, "https://teams.cloud.microsoft/api/csa/gcc");
+        assert_eq!(endpoints.ams, "https://api.ams.gcc.teams.microsoft.com");
+    }
+
+    #[test]
+    fn rejects_untrusted_or_empty_region_gtms() {
+        assert_eq!(from_region_gtms(&json!({})), None);
+        assert_eq!(
+            from_region_gtms(&json!({
+                "middleTier": "https://evil.example/api/mt/gcc",
+                "chatServiceAggregator": "http://teams.microsoft.com/api/csa/gcc",
+                "chatService": "https://teams.microsoft.com:8443/api/chatsvc/gcc",
+                "ams": "https://evil.example/v1/objects",
+                "calling_trouterUrl": "https://evil.example/v4/c"
+            })),
+            None
+        );
+    }
+}

@@ -1714,7 +1714,9 @@ pub async fn find_echo_bot_thread(
         format!("19:{self_object_id}_{bot_id}@unq.gbl.spaces"),
         format!("19:{bot_id}_{self_object_id}@unq.gbl.spaces"),
     ] {
-        let url = chatsvc::conversations::thread_url(CHATSVC_REGION, &thread_id);
+        let url = chatsvc::endpoints::resolve(session).await.rewrite_url(
+            &chatsvc::conversations::thread_url(CHATSVC_REGION, &thread_id),
+        );
         let response = session
             .batch(&[Request::get(url)], &ic3_scope())
             .await?

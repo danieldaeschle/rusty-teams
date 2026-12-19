@@ -3,7 +3,7 @@
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
-  const REGISTRAR = 'https://teams.cloud.microsoft/registrar/prod/V2/registrations';
+  const REGISTRAR = location.origin + '/registrar/prod/V2/registrations';
   const UI_VERSION = '1415/26091712213';
   const WORKER_REGISTRATION = {appId: 'TeamsCDLWebWorker', templateKey: 'TeamsCDLWebWorker_2.6'};
   const CALLING_REGISTRATION = {appId: 'SkypeSpacesWeb', templateKey: 'SkypeSpacesWeb_2.6'};
@@ -23,7 +23,12 @@
   const CALLBACK_PREFIX = 'callAgent/';
   const CALLBACK_REPLY_TIMEOUT_MS = 5000;
 
-  if (window.top !== window || !location.origin.startsWith('https://teams.')) return;
+  if (
+    window.top !== window ||
+    (!location.origin.startsWith('https://teams.') &&
+      location.origin !== 'https://gov.teams.microsoft.us' &&
+      location.origin !== 'https://dod.teams.microsoft.us')
+  ) return;
   const existing = window[GLOBAL_NAME];
   if (existing && existing.version === VERSION) return;
   if (existing) existing.shutdown();

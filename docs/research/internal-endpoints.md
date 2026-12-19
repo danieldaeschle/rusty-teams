@@ -111,7 +111,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 ## Presence (`presence.teams.microsoft.com/v1`)
 
-Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/authz` (`crates/chatsvc/src/presence/base.rs`), as in Teams with `enableAfdPresenceEndpoint`: requests go to `regionGtms.presenceUPS` (e.g. `teams.cloud.microsoft/ups/noam/`) with a token for `regionGtms.unifiedPresence` (e.g. `noam.presence.teams.microsoft.com`). Without `presenceUPS` they go to `unifiedPresence` itself; without an answer to `presence.teams.microsoft.com`.
+Base and token resource come from `POST {origin}/api/authsvc/v1.0/authz` (`crates/chatsvc/src/endpoints.rs`, `crates/chatsvc/assets/region_gtms.js`, parsed by `crates/chatsvc/src/presence/base.rs`), as in Teams with `enableAfdPresenceEndpoint`: requests go to `regionGtms.presenceUPS` (e.g. `teams.cloud.microsoft/ups/noam/`, `teams.microsoft.com/ups/gcc/`) with a token for `regionGtms.unifiedPresence` (e.g. `noam.presence.teams.microsoft.com`, `presence.gcc.teams.microsoft.com`, `presence.teams.microsoft.us`). Without `presenceUPS` they go to `unifiedPresence` itself; without an answer to `presence.teams.microsoft.com`. The same `authz` response supplies `middleTier`, `chatServiceAggregator`, `chatServiceAfd`/`chatService`, `amsV2`/`ams`, and `calling_trouterUrl` for commercial and Microsoft 365 Government (GCC / GCC High / DoD) tenants.
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
@@ -128,7 +128,7 @@ Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/a
 
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `teams.cloud.microsoft/api/authsvc/v1.0/authz` | POST | `crates/chatsvc/assets/discover_host.js`, `crates/chatsvc/src/realtime/host.rs` | Trouter host discovery | R | no |
+| `{origin}/api/authsvc/v1.0/authz` | POST | `crates/chatsvc/assets/region_gtms.js`, `crates/chatsvc/src/endpoints.rs`, `crates/chatsvc/src/realtime/host.rs` | Per-tenant `regionGtms` service and Trouter host discovery | R | no |
 | `teams.cloud.microsoft/registrar/prod/V2/registrations`, `/registrations/{endpointId}` | POST, DELETE | `crates/chatsvc/assets/trouter.js` (run by `crates/chatsvc/src/realtime/runner.rs`) | register / unregister push endpoint | W | no |
 | `wss://{host}/v4/c?...` (default `go-eu.trouter.teams.microsoft.com`) | WebSocket | `crates/chatsvc/assets/trouter.js`, `crates/chatsvc/src/realtime/host.rs` | messages, presence, call events | R | no - Graph notifications need a public webhook |
 | `{trouterUri}callAgent/{callId}/...` | inbound | `crates/calling/src/trouter_events.rs`, `crates/calling/src/engine.rs` | callback URLs handed to the call controller | R | no |

@@ -17,6 +17,7 @@ pub mod copilot;
 pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
+pub mod endpoints;
 mod error;
 pub mod forward;
 pub mod gifs;
