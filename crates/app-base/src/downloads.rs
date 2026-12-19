@@ -9,8 +9,9 @@ use crate::ui_locale::{tr, tr_with};
 
 const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
-const MAX_NAME_BYTES: usize = 255;
-const MAX_EXTENSION_BYTES: usize = 32;
+// Unix counts bytes; Windows counts UTF-16 code units.
+const MAX_NAME_LENGTH: usize = 255;
+const MAX_EXTENSION_LENGTH: usize = 32;
 const DEMO_DIRECTORY: &str = "rusty-teams-demo";
 const ASK_KEY: &str = "ask_where_to_save_files";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
@@ -379,15 +380,17 @@ pub fn safe_file_name(name: &str) -> String {
     }
 }
 
+#[cfg(not(windows))]
 fn split_extension(file_name: &str) -> (&str, &str) {
     match file_name.rfind('.') {
-        Some(dot) if dot > 0 && file_name.len() - dot <= MAX_EXTENSION_BYTES => {
+        Some(dot) if dot > 0 && file_name.len() - dot <= MAX_EXTENSION_LENGTH => {
             file_name.split_at(dot)
         }
         _ => (file_name, ""),
     }
 }
 
+#[cfg(not(windows))]
 fn truncate_on_boundary(text: &str, max_bytes: usize) -> &str {
     let mut end = max_bytes.min(text.len());
     while !text.is_char_boundary(end) {
@@ -396,6 +399,7 @@ fn truncate_on_boundary(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
+#[cfg(not(windows))]
 pub fn numbered_name(file_name: &str, number: usize) -> String {
     let (stem, extension) = split_extension(file_name);
     let suffix = if number == 0 {
@@ -403,19 +407,29 @@ pub fn numbered_name(file_name: &str, number: usize) -> String {
     } else {
         format!(" ({number})")
     };
-    let budget = MAX_NAME_BYTES.saturating_sub(suffix.len() + extension.len());
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
     format!("{}{suffix}{extension}", truncate_on_boundary(stem, budget))
 }
 
+#[cfg(windows)]
+pub fn numbered_name(file_name: &str, number: usize) -> String {
+    numbered_windows_name(OsStr::new(file_name), number)
+        .into_string()
+        .expect("numbering a valid Unicode name preserves UTF-16 surrogate pairs")
+}
+
 fn numbered_os_name(file_name: &OsStr, number: usize) -> OsString {
-    // A name from Save As may be valid on Windows even when its UTF-8 encoding exceeds 255 bytes.
+    // Try the exact selected path before applying the budget to numbered alternatives.
     if number == 0 {
         return file_name.to_owned();
     }
-    if let Some(file_name) = file_name.to_str() {
-        return OsString::from(numbered_name(file_name, number));
+    #[cfg(windows)]
+    return numbered_windows_name(file_name, number);
+    #[cfg(not(windows))]
+    match file_name.to_str() {
+        Some(file_name) => numbered_name(file_name, number).into(),
+        None => numbered_raw_os_name(file_name, number),
     }
-    numbered_raw_os_name(file_name, number)
 }
 
 #[cfg(unix)]
@@ -423,7 +437,7 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     let bytes = file_name.as_bytes();
     let (stem, extension) = match bytes.iter().rposition(|&byte| byte == b'.') {
-        Some(dot) if dot > 0 && bytes.len() - dot <= MAX_EXTENSION_BYTES => {
+        Some(dot) if dot > 0 && bytes.len() - dot <= MAX_EXTENSION_LENGTH => {
             (&bytes[..dot], &bytes[dot..])
         }
         _ => (bytes, &b""[..]),
@@ -433,7 +447,7 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
     } else {
         format!(" ({number})")
     };
-    let budget = MAX_NAME_BYTES.saturating_sub(suffix.len() + extension.len());
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
     let mut end = stem.len().min(budget);
     while end > 0 && end < stem.len() && (stem[end] & 0xc0) == 0x80 {
         end -= 1;
@@ -446,11 +460,11 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
 }
 
 #[cfg(windows)]
-fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
+fn numbered_windows_name(file_name: &OsStr, number: usize) -> OsString {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     let units: Vec<u16> = file_name.encode_wide().collect();
     let (stem, extension) = match units.iter().rposition(|&unit| unit == u16::from(b'.')) {
-        Some(dot) if dot > 0 && units.len() - dot <= MAX_EXTENSION_BYTES => {
+        Some(dot) if dot > 0 && units.len() - dot <= MAX_EXTENSION_LENGTH => {
             (&units[..dot], &units[dot..])
         }
         _ => (&units[..], &[][..]),
@@ -460,7 +474,7 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
     } else {
         format!(" ({number})").encode_utf16().collect()
     };
-    let budget = MAX_NAME_BYTES.saturating_sub(suffix.len() + extension.len());
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
     let mut end = stem.len().min(budget);
     if end > 0
         && end < stem.len()
@@ -836,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn numbered_names_fit_within_255_bytes() {
+    fn numbered_names_fit_within_255_units() {
         let long = format!("{}.pdf", "x".repeat(400));
         for number in [0, 1, 123] {
             let name = numbered_name(&long, number);
@@ -844,9 +858,13 @@ mod tests {
             assert!(name.ends_with(".pdf"));
         }
         assert!(numbered_name(&long, 12).ends_with(" (12).pdf"));
-        let wide = format!("{}.txt", "\u{e4}".repeat(200));
+        let wide_stem = "\u{e4}".repeat(200);
+        let wide = format!("{wide_stem}.txt");
         let name = numbered_name(&wide, 1);
+        #[cfg(not(windows))]
         assert!(name.len() <= 255);
+        #[cfg(windows)]
+        assert_eq!(name, format!("{wide_stem} (1).txt"));
         assert!(name.ends_with(" (1).txt"));
         let huge_extension = format!("a.{}", "e".repeat(400));
         assert!(numbered_name(&huge_extension, 0).len() <= 255);
@@ -1190,6 +1208,27 @@ mod tests {
         let target = directory.path().join(format!("{}.pdf", "é".repeat(130)));
         let part = PartFile::create_at(&target, None).unwrap();
         assert_eq!(part.finish().unwrap(), target);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn numbered_windows_names_keep_valid_unicode_stems() {
+        let directory = tempfile::tempdir().unwrap();
+        let stem = "é".repeat(124);
+        let name = format!("{stem}.pdf");
+        let numbered = format!("{stem} (1).pdf");
+        std::fs::write(directory.path().join(&name), b"existing").unwrap();
+        assert_eq!(free_name(directory.path(), &name), numbered);
+        assert_eq!(numbered_os_name(OsStr::new(&name), 1), numbered.as_str());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_numbering_does_not_split_a_surrogate_pair() {
+        let name = format!("{}{}.pdf", "x".repeat(246), '😀');
+        let expected = format!("{} (1).pdf", "x".repeat(246));
+        assert_eq!(numbered_name(&name, 1), expected);
+        assert_eq!(numbered_os_name(OsStr::new(&name), 1), expected.as_str());
     }
 
     #[test]
