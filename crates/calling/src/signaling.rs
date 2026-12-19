@@ -27,7 +27,10 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const TEAMS_HOSTS: [HostRule; 1] = [HostRule::Domain("teams.microsoft.com")];
+const TEAMS_HOSTS: [HostRule; 2] = [
+    HostRule::Domain("teams.microsoft.com"),
+    HostRule::Domain("teams.microsoft.us"),
+];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";

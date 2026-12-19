@@ -23,12 +23,16 @@
   const CALLBACK_PREFIX = 'callAgent/';
   const CALLBACK_REPLY_TIMEOUT_MS = 5000;
 
-  if (
-    window.top !== window ||
-    (!location.origin.startsWith('https://teams.') &&
-      location.origin !== 'https://gov.teams.microsoft.us' &&
-      location.origin !== 'https://dod.teams.microsoft.us')
-  ) return;
+  const ALLOWED_ORIGINS = [
+    'https://teams.cloud.microsoft',
+    'https://teams.cloud.microsoft.mcas.ms',
+    'https://teams.microsoft.com',
+    'https://teams.microsoft.com.mcas.ms',
+    'https://teams.live.com',
+    'https://gov.teams.microsoft.us',
+    'https://dod.teams.microsoft.us',
+  ];
+  if (window.top !== window || !ALLOWED_ORIGINS.includes(location.origin)) return;
   const existing = window[GLOBAL_NAME];
   if (existing && existing.version === VERSION) return;
   if (existing) existing.shutdown();

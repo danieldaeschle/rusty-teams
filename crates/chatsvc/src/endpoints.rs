@@ -5,7 +5,7 @@
 //! service URLs in `regionGtms`.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -140,6 +140,8 @@ struct Known {
 }
 
 static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::new(Mutex::default);
+static DISCOVER_LOCKS: LazyLock<Mutex<HashMap<Option<String>, Arc<Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
 
 pub async fn resolve(session: &Session) -> ServiceEndpoints {
     let tenant = session.tenant().map(str::to_owned);
@@ -150,7 +152,28 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     {
         return known.endpoints.clone();
     }
+    let lock = DISCOVER_LOCKS
+        .lock()
+        .await
+        .entry(tenant.clone())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone();
+    let _guard = lock.lock().await;
+    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
+        && known
+            .retry_at
+            .is_none_or(|retry_at| Instant::now() < retry_at)
+    {
+        return known.endpoints.clone();
+    }
     let discovered = discover(session).await;
+    let mut cache = ENDPOINTS.lock().await;
+    if discovered.is_none()
+        && let Some(existing) = cache.get(&tenant)
+        && existing.retry_at.is_none()
+    {
+        return existing.endpoints.clone();
+    }
     let known = Known {
         retry_at: discovered
             .is_none()
@@ -158,30 +181,34 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
         endpoints: discovered.unwrap_or_default(),
     };
     let endpoints = known.endpoints.clone();
-    ENDPOINTS.lock().await.insert(tenant, known);
+    cache.insert(tenant, known);
     endpoints
 }
 
 async fn discover(session: &Session) -> Option<ServiceEndpoints> {
     let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
-    if let Ok(answer) = session
+    let answer = session
         .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
         .await
-        && let Some(gtms) = answer.get("regionGtms")
+        .ok()?;
+    if let Some(gtms) = answer.get("regionGtms")
         && let Some(endpoints) = from_region_gtms(gtms)
     {
         return Some(endpoints);
     }
-    // Fallback for GCC tenants whose tab stayed on teams.cloud.microsoft and hit CORS on
-    // teams.microsoft.com: NativeHttp has no CORS restriction.
-    let answer = session
+    // Fallback only for commercial-origin tabs (e.g. GCC Moderate tabs on teams.cloud.microsoft
+    // that hit CORS on teams.microsoft.com): never send sovereign-cloud tokens to commercial hosts.
+    if answer.get("commercialOrigin").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let fallback = session
         .request(Method::Post, FALLBACK_AUTHZ_URL, &scope, None)
         .await
         .ok()?;
-    if !answer.is_success() {
+    if !fallback.is_success() {
         return None;
     }
-    from_region_gtms(answer.body.get("regionGtms")?)
+    from_region_gtms(fallback.body.get("regionGtms")?)
 }
 
 pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
@@ -196,11 +223,12 @@ pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
         .and_then(|raw| clean_service_url(raw, &TEAMS_FRONT_HOSTS))
         .map(|url| strip_suffix_ci(&url, "/beta"));
 
-    let csa_direct = str_field("teamsAndChannelsService")
-        .or_else(|| str_field("chatServiceAggregator"))
+    let csa_direct = str_field("chatServiceAggregator")
+        .or_else(|| str_field("teamsAndChannelsService"))
         .or_else(|| str_field("csaAfd"))
         .or_else(|| str_field("csa"))
         .and_then(|raw| clean_service_url(raw, &CHATSVC_SERVICE_HOSTS))
+        .map(|url| strip_suffix_ci(&url, "/api/v1/teams"))
         .map(|url| strip_suffix_ci(&url, "/api/v1"));
 
     let chatsvc = str_field("chatServiceAfd")
@@ -220,6 +248,16 @@ pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
 
     let urlp = str_field("urlPreview")
         .and_then(|raw| clean_service_url(raw, &ASYNCGW_HOSTS))
+        .map(|url| strip_suffix_ci(&url, "/info"))
+        .and_then(|url| {
+            if url.ends_with("/urlp/v1/url") {
+                Some(url)
+            } else if Url::parse(&url).ok().is_some_and(|u| u.path() == "/") {
+                Some(format!("{url}/urlp/v1/url"))
+            } else {
+                None
+            }
+        })
         .or_else(|| {
             ams_v2
                 .as_deref()
@@ -234,10 +272,10 @@ pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
 
     let front_origin = middle_tier
         .as_deref()
-        .or(csa_direct.as_deref())
-        .or(chatsvc.as_deref())
-        .or_else(|| presence.as_ref().map(|p| p.base.as_str()))
-        .and_then(teams_front_origin);
+        .and_then(teams_front_origin)
+        .or_else(|| csa_direct.as_deref().and_then(teams_front_origin))
+        .or_else(|| chatsvc.as_deref().and_then(teams_front_origin))
+        .or_else(|| presence.as_ref().and_then(|p| teams_front_origin(&p.base)));
 
     let region_slug = csa_direct
         .as_deref()
@@ -508,6 +546,41 @@ mod tests {
         let endpoints = from_region_gtms(&gtms).unwrap();
         assert_eq!(endpoints.csa, "https://teams.cloud.microsoft/api/csa/gcc");
         assert_eq!(endpoints.ams, "https://api.ams.gcc.teams.microsoft.com");
+    }
+
+    #[test]
+    fn normalizes_teams_and_channels_service_and_url_preview_paths() {
+        let gtms = json!({
+            "teamsAndChannelsService": "https://teams.cloud.microsoft/api/csa/emea/api/v1/teams",
+            "chatService": "https://amer.ng.msg.teams.microsoft.us",
+            "presenceUPS": "https://gov.teams.microsoft.us/ups/usgov/",
+            "unifiedPresence": "https://presence.teams.microsoft.us/",
+            "urlPreview": "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/info"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(endpoints.csa, "https://teams.cloud.microsoft/api/csa/emea");
+        assert_eq!(
+            endpoints.urlp,
+            "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url"
+        );
+    }
+
+    #[test]
+    fn front_origin_does_not_short_circuit_on_direct_chatsvc_host() {
+        let gtms = json!({
+            "chatService": "https://amer.ng.msg.teams.microsoft.us",
+            "presenceUPS": "https://gov.teams.microsoft.us/ups/usgov/",
+            "unifiedPresence": "https://presence.teams.microsoft.us/"
+        });
+        let endpoints = from_region_gtms(&gtms).unwrap();
+        assert_eq!(
+            endpoints.registrar,
+            "https://gov.teams.microsoft.us/registrar/prod/V2/registrations"
+        );
+        assert_eq!(
+            endpoints.csa,
+            "https://gov.teams.microsoft.us/api/csa/usgov"
+        );
     }
 
     #[test]

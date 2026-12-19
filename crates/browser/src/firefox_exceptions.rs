@@ -168,7 +168,7 @@ mod tests {
         );
         assert_eq!(
             app_origins(&["https://teams.cloud.microsoft.mcas.ms/".to_owned()]).len(),
-            4
+            App::Teams.origins().len() * 2
         );
         assert!(app_origins(&["https://outlook.cloud.microsoft/mail/".to_owned()]).is_empty());
     }

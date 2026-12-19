@@ -51,6 +51,9 @@ impl App {
     pub fn start_url_like(self, tab_url: &str) -> &'static str {
         if let Ok(parsed) = url::Url::parse(tab_url)
             && parsed.scheme() == "https"
+            && parsed.port().is_none()
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
             && let Some(host) = parsed.host_str()
         {
             match (self, host) {
@@ -74,7 +77,12 @@ impl App {
         let Ok(parsed) = url::Url::parse(url) else {
             return false;
         };
-        let Some(host) = parsed.host_str().filter(|_| parsed.scheme() == "https") else {
+        let Some(host) = parsed.host_str().filter(|_| {
+            parsed.scheme() == "https"
+                && parsed.port().is_none()
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+        }) else {
             return false;
         };
         let host = host.strip_suffix(MCAS_SUFFIX).unwrap_or(host);
@@ -82,7 +90,7 @@ impl App {
             .origins()
             .iter()
             .any(|origin| origin.strip_prefix("https://") == Some(host));
-        known_host && parsed.path().starts_with("/robots.txt")
+        known_host && parsed.path() == "/robots.txt"
     }
 
     /// True when `url` is an https page on one of the app hosts, directly or through the
@@ -266,6 +274,8 @@ mod tests {
         );
         assert!(App::Teams.is_park_url("https://teams.microsoft.com/robots.txt"));
         assert!(App::Teams.is_park_url("https://gov.teams.microsoft.us/robots.txt"));
+        assert!(!App::Teams.is_park_url("https://teams.microsoft.com:8443/robots.txt"));
+        assert!(!App::Teams.is_park_url("https://teams.microsoft.com/robots.txt.bak"));
         assert!(is_login_url(
             "https://login.microsoftonline.us/common/oauth2"
         ));

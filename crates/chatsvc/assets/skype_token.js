@@ -5,10 +5,23 @@ skypeAccounts.set(skypeAccount, skypeCache);
 if (!skypeCache.token || skypeCache.expires <= Date.now() + 60000) {
   const spaces = await acquire('https://api.spaces.skype.com', 'authorization.readwrite');
   if (!spaces.token) return {status: 0, body: 'no token for authsvc'};
-  const authzOrigins = [location.origin];
-  if (location.origin !== 'https://teams.microsoft.com') {
-    authzOrigins.push('https://teams.microsoft.com');
+  const ALLOWED_ORIGINS = [
+    'https://teams.cloud.microsoft',
+    'https://teams.cloud.microsoft.mcas.ms',
+    'https://teams.microsoft.com',
+    'https://teams.microsoft.com.mcas.ms',
+    'https://gov.teams.microsoft.us',
+    'https://dod.teams.microsoft.us',
+  ];
+  if (!ALLOWED_ORIGINS.includes(location.origin)) {
+    return {status: 0, body: 'authz_untrusted_origin'};
   }
+  const commercialOrigin =
+    location.origin === 'https://teams.cloud.microsoft' ||
+    location.origin === 'https://teams.cloud.microsoft.mcas.ms';
+  const authzOrigins = commercialOrigin
+    ? [location.origin, 'https://teams.microsoft.com']
+    : [location.origin];
   let response = null;
   let lastError = 'authz_unreachable';
   for (const origin of authzOrigins) {
