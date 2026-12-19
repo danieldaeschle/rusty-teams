@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
 use chrono_tz::Tz;
 
 use super::join::teams_join_url;
@@ -177,7 +177,9 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
             } else {
                 start + Duration::hours(1)
             }
-        });
+        })
+        // A start moved forward out of a DST gap can pass an end inside the same hour.
+        .max(start);
     let join = teams_join_url(
         skype.as_deref(),
         url.as_deref(),
@@ -293,19 +295,29 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     if let Some(tzid) = tzid
         && let Some(tz) = resolve_tzid(tzid)
     {
-        return Some((
-            tz.from_local_datetime(&naive)
-                .single()
-                .or_else(|| tz.from_local_datetime(&naive).earliest())?
-                .with_timezone(&Utc),
-            false,
-        ));
+        return Some((zoned_instant(tz, naive)?, false));
     }
     if floating {
         // Treat floating as local wall time interpreted via host offset later; store as UTC naive.
         return Some((Utc.from_utc_datetime(&naive), false));
     }
     Some((Utc.from_utc_datetime(&naive), false))
+}
+
+/// RFC 5545 3.3.5: a time in a DST gap (02:30 on a spring-forward day) is read with the
+/// offset from before the gap; an ambiguous one takes the earlier instant.
+fn zoned_instant(tz: chrono_tz::Tz, naive: NaiveDateTime) -> Option<DateTime<Utc>> {
+    if let Some(instant) = tz.from_local_datetime(&naive).earliest() {
+        return Some(instant.with_timezone(&Utc));
+    }
+    let day_before = naive.checked_sub_signed(Duration::days(1))?;
+    let before_gap = tz
+        .from_local_datetime(&day_before)
+        .earliest()?
+        .offset()
+        .fix();
+    let utc = naive.checked_sub_signed(Duration::seconds(before_gap.local_minus_utc().into()))?;
+    Some(Utc.from_utc_datetime(&utc))
 }
 
 fn parse_multi_dates(params: &[(String, String)], value: &str) -> Vec<DateTime<Utc>> {
@@ -504,5 +516,28 @@ mod tests {
     fn a_stray_quote_before_a_quoted_value_keeps_the_whole_value() {
         let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY;X-LABEL=O\"Brien:Review \"draft\": final\nDTSTART:20260105T100000Z\nEND:VEVENT\n";
         assert_eq!(parse_calendar(ics)[0].summary, "Review \"draft\": final");
+    }
+
+    #[test]
+    fn a_start_in_the_spring_forward_gap_keeps_the_event() {
+        // 02:30 does not exist in Berlin on 29 March 2026: read with the offset before the gap.
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Early\nDTSTART;TZID=Europe/Berlin:20260329T023000\nDTEND;TZID=Europe/Berlin:20260329T040000\nEND:VEVENT\n";
+        let events = parse_calendar(ics);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].start,
+            Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap()
+        );
+        assert_eq!(
+            events[0].end,
+            Utc.with_ymd_and_hms(2026, 3, 29, 2, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_end_inside_the_skipped_hour_never_comes_before_the_start() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Gap\nDTSTART;TZID=Europe/Berlin:20260329T023000\nDTEND;TZID=Europe/Berlin:20260329T030000\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert!(event.end >= event.start);
     }
 }
