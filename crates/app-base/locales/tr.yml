@@ -131,6 +131,7 @@ settings:
     diagnostics: TANILAMA
     install: YÜKLEME
     meetings_and_calls: TOPLANTILAR VE ARAMALAR
+    out_of_office: "OFİS DIŞINDA"
     people: KİŞİLER
     ringtones: ZİL SESLERİ
     server: SUNUCU
@@ -255,6 +256,11 @@ settings:
     behavior_auto: Tüm iletileri otomatik çevir
     behavior_never: Hiçbir zaman çevirme
     never_translate: Bu dillerdeki iletileri hiçbir zaman çevirme
+    out_of_office: "Ofis dışında"
+    out_of_office_detail: "Otomatik yanıtları ve ofis dışında iletisini ayarla"
+    out_of_office_on: "Otomatik yanıtlar açık"
+    out_of_office_scheduled: "Planlandı: %{start} – %{end}"
+    schedule: "Planla"
     spellcheck: "Yazım denetimi"
     spellcheck_detail: "Yazma kutusunda yanlış yazılan sözcüklerin altını çiz"
     spellcheck_languages: "Diller"
@@ -1289,6 +1295,7 @@ status:
   clear_after: Durum iletisini şu süreden sonra temizle
   show_when_messaged: Kişiler bana ileti gönderdiğinde göster
   clear_message: İletiyi temizle
+  schedule_out_of_office: "Ofis dışında olmayı planla"
 downloads:
   title: "İndirilenler"
   empty: "Sohbetlerden ve kanallardan indirdiğiniz dosyalar burada görünür."
@@ -2754,3 +2761,23 @@ errors:
     devtools: "devtools: %{error}"
     parse: "beklenmeyen yanıt: %{error}"
     launch: "başlatma başarısız oldu: %{error}"
+out_of_office:
+  title: "Ofis dışında"
+  turn_on: "Otomatik yanıtları aç"
+  message_placeholder: "Ofis dışında iletini buraya yaz"
+  outside_org: "Kuruluşumun dışına yanıt gönder"
+  contacts_only: "Yalnızca kişiler"
+  all_outside: "Kuruluşumun dışındaki herkes"
+  external_placeholder: "Kuruluşunun dışındaki kişiler için ofis dışında iletini yaz"
+  time_period: "Yanıtları yalnızca belirli bir süre boyunca gönder"
+  start: "Başlangıç"
+  end: "Bitiş"
+  err_empty_message: "Otomatik yanıt iletisi gir"
+  err_order: "Bitiş saati başlangıç saatinden sonra olmalı"
+  err_date: "Başlangıç ve bitiş tarihi seç"
+  err_time: "Geçerli bir başlangıç ve bitiş saati gir"
+  loading: "Ofis dışında ayarları yükleniyor..."
+  load_failed: "Ofis dışında ayarları yüklenemedi"
+  saving: "Kaydediliyor..."
+  save_failed: "Ofis dışında ayarları kaydedilemedi"
+  conflict: "Ofis dışında ayarları Outlook'ta değişti. En son ayarlar yeniden yüklendi."
