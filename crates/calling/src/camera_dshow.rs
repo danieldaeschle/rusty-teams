@@ -99,45 +99,43 @@ pub(crate) fn without_interface_guid(path: &str) -> &str {
     }
 }
 
-fn already_in_media_foundation(
-    media_foundation_cameras: &[CameraDevice],
+pub(crate) fn matching_media_foundation_camera<'a>(
+    media_foundation_cameras: &'a [CameraDevice],
     candidate: &DShowDeviceInfo,
-) -> bool {
+) -> Option<&'a CameraDevice> {
     if let Some(device_path) = candidate
         .device_path
         .as_deref()
         .map(without_interface_guid)
         .filter(|path| !path.is_empty())
     {
-        if media_foundation_cameras.iter().any(|camera| {
+        if let Some(found) = media_foundation_cameras.iter().find(|camera| {
             let media_foundation_path = without_interface_guid(&camera.key);
             !media_foundation_path.is_empty()
                 && media_foundation_path.eq_ignore_ascii_case(device_path)
         }) {
-            return true;
+            return Some(found);
         }
     }
     // Pathless DirectShow virtual cameras are deduplicated only when a
     // corroborating filter CLSID matches a Media Foundation symbolic link or a
     // known dual-registration mapping confirms they are the same camera.
-    let Some(clsid) = dshow_filter_clsid(&candidate.display_name) else {
-        return false;
-    };
-    if media_foundation_cameras
+    let clsid = dshow_filter_clsid(&candidate.display_name)?;
+    if let Some(found) = media_foundation_cameras
         .iter()
-        .any(|camera| contains_ascii_case_insensitive(&camera.key, clsid))
+        .find(|camera| contains_ascii_case_insensitive(&camera.key, clsid))
     {
-        return true;
+        return Some(found);
     }
     if clsid.eq_ignore_ascii_case(OBS_VIRTUAL_CAM_DSHOW_CLSID) {
-        return media_foundation_cameras.iter().any(|camera| {
+        return media_foundation_cameras.iter().find(|camera| {
             camera
                 .name
                 .trim()
                 .eq_ignore_ascii_case("OBS Virtual Camera")
         });
     }
-    false
+    None
 }
 
 /// Filters DirectShow devices down to those not already exposed by Media
@@ -170,7 +168,7 @@ pub(crate) fn unique_dshow_devices(
         {
             continue;
         }
-        if already_in_media_foundation(media_foundation_cameras, &device) {
+        if matching_media_foundation_camera(media_foundation_cameras, &device).is_some() {
             continue;
         }
         kept.push(device);

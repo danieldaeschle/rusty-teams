@@ -232,27 +232,59 @@ impl CameraCaptureStats {
     }
 }
 
-pub fn list_cameras() -> Vec<CameraDevice> {
-    let media_foundation_cameras: Vec<CameraDevice> = query_camera_infos()
+/// Camera list together with whether each backend enumerated without error,
+/// so callers can tell confirmed absence apart from discovery failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraInventory {
+    pub cameras: Vec<CameraDevice>,
+    pub media_foundation_ok: bool,
+    pub directshow_ok: bool,
+}
+
+impl CameraInventory {
+    pub fn from_cameras(cameras: Vec<CameraDevice>) -> Self {
+        Self {
+            cameras,
+            media_foundation_ok: true,
+            directshow_ok: true,
+        }
+    }
+}
+
+pub fn list_camera_inventory() -> CameraInventory {
+    let media_foundation_infos = try_query_camera_infos();
+    let media_foundation_ok = media_foundation_infos.is_some();
+    let mut cameras: Vec<CameraDevice> = media_foundation_infos
+        .unwrap_or_default()
         .into_iter()
         .map(camera_device)
         .collect();
     #[cfg(windows)]
-    {
-        let mut merged = media_foundation_cameras;
+    let directshow_ok = {
+        let directshow_devices = try_query_dshow_devices();
+        let directshow_ok = directshow_devices.is_some();
         let directshow_only = crate::camera_dshow::unique_dshow_devices(
-            &merged,
-            crate::camera_dshow_windows::list_dshow_devices(),
+            &cameras,
+            directshow_devices.unwrap_or_default(),
         );
-        merged.extend(
+        cameras.extend(
             directshow_only
                 .iter()
                 .map(crate::camera_dshow::DShowDeviceInfo::to_camera_device),
         );
-        return merged;
-    }
+        directshow_ok
+    };
     #[cfg(not(windows))]
-    media_foundation_cameras
+    let directshow_ok = true;
+    CameraInventory {
+        cameras,
+        media_foundation_ok,
+        directshow_ok,
+    }
+}
+
+pub fn list_cameras() -> Vec<CameraDevice> {
+    list_camera_inventory().cameras
 }
 
 fn camera_device(info: nokhwa::utils::CameraInfo) -> CameraDevice {
@@ -372,7 +404,10 @@ pub const MISSING_CAMERA_DETAIL: &str = "saved camera not present, using the def
 fn listed_camera<'a>(cameras: &'a [CameraDevice], key: &str) -> Option<&'a CameraDevice> {
     let named = |camera: &CameraDevice| {
         if cfg!(windows) {
-            camera.key.eq_ignore_ascii_case(key) || camera.name.eq_ignore_ascii_case(key)
+            let allow_name =
+                !crate::camera_dshow::is_dshow_key(&camera.key) || legacy_index(key).is_none();
+            camera.key.eq_ignore_ascii_case(key)
+                || (allow_name && camera.name.eq_ignore_ascii_case(key))
         } else {
             camera.key == key
         }
@@ -403,6 +438,47 @@ pub fn camera_present_or_default(cameras: &[CameraDevice], choice: &DeviceChoice
         }
         _ => choice.clone(),
     }
+}
+
+/// Like [`camera_present_or_default`], but keeps `choice` when the backend
+/// responsible for `choice` failed to enumerate rather than confirming absence.
+pub(crate) fn resolved_choice_for_inventory(
+    inventory: &CameraInventory,
+    choice: &DeviceChoice,
+) -> DeviceChoice {
+    match choice {
+        DeviceChoice::Device(key)
+            if (crate::camera_dshow::is_dshow_key(key) && !inventory.directshow_ok)
+                || (!crate::camera_dshow::is_dshow_key(key) && !inventory.media_foundation_ok) =>
+        {
+            choice.clone()
+        }
+        _ => camera_present_or_default(&inventory.cameras, choice),
+    }
+}
+
+/// The camera key that `DeviceChoice::SystemDefault` selects given `inventory`,
+/// matching the startup rule in `resolve_with_dshow`. Returns `None` when
+/// enumeration failed and no replacement default can be established.
+pub(crate) fn default_camera_key_for_inventory(inventory: &CameraInventory) -> Option<String> {
+    if !inventory.media_foundation_ok {
+        return None;
+    }
+    if let Some(media_foundation) = inventory
+        .cameras
+        .iter()
+        .find(|camera| !crate::camera_dshow::is_dshow_key(&camera.key))
+    {
+        return Some(media_foundation.key.clone());
+    }
+    if !inventory.directshow_ok {
+        return None;
+    }
+    inventory
+        .cameras
+        .iter()
+        .find(|camera| crate::camera_dshow::is_dshow_key(&camera.key))
+        .map(|camera| camera.key.clone())
 }
 
 /// Resolve a preview against the live list: a busy camera can disappear from
@@ -556,6 +632,7 @@ fn try_query_camera_infos() -> Option<Vec<nokhwa::utils::CameraInfo>> {
     Some(queried)
 }
 
+#[cfg(test)]
 fn query_camera_infos() -> Vec<nokhwa::utils::CameraInfo> {
     try_query_camera_infos().unwrap_or_default()
 }
@@ -840,14 +917,17 @@ fn match_dshow_device(
         DeviceChoice::SystemDefault => (media_foundation_ok && media_foundation_cameras.is_empty())
             .then(|| directshow_only.first().cloned())
             .flatten(),
-        // Prefer an exact DirectShow key; fall back to friendly name only if no
-        // Media Foundation camera already matches the choice.
+        // Prefer an exact DirectShow key; fall back to non-numeric friendly name
+        // only if no Media Foundation camera already matches the choice.
         DeviceChoice::Device(key) => {
             if let Some(found) = directshow_only
                 .iter()
                 .find(|device| device.key().eq_ignore_ascii_case(key))
             {
                 return Some(found.clone());
+            }
+            if legacy_index(key).is_some() {
+                return None;
             }
             let matches_media_foundation = media_foundation_cameras.iter().any(|camera| {
                 camera.key.eq_ignore_ascii_case(key) || camera.name.eq_ignore_ascii_case(key)
@@ -875,6 +955,25 @@ fn resolve_with_dshow(
 
     let mut cameras: Vec<CameraDevice> = infos.iter().cloned().map(camera_device).collect();
     let media_foundation_count = cameras.len();
+
+    // If a previously saved DirectShow camera is now also exposed in Media
+    // Foundation (verified via path or filter CLSID), resolve to its Media
+    // Foundation counterpart instead of treating the preference as missing.
+    let effective_choice = match choice {
+        DeviceChoice::Device(key) if crate::camera_dshow::is_dshow_key(key) => directshow_raw
+            .iter()
+            .find(|device| device.key().eq_ignore_ascii_case(key))
+            .and_then(|device| {
+                crate::camera_dshow::matching_media_foundation_camera(
+                    &cameras[..media_foundation_count],
+                    device,
+                )
+            })
+            .map(|counterpart| DeviceChoice::Device(counterpart.key.clone()))
+            .unwrap_or_else(|| choice.clone()),
+        _ => choice.clone(),
+    };
+
     let directshow_only = crate::camera_dshow::unique_dshow_devices(&cameras, directshow_raw);
     cameras.extend(
         directshow_only
@@ -882,20 +981,24 @@ fn resolve_with_dshow(
             .map(crate::camera_dshow::DShowDeviceInfo::to_camera_device),
     );
 
-    // Do not classify a saved camera as missing when its own backend failed to
-    // enumerate: keep the saved choice and let that backend attempt it directly.
-    let target = match choice {
-        DeviceChoice::Device(key)
-            if (crate::camera_dshow::is_dshow_key(key) && !directshow_ok)
-                || (!crate::camera_dshow::is_dshow_key(key) && !media_foundation_ok) =>
-        {
-            choice.clone()
-        }
-        _ => camera_present_or_default(&cameras, choice),
+    let inventory = CameraInventory {
+        cameras,
+        media_foundation_ok,
+        directshow_ok,
     };
+    let target = resolved_choice_for_inventory(&inventory, &effective_choice);
+    let cameras = inventory.cameras;
 
     let dshow_device = match &target {
-        DeviceChoice::Device(key) if !directshow_ok => {
+        DeviceChoice::Device(key) => match_dshow_device(
+            &target,
+            media_foundation_ok,
+            &cameras[..media_foundation_count],
+            &directshow_only,
+        )
+        .or_else(|| {
+            // Keep any retained `dshow:` key on the DirectShow open path even
+            // when enumeration failed or both backends returned empty lists.
             crate::camera_dshow::strip_dshow_key_prefix(key).map(|display_name| {
                 crate::camera_dshow::DShowDeviceInfo {
                     display_name: display_name.to_owned(),
@@ -903,8 +1006,8 @@ fn resolve_with_dshow(
                     device_path: None,
                 }
             })
-        }
-        _ => match_dshow_device(
+        }),
+        DeviceChoice::SystemDefault => match_dshow_device(
             &target,
             media_foundation_ok,
             &cameras[..media_foundation_count],
@@ -945,7 +1048,7 @@ fn resolve_with_dshow(
         masked,
         check: CameraCheck {
             capture_key,
-            saved_missing: target != *choice,
+            saved_missing: target != effective_choice,
             cameras,
         },
     }
@@ -1726,14 +1829,15 @@ fn start_camera_with_dshow(
         let (mut camera, label, tuning) = match dshow_device {
             #[cfg(windows)]
             Some(device) => {
-                match crate::camera_dshow_windows::DirectShowCamera::open(&device, quality) {
-                    Ok(dshow_camera) => {
+                match crate::camera_dshow_windows::DirectShowCamera::open(&device, quality, &stop) {
+                    Ok(Some(dshow_camera)) => {
                         let label = dshow_camera.format_label();
                         // DirectShow-only fallback sources are virtual cameras and skip
                         // the loose UVC KSPROPERTY tuning helper so it never writes to
                         // an unrelated physical camera.
                         (OpenCamera::DirectShow(dshow_camera), label, None)
                     }
+                    Ok(None) => return,
                     Err(error) => return fail(failure_detail(&error, &masked)),
                 }
             }
@@ -3070,6 +3174,87 @@ mod tests {
         assert_eq!(
             migrated_camera_choice(&saved("0"), &cameras),
             Some(saved(r"\\?\usb#vid_0bda#{e5323777}\global"))
+        );
+
+        // Even if a DirectShow camera is literally named "1", numeric save "1"
+        // must still resolve to Media Foundation position 1 rather than DirectShow.
+        let with_numeric_dshow_name = [
+            CameraDevice {
+                key: r"\\?\usb#cam0#{e5323777}\global".into(),
+                name: "Webcam A".into(),
+            },
+            CameraDevice {
+                key: r"\\?\usb#cam1#{e5323777}\global".into(),
+                name: "Webcam B".into(),
+            },
+            CameraDevice {
+                key: "dshow:@device:sw:named-one".into(),
+                name: "1".into(),
+            },
+        ];
+        assert_eq!(
+            listed_camera(&with_numeric_dshow_name, "1").map(|camera| camera.key.as_str()),
+            Some(r"\\?\usb#cam1#{e5323777}\global")
+        );
+        let dshow_named_one = [crate::camera_dshow::DShowDeviceInfo {
+            display_name: "@device:sw:named-one".into(),
+            friendly_name: "1".into(),
+            device_path: None,
+        }];
+        assert!(
+            match_dshow_device(
+                &saved("1"),
+                true,
+                &with_numeric_dshow_name[..2],
+                &dshow_named_one
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn retained_directshow_key_stays_on_directshow_when_both_lists_are_empty() {
+        let choice = DeviceChoice::Device("dshow:@device:sw:nvidia-broadcast".into());
+        let resolved = resolve_with_dshow(&choice, Some(Vec::new()), Some(Vec::new()));
+        assert!(!resolved.check.saved_missing);
+        assert_eq!(
+            resolved
+                .dshow_device
+                .as_ref()
+                .map(|device| device.display_name.as_str()),
+            Some("@device:sw:nvidia-broadcast")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saved_directshow_camera_promotes_to_verified_media_foundation_counterpart() {
+        let mf = vec![
+            nokhwa::utils::CameraInfo::new(
+                "Built-in Webcam",
+                "MediaFoundation Camera",
+                r"\\?\usb#builtin#{e5323777-f976-4f5b-9b55-b94699c46e44}\global",
+                CameraIndex::Index(0),
+            ),
+            nokhwa::utils::CameraInfo::new(
+                "OBS Virtual Camera",
+                "MediaFoundation Camera",
+                r"\\?\root#obs#0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global",
+                CameraIndex::Index(1),
+            ),
+        ];
+        let dshow = vec![crate::camera_dshow::DShowDeviceInfo {
+            display_name: "@device:sw:{860BB310-5D01-11D0-BD3B-00A0C911CE86}\\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}".into(),
+            friendly_name: "OBS Virtual Camera".into(),
+            device_path: None,
+        }];
+        let choice = DeviceChoice::Device(dshow[0].key());
+        let resolved = resolve_with_dshow(&choice, Some(mf), Some(dshow));
+        assert!(!resolved.check.saved_missing);
+        assert!(resolved.dshow_device.is_none());
+        assert_eq!(
+            resolved.check.capture_key.as_deref(),
+            Some(r"\\?\root#obs#0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global")
         );
     }
 
