@@ -9,8 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use app_base::release_feed::{self, AvailableUpdate};
+use app_ui_kit::render::{layout_blocks, render_blocks, strip_image_placeholders};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::*;
 
@@ -411,14 +413,16 @@ fn percent(progress: &AtomicU64, size: u64) -> u64 {
 
 fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
     let running = app_base::version::release_tag().unwrap_or_default();
-    let (title, body, footer) = match stage(cx) {
+    let (title, body, notes, footer) = match stage(cx) {
         Stage::Offer(update) => {
             let mut text_args = args("version", update.tag.clone());
             text_args.insert("current".to_owned(), running.to_owned());
             let tag = update.tag.clone();
+            let notes = update.notes.clone();
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_available_body", &text_args),
+                notes,
                 DialogFooter::new()
                     .child(
                         Button::new("update-not-now")
@@ -446,6 +450,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_downloading", &text_args),
+                None,
                 DialogFooter::new().child(
                     Button::new("update-hide")
                         .label(tr("install.hide"))
@@ -460,6 +465,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_available_body", &text_args),
+                None,
                 DialogFooter::new()
                     .child(
                         Button::new("update-not-now")
@@ -487,6 +493,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
         Stage::Ready(tag) => (
             tr("install.update_ready_title"),
             tr_args("install.update_ready_body", &args("version", tag)),
+            None,
             DialogFooter::new()
                 .child(
                     Button::new("update-later")
@@ -503,6 +510,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
         Stage::Failed(error) => (
             tr("install.update_available_title"),
             tr_args("install.update_failed", &args("detail", error)),
+            None,
             DialogFooter::new().child(
                 Button::new("update-close")
                     .label(tr("common.close"))
@@ -512,16 +520,34 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
                     }),
             ),
         ),
-        Stage::Idle => (String::new(), String::new(), DialogFooter::new()),
+        Stage::Idle => (String::new(), String::new(), None, DialogFooter::new()),
     };
     // Only the buttons close it, so the stage and the open flag stay in step.
+    let notes_el = notes.map(|text| {
+        let html = teams_core::markdown_to_html(&text);
+        let blocks = strip_image_placeholders(layout_blocks(&teams_core::html_to_spans(&html)));
+        div()
+            .mt(px(4.))
+            .max_h(px(220.))
+            .p(px(10.))
+            .rounded(px(6.))
+            .bg(theme::surface())
+            .text_sm()
+            .overflow_y_scrollbar()
+            .child(render_blocks(&blocks, "update-notes", false, cx))
+    });
+    let content = v_flex()
+        .gap(px(8.))
+        .text_color(theme::text())
+        .child(body)
+        .children(notes_el);
     dialog
         .title(title)
         .w(px(DIALOG_WIDTH))
         .keyboard(false)
         .overlay_closable(false)
         .close_button(false)
-        .child(v_flex().gap(px(8.)).text_color(theme::text()).child(body))
+        .child(content)
         .footer(footer)
 }
 
