@@ -43,8 +43,13 @@ fn app_origins(start_urls: &[String]) -> Vec<String> {
             continue;
         }
         for origin in app.origins() {
+            if origin.ends_with(".microsoft.us")
+                && !start_urls.iter().any(|url| url.starts_with(origin))
+            {
+                continue;
+            }
             origins.push((*origin).to_owned());
-            if app == App::Teams {
+            if app == App::Teams && !origin.ends_with(".microsoft.us") {
                 origins.push(format!("{origin}{MCAS_SUFFIX}"));
             }
         }
@@ -168,7 +173,7 @@ mod tests {
         );
         assert_eq!(
             app_origins(&["https://teams.cloud.microsoft.mcas.ms/".to_owned()]).len(),
-            App::Teams.origins().len() * 2
+            4
         );
         assert!(app_origins(&["https://outlook.cloud.microsoft/mail/".to_owned()]).is_empty());
     }

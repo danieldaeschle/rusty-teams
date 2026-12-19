@@ -26,20 +26,23 @@ pub(super) fn ic3_scope() -> Scope {
     Scope::new(IC3, "Teams.AccessAsUser.All")
 }
 
-pub(super) async fn resolve(session: &Session, config: &RealtimeConfig) -> String {
+pub(super) async fn resolve(session: &Session, config: &RealtimeConfig) -> (String, String) {
+    let default_registrar = crate::endpoints::ServiceEndpoints::default().registrar;
     if let Some(host) = config.host.as_deref().filter(|host| is_trouter_host(host)) {
-        return host.to_owned();
+        return (host.to_owned(), default_registrar);
     }
-    if config.discover_host
-        && let Some(host) = crate::endpoints::resolve(session).await.trouter_host
-    {
-        return host;
+    if config.discover_host {
+        let endpoints = crate::endpoints::resolve(session).await;
+        if let Some(host) = endpoints.trouter_host {
+            return (host, endpoints.registrar);
+        }
     }
-    if is_trouter_host(&config.default_host) {
+    let fallback = if is_trouter_host(&config.default_host) {
         config.default_host.clone()
     } else {
         DEFAULT_TROUTER_HOST.to_owned()
-    }
+    };
+    (fallback, default_registrar)
 }
 
 #[cfg(test)]

@@ -329,6 +329,7 @@ pub(super) struct NativeTrouter {
     pub session: Session,
     pub config: RealtimeConfig,
     pub host: String,
+    registrar: String,
     pub output: mpsc::UnboundedSender<RealtimeEvent>,
     pub callbacks: CallbackPipes,
     pub activity: watch::Receiver<bool>,
@@ -340,7 +341,6 @@ pub(super) struct NativeTrouter {
     ack_counter: u64,
     surl: String,
     registered_at: Option<Instant>,
-    registered_registrar: Option<String>,
     liveness: Liveness,
 }
 
@@ -366,6 +366,7 @@ impl NativeTrouter {
         session: Session,
         config: RealtimeConfig,
         host: String,
+        registrar: String,
         output: mpsc::UnboundedSender<RealtimeEvent>,
         callbacks: CallbackPipes,
         activity: watch::Receiver<bool>,
@@ -377,6 +378,7 @@ impl NativeTrouter {
             session,
             config,
             host,
+            registrar,
             output,
             callbacks,
             activity,
@@ -388,7 +390,6 @@ impl NativeTrouter {
             ack_counter: 0,
             surl: String::new(),
             registered_at: None,
-            registered_registrar: None,
             liveness,
         }
     }
@@ -790,19 +791,9 @@ impl NativeTrouter {
         if !surl.is_empty() {
             self.surl = surl.to_owned();
         }
-        let pinned_host = self
-            .config
-            .host
-            .as_deref()
-            .is_some_and(super::host::is_trouter_host);
-        let registrar = if self.config.discover_host && !pinned_host {
-            crate::endpoints::resolve(&self.session).await.registrar
-        } else {
-            crate::endpoints::ServiceEndpoints::default().registrar
-        };
         let mut request = Request::with_body(
             Method::Post,
-            registrar.clone(),
+            self.registrar.clone(),
             registration_body(self.config.ringable, &self.endpoint_id, &self.surl),
         );
         request.headers.extend([
@@ -815,7 +806,6 @@ impl NativeTrouter {
         match self.session.send(request, &ic3_scope()).await {
             Ok(_) => {
                 self.registered_at = Some(Instant::now());
-                self.registered_registrar = Some(registrar);
                 Ok(())
             }
             Err(session::Error::Api { status, .. }) => {
@@ -832,10 +822,7 @@ impl NativeTrouter {
         if self.registered_at.is_none() {
             return;
         }
-        let Some(registrar) = self.registered_registrar.as_deref() else {
-            return;
-        };
-        let mut request = Request::get(format!("{registrar}/{}", self.endpoint_id));
+        let mut request = Request::get(format!("{}/{}", self.registrar, self.endpoint_id));
         request.method = Method::Delete;
         request
             .headers
@@ -968,6 +955,7 @@ mod tests {
                 session,
                 RealtimeConfig::default(),
                 address.to_string(),
+                crate::endpoints::ServiceEndpoints::default().registrar,
                 output,
                 CallbackPipes {
                     output: callback_output,

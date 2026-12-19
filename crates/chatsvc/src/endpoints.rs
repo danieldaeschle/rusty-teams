@@ -168,17 +168,19 @@ impl DiscoveredFields {
     }
 
     fn merge_over(self, previous: &DiscoveredFields) -> DiscoveredFields {
+        // Keep already-discovered fields stable so retries for missing services never
+        // mutate an active presence or Trouter route out from under a running client.
         DiscoveredFields {
-            middle_tier: self.middle_tier.or_else(|| previous.middle_tier.clone()),
-            csa: self.csa.or_else(|| previous.csa.clone()),
-            chatsvc: self.chatsvc.or_else(|| previous.chatsvc.clone()),
-            nss: self.nss.or_else(|| previous.nss.clone()),
-            fabric: self.fabric.or_else(|| previous.fabric.clone()),
-            ams: self.ams.or_else(|| previous.ams.clone()),
-            urlp: self.urlp.or_else(|| previous.urlp.clone()),
-            registrar: self.registrar.or_else(|| previous.registrar.clone()),
-            presence: self.presence.or_else(|| previous.presence.clone()),
-            trouter_host: self.trouter_host.or_else(|| previous.trouter_host.clone()),
+            middle_tier: previous.middle_tier.clone().or(self.middle_tier),
+            csa: previous.csa.clone().or(self.csa),
+            chatsvc: previous.chatsvc.clone().or(self.chatsvc),
+            nss: previous.nss.clone().or(self.nss),
+            fabric: previous.fabric.clone().or(self.fabric),
+            ams: previous.ams.clone().or(self.ams),
+            urlp: previous.urlp.clone().or(self.urlp),
+            registrar: previous.registrar.clone().or(self.registrar),
+            presence: previous.presence.clone().or(self.presence),
+            trouter_host: previous.trouter_host.clone().or(self.trouter_host),
         }
     }
 
