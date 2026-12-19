@@ -1,4 +1,6 @@
-use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, TimeZone, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dst {
@@ -83,6 +85,42 @@ pub fn local_time(zone_name: &str, now: DateTime<Utc>) -> Option<DateTime<FixedO
     };
     let offset = FixedOffset::east_opt((standard_minutes + saving) * 60)?;
     Some(now.with_timezone(&offset))
+}
+
+/// Converts a wall-clock time in `zone_name` (Windows or IANA name) to UTC (choosing the
+/// earliest instant across fall-back overlaps and advancing spring-forward gaps consistently);
+/// `None` for an unknown zone.
+pub fn utc_from_zone(zone_name: &str, local: NaiveDateTime) -> Option<DateTime<Utc>> {
+    if let Some((_, standard_minutes, dst)) = ZONES
+        .iter()
+        .find(|(name, _, _)| name.eq_ignore_ascii_case(zone_name.trim()))
+    {
+        let dst_minutes = if *dst == Dst::None {
+            *standard_minutes
+        } else {
+            *standard_minutes + 60
+        };
+        let candidate_dst =
+            Utc.from_utc_datetime(&(local - Duration::minutes(i64::from(dst_minutes))));
+        if *dst != Dst::None && is_daylight_time(*dst, *standard_minutes, candidate_dst) {
+            return Some(candidate_dst);
+        }
+        let candidate_standard =
+            Utc.from_utc_datetime(&(local - Duration::minutes(i64::from(*standard_minutes))));
+        if *dst == Dst::None || !is_daylight_time(*dst, *standard_minutes, candidate_standard) {
+            return Some(candidate_standard);
+        }
+        // Spring-forward gap: advance into the valid daylight-saving instant after the skipped hour.
+        return Some(candidate_standard);
+    }
+    let tz = chatsvc::ical::resolve_tzid(zone_name)?;
+    tz.from_local_datetime(&local)
+        .earliest()
+        .or_else(|| {
+            tz.from_local_datetime(&(local + Duration::hours(1)))
+                .earliest()
+        })
+        .map(|moment| moment.with_timezone(&Utc))
 }
 
 fn is_daylight_time(rule: Dst, standard_minutes: i32, now: DateTime<Utc>) -> bool {
@@ -277,5 +315,88 @@ mod tests {
     #[test]
     fn zone_names_ignore_case() {
         assert!(clock("w. europe standard time", 2026, 7, 1, 12, 0).is_some());
+    }
+
+    #[test]
+    fn utc_from_zone_round_trips_across_dst() {
+        let summer = NaiveDate::from_ymd_opt(2026, 7, 1)
+            .unwrap()
+            .and_hms_opt(10, 30, 0)
+            .unwrap();
+        let utc_summer = utc_from_zone("W. Europe Standard Time", summer).unwrap();
+        assert_eq!(utc_summer.to_rfc3339(), "2026-07-01T08:30:00+00:00");
+        assert_eq!(
+            local_time("W. Europe Standard Time", utc_summer)
+                .unwrap()
+                .naive_local(),
+            summer
+        );
+
+        let winter = NaiveDate::from_ymd_opt(2026, 1, 15)
+            .unwrap()
+            .and_hms_opt(10, 30, 0)
+            .unwrap();
+        let utc_winter = utc_from_zone("W. Europe Standard Time", winter).unwrap();
+        assert_eq!(utc_winter.to_rfc3339(), "2026-01-15T09:30:00+00:00");
+
+        let taipei = utc_from_zone("Taipei Standard Time", summer).unwrap();
+        assert_eq!(taipei.to_rfc3339(), "2026-07-01T02:30:00+00:00");
+        assert_eq!(utc_from_zone("Custom Zone", summer), None);
+    }
+
+    #[test]
+    fn utc_from_zone_handles_dst_overlaps_and_gaps_consistently() {
+        // Fall-back ambiguity picks the earliest (DST) occurrence in both hemispheres.
+        let eu_overlap = NaiveDate::from_ymd_opt(2026, 10, 25)
+            .unwrap()
+            .and_hms_opt(2, 30, 0)
+            .unwrap();
+        assert_eq!(
+            utc_from_zone("W. Europe Standard Time", eu_overlap),
+            Some(Utc.with_ymd_and_hms(2026, 10, 25, 0, 30, 0).unwrap())
+        );
+        let us_overlap = NaiveDate::from_ymd_opt(2026, 11, 1)
+            .unwrap()
+            .and_hms_opt(1, 30, 0)
+            .unwrap();
+        assert_eq!(
+            utc_from_zone("Pacific Standard Time", us_overlap),
+            Some(Utc.with_ymd_and_hms(2026, 11, 1, 8, 30, 0).unwrap())
+        );
+
+        // Spring-forward gap advances 1 hour into DST for both positive and negative zones.
+        let eu_gap = NaiveDate::from_ymd_opt(2026, 3, 29)
+            .unwrap()
+            .and_hms_opt(2, 30, 0)
+            .unwrap();
+        assert_eq!(
+            utc_from_zone("W. Europe Standard Time", eu_gap),
+            Some(Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap())
+        );
+        let us_gap = NaiveDate::from_ymd_opt(2026, 3, 8)
+            .unwrap()
+            .and_hms_opt(2, 30, 0)
+            .unwrap();
+        assert_eq!(
+            utc_from_zone("Pacific Standard Time", us_gap),
+            Some(Utc.with_ymd_and_hms(2026, 3, 8, 10, 30, 0).unwrap())
+        );
+
+        let berlin_summer = NaiveDate::from_ymd_opt(2026, 7, 1)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        assert_eq!(
+            utc_from_zone("Europe/Berlin", berlin_summer),
+            Some(Utc.with_ymd_and_hms(2026, 7, 1, 8, 0, 0).unwrap())
+        );
+        let berlin_winter = NaiveDate::from_ymd_opt(2026, 1, 15)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        assert_eq!(
+            utc_from_zone("Europe/Berlin", berlin_winter),
+            Some(Utc.with_ymd_and_hms(2026, 1, 15, 9, 0, 0).unwrap())
+        );
     }
 }

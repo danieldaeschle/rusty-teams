@@ -226,7 +226,14 @@ impl AppState {
         self.changed(cx);
     }
 
-    pub fn apply_own_status(&mut self, status: PresenceStatus, cx: &mut Context<Self>) {
+    pub fn apply_own_status(&mut self, mut status: PresenceStatus, cx: &mut Context<Self>) {
+        self.server_out_of_office = (status.out_of_office, status.out_of_office_note.clone());
+        crate::out_of_office::apply_effective_out_of_office(
+            &mut status,
+            self.out_of_office.as_ref(),
+            &self.server_out_of_office,
+            Utc::now(),
+        );
         self.own_status = status;
         cx.emit(AppEvent::Directory);
         cx.notify();

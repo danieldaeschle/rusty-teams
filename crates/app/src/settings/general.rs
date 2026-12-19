@@ -11,7 +11,7 @@ use gpui_kit::*;
 use teams_core::{ChatSettingChange, TranslationBehavior};
 
 use super::account::{UP_ARROW, account_select};
-use super::rows::{Choice, caption, control_row, select, toggle_row};
+use super::rows::{Choice, caption, control_row, select, text_button, toggle_row};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::notify::NotificationCenter;
@@ -107,6 +107,24 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         .children(spellcheck_rows(app, cx))
         .child(caption(tr("settings.caption.translation")))
         .children(translation_rows(app, cx))
+        .when(app.read(cx).mode.capabilities().work_presence, |rows| {
+            let out_of_office_app = app.clone();
+            let detail = crate::out_of_office::summary_label(app.read(cx).out_of_office.as_ref());
+            rows.child(caption(tr("settings.caption.out_of_office")))
+                .child(control_row(
+                    tr("settings.general.out_of_office"),
+                    detail,
+                    text_button("settings-out-of-office", tr("settings.general.schedule"))
+                        .debug_selector(|| "settings-out-of-office".into())
+                        .on_click(move |_, window, cx| {
+                            crate::views::out_of_office_dialog::open_out_of_office_dialog(
+                                out_of_office_app.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                ))
+        })
 }
 
 fn spellcheck_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
