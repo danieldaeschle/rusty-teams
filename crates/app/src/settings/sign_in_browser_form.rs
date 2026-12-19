@@ -47,10 +47,6 @@ impl SignInBrowserForm {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = SignInBrowser::load();
         let saved_custom = custom_program(&saved);
-        let error = saved_custom
-            .as_ref()
-            .filter(|_| !saved.is_usable())
-            .map(|_| FormError::Path(BrowserPathError::NotFound));
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(tr("settings.general.sign_in_browser_path_placeholder"))
@@ -63,7 +59,7 @@ impl SignInBrowserForm {
         SignInBrowserForm {
             input,
             custom_open: saved_custom.is_some(),
-            error,
+            error: None,
             _subscription: subscription,
         }
     }
@@ -109,6 +105,7 @@ impl Render for SignInBrowserForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let saved = SignInBrowser::load();
         let saved_usable = saved.is_usable();
+        let missing_saved = custom_program(&saved).is_some() && !saved_usable;
         let active_saved = if saved_usable {
             saved.clone()
         } else {
@@ -125,11 +122,13 @@ impl Render for SignInBrowserForm {
         let saved_custom = custom_program(&saved).filter(|_| saved_usable);
         let mut current_label = None;
         let mut choices = Vec::new();
+        let form = cx.entity().clone();
 
         let automatic_selected = active_saved == SignInBrowser::Automatic;
         if automatic_selected {
             current_label = Some(automatic_label.clone());
         }
+        let automatic_form = form.clone();
         choices.push(Choice::new(
             automatic_label.clone(),
             automatic_selected,
@@ -137,7 +136,12 @@ impl Render for SignInBrowserForm {
                 if saved_is_automatic {
                     return;
                 }
-                save_and_restart(SignInBrowser::Automatic, cx);
+                if let Some(error) = save_and_restart(SignInBrowser::Automatic, cx) {
+                    automatic_form.update(cx, |form, cx| {
+                        form.error = Some(error);
+                        cx.notify();
+                    });
+                }
             },
         ));
 
@@ -148,11 +152,17 @@ impl Render for SignInBrowserForm {
                 current_label = Some(browser.name.clone());
             }
             let (label, path) = (browser.name.clone(), browser.path.clone());
+            let choice_form = form.clone();
             choices.push(Choice::new(label, selected, move |cx| {
                 if selected {
                     return;
                 }
-                save_and_restart(SignInBrowser::Program(path.clone()), cx);
+                if let Some(error) = save_and_restart(SignInBrowser::Program(path.clone()), cx) {
+                    choice_form.update(cx, |form, cx| {
+                        form.error = Some(error);
+                        cx.notify();
+                    });
+                }
             }));
         }
 
@@ -166,7 +176,6 @@ impl Render for SignInBrowserForm {
             choices.push(Choice::new(label, true, |_| {}));
         }
 
-        let form = cx.entity().clone();
         choices.push(Choice::new(
             tr("settings.general.sign_in_browser_other"),
             false,
@@ -182,6 +191,9 @@ impl Render for SignInBrowserForm {
         let current_label =
             current_label.unwrap_or_else(|| tr("settings.general.sign_in_browser_automatic"));
         let use_browser = cx.entity().clone();
+        let error = self
+            .error
+            .or_else(|| missing_saved.then_some(FormError::Path(BrowserPathError::NotFound)));
         let mut detail = tr("settings.general.sign_in_browser_detail");
         if *LISTENS_ON_PORT {
             detail = format!(
@@ -215,8 +227,8 @@ impl Render for SignInBrowserForm {
                             }),
                         ),
                 ))
-                .when_some(self.error, |view, error| view.child(error_line(error)))
             })
+            .when_some(error, |view, error| view.child(error_line(error)))
     }
 }
 
@@ -245,14 +257,19 @@ fn error_line(error: FormError) -> Div {
         .child(message)
 }
 
-fn save_and_restart(choice: SignInBrowser, cx: &mut App) {
+fn save_and_restart(choice: SignInBrowser, cx: &mut App) -> Option<FormError> {
     match choice.save() {
-        Ok(()) => {
-            if let Err(error) = restart_app(cx) {
+        Ok(()) => match restart_app(cx) {
+            Ok(()) => None,
+            Err(error) => {
                 record_restart_failure(&error);
+                Some(FormError::Restart)
             }
+        },
+        Err(error) => {
+            app_base::diagnostics::record(format!("sign-in browser not saved: {error}"));
+            Some(FormError::Save)
         }
-        Err(error) => app_base::diagnostics::record(format!("sign-in browser not saved: {error}")),
     }
 }
 

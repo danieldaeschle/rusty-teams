@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::config::{
     Engine, FLATPAK_BROWSERS, LINUX_CHROME_NAMES, LINUX_FIREFOX_NAMES, MACOS_CHROME_APP_PATHS,
     MACOS_FIREFOX_APP_PATHS, Platform, application_roots, flatpak_export_dirs,
+    looks_like_flatpak_export,
 };
 
 const CHOICE_FILE: &str = "rusty-teams-sign-in-browser";
@@ -71,11 +72,11 @@ impl SignInBrowser {
         }
     }
 
-    /// Whether the chosen browser is still where the last run saw it.
+    /// Whether the chosen browser is still available right now.
     pub fn is_usable(&self) -> bool {
         match self {
             SignInBrowser::Automatic => true,
-            SignInBrowser::Program(program) => crate::host::is_file(program),
+            SignInBrowser::Program(program) => crate::host::exists_now(program),
         }
     }
 }
@@ -155,6 +156,13 @@ pub(crate) fn resolve_browser_path_in(
     if !is_executable(&path) {
         return Err(BrowserPathError::NotExecutable);
     }
+    if looks_like_flatpak_export(&path)
+        && !flatpak_export_dirs(crate::host::data_dir().as_deref())
+            .iter()
+            .any(|directory| path.parent() == Some(directory.as_path()))
+    {
+        return Err(BrowserPathError::Unsupported);
+    }
     let engine = Engine::classify_executable(&path).ok_or(BrowserPathError::Unsupported)?;
     Ok(InstalledBrowser {
         name: browser_display_name(&path),
@@ -229,7 +237,7 @@ pub(crate) fn bundle_engine(executable: &Path) -> Option<Engine> {
 fn engine_of_bundle_id(id: &str) -> Option<Engine> {
     let id = id.to_ascii_lowercase();
     let has = |markers: &[&str]| markers.iter().any(|marker| id.contains(marker));
-    if has(&["firefox", "zen-browser", "librewolf", "floorp"]) {
+    if has(&["firefox", "waterfox", "zen-browser", "librewolf", "floorp"]) {
         Some(Engine::Firefox)
     } else if has(&[
         "google.chrome",
@@ -252,7 +260,7 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
         return None;
     }
     if let SignInBrowser::Program(path) = SignInBrowser::load()
-        && crate::host::exists_now(&path)
+        && saved_browser_usable(&path)
     {
         return Some(path);
     }
@@ -264,6 +272,20 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
         &crate::host::is_file,
     );
     automatic_in(platform, &installed).map(|browser| browser.path.clone())
+}
+
+fn saved_browser_usable(path: &Path) -> bool {
+    if !crate::host::exists_now(path) || !crate::host::is_executable(path) {
+        return false;
+    }
+    if looks_like_flatpak_export(path)
+        && !flatpak_export_dirs(crate::host::data_dir().as_deref())
+            .iter()
+            .any(|directory| path.parent() == Some(directory.as_path()))
+    {
+        return false;
+    }
+    Engine::classify_executable(path).is_some()
 }
 
 pub(crate) fn installed_in(
@@ -638,6 +660,44 @@ mod tests {
         assert_eq!(found[0].name, "Zen Browser");
         assert_eq!(found[0].path, PathBuf::from(zen));
         assert_eq!(found[0].engine, Engine::Firefox);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_flatpak_shaped_path_outside_export_folders() {
+        let fake = "/tmp/flatpak/exports/bin/org.mozilla.firefox";
+        assert_eq!(
+            resolve_browser_path_in(fake, None, &|_| true, &|_| true, &|_| None).unwrap_err(),
+            BrowserPathError::Unsupported
+        );
+    }
+
+    #[test]
+    fn runtime_classification_recognises_accepted_executable_aliases() {
+        for path in [
+            "/opt/waterfox/waterfox",
+            "/usr/bin/firefox-esr",
+            "/usr/bin/firefox-bin",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ] {
+            assert!(Engine::classify(Path::new(path)).is_some(), "{path}");
+        }
+        assert_eq!(
+            Engine::classify(Path::new("/opt/waterfox/waterfox")),
+            Some(Engine::Firefox)
+        );
+        assert_eq!(
+            Engine::classify_executable(Path::new("/usr/bin/chromedriver")),
+            None
+        );
+        assert_eq!(
+            Engine::classify_executable(Path::new("/usr/bin/zenity")),
+            None
+        );
+        assert_eq!(
+            engine_of_bundle_id("org.waterfoxproject.waterfox"),
+            Some(Engine::Firefox)
+        );
     }
 
     #[cfg(unix)]
