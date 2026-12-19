@@ -315,7 +315,8 @@ mod tests {
 
     #[test]
     fn the_dummy_user_never_counts_as_a_dead_login() {
-        let script = crate::session::FETCH_SCRIPT.as_str();
+        // the shared sign-in check skips the dummy user in its own way
+        let script = crate::session::FETCH_SCRIPT.replace(crate::ASKS_FOR_SIGN_IN_SCRIPT, "");
         let checks = script.matches(r"/^tmp\.auth\.v1\.").count();
         assert!(checks > 0);
         assert_eq!(
