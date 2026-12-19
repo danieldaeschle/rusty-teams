@@ -1018,6 +1018,33 @@ pub fn activity_snapshot() -> ActivitySnapshot {
                 true,
             )
         },
+        // A Calendar app item for "Design review" in the demo calendar: clicking it opens the
+        // event in the app calendar.
+        ActivityItem {
+            source_thread_id: String::new(),
+            source_message_id: None,
+            source_reply_chain_id: None,
+            source_user_id: None,
+            source_app_name: Some("Calendar".to_owned()),
+            event_start_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(240)).timestamp_millis(),
+            ),
+            event_end_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(300)).timestamp_millis(),
+            ),
+            ..item(
+                "demo-activity-8",
+                "msGraph",
+                "eventUpdated",
+                "",
+                "",
+                "",
+                ("", "Calendar"),
+                "Design review",
+                at(0, 8, 15),
+                false,
+            )
+        },
     ];
     ActivitySnapshot {
         items,
