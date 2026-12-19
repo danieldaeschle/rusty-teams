@@ -371,8 +371,9 @@ impl LoadedAccounts {
         if let Some(windows) = crate::views::shell::call_windows(cx) {
             windows.update(cx, |windows, _| windows.follow(&target));
         }
+        // Deferred: it reads the loaded accounts, which are being updated here.
         #[cfg(target_os = "macos")]
-        crate::mac_terminate::note_calls(&target, cx);
+        cx.defer(move |cx| crate::mac_terminate::note_calls(&target, cx));
     }
 
     fn count_unread(&mut self, orgs: &Entity<LoadedOrgs>, cx: &mut Context<Self>) {
