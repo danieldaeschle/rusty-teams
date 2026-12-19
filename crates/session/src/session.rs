@@ -868,6 +868,7 @@ mod tests {
     struct HoldRecorder {
         fail_open: bool,
         holds: StdMutex<Vec<(App, bool)>>,
+        on_sign_in: bool,
     }
 
     impl Transport for HoldRecorder {
@@ -889,7 +890,13 @@ mod tests {
         }
 
         fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
-            Box::pin(async { Ok(Diagnosis::default()) })
+            let login_pending = self.on_sign_in;
+            Box::pin(async move {
+                Ok(Diagnosis {
+                    login_pending,
+                    ..Diagnosis::default()
+                })
+            })
         }
 
         fn hold(&self, app: App, held: bool) {
@@ -928,6 +935,26 @@ mod tests {
         assert!(matches!(write(&before).await, Error::Cdp(_)));
         assert!(matches!(write(&after).await, Error::WriteInterrupted(_)));
         assert_eq!(stalled.expressions().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_browser_on_the_sign_in_asks_a_sign_in_not_a_tab() {
+        for (on_sign_in, wants_sign_in) in [(true, true), (false, false)] {
+            let transport = HoldRecorder {
+                on_sign_in,
+                ..HoldRecorder::default()
+            };
+            let session = Session::with_transport(Arc::new(transport), SessionConfig::default())
+                .await
+                .unwrap();
+            let error = session.subscribe(App::Teams).await.err().unwrap();
+            assert_eq!(
+                matches!(error, Error::LoginRequired(_)),
+                wants_sign_in,
+                "{error}"
+            );
+            assert_eq!(matches!(error, Error::NoAppTab), !wants_sign_in, "{error}");
+        }
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+log = "0.4"
 base64.workspace = true
 chrono.workspace = true
 chrono-tz = "0.10"

@@ -38,12 +38,21 @@ impl Session {
 
     /// Opens a dedicated CDP connection to the app tab. Events of the tab arrive on the stream.
     pub async fn subscribe(&self, app: App) -> Result<(TabControl, TabEvents)> {
-        let (control, events) = self
-            .transport
-            .open(app, true)
-            .await?
-            .ok_or(Error::NoAppTab)?;
+        let Some((control, events)) = self.transport.open(app, true).await? else {
+            return Err(self.no_app_tab().await);
+        };
         Ok((control, events.expect("opened with events")))
+    }
+
+    /// No app tab. When the browser stands on the microsoft sign-in the session ran out
+    /// (the daily timeout), that is a sign-in and not a missing tab.
+    pub(crate) async fn no_app_tab(&self) -> Error {
+        match self.transport.diagnose().await {
+            Ok(diagnosis) if diagnosis.login_pending => {
+                Error::LoginRequired("sign in in the browser window".into())
+            }
+            _ => Error::NoAppTab,
+        }
     }
 
     /// Runs `body` inside the app tab after the token lookup of the fetch script.
@@ -96,8 +105,10 @@ impl Session {
                 self.evaluate_in_allowing(app, &expression, extra).await
             }
             outcome => outcome,
-        }?
-        .ok_or(Error::NoAppTab)?;
+        }?;
+        let Some(outcome) = outcome else {
+            return Err(self.no_app_tab().await);
+        };
         if outcome.get("noToken").and_then(Value::as_bool) == Some(true) {
             let outcome: Outcome = serde_json::from_value(outcome)
                 .map_err(|error| Error::Cdp(format!("unexpected page answer: {error}")))?;
