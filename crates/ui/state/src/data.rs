@@ -734,11 +734,15 @@ impl Directory {
                 emoji,
             } => {
                 if let Some(index) = position(&self.folders, folder_id) {
-                    self.folders[index].name = name.clone();
-                    self.folders[index].emoji = emoji
-                        .as_deref()
-                        .filter(|id| !id.is_empty())
-                        .map(str::to_owned);
+                    if let Some(name) = name {
+                        self.folders[index].name = name.clone();
+                    }
+                    if let Some(emoji) = emoji {
+                        self.folders[index].emoji = emoji
+                            .as_deref()
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned);
+                    }
                 }
             }
             FolderChange::Delete { folder_id } => {
@@ -1350,15 +1354,24 @@ mod tests {
         assert_eq!(directory.folders[0].emoji.as_deref(), Some("launch"));
         let rename = FolderChange::Rename {
             folder_id: "work".into(),
-            name: "Later".into(),
-            emoji: Some("star".into()),
+            name: Some("Later".into()),
+            emoji: Some(Some("star".into())),
         };
         directory.apply_folder_change(&rename, "");
+        assert_eq!(directory.folders[0].name, "Later");
         assert_eq!(directory.folders[0].emoji.as_deref(), Some("star"));
+        let icon_only = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: None,
+            emoji: Some(Some("launch".into())),
+        };
+        directory.apply_folder_change(&icon_only, "");
+        assert_eq!(directory.folders[0].name, "Later");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("launch"));
         let clear = FolderChange::Rename {
             folder_id: "work".into(),
-            name: "Later".into(),
-            emoji: Some(String::new()),
+            name: None,
+            emoji: Some(None),
         };
         directory.apply_folder_change(&clear, "");
         assert_eq!(directory.folders[0].emoji, None);
@@ -1464,7 +1477,7 @@ mod tests {
         assert_eq!(order(&directory), ["todo", "fav", "work", "recent"]);
         let rename = FolderChange::Rename {
             folder_id: "work".into(),
-            name: "Job".into(),
+            name: Some("Job".into()),
             emoji: None,
         };
         directory.apply_folder_change(&rename, "");

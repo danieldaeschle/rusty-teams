@@ -249,8 +249,12 @@ impl FolderSource for FakeFolders {
                         .iter_mut()
                         .find(|folder| folder.id == folder_id)
                         .unwrap();
-                    folder.name = name;
-                    folder.emoji = emoji;
+                    if let Some(name) = name {
+                        folder.name = name;
+                    }
+                    if let Some(emoji) = emoji {
+                        folder.emoji = emoji;
+                    }
                 }
                 FolderChange::Delete { folder_id } => state.retain(|folder| folder.id != folder_id),
                 FolderChange::Move {
@@ -476,8 +480,8 @@ async fn folder_create_rename_move_and_delete_update_the_cache() {
     engine
         .change_folders(FolderChange::Rename {
             folder_id: "todo".into(),
-            name: "later".into(),
-            emoji: Some("star".into()),
+            name: Some("later".into()),
+            emoji: Some(Some("star".into())),
         })
         .await
         .unwrap();

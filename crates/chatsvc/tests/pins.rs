@@ -618,15 +618,22 @@ async fn folder_create_rename_delete_ignore_a_trimmed_answer_and_reread() {
     let full = || sections(11, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
     let trimmed = json!({"folderHierarchyVersion": 11, "conversationFolders": []});
     for operation in ["create", "rename", "delete"] {
+        let mut renamed = sections(11, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
+        renamed["conversationFolders"][1]["name"] = json!("x");
+        let after = if operation == "rename" {
+            renamed
+        } else {
+            full()
+        };
         let mock = Mock::new(vec![
             (200, sections(10, &[("t~u~A", &[]), ("t~u~B", &[])], &[])),
             (200, trimmed.clone()),
-            (200, full()),
+            (200, after),
         ]);
         let pins = pins(&mock);
         let state = match operation {
             "create" => pins.create_folder("zz", None).await,
-            "rename" => pins.rename_folder("t~u~A", "x", None).await,
+            "rename" => pins.rename_folder("t~u~A", Some("x"), None).await,
             _ => pins.delete_folder("t~u~A").await,
         }
         .unwrap();
@@ -728,13 +735,15 @@ async fn changing_only_the_folder_icon_puts_emoji_metadata_and_same_icon_is_a_no
         }
         body
     };
+    let mut requested = sections(11, &[("t~u~A", &[])], &[]);
+    requested["conversationFolders"][1]["emojiMetadataId"] = json!("rocket");
     let mock = Mock::new(vec![
         (200, with_icon(Some("launch"))),
-        (200, sections(11, &[("t~u~A", &[])], &[])),
-        (200, with_icon(Some("launch"))),
+        (200, requested.clone()),
+        (200, requested),
     ]);
     pins(&mock)
-        .rename_folder("t~u~A", "t~u~A", Some("rocket"))
+        .rename_folder("t~u~A", None, Some(Some("rocket")))
         .await
         .unwrap();
     let requests = sent(&mock);
@@ -748,7 +757,7 @@ async fn changing_only_the_folder_icon_puts_emoji_metadata_and_same_icon_is_a_no
         (200, with_icon(Some("launch"))),
     ]);
     pins(&mock)
-        .rename_folder("t~u~A", "t~u~A", Some("launch"))
+        .rename_folder("t~u~A", None, Some(Some("launch")))
         .await
         .unwrap();
     assert_eq!(sent(&mock).len(), 1);
@@ -764,7 +773,7 @@ async fn clearing_a_folder_icon_puts_an_empty_emoji_metadata_id() {
         (200, sections(11, &[("t~u~A", &[])], &[])),
     ]);
     pins(&mock)
-        .rename_folder("t~u~A", "t~u~A", None)
+        .rename_folder("t~u~A", None, Some(None))
         .await
         .unwrap();
     let requests = sent(&mock);
@@ -774,14 +783,71 @@ async fn clearing_a_folder_icon_puts_an_empty_emoji_metadata_id() {
 }
 
 #[tokio::test]
-async fn rename_folder_puts_the_name_on_the_folder_url() {
+async fn name_only_rename_keeps_the_current_icon_from_the_fresh_read() {
+    let mut before = sections(10, &[("t~u~A", &[])], &[]);
+    before["conversationFolders"][1]["emojiMetadataId"] = json!("launch");
+    let mut renamed = before.clone();
+    renamed["folderHierarchyVersion"] = json!(11);
+    renamed["conversationFolders"][1]["name"] = json!("Todo");
+    let mock = Mock::new(vec![(200, before), (200, json!({})), (200, renamed)]);
+    pins(&mock)
+        .rename_folder("t~u~A", Some("Todo"), None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(requests[1].2.as_ref().unwrap()["folderName"], "Todo");
+    assert_eq!(requests[1].2.as_ref().unwrap()["emojiMetadataId"], "launch");
+}
+
+#[tokio::test]
+async fn icon_only_rename_keeps_the_current_name_from_the_fresh_read() {
+    let mut before = sections(10, &[("t~u~A", &[])], &[]);
+    before["conversationFolders"][1]["name"] = json!("Renamed elsewhere");
+    let mut after = before.clone();
+    after["folderHierarchyVersion"] = json!(11);
+    after["conversationFolders"][1]["emojiMetadataId"] = json!("rocket");
+    let mock = Mock::new(vec![(200, before), (200, json!({})), (200, after)]);
+    pins(&mock)
+        .rename_folder("t~u~A", None, Some(Some("rocket")))
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(
+        requests[1].2.as_ref().unwrap()["folderName"],
+        "Renamed elsewhere"
+    );
+    assert_eq!(requests[1].2.as_ref().unwrap()["emojiMetadataId"], "rocket");
+}
+
+#[tokio::test]
+async fn unconfirmed_folder_icon_change_is_an_error() {
     let mock = Mock::new(vec![
         (200, sections(10, &[("t~u~A", &[])], &[])),
         (200, sections(11, &[("t~u~A", &[])], &[])),
         (200, sections(11, &[("t~u~A", &[])], &[])),
     ]);
+    let error = pins(&mock)
+        .rename_folder("t~u~A", None, Some(Some("rocket")))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer(_)), "{error}");
+}
+
+#[tokio::test]
+async fn rename_folder_puts_the_name_on_the_folder_url() {
+    let mut renamed = sections(11, &[("t~u~A", &[])], &[]);
+    renamed["conversationFolders"][1]["name"] = json!("Todo");
+    let mock = Mock::new(vec![
+        (200, sections(10, &[("t~u~A", &[])], &[])),
+        (200, sections(11, &[("t~u~A", &[])], &[])),
+        (200, renamed),
+    ]);
     pins(&mock)
-        .rename_folder("t~u~A", "Todo", None)
+        .rename_folder("t~u~A", Some("Todo"), None)
         .await
         .unwrap();
     let requests = sent(&mock);
@@ -801,7 +867,7 @@ async fn rename_or_delete_of_a_system_folder_sends_nothing() {
         (200, sections(10, &[], &[])),
     ]);
     let rename = pins(&mock)
-        .rename_folder(FOLDER, "x", None)
+        .rename_folder(FOLDER, Some("x"), None)
         .await
         .unwrap_err();
     let delete = pins(&mock).delete_folder(FOLDER).await.unwrap_err();

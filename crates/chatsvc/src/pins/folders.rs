@@ -354,25 +354,55 @@ impl<T: CsaTransport> Pins<T> {
         .await
     }
 
+    /// Changes the name, the icon, or both. `name: None` keeps the current name and
+    /// `emoji: None` keeps the current icon; `emoji: Some(None)` clears it. Untouched fields are
+    /// taken from the freshly read folder, so a concurrent change to the other field is not
+    /// overwritten with a stale dialog value.
     pub async fn rename_folder(
         &self,
         folder_id: &str,
-        name: &str,
-        emoji: Option<&str>,
+        name: Option<&str>,
+        emoji: Option<Option<&str>>,
     ) -> Result<Folders> {
-        let emoji = normalized_emoji(emoji);
-        self.write(|state| {
-            let folder = state.user_created(folder_id)?;
-            if folder.name == name && folder.emoji.as_deref() == emoji {
-                return Ok(None);
-            }
-            Ok(Some(FolderWrite::reread(
-                Method::Put,
-                Some(folder_id),
-                folder_rename_fields(name, emoji),
-            )))
-        })
-        .await
+        let requested_emoji = emoji.map(|value| normalized_emoji(value).map(str::to_owned));
+        let folders = self
+            .write(|state| {
+                let folder = state.user_created(folder_id)?;
+                let next_name = name.unwrap_or(&folder.name);
+                let next_emoji = match &requested_emoji {
+                    Some(value) => value.clone(),
+                    None => folder.emoji.clone(),
+                };
+                if next_name == folder.name && next_emoji == folder.emoji {
+                    return Ok(None);
+                }
+                Ok(Some(FolderWrite::reread(
+                    Method::Put,
+                    Some(folder_id),
+                    folder_rename_fields(next_name, next_emoji.as_deref()),
+                )))
+            })
+            .await?;
+        let updated = folders
+            .folders
+            .iter()
+            .find(|folder| folder.id == folder_id)
+            .ok_or_else(|| Error::UnknownFolder(folder_id.to_owned()))?;
+        if let Some(name) = name
+            && updated.name != name
+        {
+            return Err(Error::UnexpectedAnswer(format!(
+                "folder {folder_id} was not renamed to {name}"
+            )));
+        }
+        if let Some(emoji) = emoji
+            && updated.emoji.as_deref() != normalized_emoji(emoji)
+        {
+            return Err(Error::UnexpectedAnswer(format!(
+                "folder {folder_id} icon change was not confirmed"
+            )));
+        }
+        Ok(folders)
     }
 
     pub async fn set_folder_sort(&self, folder_id: &str, sort_type: &str) -> Result<Folders> {

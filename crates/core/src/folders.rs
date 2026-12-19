@@ -78,8 +78,10 @@ pub enum FolderChange {
     },
     Rename {
         folder_id: String,
-        name: String,
-        emoji: Option<String>,
+        /// `None` keeps the current name.
+        name: Option<String>,
+        /// `None` keeps the current icon; `Some(None)` clears it.
+        emoji: Option<Option<String>>,
     },
     Delete {
         folder_id: String,
@@ -433,7 +435,11 @@ impl FolderSource for ChatsvcFolderSource {
                     emoji,
                 } => {
                     self.pins
-                        .rename_folder(folder_id, name, emoji.as_deref())
+                        .rename_folder(
+                            folder_id,
+                            name.as_deref(),
+                            emoji.as_ref().map(|emoji| emoji.as_deref()),
+                        )
                         .await?
                 }
                 FolderChange::Delete { folder_id } => self.pins.delete_folder(folder_id).await?,

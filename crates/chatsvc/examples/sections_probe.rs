@@ -44,7 +44,7 @@ async fn main() {
         position(&created, &folder_id)
     );
 
-    match pins.rename_folder(&folder_id, RENAMED, None).await {
+    match pins.rename_folder(&folder_id, Some(RENAMED), None).await {
         Ok(folders) => println!(
             "# rename ok: name now '{}'",
             test_folder_id(&folders, RENAMED).map_or("missing", |_| RENAMED)
