@@ -9,8 +9,7 @@ use serde_json::Value;
 
 use crate::config::{
     Engine, FLATPAK_BROWSERS, LINUX_CHROME_NAMES, LINUX_FIREFOX_NAMES, MACOS_CHROME_APP_PATHS,
-    MACOS_FIREFOX_APP_PATHS, Platform, application_roots, flatpak_export_dirs,
-    looks_like_flatpak_export,
+    MACOS_FIREFOX_APP_PATHS, Platform, application_roots, flatpak_browser, flatpak_export_dirs,
 };
 
 const CHOICE_FILE: &str = "rusty-teams-sign-in-browser";
@@ -72,11 +71,11 @@ impl SignInBrowser {
         }
     }
 
-    /// Whether the chosen browser is still available right now.
+    /// Whether the chosen browser can be used, matching startup's eligibility checks.
     pub fn is_usable(&self) -> bool {
         match self {
             SignInBrowser::Automatic => true,
-            SignInBrowser::Program(program) => crate::host::exists_now(program),
+            SignInBrowser::Program(program) => saved_program_usable(program),
         }
     }
 }
@@ -106,6 +105,9 @@ fn automatic_in(platform: Platform, installed: &[InstalledBrowser]) -> Option<&I
 /// A browser the user named by path: an executable, or on macOS an `.app` bundle. Used for
 /// browsers outside the scanned folders, such as one installed on an external drive.
 pub fn resolve_browser_path(input: &str) -> Result<InstalledBrowser, BrowserPathError> {
+    if !Platform::detect().uses_unix_paths() {
+        return Err(BrowserPathError::Unsupported);
+    }
     let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
     resolve_browser_path_in(
         input,
@@ -156,7 +158,7 @@ pub(crate) fn resolve_browser_path_in(
     if !is_executable(&path) {
         return Err(BrowserPathError::NotExecutable);
     }
-    if looks_like_flatpak_export(&path)
+    if flatpak_browser(&path).is_some()
         && !flatpak_export_dirs(crate::host::data_dir().as_deref())
             .iter()
             .any(|directory| path.parent() == Some(directory.as_path()))
@@ -235,19 +237,35 @@ pub(crate) fn bundle_engine(executable: &Path) -> Option<Engine> {
 }
 
 fn engine_of_bundle_id(id: &str) -> Option<Engine> {
+    fn matches_prefix(id: &str, prefix: &str) -> bool {
+        id == prefix
+            || id
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('.'))
+    }
     let id = id.to_ascii_lowercase();
-    let has = |markers: &[&str]| markers.iter().any(|marker| id.contains(marker));
-    if has(&["firefox", "waterfox", "zen-browser", "librewolf", "floorp"]) {
+    let firefox = [
+        "org.mozilla.firefox",
+        "org.mozilla.firefox-esr",
+        "app.zen-browser.zen",
+        "io.gitlab.librewolf-community",
+        "one.ablaze.floorp",
+        "org.waterfoxproject.waterfox",
+    ];
+    if firefox.iter().any(|prefix| matches_prefix(&id, prefix)) {
         Some(Engine::Firefox)
-    } else if has(&[
-        "google.chrome",
-        "chromium",
-        "brave",
-        "microsoft.edge",
-        "msedge",
-        "vivaldi",
-        "helium",
-    ]) {
+    } else if [
+        "com.google.chrome",
+        "org.chromium.chromium",
+        "com.brave.browser",
+        "com.microsoft.edgemac",
+        "com.vivaldi.vivaldi",
+        "net.imput.helium",
+        "com.helium.browser",
+    ]
+    .iter()
+    .any(|prefix| matches_prefix(&id, prefix))
+    {
         Some(Engine::Chromium)
     } else {
         None
@@ -260,7 +278,7 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
         return None;
     }
     if let SignInBrowser::Program(path) = SignInBrowser::load()
-        && saved_browser_usable(&path)
+        && saved_program_usable(&path)
     {
         return Some(path);
     }
@@ -274,11 +292,14 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
     automatic_in(platform, &installed).map(|browser| browser.path.clone())
 }
 
-fn saved_browser_usable(path: &Path) -> bool {
+fn saved_program_usable(path: &Path) -> bool {
+    if !Platform::detect().uses_unix_paths() {
+        return false;
+    }
     if !crate::host::exists_now(path) || !crate::host::is_executable(path) {
         return false;
     }
-    if looks_like_flatpak_export(path)
+    if flatpak_browser(path).is_some()
         && !flatpak_export_dirs(crate::host::data_dir().as_deref())
             .iter()
             .any(|directory| path.parent() == Some(directory.as_path()))
@@ -834,6 +855,13 @@ mod tests {
         }
         assert_eq!(engine_of_bundle_id("company.thebrowser.Browser"), None);
         assert_eq!(engine_of_bundle_id("com.apple.Safari"), None);
+        assert_eq!(engine_of_bundle_id("com.acme.brave-helper"), None);
+        assert_eq!(engine_of_bundle_id("com.acme.firefox-helper"), None);
+        assert_eq!(
+            engine_of_bundle_id("com.google.Chrome.canary"),
+            Some(Engine::Chromium)
+        );
+        assert_eq!(engine_of_bundle_id("org.mozilla.firefoxesque"), None);
     }
 
     #[test]

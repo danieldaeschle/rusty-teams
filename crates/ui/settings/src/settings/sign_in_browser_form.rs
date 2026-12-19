@@ -105,7 +105,8 @@ impl Render for SignInBrowserForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let saved = SignInBrowser::load();
         let saved_usable = saved.is_usable();
-        let missing_saved = custom_program(&saved).is_some() && !saved_usable;
+        let missing_saved = matches!(saved, SignInBrowser::Program(_)) && !saved_usable;
+        let restart_failed = self.error == Some(FormError::Restart);
         let active_saved = if saved_usable {
             saved.clone()
         } else {
@@ -133,7 +134,7 @@ impl Render for SignInBrowserForm {
             automatic_label.clone(),
             automatic_selected,
             move |cx| {
-                if saved_is_automatic {
+                if saved_is_automatic && !restart_failed {
                     return;
                 }
                 if let Some(error) = save_and_restart(SignInBrowser::Automatic, cx) {
@@ -154,7 +155,7 @@ impl Render for SignInBrowserForm {
             let (label, path) = (browser.name.clone(), browser.path.clone());
             let choice_form = form.clone();
             choices.push(Choice::new(label, selected, move |cx| {
-                if selected {
+                if selected && !restart_failed {
                     return;
                 }
                 if let Some(error) = save_and_restart(SignInBrowser::Program(path.clone()), cx) {
@@ -173,20 +174,34 @@ impl Render for SignInBrowserForm {
                 path.display()
             );
             current_label = Some(label.clone());
-            choices.push(Choice::new(label, true, |_| {}));
+            let choice_form = form.clone();
+            let retry_choice = saved.clone();
+            choices.push(Choice::new(label, true, move |cx| {
+                if !restart_failed {
+                    return;
+                }
+                if let Some(error) = save_and_restart(retry_choice.clone(), cx) {
+                    choice_form.update(cx, |form, cx| {
+                        form.error = Some(error);
+                        cx.notify();
+                    });
+                }
+            }));
         }
 
-        choices.push(Choice::new(
-            tr("settings.general.sign_in_browser_other"),
-            false,
-            move |cx| {
-                form.update(cx, |form, cx| {
-                    form.custom_open = true;
-                    form.error = None;
-                    cx.notify();
-                });
-            },
-        ));
+        if browser::Platform::detect().uses_unix_paths() {
+            choices.push(Choice::new(
+                tr("settings.general.sign_in_browser_other"),
+                false,
+                move |cx| {
+                    form.update(cx, |form, cx| {
+                        form.custom_open = true;
+                        form.error = None;
+                        cx.notify();
+                    });
+                },
+            ));
+        }
 
         let current_label =
             current_label.unwrap_or_else(|| tr("settings.general.sign_in_browser_automatic"));
