@@ -735,12 +735,14 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
 
     let all = engine.mention_candidates(CHAT, "", 10).await.unwrap();
     assert_eq!(all.len(), 2);
-    assert!(matches!(&all[0], MentionCandidate::Everyone { chat_id } if chat_id == CHAT));
+    assert!(matches!(&all[1], MentionCandidate::Everyone { chat_id } if chat_id == CHAT));
     assert_eq!(
-        all[0].to_mention(),
+        all[1].to_mention(),
         MentionInput::everyone(CHAT, "Everyone")
     );
-    assert_eq!(all[1].display_name(), "Ada Example");
+    assert_eq!(all[0].display_name(), "Ada Example");
+    let cut = engine.mention_candidates(CHAT, "", 1).await.unwrap();
+    assert!(matches!(cut[..], [MentionCandidate::Everyone { .. }]));
     assert!(!fake.calls().iter().any(|call| call.starts_with("search")));
 
     let found = engine.mention_candidates(CHAT, "@ada", 10).await.unwrap();
@@ -774,6 +776,18 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
         1
     );
     assert!(engine.mention_candidates("unknown", "a", 5).await.is_err());
+
+    let everyone = engine.mention_candidates(CHAT, "every", 10).await.unwrap();
+    assert!(
+        matches!(
+            everyone[..],
+            [
+                MentionCandidate::Everyone { .. },
+                MentionCandidate::Person(_)
+            ]
+        ),
+        "above the directory hits: {everyone:?}"
+    );
 }
 #[tokio::test]
 async fn directory_accounts_without_an_email_address_are_not_offered() {

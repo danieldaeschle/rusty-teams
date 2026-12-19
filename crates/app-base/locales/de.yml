@@ -1804,7 +1804,10 @@ composer:
     style_heading_2: "Überschrift 2"
     style_heading_3: "Überschrift 3"
   mention:
+    add_someone: "Jemanden zum Chat hinzufügen"
     channel: "Kanal"
+    everyone: "Alle im Chat benachrichtigen"
+    suggestions: "Vorschläge"
     tag: "Tag"
     team: "Team"
   plus:
