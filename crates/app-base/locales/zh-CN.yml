@@ -487,6 +487,7 @@ quit:
   always_ask: 退出前始终询问
   hang_up_and_quit: 挂断并退出
 tray:
+  back_to_meeting: 返回会议
   open: 打开
   quit: 退出
   do_not_disturb: 请勿打扰

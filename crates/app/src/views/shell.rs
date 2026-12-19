@@ -1,4 +1,5 @@
 pub(crate) mod chat_list_resize;
+mod meeting_banner;
 pub(crate) mod rail_flyout;
 mod team_keys;
 
@@ -263,6 +264,7 @@ impl Global for LastViewWaits {}
 
 pub struct AppShell {
     state: Entity<AppState>,
+    meeting_banner: Entity<meeting_banner::MeetingBanner>,
     rail: Entity<RailView>,
     /// The rail opened from the menu button while a narrow window has folded it away.
     rail_flyout: bool,
@@ -633,6 +635,7 @@ impl AppShell {
             .needs_email_prompt
             .then(|| cx.new(|cx| ColdStartEmailPrompt::new(state.clone(), window, cx)));
         let mut shell = AppShell {
+            meeting_banner: cx.new(|cx| meeting_banner::MeetingBanner::new(state.clone(), cx)),
             state,
             rail,
             rail_flyout: false,
@@ -1521,7 +1524,7 @@ impl AppShell {
                     .into_any_element(),
                 _ => hosted_conversation(self.conversation.clone(), cx).into_any_element(),
             });
-        if show_sidebar {
+        let islands = if show_sidebar {
             self.resizable_list(islands, rail, list_width, cx)
         } else {
             // The list went away during a drag, so no release will reach the handle.
@@ -1529,7 +1532,8 @@ impl AppShell {
                 cx.defer_in(window, |this, _, cx| this.end_list_drag(cx));
             }
             islands
-        }
+        };
+        islands.relative().children(self.rail_flyout_overlay(cx))
     }
 }
 
@@ -1877,6 +1881,9 @@ impl Render for AppShell {
                     .size_full()
                     .child(title_bar)
                     .children(banner)
+                    .when(!self.splash.is_up(), |column| {
+                        column.child(self.meeting_banner.clone())
+                    })
                     .child(rising_in(
                         self.islands(
                             show_sidebar,
@@ -1892,7 +1899,6 @@ impl Render for AppShell {
                         cx,
                     )),
             )
-            .children(self.rail_flyout_overlay(cx))
             .children(splash)
             .children(self.email_prompt.clone())
             .children(self.lightbox.clone())

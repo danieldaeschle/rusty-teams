@@ -487,6 +487,7 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  back_to_meeting: Wróć do spotkania
   open: Otwórz
   quit: Zakończ
   do_not_disturb: Nie przeszkadzać

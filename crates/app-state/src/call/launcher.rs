@@ -5,7 +5,6 @@ use std::time::Duration;
 use tokio::sync::{Notify, OnceCell, watch};
 use tokio::time::Instant;
 
-use calling::meeting::{LiveMeeting, fetch_live_meeting};
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
     CallUpdate, DefaultBackground, DeviceChoice, EndReason, EngineConfig, EngineEvent,
@@ -428,11 +427,6 @@ impl CallLauncher {
             .dismiss_reminder(event_id)
             .await
             .map_err(|error| error.to_string())
-    }
-
-    pub async fn live_meeting(&self, thread_id: &str) -> Option<LiveMeeting> {
-        let session = self.engine()?.session();
-        fetch_live_meeting(&session, thread_id).await.ok().flatten()
     }
 }
 

@@ -99,7 +99,8 @@ pub enum BackendEvent {
     /// The host of the page the managed sign-in window shows, while it is open.
     SignInHost(Option<String>),
     Engine(Arc<Engine>),
-    Calls(Arc<CallLauncher>),
+    // Registration stays at home; conversation metadata belongs to this org.
+    Calls(Arc<CallLauncher>, Arc<Session>),
     Calendar(Vec<CalendarEvent>),
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
@@ -139,7 +140,7 @@ impl BackendEvent {
             BackendEvent::BrowserSignIn(_) => "BrowserSignIn".into(),
             BackendEvent::SignInHost(_) => "SignInHost".into(),
             BackendEvent::Engine(_) => "Engine".into(),
-            BackendEvent::Calls(_) => "Calls".into(),
+            BackendEvent::Calls(..) => "Calls".into(),
             BackendEvent::Calendar(_) => "Calendar".into(),
             BackendEvent::CalendarNudge(_) => "CalendarNudge".into(),
             BackendEvent::Ring(_) => "Ring".into(),
@@ -403,7 +404,10 @@ async fn supervise(
     let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
         let _ = ring_events.send(BackendEvent::Ring(event));
     });
-    let _ = events.send(BackendEvent::Calls(launcher.clone()));
+    let _ = events.send(BackendEvent::Calls(
+        launcher.clone(),
+        Arc::new(org.session.clone()),
+    ));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
         home: home.clone(),
         launcher,
@@ -430,7 +434,10 @@ impl OrgOpener {
         self.watches.opened(tenant);
         let (events, receiver) = mpsc::unbounded_channel();
         let org = OrgBackend::open(&self.home, Some(tenant.to_owned()), store, &events);
-        let _ = events.send(BackendEvent::Calls(self.launcher.clone()));
+        let _ = events.send(BackendEvent::Calls(
+            self.launcher.clone(),
+            Arc::new(org.session.clone()),
+        ));
         let task = crate::runtime::handle().spawn(org.run(
             self.activity.clone(),
             self.presence.clone(),

@@ -382,8 +382,13 @@ impl AppState {
             lobby: conversation_id == DEMO_LOBBY_MEETING,
             organizer: conversation_id != DEMO_LOBBY_MEETING,
         };
-        let title = selection_for(&self.sidebar, conversation_id)
-            .map(|selection| crate::app_state::selection_title(&self.sidebar, &selection))
+        let title = meeting
+            .subject
+            .clone()
+            .or_else(|| {
+                selection_for(&self.sidebar, conversation_id)
+                    .map(|selection| crate::app_state::selection_title(&self.sidebar, &selection))
+            })
             .unwrap_or_else(|| "Meeting".to_owned());
         let join = MeetingJoin {
             organizer: is_organizer(&meeting, self.directory.me.as_ref()),
@@ -1756,12 +1761,29 @@ impl AppState {
     }
 
     pub fn demo_live_meetings(&mut self) {
-        for conversation_id in ["demo-chat-meeting-standup", DEMO_LOBBY_MEETING] {
+        const CHANNEL: &str = "demo-channel-1-1";
+        for conversation_id in ["demo-chat-meeting-standup", DEMO_LOBBY_MEETING, CHANNEL] {
             self.live_meetings.insert(
                 conversation_id.to_owned(),
                 LiveMeeting {
+                    subject: (conversation_id == CHANNEL).then(|| "Release 42 rollout".to_owned()),
+                    started_at: Some(now_unix() - 453),
+                    attendance: calling::meeting::LiveAttendance {
+                        count: if conversation_id == DEMO_LOBBY_MEETING {
+                            DEMO_SMALL_MEETING
+                        } else {
+                            DEMO_CROWD
+                        },
+                        people: demo_guests(2)
+                            .into_iter()
+                            .map(|(_, name)| calling::meeting::LiveAttendee {
+                                user_id: None,
+                                name,
+                            })
+                            .collect(),
+                    },
                     thread_id: conversation_id.to_owned(),
-                    message_id: None,
+                    message_id: (conversation_id == CHANNEL).then(|| "t3".to_owned()),
                     conversation_url: None,
                     expiration: Some(now_unix() + DEMO_LIVE_MINUTES * 60),
                     organizer_id: Some("demo-jonas".to_owned()),
@@ -1786,29 +1808,68 @@ impl AppState {
     }
 
     pub fn refresh_live_meeting(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.watches_live_meeting(conversation_id) {
+        if let Some(again) = self.live_refreshing.get_mut(conversation_id) {
+            // The current snapshot might predate this thread event. Coalesce
+            // bursts into one follow-up; periodic polls alone don't queue work.
+            *again = true;
+        } else if self.watches_live_meeting(conversation_id) {
             self.fetch_live_meeting(conversation_id, cx);
         }
     }
 
     pub fn fetch_live_meeting(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.mode.demo {
+        if self.mode.demo || self.live_refreshing.contains_key(conversation_id) {
             return;
         }
-        let Some(launcher) = self.call_launcher.clone() else {
+        let Some(session) = self.live_session.clone() else {
             return;
         };
-        if !self.live_refreshing.insert(conversation_id.to_owned()) {
-            return;
-        }
+        self.live_refreshing
+            .insert(conversation_id.to_owned(), false);
         let thread_id = conversation_id.to_owned();
-        let receiver =
-            crate::runtime::spawn(async move { launcher.live_meeting(&thread_id).await });
+        let store = self.store.clone();
+        let receiver = crate::runtime::spawn(async move {
+            let Some(mut meeting) = calling::meeting::fetch_live_meeting(&session, &thread_id)
+                .await
+                .map_err(|error| error.to_string())?
+            else {
+                return Ok::<_, String>(None);
+            };
+            // A channel's anchor can be the actual call-start event, or an
+            // earlier scheduled post. Only the former dates the live session.
+            if let Some(post) = meeting.message_id.as_ref().filter(|id| *id != "0")
+                && (meeting.subject.is_none() || meeting.started_at.is_none())
+                && let Ok(posts) = store.messages_by_id(&thread_id, std::slice::from_ref(post))
+                && let Some(record) = posts.get(post).filter(|record| !record.deleted)
+            {
+                if meeting.subject.is_none() {
+                    meeting.subject = record.subject.clone().filter(|s| !s.trim().is_empty());
+                }
+                if teams_core::call_event(record)
+                    .is_some_and(|event| event.phase == teams_core::CallPhase::Started)
+                    && record.created_at.timestamp() <= now_unix()
+                {
+                    meeting
+                        .started_at
+                        .get_or_insert(record.created_at.timestamp());
+                }
+            }
+            Ok(Some(meeting))
+        });
         let conversation_id = conversation_id.to_owned();
         cx.spawn(async move |this, cx| {
-            let meeting = receiver.await.ok().flatten();
+            let result = receiver.await;
             this.update(cx, |state, cx| {
-                state.apply_live_meeting(conversation_id, meeting, cx)
+                let again = state.live_refreshing.remove(&conversation_id) == Some(true);
+                if let Ok(Ok(meeting)) = result {
+                    state.apply_live_meeting(conversation_id.clone(), meeting, cx);
+                } else {
+                    // A failed read is not a meeting-ended signal.
+                    state.retry_live_discovery(&conversation_id);
+                }
+                if again {
+                    state.fetch_live_meeting(&conversation_id, cx);
+                }
             })
             .ok();
         })
@@ -1821,9 +1882,21 @@ impl AppState {
         meeting: Option<LiveMeeting>,
         cx: &mut Context<Self>,
     ) {
-        self.live_refreshing.remove(&conversation_id);
         let changed = match meeting {
-            Some(meeting) => {
+            Some(mut meeting) => {
+                // A refresh must not restart the clock when the server omits startTime.
+                if meeting.started_at.is_none() {
+                    meeting.started_at = self
+                        .live_meetings
+                        .get(&conversation_id)
+                        .filter(|old| {
+                            old.message_id == meeting.message_id
+                                && old.conversation_url == meeting.conversation_url
+                                && old.is_running(now_unix())
+                        })
+                        .and_then(|old| old.started_at)
+                        .or_else(|| Some(now_unix()));
+                }
                 self.live_meetings
                     .insert(conversation_id.clone(), meeting.clone())
                     != Some(meeting)
@@ -3741,9 +3814,90 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn back_to_meeting_only_uses_details_from_the_joined_channel_post(cx: &mut TestAppContext) {
+        let (app, _control) = app_with_commands(cx, live_meeting(false), None);
+        app.update(cx, |state, _| {
+            state.demo_live_meetings();
+            let thread = "demo-channel-1-1";
+            let target = state.running_meeting(thread).unwrap().target().unwrap();
+            state.call.as_mut().unwrap().meeting_target = Some(target);
+            assert_eq!(state.meeting_banner().unwrap().1, "Release 42 rollout");
+            state.call.as_mut().unwrap().model.lobby = true;
+            assert!(state.meeting_banner().is_none());
+            state.call.as_mut().unwrap().model.lobby = false;
+            state.live_meetings.get_mut(thread).unwrap().message_id = Some("other".into());
+            assert_eq!(state.meeting_banner(), Some((None, "Standup".into())));
+            state.live_meetings.clear();
+            assert_eq!(state.meeting_banner(), Some((None, "Standup".into())));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_live_channel_without_an_invite_opens_the_banner_post_in_prejoin(cx: &mut TestAppContext) {
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mode.demo = true;
+                state.sidebar.teams.push(store::SidebarTeam {
+                    team: store::TeamRecord {
+                        id: "team".into(),
+                        name: "Design".into(),
+                    },
+                    channels: vec![store::ChannelRecord {
+                        id: "demo-channel-1-1".into(),
+                        team_id: "team".into(),
+                        name: "General".into(),
+                        membership_type: None,
+                        last_message_at: None,
+                        unread: false,
+                    }],
+                    hidden: false,
+                    rights: Default::default(),
+                    hidden_channel_ids: vec![],
+                    notifications: Default::default(),
+                    mentions: Default::default(),
+                });
+                assert_eq!(state.live_channels(), ["demo-channel-1-1"]);
+                assert!(state.live_channels().is_empty());
+                let thread = "demo-channel-1-1";
+                assert!(state.watches_live_meeting(thread));
+                state.live_refreshing.insert(thread.into(), false);
+                state.on_thread_changed(thread, cx);
+                state.on_thread_changed(thread, cx);
+                assert_eq!(state.live_refreshing.remove(thread), Some(true));
+                state.demo_live_meetings();
+                assert_eq!(state.live_channels(), ["demo-channel-1-1"]);
+                let (meeting, title) = state.meeting_banner().unwrap();
+                assert_eq!(title, "Release 42 rollout");
+                let id = meeting.unwrap().thread_id.clone();
+                state.join_meeting_call(&id, cx);
+                let pending = state.prejoin.as_ref().unwrap();
+                assert_eq!(pending.join.target.message_id.as_deref(), Some("t3"));
+                assert_eq!(pending.join.target.thread_id, id);
+                assert!(state.meeting_banner().is_none());
+                state.cancel_prejoin(cx);
+                assert!(state.meeting_banner().is_some());
+                let now = chrono::Utc::now();
+                state.live_meetings.get_mut(&id).unwrap().expiration = Some(now.timestamp() + 3);
+                state.tick_live_meetings(now, cx);
+                assert_eq!(
+                    state.next_live_check().unwrap().timestamp(),
+                    now.timestamp() + 3
+                );
+                state.tick_live_meetings(now + chrono::Duration::seconds(3), cx);
+                assert!(!state.live_meetings.contains_key(&id));
+                assert!(state.meeting_banner().is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_live_meeting_shows_until_it_ends(cx: &mut TestAppContext) {
         let app = app_with_chats(cx);
         let meeting = calling::meeting::LiveMeeting {
+            subject: None,
+            started_at: None,
+            attendance: Default::default(),
             thread_id: "19:meeting@thread.v2".into(),
             message_id: None,
             conversation_url: None,

@@ -487,6 +487,7 @@ quit:
   always_ask: Chiedi sempre prima di uscire
   hang_up_and_quit: Termina la chiamata ed esci
 tray:
+  back_to_meeting: Torna alla riunione
   open: Apri
   quit: Esci
   do_not_disturb: Non disturbare
