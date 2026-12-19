@@ -244,9 +244,11 @@ try {
     const primed = await ensureImageAuthCookie(acquired.token, false);
     if (primed.error) return primed.error;
   }
+  const fetchInit = (init) =>
+    args.timeoutMs ? { ...init, signal: AbortSignal.timeout(args.timeoutMs) } : init;
   let built = buildInit(acquired.token);
   if (built.error) return built.error;
-  let response = await fetch(args.url, built.init);
+  let response = await fetch(args.url, fetchInit(built.init));
   if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
     // Another request may have renewed it already.
     const renewed = cache.token && cache.token !== acquired.token;
@@ -263,10 +265,39 @@ try {
     }
     built = buildInit(acquired.token);
     if (built.error) return built.error;
-    response = await fetch(args.url, built.init);
+    response = await fetch(args.url, fetchInit(built.init));
   }
   if (args.binary && response.ok) {
-    const blob = await response.blob();
+    let blob;
+    if (args.maxBytes) {
+      const length = Number(response.headers.get("Content-Length"));
+      if (Number.isFinite(length) && length > args.maxBytes) {
+        return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+      }
+      if (response.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > args.maxBytes) {
+            await reader.cancel();
+            return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+          }
+          chunks.push(value);
+        }
+        blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
+      } else {
+        blob = await response.blob();
+        if (blob.size > args.maxBytes) {
+          return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+        }
+      }
+    } else {
+      blob = await response.blob();
+    }
     const base64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
