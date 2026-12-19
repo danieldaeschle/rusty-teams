@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::mic_start::MicStart;
 use super::*;
 use crate::mic_warm::WarmMicrophone;
+use crate::roster::{snapshot_counts, snapshot_is_partial};
 
 pub(super) enum DriveStep {
     Stay,
@@ -780,18 +781,29 @@ pub(super) async fn prepare(
     let mut next: Option<NextPeer> = None;
     let mut roster = Roster::default();
     let roster_report = RosterReport::default();
-    if let Some(snapshot) = &conversation.roster
-        && roster.apply_snapshot(snapshot)
-    {
-        let entries = roster.entries();
+    if let Some(snapshot) = &conversation.roster {
+        let (listed, total) = snapshot_counts(snapshot);
+        let total = total.map_or_else(|| "?".to_owned(), |total| total.to_string());
+        let partial = if snapshot_is_partial(snapshot) {
+            ", partial: later updates may add people"
+        } else {
+            ""
+        };
         timeline.record(
-            "roster",
-            format!(
-                "{} participant(s) from the conversation answer",
-                entries.len()
-            ),
+            "roster answer",
+            format!("{listed} active listed of {total} in the meeting{partial}"),
         );
-        control.send(CallUpdate::Roster(entries));
+        if roster.apply_snapshot(snapshot) {
+            let entries = roster.entries();
+            timeline.record(
+                "roster",
+                format!(
+                    "{} participant(s) from the conversation answer",
+                    entries.len()
+                ),
+            );
+            control.send(CallUpdate::Roster(entries));
+        }
     }
     let mut lobby = false;
     let mut capability = MeetingCapability::default();
