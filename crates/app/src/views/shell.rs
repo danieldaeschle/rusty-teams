@@ -20,6 +20,7 @@ use super::cold_start_email::ColdStartEmailPrompt;
 use super::connection_banner::render_connection_banner;
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
+use super::downloads_dialog::downloads_button;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
 use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
@@ -1617,6 +1618,7 @@ impl Render for AppShell {
             cx,
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
+        let downloads = downloads_button(&self.state, window, cx);
         let state = self.state.read(cx);
         let banner = state
             .connection_banner_text()
@@ -1665,6 +1667,7 @@ impl Render for AppShell {
                     &self.update,
                     cx.listener(|this, _, _, cx| this.restart_into_update(cx)),
                 ),
+                Some(downloads),
                 Some(settings_more_button(&self.state)),
                 own_status_button(&self.state, state),
             ]

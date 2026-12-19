@@ -1289,6 +1289,11 @@ status:
   clear_after: Vymazať stavovú správu po
   show_when_messaged: Zobraziť, keď mi niekto napíše
   clear_message: Vymazať správu
+downloads:
+  title: "Stiahnuté"
+  empty: "Súbory z chatov a kanálov, ktoré stiahnete, sa zobrazia tu."
+  show_in_folder: "Zobraziť v priečinku"
+  failed: "Uloženie zlyhalo: %{reason}"
 status_menu:
   guest_org: "%{name} (hosť)"
   org_sign_in: V tejto organizácii sa vyskytol problém. Prepnite sa do nej a zistite viac.

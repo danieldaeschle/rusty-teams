@@ -1289,6 +1289,11 @@ status:
   clear_after: Durum iletisini şu süreden sonra temizle
   show_when_messaged: Kişiler bana ileti gönderdiğinde göster
   clear_message: İletiyi temizle
+downloads:
+  title: "İndirilenler"
+  empty: "Sohbetlerden ve kanallardan indirdiğiniz dosyalar burada görünür."
+  show_in_folder: "Klasörde göster"
+  failed: "Kaydetme başarısız: %{reason}"
 status_menu:
   guest_org: "%{name} (Konuk)"
   org_sign_in: "Bu kuruluşla ilgili bir sorun oluştu. Ayrıntılar için bu kuruluşa geçin."

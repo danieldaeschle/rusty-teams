@@ -1289,6 +1289,11 @@ status:
   clear_after: 在以下时间后清除状态消息
   show_when_messaged: 在他人向我发送消息时显示
   clear_message: 清除消息
+downloads:
+  title: "下载"
+  empty: "你从聊天和频道下载的文件会显示在这里。"
+  show_in_folder: "在文件夹中显示"
+  failed: "保存失败：%{reason}"
 status_menu:
   guest_org: "%{name}（来宾）"
   org_sign_in: 此组织出现问题。切换到该组织以了解详情。

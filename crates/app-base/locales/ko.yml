@@ -1289,6 +1289,11 @@ status:
   clear_after: "다음 시간이 지나면 상태 메시지 지우기"
   show_when_messaged: "사람들이 나에게 메시지를 보낼 때 표시"
   clear_message: "메시지 지우기"
+downloads:
+  title: "다운로드"
+  empty: "채팅 및 채널에서 다운로드한 파일이 여기에 표시됩니다."
+  show_in_folder: "폴더에서 보기"
+  failed: "저장 실패: %{reason}"
 status_menu:
   guest_org: "%{name}(게스트)"
   org_sign_in: "이 조직에 문제가 있습니다. 자세한 내용을 보려면 이 조직으로 전환하세요."

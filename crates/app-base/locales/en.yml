@@ -1289,6 +1289,11 @@ status:
   clear_after: Clear status message after
   show_when_messaged: Show when people message me
   clear_message: Clear message
+downloads:
+  title: "Downloads"
+  empty: "Files from chats and channels that you download appear here."
+  show_in_folder: "Show in folder"
+  failed: "Save failed: %{reason}"
 status_menu:
   guest_org: "%{name} (Guest)"
   org_sign_in: There was a problem with this organization. Switch to learn more.

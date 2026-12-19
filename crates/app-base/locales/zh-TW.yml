@@ -1289,6 +1289,11 @@ status:
   clear_after: 在此時間後清除狀態訊息
   show_when_messaged: 當有人傳送訊息給我時顯示
   clear_message: 清除訊息
+downloads:
+  title: "下載項目"
+  empty: "您從聊天和頻道下載的檔案會顯示在這裡。"
+  show_in_folder: "在資料夾中顯示"
+  failed: "儲存失敗：%{reason}"
 status_menu:
   guest_org: "%{name}（來賓）"
   org_sign_in: 這個組織發生問題，請切換過去以深入了解。
