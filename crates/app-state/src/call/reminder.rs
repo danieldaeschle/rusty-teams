@@ -7,6 +7,7 @@ use gpui_kit::Context;
 use super::outlook_reminders::{OutlookReminders, ReminderWrite, WATCH_BEFORE_LEAD_MINUTES};
 use super::week::CalendarWeek;
 use crate::app_state::{AppEvent, AppState};
+use crate::data::FolderKind;
 
 pub const LEAD_MINUTES: i64 = 5;
 pub const GRACE_MINUTES: i64 = 5;
@@ -15,6 +16,8 @@ const CHECK_EVERY_SECONDS: i64 = 1;
 const IDLE_CHECK_SECONDS: i64 = 60;
 const LIVE_POLL_SECONDS: i64 = 30;
 const DISCOVERY_BATCH: usize = 6;
+// Recover starts missed during a realtime gap, even after an idle read.
+const REDISCOVER_AFTER: Duration = Duration::minutes(3);
 
 fn in_banner_window(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
     is_eligible(event)
@@ -146,7 +149,7 @@ pub struct MeetingToasts {
     next_id: u64,
     next_check: Option<DateTime<Utc>>,
     last_live_poll: Option<DateTime<Utc>>,
-    discovered: HashSet<String>,
+    discovery_due: HashMap<String, DateTime<Utc>>,
     outlook: OutlookReminders,
 }
 
@@ -364,9 +367,23 @@ impl AppState {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn live_channels(&mut self) -> Vec<String> {
+        self.live_channels_at(Utc::now())
+    }
+
+    fn live_channels_at(&mut self, now: DateTime<Utc>) -> Vec<String> {
+        let folder_channels: HashSet<_> = self
+            .directory
+            .folders
+            .iter()
+            .filter(|folder| matches!(folder.kind, FolderKind::Favorites | FolderKind::UserCreated))
+            .flat_map(|folder| &folder.conversation_ids)
+            .collect();
         let mut channels = Vec::new();
-        let mut remaining = DISCOVERY_BATCH;
+        let mut eligible = HashSet::new();
+        let mut pending = Vec::new();
+        let due = &mut self.meeting_toasts.discovery_due;
         for team in &self.sidebar.teams {
             for channel in &team.channels {
                 let id = &channel.id;
@@ -374,23 +391,33 @@ impl AppState {
                     || self.directory.pinned_channels.contains(id)
                 {
                     channels.push(id.clone());
-                } else if remaining > 0
-                    && !team.hidden
-                    && !self.meeting_toasts.discovered.contains(id)
-                    && crate::sidebar_model::channel_shown(team, id)
+                } else if folder_channels.contains(id)
+                    || (!team.hidden && crate::sidebar_model::channel_shown(team, id))
+                    || (team.hidden && crate::sidebar_model::channel_hoisted(team, id))
                 {
-                    // Once discovered, ThreadUpdate and NewMessage take over.
-                    self.meeting_toasts.discovered.insert(id.clone());
-                    channels.push(id.clone());
-                    remaining -= 1;
+                    let deadline = due.get(id).copied();
+                    if eligible.insert(id) && deadline.is_none_or(|time| time <= now) {
+                        pending.push((deadline, id));
+                    }
                 }
             }
+        }
+        due.retain(|id, _| eligible.contains(id));
+        // Unseen channels first, then oldest deadline. Repeated failures at
+        // the top of the sidebar must not consume every batch.
+        pending.sort_by_key(|(deadline, _)| *deadline);
+        for (_, id) in pending.into_iter().take(DISCOVERY_BATCH) {
+            due.insert(id.clone(), now + REDISCOVER_AFTER);
+            channels.push(id.clone());
         }
         channels
     }
 
     pub(super) fn retry_live_discovery(&mut self, thread: &str) {
-        self.meeting_toasts.discovered.remove(thread);
+        if let Some(deadline) = self.meeting_toasts.discovery_due.get_mut(thread) {
+            let poll = self.meeting_toasts.last_live_poll.unwrap_or_else(Utc::now);
+            *deadline = (*deadline).min(poll + Duration::seconds(LIVE_POLL_SECONDS));
+        }
     }
 
     pub fn tick_live_meetings(&mut self, now: DateTime<Utc>, cx: &mut Context<Self>) {
@@ -413,7 +440,7 @@ impl AppState {
             && !self.mode.demo
             && self.call_launcher.is_some()
         {
-            self.live_channels()
+            self.live_channels_at(now)
         } else {
             Vec::new()
         };
@@ -426,13 +453,9 @@ impl AppState {
         }
     }
 
-    pub fn meeting_banner(&self) -> Option<(&calling::meeting::LiveMeeting, String)> {
-        if !self.shown
-            || self.call_elsewhere
-            || self.mode.read_only
-            || self.prejoin.is_some()
-            || self.live_meetings.is_empty()
-        {
+    /// An active call can be restored even when its discovery details expire.
+    pub fn meeting_banner(&self) -> Option<(Option<&calling::meeting::LiveMeeting>, String)> {
+        if !self.shown || self.call_elsewhere || self.mode.read_only || self.prejoin.is_some() {
             return None;
         }
         if let Some(call) = &self.call {
@@ -443,19 +466,19 @@ impl AppState {
                 return None;
             }
             let target = call.meeting_target.as_ref()?;
-            let meeting = self.running_meeting(&target.thread_id)?;
-            if target.message_id.as_deref().unwrap_or("0")
-                != meeting.message_id.as_deref().unwrap_or("0")
-            {
-                return None;
-            }
+            let meeting = self.running_meeting(&target.thread_id).filter(|meeting| {
+                target.message_id.as_deref().unwrap_or("0")
+                    == meeting.message_id.as_deref().unwrap_or("0")
+            });
             return Some((
                 meeting,
                 meeting
-                    .subject
-                    .clone()
+                    .and_then(|live| live.subject.clone())
                     .unwrap_or_else(|| call.model.title.clone()),
             ));
+        }
+        if self.live_meetings.is_empty() {
+            return None;
         }
         // Meet now in a channel doesn't require a calendar invitation.
         let selected = self
@@ -476,7 +499,7 @@ impl AppState {
             });
         if let Some((meeting, channel)) = channel {
             return Some((
-                meeting,
+                Some(meeting),
                 meeting
                     .subject
                     .clone()
@@ -505,7 +528,7 @@ impl AppState {
             .max_by_key(|(_, event)| event.start)
             .map(|(meeting, event)| {
                 (
-                    meeting,
+                    Some(meeting),
                     if event.subject.trim().is_empty() {
                         app_base::ui_locale::tr("calendar.peek.no_title")
                     } else {
@@ -643,6 +666,81 @@ mod tests {
             thread_id: Some("thread".into()),
             ..event(id)
         }
+    }
+
+    fn with_channels(count: usize) -> AppState {
+        let store = store::Store::open_in_memory().unwrap();
+        let mut state = AppState::new(store.into(), Default::default());
+        state.sidebar.teams.push(store::SidebarTeam {
+            team: store::TeamRecord {
+                id: "team".into(),
+                name: "Design".into(),
+            },
+            channels: (0..count)
+                .map(|index| store::ChannelRecord {
+                    id: format!("c{index}"),
+                    team_id: "team".into(),
+                    name: format!("Channel {index}"),
+                    membership_type: None,
+                    last_message_at: None,
+                    unread: false,
+                })
+                .collect(),
+            hidden: false,
+            rights: Default::default(),
+            hidden_channel_ids: vec![],
+            notifications: Default::default(),
+            mentions: Default::default(),
+        });
+        state
+    }
+
+    #[test]
+    fn failed_reads_cannot_starve_later_channels_or_overdue_rescans() {
+        let mut state = with_channels(12);
+        let now = at(9, 0, 0);
+        let first = state.live_channels_at(now);
+        assert_eq!(first, ["c0", "c1", "c2", "c3", "c4", "c5"]);
+        state.meeting_toasts.last_live_poll = Some(now);
+        for id in &first {
+            state.retry_live_discovery(id);
+        }
+        let second = state.live_channels_at(at(9, 0, 30));
+        assert_eq!(second, ["c6", "c7", "c8", "c9", "c10", "c11"]);
+        assert_eq!(state.live_channels_at(at(9, 1, 0)), first);
+        assert!(state.live_channels_at(at(9, 1, 30)).is_empty());
+
+        // No thread updates during the gap. Both batches are now overdue.
+        assert_eq!(state.live_channels_at(at(9, 10, 0)), second);
+        assert_eq!(state.live_channels_at(at(9, 10, 30)), first);
+    }
+
+    #[test]
+    fn hidden_team_channels_in_chat_folders_share_the_discovery_budget() {
+        let mut state = with_channels(9);
+        state.sidebar.teams[0].hidden = true;
+        state.sidebar.teams[0].hidden_channel_ids.push("c0".into());
+        for (kind, ids) in [
+            (FolderKind::Favorites, vec!["c0"]),
+            (
+                FolderKind::UserCreated,
+                vec!["c1", "c2", "c3", "c4", "c5", "c6"],
+            ),
+            (FolderKind::Recent, vec!["c7"]),
+        ] {
+            state.directory.folders.push(crate::data::FolderInfo {
+                id: ids[0].into(),
+                name: ids[0].into(),
+                kind,
+                expanded: None,
+                conversation_ids: ids.into_iter().map(String::from).collect(),
+            });
+        }
+        assert_eq!(
+            state.live_channels_at(at(9, 0, 0)),
+            ["c0", "c1", "c2", "c3", "c4", "c5"]
+        );
+        assert_eq!(state.live_channels_at(at(9, 0, 30)), ["c6"]);
     }
 
     #[test]

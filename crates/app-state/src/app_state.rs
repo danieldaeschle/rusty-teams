@@ -330,7 +330,9 @@ pub struct AppState {
     pub transcript_panel: Option<AnyView>,
     pub rings: Rings,
     pub live_meetings: HashMap<String, LiveMeeting>,
-    pub live_refreshing: HashSet<String>,
+    pub(crate) live_session: Option<Arc<session::Session>>,
+    /// In-flight reads; true means an event requested one more read.
+    pub(crate) live_refreshing: HashMap<String, bool>,
     pub translation: TranslationState,
     pub spellcheck: crate::spellcheck::SpellcheckState,
     pub section_changes: crate::section_actions::SectionChanges,
@@ -602,7 +604,8 @@ impl AppState {
             transcript_panel: None,
             rings: Rings::default(),
             live_meetings: HashMap::new(),
-            live_refreshing: HashSet::new(),
+            live_session: None,
+            live_refreshing: HashMap::new(),
             translation: TranslationState::default(),
             spellcheck: Default::default(),
             section_changes: crate::section_actions::SectionChanges::default(),
@@ -2043,7 +2046,8 @@ impl AppState {
                 }
             }
             BackendEvent::LiveRetry(retry) => self.live_retry = Some(retry),
-            BackendEvent::Calls(launcher) => {
+            BackendEvent::Calls(launcher, session) => {
+                self.live_session = Some(session);
                 launcher.set_default_camera(self.call_camera.clone());
                 launcher.set_default_mic(self.call_mic);
                 self.call_launcher = Some(launcher);
