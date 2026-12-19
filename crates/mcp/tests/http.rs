@@ -440,6 +440,15 @@ fn seed(store: &Store) {
                 reply_to_id: Some("t1".to_owned()),
                 ..message(CHANNEL, "t2", 9, "<p>thread reply</p>")
             },
+        ])
+        .unwrap();
+}
+
+/// The finished recordings the transcript tests read. Kept out of `seed` so the other tests
+/// see only chat messages.
+fn seed_recordings(store: &Store) {
+    store
+        .upsert_messages(&[
             recording_event(
                 MEETING_CHAT,
                 "r1",
@@ -450,7 +459,6 @@ fn seed(store: &Store) {
                 "r0",
                 Utc.with_ymd_and_hms(2026, 9, 30, 10, 20, 0).unwrap(),
             ),
-            // Finished ten minutes before the scheduled start of the morning occurrence.
             // Began at 8:35, before the scheduled start.
             recording_event_lasting(
                 MEETING_CHAT,
@@ -464,6 +472,13 @@ fn seed(store: &Store) {
                 "b0",
                 Utc.with_ymd_and_hms(2026, 10, 12, 10, 5, 0).unwrap(),
                 3300,
+            ),
+            // Began at 9:45, still in the first one, close to the second one's start.
+            recording_event_lasting(
+                MEETING_CHAT,
+                "b1",
+                Utc.with_ymd_and_hms(2026, 10, 12, 10, 50, 0).unwrap(),
+                3900,
             ),
             recording_event(
                 MEETING_CHAT,
@@ -1172,6 +1187,7 @@ async fn list_meetings_returns_the_window() {
 async fn list_meetings_flags_meetings_with_a_finished_recording() {
     let window = json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"});
     let harness = Harness::start_with(true, true, true).await;
+    seed_recordings(&harness.store);
     let client = harness.client().await;
     let (is_error, body) = call(&client, "list_meetings", window.clone()).await;
     assert!(!is_error, "{body}");
@@ -1217,7 +1233,7 @@ async fn list_meetings_flags_meetings_with_a_finished_recording() {
     )
     .await;
     let body: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(body["meetings"][0]["recording_id"], "b0");
+    assert_eq!(body["meetings"][0]["recording_id"], "b1");
     assert_eq!(body["meetings"][1]["has_transcript"], false);
     assert_eq!(body["meetings"][1]["recording_id"], Value::Null);
     assert_eq!(body["meetings"][2]["has_transcript"], false);
@@ -1232,6 +1248,7 @@ async fn list_meetings_flags_meetings_with_a_finished_recording() {
 #[tokio::test]
 async fn get_transcript_reads_the_recording_of_one_occurrence() {
     let harness = Harness::start_with(true, true, true).await;
+    seed_recordings(&harness.store);
     let client = harness.client().await;
     let (is_error, body) = call(
         &client,
@@ -1261,6 +1278,7 @@ async fn get_transcript_reads_the_recording_of_one_occurrence() {
 #[tokio::test]
 async fn get_transcript_returns_turns_and_live_captions() {
     let harness = Harness::start_with(true, false, true).await;
+    seed_recordings(&harness.store);
     let client = harness.client().await;
     let (is_error, body) = call(
         &client,
@@ -1307,6 +1325,18 @@ async fn get_transcript_returns_turns_and_live_captions() {
     assert!(body["turns"].as_array().unwrap().is_empty());
     assert_eq!(body["live_captions"][0]["speaker"], "Bo");
     assert_eq!(body["live_captions"][0]["text"], "Hi all");
+
+    // A chosen older recording comes without the captions of the meeting running now.
+    let (is_error, body) = call(
+        &client,
+        "get_transcript",
+        json!({"meeting_chat_id": live_chat, "recording_id": "r2"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["recording_id"], "r2");
+    assert!(body["live_captions"].as_array().unwrap().is_empty());
 
     // A chosen recording that cannot be read is an error, even while captions run.
     let (is_error, text) = call(
