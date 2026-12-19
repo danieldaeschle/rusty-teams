@@ -93,16 +93,23 @@ pub(super) fn bare_url_at(rest: &str, previous: Option<char>) -> Option<usize> {
 
 /// Length of the URL a word starts with, without trailing punctuation.
 pub(super) fn bare_url_len(rest: &str) -> Option<usize> {
+    // The prefixes hold no whitespace: checking them first keeps a long word from being
+    // scanned at every character.
+    let prefix = autolink_prefix(rest)?;
     let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
-    let prefix = autolink_prefix(word)?;
     let mut end = word.len();
+    // Balance of `)` over `(` in `word[..end]`, kept as trailing characters are dropped.
+    let mut unbalanced = word.matches(')').count() as isize - word.matches('(').count() as isize;
     while let Some(last) = word[..end].chars().next_back() {
         let trailing = match last {
-            ')' => word[..end].matches(')').count() > word[..end].matches('(').count(),
+            ')' => unbalanced > 0,
             other => AUTOLINK_TRAILING.contains(other),
         };
         if !trailing {
             break;
+        }
+        if last == ')' {
+            unbalanced -= 1;
         }
         end -= last.len_utf8();
     }

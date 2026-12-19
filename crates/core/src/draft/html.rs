@@ -1,10 +1,10 @@
 use super::*;
 
+use super::AUTOLINK_TRAILING;
 use super::lines::numbered_marker;
-use super::shortcuts::{bare_url_at, fence_language, valid_inner};
+use super::shortcuts::{autolink_prefix, bare_url_at, fence_language, valid_inner};
 
 use super::FENCE;
-use super::LINK_AT;
 use super::MARKDOWN_INDENT;
 use super::PASTED_BULLETS;
 use super::PLAIN_LANGUAGE;
@@ -417,10 +417,13 @@ pub(super) fn parse_inline(source: &str) -> (String, Vec<Mark>) {
 }
 
 pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>, autolink: bool) {
-    let mut rest = source;
+    let mut scans = Scans::default();
+    let mut at = 0;
     let mut previous: Option<char> = None;
-    while let Some(character) = rest.chars().next() {
+    while let Some(character) = source[at..].chars().next() {
+        let rest = &source[at..];
         if autolink
+            && !no_link_at(source, at, &mut scans)
             && let Some(length) = bare_url_at(rest, previous)
             && let Some(url) = link_url(&rest[..length])
         {
@@ -431,10 +434,10 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
                 kind: MarkKind::Link(url),
             });
             previous = rest[..length].chars().next_back();
-            rest = &rest[length..];
+            at += length;
             continue;
         }
-        if let Some((inner, consumed, kind)) = inline_at(rest, previous) {
+        if let Some((inner, consumed, kind)) = inline_at(source, at, previous, &mut scans) {
             let start = text.len();
             match kind {
                 MarkKind::Code => text.push_str(inner),
@@ -446,29 +449,164 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
                 kind,
             });
             previous = rest[..consumed].chars().next_back();
-            rest = &rest[consumed..];
+            at += consumed;
             continue;
         }
         text.push(character);
         previous = Some(character);
-        rest = &rest[character.len_utf8()..];
+        at += character.len_utf8();
     }
 }
 
-/// A format starting at the beginning of `rest`: its inner text, the bytes it spans, its kind.
-pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usize, MarkKind)> {
+/// The next byte offset at or after a position where a search matches, remembered so that
+/// asking again from a later position before that match costs nothing. One `parse_into`
+/// asks from ever later positions, which keeps a line of many openers linear.
+#[derive(Default)]
+struct NextMatch {
+    searched: bool,
+    from: usize,
+    found: Option<usize>,
+}
+
+impl NextMatch {
+    fn at_or_after(
+        &mut self,
+        from: usize,
+        search: impl FnOnce(usize) -> Option<usize>,
+    ) -> Option<usize> {
+        let known =
+            self.searched && self.from <= from && self.found.is_none_or(|found| found >= from);
+        if !known {
+            self.searched = true;
+            self.from = from;
+            self.found = search(from);
+        }
+        self.found
+    }
+    /// The next character at or after `from` that `matches`.
+    fn char_at_or_after(
+        &mut self,
+        source: &str,
+        from: usize,
+        matches: impl Fn(char) -> bool,
+    ) -> Option<usize> {
+        self.at_or_after(from, |from| {
+            source[from..].find(matches).map(|offset| from + offset)
+        })
+    }
+}
+
+#[derive(Default)]
+struct Scans {
+    /// `]` or a line break: where a link label ends.
+    label_end: NextMatch,
+    /// `)` or whitespace: where a link URL ends.
+    url_end: NextMatch,
+    /// An `_` that closes italics.
+    underscore_closer: NextMatch,
+    /// Whitespace: where a bare URL's word ends.
+    word_end: NextMatch,
+    /// A custom emoji placeholder.
+    custom_emoji: NextMatch,
+    /// A character that cannot be in a URL scheme.
+    scheme_end: NextMatch,
+    /// A character an autolink keeps at its end: not trailing punctuation or `)`.
+    kept_at_end: NextMatch,
+    /// Where the last link URL that `link_url` refused starts.
+    refused_url: Option<usize>,
+}
+
+/// A bare URL at `at` that `link_url` is sure to refuse, found without scanning its whole
+/// word: a long word of such URLs would otherwise be scanned once per URL.
+fn no_link_at(source: &str, at: usize, scans: &mut Scans) -> bool {
+    let Some(prefix) = autolink_prefix(&source[at..]) else {
+        return false;
+    };
+    let word_end = scans
+        .word_end
+        .char_at_or_after(source, at, char::is_whitespace)
+        .unwrap_or(source.len());
+    // A custom emoji is not trailing punctuation, so it ends up in the URL.
+    if scans
+        .custom_emoji
+        .char_at_or_after(source, at, |character| character == CUSTOM_EMOJI_MARK)
+        .is_some_and(|emoji| emoji < word_end)
+    {
+        return true;
+    }
+    if prefix != "www." {
+        return false;
+    }
+    // `www.a:b` reads as the scheme `www.a`, unless a port follows the colon or the colon is
+    // trailing punctuation dropped from the URL.
+    let Some(colon) = scans
+        .scheme_end
+        .char_at_or_after(source, at, |character| {
+            !(character.is_ascii_alphanumeric() || "+.-".contains(character))
+        })
+        .filter(|&end| source[end..].starts_with(':'))
+    else {
+        return false;
+    };
+    let after = colon + 1;
+    if source[after..].starts_with(|character: char| character.is_ascii_digit()) {
+        return false;
+    }
+    scans
+        .kept_at_end
+        .char_at_or_after(source, after, |character| {
+            !AUTOLINK_TRAILING.contains(character) && character != ')'
+        })
+        .is_some_and(|kept| kept < word_end)
+}
+
+/// A format starting at `at` in `source`: its inner text, the bytes it spans, its kind.
+fn inline_at<'a>(
+    source: &'a str,
+    at: usize,
+    previous: Option<char>,
+    scans: &mut Scans,
+) -> Option<(&'a str, usize, MarkKind)> {
+    let rest = &source[at..];
     if let Some(after) = rest.strip_prefix('`') {
         let end = after.find('`')?;
         let inner = &after[..end];
         return (!inner.trim().is_empty()).then_some((inner, end + 2, MarkKind::Code));
     }
     if rest.starts_with('[') {
-        let captures = LINK_AT.captures(rest)?;
-        let label = captures.get(1)?;
+        // `[label](url)`: a label without `]` or a line break, a URL without `)` or
+        // whitespace, both not empty.
+        let label_start = at + 1;
+        let label_end = scans
+            .label_end
+            .char_at_or_after(source, label_start, |character| {
+                character == ']' || character == '\n'
+            })?;
+        if label_end == label_start || !source[label_end..].starts_with("](") {
+            return None;
+        }
+        let url_start = label_end + 2;
+        let url_end = scans
+            .url_end
+            .char_at_or_after(source, url_start, |character| {
+                character == ')' || character.is_whitespace()
+            })?;
+        if url_end == url_start || !source[url_end..].starts_with(')') {
+            return None;
+        }
+        // Openers sharing a label end share the URL too: one that `link_url` refused is not
+        // checked again for each of them.
+        if scans.refused_url == Some(url_start) {
+            return None;
+        }
+        let Some(url) = link_url(&source[url_start..url_end]) else {
+            scans.refused_url = Some(url_start);
+            return None;
+        };
         return Some((
-            label.as_str(),
-            captures.get(0)?.end(),
-            MarkKind::Link(link_url(&captures[2])?),
+            &source[label_start..label_end],
+            url_end + 1 - at,
+            MarkKind::Link(url),
         ));
     }
     for (marker, kind) in [("**", MarkKind::Bold), ("~~", MarkKind::Strike)] {
@@ -487,23 +625,30 @@ pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usi
         {
             return None;
         }
+        // A closer has no marker right before it and no word character or marker right after.
         let closes = |end: usize| {
-            let before = after[..end].chars().next_back();
-            let next = after[end + 1..].chars().next();
+            let before = source[..end].chars().next_back();
+            let next = source[end + 1..].chars().next();
             before != Some(marker)
                 && !next.is_some_and(|next| next.is_alphanumeric() || next == marker)
         };
+        let after_start = at + 1;
         // Like CommonMark, an `_` inside a word or a run (`AI__MCP__DEV`) is text, not a closer.
         let end = if marker == '_' {
-            after
-                .match_indices(marker)
-                .map(|(end, _)| end)
-                .find(|&end| closes(end))?
+            scans.underscore_closer.at_or_after(after_start, |from| {
+                source[from..]
+                    .match_indices(marker)
+                    .map(|(end, _)| from + end)
+                    .find(|&end| closes(end))
+            })?
         } else {
-            after.find(marker).filter(|&end| closes(end))?
+            source[after_start..]
+                .find(marker)
+                .map(|end| after_start + end)
+                .filter(|&end| closes(end))?
         };
-        let inner = &after[..end];
-        return valid_inner(inner).then_some((inner, end + 2, MarkKind::Italic));
+        let inner = &source[after_start..end];
+        return valid_inner(inner).then_some((inner, end + 1 - at, MarkKind::Italic));
     }
     None
 }
