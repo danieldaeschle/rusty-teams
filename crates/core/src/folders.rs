@@ -948,11 +948,25 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn change_folders(&self, change: FolderChange) -> Result<()> {
-        let _write = self.folder_writes.begin();
+        let write = self.folder_writes.begin();
         let toggles = self.folder_toggle_seq.load(Ordering::SeqCst);
-        let folders = self.folder_source()?.change_folders(change).await?;
+        let folders = match self.folder_source()?.change_folders(change).await {
+            Ok(folders) => folders,
+            Err(error) => {
+                // End this write before the recovery read, so a refresh that started earlier
+                // cannot store its older answer over the reconciliation.
+                drop(write);
+                // A write can fail after Teams applied part of the change (for example a renamed
+                // section whose icon was rejected). Keep the store reconciled with what Teams
+                // actually has before telling the UI the write failed.
+                let _ = self.refresh_folders().await;
+                return Err(error);
+            }
+        };
         let _guard = self.folder_write_lock.lock().await;
-        self.store_folder_answer(folders, toggles)
+        let stored = self.store_folder_answer(folders, toggles);
+        drop(write);
+        stored
     }
 
     /// Marks an expand or collapse of `folder_id` starting or finishing; returns its number. The

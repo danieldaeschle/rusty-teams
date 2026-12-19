@@ -2776,7 +2776,7 @@ fn migration_to_v39_forgets_outsiders_and_the_caches_that_would_skip_relearning_
                  ALTER TABLE agent_reaction_proposals DROP COLUMN action;
                  ALTER TABLE agent_reaction_proposals DROP COLUMN text;
                  ALTER TABLE agent_reaction_proposals DROP COLUMN mentions;
-                 ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; PRAGMA user_version = 38;",
+                 ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE folders DROP COLUMN sort_type; ALTER TABLE folders DROP COLUMN emoji; PRAGMA user_version = 38;",
             )
             .unwrap();
     }

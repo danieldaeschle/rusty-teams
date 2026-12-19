@@ -614,6 +614,44 @@ async fn create_folder_posts_add_folder_with_the_name() {
 }
 
 #[tokio::test]
+async fn create_folder_confirms_the_selected_icon() {
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, sections(10, &[], &[])),
+        (200, sections(11, &[], &[])),
+        (200, sections(11, &[], &[])),
+    ]);
+    let error = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer(_)), "{error}");
+
+    let mut created = sections(11, &[], &[]);
+    created["conversationFolders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "zz-id",
+            "name": "zz",
+            "folderType": "UserCreated",
+            "emojiMetadataId": "rocket",
+            "conversationFolderItems": [],
+        }));
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, sections(10, &[], &[])),
+        (200, sections(11, &[], &[])),
+        (200, created),
+    ]);
+    let folders = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap();
+    assert_eq!(folders.folders[1].emoji.as_deref(), Some("rocket"));
+}
+
+#[tokio::test]
 async fn folder_create_rename_delete_ignore_a_trimmed_answer_and_reread() {
     let full = || sections(11, &[("t~u~A", &[]), ("t~u~B", &[])], &[]);
     let trimmed = json!({"folderHierarchyVersion": 11, "conversationFolders": []});

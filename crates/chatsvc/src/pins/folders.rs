@@ -344,14 +344,35 @@ impl<T: CsaTransport> Pins<T> {
     }
 
     pub async fn create_folder(&self, name: &str, emoji: Option<&str>) -> Result<Folders> {
-        self.write(|_| {
-            Ok(Some(FolderWrite::reread(
-                Method::Post,
-                None,
-                folder_create_fields(name, emoji),
-            )))
-        })
-        .await
+        let emoji = normalized_emoji(emoji);
+        let before = if emoji.is_some() {
+            Some(self.folders().await?)
+        } else {
+            None
+        };
+        let folders = self
+            .write(|_| {
+                Ok(Some(FolderWrite::reread(
+                    Method::Post,
+                    None,
+                    folder_create_fields(name, emoji),
+                )))
+            })
+            .await?;
+        if let Some(emoji) = emoji {
+            let created = folders.folders.iter().find(|folder| {
+                folder.name == name
+                    && !before
+                        .as_ref()
+                        .is_some_and(|before| before.folders.iter().any(|old| old.id == folder.id))
+            });
+            if created.and_then(|folder| folder.emoji.as_deref()) != Some(emoji) {
+                return Err(Error::UnexpectedAnswer(format!(
+                    "new folder {name} was not created with the selected icon"
+                )));
+            }
+        }
+        Ok(folders)
     }
 
     /// Changes the name, the icon, or both. `name: None` keeps the current name and
