@@ -2221,6 +2221,140 @@ two https://c.d"
         assert!(html.contains("<td>apasted</td>"), "{html}");
     }
 
+    /// A paste as gpui reads it on X11 when an app offers text, HTML and a picture: the picture
+    /// alone, with `html` and `text` left on the clipboard.
+    fn paste_x11(typist: &mut Typist<'_>, html: Option<&str>, text: Option<&str>) {
+        use crate::views::composer::upload::{TEST_CLIPBOARD_HTML, TEST_CLIPBOARD_TEXT};
+        TEST_CLIPBOARD_HTML.with(|clip| *clip.borrow_mut() = html.map(str::to_owned));
+        TEST_CLIPBOARD_TEXT.with(|clip| *clip.borrow_mut() = text.map(str::to_owned));
+        paste_image(typist, 2);
+        TEST_CLIPBOARD_HTML.with(|clip| clip.borrow_mut().take());
+        TEST_CLIPBOARD_TEXT.with(|clip| clip.borrow_mut().take());
+    }
+
+    /// The text a spreadsheet puts beside its range: tab-separated cells.
+    const RANGE_TEXT: &str = "Name\tQty\nApple\t3\n";
+
+    /// A range as Excel puts it on the clipboard: Office namespaces, a style block, `xl` classes.
+    const EXCEL_RANGE: &str = r##"<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta http-equiv=Content-Type content="text/html; charset=utf-8"><meta name=ProgId content=Excel.Sheet><meta name=Generator content="Microsoft Excel 15"><style>
+<!--table
+	{mso-displayed-decimal-separator:"\.";}
+.xl65
+	{mso-number-format:General;}
+-->
+</style></head><body link="#0563C1" vlink="#954F72">
+<table border=0 cellpadding=0 cellspacing=0 width=128 style='border-collapse:collapse;width:96pt'>
+<!--StartFragment-->
+ <col width=64 span=2 style='width:48pt'>
+ <tr height=20 style='height:15.0pt'>
+  <td height=20 class=xl65 width=64 style='height:15.0pt;width:48pt'>Name</td>
+  <td class=xl65 width=64 style='width:48pt'>Qty</td>
+ </tr>
+ <tr height=20 style='height:15.0pt'>
+  <td height=20 style='height:15.0pt'>Apple</td>
+  <td align=right x:num>3</td>
+ </tr>
+<!--EndFragment-->
+</table>
+</body>
+</html>"##;
+
+    /// The same range from LibreOffice Calc.
+    const CALC_RANGE: &str = r##"<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN">
+<html>
+<head>
+	<meta http-equiv="content-type" content="text/html; charset=utf-8"/>
+	<meta name="generator" content="LibreOffice 25.8.1.1 (Linux)"/>
+	<style type="text/css">
+		body,div,table,thead,tbody,tfoot,tr,th,td,p { font-family:"Liberation Sans"; font-size:x-small }
+	</style>
+</head>
+<body>
+<table cellspacing="0" border="0">
+	<colgroup width="85"></colgroup>
+	<colgroup width="85"></colgroup>
+	<tr>
+		<td height="17" align="left">Name</td>
+		<td align="left">Qty</td>
+	</tr>
+	<tr>
+		<td height="17" align="left">Apple</td>
+		<td align="right" sdval="3" sdnum="1033;">3</td>
+	</tr>
+</table>
+</body>
+</html>"##;
+
+    #[gpui_kit::test]
+    fn a_spreadsheet_range_that_reads_as_a_picture_pastes_as_a_table(cx: &mut TestAppContext) {
+        for html in [EXCEL_RANGE, CALC_RANGE] {
+            let mut typist = typist(cx);
+            paste_x11(&mut typist, Some(html), Some(RANGE_TEXT));
+            assert!(typist.draft().lines()[0].is_table(), "{html}");
+            let outgoing = typist.outgoing();
+            assert!(outgoing.images.is_empty());
+            assert_eq!(
+                outgoing.html(),
+                "<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>\
+                 <tr><td>Name</td><td>Qty</td></tr><tr><td>Apple</td><td>3</td></tr>\
+                 </tbody></table></figure>"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_copied_picture_with_html_stays_a_picture(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        paste_x11(
+            &mut typist,
+            Some("<img src=\"https://example.com/photo.png\" alt=\"A photo of the team\">"),
+            None,
+        );
+        assert_eq!(typist.value(), "\u{FFFC}");
+        assert_eq!(typist.outgoing().images.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_alone_stays_a_picture(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        paste_x11(&mut typist, None, Some("  \n"));
+        assert_eq!(typist.value(), "\u{FFFC}");
+        assert_eq!(typist.outgoing().images.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn unformatted_text_that_reads_as_a_picture_pastes_as_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        paste_x11(&mut typist, Some("<p>Hello team</p>"), Some("Hello team"));
+        assert_eq!(typist.value(), "Hello team");
+        assert!(typist.outgoing().images.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_range_pasted_in_markdown_mode_arrives_as_its_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.cx.update(|cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| state.markdown_mode = true);
+        });
+        paste_x11(&mut typist, Some(CALC_RANGE), Some(RANGE_TEXT));
+        assert!(!typist.draft().lines().iter().any(|line| line.is_table()));
+        assert!(typist.value().contains("Apple"), "{}", typist.value());
+        assert!(typist.outgoing().images.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_pasted_into_a_code_block_stays_a_picture(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.press("enter");
+        paste_x11(&mut typist, Some(EXCEL_RANGE), Some(RANGE_TEXT));
+        assert!(!typist.draft().lines().iter().any(|line| line.is_table()));
+        assert!(typist.value().contains('\u{FFFC}'), "{:?}", typist.value());
+        assert_eq!(typist.outgoing().images.len(), 1);
+    }
+
     #[gpui_kit::test]
     fn markdown_mode_pastes_html_as_plain_text(cx: &mut TestAppContext) {
         let mut typist = typist(cx);

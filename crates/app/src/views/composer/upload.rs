@@ -18,7 +18,8 @@ use gpui_kit::component::input::InlineToken;
 use std::ops::Range;
 use std::path::PathBuf;
 use teams_core::{
-    Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, data_url_image, has_markdown,
+    Edit, FileReference, OBJECT_MARK, PastedHtml, TABLE_MARK, UploadedFile, data_url_image,
+    has_markdown,
 };
 
 #[cfg(not(test))]
@@ -26,9 +27,21 @@ fn clipboard_html() -> Option<String> {
     arboard::Clipboard::new().ok()?.get().html().ok()
 }
 
+#[cfg(not(test))]
+fn clipboard_text() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get_text().ok()
+}
+
+/// Whether gpui can read a paste as an image while the clipboard also holds its text: on X11 it
+/// reads one format and takes an image first. The other platforms read the text when there is
+/// any, so an image paste there is only an image and needs no second look.
+const IMAGE_MAY_HIDE_TEXT: bool = cfg!(any(target_os = "linux", test));
+
 #[cfg(test)]
 thread_local! {
     pub(super) static TEST_CLIPBOARD_HTML: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    pub(super) static TEST_CLIPBOARD_TEXT: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -39,6 +52,11 @@ use arboard as _;
 #[cfg(test)]
 fn clipboard_html() -> Option<String> {
     TEST_CLIPBOARD_HTML.with(|html| html.borrow().clone())
+}
+
+#[cfg(test)]
+fn clipboard_text() -> Option<String> {
+    TEST_CLIPBOARD_TEXT.with(|text| text.borrow().clone())
 }
 
 pub(super) fn image_token(id: u64) -> InlineToken {
@@ -276,7 +294,10 @@ impl Composer {
                     return true;
                 }
                 PasteAction::Image(pasted) => {
-                    self.add_pasted_image(pasted, window, cx);
+                    let selection = self.selection(cx);
+                    let text_fits =
+                        !self.draft.in_code(selection.start) && !self.in_table(window, cx);
+                    self.paste_image_or_text(pasted, text_fits, window, cx);
                     return true;
                 }
             }
@@ -305,6 +326,66 @@ impl Composer {
         true
     }
 
+    /// A paste that reads as an image. A range copied from a spreadsheet also carries its HTML
+    /// and text, but gpui on X11 reads only one format and takes the image first. When the
+    /// clipboard also holds text, that is the paste, like in Teams: a copied range arrives as a
+    /// table (or as plain text when its HTML has no formatting) and not as a picture of it. A
+    /// copied picture has no text, and its HTML only an image, so it stays an image.
+    /// `text_fits`: the caret is where a rich paste may go, not in code or a table cell.
+    fn paste_image_or_text(
+        &mut self,
+        pasted: Image,
+        text_fits: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !IMAGE_MAY_HIDE_TEXT || !text_fits {
+            self.add_pasted_image(pasted, window, cx);
+            return;
+        }
+        let earlier = self.paste.take();
+        self.paste = Some(cx.spawn_in(window, async move |this, cx| {
+            if let Some(earlier) = earlier {
+                earlier.await;
+            }
+            let (html, text) = cx
+                .background_executor()
+                .spawn(async { (clipboard_html(), clipboard_text()) })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let markdown_mode = this.app.read(cx).markdown_mode;
+                let html = html
+                    .as_deref()
+                    .filter(|_| !markdown_mode)
+                    .and_then(Draft::from_pasted_html)
+                    .filter(|html| html.has_text());
+                if let Some(html) = html {
+                    this.insert_pasted_html(&html, window, cx);
+                    return;
+                }
+                match text.filter(|text| !text.trim().is_empty()) {
+                    Some(text) => this.insert_pasted_text(text, window, cx),
+                    None => this.add_pasted_image(pasted, window, cx),
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn insert_pasted_html(
+        &mut self,
+        pasted: &PastedHtml,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (cursor, images) = self.draft.insert_pasted(self.selection(cx), pasted);
+        self.commit(Some(cursor), window, cx);
+        if !images.is_empty() {
+            self.paste_step = Some(self.history_index);
+        }
+        self.add_pasted_sources(images, window, cx);
+    }
+
     /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
     /// clipboard.
     fn paste_rich(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -326,22 +407,21 @@ impl Composer {
                     .and_then(Draft::from_pasted_html)
                     .filter(|pasted| this.editing.is_none() || pasted.has_text());
                 if let Some(pasted) = pasted {
-                    let (cursor, images) = this.draft.insert_pasted(this.selection(cx), &pasted);
-                    this.commit(Some(cursor), window, cx);
-                    if !images.is_empty() {
-                        this.paste_step = Some(this.history_index);
-                    }
-                    this.add_pasted_sources(images, window, cx);
+                    this.insert_pasted_html(&pasted, window, cx);
                     return;
                 }
-                let text = text.replace("\r\n", "\n");
-                this.pasted_markdown =
-                    (!markdown_mode && has_markdown(&text)).then(|| text.clone());
-                this.input
-                    .update(cx, |state, cx| state.replace(text, window, cx));
+                this.insert_pasted_text(text, window, cx);
             })
             .ok();
         }));
+    }
+
+    fn insert_pasted_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let markdown_mode = self.app.read(cx).markdown_mode;
+        let text = text.replace("\r\n", "\n");
+        self.pasted_markdown = (!markdown_mode && has_markdown(&text)).then(|| text.clone());
+        self.input
+            .update(cx, |state, cx| state.replace(text, window, cx));
     }
 
     /// Each image of a rich paste goes in at its place once fetched, then uploads like a pasted
