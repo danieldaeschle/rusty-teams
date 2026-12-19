@@ -536,6 +536,11 @@ enum DownloadEvent {
     Finished(Result<PathBuf, String>),
 }
 
+enum DownloadBackend {
+    Work(std::sync::Arc<Engine>),
+    Personal(session::Session),
+}
+
 async fn save_file(
     engine: &Engine,
     card: &FileCard,
@@ -554,6 +559,34 @@ async fn save_file(
     }
     .map_err(|error| short_error(&error))?;
     part.finish().map_err(|error| short_error(&error))
+}
+
+async fn save_personal_file(
+    session: &session::Session,
+    card: &FileCard,
+    target: &Path,
+    source: &DownloadSource,
+    events: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
+) -> Result<PathBuf, String> {
+    if !matches!(source, DownloadSource::Share) {
+        return Err(short_error(&teams_core::Error::Unsupported(
+            "file library downloads on personal accounts",
+        )));
+    }
+    if chatsvc::personal::personal_file_url(&card.open_url).is_none() {
+        return Err(short_error(&teams_core::Error::Unsupported(
+            "non-AMS file links on personal accounts",
+        )));
+    }
+    let mut part = PartFile::create_at(target).map_err(|error| short_error(&error))?;
+    let _ = events.send(DownloadEvent::Progress(0));
+    let bytes = chatsvc::personal::download_file(session, &card.open_url)
+        .await
+        .map_err(|error| short_error(&error))?;
+    part.write(&bytes).map_err(|error| short_error(&error))?;
+    let saved = part.finish().map_err(|error| short_error(&error))?;
+    let _ = events.send(DownloadEvent::Progress(100));
+    Ok(saved)
 }
 
 impl ConversationView {
@@ -875,7 +908,11 @@ impl ConversationView {
         }
         cx.notify();
         let state = self.app.read(cx);
-        let (demo, engine) = (state.mode.demo, state.engine.clone());
+        let (demo, engine, personal_session) = (
+            state.mode.demo,
+            state.engine.clone(),
+            state.personal_session.clone(),
+        );
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
         if demo {
             cx.spawn(async move |this, cx| {
@@ -901,13 +938,24 @@ impl ConversationView {
             .detach();
             return;
         }
-        let Some(engine) = engine else {
-            self.downloads
-                .finish(&key, Err(tr("conversation.notice.not_connected")));
-            return;
+        let backend = match (engine, personal_session) {
+            (Some(engine), _) => DownloadBackend::Work(engine),
+            (None, Some(session)) => DownloadBackend::Personal(session),
+            (None, None) => {
+                self.downloads
+                    .finish(&key, Err(tr("conversation.notice.not_connected")));
+                return;
+            }
         };
         drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &target, &source, &sender).await;
+            let outcome = match backend {
+                DownloadBackend::Work(engine) => {
+                    save_file(&engine, &card, &target, &source, &sender).await
+                }
+                DownloadBackend::Personal(session) => {
+                    save_personal_file(&session, &card, &target, &source, &sender).await
+                }
+            };
             let _ = sender.send(DownloadEvent::Finished(outcome));
         }));
         cx.spawn(async move |this, cx| {
@@ -3506,5 +3554,274 @@ mod tests {
             let rows = view.read(cx).rows.borrow();
             assert_eq!(rows.first().unwrap().key(), first_key_newest);
         });
+    }
+
+    #[gpui_kit::test]
+    fn personal_account_downloads_ams_file_instead_of_failing_not_connected(
+        cx: &mut TestAppContext,
+    ) {
+        use std::time::Duration;
+
+        use session::{
+            App as SessionApp, BoxFuture, Diagnosis, OpenedTab, Session, SessionConfig, TabChannel,
+            Transport,
+        };
+
+        use crate::downloads::DownloadKey;
+        use crate::i18n::tr;
+        use crate::runtime;
+
+        struct PersonalFileTab {
+            base64_payload: &'static str,
+        }
+
+        impl Transport for PersonalFileTab {
+            fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn open(
+                &self,
+                app: SessionApp,
+                events: bool,
+            ) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+                assert_eq!(app, SessionApp::Personal);
+                let mut tab = TabChannel::new(events);
+                let encoded = self.base64_payload;
+                Box::pin(async move {
+                    tokio::spawn(async move {
+                        while let Some(call) = tab.commands.recv().await {
+                            let expression = call.params["expression"].as_str().unwrap_or_default();
+                            let value = if expression.contains("missing-object") {
+                                serde_json::json!({
+                                    "status": 404,
+                                    "body": "not found",
+                                })
+                            } else {
+                                serde_json::json!({
+                                    "status": 200,
+                                    "body": {
+                                        "base64": encoded,
+                                        "contentType": "application/pdf",
+                                    }
+                                })
+                            };
+                            call.respond(Ok(serde_json::json!({ "result": { "value": value } })));
+                        }
+                    });
+                    Ok(Some((tab.control, tab.events)))
+                })
+            }
+
+            fn wake(&self, _: SessionApp) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = runtime::spawn(async {
+            Session::with_transport(
+                Arc::new(PersonalFileTab {
+                    // "personal-attachment-bytes"
+                    base64_payload: "cGVyc29uYWwtYXR0YWNobWVudC1ieXRlcw==",
+                }),
+                SessionConfig::for_personal(),
+            )
+            .await
+            .unwrap()
+        })
+        .blocking_recv()
+        .unwrap();
+
+        let (view, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.personal_session = Some(session);
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (view, app)
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("report.pdf");
+        let ams_url = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/original";
+        let key = DownloadKey::new("19:personal@thread.v2", "m1", ams_url);
+        let card = FileCard {
+            name: "report.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: ams_url.into(),
+        };
+
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(key.clone(), card, DownloadSource::Share, target.clone(), cx);
+            });
+        });
+
+        let wait_settled = |cx: &mut TestAppContext, key: &DownloadKey| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                cx.run_until_parked();
+                let state = cx.update(|cx| view.read(cx).downloads.state(key).cloned());
+                if !matches!(state, Some(crate::downloads::DownloadState::Saving(_))) {
+                    return state;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            cx.update(|cx| view.read(cx).downloads.state(key).cloned())
+        };
+
+        assert_eq!(
+            wait_settled(cx, &key),
+            Some(crate::downloads::DownloadState::Saved(target.clone()))
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"personal-attachment-bytes"
+        );
+
+        // Non-AMS links on personal accounts report an unsupported-link reason, not "not connected".
+        let unsupported_url = "https://1drv.ms/b/s!example";
+        let unsupported_key = DownloadKey::new("19:personal@thread.v2", "m2", unsupported_url);
+        let unsupported_target = directory.path().join("other.pdf");
+        let unsupported_card = FileCard {
+            name: "other.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: None,
+            size: None,
+            open_url: unsupported_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    unsupported_key.clone(),
+                    unsupported_card,
+                    DownloadSource::Share,
+                    unsupported_target.clone(),
+                    cx,
+                );
+            });
+        });
+        match wait_settled(cx, &unsupported_key) {
+            Some(crate::downloads::DownloadState::Failed(reason)) => {
+                assert_ne!(reason, tr("conversation.notice.not_connected"));
+                assert!(reason.contains("personal accounts"), "{reason}");
+                assert!(!reason.contains("unexpected service answer"), "{reason}");
+            }
+            other => panic!("expected Failed for non-AMS personal link, got {other:?}"),
+        }
+        assert!(!unsupported_target.exists());
+
+        // File library downloads fail cleanly without creating a target file on personal accounts.
+        let library_key = DownloadKey::new("19:personal@thread.v2", "m2-lib", ams_url);
+        let library_target = directory.path().join("library.pdf");
+        let library_card = FileCard {
+            name: "library.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: ams_url.into(),
+        };
+        let library_file = teams_core::LibraryFile {
+            drive_id: "drive-1".into(),
+            item_id: "item-1".into(),
+            name: "library.pdf".into(),
+            size: 12,
+            cached_url: None,
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    library_key.clone(),
+                    library_card,
+                    DownloadSource::Library(library_file),
+                    library_target.clone(),
+                    cx,
+                );
+            });
+        });
+        match wait_settled(cx, &library_key) {
+            Some(crate::downloads::DownloadState::Failed(reason)) => {
+                assert!(reason.contains("file library downloads"), "{reason}");
+            }
+            other => panic!("expected Failed for personal library download, got {other:?}"),
+        }
+        assert!(!library_target.exists());
+
+        // A 404 AMS response fails and cleans up its temporary .part file.
+        let missing_url = "https://eu-api.asm.skype.com/v1/objects/missing-object/views/original";
+        let missing_key = DownloadKey::new("19:personal@thread.v2", "m2-404", missing_url);
+        let missing_target = directory.path().join("missing.pdf");
+        let missing_card = FileCard {
+            name: "missing.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: missing_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    missing_key.clone(),
+                    missing_card,
+                    DownloadSource::Share,
+                    missing_target.clone(),
+                    cx,
+                );
+            });
+        });
+        assert!(matches!(
+            wait_settled(cx, &missing_key),
+            Some(crate::downloads::DownloadState::Failed(_))
+        ));
+        assert!(!missing_target.exists());
+        assert!(
+            std::fs::read_dir(directory.path())
+                .unwrap()
+                .filter_map(Result::ok)
+                .all(|entry| !entry.file_name().to_string_lossy().ends_with(".part")),
+            "failed personal download must not leave a .part file behind"
+        );
+
+        // When neither work engine nor personal session is connected, "not connected" stays.
+        cx.update(|cx| app.update(cx, |state, _| state.personal_session = None));
+        let disconnected_key = DownloadKey::new("19:personal@thread.v2", "m3", ams_url);
+        let disconnected_card = FileCard {
+            name: "offline.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: None,
+            size: None,
+            open_url: ams_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    disconnected_key.clone(),
+                    disconnected_card,
+                    DownloadSource::Share,
+                    directory.path().join("offline.pdf"),
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| view.read(cx).downloads.state(&disconnected_key).cloned()),
+            Some(crate::downloads::DownloadState::Failed(tr(
+                "conversation.notice.not_connected"
+            )))
+        );
     }
 }

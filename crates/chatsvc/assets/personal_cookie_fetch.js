@@ -266,7 +266,16 @@ try {
     response = await fetch(args.url, built.init);
   }
   if (args.binary && response.ok) {
+    if (args.maxBytes) {
+      const length = Number(response.headers.get("Content-Length"));
+      if (Number.isFinite(length) && length > args.maxBytes) {
+        return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+      }
+    }
     const blob = await response.blob();
+    if (args.maxBytes && blob.size > args.maxBytes) {
+      return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+    }
     const base64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
