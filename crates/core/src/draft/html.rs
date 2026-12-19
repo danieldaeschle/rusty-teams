@@ -512,6 +512,8 @@ struct Scans {
     scheme_end: NextMatch,
     /// A character an autolink keeps at its end: not trailing punctuation or `)`.
     kept_at_end: NextMatch,
+    /// Where the last link URL that `link_url` refused starts.
+    refused_url: Option<usize>,
 }
 
 /// A bare URL at `at` that `link_url` is sure to refuse, found without scanning its whole
@@ -592,10 +594,19 @@ fn inline_at<'a>(
         if url_end == url_start || !source[url_end..].starts_with(')') {
             return None;
         }
+        // Openers sharing a label end share the URL too: one that `link_url` refused is not
+        // checked again for each of them.
+        if scans.refused_url == Some(url_start) {
+            return None;
+        }
+        let Some(url) = link_url(&source[url_start..url_end]) else {
+            scans.refused_url = Some(url_start);
+            return None;
+        };
         return Some((
             &source[label_start..label_end],
             url_end + 1 - at,
-            MarkKind::Link(link_url(&source[url_start..url_end])?),
+            MarkKind::Link(url),
         ));
     }
     for (marker, kind) in [("**", MarkKind::Bold), ("~~", MarkKind::Strike)] {
