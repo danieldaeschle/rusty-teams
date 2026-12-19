@@ -13,7 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::outcomes::{OutcomeKind, Outcomes, UnseenOutcome};
-use crate::policy::AgentPolicy;
+use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{MeetingDraft, ReactionInfo};
 
 const EVENT_CAPACITY: usize = 1000;
@@ -312,15 +312,41 @@ pub enum EventKind {
     },
 }
 
+fn conversation_kind(store: &Store, conversation_id: &str) -> Option<ConversationKind> {
+    if let Ok(Some(chat)) = store.chat(conversation_id) {
+        return Some(if chat.kind.eq_ignore_ascii_case("meeting") {
+            ConversationKind::Meeting
+        } else {
+            ConversationKind::Chat
+        });
+    }
+    if let Ok(Some(_)) = store.channel(conversation_id) {
+        return Some(ConversationKind::Channel);
+    }
+    None
+}
+
+fn conversation_readable(store: &Store, policy: &AgentPolicy, conversation_id: &str) -> bool {
+    if !policy.enabled {
+        return false;
+    }
+    match conversation_kind(store, conversation_id) {
+        Some(kind) => policy.can_read(kind, conversation_id),
+        // Conversations not yet cached keep the older union check; known chats and channels use
+        // their actual kind so channels=All cannot expose a denied chat (and vice versa).
+        None => policy.can_read_any_kind(conversation_id),
+    }
+}
+
 impl EventKind {
-    fn visible(&self, policy: &AgentPolicy) -> bool {
+    fn visible(&self, store: &Store, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
             } => policy.enabled,
-            other => policy.can_read_any_kind(other.conversation_id()),
+            other => conversation_readable(store, policy, other.conversation_id()),
         }
     }
 
@@ -1436,7 +1462,7 @@ impl AgentHub {
             .events
             .iter()
             .filter(|event| event.seq > since)
-            .filter(|event| event.kind.visible(&policy))
+            .filter(|event| event.kind.visible(&self.store, &policy))
             .cloned()
             .collect();
         (events, state.last_seq.max(since), dropped)
@@ -1449,12 +1475,18 @@ impl AgentHub {
         if meeting_events {
             return policy.can_organize_meetings();
         }
-        conversation_id.map_or(policy.enabled, |id| policy.can_read_any_kind(id))
+        conversation_id.map_or(policy.enabled, |id| {
+            conversation_readable(&self.store, &policy, id)
+        })
     }
 
     /// Whether one conversation is readable under the current policy.
     pub fn conversation_authorized(&self, conversation_id: &str) -> bool {
-        effective_policy(&self.lock()).can_read_any_kind(conversation_id)
+        conversation_readable(
+            &self.store,
+            &effective_policy(&self.lock()),
+            conversation_id,
+        )
     }
 
     pub async fn wait_events(&self, since: Option<u64>, timeout: Duration) -> (Vec<Event>, u64) {
@@ -1571,7 +1603,7 @@ impl AgentHub {
             .events
             .iter()
             .filter(|event| event.seq > cursor)
-            .filter(|event| event.kind.visible(&policy))
+            .filter(|event| event.kind.visible(&self.store, &policy))
             .filter(|event| match (&event.kind, writers) {
                 (
                     EventKind::ProposalResolved {
