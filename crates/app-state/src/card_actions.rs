@@ -80,6 +80,8 @@ impl AppState {
         let (conversation_id, message_id) =
             (scope.conversation_id.clone(), scope.message_id.clone());
         Some(runtime::spawn(async move {
+            // Read before the call: a refresh of the chat's apps meanwhile must not drop the app's domain list.
+            let invoked = engine.card_app(&conversation_id, &message_id).await.ok();
             let outcome = match task {
                 CardTask::Action(action) => {
                     engine
@@ -93,7 +95,10 @@ impl AppState {
                 }
             }
             .map_err(|error| short_reason(&error.to_string()))?;
-            let app = engine.card_app(&conversation_id, &message_id).await.ok();
+            let app = match invoked {
+                Some(app) => Some(app),
+                None => engine.card_app(&conversation_id, &message_id).await.ok(),
+            };
             Ok((outcome, app))
         }))
     }
@@ -518,6 +523,7 @@ mod tests {
         teams_core::ChatApp {
             app_id: id.into(),
             name: name.into(),
+            short_description: None,
             bot_ids: bot_ids.iter().map(|bot| (*bot).into()).collect(),
             small_image_url: None,
             accent_color: None,

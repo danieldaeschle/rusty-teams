@@ -650,19 +650,18 @@ impl SpanLines<'_> {
                     self.append(&label, kind, marks);
                     if !self.mention_info.is_empty()
                         && let Some(id) = id.as_deref().and_then(|id| id.parse::<i64>().ok())
-                        && let Some(user) = self
-                            .mention_info
-                            .iter()
-                            .find(|info| info.id == Some(id))
-                            .and_then(|info| info.user_id.as_deref())
+                        && let Some(info) =
+                            self.mention_info.iter().find(|info| info.id == Some(id))
+                        && let Some(input) = info
+                            .user_id
+                            .as_deref()
+                            .map(|user| MentionInput::user(user, name))
+                            .or_else(|| info.bot_id().map(|bot| MentionInput::bot(bot, None, name)))
                         && let Some(line) = self.lines.last()
                         && let Some(before) = line.content.strip_suffix(&label)
                     {
-                        self.mentions.push((
-                            self.lines.len() - 1,
-                            before.len(),
-                            MentionInput::user(user, name),
-                        ));
+                        self.mentions
+                            .push((self.lines.len() - 1, before.len(), input));
                     }
                 }
                 Span::Rule if *kind == LineKind::Text => {
@@ -885,8 +884,8 @@ impl Draft {
         Draft::from_lines(&builder.finish())
     }
 
-    /// Resolve mentions while `<at>` spans are still distinct from literal `@name`s.
-    pub fn from_spans_with_user_mentions(
+    /// Resolve user and bot mentions while `<at>` spans are still distinct from literal `@name`s.
+    pub fn from_spans_with_mentions(
         spans: &[Span],
         infos: &[MentionInfo],
     ) -> (Draft, Vec<MentionInput>) {

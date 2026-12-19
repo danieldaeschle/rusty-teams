@@ -99,6 +99,17 @@ impl MentionInput {
             text: text.to_owned(),
         }
     }
+
+    pub fn bot(bot_id: &str, app_id: Option<&str>, text: &str) -> Self {
+        MentionInput {
+            occurrence: None,
+            target: MentionTarget::Bot {
+                bot_id: bot_id.to_owned(),
+                app_id: app_id.map(str::to_owned),
+            },
+            text: text.to_owned(),
+        }
+    }
 }
 
 fn same_char(expected: char, actual: char, ignore_case: bool) -> bool {
@@ -343,7 +354,7 @@ pub(crate) fn ensure_allowed_in_chat(inputs: &[MentionInput]) -> Result<()> {
     if inputs.iter().any(|input| {
         !matches!(
             input.target,
-            MentionTarget::User { .. } | MentionTarget::Everyone { .. }
+            MentionTarget::User { .. } | MentionTarget::Everyone { .. } | MentionTarget::Bot { .. }
         )
     }) {
         return Err(Error::Unsupported(
@@ -590,8 +601,9 @@ mod tests {
     }
 
     #[test]
-    fn chats_only_take_user_mentions() {
+    fn chats_take_no_team_or_tag_mentions() {
         assert!(ensure_allowed_in_chat(&[MentionInput::user("u", "A")]).is_ok());
+        assert!(ensure_allowed_in_chat(&[MentionInput::bot("b", None, "Wiki")]).is_ok());
         assert!(ensure_allowed_in_chat(&[MentionInput::everyone("19:g", "Everyone")]).is_ok());
         assert!(ensure_allowed_in_chat(&[MentionInput::team("t", "Squad")]).is_err());
         assert!(ensure_allowed_in_chat(&[MentionInput::tag("tag-1", "Design")]).is_err());

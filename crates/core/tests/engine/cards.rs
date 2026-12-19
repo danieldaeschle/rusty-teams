@@ -7,10 +7,11 @@ use teams_core::SyncEngine;
 use super::common::*;
 
 const BOT_GUID: &str = "0000aaaa-0000-0000-0000-000000000001";
-fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::ChatApp {
+pub(crate) fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::ChatApp {
     chatsvc::ChatApp {
         app_id: app_id.to_owned(),
         name: name.to_owned(),
+        short_description: None,
         bot_ids: bot_ids.iter().map(|bot| (*bot).to_owned()).collect(),
         small_image_url: None,
         accent_color: None,

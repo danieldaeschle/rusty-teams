@@ -1,17 +1,26 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use graph::{Tag, User};
+use chatsvc::{ChatApp, bot_guid};
+use graph::{MentionTarget, Tag, User};
+use store::is_bot_id;
 
 use crate::engine::{Conversation, META_USER_ID, SyncEngine};
 use crate::error::Result;
+use crate::mentions::MentionInput;
+use crate::receipts::locked;
 use crate::remote::Remote;
+use crate::scheduled::NOTES_CHAT_ID;
 
 const DIRECTORY_CACHE_TTL: Duration = Duration::from_secs(300);
 const DIRECTORY_CACHE_MAX_QUERIES: usize = 64;
 const DIRECTORY_MIN_QUERY_CHARS: usize = 2;
 const RECENT_SENDERS_SCANNED: usize = 200;
 const TAG_CACHE_TTL: Duration = Duration::from_secs(300);
+/// People must not wait long for the list of apps on a slow connection.
+const CHAT_APPS_TIMEOUT: Duration = Duration::from_secs(3);
+const CHAT_APPS_TTL: Duration = Duration::from_secs(300);
+const CHAT_APPS_RETRY: Duration = Duration::from_secs(30);
 const GROUP_CHAT_KIND: &str = "group";
 pub const EVERYONE_MENTION_TEXT: &str = "Everyone";
 
@@ -49,6 +58,13 @@ pub enum MentionCandidate {
         name: String,
         member_count: Option<u32>,
     },
+    Bot {
+        bot_id: String,
+        app_id: String,
+        name: String,
+        description: Option<String>,
+        icon_url: Option<String>,
+    },
 }
 
 impl MentionCandidate {
@@ -57,7 +73,8 @@ impl MentionCandidate {
             MentionCandidate::Person(person) => &person.display_name,
             MentionCandidate::Channel { name, .. }
             | MentionCandidate::Team { name, .. }
-            | MentionCandidate::Tag { name, .. } => name,
+            | MentionCandidate::Tag { name, .. }
+            | MentionCandidate::Bot { name, .. } => name,
             MentionCandidate::Everyone { .. } => EVERYONE_MENTION_TEXT,
         }
     }
@@ -76,6 +93,12 @@ impl MentionCandidate {
                 crate::MentionInput::everyone(chat_id, EVERYONE_MENTION_TEXT)
             }
             MentionCandidate::Tag { tag_id, name, .. } => crate::MentionInput::tag(tag_id, name),
+            MentionCandidate::Bot {
+                bot_id,
+                app_id,
+                name,
+                ..
+            } => crate::MentionInput::bot(bot_id, Some(app_id), name),
         }
     }
 }
@@ -149,8 +172,8 @@ impl<R: Remote> SyncEngine<R> {
         tags
     }
 
-    /// Autocomplete for `@`: Everyone in a group chat, members of the conversation, then (channels) the channel,
-    /// its team and the team's tags, then the directory. A failing tag or directory lookup still returns the local part.
+    /// Autocomplete for `@`: the chat's bots, Everyone in a group chat and the members by how well they match, then (channels) the channel,
+    /// its team and the team's tags, then the directory. A failing app, tag or directory lookup still returns the local part.
     pub async fn mention_candidates(
         &self,
         conversation_id: &str,
@@ -162,15 +185,23 @@ impl<R: Remote> SyncEngine<R> {
         let my_user_id = self.store.meta(META_USER_ID)?.unwrap_or_default();
         let mut seen: HashSet<String> = HashSet::from([my_user_id]);
 
-        let mut candidates: Vec<MentionCandidate> =
-            ranked(self.everyone_entry(conversation_id)?.into_iter(), &query);
-        candidates.extend(ranked(
-            self.local_people(conversation_id)?
-                .into_iter()
-                .filter(|person| seen.insert(person.user_id.clone()))
-                .map(MentionCandidate::Person),
+        let apps = match conversation {
+            Conversation::Chat => self.mentionable_apps(conversation_id).await,
+            Conversation::Channel { .. } => Vec::new(),
+        };
+        // A bot member, such as the partner of a 1:1 bot chat, is mentioned only as a bot.
+        let people = self
+            .local_people(conversation_id)?
+            .into_iter()
+            .filter(|person| !is_bot_id(&person.user_id) && seen.insert(person.user_id.clone()))
+            .map(MentionCandidate::Person);
+        let mut candidates = ranked(
+            apps.iter()
+                .filter_map(bot_candidate)
+                .chain(self.everyone_entry(conversation_id)?)
+                .chain(people),
             &query,
-        ));
+        );
         if let Conversation::Channel { team_id } = &conversation {
             candidates.extend(ranked(
                 self.scope_entries(conversation_id, team_id)?,
@@ -199,6 +230,105 @@ impl<R: Remote> SyncEngine<R> {
         }
         candidates.truncate(limit);
         Ok(candidates)
+    }
+
+    /// The `@` picker shows the known list at once; `refresh_chat_apps` keeps it current.
+    /// Only a chat without a list yet waits for the lookup.
+    async fn mentionable_apps(&self, chat_id: &str) -> Vec<ChatApp> {
+        if chat_id == NOTES_CHAT_ID {
+            return Vec::new();
+        }
+        if let Some(apps) = locked(&self.chat_apps).get(chat_id).cloned() {
+            return apps;
+        }
+        self.read_chat_apps(chat_id).await;
+        locked(&self.chat_apps)
+            .get(chat_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Reads a chat's apps again once they are due, so an app added to the chat shows up.
+    /// The composer starts it in the background when the `@` picker opens. True when the list changed.
+    pub async fn refresh_chat_apps(&self, chat_id: &str) -> bool {
+        chat_id != NOTES_CHAT_ID
+            && matches!(self.resolve_stored(chat_id), Ok(Conversation::Chat))
+            && self.read_chat_apps(chat_id).await
+    }
+
+    /// A failed or slow lookup keeps the last known list and is tried again sooner. True when the list changed.
+    async fn read_chat_apps(&self, chat_id: &str) -> bool {
+        let slot = locked(&self.chat_apps_due)
+            .entry(chat_id.to_owned())
+            .or_default()
+            .clone();
+        // Held during the lookup: a caller that comes meanwhile waits for the same answer instead of asking again.
+        let mut due = slot.lock().await;
+        if due.is_some_and(|due| due > tokio::time::Instant::now()) {
+            return false;
+        }
+        let lookup = tokio::time::timeout(CHAT_APPS_TIMEOUT, self.chat_and_member_apps(chat_id));
+        let (wait, changed) = match lookup.await {
+            Ok(Ok(apps)) => {
+                let previous = locked(&self.chat_apps).insert(chat_id.to_owned(), apps.clone());
+                (CHAT_APPS_TTL, previous.as_ref() != Some(&apps))
+            }
+            _ => (CHAT_APPS_RETRY, false),
+        };
+        *due = Some(tokio::time::Instant::now() + wait);
+        changed
+    }
+
+    /// A bot member can be missing from the chat's app list; the user's own apps may know it.
+    async fn chat_and_member_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
+        let mut apps = self.remote.chat_apps(chat_id).await?;
+        let unmatched: Vec<String> = self
+            .local_people(chat_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|person| person.user_id)
+            .filter(|user_id| is_bot_id(user_id) && !apps.iter().any(|app| app.has_bot(user_id)))
+            .collect();
+        if !unmatched.is_empty()
+            && let Ok(user_apps) = self.user_apps().await
+        {
+            apps.extend(
+                user_apps
+                    .iter()
+                    .filter(|app| unmatched.iter().any(|bot_id| app.has_bot(bot_id)))
+                    .cloned(),
+            );
+        }
+        Ok(apps)
+    }
+
+    /// A stored message does not keep the app id of a bot mention, and Teams sends it.
+    pub(crate) async fn with_bot_app_ids(
+        &self,
+        chat_id: &str,
+        mentions: &[MentionInput],
+    ) -> Vec<MentionInput> {
+        let mut mentions = mentions.to_vec();
+        if mentions
+            .iter()
+            .any(|mention| matches!(mention.target, MentionTarget::Bot { app_id: None, .. }))
+        {
+            // An agent added since the list was read is found once it is due again.
+            self.refresh_chat_apps(chat_id).await;
+        }
+        for mention in &mut mentions {
+            if let MentionTarget::Bot { bot_id, app_id } = &mut mention.target
+                && app_id.is_none()
+            {
+                *app_id = self
+                    .mentionable_apps(chat_id)
+                    .await
+                    .into_iter()
+                    .find(|app| app.has_bot(bot_id))
+                    .map(|app| app.app_id);
+            }
+        }
+        mentions
     }
 
     fn local_people(&self, conversation_id: &str) -> Result<Vec<PersonCandidate>> {
@@ -297,6 +427,17 @@ fn unlisted_ids(roster_user_ids: Vec<String>, members: &[store::MemberRecord]) -
                 .any(|record| record.user_id.as_deref() == Some(user_id))
         })
         .collect()
+}
+
+/// `None` for an app without a bot, such as one that only adds a tab.
+fn bot_candidate(app: &ChatApp) -> Option<MentionCandidate> {
+    Some(MentionCandidate::Bot {
+        bot_id: bot_guid(app.bot_ids.first()?).to_owned(),
+        app_id: app.app_id.clone(),
+        name: app.name.clone(),
+        description: app.short_description.clone(),
+        icon_url: app.small_image_url.clone(),
+    })
 }
 
 fn tag_candidate(tag: Tag) -> MentionCandidate {

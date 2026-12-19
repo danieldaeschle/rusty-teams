@@ -9,10 +9,10 @@ use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
     AdaptiveCard, AnnouncementBanner, CallEvent, CallPhase, Draft, FileCard, ForwardHeader,
-    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, ReactionInfo, Span, adaptive_cards,
-    attachments, call_event, card_texts, files, forwarded_texts, forwards, images, is_forwarded,
-    jumbo_emoji, link_preview, linked_message_spans_with, meeting_link_in_html, message_spans,
-    quotes, reactions, readable_text, translated_spans,
+    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo, Span,
+    adaptive_cards, attachments, call_event, card_texts, files, forwarded_texts, forwards, images,
+    is_forwarded, jumbo_emoji, link_preview, linked_message_spans_with, meeting_link_in_html,
+    message_spans, quotes, reactions, readable_text, translated_spans,
 };
 
 pub use crate::call_rows::{
@@ -639,6 +639,15 @@ pub fn message_draft(record: &MessageRecord) -> Draft {
         .filter(|span| !matches!(span, Span::Quote { .. }))
         .collect();
     Draft::from_spans(&own_spans).trimmed()
+}
+
+/// `message_draft` with its user and bot mentions, each tied to its own place in the text.
+pub fn message_draft_with_mentions(record: &MessageRecord) -> (Draft, Vec<MentionInput>) {
+    let own_spans: Vec<Span> = message_spans(record)
+        .into_iter()
+        .filter(|span| !matches!(span, Span::Quote { .. }))
+        .collect();
+    Draft::from_spans_with_mentions(&own_spans, &teams_core::mentions(record))
 }
 
 pub fn reply_excerpt(record: &MessageRecord) -> String {

@@ -11,8 +11,9 @@ use super::POPUP_PADDING;
 use super::POPUP_ROW_HEIGHT;
 use super::POPUP_WIDTH;
 
-use super::super::avatar::{person_avatar, square_avatar};
+use super::super::avatar::{bot_avatar, person_avatar, square_avatar};
 use super::super::widgets::symbol;
+use crate::card_state::BotIdentity;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::runtime;
@@ -62,6 +63,7 @@ fn candidate_subtitle(candidate: &MentionCandidate) -> String {
         MentionCandidate::Channel { .. } => tr("composer.mention.channel"),
         MentionCandidate::Team { .. } => tr("composer.mention.team"),
         MentionCandidate::Tag { .. } => tr("composer.mention.tag"),
+        MentionCandidate::Bot { description, .. } => description.clone().unwrap_or_default(),
         MentionCandidate::Everyone { .. } => String::new(),
     }
 }
@@ -74,6 +76,22 @@ fn candidate_avatar(candidate: &MentionCandidate, directory: &Directory) -> AnyE
         }
         MentionCandidate::Everyone { .. } => symbol_avatar("group", 28., 14.),
         MentionCandidate::Tag { .. } => symbol_avatar("tag", 28., 7.),
+        // An AMS icon needs the account: the stored bot avatar, fetched with it, shows instead.
+        MentionCandidate::Bot {
+            bot_id, icon_url, ..
+        } => match icon_url
+            .clone()
+            .filter(|url| !chatsvc::is_ams_object_url(url))
+        {
+            Some(url) => bot_avatar(
+                &BotIdentity {
+                    name: name.to_owned(),
+                    icon_url: Some(url),
+                },
+                28.,
+            ),
+            None => person_avatar(directory, Some(&chatsvc::bot_mri(bot_id)), name, 28.),
+        },
         other => square_avatar(name, candidate_key(other), 28., 7.).into_any_element(),
     }
 }
@@ -98,6 +116,7 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
         MentionCandidate::Team { team_id, .. } => team_id,
         MentionCandidate::Everyone { chat_id } => chat_id,
         MentionCandidate::Tag { tag_id, .. } => tag_id,
+        MentionCandidate::Bot { bot_id, .. } => bot_id,
     }
 }
 
@@ -146,6 +165,32 @@ impl Composer {
         let Some(engine) = engine else {
             return;
         };
+        // The picker shows the known agents now; a changed list asks again for the same query.
+        let refreshed = runtime::spawn({
+            let engine = engine.clone();
+            let conversation_id = conversation_id.clone();
+            async move { engine.refresh_chat_apps(&conversation_id).await }
+        });
+        {
+            let query = query.clone();
+            let conversation_id = conversation_id.clone();
+            cx.spawn(async move |this, cx| {
+                if let Ok(true) = refreshed.await {
+                    this.update(cx, |this, cx| {
+                        let still_open = this.conversation_id.as_deref() == Some(&conversation_id)
+                            && this
+                                .popup
+                                .as_ref()
+                                .is_some_and(|popup| popup.query == query);
+                        if still_open {
+                            this.request_candidates(query, cx);
+                        }
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
         self.lookup = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MENTION_DEBOUNCE).await;
             let task_query = query.clone();
@@ -169,7 +214,22 @@ impl Composer {
         let Some(popup) = self.popup.as_mut().filter(|popup| popup.query == query) else {
             return;
         };
+        let bot_avatars: Vec<String> = candidates
+            .iter()
+            .filter_map(|candidate| match candidate {
+                MentionCandidate::Bot {
+                    bot_id, icon_url, ..
+                } if icon_url.as_deref().is_none_or(chatsvc::is_ams_object_url) => {
+                    Some(chatsvc::bot_mri(bot_id))
+                }
+                _ => None,
+            })
+            .collect();
         popup.candidates = candidates;
+        if !bot_avatars.is_empty() {
+            self.app
+                .update(cx, |state, cx| state.request_avatars(bot_avatars, cx));
+        }
         popup.highlighted = 0;
         cx.notify();
     }
