@@ -81,6 +81,8 @@ pub struct Member {
     pub muted: bool,
     pub server_muted: bool,
     pub in_lobby: bool,
+    pub(crate) joined: bool,
+    pub(crate) membership_since: u64,
     pub audio_sources: Vec<u32>,
     pub video_source: Option<u32>,
     pub screen_source: Option<u32>,
@@ -240,6 +242,20 @@ impl Roster {
         snapshot["sequenceNumber"]
             .as_u64()
             .is_some_and(|seq| self.snapshot_sequence.is_none_or(|floor| seq > floor))
+    }
+
+    pub(crate) fn retain_preview_members(&mut self, keep: impl Fn(&Member) -> bool) {
+        self.members.retain(|member| {
+            if keep(member) {
+                return true;
+            }
+            // A delayed delta must not restore a name invalidated by a headcount.
+            if member.version > 0 {
+                self.departed_versions
+                    .insert(member.mri.clone(), member.version);
+            }
+            false
+        });
     }
 
     /// A conversation answer lists everyone present; deltas only ever name who changed.
@@ -499,6 +515,13 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .iter()
             .any(|endpoint| endpoint_server_muted(endpoint))
     };
+    // A roster-only subscriber can have an endpoint without a call. A reduced
+    // roster can also omit endpoint information altogether.
+    let joined = if participant.get("endpoints").is_none() {
+        previous.is_none_or(|member| member.joined)
+    } else {
+        in_call.iter().any(|endpoint| live_endpoint(endpoint))
+    };
     let audio_sources = in_call
         .iter()
         .flat_map(|endpoint| audio_streams(endpoint))
@@ -514,6 +537,11 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         muted,
         server_muted,
         in_lobby,
+        joined,
+        // Metadata changes do not start a new stay, but lobby admission does.
+        membership_since: previous
+            .filter(|member| member.joined == joined)
+            .map_or(version, |member| member.membership_since),
         audio_sources,
         video_source: sending_source(&in_call, VIDEO),
         screen_source: sending_source(&in_call, SCREEN),
@@ -824,6 +852,20 @@ mod tests {
             json!({"ana":participant("Ana", 8, ACTIVE, false, 201)}),
         ));
         assert!(!roster.entries()[0].muted);
+    }
+
+    #[test]
+    fn live_rosters_do_not_infer_membership_from_preview_endpoints() {
+        let body = json!({"type":"MultiPartyEndpoint", "sequenceNumber":5, "participants":{
+            "subscriber":{"endpoints":{"ep":{}}},
+            "preheated":{"endpoints":{"ep":{"call":{}, "endpointState":{"endpointProperties":{"preheatProperties":1}}}}},
+            "waiting":{"state":"active", "endpoints":{"ep":{"lobby":{}}}}
+        }});
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&body);
+        roster.apply(&body);
+        assert_eq!(roster.entries().len(), 1);
+        assert_eq!(roster.lobby_mris(), ["waiting"]);
     }
 
     #[test]

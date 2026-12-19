@@ -1356,7 +1356,13 @@ mod frames {
                 }
                 if screen_name == "prejoin" {
                     let state = visual.update(|_, cx| cx.global::<AppHandle>().0.clone());
-                    visual.update(|_, cx| state.update(cx, |state, cx| state.cancel_prejoin(cx)));
+                    visual.update(|_, cx| {
+                        state.update(cx, |state, cx| {
+                            if let Some(pending) = &state.prejoin {
+                                state.cancel_prejoin(pending.id, cx);
+                            }
+                        })
+                    });
                 }
                 for (key, message) in found {
                     let full_key = format!("{screen_name}@{width}x{height}:{key}");
