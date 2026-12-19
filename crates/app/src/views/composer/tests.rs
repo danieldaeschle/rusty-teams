@@ -2960,6 +2960,294 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_meeting_chat_with_an_outsider_hides_the_attach_button(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use crate::views::attachment_tray::Destination;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        kind: "meeting".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(ATTACH_BUTTON_TAG).is_none());
+        composer.read_with(&visual, |composer, cx| {
+            assert_eq!(
+                composer.destination(cx),
+                Destination::ExternalChat,
+                "a dropped or pasted file still gets the reason"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_not_stored_yet_hides_the_attach_button_once_a_sync_finds_an_outsider(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use crate::views::attachment_tray::Destination;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("fresh".to_owned());
+                composer.app.update(cx, |app, _| app.sidebar.chats.clear());
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual.debug_bounds(ATTACH_BUTTON_TAG).is_some(),
+            "members are unknown until the sync stores the chat"
+        );
+        composer.update(&mut visual, |composer, cx| {
+            composer.app.update(cx, |app, cx| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "fresh".into(),
+                    members: vec![store::MemberRecord {
+                        user_id: Some("ann".into()),
+                        display_name: "Ann".into(),
+                    }],
+                    ..Default::default()
+                }];
+                app.directory.external.insert("ann".into(), None);
+                cx.emit(crate::app_state::AppEvent::Sidebar);
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(ATTACH_BUTTON_TAG).is_none());
+        composer.read_with(&visual, |composer, cx| {
+            assert_eq!(composer.destination(cx), Destination::ExternalChat);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_that_turns_external_closes_the_open_attach_menu(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        kind: "meeting".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                });
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual
+            .debug_bounds(ATTACH_BUTTON_TAG)
+            .expect("the attach button");
+        visual.simulate_click(button.center(), Default::default());
+        visual.run_until_parked();
+        assert!(composer.read_with(&visual, |composer, _| composer.attach_menu.open));
+        composer.update(&mut visual, |composer, cx| {
+            composer.app.update(cx, |app, cx| {
+                app.directory.external.insert("ann".into(), None);
+                cx.emit(crate::app_state::AppEvent::Sidebar);
+            })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let composer = composer.read(cx);
+            assert!(!composer.attach_menu.open);
+            assert!(
+                composer.has_focus(window, cx),
+                "the composer input gets the focus back"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_cloud_file_that_arrives_after_the_chat_turns_external_is_refused(cx: &mut TestAppContext) {
+        let (_, composer) = demo_composer(cx);
+        cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+                let file = teams_core::CloudFile {
+                    name: "plan.pdf".into(),
+                    size: 10,
+                    web_url: "https://contoso.sharepoint.com/plan.pdf".into(),
+                    drive_id: None,
+                    item_id: None,
+                    last_opened: None,
+                };
+                let reference = teams_core::FileReference {
+                    attachment_id: "a1".into(),
+                    content_url: file.web_url.clone(),
+                    name: file.name.clone(),
+                };
+                composer.accept_cloud_file(Some("left"), file.clone(), reference.clone(), cx);
+                assert!(composer.tray.items().is_empty());
+                assert_eq!(
+                    composer.tray.notice(),
+                    None,
+                    "a result for a chat left behind is dropped"
+                );
+                composer.accept_cloud_file(Some("mixed"), file, reference, cx);
+                assert!(composer.tray.items().is_empty());
+                assert_eq!(
+                    composer.tray.notice(),
+                    Some(crate::i18n::tr("attachments.files_external").as_str())
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_file_chip_goes_when_the_chat_turns_external_and_send_refuses_one_put_back(
+        cx: &mut TestAppContext,
+    ) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use super::super::ComposerEvent;
+        use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
+
+        let (handle, composer) = demo_composer(cx);
+        let submitted = Rc::new(Cell::new(false));
+        let add_file = |composer: &mut super::super::Composer| {
+            let id = composer.tray.add_pending(&["plan.pdf".to_owned()])[0];
+            composer.tray.finish_reading(
+                id,
+                LoadedFile::new(b"%PDF-1.7".to_vec()),
+                Destination::Chat,
+            );
+            composer.tray.finish_upload(id, UploadResult::Failed);
+        };
+        cx.update_window(handle, |_, _, cx| {
+            let seen = submitted.clone();
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if matches!(event, ComposerEvent::Submit(_)) {
+                    seen.set(true);
+                }
+            })
+            .detach();
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                });
+                add_file(composer);
+                composer.app.update(cx, |app, cx| {
+                    app.directory.external.insert("ann".into(), None);
+                    cx.emit(crate::app_state::AppEvent::Directory);
+                });
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                assert!(composer.tray.items().is_empty(), "the chip is gone");
+                assert_eq!(
+                    composer.tray.notice(),
+                    Some(crate::i18n::tr("attachments.files_external").as_str())
+                );
+                add_file(composer);
+                composer.submit_current(window, cx);
+                assert!(composer.tray.items().is_empty());
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!submitted.get(), "nothing is sent while a file was refused");
+    }
+
+    #[gpui_kit::test]
+    fn retrying_a_failed_file_in_a_chat_with_outsiders_removes_it(cx: &mut TestAppContext) {
+        use crate::views::attachment_tray::{Destination, LoadedFile, UploadResult};
+        use gpui_kit::VisualTestContext;
+
+        let (handle, composer) = demo_composer(cx);
+        let id = cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("mixed".to_owned());
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+                let id = composer.tray.add_pending(&["plan.pdf".to_owned()])[0];
+                composer.tray.finish_reading(
+                    id,
+                    LoadedFile::new(b"%PDF-1.7".to_vec()),
+                    Destination::Chat,
+                );
+                composer.tray.finish_upload(id, UploadResult::Failed);
+                assert!(composer.tray.blocks_send());
+                id
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.retry_attachment(id, window, cx);
+            assert!(
+                composer.tray.items().is_empty(),
+                "the failed file no longer blocks Send"
+            );
+            assert_eq!(
+                composer.tray.notice(),
+                Some(crate::i18n::tr("attachments.files_external").as_str())
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let mut html = String::from("<p><b>Header</b>");

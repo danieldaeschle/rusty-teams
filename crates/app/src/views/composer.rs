@@ -1343,6 +1343,10 @@ impl Composer {
         if self.scheduling.is_some() && self.scheduling_for == self.conversation_id {
             return;
         }
+        if self.files_refused(cx) && self.drop_refused_files(cx) {
+            cx.notify();
+            return;
+        }
         let was_editing = self.editing.is_some();
         let Some(outgoing) = self.outgoing(cx) else {
             return;

@@ -24,6 +24,7 @@ use crate::views::widgets::symbol;
 pub const ATTACH_BUTTON_TAG: &str = "composer/actions/attach";
 pub const ATTACH_MENU_TAG: &str = "composer/attach-menu";
 const BUTTON_LABEL: &str = "composer.attach.button";
+pub(super) const FILES_EXTERNAL: &str = "attachments.files_external";
 const SEARCH_PLACEHOLDER: &str = "composer.attach.search";
 const RECENT_TITLE: &str = "composer.attach.recent";
 const RESULTS_TITLE: &str = "composer.attach.results";
@@ -181,6 +182,38 @@ impl Composer {
         true
     }
 
+    /// A sync can make the open chat external; its file pickers and file chips then go.
+    pub(super) fn follow_files_refusal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.files_refused(cx) {
+            return;
+        }
+        let mut changed = self.close_attach_menu(window, cx);
+        if self.cloud_picker.take().is_some() {
+            self.focus(window, cx);
+            changed = true;
+        }
+        if self.drop_refused_files(cx) || changed {
+            cx.notify();
+        }
+    }
+
+    /// Removes file chips, which this chat cannot take, and says why.
+    pub(super) fn drop_refused_files(&mut self, cx: &mut Context<Self>) -> bool {
+        let (ids, uploaded) = self.tray.take_files();
+        if ids.is_empty() {
+            return false;
+        }
+        for id in ids {
+            if let Some(upload) = self.uploads.remove(&id) {
+                upload.cancel();
+            }
+        }
+        self.discard_uploaded(uploaded, cx);
+        self.tray.set_notice(tr(FILES_EXTERNAL));
+        self.schedule_draft_save(cx);
+        true
+    }
+
     fn attach_search_input(
         &mut self,
         window: &mut Window,
@@ -293,8 +326,8 @@ impl Composer {
                 content_url: file.web_url.clone(),
                 name: file.name.clone(),
             };
-            self.tray.add_cloud_file(file.name, file.size, reference);
-            self.schedule_draft_save(cx);
+            let chat = self.conversation_id.clone();
+            self.accept_cloud_file(chat.as_deref(), file, reference, cx);
             cx.notify();
             return;
         }
@@ -304,6 +337,7 @@ impl Composer {
             return;
         };
         let task_file = file.clone();
+        let chat = conversation_id.clone();
         let receiver =
             runtime::spawn(
                 async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
@@ -312,10 +346,7 @@ impl Composer {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
                 match attached {
-                    Ok(Ok(reference)) => {
-                        this.tray.add_cloud_file(file.name, file.size, reference);
-                        this.schedule_draft_save(cx);
-                    }
+                    Ok(Ok(reference)) => this.accept_cloud_file(Some(&chat), file, reference, cx),
                     _ => this.tray.set_notice(tr_with(
                         "composer.attach.attach_failed",
                         &[("name", file.name.as_str())],
@@ -326,6 +357,25 @@ impl Composer {
             .ok();
         })
         .detach();
+    }
+
+    /// The chat may have changed, or turned external, while the cloud request ran.
+    pub(super) fn accept_cloud_file(
+        &mut self,
+        chat: Option<&str>,
+        file: CloudFile,
+        reference: FileReference,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conversation_id.as_deref() != chat {
+            return;
+        }
+        if self.files_refused(cx) {
+            self.tray.set_notice(tr(FILES_EXTERNAL));
+            return;
+        }
+        self.tray.add_cloud_file(file.name, file.size, reference);
+        self.schedule_draft_save(cx);
     }
 
     fn open_cloud_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
