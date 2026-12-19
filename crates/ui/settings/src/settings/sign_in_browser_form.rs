@@ -293,9 +293,14 @@ fn record_restart_failure(error: &std::io::Error) {
 }
 
 pub(super) fn restart_app(cx: &mut App) -> Result<(), std::io::Error> {
+    let open_link = cx
+        .try_global::<crate::app_state::AppHandle>()
+        .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
     let spawned = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
-            .args(app_base::start_flags::current_restart_arguments())
+            .args(app_base::start_flags::restart_arguments_with_link(
+                open_link.as_deref(),
+            ))
             .env(
                 app_base::updater::RELAUNCH_ENV,
                 std::process::id().to_string(),
