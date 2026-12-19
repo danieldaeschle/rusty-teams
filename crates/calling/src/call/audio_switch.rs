@@ -500,7 +500,16 @@ mod recording_tests {
     async fn meeting_hold_isolates_both_directions_and_restores_only_allowed_audio() {
         let factory = devices::shared_factory();
         let device = DeviceChoice::SystemDefault;
-        let track = || AudioSetup::start(&factory, AudioMode::Silence, 0., &device, &device);
+        let track = || {
+            AudioSetup::start(
+                &factory,
+                AudioMode::Silence,
+                0.,
+                &device,
+                &device,
+                Default::default(),
+            )
+        };
         let (mic, speaker, replacement, other) = (track(), track(), track(), track());
         let apply = |held, muted, no_audio| {
             meeting_audio(

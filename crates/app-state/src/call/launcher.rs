@@ -168,9 +168,22 @@ impl CallLauncher {
         if let CameraStart::Preview(binding) = camera {
             control.bind_preview_camera(binding);
         }
+        if let Some(engine) = self.engine() {
+            engine.start_call_on(spec, concurrent, start_camera, control);
+            return handle;
+        }
         let (ready, starts) = (self.engine.subscribe(), self.starts.clone());
         crate::runtime::handle().spawn(async move {
-            queue_outgoing(ready, &starts, READY_WAIT, spec, concurrent, start_camera, control).await
+            queue_outgoing(
+                ready,
+                &starts,
+                READY_WAIT,
+                spec,
+                concurrent,
+                start_camera,
+                control,
+            )
+            .await
         });
         handle
     }

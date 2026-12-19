@@ -116,6 +116,9 @@ impl AppState {
         self.call = Some(call);
         if meeting {
             self.follow_system_mic(cx);
+        } else {
+            // Only the consult call received mic settings changed during the consult.
+            self.send_call_command(CallCommand::SetMicSettings(self.call_mic));
         }
     }
 

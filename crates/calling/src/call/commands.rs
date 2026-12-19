@@ -65,7 +65,6 @@ fn stop_mixer_share(
             ),
             false,
             &mut s.software_audio,
-            s.mic_settings,
             control,
             timeline,
         );
@@ -94,7 +93,6 @@ pub(super) fn set_meeting_media_hold(
     }
     // The user's mute (including a server mute) survives Resume.
     s.local_hold = hold;
-    live.meeting_parked = hold;
     meeting_audio(
         hold,
         s.muted,
@@ -245,9 +243,10 @@ pub(super) async fn on_command(
         Some(
             CallCommand::SelectInput(_)
             | CallCommand::SelectOutput(_)
-            | CallCommand::SetMicSettings(_),
+            | CallCommand::SetMicSettings(_)
+            | CallCommand::SetShareSound(_),
         ) if s.is_meeting && s.local_hold => {
-            // Queued picker changes must not reconfigure the other meeting's ADM.
+            // Queued device or share-sound changes must not reconfigure the active meeting's ADM.
             control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
         }
         Some(CallCommand::Mute(mute)) if s.is_meeting && s.local_hold && !mute.target(s.muted) => {

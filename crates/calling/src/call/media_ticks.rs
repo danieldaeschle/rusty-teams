@@ -417,9 +417,6 @@ pub(super) fn refresh_devices(
             s.applied_output.as_ref(),
         );
     }
-    if resuming {
-        crate::noise_stage::apply_for_outgoing(s.mic_settings, s.software_audio.is_none());
-    }
     let wanted = software_wanted(
         s.mic_settings,
         s.share_sound_wanted,
@@ -441,7 +438,6 @@ pub(super) fn refresh_devices(
             wanted,
             true,
             &mut s.software_audio,
-            s.mic_settings,
             control,
             timeline,
         );
