@@ -254,7 +254,7 @@ impl TeamsSource for AppSource {
         Box::pin(async move {
             let engine = self.engine()?;
             let transcript = Transcripts::new(engine.remote().session())
-                .for_recording(
+                .for_chat_recording(
                     meeting_chat_id,
                     Recording {
                         url: recording.url,

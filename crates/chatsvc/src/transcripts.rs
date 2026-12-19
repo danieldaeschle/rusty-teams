@@ -75,6 +75,17 @@ impl<'a> Transcripts<'a> {
         self.for_recording(thread_id, recording).await
     }
 
+    /// The transcript of a recording the caller picked from its cache, once Teams still lets the
+    /// user read the meeting chat: the same check `for_meeting_chat` makes by reading it.
+    pub async fn for_chat_recording(
+        &self,
+        thread_id: &str,
+        recording: Recording,
+    ) -> Result<MeetingTranscript, TranscriptError> {
+        self.visit_message_pages(thread_id, |_| true).await?;
+        self.for_recording(thread_id, recording).await
+    }
+
     /// The transcript of one recording of the meeting chat. Access and transport errors stay
     /// errors; only a missing transcript is `NoTranscript`.
     pub async fn for_recording(
