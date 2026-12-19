@@ -73,6 +73,8 @@ impl Corner {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
+    /// Master switch: no toast, desktop notification, sound, flash, ring or reminder at all.
+    pub all_off: bool,
     pub account: NotificationAccountSettings,
     pub corner: Corner,
     pub flash: bool,
@@ -85,6 +87,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            all_off: false,
             account: NotificationAccountSettings::default(),
             corner: Corner::BottomRight,
             flash: true,
@@ -288,7 +291,8 @@ const SILENT: Decision = Decision {
 /// Teams lets urgent messages through Do not disturb ("You'll only get notifications for urgent messages and from your priority contacts").
 pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment) -> Decision {
     let urgent = incoming.is_urgent();
-    let suppressed = !alerts(&settings.account, incoming)
+    let suppressed = settings.all_off
+        || !alerts(&settings.account, incoming)
         || !channel_toasts(&settings.account, incoming)
         || environment.chat_in_foreground
         || environment.system_quiet
@@ -313,7 +317,8 @@ pub fn decide_proposal(
     desktop: DesktopNotifications,
     environment: Environment,
 ) -> Decision {
-    let suppressed = desktop == DesktopNotifications::Off
+    let suppressed = settings.all_off
+        || desktop == DesktopNotifications::Off
         || environment.chat_in_foreground
         || environment.system_quiet
         || environment.own_do_not_disturb
@@ -335,7 +340,9 @@ fn busy_allows_sound(settings: &Settings, busy: bool) -> bool {
 }
 
 pub fn ringtone_for(settings: &Settings, in_call: bool, busy: bool) -> Option<Ringtone> {
-    let audible = settings.sounds.call_and_meeting_sound && busy_allows_sound(settings, busy);
+    let audible = !settings.all_off
+        && settings.sounds.call_and_meeting_sound
+        && busy_allows_sound(settings, busy);
     audible.then_some(if in_call {
         Ringtone::Beep
     } else {
@@ -344,7 +351,7 @@ pub fn ringtone_for(settings: &Settings, in_call: bool, busy: bool) -> Option<Ri
 }
 
 pub fn meeting_start_sound(settings: &Settings, busy: bool) -> bool {
-    settings.sounds.call_and_meeting_sound && busy_allows_sound(settings, busy)
+    !settings.all_off && settings.sounds.call_and_meeting_sound && busy_allows_sound(settings, busy)
 }
 
 #[derive(Default)]
@@ -366,7 +373,7 @@ impl SoundThrottle {
 }
 
 pub fn should_flash(settings: &Settings, toast_shown: bool, window_active: bool) -> bool {
-    settings.flash && toast_shown && !window_active
+    !settings.all_off && settings.flash && toast_shown && !window_active
 }
 
 #[cfg(test)]
@@ -414,6 +421,26 @@ mod tests {
             ..Environment::default()
         };
         assert_eq!(decide(&Settings::default(), &incoming, paused), SILENT);
+    }
+
+    #[test]
+    fn turning_every_notification_off_silences_everything() {
+        let off = Settings {
+            all_off: true,
+            ..Settings::default()
+        };
+        let mut urgent = incoming(ChatKind::Direct);
+        urgent.importance = MessageImportance::Urgent;
+        assert_eq!(decide(&off, &urgent, Environment::default()), SILENT);
+        assert_eq!(decide(&off, &group(), Environment::default()), SILENT);
+        assert_eq!(
+            decide_proposal(&off, DesktopNotifications::On, Environment::default()),
+            SILENT
+        );
+        assert_eq!(ringtone_for(&off, false, false), None);
+        assert!(!meeting_start_sound(&off, false));
+        assert!(!should_flash(&off, true, false));
+        assert!(should_flash(&Settings::default(), true, false));
     }
 
     #[test]
