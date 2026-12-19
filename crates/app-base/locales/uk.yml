@@ -487,6 +487,7 @@ quit:
   always_ask: Завжди питати перед виходом
   hang_up_and_quit: Завершити виклик і вийти
 tray:
+  back_to_meeting: Повернутися до наради
   open: Відкрити
   quit: Вийти
   do_not_disturb: Не турбувати

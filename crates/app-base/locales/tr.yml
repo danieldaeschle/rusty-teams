@@ -487,6 +487,7 @@ quit:
   always_ask: Çıkmadan önce her zaman sor
   hang_up_and_quit: Aramayı bitir ve çık
 tray:
+  back_to_meeting: Toplantıya geri dön
   open: Aç
   quit: Çık
   do_not_disturb: Rahatsız etmeyin

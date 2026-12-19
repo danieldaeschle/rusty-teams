@@ -15,6 +15,12 @@ const CHECK_EVERY_SECONDS: i64 = 1;
 const IDLE_CHECK_SECONDS: i64 = 60;
 const LIVE_POLL_SECONDS: i64 = 30;
 
+fn in_banner_window(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
+    is_eligible(event)
+        && now >= event.start - Duration::minutes(15)
+        && now <= event.end + Duration::minutes(5)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReminderPhase {
     Soon,
@@ -215,6 +221,7 @@ impl MeetingToasts {
         &mut self,
         events: &[&CalendarEvent],
         now: DateTime<Utc>,
+        channels: impl Iterator<Item = String>,
     ) -> Vec<String> {
         let due = self
             .last_live_poll
@@ -224,11 +231,9 @@ impl MeetingToasts {
         }
         let candidates: Vec<String> = events
             .iter()
-            .filter(|event| {
-                phase_at(event, now, false).is_some()
-                    && !self.blocked(&event_key(event), ReminderPhase::Live)
-            })
+            .filter(|event| in_banner_window(event, now))
             .filter_map(|event| event.thread_id.clone())
+            .chain(channels)
             .collect();
         if !candidates.is_empty() {
             self.last_live_poll = Some(now);
@@ -349,6 +354,90 @@ fn reminder_source_events<'a>(
 }
 
 impl AppState {
+    pub fn meeting_banner(&self) -> Option<(&calling::meeting::LiveMeeting, String)> {
+        if self.mode.read_only || self.prejoin.is_some() || self.live_meetings.is_empty() {
+            return None;
+        }
+        if let Some(call) = &self.call {
+            if call.model.kind != super::CallKind::Meeting
+                || !call.model.is_live()
+                || call.model.lobby
+            {
+                return None;
+            }
+            let target = call.meeting_target.as_ref()?;
+            let meeting = self.running_meeting(&target.thread_id)?;
+            if target.message_id.as_deref().unwrap_or("0")
+                != meeting.message_id.as_deref().unwrap_or("0")
+            {
+                return None;
+            }
+            return Some((
+                meeting,
+                meeting
+                    .subject
+                    .clone()
+                    .unwrap_or_else(|| call.model.title.clone()),
+            ));
+        }
+        // Meet now in a channel doesn't require a calendar invitation.
+        let selected = self
+            .selection
+            .as_ref()
+            .map(|selection| selection.conversation_id());
+        let channel = self
+            .sidebar
+            .teams
+            .iter()
+            .flat_map(|team| &team.channels)
+            .filter_map(|channel| Some((self.running_meeting(&channel.id)?, channel)))
+            .max_by_key(|(meeting, _)| {
+                (
+                    Some(meeting.thread_id.as_str()) == selected,
+                    meeting.started_at,
+                )
+            });
+        if let Some((meeting, channel)) = channel {
+            return Some((
+                meeting,
+                meeting
+                    .subject
+                    .clone()
+                    .unwrap_or_else(|| channel.name.clone()),
+            ));
+        }
+        let now = Utc::now();
+        reminder_source_events(&self.calendar_events, &self.calendar_week)
+            .into_iter()
+            .filter(|event| in_banner_window(event, now))
+            .filter_map(|event| {
+                let meeting = self.running_meeting(event.thread_id.as_deref()?)?;
+                // Concurrent channel meetings share a thread, but not a post.
+                let anchor = match teams_core::parse_meeting_link(event.join_url.as_deref()?) {
+                    Some(teams_core::MeetingLink::Thread(target)) => {
+                        if target.thread_id != meeting.thread_id {
+                            return None;
+                        }
+                        target.message_id
+                    }
+                    _ => None,
+                };
+                (anchor.as_deref().unwrap_or("0") == meeting.message_id.as_deref().unwrap_or("0"))
+                    .then_some((meeting, event))
+            })
+            .max_by_key(|(_, event)| event.start)
+            .map(|(meeting, event)| {
+                (
+                    meeting,
+                    if event.subject.trim().is_empty() {
+                        app_base::ui_locale::tr("calendar.peek.no_title")
+                    } else {
+                        event.subject.clone()
+                    },
+                )
+            })
+    }
+
     pub fn tick_meeting_reminders(&mut self, show: bool, cx: &mut Context<Self>) {
         let now = Utc::now();
         self.poll_outlook_reminders(now, cx);
@@ -360,7 +449,17 @@ impl AppState {
             .filter_map(|event| event.thread_id.clone())
             .filter(|thread_id| self.running_meeting(thread_id).is_some())
             .collect();
-        let live_candidates = self.meeting_toasts.live_candidates(&events, now);
+        let channels = self
+            .sidebar
+            .teams
+            .iter()
+            .flat_map(|team| &team.channels)
+            .filter(|channel| {
+                self.live_meetings.contains_key(&channel.id)
+                    || self.directory.pinned_channels.contains(&channel.id)
+            })
+            .map(|channel| channel.id.clone());
+        let live_candidates = self.meeting_toasts.live_candidates(&events, now, channels);
         let update = self
             .meeting_toasts
             .update(&events, &live_threads, now, show);
@@ -679,33 +778,49 @@ mod tests {
     }
 
     #[test]
-    fn live_state_is_polled_every_thirty_seconds_inside_the_window() {
+    fn live_state_polling_covers_the_whole_banner_window() {
         let events = [live_event("a"), event("b")];
         let mut toasts = MeetingToasts::default();
         assert!(
             toasts
-                .live_candidates(&refs(&events), at(8, 54, 0))
+                .live_candidates(&refs(&events), at(8, 44, 59), std::iter::empty())
                 .is_empty()
         );
         assert_eq!(
-            toasts.live_candidates(&refs(&events), at(8, 55, 0)),
+            toasts.live_candidates(&refs(&events), at(8, 55, 0), std::iter::empty()),
             vec!["thread".to_owned()]
         );
         assert!(
             toasts
-                .live_candidates(&refs(&events), at(8, 55, 29))
+                .live_candidates(&refs(&events), at(8, 55, 29), std::iter::empty())
                 .is_empty()
         );
         assert_eq!(
-            toasts.live_candidates(&refs(&events), at(8, 55, 30)).len(),
+            toasts
+                .live_candidates(&refs(&events), at(8, 55, 30), std::iter::empty())
+                .len(),
             1
         );
         tick(&mut toasts, &events, at(8, 56, 0), true);
         let id = toasts.entries()[0].id;
         toasts.dismiss(id);
         assert_eq!(
-            toasts.live_candidates(&refs(&events), at(8, 57, 0)).len(),
+            toasts
+                .live_candidates(&refs(&events), at(8, 57, 0), std::iter::empty())
+                .len(),
             1
+        );
+        assert_eq!(
+            toasts.live_candidates(&refs(&events), at(9, 28, 0), std::iter::empty()),
+            ["thread"]
+        );
+        assert_eq!(
+            toasts.live_candidates(
+                &refs(&events),
+                at(9, 35, 1),
+                std::iter::once("channel".into())
+            ),
+            ["channel"]
         );
     }
 
@@ -877,10 +992,10 @@ mod tests {
         tick(&mut toasts, &events, at(8, 55, 0), true);
         toasts.dismiss_for_good(toasts.entries()[0].id);
         assert!(!tick_live(&mut toasts, &events, at(9, 2, 0)).changed);
-        assert!(
-            toasts
-                .live_candidates(&refs(&events), at(9, 2, 0))
-                .is_empty()
+        // Closing a toast doesn't stop live status updates for the main window.
+        assert_eq!(
+            toasts.live_candidates(&refs(&events), at(9, 2, 0), std::iter::empty()),
+            ["thread"]
         );
     }
 

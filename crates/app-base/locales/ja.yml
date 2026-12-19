@@ -468,6 +468,7 @@ quit:
   always_ask: 終了する前に毎回確認する
   hang_up_and_quit: 通話を切断して終了
 tray:
+  back_to_meeting: 会議に戻る
   open: 開く
   quit: 終了
   do_not_disturb: 応答不可

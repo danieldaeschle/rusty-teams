@@ -487,6 +487,7 @@ quit:
   always_ask: 結束前一律詢問
   hang_up_and_quit: 掛斷並結束
 tray:
+  back_to_meeting: 返回會議
   open: 開啟
   quit: 結束
   do_not_disturb: 請勿打擾

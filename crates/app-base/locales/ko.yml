@@ -487,6 +487,7 @@ quit:
   always_ask: "종료하기 전에 항상 확인"
   hang_up_and_quit: "전화 끊고 종료"
 tray:
+  back_to_meeting: 모임으로 돌아가기
   open: "열기"
   quit: "끝내기"
   do_not_disturb: "방해 금지"
