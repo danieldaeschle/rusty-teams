@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: správa nebola odstránená"
   personal_reply_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: možno odosielať iba obyčajné chatové správy"
 settings:
+  accounts_orgs:
+    intro: "Zapnite organizácie, z ktorých chcete dostávať oznámenia. Zapnuté organizácie sa zobrazujú v ponuke profilu."
+    home_org_detail: "Vlastná organizácia konta. Je vždy zapnutá."
+    rail: "Zobraziť kontá na paneli aplikácií"
+    rail_detail: "Ikona pre každé konto a organizáciu v dolnej časti panela aplikácií. Výberom ikony sa prepnete."
+    rail_forced: "Zapnuté pre toto spustenie: aplikácia sa spustila s %{flag}."
   search:
     no_results: Nenašli sa žiadne nastavenia
   nav:
+    accounts_orgs: "Kontá a organizácie"
     general: Všeobecné
     notifications: Upozornenia a aktivita
     appearance: Vzhľad a prístupnosť
@@ -112,6 +119,8 @@ settings:
     open_logs: Priečinok so záznamami
     open_logs_detail: diagnostics.log a výpisy hovorov
   caption:
+    accounts: "KONTÁ"
+    experimental: "EXPERIMENTÁLNE"
     system: SYSTÉM
     browser: PREHLIADAČ
     compose_box: POLE SPRÁVY

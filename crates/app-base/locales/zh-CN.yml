@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "Teams 免费版个人帐户暂不支持此操作，未删除消息。"
   personal_reply_unavailable: "Teams 免费版个人帐户目前只能发送普通聊天消息。"
 settings:
+  accounts_orgs:
+    intro: "打开你要接收通知的组织。打开的组织会显示在你的个人资料菜单中。"
+    home_org_detail: "帐户自己的组织。它始终处于打开状态。"
+    rail: "在应用栏中显示帐户"
+    rail_detail: "在应用栏底部为每个帐户和组织显示一个图标。选择一个即可切换到它。"
+    rail_forced: "本次运行已打开: 应用是使用 %{flag} 启动的。"
   search:
     no_results: 未找到相关设置
   nav:
+    accounts_orgs: "帐户和组织"
     general: 常规
     notifications: 通知和活动
     appearance: 外观和辅助功能
@@ -112,6 +119,8 @@ settings:
     open_logs: 日志文件夹
     open_logs_detail: diagnostics.log 和通话转储文件
   caption:
+    accounts: "帐户"
+    experimental: "实验性"
     system: 系统
     browser: 浏览器
     compose_box: 撰写框

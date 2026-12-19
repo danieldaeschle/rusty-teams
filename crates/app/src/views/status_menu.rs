@@ -1,3 +1,4 @@
+use app_base::orgs::Org;
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -85,7 +86,20 @@ struct MenuContext {
     summary: StateSummary,
 }
 
-pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
+/// Whether an org the profile menu lists needs the user to sign in again: an org turned off
+/// in Settings > Accounts and orgs is not listed, so it puts no sign on the picture.
+pub fn org_needs_sign_in(app: &Entity<AppState>, cx: &App) -> bool {
+    let state = app.read(cx);
+    active_orgs(app, cx)
+        .iter()
+        .any(|org| state.org_needs_sign_in(org))
+}
+
+pub fn own_status_button(
+    app: &Entity<AppState>,
+    state: &AppState,
+    org_sign_in: bool,
+) -> Option<AnyElement> {
     let person = state.directory.me.clone()?;
     let presence = state.directory.presence_of(&person.user_id);
     let summary = state_summary(&state.own_status, state.own_presence_kind(), &Local::now());
@@ -111,7 +125,6 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
     )
     .debug_selector(|| OWN_AVATAR_DISC.into());
     let toggle = app.clone();
-    let org_sign_in = state.any_org_needs_sign_in();
     Some(
         div()
             .debug_selector(|| "shell/title-bar/own-status".into())
@@ -294,12 +307,13 @@ fn status_menu(
         )
 }
 
-/// One row per organization of the account, the open one checked and the others with their
-/// count of chats with new messages; picking another org restarts on it.
+/// One row per organization of the account that is on (Settings > Accounts and orgs), the open
+/// one checked and the others with their count of chats with new messages; picking another org
+/// shows it.
 fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let orgs = active_orgs(app, cx);
     let state = app.read(cx);
-    let rows: Vec<_> = state
-        .switchable_orgs()
+    let rows: Vec<_> = orgs
         .iter()
         .map(|org| {
             let label = if org.guest {
@@ -329,6 +343,19 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
             ))
         })
         .separator()
+}
+
+/// The orgs the menu lists: the account's orgs that are on, none when only the home org is.
+fn active_orgs(app: &Entity<AppState>, cx: &App) -> Vec<Org> {
+    let slot = crate::loaded_accounts::slot_of(app, cx);
+    let orgs: Vec<Org> = app
+        .read(cx)
+        .switchable_orgs()
+        .iter()
+        .filter(|org| crate::loaded_accounts::is_org_active(&slot, org, cx))
+        .cloned()
+        .collect();
+    if orgs.len() < 2 { Vec::new() } else { orgs }
 }
 
 /// One row per other account loaded in the window, below the orgs of the shown one, like the
@@ -647,8 +674,62 @@ fn duration_item(
 
 #[cfg(test)]
 mod tests {
-    use super::other_accounts;
+    use gpui_kit::TestAppContext;
+
+    use super::{active_orgs, other_accounts};
     use crate::loaded_accounts::AccountRow;
+    use crate::loaded_accounts::tests::{FIRST, slot, two_accounts};
+
+    #[gpui_kit::test]
+    fn the_menu_lists_only_the_orgs_that_are_on(cx: &mut TestAppContext) {
+        let (_accounts, first, _second) = two_accounts(cx);
+        let guests: Vec<_> = cx.update(|cx| {
+            first
+                .read(cx)
+                .orgs
+                .list
+                .iter()
+                .filter(|org| org.guest)
+                .cloned()
+                .collect()
+        });
+        assert!(guests.len() >= 2, "the demo account has two guest orgs");
+        let listed = |cx: &mut TestAppContext| cx.update(|cx| active_orgs(&first, cx));
+        assert_eq!(listed(cx).len(), guests.len() + 1);
+
+        cx.update(|cx| {
+            crate::loaded_accounts::set_org_active(slot(FIRST), guests[0].clone(), false, cx)
+        });
+        cx.run_until_parked();
+        let orgs = listed(cx);
+        assert!(!orgs.contains(&guests[0]));
+        assert_eq!(orgs.len(), guests.len());
+
+        for org in &guests {
+            cx.update(|cx| {
+                crate::loaded_accounts::set_org_active(slot(FIRST), org.clone(), false, cx)
+            });
+        }
+        cx.run_until_parked();
+        assert!(listed(cx).is_empty(), "the home org alone needs no list");
+    }
+
+    #[gpui_kit::test]
+    fn an_org_turned_off_puts_no_sign_in_sign_on_the_picture(cx: &mut TestAppContext) {
+        let (_accounts, first, _second) = two_accounts(cx);
+        let guest = crate::loaded_accounts::tests::guest(&first, cx);
+        cx.update(|cx| {
+            first.update(cx, |state, _| {
+                state.org_sign_in = [guest.id.clone()].into();
+            })
+        });
+        cx.update(|cx| assert!(super::org_needs_sign_in(&first, cx)));
+        cx.update(|cx| {
+            crate::loaded_accounts::set_org_active(slot(FIRST), guest.clone(), false, cx)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert!(!super::org_needs_sign_in(&first, cx)));
+    }
 
     fn row(index: usize, shown: bool) -> AccountRow {
         AccountRow {

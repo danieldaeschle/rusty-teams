@@ -70,9 +70,9 @@ const BROWSER_CLOSE_WAIT: Duration = Duration::from_secs(4);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const BROWSER_STOP_WAIT: Duration = Duration::from_secs(15);
 
-/// Asks before signing out the account of `state`, the one whose menu was used; the dialog says
-/// what goes away and that a call ends. The restart quits the whole app, so a call in any loaded
-/// account ends, but only this account is signed out.
+/// Asks before signing out the account of `state`, the one whose menu or settings row was used;
+/// the dialog says what goes away and that a call ends. The restart quits the whole app, so a
+/// call in any loaded account ends, but only this account is signed out.
 pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     let unavailable = if state.read(cx).mode.demo {
         Some("sign_out.demo")
@@ -82,7 +82,11 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
         None
     };
     if let Some(key) = unavailable {
-        state.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
+        // Settings may ask for an account the window does not show: the window's shows it.
+        let shown = crate::loaded_accounts::handle(cx)
+            .and_then(|accounts| accounts.read(cx).shown(cx))
+            .unwrap_or_else(|| state.clone());
+        shown.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
         return;
     }
     let state = state.clone();
@@ -164,6 +168,8 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
             std::fs::create_dir_all(&folder)?;
             let marker = folder.join(MARKER_FILE);
             std::fs::write(&marker, b"")?;
+            let slot = crate::loaded_accounts::slot_of(state, cx);
+            crate::loaded_accounts::forget_inactive_orgs(&slot, cx);
             if let Err(error) = leave_list_after(state, &folder, cx) {
                 let log = state.read(cx).diagnostics.clone();
                 log.record(format!("sign-out: stays on the account list: {error}"));
@@ -729,6 +735,20 @@ mod tests {
                 crate::loaded_accounts::slot_of(&first, cx).as_deref(),
                 Some(FIRST)
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_tells_in_the_shown_account_that_a_sign_out_is_unavailable(cx: &mut TestAppContext) {
+        let (_accounts, first, second) = two_accounts(cx);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| super::confirm(&second, window, cx));
+        cx.update(|cx| {
+            assert!(
+                first.read(cx).notice.is_some(),
+                "the window's account tells"
+            );
+            assert!(second.read(cx).notice.is_none());
         });
     }
 

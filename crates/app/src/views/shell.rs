@@ -1019,6 +1019,22 @@ impl AppShell {
         self.apply_open_target(cx);
     }
 
+    /// Closes the settings dialog, if open, and says which section it showed: the window shows
+    /// another org's views now, which open it again.
+    pub(crate) fn take_settings(&mut self, cx: &mut Context<Self>) -> Option<SettingsSection> {
+        let dialog = self.settings_dialog.take()?;
+        cx.notify();
+        Some(dialog.read(cx).section())
+    }
+
+    /// The section the settings dialog shows, if it is open.
+    #[cfg(test)]
+    pub(crate) fn settings_section(&self, cx: &App) -> Option<SettingsSection> {
+        self.settings_dialog
+            .as_ref()
+            .map(|dialog| dialog.read(cx).section())
+    }
+
     pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
     }
@@ -1208,7 +1224,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn open_settings(
+    pub(crate) fn open_settings(
         &mut self,
         section: SettingsSection,
         window: &mut Window,
@@ -1631,6 +1647,7 @@ impl Render for AppShell {
         );
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
         let downloads = downloads_button(&self.state, window, cx);
+        let org_sign_in = super::status_menu::org_needs_sign_in(&self.state, cx);
         let state = self.state.read(cx);
         let banner = state
             .connection_banner_text()
@@ -1681,7 +1698,7 @@ impl Render for AppShell {
                 ),
                 Some(downloads),
                 Some(settings_more_button(&self.state)),
-                own_status_button(&self.state, state),
+                own_status_button(&self.state, state, org_sign_in),
             ]
             .into_iter()
             .flatten(),

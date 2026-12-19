@@ -412,8 +412,9 @@ pub(crate) mod frames {
         SettingsSection::Agents,
         "Agents pages carry their own PAGE_PADDING side inset, the body narrows its side padding to keep the text edge",
     )];
-    const SETTINGS_SECTIONS: [SettingsSection; 12] = [
+    const SETTINGS_SECTIONS: [SettingsSection; 13] = [
         SettingsSection::General,
+        SettingsSection::AccountsOrgs,
         SettingsSection::Notifications,
         SettingsSection::Appearance,
         SettingsSection::Chats,
@@ -1085,11 +1086,24 @@ pub(crate) mod frames {
         home_only: bool,
         show: (usize, usize),
     ) -> gpui_kit::AnyWindowHandle {
+        mount_accounts_with(cx, names, home_only, show, true)
+    }
+
+    /// [`mount_accounts`]; `flag` false leaves the group to the setting, which starts off.
+    fn mount_accounts_with(
+        cx: &mut TestAppContext,
+        names: &[&str],
+        home_only: bool,
+        show: (usize, usize),
+        flag: bool,
+    ) -> gpui_kit::AnyWindowHandle {
         cx.update(gpui_kit::init);
         cx.update(|cx| {
             crate::theme::apply(cx);
             bind_keys(cx);
-            rail::enable_account_rail(cx);
+            if flag {
+                rail::enable_account_rail(cx);
+            }
         });
         let accounts = cx.update(|cx| loaded_accounts::install(OnExit::default(), cx));
         for name in names {
@@ -1263,6 +1277,22 @@ pub(crate) mod frames {
                 (1280., 800., false),
             ],
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_account_group_follows_its_setting_while_the_window_is_open(cx: &mut TestAppContext) {
+        let names = ["layout-guard-rail-setting-a", "layout-guard-rail-setting-b"];
+        let handle = mount_accounts_with(cx, &names, true, (1, 0), false);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let tags = collect(&mut visual, None);
+        assert!(
+            !tags.iter().any(|(tag, _)| *tag == rail::ACCOUNTS_TAG),
+            "off by default"
+        );
+        visual.update(|_, cx| loaded_accounts::set_account_rail(true, cx));
+        visual.run_until_parked();
+        check_account_rail(cx, handle, 1., &[(1280., 800., false), (640., 480., false)]);
     }
 
     #[gpui_kit::test]
@@ -3994,6 +4024,96 @@ pub(crate) mod frames {
 
     fn check_settings_dialog(cx: &mut TestAppContext, sections: &[SettingsSection]) {
         let (handle, state) = mount_with(cx, true);
+        check_settings_dialog_in(cx, handle, state, sections);
+    }
+
+    /// Turning off the org the window shows, from the dialog: the window goes to the home org and
+    /// the dialog stays open there, at the same page.
+    #[gpui_kit::test]
+    fn turning_off_the_shown_org_keeps_the_settings_dialog_open(cx: &mut TestAppContext) {
+        let names = ["layout-guard-settings-off-a", "layout-guard-settings-off-b"];
+        let handle = mount_accounts_with(cx, &names, false, (0, 1), false);
+        let root = cx
+            .update_window(handle, |_, window, cx| {
+                window
+                    .root::<gpui_kit::base::Root>()
+                    .flatten()
+                    .and_then(|root| root.read(cx).view().clone().downcast::<MainRoot>().ok())
+            })
+            .ok()
+            .flatten()
+            .expect("the main window's root");
+        let (guest_state, guest, slot) = cx.update(|cx| {
+            let state = loaded_accounts::handle(cx)
+                .and_then(|accounts| accounts.read(cx).shown(cx))
+                .expect("an account is shown");
+            let guest = state
+                .read(cx)
+                .orgs
+                .active_guest()
+                .cloned()
+                .expect("a guest org");
+            let slot = loaded_accounts::slot_of(&state, cx);
+            (state, guest, slot)
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            guest_state.update(cx, |state, cx| {
+                state.open_settings(SettingsSection::AccountsOrgs, cx)
+            })
+        });
+        collect(&mut visual, Some(SETTINGS_TAGS[0]));
+        let guest_shell = visual.update(|_, cx| root.read(cx).shown_shell());
+        visual.update(|_, cx| loaded_accounts::set_org_active(slot, guest, false, cx));
+        visual.run_until_parked();
+        let tags = collect(&mut visual, Some(SETTINGS_TAGS[0]));
+        visual.update(|_, cx| {
+            let shown = loaded_accounts::handle(cx)
+                .and_then(|accounts| accounts.read(cx).shown(cx))
+                .expect("an account is shown");
+            assert!(shown.read(cx).orgs.active_guest().is_none(), "the home org");
+            let shell = root.read(cx).shown_shell();
+            assert_ne!(shell, guest_shell);
+            assert_eq!(
+                shell.read(cx).settings_section(cx),
+                Some(SettingsSection::AccountsOrgs)
+            );
+            assert_eq!(guest_shell.read(cx).settings_section(cx), None);
+        });
+        let window = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(1280.), px(800.)),
+        };
+        let found: Vec<_> = violations(&tags, window, SETTINGS_TAGS)
+            .into_iter()
+            .filter(|(key, _)| key.starts_with("settings"))
+            .collect();
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[gpui_kit::test]
+    fn accounts_and_orgs_lists_several_accounts_inside_the_dialog(cx: &mut TestAppContext) {
+        let names = [
+            "layout-guard-settings-accounts-a",
+            "layout-guard-settings-accounts-b",
+            "layout-guard-settings-accounts-c",
+        ];
+        let handle = mount_accounts_with(cx, &names, false, (0, 0), false);
+        let state = cx
+            .update(|cx| {
+                loaded_accounts::handle(cx).and_then(|accounts| accounts.read(cx).shown(cx))
+            })
+            .expect("an account is shown");
+        check_settings_dialog_in(cx, handle, state, &[SettingsSection::AccountsOrgs]);
+    }
+
+    fn check_settings_dialog_in(
+        cx: &mut TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        state: Entity<AppState>,
+        sections: &[SettingsSection],
+    ) {
         let mut visual = VisualTestContext::from_window(handle, cx);
         for (width, height) in SIZES.into_iter().chain([(960., 640.)]) {
             visual.simulate_resize(size(px(width), px(height)));

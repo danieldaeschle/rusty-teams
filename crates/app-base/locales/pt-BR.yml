@@ -38,9 +38,16 @@ notice:
   personal_delete_unavailable: "Ainda não disponível no Teams Free pessoal: mensagem não excluída"
   personal_reply_unavailable: "Ainda não disponível no Teams Free pessoal: apenas mensagens simples de chat podem ser enviadas"
 settings:
+  accounts_orgs:
+    intro: "Ative as organizações das quais você deseja receber notificações. As organizações ativadas aparecem no menu do perfil."
+    home_org_detail: "A organização da própria conta. Ela está sempre ativada."
+    rail: "Mostrar contas na barra de aplicativos"
+    rail_detail: "Um ícone para cada conta e organização na parte inferior da barra de aplicativos. Selecione um para alternar para ele."
+    rail_forced: "Ativado nesta execução: o aplicativo foi iniciado com %{flag}."
   search:
     no_results: Nenhuma configuração encontrada
   nav:
+    accounts_orgs: "Contas e organizações"
     general: Geral
     notifications: Notificações e atividade
     appearance: Aparência e acessibilidade
@@ -95,6 +102,8 @@ settings:
     open_logs: Pasta de logs
     open_logs_detail: diagnostics.log e dumps de chamada
   caption:
+    accounts: "CONTAS"
+    experimental: "EXPERIMENTAL"
     system: SISTEMA
     browser: NAVEGADOR
     compose_box: CAIXA DE COMPOSIÇÃO

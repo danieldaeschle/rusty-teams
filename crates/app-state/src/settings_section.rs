@@ -5,6 +5,7 @@ use crate::app_state::{AppEvent, AppState};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     General,
+    AccountsOrgs,
     Notifications,
     Appearance,
     Chats,

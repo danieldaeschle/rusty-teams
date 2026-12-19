@@ -16,6 +16,19 @@ pub struct Accounts {
     /// The slot the window showed last.
     #[serde(default)]
     pub shown: Slot,
+    /// The experimental account group in the rail, for every account.
+    #[serde(default)]
+    pub account_rail: bool,
+    /// Orgs turned off in Settings > Accounts and orgs, by account.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inactive_orgs: Vec<InactiveOrgs>,
+}
+
+/// The orgs of one account that are turned off: tenant ids.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InactiveOrgs {
+    pub slot: Slot,
+    pub orgs: Vec<String>,
 }
 
 impl Accounts {
@@ -31,6 +44,8 @@ impl Accounts {
         let mut accounts = Accounts {
             slots: Vec::new(),
             shown: saved.shown,
+            account_rail: saved.account_rail,
+            inactive_orgs: saved.inactive_orgs,
         };
         for slot in saved.slots {
             match account(&slot) {
@@ -81,7 +96,44 @@ impl Accounts {
     pub fn remove(&mut self, slot: &Slot) -> bool {
         let before = self.slots.len();
         self.slots.retain(|listed| listed != slot);
+        self.inactive_orgs.retain(|inactive| inactive.slot != *slot);
         self.slots.len() != before
+    }
+
+    /// Whether the org `org_id` of the account of `slot` is on. Orgs are on until turned off.
+    pub fn is_org_active(&self, slot: &Slot, org_id: &str) -> bool {
+        !self
+            .inactive_orgs
+            .iter()
+            .any(|inactive| inactive.slot == *slot && inactive.orgs.iter().any(|id| id == org_id))
+    }
+
+    /// Turns the org `org_id` of the account of `slot` on or off. False when it already was.
+    pub fn set_org_active(&mut self, slot: &Slot, org_id: &str, active: bool) -> bool {
+        if self.is_org_active(slot, org_id) == active {
+            return false;
+        }
+        if active {
+            for inactive in &mut self.inactive_orgs {
+                if inactive.slot == *slot {
+                    inactive.orgs.retain(|id| id != org_id);
+                }
+            }
+            self.inactive_orgs
+                .retain(|inactive| !inactive.orgs.is_empty());
+        } else if let Some(inactive) = self
+            .inactive_orgs
+            .iter_mut()
+            .find(|inactive| inactive.slot == *slot)
+        {
+            inactive.orgs.push(org_id.to_owned());
+        } else {
+            self.inactive_orgs.push(InactiveOrgs {
+                slot: slot.clone(),
+                orgs: vec![org_id.to_owned()],
+            });
+        }
+        true
     }
 
     /// The slot to show at start: the one shown last, else the first.
@@ -140,7 +192,7 @@ pub fn start_list(saved: Option<Accounts>, asked: Option<&str>, default_used: bo
             .then_some(None)
             .into_iter()
             .collect(),
-        shown: None,
+        ..Accounts::default()
     });
     if let Some(name) = asked {
         let slot = Some(name.to_owned());
@@ -170,6 +222,11 @@ mod tests {
         let accounts = Accounts {
             slots: vec![None, named("work")],
             shown: named("work"),
+            account_rail: true,
+            inactive_orgs: vec![InactiveOrgs {
+                slot: named("work"),
+                orgs: vec!["tenant-b".to_owned()],
+            }],
         };
         accounts.save(&path).unwrap();
         assert_eq!(Accounts::load(&path), Some(accounts.clone()));
@@ -183,7 +240,7 @@ mod tests {
         std::fs::write(&path, b"{\"slots\":[null,\"account-2\",\"account-3\"]}").unwrap();
         let accounts = Accounts {
             slots: vec![None],
-            shown: None,
+            ..Accounts::default()
         };
         accounts.save(&path).unwrap();
         assert_eq!(Accounts::load(&path), Some(accounts));
@@ -227,6 +284,7 @@ mod tests {
         let saved = Accounts {
             slots: vec![named("work")],
             shown: named("work"),
+            ..Accounts::default()
         };
         assert_eq!(start_list(Some(saved.clone()), None, true), saved);
         let asked = start_list(Some(saved), Some("home"), true);
@@ -246,12 +304,48 @@ mod tests {
         let mut accounts = Accounts {
             slots: vec![None, named("work"), named("home")],
             shown: named("work"),
+            ..Accounts::default()
         };
+        accounts.set_org_active(&named("work"), "tenant-b", false);
         assert!(accounts.remove(&named("work")));
+        assert!(accounts.inactive_orgs.is_empty(), "its orgs go with it");
         assert_eq!(accounts.slots, [None, named("home")]);
         assert!(!accounts.remove(&named("work")));
         assert!(accounts.remove(&None));
         assert_eq!(accounts.slots, [named("home")]);
+    }
+
+    #[test]
+    fn orgs_are_on_until_turned_off_per_account() {
+        let mut accounts = Accounts::default();
+        assert!(accounts.is_org_active(&None, "tenant-b"));
+        assert!(accounts.set_org_active(&None, "tenant-b", false));
+        assert!(!accounts.set_org_active(&None, "tenant-b", false));
+        assert!(!accounts.is_org_active(&None, "tenant-b"));
+        assert!(
+            accounts.is_org_active(&named("work"), "tenant-b"),
+            "per account"
+        );
+        assert!(accounts.set_org_active(&named("work"), "tenant-c", false));
+        assert!(accounts.set_org_active(&None, "tenant-b", true));
+        assert!(accounts.is_org_active(&None, "tenant-b"));
+        assert_eq!(
+            accounts.inactive_orgs,
+            [InactiveOrgs {
+                slot: named("work"),
+                orgs: vec!["tenant-c".to_owned()],
+            }]
+        );
+    }
+
+    #[test]
+    fn a_list_saved_before_the_settings_reads_with_them_off() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(ACCOUNTS_FILE);
+        std::fs::write(&path, br#"{"slots":[null],"shown":null}"#).unwrap();
+        let accounts = Accounts::load(&path).unwrap();
+        assert!(!accounts.account_rail);
+        assert!(accounts.inactive_orgs.is_empty());
     }
 
     #[test]

@@ -210,7 +210,8 @@ pub fn show_org(slot: Slot, org: Org, cx: &mut App) {
 }
 
 /// Shows `org` of the loaded account of `slot` like [`show_org`], and opens `conversation` there:
-/// a notification may come from an account the window does not show. Deferred like
+/// a notification may come from an account the window does not show. An org turned off is not
+/// shown: only its account is. Deferred like
 /// [`show_account`]: a toast click runs while the notification center is being updated.
 pub fn open_in_org(slot: Slot, org: Org, conversation: Option<String>, cx: &mut App) {
     let Some(accounts) = handle(cx) else {
@@ -224,7 +225,9 @@ pub fn open_in_org(slot: Slot, org: Org, conversation: Option<String>, cx: &mut 
         }) else {
             return;
         };
-        if conversation.is_none() && shown.read(cx).orgs.is_active(&org) {
+        // A toast from before the org was turned off: the account shows, never that org.
+        let turned_off = org.guest && !loaded.list.is_org_active(&slot, &org.id);
+        if turned_off || (conversation.is_none() && shown.read(cx).orgs.is_active(&org)) {
             accounts.update(cx, |accounts, cx| {
                 if accounts.shown != index {
                     accounts.show(index, cx);
@@ -237,6 +240,97 @@ pub fn open_in_org(slot: Slot, org: Org, conversation: Option<String>, cx: &mut 
             });
         }
     });
+}
+
+/// Whether the experimental account group shows in the rail, as saved for the whole app.
+pub fn account_rail_saved(cx: &App) -> bool {
+    handle(cx).is_some_and(|accounts| accounts.read(cx).list.account_rail)
+}
+
+/// Saves whether the account group shows in the rail. Deferred: a settings click may run while
+/// the loaded accounts are being updated.
+pub fn set_account_rail(on: bool, cx: &mut App) {
+    let Some(accounts) = handle(cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        accounts.update(cx, |accounts, cx| {
+            if accounts.list.account_rail != on {
+                accounts.list.account_rail = on;
+                accounts.save_list();
+                cx.notify();
+            }
+        })
+    });
+}
+
+/// Whether `org` of the account of `slot` is on in Settings > Accounts and orgs: an org that is
+/// off sends no notifications and leaves the profile menu and the rail, as in Teams. The home
+/// org stands for the account and is always on.
+pub fn is_org_active(slot: &Slot, org: &Org, cx: &App) -> bool {
+    !org.guest
+        || handle(cx).is_none_or(|accounts| accounts.read(cx).list.is_org_active(slot, &org.id))
+}
+
+/// Turns `org` of the account of `slot` on or off, see [`is_org_active`]. An account that shows
+/// the org turned off goes back to its home org. Deferred like [`set_account_rail`].
+pub fn set_org_active(slot: Slot, org: Org, active: bool, cx: &mut App) {
+    let Some(accounts) = handle(cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        accounts.update(cx, |accounts, cx| {
+            accounts.set_org_active(&slot, &org, active, cx)
+        })
+    });
+}
+
+/// One loaded account as Settings > Accounts and orgs lists it.
+pub struct AccountSettings {
+    pub row: AccountRow,
+    /// Who is signed in to the account's home org, if known.
+    pub name: Option<String>,
+    /// The org the account shows: its sign-out starts there, as the profile menu's does.
+    pub shown: Entity<AppState>,
+    /// Every org of the account, in the profile menu's order, with whether it is on.
+    pub orgs: Vec<(Org, bool)>,
+}
+
+/// The loaded accounts with all their orgs, the ones turned off too.
+pub fn account_settings(cx: &App) -> Vec<AccountSettings> {
+    handle(cx).map_or_else(Vec::new, |accounts| {
+        let accounts = accounts.read(cx);
+        accounts
+            .rows(cx)
+            .into_iter()
+            .zip(&accounts.accounts)
+            .map(|(row, loaded)| {
+                let orgs = loaded.orgs.read(cx);
+                let home = orgs.home().read(cx);
+                let name = home
+                    .directory
+                    .me
+                    .as_ref()
+                    .map(|me| me.display_name.clone())
+                    .filter(|name| !name.is_empty());
+                let orgs_list = home
+                    .orgs
+                    .list
+                    .iter()
+                    .map(|org| {
+                        let on = !org.guest || accounts.list.is_org_active(&row.slot, &org.id);
+                        (org.clone(), on)
+                    })
+                    .collect();
+                AccountSettings {
+                    name,
+                    shown: orgs.shown().clone(),
+                    orgs: orgs_list,
+                    row,
+                }
+            })
+            .collect()
+    })
 }
 
 /// The account `state` belongs to, as the account list names it.
@@ -363,6 +457,23 @@ pub fn show_another_at_next_start(slot: &Slot, cx: &mut App) {
     }
 }
 
+/// The account of `slot` signs out: whoever signs in to it next starts with every org on. Not
+/// deferred: a sign-out quits right after.
+pub fn forget_inactive_orgs(slot: &Slot, cx: &mut App) {
+    if let Some(accounts) = handle(cx) {
+        accounts.update(cx, |accounts, _| {
+            let before = accounts.list.inactive_orgs.len();
+            accounts
+                .list
+                .inactive_orgs
+                .retain(|inactive| inactive.slot != *slot);
+            if accounts.list.inactive_orgs.len() != before {
+                accounts.save_list();
+            }
+        });
+    }
+}
+
 /// The loaded org that holds the call, if one does.
 pub fn call_holder(cx: &App) -> Option<Entity<AppState>> {
     all_states(cx)
@@ -483,6 +594,9 @@ impl LoadedAccounts {
         if index >= self.accounts.len() {
             return;
         }
+        // The list may have come after the accounts opened, at start.
+        self.leave_inactive_orgs(cx);
+        self.count_all_unread(cx);
         self.set_shown(index);
         self.show_window(None, cx);
     }
@@ -707,6 +821,49 @@ impl LoadedAccounts {
         }
     }
 
+    /// See [`set_org_active`].
+    fn set_org_active(&mut self, slot: &Slot, org: &Org, active: bool, cx: &mut Context<Self>) {
+        // Teams saves this to the account, but where is not known: kept beside the account list
+        // until then.
+        if !org.guest || !self.list.set_org_active(slot, &org.id, active) {
+            return;
+        }
+        self.save_list();
+        self.leave_inactive_orgs(cx);
+        self.count_all_unread(cx);
+        // Deferred: the center reads the loaded accounts, which are being updated here.
+        if !active && let Some(center) = crate::views::shell::notification_center(cx) {
+            cx.defer(move |cx| center.update(cx, |center, cx| center.drop_turned_off(cx)));
+        }
+        cx.notify();
+    }
+
+    fn count_all_unread(&mut self, cx: &mut Context<Self>) {
+        let all: Vec<_> = self
+            .accounts
+            .iter()
+            .map(|loaded| loaded.orgs.clone())
+            .collect();
+        for orgs in all {
+            self.count_unread(&orgs, cx);
+        }
+    }
+
+    /// An account never shows an org that is turned off: it goes back to its home org, which a
+    /// start may still name as the org shown last. An org in a call stays until the call ends.
+    fn leave_inactive_orgs(&mut self, cx: &mut Context<Self>) {
+        for loaded in &self.accounts {
+            let shown = loaded.orgs.read(cx).shown().read(cx);
+            let shown_org = shown.orgs.active_guest().cloned();
+            let in_call = shown.call.is_some();
+            if !in_call
+                && shown_org.is_some_and(|org| !self.list.is_org_active(&loaded.slot, &org.id))
+            {
+                loaded.orgs.update(cx, |orgs, cx| orgs.show_home(cx));
+            }
+        }
+    }
+
     fn save_list(&self) {
         if let Some(path) = &self.list_path
             && let Err(error) = self.list.save(path)
@@ -747,9 +904,10 @@ impl LoadedAccounts {
                 let orgs = loaded.orgs.read(cx);
                 let (home, shown) = (orgs.home().read(cx), orgs.shown().read(cx));
                 let home_id = home.org().map(|org| org.id.clone());
-                let orgs = home
+                let mut orgs: Vec<OrgRow> = home
                     .switchable_orgs()
                     .iter()
+                    .filter(|org| !org.guest || self.list.is_org_active(&row.slot, &org.id))
                     .map(|org| {
                         let active = shown.orgs.is_active(org);
                         let unread = if Some(&org.id) == home_id.as_ref() {
@@ -765,6 +923,10 @@ impl LoadedAccounts {
                         }
                     })
                     .collect();
+                // With the others turned off the home org is alone again, as with no guest orgs.
+                if orgs.len() < 2 {
+                    orgs.clear();
+                }
                 let me = home
                     .directory
                     .me
@@ -831,7 +993,10 @@ impl LoadedAccounts {
                 cx.emit(LoadedAccountsEvent::Closed(state.clone()));
                 crate::views::shell::forget_org_parts(state, cx);
             }
-            LoadedOrgsEvent::Call => self.follow_call(cx),
+            LoadedOrgsEvent::Call => {
+                self.follow_call(cx);
+                self.leave_inactive_orgs(cx);
+            }
             LoadedOrgsEvent::HangUpElsewhere(taker) => {
                 for other in self.states(cx).into_iter().filter(|other| other != taker) {
                     other.update(cx, |state, cx| {
@@ -903,6 +1068,14 @@ impl LoadedAccounts {
     }
 
     fn count_unread(&mut self, orgs: &Entity<LoadedOrgs>, cx: &mut Context<Self>) {
+        let Some(slot) = self
+            .accounts
+            .iter()
+            .find(|loaded| loaded.orgs == *orgs)
+            .map(|loaded| loaded.slot.clone())
+        else {
+            return;
+        };
         let home = orgs.read(cx).home().read(cx);
         let home_org = home.org().map(|org| org.id.clone());
         let unread = crate::notify::unread_conversation_ids(&home.sidebar).len()
@@ -910,6 +1083,7 @@ impl LoadedAccounts {
                 .org_unread
                 .iter()
                 .filter(|(org_id, _)| Some(*org_id) != home_org.as_ref())
+                .filter(|(org_id, _)| self.list.is_org_active(&slot, org_id))
                 .map(|(_, chats)| chats.len())
                 .sum::<usize>();
         if let Some(loaded) = self.accounts.iter_mut().find(|loaded| loaded.orgs == *orgs)
@@ -1021,10 +1195,16 @@ impl MainRoot {
                         shell
                     }
                 };
-                // A switch from the folded rail's flyout leaves it closed for the next visit.
+                // A switch from the folded rail's flyout leaves it closed for the next visit. Open
+                // settings follow: turning off the org the window shows switches from the dialog.
                 if shell != self.shown {
-                    self.shown
-                        .update(cx, |shown, cx| shown.close_rail_flyout(cx));
+                    let settings = self.shown.update(cx, |shown, cx| {
+                        shown.close_rail_flyout(cx);
+                        shown.take_settings(cx)
+                    });
+                    if let Some(section) = settings {
+                        shell.update(cx, |shell, cx| shell.open_settings(section, window, cx));
+                    }
                 }
                 self.shown = shell;
                 cx.notify();
@@ -1429,6 +1609,7 @@ pub(crate) mod tests {
         let list = Accounts {
             slots: vec![running.clone()],
             shown: running.clone(),
+            ..Accounts::default()
         };
         cx.update(|cx| {
             accounts.update(cx, |accounts, _| {
@@ -1535,6 +1716,7 @@ pub(crate) mod tests {
         let list = Accounts {
             slots: vec![slot(FIRST), slot(SECOND)],
             shown: slot(FIRST),
+            ..Accounts::default()
         };
         cx.update(|cx| {
             accounts.update(cx, |accounts, _| {
@@ -1988,6 +2170,7 @@ pub(crate) mod tests {
         let list = Accounts {
             slots: vec![None, slot("account-2")],
             shown: None,
+            ..Accounts::default()
         };
         let path = folder.path().join(ACCOUNTS_FILE);
         cx.update(|cx| {
@@ -2184,5 +2367,228 @@ pub(crate) mod tests {
             assert!(first.read(cx).org_needs_sign_in(&first_guest));
             assert!(!second.read(cx).org_needs_sign_in(&second_guest));
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_org_turned_off_leaves_the_rail_rows_and_the_count_and_is_saved_for_its_account(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        let (_accounts, first, second, path) = two_listed_accounts(folder.path(), cx);
+        let (first_guest, second_guest) = (guest(&first, cx), guest(&second, cx));
+        cx.update(|cx| {
+            first.update(cx, |state, _| {
+                state
+                    .org_unread
+                    .insert(first_guest.id.clone(), ["chat-a".to_owned()].into());
+            })
+        });
+        let listed = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                super::accounts_with_orgs(cx)[0]
+                    .orgs
+                    .iter()
+                    .map(|row| row.org.id.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let before = listed(cx);
+        assert!(before.contains(&first_guest.id));
+        cx.update(|cx| {
+            first.update(cx, |_, cx| cx.emit(AppEvent::Status));
+        });
+        cx.run_until_parked();
+        let unread_before = cx.update(|cx| super::rows(cx)[0].unread);
+        let guest_unread = cx.update(|cx| first.read(cx).org_unread[&first_guest.id].len());
+        assert!(guest_unread > 0);
+
+        cx.update(|cx| super::set_org_active(slot(FIRST), first_guest.clone(), false, cx));
+        cx.run_until_parked();
+        let after = listed(cx);
+        assert!(!after.contains(&first_guest.id));
+        assert_eq!(after.len(), before.len() - 1);
+        assert_eq!(
+            cx.update(|cx| super::rows(cx)[0].unread),
+            unread_before - guest_unread,
+            "its chats no longer count"
+        );
+        cx.update(|cx| {
+            assert!(!super::is_org_active(&slot(FIRST), &first_guest, cx));
+            assert!(
+                super::is_org_active(&slot(SECOND), &second_guest, cx),
+                "the other account keeps its orgs"
+            );
+            let settings = super::account_settings(cx);
+            assert!(settings[0].orgs.contains(&(first_guest.clone(), false)));
+        });
+        let saved = Accounts::load(&path).unwrap();
+        assert!(!saved.is_org_active(&slot(FIRST), &first_guest.id));
+        assert!(saved.is_org_active(&slot(SECOND), &first_guest.id));
+
+        cx.update(|cx| super::set_org_active(slot(FIRST), first_guest.clone(), true, cx));
+        cx.run_until_parked();
+        assert_eq!(listed(cx), before);
+        assert!(Accounts::load(&path).unwrap().inactive_orgs.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn the_home_org_stays_on(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let (_accounts, first, _second, path) = two_listed_accounts(folder.path(), cx);
+        let home = cx.update(|cx| first.read(cx).org().cloned().expect("the home org"));
+        cx.update(|cx| super::set_org_active(slot(FIRST), home.clone(), false, cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert!(super::is_org_active(&slot(FIRST), &home, cx)));
+        assert!(Accounts::load(&path).is_none_or(|saved| saved.inactive_orgs.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn turning_off_the_org_an_account_shows_goes_back_to_its_home_org(cx: &mut TestAppContext) {
+        let (accounts, first, second) = two_accounts(cx);
+        let (first_guest, second_guest) = (guest(&first, cx), guest(&second, cx));
+        let shown_org = |slot_name: &str, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let loaded = accounts.read(cx);
+                let index = loaded.index_of(&slot(slot_name)).unwrap();
+                loaded.accounts[index]
+                    .orgs
+                    .read(cx)
+                    .shown()
+                    .read(cx)
+                    .org()
+                    .cloned()
+            })
+        };
+        cx.update(|cx| super::show_org(slot(SECOND), second_guest.clone(), cx));
+        cx.update(|cx| super::show_org(slot(FIRST), first_guest.clone(), cx));
+        cx.run_until_parked();
+        assert_eq!(shown_org(FIRST, cx), Some(first_guest.clone()));
+        assert_eq!(shown_org(SECOND, cx), Some(second_guest.clone()));
+
+        // The window's org: the window goes to the home org.
+        cx.update(|cx| super::set_org_active(slot(FIRST), first_guest.clone(), false, cx));
+        cx.run_until_parked();
+        let first_home = cx.update(|cx| first.read(cx).org().cloned());
+        assert_eq!(shown_org(FIRST, cx), first_home);
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).shown(cx), Some(first.clone()));
+            assert!(first.read(cx).shown);
+        });
+
+        // An org an account behind the window shows: it goes home and stays behind.
+        cx.update(|cx| super::set_org_active(slot(SECOND), second_guest.clone(), false, cx));
+        cx.run_until_parked();
+        let second_home = cx.update(|cx| second.read(cx).org().cloned());
+        assert_eq!(shown_org(SECOND, cx), second_home);
+        cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(first.clone())));
+
+        // Showing the account later never brings the org back.
+        cx.update(|cx| super::show_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(second.clone())));
+
+        // Nor does a toast from before: its account shows, in its home org.
+        let chat = Some("19:old@thread.v2".to_owned());
+        cx.update(|cx| super::open_in_org(slot(FIRST), first_guest.clone(), chat, cx));
+        cx.run_until_parked();
+        assert_eq!(shown_org(FIRST, cx), first_home);
+        cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(first.clone())));
+    }
+
+    #[gpui_kit::test]
+    fn the_account_rail_setting_is_saved_for_the_whole_app(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let (_accounts, _first, _second, path) = two_listed_accounts(folder.path(), cx);
+        cx.update(|cx| assert!(!super::account_rail_saved(cx), "off by default"));
+        cx.update(|cx| super::set_account_rail(true, cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert!(super::account_rail_saved(cx)));
+        assert!(Accounts::load(&path).unwrap().account_rail);
+        cx.update(|cx| super::set_account_rail(false, cx));
+        cx.run_until_parked();
+        assert!(!Accounts::load(&path).unwrap().account_rail);
+    }
+
+    #[gpui_kit::test]
+    fn settings_sign_out_starts_in_the_org_the_account_shows(cx: &mut TestAppContext) {
+        let (_accounts, first, second) = two_accounts(cx);
+        let second_guest = guest(&second, cx);
+        cx.update(|cx| super::show_org(slot(SECOND), second_guest, cx));
+        cx.update(|cx| super::show_account(slot(FIRST), cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let settings = super::account_settings(cx);
+            assert_eq!(settings[0].shown, first);
+            assert_eq!(settings[1].row.slot, slot(SECOND));
+            assert_ne!(settings[1].shown, second, "its guest org");
+            assert_eq!(super::slot_of(&settings[1].shown, cx), slot(SECOND));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_org_in_a_call_stays_shown_until_the_call_ends(cx: &mut TestAppContext) {
+        let (accounts, first, _second) = two_accounts(cx);
+        let first_guest = guest(&first, cx);
+        cx.update(|cx| super::show_org(slot(FIRST), first_guest.clone(), cx));
+        cx.run_until_parked();
+        let guest_state = cx.update(|cx| accounts.read(cx).shown(cx).unwrap());
+        assert_ne!(guest_state, first);
+        let _control = start_call(&guest_state, cx);
+        cx.update(|cx| super::set_org_active(slot(FIRST), first_guest.clone(), false, cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(guest_state.clone())));
+
+        cx.update(|cx| {
+            guest_state.update(cx, |state, cx| {
+                state.call = None;
+                cx.emit(AppEvent::Call);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(first.clone())));
+    }
+
+    #[gpui_kit::test]
+    fn a_sign_out_forgets_the_orgs_turned_off_and_a_list_from_start_counts(
+        cx: &mut TestAppContext,
+    ) {
+        let (accounts, first, _second) = two_accounts(cx);
+        let first_guest = guest(&first, cx);
+        cx.update(|cx| {
+            first.update(cx, |state, cx| {
+                state
+                    .org_unread
+                    .insert(first_guest.id.clone(), ["chat-a".to_owned()].into());
+                cx.emit(AppEvent::Status);
+            })
+        });
+        cx.run_until_parked();
+        let unread = cx.update(|cx| super::rows(cx)[0].unread);
+        let guest_unread = cx.update(|cx| first.read(cx).org_unread[&first_guest.id].len());
+
+        // At start the list comes after the accounts opened: showing one counts with it.
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(ACCOUNTS_FILE);
+        let mut list = Accounts {
+            slots: vec![slot(FIRST), slot(SECOND)],
+            shown: slot(FIRST),
+            ..Accounts::default()
+        };
+        list.set_org_active(&slot(FIRST), &first_guest.id, false);
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, cx| {
+                accounts.keep_list(list, Some(path.clone()), demo_opener());
+                accounts.show(0, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| super::rows(cx)[0].unread),
+            unread - guest_unread
+        );
+
+        cx.update(|cx| super::forget_inactive_orgs(&slot(FIRST), cx));
+        cx.update(|cx| assert!(super::is_org_active(&slot(FIRST), &first_guest, cx)));
+        assert!(Accounts::load(&path).unwrap().inactive_orgs.is_empty());
     }
 }

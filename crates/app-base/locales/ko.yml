@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 메시지를 삭제하지 않았습니다"
   personal_reply_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 일반 채팅 메시지만 보낼 수 있습니다"
 settings:
+  accounts_orgs:
+    intro: "알림을 받을 조직을 켭니다. 켜진 조직은 프로필 메뉴에 표시됩니다."
+    home_org_detail: "계정 자체의 조직입니다. 항상 켜져 있습니다."
+    rail: "앱 바에 계정 표시"
+    rail_detail: "앱 바 아래쪽에 계정과 조직마다 아이콘을 표시합니다. 선택하면 전환됩니다."
+    rail_forced: "이번 실행에서 켜짐: 앱이 %{flag}(으)로 시작되었습니다."
   search:
     no_results: "설정을 찾을 수 없습니다"
   nav:
+    accounts_orgs: "계정 및 조직"
     general: "일반"
     notifications: "알림 및 활동"
     appearance: "모양 및 접근성"
@@ -112,6 +119,8 @@ settings:
     open_logs: "로그 폴더"
     open_logs_detail: "diagnostics.log 및 통화 덤프"
   caption:
+    accounts: "계정"
+    experimental: "실험적"
     system: "시스템"
     browser: "브라우저"
     compose_box: "작성 상자"

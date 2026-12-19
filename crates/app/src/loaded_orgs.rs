@@ -146,6 +146,23 @@ impl LoadedOrgs {
         }
     }
 
+    /// Shows the home org, without showing the account: the org it showed was turned off. Saved
+    /// as the org shown last at once, so an account behind the window does not start in it.
+    pub fn show_home(&mut self, cx: &mut Context<Self>) {
+        if self.shown == self.home {
+            return;
+        }
+        let home = self.home.read(cx);
+        if !home.mode.demo
+            && let Some(path) = app_base::orgs::Orgs::path(&home.account)
+            && let Err(error) = home.orgs.save(&path)
+        {
+            home.diagnostics.record(format!("orgs: not saved: {error}"));
+        }
+        let home = self.home.clone();
+        self.show_state(home, None, false, cx);
+    }
+
     pub fn home(&self) -> &Entity<AppState> {
         &self.home
     }

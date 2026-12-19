@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: ileti silinmedi"
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
 settings:
+  accounts_orgs:
+    intro: "Bildirim almak istediğiniz kuruluşları açın. Açık kuruluşlar profil menünüzde görünür."
+    home_org_detail: "Hesabın kendi kuruluşu. Her zaman açıktır."
+    rail: "Hesapları uygulama çubuğunda göster"
+    rail_detail: "Uygulama çubuğunun altında her hesap ve kuruluş için bir simge. Geçiş yapmak için birini seçin."
+    rail_forced: "Bu çalıştırmada açık: uygulama %{flag} ile başlatıldı."
   search:
     no_results: Ayar bulunamadı
   nav:
+    accounts_orgs: "Hesaplar ve kuruluşlar"
     general: Genel
     notifications: Bildirimler ve etkinlik
     appearance: Görünüm ve erişilebilirlik
@@ -112,6 +119,8 @@ settings:
     open_logs: Günlükler klasörü
     open_logs_detail: diagnostics.log ve arama dökümleri
   caption:
+    accounts: "HESAPLAR"
+    experimental: "DENEYSEL"
     system: SİSTEM
     browser: TARAYICI
     compose_box: YAZMA KUTUSU

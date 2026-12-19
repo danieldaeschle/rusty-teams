@@ -189,6 +189,7 @@ fn start_list(arguments: &Arguments, path: Option<&Path>) -> Accounts {
         return Accounts {
             slots: vec![arguments.account.clone()],
             shown: arguments.account.clone(),
+            ..Accounts::default()
         };
     }
     let saved = path.and_then(Accounts::load);

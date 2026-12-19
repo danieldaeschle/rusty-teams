@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "Pas encore disponible sur Teams Free personnel : message non supprimé"
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
 settings:
+  accounts_orgs:
+    intro: "Activez les organisations dont vous souhaitez recevoir les notifications. Les organisations activées apparaissent dans le menu du profil."
+    home_org_detail: "L’organisation propre au compte. Elle est toujours activée."
+    rail: "Afficher les comptes dans la barre d’applications"
+    rail_detail: "Une icône pour chaque compte et organisation en bas de la barre d’applications. Sélectionnez-en une pour y basculer."
+    rail_forced: "Activé pour cette session : l’application a démarré avec %{flag}."
   search:
     no_results: Aucun paramètre trouvé
   nav:
+    accounts_orgs: "Comptes et organisations"
     general: Général
     notifications: Notifications et activité
     appearance: Apparence et accessibilité
@@ -112,6 +119,8 @@ settings:
     open_logs: Dossier des journaux
     open_logs_detail: "diagnostics.log et vidages d'appel"
   caption:
+    accounts: "COMPTES"
+    experimental: "EXPÉRIMENTAL"
     system: SYSTÈME
     browser: NAVIGATEUR
     compose_box: ZONE DE RÉDACTION

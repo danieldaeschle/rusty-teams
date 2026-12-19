@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "Non ancora disponibile in Teams Free personale: messaggio non eliminato"
   personal_reply_unavailable: "Non ancora disponibile in Teams Free personale: è possibile inviare solo semplici messaggi di chat"
 settings:
+  accounts_orgs:
+    intro: "Attiva le organizzazioni da cui vuoi ricevere notifiche. Le organizzazioni attive compaiono nel menu del profilo."
+    home_org_detail: "L'organizzazione propria dell'account. È sempre attiva."
+    rail: "Mostra gli account nella barra delle app"
+    rail_detail: "Un'icona per ogni account e organizzazione in fondo alla barra delle app. Selezionane una per passarci."
+    rail_forced: "Attivo per questa sessione: l'app è stata avviata con %{flag}."
   search:
     no_results: Nessuna impostazione trovata
   nav:
+    accounts_orgs: "Account e organizzazioni"
     general: Generale
     notifications: Notifiche e attività
     appearance: Aspetto e accessibilità
@@ -112,6 +119,8 @@ settings:
     open_logs: Cartella dei log
     open_logs_detail: diagnostics.log e dump delle chiamate
   caption:
+    accounts: "ACCOUNT"
+    experimental: "SPERIMENTALE"
     system: SISTEMA
     browser: BROWSER
     compose_box: CASELLA DI COMPOSIZIONE

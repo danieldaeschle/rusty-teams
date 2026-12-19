@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "Not available on personal Teams Free yet: message not deleted"
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
 settings:
+  accounts_orgs:
+    intro: "Turn on the orgs you want to receive notifications from. Orgs that are on show in your profile menu."
+    home_org_detail: "Your account's own org. It is always on."
+    rail: "Show accounts in the app bar"
+    rail_detail: "An icon for each account and org at the bottom of the app bar. Select one to switch to it."
+    rail_forced: "On for this run: the app started with %{flag}."
   search:
     no_results: No settings found
   nav:
+    accounts_orgs: "Accounts and orgs"
     general: General
     notifications: Notifications and activity
     appearance: Appearance and accessibility
@@ -112,6 +119,8 @@ settings:
     open_logs: Logs folder
     open_logs_detail: diagnostics.log and call dumps
   caption:
+    accounts: "ACCOUNTS"
+    experimental: "EXPERIMENTAL"
     system: SYSTEM
     browser: BROWSER
     compose_box: COMPOSE BOX

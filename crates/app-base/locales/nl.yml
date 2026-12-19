@@ -34,9 +34,16 @@ notice:
   refused_org_no_sign_in: "%{name} vraagt een aanmelding die Rusty Teams hier nog niet kan tonen, daarom is je thuisorganisatie geopend"
   refused_org: "Aanmelden bij %{name} is niet afgerond, daarom is je thuisorganisatie geopend. Schakel opnieuw naar %{name} om het nog eens te proberen."
 settings:
+  accounts_orgs:
+    intro: "Schakel de organisaties in waarvan je meldingen wilt ontvangen. Ingeschakelde organisaties staan in je profielmenu."
+    home_org_detail: "De eigen organisatie van het account. Deze staat altijd aan."
+    rail: "Accounts weergeven in de app-balk"
+    rail_detail: "Een pictogram voor elk account en elke organisatie onder in de app-balk. Selecteer er een om ernaar over te schakelen."
+    rail_forced: "Aan voor deze sessie: de app is gestart met %{flag}."
   search:
     no_results: Geen instellingen gevonden
   nav:
+    accounts_orgs: "Accounts en organisaties"
     general: Algemeen
     notifications: Meldingen en activiteit
     appearance: Uiterlijk en toegankelijkheid
@@ -86,6 +93,8 @@ settings:
     open_logs: Logboekmap
     open_logs_detail: diagnostics.log en gespreksdumps
   caption:
+    accounts: "ACCOUNTS"
+    experimental: "EXPERIMENTEEL"
     system: SYSTEEM
     browser: BROWSER
     compose_box: OPSTELVAK

@@ -799,7 +799,13 @@ impl NotificationCenter {
                 .insert(incoming.conversation_id.clone());
         }
         let settings = self.settings_for(source, cx);
-        let decision = decide(&settings, &incoming, environment);
+        // An org turned off still has its call chat and its unread mentions, but no toast,
+        // sound or flash.
+        let decision = if org_turned_on(source, None, cx) {
+            decide(&settings, &incoming, environment)
+        } else {
+            SILENT
+        };
         self.present(source, &incoming, decision, cx);
         if !environment.chat_in_foreground {
             self.urgent_repeats.track(&incoming, Utc::now());
@@ -866,6 +872,9 @@ impl NotificationCenter {
         message: &OrgMessage,
         cx: &mut Context<Self>,
     ) {
+        if !org_turned_on(source, Some(&message.org), cx) {
+            return;
+        }
         let decision = self.own_feature_decision(cx);
         if !decision.toast {
             return;
@@ -1590,6 +1599,24 @@ impl NotificationCenter {
         cx.notify();
     }
 
+    /// Takes away the toasts of orgs turned off in Settings > Accounts and orgs.
+    pub fn drop_turned_off(&mut self, cx: &mut Context<Self>) {
+        let gone: Vec<u64> = self
+            .stack
+            .ids()
+            .into_iter()
+            .filter(|id| {
+                self.stack.get(*id).is_some_and(|toast| {
+                    let owner = self.org_toast_owner(*id, toast.source.clone());
+                    !org_turned_on(&owner, toast.org.as_ref(), cx)
+                })
+            })
+            .collect();
+        for id in gone {
+            self.drop_toast(id, cx);
+        }
+    }
+
     pub fn hide_all(&mut self, cx: &mut Context<Self>) {
         for id in self.stack.ids() {
             self.drop_toast(id, cx);
@@ -1802,6 +1829,11 @@ impl NotificationCenter {
                 continue;
             }
             let source = self.org_of_conversation(&incoming.conversation_id, cx);
+            if !org_turned_on(&source, None, cx) {
+                self.urgent_repeats
+                    .stop_conversation(&incoming.conversation_id);
+                continue;
+            }
             let settings = self.settings_for(&source, cx);
             let decision = decide(&settings, &incoming, environment);
             // Only a repeat that shows replaces the chat's toasts; a held-back one leaves them.
@@ -2879,6 +2911,26 @@ fn open_popup_or<V: Into<AnyView>>(
     });
 }
 
+const SILENT: Decision = Decision {
+    toast: false,
+    sound: false,
+    urgent_sound: false,
+};
+
+/// Whether `org`, else the org `source` shows, is on in Settings > Accounts and orgs: an org
+/// turned off sends no notifications, as in Teams.
+fn org_turned_on(source: &Entity<AppState>, org: Option<&Org>, cx: &App) -> bool {
+    let org = match org {
+        Some(org) => org.clone(),
+        None => match source.read(cx).orgs.active_guest() {
+            Some(org) => org.clone(),
+            None => return true,
+        },
+    };
+    let slot = crate::loaded_accounts::slot_of(source, cx);
+    crate::loaded_accounts::is_org_active(&slot, &org, cx)
+}
+
 fn window_is_open(window_id: WindowId, cx: &App) -> bool {
     cx.windows()
         .iter()
@@ -3477,6 +3529,114 @@ mod tests {
                     .as_ref()
                     .map(|selection| selection.conversation_id().to_owned());
                 assert_ne!(in_first, Some(chat.clone()), "not in the shown account");
+            });
+        }
+
+        #[gpui_kit::test]
+        fn an_org_turned_off_sends_no_toasts(cx: &mut TestAppContext) {
+            let (_accounts, first, second) = two_accounts(cx);
+            main_window(&first, cx);
+            let center = center(cx);
+            let org = crate::loaded_accounts::tests::guest(&second, cx);
+            let toasts = |cx: &mut TestAppContext| {
+                center.read_with(cx, |center, _| {
+                    let stack = &center.stack;
+                    stack
+                        .ids()
+                        .into_iter()
+                        .filter(|id| stack.get(*id).is_some_and(|toast| !toast.dismissed))
+                        .count()
+                })
+            };
+            let message = |id: &str| crate::org_watch::OrgMessage {
+                org: org.clone(),
+                conversation_id: format!("19:{id}@thread.v2"),
+                message_id: id.to_owned(),
+                chat_title: "Fabrikam".to_owned(),
+                sender_name: "Mara Lindqvist".to_owned(),
+                preview: "Hello".to_owned(),
+                direct: true,
+            };
+            let before = toasts(cx);
+            let on = message("on");
+            cx.update(|cx| {
+                second.update(cx, |_, cx| {
+                    cx.emit(crate::app_state::AppEvent::OrgMessage(on))
+                })
+            });
+            cx.run_until_parked();
+            assert_eq!(toasts(cx), before + 1, "an org that is on sends its toast");
+
+            // The guest org loaded behind the window, with its own sync.
+            cx.update(|cx| crate::loaded_accounts::show_org(slot(SECOND), org.clone(), cx));
+            cx.update(|cx| crate::loaded_accounts::show_account(slot(FIRST), cx));
+            cx.run_until_parked();
+            let guest_state = cx.update(|cx| {
+                crate::loaded_accounts::all_states(cx)
+                    .into_iter()
+                    .find(|state| state.read(cx).orgs.active_guest() == Some(&org))
+                    .expect("the guest org is loaded")
+            });
+            let chat = cx.update(|cx| {
+                guest_state
+                    .read(cx)
+                    .sidebar
+                    .chats
+                    .first()
+                    .map(|chat| chat.id.clone())
+                    .expect("the demo guest org has chats")
+            });
+            let arrive = |id: &str, cx: &mut TestAppContext| {
+                let record = store::MessageRecord {
+                    subject: None,
+                    conversation_id: chat.clone(),
+                    message_id: id.to_owned(),
+                    reply_to_id: None,
+                    sender_id: Some("8:orgid:someone-else".to_owned()),
+                    sender_name: Some("Mara Lindqvist".to_owned()),
+                    sender_application_id: None,
+                    links_json: "[]".to_owned(),
+                    created_at: chrono::Utc::now() + chrono::Duration::seconds(1),
+                    edited_at: None,
+                    deleted: false,
+                    body_html: "Hello".to_owned(),
+                    attachments_json: "[]".to_owned(),
+                    reactions_json: "[]".to_owned(),
+                    mentions_json: "[]".to_owned(),
+                    call_event_json: None,
+                    importance: Default::default(),
+                };
+                cx.update(|cx| {
+                    guest_state.update(cx, |state, cx| {
+                        state.store.upsert_messages(&[record]).unwrap();
+                        cx.emit(crate::app_state::AppEvent::Messages(chat.clone()));
+                    })
+                });
+                cx.run_until_parked();
+            };
+            arrive("guest-on", cx);
+            assert_eq!(toasts(cx), before + 2, "its sync's message too");
+
+            cx.update(|cx| {
+                crate::loaded_accounts::set_org_active(slot(SECOND), org.clone(), false, cx)
+            });
+            cx.run_until_parked();
+            assert_eq!(toasts(cx), before, "its toasts on screen go");
+            let off = message("off");
+            cx.update(|cx| {
+                second.update(cx, |_, cx| {
+                    cx.emit(crate::app_state::AppEvent::OrgMessage(off))
+                })
+            });
+            cx.run_until_parked();
+            arrive("guest-off", cx);
+            assert_eq!(toasts(cx), before, "no toast from an org turned off");
+            cx.update(|cx| {
+                assert!(!super::super::org_turned_on(&guest_state, None, cx));
+                assert!(
+                    super::super::org_turned_on(&second, None, cx),
+                    "the home org"
+                );
             });
         }
 

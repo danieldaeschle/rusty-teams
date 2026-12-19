@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "個人用 Teams Free ではまだ使えません: メッセージは削除されませんでした"
   personal_reply_unavailable: "個人用 Teams Free ではまだ使えません: 送信できるのは通常のチャット メッセージのみです"
 settings:
+  accounts_orgs:
+    intro: "通知を受け取る組織をオンにします。オンの組織はプロフィール メニューに表示されます。"
+    home_org_detail: "アカウント自身の組織です。常にオンです。"
+    rail: "アプリ バーにアカウントを表示"
+    rail_detail: "アプリ バーの下部に、アカウントと組織ごとのアイコンを表示します。選択すると切り替わります。"
+    rail_forced: "この起動ではオンです: アプリは %{flag} で起動されました。"
   search:
     no_results: 設定が見つかりません
   nav:
+    accounts_orgs: "アカウントと組織"
     general: 全般
     notifications: 通知とアクティビティ
     appearance: 外観とアクセシビリティ
@@ -112,6 +119,8 @@ settings:
     open_logs: ログ フォルダー
     open_logs_detail: diagnostics.log と通話ダンプ
   caption:
+    accounts: "アカウント"
+    experimental: "試験運用"
     system: システム
     browser: ブラウザー
     compose_box: 作成ボックス

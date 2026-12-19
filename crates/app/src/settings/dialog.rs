@@ -13,7 +13,7 @@ use super::help::HelpView;
 use super::mcp::McpView;
 use super::nav::{NavLayout, NavSearch, first_match, label, matches, render_nav};
 use super::rows::ROW_INSET;
-use super::{about, appearance, calendar, calls, chats, general, notifications};
+use super::{about, accounts_orgs, appearance, calendar, calls, chats, general, notifications};
 use crate::agents::AgentsSettings;
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -77,7 +77,7 @@ pub struct SettingsDialog {
     body_scroll: ScrollHandle,
     focus_handle: FocusHandle,
     search: Entity<InputState>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<SettingsDialogEvent> for SettingsDialog {}
@@ -92,7 +92,7 @@ impl SettingsDialog {
     ) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("settings.search_placeholder")));
-        let subscriptions = [
+        let mut subscriptions = vec![
             cx.observe(&center, |_, _, cx| cx.notify()),
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -105,6 +105,10 @@ impl SettingsDialog {
                 },
             ),
         ];
+        // Accounts and orgs lists every loaded account, not only the shown one.
+        if let Some(accounts) = crate::loaded_accounts::handle(cx) {
+            subscriptions.push(cx.observe(&accounts, |_, _, cx| cx.notify()));
+        }
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let mut dialog = SettingsDialog {
@@ -125,6 +129,10 @@ impl SettingsDialog {
         };
         dialog.show(section, window, cx);
         dialog
+    }
+
+    pub fn section(&self) -> SettingsSection {
+        self.section
     }
 
     pub fn show(&mut self, section: SettingsSection, window: &mut Window, cx: &mut Context<Self>) {
@@ -221,6 +229,7 @@ impl SettingsDialog {
             SettingsSection::General => {
                 general::render(&self.center, &self.app, cx).into_any_element()
             }
+            SettingsSection::AccountsOrgs => accounts_orgs::render(cx).into_any_element(),
             SettingsSection::Notifications => {
                 notifications::render(&self.center, &self.app, cx).into_any_element()
             }

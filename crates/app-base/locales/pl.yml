@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "Jeszcze niedostępne w osobistym Teams Free: wiadomość nie została usunięta"
   personal_reply_unavailable: "Jeszcze niedostępne w osobistym Teams Free: można wysyłać tylko zwykłe wiadomości czatu"
 settings:
+  accounts_orgs:
+    intro: "Włącz organizacje, z których chcesz otrzymywać powiadomienia. Włączone organizacje są widoczne w menu profilu."
+    home_org_detail: "Własna organizacja konta. Jest zawsze włączona."
+    rail: "Pokaż konta na pasku aplikacji"
+    rail_detail: "Ikona każdego konta i organizacji u dołu paska aplikacji. Wybierz jedną, aby się przełączyć."
+    rail_forced: "Włączone w tym uruchomieniu: aplikację uruchomiono z %{flag}."
   search:
     no_results: Nie znaleziono ustawień
   nav:
+    accounts_orgs: "Konta i organizacje"
     general: Ogólne
     notifications: Powiadomienia i aktywność
     appearance: Wygląd i ułatwienia dostępu
@@ -112,6 +119,8 @@ settings:
     open_logs: Folder logów
     open_logs_detail: diagnostics.log i zrzuty połączeń
   caption:
+    accounts: "KONTA"
+    experimental: "EKSPERYMENTALNE"
     system: SYSTEM
     browser: PRZEGLĄDARKA
     compose_box: POLE TWORZENIA WIADOMOŚCI

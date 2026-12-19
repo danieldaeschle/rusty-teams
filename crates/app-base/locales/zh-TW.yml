@@ -44,9 +44,16 @@ notice:
   personal_delete_unavailable: "個人版 Teams Free 尚未支援：未刪除訊息"
   personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
 settings:
+  accounts_orgs:
+    intro: "開啟您要接收通知的組織。開啟的組織會顯示在您的設定檔功能表中。"
+    home_org_detail: "帳戶本身的組織。一律開啟。"
+    rail: "在應用程式列中顯示帳戶"
+    rail_detail: "在應用程式列底部為每個帳戶和組織顯示一個圖示。選取一個即可切換過去。"
+    rail_forced: "本次執行已開啟: 應用程式是以 %{flag} 啟動的。"
   search:
     no_results: 找不到設定
   nav:
+    accounts_orgs: "帳戶和組織"
     general: 一般
     notifications: 通知和活動
     appearance: 外觀和協助工具
@@ -112,6 +119,8 @@ settings:
     open_logs: 記錄資料夾
     open_logs_detail: diagnostics.log 與通話傾印檔
   caption:
+    accounts: "帳戶"
+    experimental: "實驗性"
     system: 系統
     browser: 瀏覽器
     compose_box: 撰寫方塊

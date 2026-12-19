@@ -136,8 +136,9 @@ fn display_label(item: &RailItem) -> String {
     }
 }
 
-/// Turns on the experimental account group at the bottom of the rail. Not a Teams feature:
-/// Teams switches accounts and orgs from the profile picture menu.
+/// Turns on the experimental account group at the bottom of the rail for one run; Settings >
+/// Accounts and orgs turns it on for good. Not a Teams feature: Teams switches accounts and orgs
+/// from the profile picture menu.
 pub const ACCOUNT_RAIL_FLAG: &str = "--experimental-account-rail";
 
 /// Present when the app started with [`ACCOUNT_RAIL_FLAG`].
@@ -147,6 +148,16 @@ impl Global for AccountRail {}
 
 pub fn enable_account_rail(cx: &mut App) {
     cx.set_global(AccountRail);
+}
+
+/// Whether the start flag turns the account group on for this run, whatever the setting says.
+pub fn account_rail_forced(cx: &App) -> bool {
+    cx.has_global::<AccountRail>()
+}
+
+/// Whether the rail shows the account group: the start flag, else Settings > Accounts and orgs.
+pub fn account_rail_on(cx: &App) -> bool {
+    account_rail_forced(cx) || crate::loaded_accounts::account_rail_saved(cx)
 }
 
 pub(crate) const APPS_TAG: &str = "shell/islands/rail/apps";
@@ -451,9 +462,8 @@ impl RailView {
         if let Some(runs) = &runs {
             observations.push(cx.observe(runs, |_, _, cx| cx.notify()));
         }
-        if cx.has_global::<AccountRail>()
-            && let Some(accounts) = crate::loaded_accounts::handle(cx)
-        {
+        // Always: the setting turns the account group on and off while the app runs.
+        if let Some(accounts) = crate::loaded_accounts::handle(cx) {
             observations.push(cx.observe(&accounts, |_, _, cx| cx.notify()));
         }
         RailView {
@@ -817,7 +827,7 @@ impl Render for RailView {
             calls,
             agents,
         );
-        let icons = if cx.has_global::<AccountRail>() {
+        let icons = if account_rail_on(cx) {
             self.watch_homes(cx);
             account_icons(true, &accounts_with_orgs(cx))
         } else {
@@ -1370,6 +1380,44 @@ mod tests {
             .count();
         assert_eq!(separators, 3);
         assert!(icons[8].badge > 0, "the guest org's new chat");
+    }
+
+    #[gpui_kit::test]
+    fn the_setting_turns_the_group_on_live_and_orgs_turned_off_leave_it(cx: &mut TestAppContext) {
+        let (_accounts, _homes) = demo_accounts("rail-setting", cx);
+        cx.update(|cx| assert!(!super::account_rail_on(cx), "off by default"));
+        cx.update(|cx| crate::loaded_accounts::set_account_rail(true, cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert!(super::account_rail_on(cx)));
+
+        let (slot, guest) = cx.update(|cx| {
+            let last = accounts_with_orgs(cx).pop().expect("the demo accounts");
+            let guest = last
+                .orgs
+                .iter()
+                .find(|row| row.org.guest)
+                .map(|row| row.org.clone())
+                .expect("a guest org");
+            (last.row.slot, guest)
+        });
+        cx.update(|cx| crate::loaded_accounts::set_org_active(slot, guest, false, cx));
+        cx.run_until_parked();
+        let icons = cx.update(|cx| {
+            let _guard = crate::i18n::locale_test_lock();
+            apply_locale("en");
+            account_icons(true, &accounts_with_orgs(cx))
+        });
+        let per_account: Vec<_> = (0..4)
+            .map(|index| icons.iter().filter(|icon| icon.index == index).count())
+            .collect();
+        assert_eq!(per_account, [3, 3, 1, 1], "its home org alone again");
+        assert!(matches!(icons[7].target, AccountTarget::Account(_)));
+
+        cx.update(|cx| crate::loaded_accounts::set_account_rail(false, cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert!(!super::account_rail_on(cx)));
+        cx.update(super::enable_account_rail);
+        cx.update(|cx| assert!(super::account_rail_on(cx), "the start flag wins"));
     }
 
     #[gpui_kit::test]

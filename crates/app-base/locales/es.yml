@@ -34,9 +34,16 @@ notice:
   refused_org_no_sign_in: "%{name} pide un inicio de sesión que Rusty Teams aún no puede mostrar aquí, así que tu organización principal está abierta"
   refused_org: "El inicio de sesión en %{name} no ha terminado, así que tu organización principal está abierta. Cambia otra vez a %{name} para reintentarlo."
 settings:
+  accounts_orgs:
+    intro: "Activa las organizaciones de las que quieres recibir notificaciones. Las organizaciones activadas aparecen en el menú del perfil."
+    home_org_detail: "La organización propia de la cuenta. Siempre está activada."
+    rail: "Mostrar cuentas en la barra de aplicaciones"
+    rail_detail: "Un icono por cada cuenta y organización en la parte inferior de la barra de aplicaciones. Selecciona uno para cambiar a él."
+    rail_forced: "Activado en esta ejecución: la aplicación se inició con %{flag}."
   search:
     no_results: No se han encontrado ajustes
   nav:
+    accounts_orgs: "Cuentas y organizaciones"
     general: General
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad
@@ -86,6 +93,8 @@ settings:
     open_logs: Carpeta de registros
     open_logs_detail: diagnostics.log y volcados de llamadas
   caption:
+    accounts: "CUENTAS"
+    experimental: "EXPERIMENTAL"
     system: SISTEMA
     browser: NAVEGADOR
     compose_box: CUADRO DE REDACCIÓN
