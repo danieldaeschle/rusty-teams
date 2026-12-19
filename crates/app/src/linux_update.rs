@@ -107,24 +107,10 @@ pub fn nightly(cx: &App) -> bool {
     .unwrap_or(default)
 }
 
-fn remove_staged_files(paths: &app_base::updater::UpdatePaths) {
-    let _ = std::fs::remove_file(&paths.version_file);
-    let _ = std::fs::remove_file(&paths.update_exe);
-    let _ = std::fs::remove_file(app_base::release_signature::signature_path(
-        &paths.update_exe,
-    ));
-}
-
 /// Removes an already-staged pre-release update from disk when the user opts out of nightlies.
 pub fn clear_staged_prerelease() {
-    let Some(paths) = updater::current_paths() else {
-        return;
-    };
-    let Ok(tag) = std::fs::read_to_string(&paths.version_file) else {
-        return;
-    };
-    if release_feed::is_prerelease_tag(tag.trim()) {
-        remove_staged_files(&paths);
+    if let Some(paths) = updater::current_paths() {
+        release_feed::discard_unallowed_staged(&paths, false);
     }
 }
 
@@ -132,15 +118,30 @@ fn tag_allowed(tag: &str, cx: &App) -> bool {
     nightly(cx) || !release_feed::is_prerelease_tag(tag)
 }
 
+fn update_allowed(update: &AvailableUpdate, cx: &App) -> bool {
+    nightly(cx) || !update.prerelease
+}
+
+/// After a download: an update staged as a pre-release while the user has nightlies off is
+/// deleted, even when its tag has no pre-release suffix. Returns whether it was.
+pub fn discard_unallowed_staged(cx: &App) -> bool {
+    !nightly(cx)
+        && updater::current_paths()
+            .is_some_and(|paths| release_feed::discard_unallowed_staged(&paths, false))
+}
+
 pub fn set_nightly(enabled: bool, cx: &mut App) {
     with_store(cx, |store| {
         let _ = store.set_meta(NIGHTLY_META_KEY, if enabled { "1" } else { "0" });
     });
     if !enabled {
+        let staged_prerelease = updater::current_paths()
+            .is_some_and(|paths| release_feed::staged_is_prerelease(&paths));
         clear_staged_prerelease();
         let drop_stage = match stage(cx) {
-            Stage::Offer(update) => release_feed::is_prerelease_tag(&update.tag),
-            Stage::Notice(tag) | Stage::Ready(tag) => release_feed::is_prerelease_tag(&tag),
+            Stage::Offer(update) => update.prerelease,
+            Stage::Notice(tag) => release_feed::is_prerelease_tag(&tag),
+            Stage::Ready(tag) => staged_prerelease || release_feed::is_prerelease_tag(&tag),
             _ => false,
         };
         if drop_stage {
@@ -195,15 +196,7 @@ fn staged_update(running_tag: &str, include_prereleases: bool) -> Option<String>
     if !updater::check(&paths) {
         return None;
     }
-    let tag = std::fs::read_to_string(&paths.version_file).ok()?;
-    let tag = tag.trim();
-    let allowed = include_prereleases || !release_feed::is_prerelease_tag(tag);
-    if allowed && release_feed::is_newer(tag, running_tag) {
-        return Some(tag.to_owned());
-    }
-    // Same, older, or from a channel the user left (e.g. turned nightly off).
-    remove_staged_files(&paths);
-    None
+    release_feed::staged_update(&paths, running_tag, include_prereleases)
 }
 
 fn args(name: &str, value: impl Into<String>) -> HashMap<String, String> {
@@ -292,7 +285,7 @@ pub fn check(manual: bool, cx: &mut App) {
         let found = find.await;
         cx.update(|cx| match found {
             Ok(Some(update))
-                if tag_allowed(&update.tag, cx)
+                if update_allowed(&update, cx)
                     && (manual || declined(cx).as_deref() != Some(&update.tag)) =>
             {
                 offer(update, cx)
@@ -327,8 +320,7 @@ fn check_windows(manual: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let found = fetch.await;
         cx.update(|cx| match found {
-            Ok(Some(tag)) if !tag_allowed(&tag, cx) => {
-                clear_staged_prerelease();
+            Ok(Some(_)) if discard_unallowed_staged(cx) => {
                 if manual {
                     notice(tr("install.up_to_date"), cx);
                 }
@@ -433,8 +425,7 @@ fn download(update: AvailableUpdate, cx: &mut App) {
         drop(redraw);
         cx.update(|cx| {
             match result {
-                Ok(()) if !tag_allowed(&tag, cx) => {
-                    clear_staged_prerelease();
+                Ok(()) if discard_unallowed_staged(cx) => {
                     set_stage(Stage::Idle, cx);
                     return;
                 }
