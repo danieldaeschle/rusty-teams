@@ -70,6 +70,8 @@ const COMPACT_PLATE_BELOW: f32 = 200.;
 /// The badge row (8 + 24 px) above a compact name plate (22 + 4 px), 4 px apart, rounded up for
 /// the plate's text. A shorter tile carries its badges inside the name plate.
 const BADGES_ABOVE_PLATE_MIN: f32 = 64.;
+/// How much faster a name plate's caption gives up width than the name.
+const CAPTION_SHRINK: f32 = 100.;
 /// Gap between an avatar and the name below it.
 const AVATAR_NAME_GAP: f32 = 12.;
 /// One line of the 14 px name below an avatar, and of the 12 px caption with its 2 px gap, at
@@ -393,7 +395,14 @@ fn name_plate(
         .text_color(theme::white())
         .children(badges)
         .child(div().min_w_0().truncate().child(name.to_owned()))
-        .children(caption.map(|caption| div().min_w_0().overflow_hidden().child(caption)))
+        .children(caption.map(|caption| {
+            // Shrinks well before the name, so a narrow plate keeps the name and clips the caption.
+            div()
+                .min_w_0()
+                .flex_shrink(CAPTION_SHRINK)
+                .overflow_hidden()
+                .child(caption)
+        }))
 }
 
 /// Whether the avatar, its ring, the name and the caption fit stacked in the tile.
