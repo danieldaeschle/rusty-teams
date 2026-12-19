@@ -273,7 +273,8 @@ fn status_menu(
             header(&header_context, cx)
         }))
         .separator();
-    org_items(popup, &context.app, cx)
+    let popup = org_items(popup, &context.app, cx);
+    account_items(popup, cx)
         .submenu_with_icon(
             Some(status_icon(context.summary.presence)),
             row_label,
@@ -320,27 +321,55 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
     rows.into_iter()
         .fold(popup, |popup, (org, label, active, unread, sign_in)| {
             let app = app.clone();
-            popup.item(
-                PopupMenuItem::element(move |_, _| {
-                    h_flex()
-                        .w_full()
-                        .gap(px(8.))
-                        .items_center()
-                        .child(div().min_w_0().truncate().child(label.clone()))
-                        // Teams puts the sign right after the name.
-                        .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
-                        .child(div().flex_1())
-                        .when(unread > 0, |row| {
-                            row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
-                        })
-                })
-                .checked(active)
-                .on_click(move |_, _, cx| {
+            popup.item(switch_row(label, sign_in, unread).checked(active).on_click(
+                move |_, _, cx| {
                     app.update(cx, |state, cx| state.switch_org(&org, None, cx));
-                }),
+                },
+            ))
+        })
+        .separator()
+}
+
+/// One row per account loaded in the window, below the orgs, like the profile-picture menu of
+/// new Teams: the shown one checked and the others with their count of chats with new messages;
+/// picking another shows it in place. A single account lists none.
+fn account_items(popup: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let rows = crate::loaded_accounts::rows(cx);
+    if rows.len() < 2 {
+        return popup;
+    }
+    rows.into_iter()
+        .fold(popup, |popup, row| {
+            let unread = if row.shown { 0 } else { row.unread };
+            let (index, shown) = (row.index, row.shown);
+            popup.item(
+                switch_row(row.label, false, unread)
+                    .checked(shown)
+                    .on_click(move |_, _, cx| {
+                        if !shown {
+                            crate::loaded_accounts::show_account(index, cx);
+                        }
+                    }),
             )
         })
         .separator()
+}
+
+/// An org or account row: its name, the sign-in sign, and the unread count at the end.
+fn switch_row(label: String, sign_in: bool, unread: usize) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        h_flex()
+            .w_full()
+            .gap(px(8.))
+            .items_center()
+            .child(div().min_w_0().truncate().child(label.clone()))
+            // Teams puts the sign right after the name.
+            .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
+            .child(div().flex_1())
+            .when(unread > 0, |row| {
+                row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
+            })
+    })
 }
 
 fn pause_item(

@@ -109,6 +109,37 @@ pub fn homes(cx: &App) -> Vec<Entity<AppState>> {
     handle(cx).map_or_else(Vec::new, |accounts| accounts.read(cx).homes(cx))
 }
 
+/// One loaded account as the account menu lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountRow {
+    pub index: usize,
+    /// The signed-in address, else the signed-in name, else the account's folder name.
+    pub label: String,
+    /// Chats with new messages across the account's orgs.
+    pub unread: usize,
+    pub shown: bool,
+}
+
+/// The loaded accounts in the order they were opened, for the account menu.
+pub fn rows(cx: &App) -> Vec<AccountRow> {
+    handle(cx).map_or_else(Vec::new, |accounts| accounts.read(cx).rows(cx))
+}
+
+/// Shows the loaded account at `index` in the window, in the org it showed last. Deferred: a menu
+/// click may run while the loaded accounts or a state they update are being updated.
+pub fn show_account(index: usize, cx: &mut App) {
+    let Some(accounts) = handle(cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        accounts.update(cx, |accounts, cx| {
+            if accounts.shown != index {
+                accounts.show(index, cx);
+            }
+        })
+    });
+}
+
 /// `--account`: shows that account, after opening it when it is not loaded yet.
 pub fn open_account(name: &str, cx: &mut App) {
     if let Some(accounts) = handle(cx) {
@@ -258,6 +289,19 @@ impl LoadedAccounts {
         self.accounts.get(index).map_or(0, |loaded| loaded.unread)
     }
 
+    pub fn rows(&self, cx: &App) -> Vec<AccountRow> {
+        self.accounts
+            .iter()
+            .enumerate()
+            .map(|(index, loaded)| AccountRow {
+                index,
+                label: account_label(&loaded.slot, loaded.orgs.read(cx).home().read(cx)),
+                unread: loaded.unread,
+                shown: index == self.shown,
+            })
+            .collect()
+    }
+
     pub fn shown(&self, cx: &App) -> Option<Entity<AppState>> {
         let loaded = self.accounts.get(self.shown)?;
         Some(loaded.orgs.read(cx).shown().clone())
@@ -395,6 +439,20 @@ impl LoadedAccounts {
     }
 }
 
+/// How the account menu names an account: who is signed in to its home org, else its folder.
+fn account_label(slot: &Slot, home: &AppState) -> String {
+    if !home.own_email.is_empty() {
+        return home.own_email.clone();
+    }
+    if let Some(me) = &home.directory.me
+        && !me.display_name.is_empty()
+    {
+        return me.display_name.clone();
+    }
+    slot.clone()
+        .unwrap_or_else(|| app_base::app_name().into_owned())
+}
+
 /// The main window's root: the shown org's views. Each org keeps its own views once shown, so
 /// switching back finds its chat, scroll position and drafts as they were.
 pub struct MainRoot {
@@ -512,6 +570,7 @@ mod tests {
     use crate::account_session::AccountSession;
     use crate::app_state::{AppEvent, AppHandle, AppState};
     use crate::org_actions::OrgRequest;
+    use crate::views::shell::Startup;
 
     fn open(
         accounts: &Entity<LoadedAccounts>,
@@ -587,6 +646,79 @@ mod tests {
             assert!(!first.read(cx).shown && second.read(cx).shown);
             assert_eq!(cx.global::<AppHandle>().0, second);
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_account_menu_lists_the_accounts_in_order_with_the_shown_one_and_their_unread(
+        cx: &mut TestAppContext,
+    ) {
+        let (accounts, _first, second) = two_accounts(cx);
+        cx.update(|cx| {
+            let rows = super::rows(cx);
+            let labels: Vec<_> = rows.iter().map(|row| row.label.clone()).collect();
+            assert_eq!(
+                labels,
+                [
+                    crate::demo::account_email("loaded-accounts-first"),
+                    crate::demo::account_email("loaded-accounts-second"),
+                ]
+            );
+            assert_eq!(
+                rows.iter()
+                    .map(|row| (row.index, row.shown))
+                    .collect::<Vec<_>>(),
+                [(0, true), (1, false)]
+            );
+            for row in &rows {
+                assert_eq!(row.unread, accounts.read(cx).unread(row.index));
+            }
+            assert!(rows[1].unread > 0, "the demo has chats with new messages");
+            second.update(cx, |state, _| state.own_email.clear());
+            let me = second.read(cx).directory.me.clone().expect("the demo user");
+            assert_eq!(super::rows(cx)[1].label, me.display_name);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn picking_another_account_shows_its_views_in_the_same_window(cx: &mut TestAppContext) {
+        let (accounts, first, second) = two_accounts(cx);
+        let root = cx.update(|cx| {
+            crate::theme::apply(cx);
+            crate::views::shell::install_globals(&first, UserInput::new(), cx);
+            crate::agents::install(first.clone(), cx);
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| super::MainRoot::new(None, Startup::default(), window, cx))
+            })
+            .expect("open the main window")
+            .1
+        });
+        cx.run_until_parked();
+        let shown_state = |cx: &mut TestAppContext| {
+            root.read_with(cx, |root, _| {
+                root.shells
+                    .iter()
+                    .find(|(_, shell)| *shell == root.shown)
+                    .map(|(state, _)| state.clone())
+                    .expect("the shown views belong to a state")
+            })
+        };
+        assert_eq!(shown_state(cx), first);
+
+        cx.update(|cx| super::show_account(1, cx));
+        cx.run_until_parked();
+        assert_eq!(shown_state(cx), second);
+        cx.update(|cx| {
+            assert!(second.read(cx).shown && !first.read(cx).shown);
+            assert_eq!(cx.global::<AppHandle>().0, second);
+            assert!(super::rows(cx)[1].shown);
+        });
+
+        cx.update(|cx| super::show_account(0, cx));
+        cx.run_until_parked();
+        assert_eq!(shown_state(cx), first);
+        let shells = root.read_with(cx, |root, _| root.shells.len());
+        assert_eq!(shells, 2, "each account keeps its views");
+        cx.update(|cx| assert_eq!(accounts.read(cx).shown(cx), Some(first.clone())));
     }
 
     #[gpui_kit::test]
