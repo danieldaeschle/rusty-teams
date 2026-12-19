@@ -36,9 +36,12 @@ pub fn row_selector(index: usize) -> String {
 }
 
 /// The title-bar Downloads button: an arrow-down icon that opens the Downloads popover below it.
-pub fn downloads_button(app: &Entity<AppState>) -> AnyElement {
+pub fn downloads_button(app: &Entity<AppState>, window: &mut Window, cx: &mut App) -> AnyElement {
     let app = app.clone();
-    let panel: Rc<RefCell<Option<Entity<DownloadsDialog>>>> = Rc::default();
+    let slot = window.use_keyed_state("downloads-panel", cx, |_, _| {
+        Rc::new(RefCell::new(None::<Entity<DownloadsDialog>>))
+    });
+    let panel = slot.read(cx).clone();
     let reset = panel.clone();
     let trigger = div()
         .debug_selector(|| DOWNLOADS_BUTTON_TAG.into())
@@ -128,11 +131,12 @@ impl DownloadsDialog {
             return;
         }
         let receiver = cx.prompt_for_new_path(&directory, Some(&name));
-        cx.spawn(async move |this, cx| {
+        let app = self.app.clone();
+        cx.spawn(async move |_, cx| {
             if let Ok(Ok(Some(target))) = receiver.await {
-                this.update(cx, |this, cx| {
+                cx.update(|cx| {
                     let replace = target.exists();
-                    this.app.update(cx, |state, cx| {
+                    app.update(cx, |state, cx| {
                         state.start_download(
                             key,
                             request.card,
@@ -142,8 +146,7 @@ impl DownloadsDialog {
                             cx,
                         );
                     });
-                })
-                .ok();
+                });
             }
         })
         .detach();
@@ -155,6 +158,8 @@ impl DownloadsDialog {
             .w_full()
             .items_center()
             .gap(px(4.))
+            .px(px(CARD_PADDING))
+            .pt(px(CARD_PADDING))
             .pb(px(10.))
             .border_b(px(1.))
             .border_color(theme::border())
@@ -388,11 +393,18 @@ impl Render for DownloadsDialog {
             .w(px(CARD_WIDTH))
             .max_w(relative(1.))
             .max_h(px(MAX_POPOVER_HEIGHT))
-            .p(px(CARD_PADDING))
-            .gap(px(SECTION_GAP))
+            .gap(px(0.))
             .text_color(theme::text())
             .occlude()
             .child(self.header(cx))
-            .child(body)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(CARD_PADDING))
+                    .pt(px(SECTION_GAP))
+                    .pb(px(CARD_PADDING))
+                    .child(body),
+            )
     }
 }

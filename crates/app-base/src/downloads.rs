@@ -591,8 +591,8 @@ impl PartFile {
     }
 }
 
-pub fn write_demo_file(target: &Path) -> std::io::Result<PathBuf> {
-    let mut part = PartFile::create_at(target, false)?;
+pub fn write_demo_file(target: &Path, replace: bool) -> std::io::Result<PathBuf> {
+    let mut part = PartFile::create_at(target, replace)?;
     part.write(DEMO_CONTENT)?;
     part.finish()
 }

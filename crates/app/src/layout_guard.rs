@@ -3685,6 +3685,10 @@ mod frames {
     }
 
     fn open_downloads_popover(visual: &mut VisualTestContext) {
+        collect(
+            visual,
+            Some(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG),
+        );
         let trigger = visual
             .debug_bounds(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG)
             .expect("downloads button rendered");

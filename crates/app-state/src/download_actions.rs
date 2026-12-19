@@ -111,8 +111,8 @@ impl AppState {
                         return;
                     }
                 }
-                let outcome =
-                    downloads::write_demo_file(&target).map_err(|error| short_error(&error));
+                let outcome = downloads::write_demo_file(&target, replace)
+                    .map_err(|error| short_error(&error));
                 this.update(cx, |state, cx| state.finish_download(&key, outcome, cx))
                     .ok();
             })
