@@ -9,10 +9,9 @@ use crate::ui_locale::{tr, tr_with};
 
 const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
-/// What the temp name adds to the target name: "." + 6 random chars (tempfile's default) + ".part".
-const PART_OVERHEAD: usize = 1 + 6 + PART_SUFFIX.len();
-const MAX_NAME_BYTES: usize = 255;
-const MAX_EXTENSION_BYTES: usize = 32;
+// Unix counts bytes; Windows counts UTF-16 code units.
+const MAX_NAME_LENGTH: usize = 255;
+const MAX_EXTENSION_LENGTH: usize = 32;
 const DEMO_DIRECTORY: &str = "rusty-teams-demo";
 const ASK_KEY: &str = "ask_where_to_save_files";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
@@ -381,15 +380,17 @@ pub fn safe_file_name(name: &str) -> String {
     }
 }
 
+#[cfg(not(windows))]
 fn split_extension(file_name: &str) -> (&str, &str) {
     match file_name.rfind('.') {
-        Some(dot) if dot > 0 && file_name.len() - dot <= MAX_EXTENSION_BYTES => {
+        Some(dot) if dot > 0 && file_name.len() - dot <= MAX_EXTENSION_LENGTH => {
             file_name.split_at(dot)
         }
         _ => (file_name, ""),
     }
 }
 
+#[cfg(not(windows))]
 fn truncate_on_boundary(text: &str, max_bytes: usize) -> &str {
     let mut end = max_bytes.min(text.len());
     while !text.is_char_boundary(end) {
@@ -398,6 +399,7 @@ fn truncate_on_boundary(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
+#[cfg(not(windows))]
 pub fn numbered_name(file_name: &str, number: usize) -> String {
     let (stem, extension) = split_extension(file_name);
     let suffix = if number == 0 {
@@ -405,15 +407,29 @@ pub fn numbered_name(file_name: &str, number: usize) -> String {
     } else {
         format!(" ({number})")
     };
-    let budget = MAX_NAME_BYTES.saturating_sub(PART_OVERHEAD + suffix.len() + extension.len());
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
     format!("{}{suffix}{extension}", truncate_on_boundary(stem, budget))
 }
 
+#[cfg(windows)]
+pub fn numbered_name(file_name: &str, number: usize) -> String {
+    numbered_windows_name(OsStr::new(file_name), number)
+        .into_string()
+        .expect("numbering a valid Unicode name preserves UTF-16 surrogate pairs")
+}
+
 fn numbered_os_name(file_name: &OsStr, number: usize) -> OsString {
-    if let Some(file_name) = file_name.to_str() {
-        return OsString::from(numbered_name(file_name, number));
+    // Try the exact selected path before applying the budget to numbered alternatives.
+    if number == 0 {
+        return file_name.to_owned();
     }
-    numbered_raw_os_name(file_name, number)
+    #[cfg(windows)]
+    return numbered_windows_name(file_name, number);
+    #[cfg(not(windows))]
+    match file_name.to_str() {
+        Some(file_name) => numbered_name(file_name, number).into(),
+        None => numbered_raw_os_name(file_name, number),
+    }
 }
 
 #[cfg(unix)]
@@ -421,7 +437,7 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     let bytes = file_name.as_bytes();
     let (stem, extension) = match bytes.iter().rposition(|&byte| byte == b'.') {
-        Some(dot) if dot > 0 && bytes.len() - dot <= MAX_EXTENSION_BYTES => {
+        Some(dot) if dot > 0 && bytes.len() - dot <= MAX_EXTENSION_LENGTH => {
             (&bytes[..dot], &bytes[dot..])
         }
         _ => (bytes, &b""[..]),
@@ -431,7 +447,7 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
     } else {
         format!(" ({number})")
     };
-    let budget = MAX_NAME_BYTES.saturating_sub(PART_OVERHEAD + suffix.len() + extension.len());
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
     let mut end = stem.len().min(budget);
     while end > 0 && end < stem.len() && (stem[end] & 0xc0) == 0x80 {
         end -= 1;
@@ -444,11 +460,11 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
 }
 
 #[cfg(windows)]
-fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
+fn numbered_windows_name(file_name: &OsStr, number: usize) -> OsString {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     let units: Vec<u16> = file_name.encode_wide().collect();
     let (stem, extension) = match units.iter().rposition(|&unit| unit == u16::from(b'.')) {
-        Some(dot) if dot > 0 && units.len() - dot <= MAX_EXTENSION_BYTES => {
+        Some(dot) if dot > 0 && units.len() - dot <= MAX_EXTENSION_LENGTH => {
             (&units[..dot], &units[dot..])
         }
         _ => (&units[..], &[][..]),
@@ -458,7 +474,7 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
     } else {
         format!(" ({number})").encode_utf16().collect()
     };
-    let budget = MAX_NAME_BYTES.saturating_sub(PART_OVERHEAD + suffix.len() + extension.len());
+    let budget = MAX_NAME_LENGTH.saturating_sub(suffix.len() + extension.len());
     let mut end = stem.len().min(budget);
     if end > 0
         && end < stem.len()
@@ -714,24 +730,32 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
         .expect("the numbering never runs out")
 }
 
+fn target_directory(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
 impl PartFile {
-    /// Writes a uniquely named `<target>.XXXXXX.part` next to `target` (same folder, so the rename
+    /// Writes a short, randomly named `.part` file next to `target` (same folder, so the rename
     /// stays on one filesystem). `finish` renames it over `target` only when `replacement` names
     /// the same file that is still there (the user confirmed replacing it); otherwise it claims a
     /// free name. Dropping it unfinished deletes it.
     pub fn create_at(target: &Path, replacement: Option<Replacement>) -> std::io::Result<Self> {
-        let name = target
+        target
             .file_name()
             .ok_or_else(|| std::io::Error::other("the target has no file name"))?;
-        let directory = match target.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
+        let directory = target_directory(target);
         std::fs::create_dir_all(directory)?;
-        let mut prefix = name.to_owned();
-        prefix.push(".");
+        // tempfile passes both paths straight to Win32. Use the extended form of the
+        // directory for staging, so even a long parent path can be published.
+        #[cfg(windows)]
+        let publish_directory = directory.canonicalize()?;
+        #[cfg(windows)]
+        let directory = publish_directory.as_path();
         let mut builder = tempfile::Builder::new();
-        builder.prefix(&prefix).suffix(PART_SUFFIX).rand_bytes(6); // 6: see PART_OVERHEAD
+        builder.suffix(PART_SUFFIX);
         // tempfile defaults to 0600; a download gets the usual 0666 minus the user's umask.
         #[cfg(unix)]
         {
@@ -760,23 +784,34 @@ impl PartFile {
     /// overwritten. Closing it would need an atomic conditional-replace primitive.
     pub fn finish(mut self) -> std::io::Result<PathBuf> {
         self.file.flush()?;
+        #[cfg(windows)]
+        let extended_target = {
+            let directory = target_directory(&self.target).canonicalize()?;
+            // The original folder may have changed during the download. Do not
+            // publish to the old folder and then report the new folder as Saved.
+            if self.file.path().parent() != Some(directory.as_path()) {
+                return Err(std::io::Error::other("the download folder changed"));
+            }
+            directory.join(self.target.file_name().unwrap())
+        };
+        #[cfg(windows)]
+        let target = extended_target.as_path();
+        #[cfg(not(windows))]
+        let target = self.target.as_path();
         if let Some(replacement) = &self.replacement
-            && file_identity(&self.target).as_ref() == Some(&replacement.identity)
+            && file_identity(target).as_ref() == Some(&replacement.identity)
         {
             // MoveFileEx cannot replace a file while another handle to it is open, so release the
             // Windows confirmation handle immediately before the rename. Unix can keep it open.
             #[cfg(windows)]
             drop(self.replacement.take());
-            self.file
-                .persist(&self.target)
-                .map_err(|error| error.error)?;
+            self.file.persist(target).map_err(|error| error.error)?;
             return Ok(self.target);
         }
-        let file_name = self.target.file_name().unwrap().to_os_string();
+        let file_name = target.file_name().unwrap();
         for number in 0usize.. {
-            let candidate = self
-                .target
-                .with_file_name(numbered_os_name(&file_name, number));
+            let numbered = numbered_os_name(file_name, number);
+            let candidate = target.with_file_name(&numbered);
             // Close the claim file before persist: Windows cannot replace an open file.
             match std::fs::OpenOptions::new()
                 .write(true)
@@ -786,7 +821,7 @@ impl PartFile {
             {
                 Ok(()) => {
                     return match self.file.persist(&candidate) {
-                        Ok(_) => Ok(candidate),
+                        Ok(_) => Ok(self.target.with_file_name(numbered)),
                         Err(error) => {
                             let _ = std::fs::remove_file(&candidate);
                             Err(error.error)
@@ -836,20 +871,24 @@ mod tests {
     }
 
     #[test]
-    fn names_are_cut_so_the_part_file_fits_255_bytes() {
+    fn numbered_names_fit_within_255_units() {
         let long = format!("{}.pdf", "x".repeat(400));
         for number in [0, 1, 123] {
             let name = numbered_name(&long, number);
-            assert!(name.len() + PART_OVERHEAD <= 255, "{}", name.len());
+            assert!(name.len() <= 255, "{}", name.len());
             assert!(name.ends_with(".pdf"));
         }
         assert!(numbered_name(&long, 12).ends_with(" (12).pdf"));
-        let wide = format!("{}.txt", "\u{e4}".repeat(200));
+        let wide_stem = "\u{e4}".repeat(200);
+        let wide = format!("{wide_stem}.txt");
         let name = numbered_name(&wide, 1);
-        assert!(name.len() + PART_OVERHEAD <= 255);
+        #[cfg(not(windows))]
+        assert!(name.len() <= 255);
+        #[cfg(windows)]
+        assert_eq!(name, format!("{wide_stem} (1).txt"));
         assert!(name.ends_with(" (1).txt"));
         let huge_extension = format!("a.{}", "e".repeat(400));
-        assert!(numbered_name(&huge_extension, 0).len() + PART_OVERHEAD <= 255);
+        assert!(numbered_name(&huge_extension, 0).len() <= 255);
     }
 
     #[test]
@@ -1161,6 +1200,85 @@ mod tests {
         assert_eq!(part.finish().unwrap(), target);
         assert_eq!(std::fs::read(&target).unwrap(), b"hi");
         assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[test]
+    fn a_full_length_name_survives_staging_and_a_collision() {
+        let directory = tempfile::tempdir().unwrap();
+        let name = format!("{}.pdf", "x".repeat(251));
+        let target = directory.path().join(&name);
+        assert_eq!(free_name(directory.path(), &name), name);
+        let mut first = PartFile::create_at(&target, None).unwrap();
+        let mut second = PartFile::create_at(&target, None).unwrap();
+        first.write(b"first").unwrap();
+        second.write(b"second").unwrap();
+        assert_eq!(first.finish().unwrap(), target);
+        let numbered = directory
+            .path()
+            .join(format!("{} (1).pdf", "x".repeat(247)));
+        assert_eq!(second.finish().unwrap(), numbered);
+        assert_eq!(std::fs::read(target).unwrap(), b"first");
+        assert_eq!(std::fs::read(numbered).unwrap(), b"second");
+        assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_as_uses_the_selected_windows_name_even_over_255_utf8_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join(format!("{}.pdf", "é".repeat(130)));
+        let part = PartFile::create_at(&target, None).unwrap();
+        assert_eq!(part.finish().unwrap(), target);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_as_replaces_and_reports_the_selected_path_in_a_long_windows_directory() {
+        use std::os::windows::ffi::OsStrExt as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let base_length = directory.path().as_os_str().encode_wide().count();
+        // Put both the staging file and destination over MAX_PATH.
+        let nested = directory
+            .path()
+            .join("a".repeat(248usize.saturating_sub(base_length)));
+        let target = nested.join("the selected report.pdf");
+        assert!(target.as_os_str().encode_wide().count() > 260);
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(&target, b"old").unwrap();
+
+        let replacement = Replacement::confirm(&target).unwrap();
+        let mut part = PartFile::create_at(&target, Some(replacement)).unwrap();
+        assert!(matches!(
+            part.file.path().components().next(),
+            Some(std::path::Component::Prefix(prefix)) if prefix.kind().is_verbatim()
+        ));
+        part.write(b"new").unwrap();
+
+        assert_eq!(part.finish().unwrap(), target);
+        assert_eq!(std::fs::read(target).unwrap(), b"new");
+        assert_eq!(part_files(&nested), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn numbered_windows_names_keep_valid_unicode_stems() {
+        let directory = tempfile::tempdir().unwrap();
+        let stem = "é".repeat(124);
+        let name = format!("{stem}.pdf");
+        let numbered = format!("{stem} (1).pdf");
+        std::fs::write(directory.path().join(&name), b"existing").unwrap();
+        assert_eq!(free_name(directory.path(), &name), numbered);
+        assert_eq!(numbered_os_name(OsStr::new(&name), 1), numbered.as_str());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_numbering_does_not_split_a_surrogate_pair() {
+        let name = format!("{}{}.pdf", "x".repeat(246), '😀');
+        let expected = format!("{} (1).pdf", "x".repeat(246));
+        assert_eq!(numbered_name(&name, 1), expected);
+        assert_eq!(numbered_os_name(OsStr::new(&name), 1), expected.as_str());
     }
 
     #[test]
