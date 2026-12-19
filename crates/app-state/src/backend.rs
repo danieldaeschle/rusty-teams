@@ -732,13 +732,21 @@ async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
     for _ in 0..ORG_LIST_ATTEMPTS {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
+                // A member of several tenants: the home one knows the account under its home id.
+                let home_user_id = if chatsvc::home_is_ambiguous(&tenants) {
+                    crate::org_watch::own_object_id(&home).await
+                } else {
+                    None
+                };
+                let tenants = chatsvc::settle_home(tenants, home_user_id.as_deref());
                 let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
                 let mut orgs = Vec::with_capacity(tenants.len());
                 for tenant in tenants {
                     let org = app_base::orgs::Org {
                         id: tenant.id,
                         name: tenant.name,
-                        guest: tenant.guest,
+                        guest: !tenant.home,
+                        member: !tenant.home && !tenant.guest,
                     };
                     if org.guest {
                         watches.start(

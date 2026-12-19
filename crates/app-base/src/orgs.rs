@@ -19,7 +19,12 @@ pub const HOME_DATABASE: &str = "cache.sqlite3";
 pub struct Org {
     pub id: String,
     pub name: String,
+    /// Another org than the account's home org, so it needs its own tokens and cache: a tenant
+    /// the account is a guest in, or a second tenant it is a member of (`member`).
     pub guest: bool,
+    /// The account is a member of this other org, not a guest. Only the name shown differs.
+    #[serde(default)]
+    pub member: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +112,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             guest,
+            member: false,
         }
     }
 

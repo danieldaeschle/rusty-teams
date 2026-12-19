@@ -29,7 +29,9 @@ const MAX_EMPTY_OLDER_PAGES: usize = 5;
 const MAX_RESUME_PAGES: usize = 10;
 pub(crate) const MEETING_CHAT_KIND: &str = "meeting";
 pub(crate) const META_USER_ID: &str = "me_user_id";
-const META_TENANT_ID: &str = "me_tenant_id";
+// "me_tenant_id" could hold another member tenant than the home one, before the home tenant
+// was told apart from them.
+const META_TENANT_ID: &str = "me_home_tenant_id";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_EMAIL: &str = "me_email";
 const META_UPN: &str = "me_upn";
@@ -546,10 +548,7 @@ impl<R: Remote> SyncEngine<R> {
         let mut reached_known = false;
         let mut cycled = false;
         for _ in 0..self.config.max_catch_up_pages.max(1) {
-            let page = self
-                .remote
-                .chat_messages(conversation_id, link.as_deref(), self.config.page_size)
-                .await?;
+            let page = self.chat_page(conversation_id, link.as_deref()).await?;
             let page_covered = covered_from(&page);
             // The list is ordered by last change: an edited message can show up on two pages, the
             // newer page has its newer version.
@@ -764,6 +763,31 @@ impl<R: Remote> SyncEngine<R> {
     /// edited since, so they are stored too) and the page found. A walk that reaches its page cap
     /// first returns the last page read: its link is stored, so the next round goes on from there.
     /// The links walked are added to `seen_links`, which starts afresh for a walk.
+    /// One page of a chat's messages. While the account has no notes thread on the server the
+    /// chat service answers the notes chat's first page with 404 `LocationLookupFailed`: that
+    /// is an empty history, not a failed read to show and retry.
+    async fn chat_page(&self, conversation_id: &str, link: Option<&str>) -> Result<RemotePage> {
+        let page = self
+            .remote
+            .chat_messages(conversation_id, link, self.config.page_size)
+            .await;
+        match page {
+            Err(error)
+                if link.is_none()
+                    && crate::notes_chat::is_notes_chat(conversation_id)
+                    && thread_not_located(&error) =>
+            {
+                Ok(RemotePage {
+                    items: Vec::new(),
+                    next_link: None,
+                    older_unfollowed: false,
+                    oldest_at: None,
+                })
+            }
+            page => page,
+        }
+    }
+
     async fn older_chat_page(
         &self,
         conversation_id: &str,
@@ -771,18 +795,12 @@ impl<R: Remote> SyncEngine<R> {
         seen_links: &mut HashSet<String>,
     ) -> Result<(Vec<Message>, RemotePage)> {
         if let Some(link) = state.older_cursor.as_deref() {
-            let page = self
-                .remote
-                .chat_messages(conversation_id, Some(link), self.config.page_size)
-                .await?;
+            let page = self.chat_page(conversation_id, Some(link)).await?;
             return Ok((Vec::new(), page));
         }
         let mut walked = Vec::new();
         seen_links.clear();
-        let mut page = self
-            .remote
-            .chat_messages(conversation_id, None, self.config.page_size)
-            .await?;
+        let mut page = self.chat_page(conversation_id, None).await?;
         for _ in 1..MAX_RESUME_PAGES {
             let reaches_back = covered_from(&page)
                 .is_some_and(|oldest| state.oldest_loaded.is_none_or(|known| oldest < known));
@@ -793,10 +811,7 @@ impl<R: Remote> SyncEngine<R> {
             else {
                 break;
             };
-            let next = self
-                .remote
-                .chat_messages(conversation_id, Some(&link), self.config.page_size)
-                .await?;
+            let next = self.chat_page(conversation_id, Some(&link)).await?;
             walked.append(&mut std::mem::replace(&mut page, next).items);
         }
         Ok((walked, page))
@@ -944,6 +959,15 @@ impl<R: Remote> SyncEngine<R> {
 fn is_stale_link(error: &Error) -> bool {
     matches!(error, Error::StaleOlderLink)
         || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
+}
+
+/// The chat service knows no place for the thread: it does not exist (yet).
+fn thread_not_located(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Graph(graph::Error::Session(session::Error::Api { status: 404, message, .. }))
+            if message.contains("LocationLookupFailed")
+    )
 }
 
 pub(crate) fn error_status(error: &Error) -> Option<u16> {

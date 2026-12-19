@@ -1108,6 +1108,7 @@ mod tests {
                     id: guest.into(),
                     name: "Contoso".into(),
                     guest: true,
+                    member: false,
                 });
                 state.open_calendar(cx);
                 state.retry_calendar_week(cx);
