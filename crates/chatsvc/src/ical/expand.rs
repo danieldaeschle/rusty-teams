@@ -1,4 +1,4 @@
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDateTime, Offset, TimeZone, Utc};
 use rrule::{RRuleSet, Tz};
 
 use super::parse::ParsedEvent;
@@ -56,22 +56,6 @@ pub fn expand_events(
     out
 }
 
-/// The series in its DTSTART zone, so it keeps its wall-clock time and weekday across DST
-/// changes, or in UTC when it has none. A start in the hour repeated when the clocks go back
-/// is ambiguous to rrule, so that series keeps the UTC form rather than disappearing.
-fn rule_set(master: &ParsedEvent, rrule: &str) -> Option<RRuleSet> {
-    let zoned = master.start_zone.and_then(|zone| {
-        let local = master.start.with_timezone(&zone).format("%Y%m%dT%H%M%S");
-        format!("DTSTART;TZID={}:{local}\nRRULE:{rrule}", zone.name())
-            .parse()
-            .ok()
-    });
-    zoned.or_else(|| {
-        let start = master.start.format("%Y%m%dT%H%M%SZ");
-        format!("DTSTART:{start}\nRRULE:{rrule}").parse().ok()
-    })
-}
-
 fn occurrence_starts(
     master: &ParsedEvent,
     window_start: DateTime<Utc>,
@@ -79,15 +63,10 @@ fn occurrence_starts(
 ) -> Vec<DateTime<Utc>> {
     let mut starts = Vec::new();
     if let Some(rrule) = &master.rrule {
-        if let Some(set) = rule_set(master, rrule) {
-            let after = Tz::UTC
-                .from_utc_datetime(&(window_start - chrono::Duration::seconds(1)).naive_utc());
-            let before = Tz::UTC.from_utc_datetime(&window_end.naive_utc());
-            let limited = set.after(after).before(before);
-            for dt in limited.all(512).dates {
-                starts.push(Utc.from_utc_datetime(&dt.naive_utc()));
-            }
-        }
+        starts = match master.start_zone {
+            Some(zone) => zoned_rule_starts(master, zone, rrule, window_start, window_end),
+            None => utc_rule_starts(master.start, rrule, window_start, window_end),
+        };
     } else if master.start < window_end && master.end > window_start {
         starts.push(master.start);
     }
@@ -105,6 +84,89 @@ fn occurrence_starts(
     starts.sort();
     starts.dedup();
     starts
+}
+
+/// Starts of a series without a zone, expanded in UTC.
+fn utc_rule_starts(
+    start: DateTime<Utc>,
+    rrule: &str,
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+) -> Vec<DateTime<Utc>> {
+    let text = format!("DTSTART:{}\nRRULE:{rrule}", start.format("%Y%m%dT%H%M%SZ"));
+    let Ok(set) = text.parse::<RRuleSet>() else {
+        return Vec::new();
+    };
+    let after = Tz::UTC.from_utc_datetime(&(window_start - Duration::seconds(1)).naive_utc());
+    let before = Tz::UTC.from_utc_datetime(&window_end.naive_utc());
+    set.after(after)
+        .before(before)
+        .all(512)
+        .dates
+        .into_iter()
+        .map(|date| Utc.from_utc_datetime(&date.naive_utc()))
+        .collect()
+}
+
+/// Starts of a series with a DTSTART zone, which repeats on that zone's wall clock across DST
+/// changes. rrule expands the local times as if they were UTC, so a time the clocks repeat or
+/// skip never drops an occurrence; each local time then becomes an instant in the zone.
+fn zoned_rule_starts(
+    master: &ParsedEvent,
+    zone: chrono_tz::Tz,
+    rrule: &str,
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+) -> Vec<DateTime<Utc>> {
+    let local_start = master.start.with_timezone(&zone).naive_local();
+    let rrule = rrule
+        .split(';')
+        .map(|part| local_until(part, zone).unwrap_or_else(|| part.to_owned()))
+        .collect::<Vec<_>>()
+        .join(";");
+    // The window is in instants and the expansion in local times: widen it by a day either
+    // way, then keep the occurrences whose instant falls inside it.
+    let local_window =
+        |instant: DateTime<Utc>| Utc.from_utc_datetime(&instant.with_timezone(&zone).naive_local());
+    utc_rule_starts(
+        Utc.from_utc_datetime(&local_start),
+        &rrule,
+        local_window(window_start) - Duration::days(1),
+        local_window(window_end) + Duration::days(1),
+    )
+    .into_iter()
+    .filter_map(|local| wall_clock_instant(zone, local.naive_utc()))
+    .filter(|start| *start >= window_start && *start < window_end)
+    .collect()
+}
+
+/// An `UNTIL=…Z` rule part as the same instant on the zone's wall clock, still marked `Z` for
+/// the local-as-UTC expansion; `None` for any other part.
+fn local_until(part: &str, zone: chrono_tz::Tz) -> Option<String> {
+    let (key, value) = part.split_once('=')?;
+    if !key.eq_ignore_ascii_case("UNTIL") {
+        return None;
+    }
+    let until = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%SZ").ok()?;
+    let local = Utc
+        .from_utc_datetime(&until)
+        .with_timezone(&zone)
+        .naive_local();
+    Some(format!("{key}={}", local.format("%Y%m%dT%H%M%SZ")))
+}
+
+/// A wall-clock time in `zone`: the earlier instant when the clocks repeat it, and the offset
+/// from before the gap when they skip it (RFC 5545 3.3.5).
+fn wall_clock_instant(zone: chrono_tz::Tz, local: NaiveDateTime) -> Option<DateTime<Utc>> {
+    if let Some(instant) = zone.from_local_datetime(&local).earliest() {
+        return Some(instant.with_timezone(&Utc));
+    }
+    let before_gap = zone
+        .from_local_datetime(&(local - Duration::days(1)))
+        .earliest()?
+        .offset()
+        .fix();
+    Some(Utc.from_utc_datetime(&(local - before_gap)))
 }
 
 #[cfg(test)]
@@ -219,5 +281,40 @@ mod tests {
         let window_end = Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).unwrap();
         let expanded = expand_events(parse_calendar(ics), window_start, window_end);
         assert_eq!(expanded.len(), 3);
+    }
+
+    #[test]
+    fn a_zoned_series_keeps_a_day_whose_local_time_repeats() {
+        // In the Azores the clocks go back at local midnight on 25 October 2026, so 00:30
+        // happens twice that day; the daily series still has that occurrence, the first one.
+        let ics = "BEGIN:VEVENT\nUID:daily\nSUMMARY:Night\nDTSTART;TZID=Atlantic/Azores:20261024T003000\nDTEND;TZID=Atlantic/Azores:20261024T010000\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\n";
+        let window_start = Utc.with_ymd_and_hms(2026, 10, 23, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 10, 30, 0, 0, 0).unwrap();
+        let starts: Vec<_> = expand_events(parse_calendar(ics), window_start, window_end)
+            .iter()
+            .map(|event| event.start)
+            .collect();
+        assert_eq!(
+            starts,
+            vec![
+                Utc.with_ymd_and_hms(2026, 10, 24, 0, 30, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 10, 25, 0, 30, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 10, 26, 1, 30, 0).unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_zoned_series_ends_at_its_utc_until() {
+        // UNTIL is an instant: 09:00Z on 2 November is 10:00 in Berlin, the last start.
+        let ics = "BEGIN:VEVENT\nUID:weekly\nSUMMARY:Standup\nDTSTART;TZID=Europe/Berlin:20261019T100000\nDTEND;TZID=Europe/Berlin:20261019T103000\nRRULE:FREQ=WEEKLY;UNTIL=20261102T090000Z\nEND:VEVENT\n";
+        let window_start = Utc.with_ymd_and_hms(2026, 10, 19, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let expanded = expand_events(parse_calendar(ics), window_start, window_end);
+        assert_eq!(expanded.len(), 3);
+        assert_eq!(
+            expanded.last().unwrap().start,
+            Utc.with_ymd_and_hms(2026, 11, 2, 9, 0, 0).unwrap()
+        );
     }
 }
