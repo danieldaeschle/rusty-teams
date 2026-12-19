@@ -1634,6 +1634,8 @@ conversation:
     load_post_failed: "无法加载帖子：%{error}"
     load_replies_failed: "无法加载所有回复：%{error}"
     message_not_found: "找不到此消息"
+    link_unreadable: "此链接不会打开 Teams 消息"
+    link_other_org: "该消息位于 %{name}。请切换到 %{name} 后再次打开链接"
     no_access: "无权访问此聊天"
     not_connected: "未连接"
     posted_without_banner: "已发布，但 Teams 未接受公告横幅。"

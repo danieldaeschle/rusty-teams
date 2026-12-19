@@ -511,11 +511,18 @@ impl ConversationView {
             }
             Ok(Ok(Some(_))) => self.rebuild(true, cx),
             failure => {
-                if let Ok(Err(error)) = &failure {
-                    self.notice = Some(crate::i18n::tr_with(
-                        "conversation.notice.load_post_failed",
-                        &[("error", &short_error(error))],
-                    ));
+                match &failure {
+                    Ok(Err(error)) => {
+                        self.notice = Some(crate::i18n::tr_with(
+                            "conversation.notice.load_post_failed",
+                            &[("error", &short_error(error))],
+                        ))
+                    }
+                    // The post came back empty, e.g. deleted: say so, as a chat jump does.
+                    Ok(Ok(None)) => {
+                        self.notice = Some(crate::i18n::tr("conversation.notice.message_not_found"))
+                    }
+                    _ => {}
                 }
                 if still_waiting {
                     self.back_to_threads(cx);

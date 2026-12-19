@@ -84,6 +84,7 @@ struct Arguments {
     autostart: bool,
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
+    open_link: Option<String>,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -145,6 +146,8 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             app_base::orgs::REFUSED_ORG_FLAG => {
                 input.next();
             }
+            // Opened through the remote command: on a cold start `claim` queues it for this process too.
+            app_base::orgs::OPEN_LINK_FLAG => arguments.open_link = input.next(),
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -262,10 +265,17 @@ fn main() {
             updater::wait_for_previous_exit(value);
         }
         let relaunched = relaunch_value.is_some();
+        // A running instance opens the link itself; this process then only forwards it and exits.
         let command = arguments
             .remote_command
             .as_ref()
             .map(RemoteCommand::encode)
+            .or_else(|| {
+                arguments
+                    .open_link
+                    .clone()
+                    .map(|link| RemoteCommand::OpenLink(link).encode())
+            })
             .unwrap_or_default();
         if single_instance::claim(
             &store::account::process().scoped(SINGLE_INSTANCE_NAME),
@@ -276,6 +286,9 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending(&account);
+    } else if let Some(link) = &arguments.open_link {
+        // Demo and test databases skip the single-instance claim, which would queue the link.
+        single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());
     }
     if !arguments.demo {
         views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
