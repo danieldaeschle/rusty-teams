@@ -3,6 +3,7 @@ pub mod calendar;
 pub mod calendar_settings;
 pub mod consult;
 pub mod end_actions;
+mod event_change;
 pub mod features;
 pub mod history;
 pub mod join;
@@ -44,6 +45,7 @@ pub use background::{
 pub use bubbles::{BUBBLE_SHOWN, shown_bubbles};
 pub use caption_style::{CaptionPosition, CaptionSize};
 pub use demo::DemoScene;
+pub use event_change::{can_change_own_copy, can_propose_time, proposed_time, toggled_category};
 pub use features::TransferCandidate;
 pub use health::{HealthBanner, level_text, media_text, network_rows, transport_text};
 pub use history::CallRow;

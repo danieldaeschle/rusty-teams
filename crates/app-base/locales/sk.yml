@@ -1125,6 +1125,17 @@ calendar:
     m12: december
   dialog:
     request_cancelled: "Požiadavka bola zrušená."
+  actions:
+    reminder: "Pripomenutie"
+    reminder_off: "Nepripomínať"
+    propose_time: "Navrhnúť nový čas"
+    categorize: "Kategorizovať"
+    clear_categories: "Vymazať všetky kategórie"
+    tentative_and_propose: "Predbežne prijať a navrhnúť nový čas"
+    decline_and_propose: "Odmietnuť a navrhnúť nový čas"
+    err_read_only: "Režim iba na čítanie: schôdza nebola zmenená"
+    err_failed: "Schôdzu sa nepodarilo zmeniť"
+    week_before: "1 týždeň vopred"
   forward:
     title: Preposlať schôdzu
     series_title: Preposlať sériu

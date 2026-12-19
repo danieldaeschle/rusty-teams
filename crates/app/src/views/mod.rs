@@ -87,6 +87,7 @@ pub mod post_card;
 pub mod prejoin_view;
 pub mod profile_card;
 pub mod proposal_card;
+mod propose_time_dialog;
 pub mod quick_view_pane;
 pub mod rail;
 pub mod reaction_picker;

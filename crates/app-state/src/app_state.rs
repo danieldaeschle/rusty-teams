@@ -324,6 +324,9 @@ pub struct AppState {
     pub mailbox_time_zone: Option<String>,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
+    /// Events with a change of Show as, reminder or categories on its way to Outlook: one at a
+    /// time per event, so answers cannot cross.
+    pub calendar_changes_in_flight: HashSet<String>,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
@@ -591,6 +594,7 @@ impl AppState {
             calendar_mini_month: None,
             calendar_expanded_groups: Vec::new(),
             mailbox_time_zone: None,
+            calendar_changes_in_flight: HashSet::new(),
             category_presets: if mode.demo {
                 crate::call::week::demo_category_presets()
             } else {

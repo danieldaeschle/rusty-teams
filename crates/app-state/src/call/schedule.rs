@@ -47,7 +47,11 @@ pub fn default_window(now: DateTime<Utc>, zone: &impl TimeZone) -> (NaiveDateTim
     (start, start + Duration::minutes(DEFAULT_LENGTH_MINUTES))
 }
 
-fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
+pub(super) fn utc_of(
+    zone: &impl TimeZone,
+    date: NaiveDate,
+    time: NaiveTime,
+) -> Option<DateTime<Utc>> {
     zone.from_local_datetime(&date.and_time(time))
         .earliest()
         .map(|moment| moment.with_timezone(&Utc))
@@ -437,7 +441,12 @@ impl AppState {
             .chain(self.calendar_events.iter_mut())
         {
             if event.object_id == event_key {
+                // A change on its way to Outlook is newer than these details.
+                let own = (event.show_as, event.reminder, event.categories.clone());
                 chatsvc::apply_event_details(event, details);
+                if self.calendar_changes_in_flight.contains(event_key) {
+                    (event.show_as, event.reminder, event.categories) = own;
+                }
             }
         }
         self.meeting_toasts.recheck();

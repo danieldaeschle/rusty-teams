@@ -1125,6 +1125,17 @@ calendar:
     m12: Grudzień
   dialog:
     request_cancelled: "Żądanie zostało anulowane."
+  actions:
+    reminder: "Przypomnienie"
+    reminder_off: "Nie przypominaj mi"
+    propose_time: "Zaproponuj nowy czas"
+    categorize: "Kategoryzuj"
+    clear_categories: "Wyczyść wszystkie kategorie"
+    tentative_and_propose: "Wstępnie zaakceptuj i zaproponuj nowy czas"
+    decline_and_propose: "Odrzuć i zaproponuj nowy czas"
+    err_read_only: "Tryb tylko do odczytu: spotkanie nie zostało zmienione"
+    err_failed: "Nie można zmienić spotkania"
+    week_before: "1 tydzień wcześniej"
   forward:
     title: Prześlij dalej spotkanie
     series_title: Prześlij dalej serię

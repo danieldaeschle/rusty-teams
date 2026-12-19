@@ -22,11 +22,11 @@ use crate::theme;
 const DIALOG_WIDTH: f32 = 520.;
 const FIELD_GAP: f32 = 12.;
 const LABEL_SIZE: f32 = 12.;
-const DATE_FORMAT: &str = "%a, %b %-d, %Y";
+pub(super) const DATE_FORMAT: &str = "%a, %b %-d, %Y";
 const DETAILS_MIN_ROWS: usize = 3;
 const DETAILS_MAX_ROWS: usize = 6;
-const TIME_FIELD_WIDTH: f32 = 96.;
-const DATE_FIELD_WIDTH: f32 = 176.;
+pub(super) const TIME_FIELD_WIDTH: f32 = 96.;
+pub(super) const DATE_FIELD_WIDTH: f32 = 176.;
 const OPTION_WIDTH: f32 = 180.;
 
 struct MeetingForm {
@@ -159,7 +159,7 @@ impl MeetingForm {
     }
 }
 
-fn show_as_label(show_as: ShowAs) -> String {
+pub(super) fn show_as_label(show_as: ShowAs) -> String {
     tr(match show_as {
         ShowAs::Free => "calls.meeting.show_as_free",
         ShowAs::WorkingElsewhere => "calls.meeting.show_as_working_elsewhere",
