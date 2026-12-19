@@ -550,7 +550,9 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
             Some(section(
                 folder.id.clone(),
                 name,
-                folder.emoji.clone(),
+                (folder.kind == FolderKind::UserCreated)
+                    .then(|| folder.emoji.clone())
+                    .flatten(),
                 kind,
                 items,
                 input,
@@ -976,6 +978,40 @@ mod tests {
             now: Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap(),
             offset: chrono::FixedOffset::east_opt(0).unwrap().into(),
         }
+    }
+
+    #[test]
+    fn user_created_sections_keep_their_icon_and_system_folders_ignore_one() {
+        let directory = sectioned_directory(
+            false,
+            vec![
+                FolderInfo {
+                    id: "fav".into(),
+                    name: "Favorites".into(),
+                    kind: FolderKind::Favorites,
+                    expanded: None,
+                    conversation_ids: Vec::new(),
+                    emoji: Some("star".into()),
+                },
+                FolderInfo {
+                    id: "work".into(),
+                    name: "Work".into(),
+                    kind: FolderKind::UserCreated,
+                    expanded: None,
+                    conversation_ids: Vec::new(),
+                    emoji: Some("launch".into()),
+                },
+            ],
+        );
+        let collapsed = HashSet::new();
+        let sections = build_sections(&input(&[], &directory, &collapsed));
+        let fav = sections.iter().find(|section| section.id == "fav").unwrap();
+        let work = sections
+            .iter()
+            .find(|section| section.id == "work")
+            .unwrap();
+        assert_eq!(fav.emoji, None);
+        assert_eq!(work.emoji.as_deref(), Some("launch"));
     }
 
     #[test]

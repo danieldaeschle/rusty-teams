@@ -139,9 +139,10 @@ fn parse_folder(folder: &Value) -> Option<Folder> {
                     .collect()
             })
             .unwrap_or_default(),
-        emoji: folder
-            .get("emojiMetadataId")
-            .and_then(Value::as_str)
+        // Only user-created sections carry an icon in Teams.
+        emoji: (kind == FolderKind::UserCreated)
+            .then(|| folder.get("emojiMetadataId").and_then(Value::as_str))
+            .flatten()
             .filter(|id| !id.is_empty())
             .map(str::to_owned),
     })
@@ -735,7 +736,21 @@ mod tests {
         assert_eq!(parsed.folders[0].emoji.as_deref(), Some("rocket"));
         assert_eq!(parsed.folders[1].emoji, None);
         assert_eq!(parsed.folders[2].emoji, None);
-        assert_eq!(parsed.folders[3].emoji.as_deref(), Some("star"));
+        assert_eq!(parsed.folders[3].emoji, None);
+    }
+
+    #[test]
+    fn non_string_or_empty_icons_are_ignored() {
+        let body = json!({
+            "folderHierarchyVersion": 2,
+            "conversationFolders": [
+                {"id": "a", "name": "Work", "folderType": "UserCreated", "emojiMetadataId": 42, "conversationFolderItems": []},
+                {"id": "b", "name": "Empty", "folderType": "UserCreated", "emojiMetadataId": "   ", "conversationFolderItems": []}
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        assert_eq!(parsed.folders[0].emoji, None);
+        assert_eq!(parsed.folders[1].emoji.as_deref(), Some("   "));
     }
 
     #[test]

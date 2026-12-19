@@ -720,6 +720,60 @@ async fn folder_move_rereads_a_partial_412_body_before_the_retry() {
 }
 
 #[tokio::test]
+async fn changing_only_the_folder_icon_puts_emoji_metadata_and_same_icon_is_a_no_op() {
+    let with_icon = |icon: Option<&str>| {
+        let mut body = sections(10, &[("t~u~A", &[])], &[]);
+        if let Some(icon) = icon {
+            body["conversationFolders"][1]["emojiMetadataId"] = json!(icon);
+        }
+        body
+    };
+    let mock = Mock::new(vec![
+        (200, with_icon(Some("launch"))),
+        (200, sections(11, &[("t~u~A", &[])], &[])),
+        (200, with_icon(Some("launch"))),
+    ]);
+    pins(&mock)
+        .rename_folder("t~u~A", "t~u~A", Some("rocket"))
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(requests[1].2.as_ref().unwrap()["folderName"], "t~u~A");
+    assert_eq!(requests[1].2.as_ref().unwrap()["emojiMetadataId"], "rocket");
+
+    let mock = Mock::new(vec![
+        (200, with_icon(Some("launch"))),
+        (200, with_icon(Some("launch"))),
+    ]);
+    pins(&mock)
+        .rename_folder("t~u~A", "t~u~A", Some("launch"))
+        .await
+        .unwrap();
+    assert_eq!(sent(&mock).len(), 1);
+}
+
+#[tokio::test]
+async fn clearing_a_folder_icon_puts_an_empty_emoji_metadata_id() {
+    let mut before = sections(10, &[("t~u~A", &[])], &[]);
+    before["conversationFolders"][1]["emojiMetadataId"] = json!("launch");
+    let mock = Mock::new(vec![
+        (200, before),
+        (200, sections(11, &[("t~u~A", &[])], &[])),
+        (200, sections(11, &[("t~u~A", &[])], &[])),
+    ]);
+    pins(&mock)
+        .rename_folder("t~u~A", "t~u~A", None)
+        .await
+        .unwrap();
+    let requests = sent(&mock);
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].0, "PUT");
+    assert_eq!(requests[1].2.as_ref().unwrap()["emojiMetadataId"], "");
+}
+
+#[tokio::test]
 async fn rename_folder_puts_the_name_on_the_folder_url() {
     let mock = Mock::new(vec![
         (200, sections(10, &[("t~u~A", &[])], &[])),

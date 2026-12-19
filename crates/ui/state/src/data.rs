@@ -721,7 +721,10 @@ impl Directory {
                         expanded: None,
                         sort: FolderSort::Custom,
                         conversation_ids: Vec::new(),
-                        emoji: emoji.clone(),
+                        emoji: emoji
+                            .as_deref()
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned),
                     },
                 );
             }
@@ -732,7 +735,10 @@ impl Directory {
             } => {
                 if let Some(index) = position(&self.folders, folder_id) {
                     self.folders[index].name = name.clone();
-                    self.folders[index].emoji = emoji.clone();
+                    self.folders[index].emoji = emoji
+                        .as_deref()
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned);
                 }
             }
             FolderChange::Delete { folder_id } => {
@@ -1331,6 +1337,31 @@ mod tests {
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             emoji: None,
         }
+    }
+
+    #[test]
+    fn apply_folder_change_keeps_and_clears_section_icons() {
+        let mut directory = Directory::default();
+        let create = FolderChange::Create {
+            name: "Work".into(),
+            emoji: Some("launch".into()),
+        };
+        directory.apply_folder_change(&create, "work");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("launch"));
+        let rename = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: "Later".into(),
+            emoji: Some("star".into()),
+        };
+        directory.apply_folder_change(&rename, "");
+        assert_eq!(directory.folders[0].emoji.as_deref(), Some("star"));
+        let clear = FolderChange::Rename {
+            folder_id: "work".into(),
+            name: "Later".into(),
+            emoji: Some(String::new()),
+        };
+        directory.apply_folder_change(&clear, "");
+        assert_eq!(directory.folders[0].emoji, None);
     }
 
     #[test]
