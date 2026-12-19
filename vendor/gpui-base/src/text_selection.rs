@@ -2414,6 +2414,48 @@ impl TextSelection {
         resolve_copy_items(items, cx)
     }
 
+    /// Returns the selected text when the pointer is over a selected character.
+    pub fn selected_text_at(
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<String> {
+        let state = live_text_selection_state(window, cx)?;
+        let state = state.read(cx);
+        let hit = state.participants.values().any(|registration| {
+            let geometry = &registration.registration;
+            if geometry.scope != state.active_scope || !geometry.hitbox.is_hovered(window) {
+                return false;
+            }
+            let Some(participant) = registration.participant.upgrade() else {
+                return false;
+            };
+            let participant = participant.read(cx);
+            let Some(points) = participant
+                .snapshot
+                .and_then(|snapshot| snapshot.window_points())
+            else {
+                return false;
+            };
+            participant.runs.iter().any(|run| {
+                run.bounds.contains(&position)
+                    && selection_range_for_run(run, points.anchor, points.cursor).is_some_and(
+                        |range| {
+                            run.layout
+                                .index_for_position(position)
+                                .is_ok_and(|index| range.contains(&index))
+                        },
+                    )
+            })
+        });
+        if !hit {
+            return None;
+        }
+        let items = state.copy_items(cx);
+        let text = resolve_copy_items(items, cx);
+        (!text.is_empty()).then_some(text)
+    }
+
     /// Returns whether the window has a geometry selection or any participant
     /// has an active participant-local selection such as select-all.
     pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {
