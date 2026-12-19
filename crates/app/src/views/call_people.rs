@@ -330,6 +330,8 @@ fn person_row(
     });
     let subtitle = if row.ringing {
         Some(tr("calls.people.ringing"))
+    } else if row.on_hold {
+        Some(tr("calls.chrome.on_hold"))
     } else {
         row.label.map(str::to_owned)
     };
@@ -378,8 +380,9 @@ fn person_row(
                 })),
         )
         .children(row.hand.map(hand_badge))
-        .child(mic_icon(row))
-        .child(camera_icon(row))
+        .when(!row.on_hold, |line| {
+            line.child(mic_icon(row)).child(camera_icon(row))
+        })
         .child(
             div()
                 .size(px(MORE_SIZE))

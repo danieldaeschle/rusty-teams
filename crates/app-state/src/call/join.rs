@@ -36,7 +36,7 @@ impl AppState {
         mode: JoinMode,
         cx: &mut Context<Self>,
     ) {
-        if self.call.is_some() {
+        if mode == JoinMode::Direct && self.call.is_some() {
             self.show_call(true, cx);
             return;
         }
@@ -63,13 +63,18 @@ impl AppState {
             JoinMode::Prejoin => self.stage_meeting_join(join, cx),
             JoinMode::Direct => {
                 let options = self.join_options.clone();
-                self.start_meeting(join, Some(&options), cx)
+                let camera = if options.camera_on {
+                    calling::camera::CameraStart::Saved
+                } else {
+                    calling::camera::CameraStart::Off
+                };
+                self.connect_meeting(join, &options, None, camera, cx)
             }
         }
     }
 
     fn join_meeting_code(&mut self, code: MeetingCode, mode: JoinMode, cx: &mut Context<Self>) {
-        if self.call.is_some() {
+        if mode == JoinMode::Direct && self.call.is_some() {
             self.show_call(true, cx);
             return;
         }
@@ -111,7 +116,7 @@ impl AppState {
 
     /// Teams offers Join in every meeting chat; without a running call the meeting starts from its join link.
     pub fn join_chat_meeting(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        if self.call.is_some() || self.running_meeting(chat_id).is_some() || self.mode.demo {
+        if self.running_meeting(chat_id).is_some() || self.mode.demo {
             self.join_meeting_call(chat_id, cx);
             return;
         }
@@ -165,7 +170,7 @@ impl AppState {
     }
 
     pub fn start_meet_now(&mut self, cx: &mut Context<Self>) {
-        if self.call.is_some() {
+        if self.call.is_some() && !self.can_join_another_meeting() {
             self.show_call(true, cx);
             return;
         }

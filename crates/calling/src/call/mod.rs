@@ -621,6 +621,18 @@ async fn drive(
             setup::DriveStep::Stay => {}
         }
         recovery.observe_leg(session.keep_alive_link.as_deref());
+        if session.meeting_hold.requested.is_some()
+            && session.remote_set
+            && session.same_peer.is_none()
+            && session.glare_resend.is_none()
+            && session.next.is_none()
+            && !session.restart_requested
+            && let setup::DriveStep::Stop =
+                commands::sync_meeting_hold(&mut session, options, live, control, timeline, state)
+                    .await
+        {
+            break;
+        }
         let next_peer_deadline = session.next.as_ref().and_then(|pending| pending.deadline);
         let glare_at = session.glare_resend.as_ref().map(|resend| resend.at);
         let remote_set = session.remote_set;
