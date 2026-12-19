@@ -66,7 +66,9 @@ Labels say only what GitHub does not show on its own. Review state (approved, ch
 | `deviation` | The app behaves differently from Teams where [GUARDRAILS.md](GUARDRAILS.md) says it must match | Maintainers |
 | `good first issue`, `help wanted` | A good start for new contributors, or a change we would like someone to pick up | Maintainers |
 | `gate: no visual`, `gate: skip` | PR gate overrides | Maintainers only |
-| `stale` | A PR stayed `status: needs info` for 10 days; it is closed 4 days later | Stale bot |
+| `stale` | A PR has waited on its author for 14 days (merge conflict, failing check or requested changes, and no push or comment from the author). It is closed 14 days later unless the author acts | Stale PR bot |
+| `closed: stale` | A PR the stale PR bot closed. Its code stays: a maintainer can pick it up and finish it | Stale PR bot |
+| `keep open` | The stale PR bot leaves this PR alone | Maintainers |
 | `dependencies` | A dependency update | Dependabot |
 
 Every open issue that a maintainer has triaged has exactly one priority. An issue without one has not been triaged yet. Pull requests carry no priority; they follow their issue. Only maintainers set priorities.
