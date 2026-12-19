@@ -3133,3 +3133,108 @@ two https://c.d"
         });
     }
 }
+
+// Dictation apps such as Spokenly paste only when the focused element is a text field.
+mod accessibility {
+    use std::sync::Arc;
+
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+        StyleRefinement, Styled as _, TestAppContext, Window, WindowOptions, div,
+    };
+    use store::Store;
+
+    use super::super::Composer;
+    use crate::app_state::{AppState, Mode};
+
+    /// Stands for a sibling that animates while the composer's view is cached.
+    struct Pulse;
+
+    impl Render for Pulse {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    struct Host {
+        composer: Entity<Composer>,
+        pulse: Entity<Pulse>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    self.composer
+                        .clone()
+                        .cached(StyleRefinement::default().size_full()),
+                )
+                .child(self.pulse.clone())
+        }
+    }
+
+    fn open_host(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Host>) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, host) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, mode));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let composer = cx.new(|cx| Composer::new(app, window, cx));
+                let pulse = cx.new(|_| Pulse);
+                cx.new(|_| Host { composer, pulse })
+            })
+            .unwrap()
+        });
+        (handle, host)
+    }
+
+    fn focused_role(window: &Window) -> serde_json::Value {
+        let tree = window
+            .debug_a11y_tree_json()
+            .expect("an accessibility tree");
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let focused = tree["gpui_focus"].as_str().expect("a focused node");
+        tree["nodes"][focused]["aria"]["role"].clone()
+    }
+
+    #[gpui_kit::test]
+    fn the_message_box_is_the_focused_text_field(cx: &mut TestAppContext) {
+        let (handle, host) = open_host(cx);
+        let role = cx
+            .update_window(handle, |_, window, cx| {
+                window.activate_a11y_for_test();
+                let composer = host.read(cx).composer.clone();
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+                window.render_frame(cx);
+                focused_role(window)
+            })
+            .unwrap();
+        assert_eq!(role, "MultilineTextInput");
+    }
+
+    #[gpui_kit::test]
+    fn the_message_box_stays_focused_while_a_sibling_animates(cx: &mut TestAppContext) {
+        let (handle, host) = open_host(cx);
+        let role = cx
+            .update_window(handle, |_, window, cx| {
+                window.activate_a11y_for_test();
+                let (composer, pulse) = {
+                    let host = host.read(cx);
+                    (host.composer.clone(), host.pulse.clone())
+                };
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+                window.render_frame(cx);
+                pulse.update(cx, |_, cx| cx.notify());
+                window.draw(cx).clear(cx);
+                focused_role(window)
+            })
+            .unwrap();
+        assert_eq!(role, "MultilineTextInput");
+    }
+}
