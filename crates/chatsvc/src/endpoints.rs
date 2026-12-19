@@ -134,15 +134,70 @@ impl ServiceEndpoints {
     }
 }
 
-struct Known {
-    endpoints: ServiceEndpoints,
-    retry_at: Option<Instant>,
-    has_discovered: bool,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct DiscoveredFields {
+    middle_tier: Option<String>,
+    csa: Option<String>,
+    chatsvc: Option<String>,
+    nss: Option<String>,
+    fabric: Option<String>,
+    ams: Option<String>,
+    urlp: Option<String>,
+    registrar: Option<String>,
+    presence: Option<PresenceEndpoint>,
+    trouter_host: Option<String>,
 }
 
-struct Discovered {
+impl DiscoveredFields {
+    fn is_empty(&self) -> bool {
+        self.middle_tier.is_none()
+            && self.csa.is_none()
+            && self.chatsvc.is_none()
+            && self.presence.is_none()
+            && self.ams.is_none()
+            && self.trouter_host.is_none()
+    }
+
+    fn is_complete(&self) -> bool {
+        self.presence.is_some() && self.trouter_host.is_some()
+    }
+
+    fn merge_over(self, previous: &DiscoveredFields) -> DiscoveredFields {
+        DiscoveredFields {
+            middle_tier: self.middle_tier.or_else(|| previous.middle_tier.clone()),
+            csa: self.csa.or_else(|| previous.csa.clone()),
+            chatsvc: self.chatsvc.or_else(|| previous.chatsvc.clone()),
+            nss: self.nss.or_else(|| previous.nss.clone()),
+            fabric: self.fabric.or_else(|| previous.fabric.clone()),
+            ams: self.ams.or_else(|| previous.ams.clone()),
+            urlp: self.urlp.or_else(|| previous.urlp.clone()),
+            registrar: self.registrar.or_else(|| previous.registrar.clone()),
+            presence: self.presence.or_else(|| previous.presence.clone()),
+            trouter_host: self.trouter_host.or_else(|| previous.trouter_host.clone()),
+        }
+    }
+
+    fn into_endpoints(self) -> ServiceEndpoints {
+        let defaults = ServiceEndpoints::default();
+        ServiceEndpoints {
+            middle_tier: self.middle_tier.unwrap_or(defaults.middle_tier),
+            csa: self.csa.unwrap_or(defaults.csa),
+            chatsvc: self.chatsvc.unwrap_or(defaults.chatsvc),
+            nss: self.nss.unwrap_or(defaults.nss),
+            fabric: self.fabric.unwrap_or(defaults.fabric),
+            ams: self.ams.unwrap_or(defaults.ams),
+            urlp: self.urlp.unwrap_or(defaults.urlp),
+            registrar: self.registrar.unwrap_or(defaults.registrar),
+            presence: self.presence.unwrap_or(defaults.presence),
+            trouter_host: self.trouter_host,
+        }
+    }
+}
+
+struct Known {
+    fields: DiscoveredFields,
     endpoints: ServiceEndpoints,
-    complete: bool,
+    retry_at: Option<Instant>,
 }
 
 static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::new(Mutex::default);
@@ -174,38 +229,26 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     }
     let discovered = discover(session).await;
     let mut cache = ENDPOINTS.lock().await;
-    let known = match discovered {
-        Some(found) => Known {
-            retry_at: (!found.complete).then(|| Instant::now() + RETRY_AFTER_FAILURE),
-            endpoints: found.endpoints,
-            has_discovered: true,
-        },
-        None => {
-            if let Some(existing) = cache.get(&tenant)
-                && existing.has_discovered
-            {
-                Known {
-                    retry_at: existing
-                        .retry_at
-                        .map(|_| Instant::now() + RETRY_AFTER_FAILURE),
-                    endpoints: existing.endpoints.clone(),
-                    has_discovered: true,
-                }
-            } else {
-                Known {
-                    retry_at: Some(Instant::now() + RETRY_AFTER_FAILURE),
-                    endpoints: ServiceEndpoints::default(),
-                    has_discovered: false,
-                }
-            }
-        }
+    let merged = match (discovered, cache.get(&tenant)) {
+        (Some(found), Some(existing)) => found.merge_over(&existing.fields),
+        (Some(found), None) => found,
+        (None, Some(existing)) => existing.fields.clone(),
+        (None, None) => DiscoveredFields::default(),
     };
-    let endpoints = known.endpoints.clone();
-    cache.insert(tenant, known);
+    let retry_at = (!merged.is_complete()).then(|| Instant::now() + RETRY_AFTER_FAILURE);
+    let endpoints = merged.clone().into_endpoints();
+    cache.insert(
+        tenant,
+        Known {
+            fields: merged,
+            endpoints: endpoints.clone(),
+            retry_at,
+        },
+    );
     endpoints
 }
 
-async fn discover(session: &Session) -> Option<Discovered> {
+async fn discover(session: &Session) -> Option<DiscoveredFields> {
     let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
     let answer = session
         .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
@@ -232,10 +275,10 @@ async fn discover(session: &Session) -> Option<Discovered> {
 }
 
 pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
-    discover_from_region_gtms(gtms).map(|found| found.endpoints)
+    discover_from_region_gtms(gtms).map(DiscoveredFields::into_endpoints)
 }
 
-fn discover_from_region_gtms(gtms: &Value) -> Option<Discovered> {
+fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
     let object = gtms.as_object()?;
     if object.is_empty() {
         return None;
@@ -342,33 +385,19 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<Discovered> {
         .as_deref()
         .map(|origin| format!("{origin}/registrar/prod/V2/registrations"));
 
-    if middle_tier.is_none()
-        && csa.is_none()
-        && chatsvc.is_none()
-        && presence.is_none()
-        && ams.is_none()
-        && trouter_host.is_none()
-    {
-        return None;
-    }
-
-    let complete = presence.is_some();
-    let defaults = ServiceEndpoints::default();
-    Some(Discovered {
-        endpoints: ServiceEndpoints {
-            middle_tier: middle_tier.unwrap_or(defaults.middle_tier),
-            csa: csa.unwrap_or(defaults.csa),
-            chatsvc: chatsvc.unwrap_or(defaults.chatsvc),
-            nss: nss.unwrap_or(defaults.nss),
-            fabric: fabric.unwrap_or(defaults.fabric),
-            ams: ams.unwrap_or(defaults.ams),
-            urlp: urlp.unwrap_or(defaults.urlp),
-            registrar: registrar.unwrap_or(defaults.registrar),
-            presence: presence.unwrap_or(defaults.presence),
-            trouter_host,
-        },
-        complete,
-    })
+    let fields = DiscoveredFields {
+        middle_tier,
+        csa,
+        chatsvc,
+        nss,
+        fabric,
+        ams,
+        urlp,
+        registrar,
+        presence,
+        trouter_host,
+    };
+    (!fields.is_empty()).then_some(fields)
 }
 
 fn clean_service_url(raw: &str, rules: &[HostRule]) -> Option<String> {
@@ -612,23 +641,35 @@ mod tests {
     }
 
     #[test]
-    fn partial_discovery_without_presence_keeps_retry_eligibility() {
-        let partial = discover_from_region_gtms(&json!({
-            "middleTier": "https://teams.microsoft.com/api/mt/gcc"
-        }))
-        .unwrap();
-        assert!(!partial.complete);
-        assert_eq!(
-            partial.endpoints.middle_tier,
-            "https://teams.microsoft.com/api/mt/gcc"
-        );
-
-        let full = discover_from_region_gtms(&json!({
+    fn partial_discovery_keeps_retry_eligibility_and_merges_without_losing_fields() {
+        let first = discover_from_region_gtms(&json!({
             "middleTier": "https://teams.microsoft.com/api/mt/gcc",
             "unifiedPresence": "https://presence.gcc.teams.microsoft.com/"
         }))
         .unwrap();
-        assert!(full.complete);
+        // Missing trouter_host keeps retry eligibility.
+        assert!(!first.is_complete());
+
+        // A retry that omits middleTier but adds trouter_host merges over previously discovered fields.
+        let second = discover_from_region_gtms(&json!({
+            "calling_trouterUrl": "https://go-gcc.trouter.teams.microsoft.com/v4/c"
+        }))
+        .unwrap();
+        let merged = second.merge_over(&first);
+        assert!(merged.is_complete());
+        let endpoints = merged.into_endpoints();
+        assert_eq!(
+            endpoints.middle_tier,
+            "https://teams.microsoft.com/api/mt/gcc"
+        );
+        assert_eq!(
+            endpoints.presence.resource,
+            "https://presence.gcc.teams.microsoft.com"
+        );
+        assert_eq!(
+            endpoints.trouter_host.as_deref(),
+            Some("go-gcc.trouter.teams.microsoft.com")
+        );
     }
 
     #[test]
