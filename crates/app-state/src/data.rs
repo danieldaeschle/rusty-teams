@@ -43,6 +43,7 @@ pub struct FolderInfo {
     pub kind: FolderKind,
     pub expanded: Option<bool>,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -502,7 +503,7 @@ impl Directory {
         let position =
             |folders: &[FolderInfo], id: &str| folders.iter().position(|folder| folder.id == id);
         match change {
-            FolderChange::Create { name } => {
+            FolderChange::Create { name, emoji } => {
                 let index = position(&self.folders, created_id).unwrap_or_else(|| {
                     self.folders
                         .iter()
@@ -518,12 +519,18 @@ impl Directory {
                         kind: FolderKind::UserCreated,
                         expanded: None,
                         conversation_ids: Vec::new(),
+                        emoji: emoji.clone(),
                     },
                 );
             }
-            FolderChange::Rename { folder_id, name } => {
+            FolderChange::Rename {
+                folder_id,
+                name,
+                emoji,
+            } => {
                 if let Some(index) = position(&self.folders, folder_id) {
                     self.folders[index].name = name.clone();
+                    self.folders[index].emoji = emoji.clone();
                 }
             }
             FolderChange::Delete { folder_id } => {
@@ -657,6 +664,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
             id: record.id,
             name: record.name,
             conversation_ids: record.conversation_ids,
+            emoji: record.emoji,
         })
         .collect();
     if !stored.is_empty() {
@@ -668,7 +676,14 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         kind: FolderKind::Favorites,
         expanded: None,
         conversation_ids: Vec::new(),
+        emoji: None,
     }]
+}
+
+/// The glyph to show for a section's Teams emoji metadata id, when one resolves.
+pub fn section_icon(emoji: Option<&str>) -> Option<&'static str> {
+    let resolved = app_base::emoticons::resolve(Some(emoji?), "")?;
+    Some(resolved.emoticon.unicode)
 }
 
 pub fn pinned_channels(store: &Store) -> Vec<String> {
@@ -1038,7 +1053,15 @@ mod tests {
             kind,
             expanded: None,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            emoji: None,
         }
+    }
+
+    #[test]
+    fn section_icons_resolve_teams_emoji_metadata_ids() {
+        assert_eq!(super::section_icon(Some("launch")), Some("\u{1f680}"));
+        assert_eq!(super::section_icon(Some("unknown-icon")), None);
+        assert_eq!(super::section_icon(None), None);
     }
 
     #[test]
@@ -1109,6 +1132,7 @@ mod tests {
         let rename = FolderChange::Rename {
             folder_id: "work".into(),
             name: "Job".into(),
+            emoji: None,
         };
         directory.apply_folder_change(&rename, "");
         assert_eq!(directory.folders[2].name, "Job");
@@ -1129,7 +1153,10 @@ mod tests {
             ],
             ..Default::default()
         };
-        let create = FolderChange::Create { name: "New".into() };
+        let create = FolderChange::Create {
+            name: "New".into(),
+            emoji: None,
+        };
         let pending_id = format!("{PENDING_FOLDER_PREFIX}1");
         directory.apply_folder_change(&create, &pending_id);
         directory.apply_folder_change(&create, &pending_id);

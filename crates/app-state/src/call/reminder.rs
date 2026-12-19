@@ -734,6 +734,7 @@ mod tests {
                 kind,
                 expanded: None,
                 conversation_ids: ids.into_iter().map(String::from).collect(),
+                emoji: None,
             });
         }
         assert_eq!(

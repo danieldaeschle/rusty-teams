@@ -98,6 +98,8 @@ pub struct Section {
     pub id: String,
     pub name: String,
     pub kind: SectionKind,
+    /// Teams emoji metadata id set on a user-created section.
+    pub emoji: Option<String>,
     pub collapsed: bool,
     pub count: usize,
     pub unread_chats: u32,
@@ -523,7 +525,14 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
                         .then(|| channel_item(team, channel, &folder.id))
                 })
                 .collect();
-            Some(section(folder.id.clone(), name, kind, items, input))
+            Some(section(
+                folder.id.clone(),
+                name,
+                folder.emoji.clone(),
+                kind,
+                items,
+                input,
+            ))
         })
         .collect();
     let settings = &input.directory.section_settings;
@@ -552,6 +561,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
     let mut others = Some(section(
         folder_id(FolderKind::Recent, OTHERS_ID),
         tr("sidebar.other_chats"),
+        None,
         SectionKind::Others,
         rest,
         input,
@@ -560,6 +570,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         section(
             folder_id(FolderKind::Muted, MUTED_ID),
             tr("sidebar.pill.muted"),
+            None,
             SectionKind::Muted,
             muted,
             input,
@@ -774,6 +785,7 @@ pub fn team_channel_rows<'a>(
 fn section(
     id: String,
     name: String,
+    emoji: Option<String>,
     kind: SectionKind,
     mut items: Vec<ChatItem>,
     input: &SectionInput<'_>,
@@ -808,6 +820,7 @@ fn section(
             && matches!(kind, SectionKind::Favorites | SectionKind::Folder),
         id,
         name,
+        emoji,
         kind,
         items,
     }
@@ -860,6 +873,7 @@ mod tests {
             kind,
             expanded: None,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            emoji: None,
         }
     }
 

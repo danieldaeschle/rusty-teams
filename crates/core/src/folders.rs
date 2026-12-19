@@ -40,16 +40,19 @@ pub struct ChatFolder {
     pub kind: FolderKind,
     pub expanded: bool,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderChange {
     Create {
         name: String,
+        emoji: Option<String>,
     },
     Rename {
         folder_id: String,
         name: String,
+        emoji: Option<String>,
     },
     Delete {
         folder_id: String,
@@ -390,9 +393,17 @@ impl FolderSource for ChatsvcFolderSource {
     fn change_folders(&self, change: FolderChange) -> BoxFuture<'_, Result<Vec<ChatFolder>>> {
         Box::pin(async move {
             let folders = match &change {
-                FolderChange::Create { name } => self.pins.create_folder(name).await?,
-                FolderChange::Rename { folder_id, name } => {
-                    self.pins.rename_folder(folder_id, name).await?
+                FolderChange::Create { name, emoji } => {
+                    self.pins.create_folder(name, emoji.as_deref()).await?
+                }
+                FolderChange::Rename {
+                    folder_id,
+                    name,
+                    emoji,
+                } => {
+                    self.pins
+                        .rename_folder(folder_id, name, emoji.as_deref())
+                        .await?
                 }
                 FolderChange::Delete { folder_id } => self.pins.delete_folder(folder_id).await?,
                 FolderChange::Move {
@@ -421,6 +432,7 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
             },
             expanded: folder.expanded,
             conversation_ids: folder.conversation_ids,
+            emoji: folder.emoji,
         })
         .collect()
 }
@@ -567,6 +579,7 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         .to_owned(),
         expanded: folder.expanded,
         conversation_ids: folder.conversation_ids.clone(),
+        emoji: folder.emoji.clone(),
     }
 }
 
@@ -583,6 +596,7 @@ fn from_record(record: FolderRecord) -> ChatFolder {
         },
         expanded: record.expanded,
         conversation_ids: record.conversation_ids,
+        emoji: record.emoji,
     }
 }
 
