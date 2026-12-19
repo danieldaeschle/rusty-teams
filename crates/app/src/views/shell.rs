@@ -320,6 +320,7 @@ pub struct AppShell {
     _subscription: Subscription,
     _panel_subscriptions: [Subscription; 2],
     _sidebar_subscription: Subscription,
+    _rail_subscription: Subscription,
     _agents_subscription: Option<Subscription>,
     _agent_subscription: Option<Subscription>,
     _escape_observation: Subscription,
@@ -540,6 +541,7 @@ impl AppShell {
         );
         let calendar = cx.new(|cx| CalendarView::new(state.clone(), cx));
         let rail = cx.new(|cx| RailView::new(state.clone(), activity.clone(), sidebar.clone(), cx));
+        let rail_subscription = Self::close_rail_flyout_on_pick(&rail, cx);
         let conversation = cx.new(|cx| ConversationView::new(state.clone(), window, cx));
         let subscription =
             cx.subscribe_in(&state, window, |this, _, event: &AppEvent, window, cx| {
@@ -689,6 +691,7 @@ impl AppShell {
             _subscription: subscription,
             _panel_subscriptions: panel_subscriptions,
             _sidebar_subscription: sidebar_subscription,
+            _rail_subscription: rail_subscription,
             _agents_subscription: agents_subscription,
             _agent_subscription: agent_subscription,
             _escape_observation: escape_observation,

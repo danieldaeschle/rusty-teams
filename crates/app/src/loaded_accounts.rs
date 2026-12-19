@@ -513,6 +513,8 @@ impl LoadedAccounts {
                 center.update(cx, |center, cx| center.show(&target, cx));
             }
         }
+        // With no call, call sounds and forwarded links and commands go to the shown account.
+        self.follow_call(cx);
         cx.emit(LoadedAccountsEvent::Shown { open });
         cx.notify();
     }
@@ -663,6 +665,12 @@ impl MainRoot {
             }
             LoadedAccountsEvent::Closed(state) => self.shells.retain(|(known, _)| known != state),
         }
+    }
+
+    /// The views the window shows.
+    #[cfg(test)]
+    pub(crate) fn shown_shell(&self) -> Entity<AppShell> {
+        self.shown.clone()
     }
 
     /// The platform keeps one close handler per window, the last one set: every new shell sets its
@@ -1132,6 +1140,43 @@ pub(crate) mod tests {
             );
             assert!(added.read(cx).shown && !second.read(cx).shown);
         });
+        // Opened while another account was shown: forwarded links go to the new one.
+        center.read_with(cx, |center, _| assert_eq!(*center.calls(), added));
+    }
+
+    #[gpui_kit::test]
+    fn forwarded_links_and_call_sounds_follow_the_shown_account_when_no_call_runs(
+        cx: &mut TestAppContext,
+    ) {
+        let (_accounts, first, second) = two_accounts(cx);
+        let _root = main_window(&first, cx);
+        let center = center(cx);
+        let calls =
+            |cx: &mut TestAppContext| center.read_with(cx, |center, _| center.calls().clone());
+        assert_eq!(calls(cx), first);
+
+        cx.update(|cx| super::show_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        assert_eq!(calls(cx), second);
+
+        // A forwarded link runs on the shown account: not a Teams link, so it raises a notice.
+        let notices = |cx: &mut TestAppContext| {
+            cx.update(|cx| (first.read(cx).notice_count, second.read(cx).notice_count))
+        };
+        let before = notices(cx);
+        let command = RemoteCommand::OpenLink("not-a-teams-link".to_owned()).encode();
+        cx.update(|cx| {
+            center.update(cx, |center, cx| {
+                center.run_remote_commands(vec![command], cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(notices(cx), (before.0, before.1 + 1));
+
+        // And back: the first account gets them again.
+        cx.update(|cx| super::show_account(slot(FIRST), cx));
+        cx.run_until_parked();
+        assert_eq!(calls(cx), first);
     }
 
     #[gpui_kit::test]

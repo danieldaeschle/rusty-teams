@@ -364,6 +364,17 @@ fn tooltip_text(item: &RailItem) -> SharedString {
     }
 }
 
+/// What the shell hears from the rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailEvent {
+    /// An entry of the account group's "more" menu was picked. The folded rail's flyout closes
+    /// on a release inside it, but the menu is over the flyout: the release on an entry never
+    /// reaches it, and a pick that leaves the window as it is would leave the flyout open.
+    AccountPicked,
+}
+
+impl EventEmitter<RailEvent> for RailView {}
+
 pub struct RailView {
     state: Entity<AppState>,
     activity: Entity<ActivityCenter>,
@@ -472,7 +483,13 @@ impl RailView {
 
     /// The account group: as many icons as fit below the app items, then "more" for the rest.
     /// It takes the room the app items leave and never pushes them.
-    fn account_group(&self, icons: &[AccountIcon], height: f32, cx: &App) -> Div {
+    fn account_group(
+        &self,
+        icons: &[AccountIcon],
+        height: f32,
+        rail: WeakEntity<RailView>,
+        cx: &App,
+    ) -> Div {
         let (visible, hidden) = fit_icons(icons, height);
         let group = v_flex()
             .debug_selector(|| ACCOUNTS_TAG.into())
@@ -512,7 +529,7 @@ impl RailView {
                         )])
                     }))
                     .when(!hidden.is_empty(), |column| {
-                        column.child(more_icon(icons, &hidden))
+                        column.child(more_icon(icons, &hidden, rail))
                     }),
             )
     }
@@ -701,7 +718,7 @@ fn account_icon_element(entry: &AccountIcon, homes: &[Entity<AppState>], cx: &Ap
 
 /// The icons that did not fit, behind one icon with their unread chats added up; its menu lists
 /// them like the account menu's rows.
-fn more_icon(icons: &[AccountIcon], hidden: &[usize]) -> AnyElement {
+fn more_icon(icons: &[AccountIcon], hidden: &[usize], rail: WeakEntity<RailView>) -> AnyElement {
     let unread = hidden.iter().map(|&index| icons[index].badge).sum();
     let rows: Vec<AccountIcon> = hidden.iter().map(|&index| icons[index].clone()).collect();
     div()
@@ -722,14 +739,14 @@ fn more_icon(icons: &[AccountIcon], hidden: &[usize]) -> AnyElement {
                 .tooltip(tr("rail.accounts_more"))
                 .child(icon(IconName::Ellipsis, ICON_SIZE, theme::text_muted()))
                 .dropdown_menu_with_anchor(Anchor::BottomLeft, move |popup, _, _| {
-                    more_menu(popup, &rows)
+                    more_menu(popup, &rows, &rail)
                 }),
         )
         .children(badge(count_badge_for(unread)))
         .into_any_element()
 }
 
-fn more_menu(popup: PopupMenu, rows: &[AccountIcon]) -> PopupMenu {
+fn more_menu(popup: PopupMenu, rows: &[AccountIcon], rail: &WeakEntity<RailView>) -> PopupMenu {
     let mut popup = popup.min_w(px(MENU_WIDTH));
     let mut account = None;
     for row in rows {
@@ -739,10 +756,15 @@ fn more_menu(popup: PopupMenu, rows: &[AccountIcon]) -> PopupMenu {
         }
         account = Some(slot);
         let target = row.target.clone();
+        let rail = rail.clone();
         popup = popup.item(
             switch_row(row.label.clone(), row.sign_in, row.badge)
                 .checked(row.current)
-                .on_click(move |_, _, cx| target.switch(cx)),
+                .on_click(move |_, _, cx| {
+                    target.switch(cx);
+                    rail.update(cx, |_, cx| cx.emit(RailEvent::AccountPicked))
+                        .ok();
+                }),
         );
     }
     popup
@@ -827,7 +849,7 @@ impl Render for RailView {
                 .gap(px(ITEM_GAP))
                 .children(items),
         )
-        .child(self.account_group(&icons, height, cx))
+        .child(self.account_group(&icons, height, cx.weak_entity(), cx))
     }
 }
 

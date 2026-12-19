@@ -1291,6 +1291,64 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_pick_in_the_folded_rails_more_menu_closes_the_flyout(cx: &mut TestAppContext) {
+        use crate::views::rail::RailEvent;
+        use crate::views::shell::rail_flyout::{RAIL_FLYOUT_TAG, SHOW_APPS_TAG};
+        let names = [
+            "layout-guard-rail-pick-a",
+            "layout-guard-rail-pick-b",
+            "layout-guard-rail-pick-c",
+            "layout-guard-rail-pick-d",
+        ];
+        let handle = mount_accounts(cx, &names, false, (3, 1));
+        let root = cx
+            .update_window(handle, |_, window, cx| {
+                window
+                    .root::<gpui_kit::base::Root>()
+                    .flatten()
+                    .and_then(|root| root.read(cx).view().clone().downcast::<MainRoot>().ok())
+            })
+            .ok()
+            .flatten()
+            .expect("the main window's root");
+        let shell = root.read_with(cx, |root, _| root.shown_shell());
+        let rail = shell.read_with(cx, |shell, _| shell.rail().clone());
+        // Picks the shell hears: whether or not the pick changes the window.
+        let picks = Rc::new(std::cell::Cell::new(0));
+        let _picks = cx.update(|cx| {
+            let picks = picks.clone();
+            cx.subscribe(&rail, move |_, event: &RailEvent, _| {
+                assert_eq!(*event, RailEvent::AccountPicked);
+                picks.set(picks.get() + 1);
+            })
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(700.), px(800.)));
+        collect(&mut visual, Some(SHOW_APPS_TAG));
+        let button = visual.debug_bounds(SHOW_APPS_TAG).expect("menu button");
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(rail::ACCOUNTS_MORE_TAG));
+        let more = visual
+            .debug_bounds(rail::ACCOUNTS_MORE_TAG)
+            .expect("more in the flyout");
+        visual.simulate_click(more.center(), Default::default());
+        let first_entry: &'static str = Box::leak(menu_item_selector(0).into_boxed_str());
+        collect(&mut visual, Some(first_entry));
+        assert!(visual.debug_bounds(RAIL_FLYOUT_TAG).is_some());
+        let entry = visual
+            .debug_bounds(first_entry)
+            .expect("the menu's first entry");
+        visual.simulate_click(entry.center(), Default::default());
+        collect(&mut visual, None);
+        assert_eq!(picks.get(), 1, "the pick reaches the shell");
+        assert!(
+            !shell.read_with(&visual, |shell, _| shell.rail_flyout_open()),
+            "the pick closes the flyout it came from"
+        );
+        assert!(visual.debug_bounds(RAIL_FLYOUT_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
     fn the_account_group_holds_at_a_zoomed_step(cx: &mut TestAppContext) {
         let names = [
             "layout-guard-rail-zoom-a",

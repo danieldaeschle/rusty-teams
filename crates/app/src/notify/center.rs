@@ -2677,6 +2677,12 @@ impl NotificationCenter {
         self.present(&app, &incoming, decision, cx);
     }
 
+    /// The org call sounds and forwarded commands go to.
+    #[cfg(test)]
+    pub(crate) fn calls(&self) -> &Entity<AppState> {
+        &self.calls
+    }
+
     /// A message toast from `source`, as a new message there brings one; its id.
     #[cfg(test)]
     pub(crate) fn present_message_from(
