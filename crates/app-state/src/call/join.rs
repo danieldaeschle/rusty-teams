@@ -199,7 +199,7 @@ impl AppState {
             return;
         };
         let thread_id = channel_id.to_owned();
-        let generation = self.prejoin_count;
+        let generation = (self.prejoin_count, self.call_count);
         self.meet_now_pending = true;
         let receiver = runtime::spawn(async move { engine.my_tenant_id().await });
         cx.spawn(async move |this, cx| {
@@ -223,12 +223,13 @@ impl AppState {
     /// started meanwhile wins: the lookup is dropped instead of replacing it.
     fn finish_channel_meeting_lookup(
         &mut self,
-        generation: u64,
+        generation: (u64, u64),
         target: Option<MeetingTarget>,
         cx: &mut Context<Self>,
     ) {
         self.meet_now_pending = false;
-        if self.call.is_some() || self.prejoin_count != generation {
+        // A call that started and ended meanwhile counts too: its end screen stays.
+        if self.call.is_some() || (self.prejoin_count, self.call_count) != generation {
             cx.notify();
             return;
         }
@@ -360,7 +361,7 @@ mod tests {
         let other = "19:other@thread.tacv2";
         app.update(cx, |state, cx| {
             // Meet now in the first channel waits for the tenant; meanwhile another prejoin opens.
-            let generation = state.prejoin_count;
+            let generation = (state.prejoin_count, state.call_count);
             state.start_channel_meeting(other, cx);
             state.meet_now_pending = true;
             state.finish_channel_meeting_lookup(generation, Some(lookup_target(first)), cx);
@@ -370,11 +371,21 @@ mod tests {
         });
         app.update(cx, |state, cx| {
             state.prejoin = None;
-            let generation = state.prejoin_count;
+            let generation = (state.prejoin_count, state.call_count);
             state.meet_now_pending = true;
             state.finish_channel_meeting_lookup(generation, Some(lookup_target(first)), cx);
             let join = &state.prejoin.as_ref().expect("prejoin").join;
             assert_eq!(join.target.thread_id, first);
+        });
+        // A call that started and ended during the lookup also drops it.
+        app.update(cx, |state, cx| {
+            state.prejoin = None;
+            let generation = (state.prejoin_count, state.call_count);
+            state.call_count += 1;
+            state.meet_now_pending = true;
+            state.finish_channel_meeting_lookup(generation, Some(lookup_target(first)), cx);
+            assert!(state.prejoin.is_none());
+            assert!(!state.meet_now_pending);
         });
     }
 

@@ -85,9 +85,15 @@ impl AppState {
                 }
                 match lookup {
                     Ok(meeting) => {
-                        // "No meeting" from this lookup must not drop a post that a newer
-                        // refresh put there meanwhile.
-                        if meeting.is_some() {
+                        // "No meeting", or a meeting still without its post, from this lookup
+                        // must not drop a post that a newer refresh put there meanwhile.
+                        let known_post = state
+                            .organizer_running_meeting(&target)
+                            .is_some_and(|running| running.message_id.is_some());
+                        let found_post = meeting
+                            .as_ref()
+                            .is_some_and(|found| real_post(found.message_id.as_deref()).is_some());
+                        if meeting.is_some() && (found_post || !known_post) {
                             state.apply_live_meeting(target.thread_id.clone(), meeting, cx);
                         }
                         let target = state.organizer_running_meeting(&target).unwrap_or(target);
