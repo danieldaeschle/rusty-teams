@@ -1412,6 +1412,7 @@ fn long_runs_of_markdown_punctuation_paste_in_linear_time_and_stay_text() {
         "#".repeat(64_000),
         "(www.a:".repeat(10_000) + "b",
         "(www.a\u{FFF7}".repeat(8_000),
+        format!("{}](note:{})", "[".repeat(32_000), "x".repeat(32_000)),
     ] {
         let draft = pasted_markdown_in_linear_time(&text);
         let shown: String = text.chars().take(20).collect();
