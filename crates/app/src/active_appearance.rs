@@ -1,7 +1,7 @@
 use gpui_kit::*;
 use store::Store;
 
-use crate::appearance::{self, AppearanceSettings, SystemTheme, ThemeChoice};
+use crate::appearance::{self, AppearanceSettings, FontChoice, SystemTheme, ThemeChoice};
 use crate::theme::{self, ColorScheme};
 use crate::zoom;
 
@@ -28,8 +28,19 @@ pub fn install(store: &Store, cx: &mut App) {
     let system = system_theme(cx.window_appearance());
     theme::set_active_scheme(settings.color_scheme.id);
     theme::set_active_shade(settings.theme.shade(system));
+    apply_font_choice(settings.font, cx);
     zoom::set_factor(settings.zoom);
     cx.set_global(ActiveAppearance { settings, system });
+}
+
+/// Point the theme at the desktop fonts or back at the bundled one. The caller runs
+/// `theme::apply` afterwards when the UI is already up.
+fn apply_font_choice(choice: FontChoice, cx: &App) {
+    let fonts = match choice {
+        FontChoice::Teams => None,
+        FontChoice::System => Some(app_base::system_font::detect()),
+    };
+    theme::use_system_fonts(fonts, cx);
 }
 
 pub fn current(cx: &App) -> AppearanceSettings {
@@ -69,6 +80,17 @@ pub fn set_color_scheme(scheme: &'static ColorScheme, store: &Store, cx: &mut Ap
     };
     store_settings(settings, store, cx);
     restyle(cx);
+}
+
+pub fn set_font(choice: FontChoice, store: &Store, cx: &mut App) {
+    let settings = AppearanceSettings {
+        font: choice,
+        ..current(cx)
+    };
+    store_settings(settings, store, cx);
+    apply_font_choice(choice, cx);
+    theme::apply(cx);
+    cx.refresh_windows();
 }
 
 pub fn set_theme(choice: ThemeChoice, store: &Store, cx: &mut App) {
@@ -117,9 +139,10 @@ mod tests {
     use store::Store;
 
     use super::{
-        current, install, set_color_scheme, set_theme, set_zoom, system_appearance_changed,
+        current, install, set_color_scheme, set_font, set_theme, set_zoom,
+        system_appearance_changed,
     };
-    use crate::appearance::{self, AppearanceSettings, ThemeChoice};
+    use crate::appearance::{self, AppearanceSettings, FontChoice, ThemeChoice};
     use crate::theme::{self, Shade};
 
     /// The active scheme and shade are process-wide (`theme::set_active_scheme` and
@@ -157,6 +180,22 @@ mod tests {
             set_theme(ThemeChoice::Dark, &store, cx);
             assert_eq!(theme::scheme().id, "rusty-teams");
             assert_eq!(theme::shade(), Shade::Dark);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn font_choice_is_saved_and_teams_restores_the_bundled_font(cx: &mut TestAppContext) {
+        let _theme_state = theme_state();
+        let store = Store::open_in_memory().expect("in-memory store");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            install(&store, cx);
+            assert_eq!(current(cx).font, FontChoice::default());
+            set_font(FontChoice::System, &store, cx);
+            assert_eq!(appearance::load(&store).font, FontChoice::System);
+            set_font(FontChoice::Teams, &store, cx);
+            assert_eq!(appearance::load(&store).font, FontChoice::Teams);
+            assert_eq!(theme::font_family().as_ref(), "Google Sans Flex");
         });
     }
 

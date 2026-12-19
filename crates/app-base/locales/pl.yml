@@ -305,6 +305,10 @@ settings:
     theme_light: Jasny
     theme_dark: Ciemny
     theme_high_contrast: Duży kontrast
+    font: Czcionka
+    font_detail: Czcionka w Rusty Teams
+    font_teams: Czcionka Teams
+    font_system: Czcionka systemowa
     language:
       title: Język
       detail: Język Rusty Teams i kontrolek

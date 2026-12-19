@@ -54,6 +54,7 @@ pub mod start_flags;
 pub mod status_choice;
 pub mod stickers;
 pub mod support;
+pub mod system_font;
 pub mod task_dialog;
 pub mod theme;
 pub mod translation;

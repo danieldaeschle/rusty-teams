@@ -305,6 +305,10 @@ settings:
     theme_light: Açık
     theme_dark: Koyu
     theme_high_contrast: Yüksek karşıtlık
+    font: Yazı tipi
+    font_detail: Rusty Teams yazı tipi
+    font_teams: Teams yazı tipi
+    font_system: Sistem yazı tipi
     language:
       title: Dil
       detail: Rusty Teams ve denetimler için dil

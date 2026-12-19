@@ -305,6 +305,10 @@ settings:
     theme_light: Light
     theme_dark: Dark
     theme_high_contrast: High contrast
+    font: Font
+    font_detail: Font for Rusty Teams
+    font_teams: Teams font
+    font_system: System font
     language:
       title: Language
       detail: Language for Rusty Teams and controls

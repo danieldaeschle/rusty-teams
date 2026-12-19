@@ -305,6 +305,10 @@ settings:
     theme_light: "밝게"
     theme_dark: "어둡게"
     theme_high_contrast: "고대비"
+    font: "글꼴"
+    font_detail: "Rusty Teams에 사용할 글꼴"
+    font_teams: "Teams 글꼴"
+    font_system: "시스템 글꼴"
     language:
       title: "언어"
       detail: "Rusty Teams 및 컨트롤에 사용할 언어"

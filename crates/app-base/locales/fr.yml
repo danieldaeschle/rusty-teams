@@ -305,6 +305,10 @@ settings:
     theme_light: Clair
     theme_dark: Sombre
     theme_high_contrast: Contraste élevé
+    font: Police
+    font_detail: Police de Rusty Teams
+    font_teams: Police Teams
+    font_system: Police système
     language:
       title: Langue
       detail: Langue de Rusty Teams et de l'interface
