@@ -383,6 +383,9 @@ settings:
     all_chats: Tüm sohbetler
     calendar: Takvim ve toplantılar
     calendar_detail: Saatler, başlıklar, düzenleyenler, katılma bağlantıları
+    calendar_details: "Takvim ayrıntıları"
+    calendar_details_detail: "Açıklamalar, katılımcılar, konumlar ve iCal UID'leri; başkalarının yazdığı metin güvenilmezdir"
+    calendar_details_needs_calendar: "Önce Takvim ve toplantıları açın"
     channels: Kanallar
     channels_selected: "%{count} seçili"
     chats: Sohbetler
@@ -2370,6 +2373,7 @@ channel_dialog:
   private: "Özel: Belirli ekip arkadaşlarının erişimi var"
   standard: "Standart: Ekipteki herkesin erişimi var"
 chat_menu:
+  move_failed: "Bölüm değiştirilemedi."
   all_new_messages: Tüm yeni iletiler
   desktop_match: Tüm sohbetler için kullanılan ayarlarla eşleştir
   desktop_off: Masaüstü bildirimleri alma
@@ -2387,7 +2391,6 @@ chat_menu:
   manage_notifications: Bildirimleri yönet
   mark_read: Okundu olarak işaretle
   mark_unread: Okunmadı olarak işaretle
-  move_failed: "Bölüm değiştirilemedi."
   move_to_section: Bölüme taşı
   mute: Sessize al
   notification_mode: Sohbet bildirim modu

@@ -36,6 +36,7 @@ pub struct AgentPolicy {
     pub write: bool,
     pub review: bool,
     pub calendar: bool,
+    pub calendar_details: bool,
     pub transcripts: bool,
     pub meetings: bool,
     /// Conversations with a running write window: readable and writable while it lasts.
@@ -52,6 +53,7 @@ impl Default for AgentPolicy {
             write: false,
             review: true,
             calendar: false,
+            calendar_details: false,
             transcripts: false,
             meetings: false,
             granted: BTreeSet::new(),
@@ -227,6 +229,7 @@ mod tests {
                 && !policy.write
                 && policy.review
                 && !policy.calendar
+                && !policy.calendar_details
                 && !policy.transcripts
         );
         assert_eq!(policy.chats, Access::None);
