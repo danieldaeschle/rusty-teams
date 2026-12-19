@@ -26,6 +26,8 @@ pub struct TranscriptTurn {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeetingTranscript {
     pub meeting_thread_id: String,
+    /// The link of the recording this transcript belongs to.
+    pub recording_url: String,
     pub recording_name: Option<String>,
     pub created_at: Option<String>,
     pub turns: Vec<TranscriptTurn>,
@@ -64,11 +66,33 @@ impl<'a> Transcripts<'a> {
         Transcripts { session }
     }
 
+    /// The transcript of the newest finished recording of the meeting chat.
     pub async fn for_meeting_chat(
         &self,
         thread_id: &str,
     ) -> Result<MeetingTranscript, TranscriptError> {
         let recording = self.find_recording(thread_id).await?;
+        self.for_recording(thread_id, recording).await
+    }
+
+    /// The transcript of a recording the caller picked from its cache, once Teams still lets the
+    /// user read the meeting chat: the same check `for_meeting_chat` makes by reading it.
+    pub async fn for_chat_recording(
+        &self,
+        thread_id: &str,
+        recording: Recording,
+    ) -> Result<MeetingTranscript, TranscriptError> {
+        self.visit_message_pages(thread_id, |_| true).await?;
+        self.for_recording(thread_id, recording).await
+    }
+
+    /// The transcript of one recording of the meeting chat. Access and transport errors stay
+    /// errors; only a missing transcript is `NoTranscript`.
+    pub async fn for_recording(
+        &self,
+        thread_id: &str,
+        recording: Recording,
+    ) -> Result<MeetingTranscript, TranscriptError> {
         let site = site_origin(&recording.url);
         let site_scope = Scope::new(site.clone(), SITE_SCOPE);
         let item_url = self.item_url(&recording.url, &site, &site_scope).await?;
@@ -93,6 +117,7 @@ impl<'a> Transcripts<'a> {
             .await?;
         Ok(MeetingTranscript {
             meeting_thread_id: thread_id.to_owned(),
+            recording_url: recording.url,
             recording_name: recording.name,
             created_at: transcript.created_at,
             turns: parse_turns(&content),

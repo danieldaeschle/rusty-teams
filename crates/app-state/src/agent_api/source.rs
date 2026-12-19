@@ -1,13 +1,13 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use chatsvc::{Attendee, Calendar, NewEvent, Repeat, ShowAs, Transcripts};
+use chatsvc::{Attendee, Calendar, NewEvent, Recording, Repeat, ShowAs, Transcripts};
 use chrono::{DateTime, Utc};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingDraft, MessageExtras,
     PersonAvailability, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
-use store::{MessageRecord, Store};
+use store::{MessageRecord, SavedRecording, Store};
 use teams_core::CoreEvent;
 
 use super::extras::{image_kind, message_extras};
@@ -178,6 +178,8 @@ impl TeamsSource for AppSource {
                     organizer: event.organizer_name,
                     join_url: event.join_url,
                     meeting_chat_id: event.thread_id,
+                    has_transcript: None,
+                    recording_id: None,
                 })
                 .collect())
         })
@@ -240,22 +242,51 @@ impl TeamsSource for AppSource {
                 .for_meeting_chat(meeting_chat_id)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
-            Ok(Transcript {
-                recording_name: transcript.recording_name,
-                created_at: transcript.created_at,
-                turns: transcript
-                    .turns
-                    .into_iter()
-                    .map(|turn| TranscriptTurn {
-                        speaker: turn.speaker,
-                        start_seconds: turn.start_seconds,
-                        end_seconds: turn.end_seconds,
-                        text: turn.text,
-                    })
-                    .collect(),
-            })
+            Ok(meeting_transcript(transcript))
         })
     }
+
+    fn recording_transcript<'a>(
+        &'a self,
+        meeting_chat_id: &'a str,
+        recording: SavedRecording,
+    ) -> SourceFuture<'a, Transcript> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let transcript = Transcripts::new(engine.remote().session())
+                .for_chat_recording(
+                    meeting_chat_id,
+                    Recording {
+                        url: recording.url,
+                        name: recording.name,
+                    },
+                )
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(meeting_transcript(transcript))
+        })
+    }
+}
+
+fn meeting_transcript(transcript: chatsvc::MeetingTranscript) -> Transcript {
+    Transcript {
+        recording_url: Some(transcript.recording_url),
+        recording_name: transcript.recording_name,
+        created_at: transcript.created_at,
+        turns: transcript_turns(transcript.turns),
+    }
+}
+
+fn transcript_turns(turns: Vec<chatsvc::TranscriptTurn>) -> Vec<TranscriptTurn> {
+    turns
+        .into_iter()
+        .map(|turn| TranscriptTurn {
+            speaker: turn.speaker,
+            start_seconds: turn.start_seconds,
+            end_seconds: turn.end_seconds,
+            text: turn.text,
+        })
+        .collect()
 }
 
 async fn wait_for_image(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>, key: &str) {
