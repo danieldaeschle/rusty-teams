@@ -4,10 +4,13 @@
 //! and lets a client pull occurrences with `events/poll`. Poll mode is stateless on the server:
 //! the cursor is the hub's event sequence number, and `events/list` describes the payloads.
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rmcp::model::{CustomRequest, CustomResult, ErrorCode, ErrorData};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::hub::{AgentHub, Event, EventKind};
 
@@ -255,16 +258,61 @@ struct PollParams {
     max_events: Option<usize>,
 }
 
+fn cursor_key(epoch: &str) -> [u8; 32] {
+    Sha256::digest(format!("rusty-teams-events-cursor:{epoch}").as_bytes()).into()
+}
+
+fn epoch_tag(epoch: &str) -> String {
+    let digest = Sha256::digest(epoch.as_bytes());
+    URL_SAFE_NO_PAD.encode(&digest[..6])
+}
+
 fn cursor_from_seq(epoch: &str, seq: u64) -> String {
-    format!("v1:{epoch}:{seq}")
+    let nonce = (uuid::Uuid::new_v4().as_u128() & u128::from(u64::MAX)) as u64;
+    let key = cursor_key(epoch);
+    let mask = Sha256::digest([&key[..], &nonce.to_le_bytes()[..]].concat());
+    // XOR the sequence bytes with the nonce mask.
+    let mut cipher = [0u8; 8];
+    for index in 0..8 {
+        cipher[index] = seq.to_le_bytes()[index] ^ mask[index];
+    }
+    let tag = Sha256::digest([&key[..], &nonce.to_le_bytes()[..], &cipher[..]].concat());
+    let mut token = Vec::with_capacity(8 + 8 + 12);
+    token.extend_from_slice(&nonce.to_le_bytes());
+    token.extend_from_slice(&cipher);
+    token.extend_from_slice(&tag[..12]);
+    format!("v1:{}:{}", epoch_tag(epoch), URL_SAFE_NO_PAD.encode(token))
 }
 
-fn parse_cursor(cursor: &str) -> Option<(&str, u64)> {
-    let rest = cursor.strip_prefix("v1:")?;
-    let (epoch, seq) = rest.rsplit_once(':')?;
-    Some((epoch, seq.parse().ok()?))
+fn parse_cursor(epoch: &str, cursor: &str) -> Result<Option<u64>, ()> {
+    let Some(rest) = cursor.strip_prefix("v1:") else {
+        return Err(());
+    };
+    let Some((tag, token)) = rest.split_once(':') else {
+        return Err(());
+    };
+    if tag != epoch_tag(epoch) {
+        return Ok(None);
+    }
+    let token = URL_SAFE_NO_PAD.decode(token).map_err(|_| ())?;
+    if token.len() != 28 {
+        return Err(());
+    }
+    let nonce: [u8; 8] = token[..8].try_into().map_err(|_| ())?;
+    let cipher: [u8; 8] = token[8..16].try_into().map_err(|_| ())?;
+    let tag = &token[16..];
+    let key = cursor_key(epoch);
+    let expected = Sha256::digest([&key[..], &nonce[..], &cipher[..]].concat());
+    if tag != &expected[..12] {
+        return Err(());
+    }
+    let mask = Sha256::digest([&key[..], &nonce[..]].concat());
+    let mut plain = [0u8; 8];
+    for index in 0..8 {
+        plain[index] = cipher[index] ^ mask[index];
+    }
+    Ok(Some(u64::from_le_bytes(plain)))
 }
-
 fn not_found() -> ErrorData {
     ErrorData::new(
         ErrorCode(NOT_FOUND_CODE),
@@ -416,19 +464,20 @@ pub fn poll_result_for(
         }
         Some(cursor) => cursor,
     };
-    let Some((cursor_epoch, since)) = parse_cursor(&cursor) else {
-        return Err(ErrorData::invalid_params("cursor is invalid", None));
+    let since = match parse_cursor(&epoch, &cursor) {
+        Ok(Some(since)) if since <= current => since,
+        Ok(Some(_)) | Ok(None) => {
+            return Ok(poll_result(
+                Vec::new(),
+                event_type.name,
+                &epoch,
+                &cursor_from_seq(&epoch, current),
+                true,
+                false,
+            ));
+        }
+        Err(()) => return Err(ErrorData::invalid_params("cursor is invalid", None)),
     };
-    if cursor_epoch != epoch || since > current {
-        return Ok(poll_result(
-            Vec::new(),
-            event_type.name,
-            &epoch,
-            &cursor_from_seq(&epoch, current),
-            true,
-            false,
-        ));
-    }
     let cutoff = params
         .max_age_ms
         .and_then(|age| i64::try_from(age).ok())
@@ -437,8 +486,9 @@ pub fn poll_result_for(
             now.checked_sub_signed(age)
                 .unwrap_or(DateTime::<Utc>::MIN_UTC)
         });
-    let (raw, raw_next, mut truncated) = hub.events_since(since);
+    let (raw, _raw_next, mut truncated) = hub.events_since(since);
     let mut matching = Vec::new();
+    let mut last_matching_seq = None;
     for event in raw {
         if kind_name(&event.kind) != event_type.kind {
             continue;
@@ -458,6 +508,7 @@ pub fn poll_result_for(
         {
             continue;
         }
+        last_matching_seq = Some(event.seq);
         if cutoff.is_some_and(|cutoff| event.at < cutoff) {
             truncated = true;
             continue;
@@ -472,9 +523,8 @@ pub fn poll_result_for(
     let next_seq = if has_more {
         matching[limit - 1].seq
     } else {
-        matching.last().map_or(since, |event| event.seq)
+        last_matching_seq.unwrap_or(since)
     };
-    let _ = raw_next;
     matching.truncate(limit);
     Ok(poll_result(
         matching,
@@ -523,6 +573,22 @@ mod tests {
 
     fn hub() -> std::sync::Arc<AgentHub> {
         let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        store
+            .upsert_chats(&[
+                store::ChatRecord {
+                    id: "c1".into(),
+                    kind: "group".into(),
+                    title: "One".into(),
+                    ..store::ChatRecord::default()
+                },
+                store::ChatRecord {
+                    id: "c2".into(),
+                    kind: "group".into(),
+                    title: "Two".into(),
+                    ..store::ChatRecord::default()
+                },
+            ])
+            .unwrap();
         let policy = crate::AgentPolicy {
             enabled: true,
             chats: crate::Access::All,
