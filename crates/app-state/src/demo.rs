@@ -524,21 +524,44 @@ fn demo_chats() -> Vec<DemoChat> {
 pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCandidate> {
     let needle = query.trim().to_lowercase();
     let matches = |name: &str| needle.is_empty() || name.to_lowercase().contains(&needle);
-    let people = PEOPLE_DIRECTORY
+    let chat = demo_chats()
+        .into_iter()
+        .find(|chat| chat.id == conversation_id);
+    let not_in_chat = |user_id: &str| {
+        chat.as_ref().is_some_and(|chat| {
+            !chat
+                .members
+                .iter()
+                .any(|member| member.user_id.as_deref() == Some(user_id))
+        })
+    };
+    // Like the engine: members first, the directory from two letters on.
+    let (outsiders, members): (Vec<_>, Vec<_>) = PEOPLE_DIRECTORY
         .iter()
         .filter(|(_, name, _, _)| matches(name))
+        .partition(|(user_id, ..)| not_in_chat(user_id));
+    let outsiders = outsiders
+        .into_iter()
+        .filter(|_| needle.chars().count() >= 2);
+    let people = members
+        .into_iter()
+        .chain(outsiders)
         .map(|(user_id, name, job_title, mail)| {
             MentionCandidate::Person(PersonCandidate {
                 user_id: (*user_id).to_owned(),
                 display_name: (*name).to_owned(),
                 mail: Some((*mail).to_owned()),
                 job_title: Some((*job_title).to_owned()),
-                source: PersonSource::Member,
+                source: if not_in_chat(user_id) {
+                    PersonSource::NotInChat
+                } else {
+                    PersonSource::Member
+                },
             })
         });
-    let everyone = demo_chats()
-        .into_iter()
-        .find(|chat| chat.id == conversation_id && chat.kind == "group")
+    let everyone = chat
+        .as_ref()
+        .filter(|chat| chat.kind == "group")
         .map(|chat| MentionCandidate::Everyone {
             chat_id: chat.id.to_owned(),
         })
@@ -3396,8 +3419,11 @@ mod tests {
         let channel = mention_candidates("demo-channel-1-1", "gen");
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
         let all = mention_candidates("demo-chat-release", "");
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 5);
         assert!(matches!(all[0], MentionCandidate::Everyone { .. }));
+        assert!(all.iter().all(|candidate| !candidate.is_not_in_chat()));
+        assert!(mention_candidates("demo-chat-release", "tobias")[0].is_not_in_chat());
+        assert!(!mention_candidates("", "tobias")[0].is_not_in_chat());
         assert!(
             mention_candidates("demo-chat-mara", "")
                 .iter()

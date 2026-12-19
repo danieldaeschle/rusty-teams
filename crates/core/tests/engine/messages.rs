@@ -752,9 +752,8 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
     assert!(
         matches!(&found[0], MentionCandidate::Person(person) if person.source == PersonSource::Member)
     );
-    assert!(
-        matches!(&found[1], MentionCandidate::Person(person) if person.source == PersonSource::Directory)
-    );
+    assert!(!found[0].is_not_in_chat());
+    assert!(found[1].is_not_in_chat());
 
     engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
     engine.search_people("ADA").await.unwrap();
@@ -774,6 +773,37 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
         1
     );
     assert!(engine.mention_candidates("unknown", "a", 5).await.is_err());
+}
+#[tokio::test]
+async fn directory_hits_are_not_marked_where_the_members_are_unknown() {
+    let fake = Arc::new(Fake::default());
+    *fake.directory_users.lock().unwrap() = vec![directory_user("user-adam", "Adam Directory")];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    let member = |user_id: &str| store::MemberRecord {
+        user_id: Some(user_id.to_owned()),
+        display_name: user_id.to_owned(),
+    };
+    for (members, marked) in [
+        (vec![], false),
+        (vec![member("user-bob")], false),
+        (vec![member(ME)], true),
+    ] {
+        chat.members = members;
+        engine.store().upsert_chats(&[chat.clone()]).unwrap();
+        let found = engine.mention_candidates(CHAT, "adam", 10).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].is_not_in_chat(), marked);
+    }
+
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let found = engine
+        .mention_candidates(CHANNEL, "adam", 10)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(!found[0].is_not_in_chat());
 }
 #[tokio::test]
 async fn directory_accounts_without_an_email_address_are_not_offered() {

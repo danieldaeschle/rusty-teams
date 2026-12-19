@@ -1805,6 +1805,7 @@ composer:
     style_heading_3: "Заголовок 3"
   mention:
     channel: "Канал"
+    not_in_chat: "Не в цьому чаті"
     tag: "Тег"
     team: "Команда"
   plus:

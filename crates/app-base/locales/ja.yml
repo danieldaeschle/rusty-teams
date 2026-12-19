@@ -1721,6 +1721,7 @@ composer:
     style_heading_3: "見出し 3"
   mention:
     channel: "チャネル"
+    not_in_chat: "このチャットにいません"
     tag: "タグ"
     team: "チーム"
   plus:

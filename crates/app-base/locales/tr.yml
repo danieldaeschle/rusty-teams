@@ -1805,6 +1805,7 @@ composer:
     style_heading_3: Başlık 3
   mention:
     channel: Kanal
+    not_in_chat: "Bu sohbette değil"
     tag: Etiket
     team: Ekip
   plus:

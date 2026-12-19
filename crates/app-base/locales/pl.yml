@@ -1805,6 +1805,7 @@ composer:
     style_heading_3: "Nagłówek 3"
   mention:
     channel: "Kanał"
+    not_in_chat: "Nie ma w tym czacie"
     tag: "Tag"
     team: "Zespół"
   plus:

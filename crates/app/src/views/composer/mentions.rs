@@ -53,12 +53,23 @@ pub fn active_mention(
 
 fn candidate_subtitle(candidate: &MentionCandidate) -> String {
     match candidate {
-        MentionCandidate::Person(person) => person
-            .job_title
-            .clone()
-            .filter(|title| !title.trim().is_empty())
-            .or_else(|| person.mail.clone())
-            .unwrap_or_default(),
+        MentionCandidate::Person(person) => {
+            let detail = person
+                .job_title
+                .clone()
+                .filter(|title| !title.trim().is_empty())
+                .or_else(|| person.mail.clone())
+                .unwrap_or_default();
+            if !candidate.is_not_in_chat() {
+                return detail;
+            }
+            let mark = tr("composer.mention.not_in_chat");
+            if detail.is_empty() {
+                mark
+            } else {
+                format!("{mark} · {detail}")
+            }
+        }
         MentionCandidate::Channel { .. } => tr("composer.mention.channel"),
         MentionCandidate::Team { .. } => tr("composer.mention.team"),
         MentionCandidate::Tag { .. } => tr("composer.mention.tag"),
@@ -181,6 +192,17 @@ impl Composer {
         let Some(candidate) = popup.candidates.get(popup.highlighted) else {
             return;
         };
+        if candidate.is_not_in_chat() {
+            let name = format!("{} ", candidate.display_name());
+            self.input.update(cx, |state, cx| {
+                state.unmark_text(window, cx);
+                state.set_selected_range(popup.range, cx);
+                state.replace(name, window, cx);
+            });
+            self.close_popup();
+            cx.notify();
+            return;
+        }
         self.mention_counter += 1;
         let token_id = format!(
             "mention-{}-{}",
