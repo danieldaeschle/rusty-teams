@@ -426,10 +426,12 @@ dependencies = [
 name = "app-ui-kit"
 version = "0.11.0"
 dependencies = [
+ "anyhow",
  "app-base",
  "gpui-kit",
  "store",
  "teams-core",
+ "unicode-bidi",
  "unicode-segmentation",
 ]
 
@@ -3792,6 +3794,8 @@ dependencies = [
  "taffy",
  "thiserror 2.0.21",
  "ttf-parser",
+ "unicode-bidi",
+ "unicode-segmentation",
  "url",
  "usvg 0.46.0",
  "uuid",

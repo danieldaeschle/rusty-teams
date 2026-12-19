@@ -433,6 +433,7 @@ impl TextSelectionProjection {
 fn project_ranges(
     snapshot: Option<TextSelectionSnapshot>,
     runs: &[TextSelectionRun],
+    participant: Option<EntityId>,
 ) -> TextSelectionProjection {
     let Some(snapshot) = snapshot else {
         return TextSelectionProjection {
@@ -450,16 +451,66 @@ fn project_ranges(
     TextSelectionProjection {
         ranges: runs
             .iter()
-            .map(|run| selection_range_for_run(run, window_points.anchor, window_points.cursor))
+            .map(|run| {
+                let place = |endpoint: TextSelectionEndpoint| {
+                    let is_alone = !shares_its_rows(run, runs)
+                        && endpoint
+                            .entity_id()
+                            .is_none_or(|id| Some(id) == participant);
+                    if is_alone {
+                        BesideRun::FollowsDirection
+                    } else {
+                        BesideRun::FollowsLayout
+                    }
+                };
+                selection_range_for_run(
+                    run,
+                    (window_points.anchor, place(snapshot.anchor())),
+                    (window_points.cursor, place(snapshot.cursor())),
+                )
+            })
             .collect(),
         is_active: true,
     }
 }
 
+fn shares_its_rows(run: &TextSelectionRun, runs: &[TextSelectionRun]) -> bool {
+    runs.iter()
+        .filter(|other| {
+            other.bounds.top() < run.bounds.bottom() && run.bounds.top() < other.bounds.bottom()
+        })
+        .nth(1)
+        .is_some()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum BesideRun {
+    FollowsDirection,
+    FollowsLayout,
+}
+
+fn reordered_caret_index(
+    run: &TextSelectionRun,
+    (position, beside): (Point<Pixels>, BesideRun),
+) -> Option<usize> {
+    let index = run.layout.reordered_caret_index(position)?;
+    let in_rows = position.y >= run.bounds.top() && position.y < run.bounds.bottom();
+    if beside == BesideRun::FollowsDirection || !in_rows {
+        return Some(index);
+    }
+    Some(if position.x < run.bounds.left() {
+        0
+    } else if position.x >= run.bounds.right() {
+        run.text.len()
+    } else {
+        index
+    })
+}
+
 fn selection_range_for_run(
     run: &TextSelectionRun,
-    selection_start: Point<Pixels>,
-    selection_end: Point<Pixels>,
+    (selection_start, beside_start): (Point<Pixels>, BesideRun),
+    (selection_end, beside_end): (Point<Pixels>, BesideRun),
 ) -> Option<Range<usize>> {
     if run.text.len() != run.layout.len() {
         return None;
@@ -482,6 +533,14 @@ fn selection_range_for_run(
     }
     if band_top < rows_top && band_bottom >= rows_bottom {
         return Some(0..run.text.len());
+    }
+
+    if let (Some(start), Some(end)) = (
+        reordered_caret_index(run, (selection_start, beside_start)),
+        reordered_caret_index(run, (selection_end, beside_end)),
+    ) {
+        let range = start.min(end)..start.max(end);
+        return (!range.is_empty()).then_some(range);
     }
 
     let mut range = None;
@@ -549,6 +608,9 @@ fn points_for_multi_click(
     };
     if range.is_empty() {
         return None;
+    }
+    if let Some([start, end]) = run.layout.reordered_selection_points(range.clone()) {
+        return Some((start, end));
     }
     Some((
         run.layout.position_for_index(range.start)?,
@@ -699,9 +761,13 @@ impl SelectableTextState {
     /// Call this once per painted run. A snapshot change or
     /// Clearing window selection invalidates the cache immediately, so copy
     /// never returns text from a previous projection while waiting to repaint.
-    fn update_runs(&mut self, runs: &[TextSelectionRun]) -> TextSelectionProjection {
+    fn update_runs(
+        &mut self,
+        runs: &[TextSelectionRun],
+        participant: EntityId,
+    ) -> TextSelectionProjection {
         self.runs = runs.to_vec();
-        let states = project_ranges(self.snapshot, runs);
+        let states = project_ranges(self.snapshot, runs, Some(participant));
         let mut selected_runs = runs
             .iter()
             .zip(states.ranges())
@@ -865,7 +931,9 @@ impl TextSelectionHandle {
 
     /// Projects the current snapshot onto plain-text runs and caches their copy text.
     pub fn update_runs(&self, runs: &[TextSelectionRun], cx: &mut App) -> TextSelectionProjection {
-        self.0.update(cx, |state, _| state.update_runs(runs))
+        let participant = self.0.entity_id();
+        self.0
+            .update(cx, |state, _| state.update_runs(runs, participant))
     }
 
     // Rich text renders its own selection; retain geometry only for word hit testing.
@@ -1462,8 +1530,8 @@ impl WindowSelectionState {
                     .participant
                     .upgrade()
                     .is_some_and(|participant| {
-                        let participant = participant.read(cx);
-                        project_ranges(participant.snapshot, &participant.runs)
+                        let state = participant.read(cx);
+                        project_ranges(state.snapshot, &state.runs, Some(participant.entity_id()))
                             .ranges()
                             .iter()
                             .any(|range| range.as_ref().is_some_and(|range| !range.is_empty()))
@@ -3387,8 +3455,12 @@ mod tests {
         let start = layout.position_for_index(1).unwrap();
         let end = layout.position_for_index(7).unwrap();
 
-        let forward = project_ranges(Some(plain_snapshot(start, end)), std::slice::from_ref(&run));
-        let reversed = project_ranges(Some(plain_snapshot(end, start)), &[run]);
+        let forward = project_ranges(
+            Some(plain_snapshot(start, end)),
+            std::slice::from_ref(&run),
+            None,
+        );
+        let reversed = project_ranges(Some(plain_snapshot(end, start)), &[run], None);
 
         assert_eq!(forward.ranges(), &[Some(1..7)]);
         assert_eq!(reversed.ranges(), &[Some(1..7)]);
@@ -3404,7 +3476,7 @@ mod tests {
 
         let (anchor, cursor) =
             points_for_multi_click(std::slice::from_ref(&run), click, 2).unwrap();
-        let states = project_ranges(Some(plain_snapshot(anchor, cursor)), &[run]);
+        let states = project_ranges(Some(plain_snapshot(anchor, cursor)), &[run], None);
 
         assert_eq!(states.ranges(), &[Some(4..9)]);
     }
@@ -3421,7 +3493,7 @@ mod tests {
 
         let (anchor, cursor) =
             points_for_multi_click(std::slice::from_ref(&run), click, 2).unwrap();
-        let projection = project_ranges(Some(plain_snapshot(anchor, cursor)), &[run]);
+        let projection = project_ranges(Some(plain_snapshot(anchor, cursor)), &[run], None);
 
         assert_eq!(projection.ranges(), &[Some(6..10)]);
     }
@@ -3434,7 +3506,7 @@ mod tests {
 
         let (anchor, cursor) =
             points_for_multi_click(std::slice::from_ref(&run), click, 4).unwrap();
-        let states = project_ranges(Some(plain_snapshot(anchor, cursor)), &[run]);
+        let states = project_ranges(Some(plain_snapshot(anchor, cursor)), &[run], None);
 
         assert_eq!(states.ranges(), &[Some(0..11)]);
         assert_eq!(line_range_at("first line\nsecond line\nthird", 15), 11..22);
@@ -3457,6 +3529,7 @@ mod tests {
                 text_run(1, gutter_text, gutter_layout),
                 text_run(0, first_text, first_layout),
             ],
+            None,
         );
 
         assert_eq!(states.ranges(), &[Some(0..3), None, Some(2..5)]);
@@ -3540,7 +3613,7 @@ mod tests {
             );
             participant.selection.0.update(cx, |state, cx| {
                 state.set_snapshot(Some(first_snapshot), cx);
-                state.update_runs(std::slice::from_ref(&run));
+                state.update_runs(std::slice::from_ref(&run), cx.entity_id());
             });
             assert_eq!(selection_state.selected_text(cx), "ir");
 
@@ -3578,10 +3651,13 @@ mod tests {
             );
             participant.selection.0.update(cx, |state, cx| {
                 state.set_snapshot(Some(snapshot), cx);
-                state.update_runs(&[
-                    text_run(1, first_text, first_layout),
-                    text_run(0, second_text, second_layout),
-                ]);
+                state.update_runs(
+                    &[
+                        text_run(1, first_text, first_layout),
+                        text_run(0, second_text, second_layout),
+                    ],
+                    cx.entity_id(),
+                );
             });
 
             assert_eq!(selection_state.selected_text(cx), "twne");
@@ -3596,6 +3672,7 @@ mod tests {
         let states = project_ranges(
             Some(plain_snapshot(start, end)),
             &[text_run(0, SharedString::from("longer"), layout)],
+            None,
         );
 
         assert_eq!(states.ranges(), &[None]);
