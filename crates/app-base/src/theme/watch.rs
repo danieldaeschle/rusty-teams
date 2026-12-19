@@ -100,6 +100,19 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_subfolder_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("theme")).unwrap();
+        let mut watcher = ThemeWatcher::new();
+        watcher.retarget(vec![dir.path().to_owned()]);
+        std::fs::create_dir(dir.path().join("next")).unwrap();
+        watcher.settle();
+        std::fs::remove_dir_all(dir.path().join("theme")).unwrap();
+        std::fs::rename(dir.path().join("next"), dir.path().join("theme")).unwrap();
+        assert!(wait_for_change(&mut watcher));
+    }
+
+    #[test]
     fn retargeting_moves_the_watch() {
         let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut watcher = ThemeWatcher::new();

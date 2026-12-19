@@ -46,16 +46,21 @@ pub fn themes_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|base| base.config_dir().join("rusty-teams").join("themes"))
 }
 
-/// Reads the user's theme files. Slow enough (file system) to keep off the UI thread.
+/// Reads the themes from adapters and the user's theme files. Slow enough (file system) to keep off the UI thread.
 pub fn read_sources() -> Vec<ThemeSource> {
-    themes_dir()
-        .map(|dir| user_sources(&dir))
-        .unwrap_or_default()
+    let mut sources = Vec::new();
+    sources.extend(super::omarchy::read());
+    sources.extend(
+        themes_dir()
+            .map(|dir| user_sources(&dir))
+            .unwrap_or_default(),
+    );
+    sources
 }
 
-/// Whether a saved scheme id is one a theme file provides.
+/// Whether a saved scheme id is one a theme file or an adapter provides.
 pub fn is_custom_id(id: &str) -> bool {
-    id.starts_with(USER_ID_PREFIX)
+    id.starts_with(USER_ID_PREFIX) || super::omarchy::owns_id(id)
 }
 
 /// The folders to watch for theme changes: the themes folder, or the closest parent of it that
@@ -68,6 +73,7 @@ pub fn watch_targets() -> Vec<PathBuf> {
                 .map(Path::to_owned)
         })
         .into_iter()
+        .chain(super::omarchy::watch_targets())
         .collect()
 }
 
@@ -175,7 +181,7 @@ fn leak(text: String) -> &'static str {
 
 /// `key = "value"` lines up to the first `[table]`. Unquoted and single-quoted values and
 /// trailing `#` comments are accepted.
-fn parse_flat(text: &str) -> HashMap<String, String> {
+pub(super) fn parse_flat(text: &str) -> HashMap<String, String> {
     let mut values = HashMap::new();
     for line in text.lines() {
         let line = line.trim();
@@ -206,7 +212,7 @@ fn unquote(value: &str) -> String {
     }
 }
 
-fn parse_hex(value: &str) -> Option<u32> {
+pub(super) fn parse_hex(value: &str) -> Option<u32> {
     let digits = value
         .trim()
         .trim_start_matches('#')
