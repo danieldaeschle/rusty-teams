@@ -205,30 +205,36 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
 
 fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
     // A quoted parameter value may hold `:` and `;` (`SENT-BY="mailto:a@b"`, `CN="Doe; Jane"`).
-    // Broken quoting falls back: first the last unclosed quote is read as a plain character
-    // (`CN=O"Brien`), and if that still finds no `:` outside quotes, the line splits as if it
-    // held no quotes at all.
-    let left_end = match colon_outside_quotes(line, None) {
-        Ok(at) => Some(at),
-        Err(Some(unclosed)) => colon_outside_quotes(line, Some(unclosed)).ok(),
-        Err(None) => None,
-    };
-    let Some((left_end, literal_quote)) = left_end else {
-        return split_unquoted(line);
-    };
+    // RFC 5545 3.1 lets a quoted value start only right after `=` or `,` and end only before
+    // `;`, `:` or `,`, so any other `"` (`CN=O"Brien`) is a plain character.
+    let bytes = line.as_bytes();
     let mut in_quotes = false;
     let mut segments = Vec::new();
     let mut segment_start = 0;
-    for (index, character) in line[..left_end].char_indices() {
-        match character {
-            '"' if Some(index) != literal_quote => in_quotes = !in_quotes,
-            ';' if !in_quotes => {
+    let mut left_end = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'"' if !in_quotes => {
+                in_quotes = index > 0 && matches!(bytes[index - 1], b'=' | b',');
+            }
+            b'"' => {
+                in_quotes = !matches!(bytes.get(index + 1), None | Some(b';' | b':' | b','));
+            }
+            b';' if !in_quotes => {
                 segments.push(&line[segment_start..index]);
                 segment_start = index + 1;
+            }
+            b':' if !in_quotes => {
+                left_end = Some(index);
+                break;
             }
             _ => {}
         }
     }
+    let Some(left_end) = left_end else {
+        // A quote that never closes is broken input: split as if it held no delimiters.
+        return split_unquoted(line);
+    };
     segments.push(&line[segment_start..left_end]);
     let mut segments = segments.into_iter();
     let name = segments.next().unwrap_or("").to_owned();
@@ -237,29 +243,6 @@ fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
         .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
         .collect();
     (name, params, line[left_end + 1..].to_owned())
-}
-
-/// The first `:` outside double quotes, with the quote read as a plain character (if any);
-/// otherwise `Err` with the quote left open at the end of the line, if there is one.
-fn colon_outside_quotes(
-    line: &str,
-    literal_quote: Option<usize>,
-) -> Result<(usize, Option<usize>), Option<usize>> {
-    let mut open_quote = None;
-    for (index, character) in line.char_indices() {
-        match character {
-            '"' if Some(index) != literal_quote => {
-                open_quote = if open_quote.is_some() {
-                    None
-                } else {
-                    Some(index)
-                };
-            }
-            ':' if open_quote.is_none() => return Ok((index, literal_quote)),
-            _ => {}
-        }
-    }
-    Err(open_quote)
 }
 
 fn split_unquoted(line: &str) -> (String, Vec<(String, String)>, String) {
@@ -507,5 +490,11 @@ mod tests {
         let attendee = &parse_calendar(ics)[0].attendees[0];
         assert_eq!(attendee.mailto, "x@example.com");
         assert_eq!(attendee.partstat.as_deref(), Some("ACCEPTED"));
+    }
+
+    #[test]
+    fn a_stray_quote_before_a_quoted_value_keeps_the_whole_value() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY;X-LABEL=O\"Brien:Review \"draft\": final\nDTSTART:20260105T100000Z\nEND:VEVENT\n";
+        assert_eq!(parse_calendar(ics)[0].summary, "Review \"draft\": final");
     }
 }
