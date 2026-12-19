@@ -365,6 +365,9 @@ pub struct Event {
     pub seq: u64,
     #[serde(flatten)]
     pub kind: EventKind,
+    /// When the event was recorded, used by the MCP Events poll cursor.
+    #[serde(skip)]
+    pub at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1404,6 +1407,37 @@ impl AgentHub {
         });
     }
 
+    /// The latest sequence number, used as the cursor for "start from now".
+    pub fn events_cursor(&self) -> u64 {
+        self.lock().last_seq
+    }
+
+    /// Visible events after `since`, the latest sequence number, and whether the ring buffer had
+    /// already dropped events the caller asked for.
+    pub fn events_since(&self, since: u64) -> (Vec<Event>, u64, bool) {
+        let state = self.lock();
+        let policy = effective_policy(&state);
+        let dropped = state
+            .events
+            .front()
+            .is_some_and(|first| first.seq > since.saturating_add(1));
+        let events = state
+            .events
+            .iter()
+            .filter(|event| event.seq > since)
+            .filter(|event| event.kind.visible(&policy))
+            .cloned()
+            .collect();
+        (events, state.last_seq.max(since), dropped)
+    }
+
+    /// Whether the current policy allows subscribing to events, optionally narrowed to one chat.
+    pub fn events_authorized(&self, conversation_id: Option<&str>) -> bool {
+        let state = self.lock();
+        let policy = effective_policy(&state);
+        conversation_id.map_or(policy.enabled, |id| policy.can_read_any_kind(id))
+    }
+
     pub async fn wait_events(&self, since: Option<u64>, timeout: Duration) -> (Vec<Event>, u64) {
         self.wait_events_scoped(since, timeout, None).await
     }
@@ -1719,6 +1753,7 @@ fn push_event(state: &mut HubState, kind: EventKind) {
     state.events.push_back(Event {
         seq: state.last_seq,
         kind,
+        at: Utc::now(),
     });
 }
 

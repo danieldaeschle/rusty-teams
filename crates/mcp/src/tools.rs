@@ -1572,7 +1572,7 @@ list_meetings and get_transcript only work when the user turned on calendar or t
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
 After a pending write, call wait_for_event until its result arrives. Unseen results from your writes also arrive with later tool calls, as your_outcomes in an extra text block. \
-In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting.";
+In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting. On protocol 2026-07-28 and later, clients that support the MCP Events extension can discover event types with events/list and subscribe using poll delivery with events/poll.";
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TeamsTools {
@@ -1581,6 +1581,10 @@ impl ServerHandler for TeamsTools {
         extensions.insert(
             crate::skills::SKILLS_EXTENSION.to_owned(),
             crate::skills::extension_capability(),
+        );
+        extensions.insert(
+            crate::events::EVENTS_EXTENSION.to_owned(),
+            crate::events::extension_capability(),
         );
         let mut capabilities = ServerCapabilities::builder()
             .enable_tools()
@@ -1600,6 +1604,10 @@ impl ServerHandler for TeamsTools {
         request: CustomRequest,
         _context: RequestContext<RoleServer>,
     ) -> Result<CustomResult, ErrorData> {
+        let supported = supports_cache_hints(&context);
+        if request.method.starts_with("events/") {
+            return crate::events::handle_custom(&request, &self.hub, supported);
+        }
         Err(crate::skills::unknown_request(&request.method))
     }
 

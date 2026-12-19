@@ -702,6 +702,131 @@ async fn skills_extension_is_declared_in_discover_with_cacheable_results() {
 }
 
 #[tokio::test]
+async fn serves_mcp_events_poll_subscriptions() {
+    let harness = Harness::start(false).await;
+    let client = harness.discovery_client().await;
+
+    let info = client.peer_info().unwrap();
+    assert_eq!(
+        info.capabilities
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("io.modelcontextprotocol/events"),
+        Some(&serde_json::Map::new())
+    );
+
+    let listed = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/list",
+            Some(json!({})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(listed) = listed else {
+        panic!("expected custom result");
+    };
+    assert_eq!(listed.0["resultType"], "complete");
+    let types = listed.0["events"].as_array().unwrap();
+    let received = types
+        .iter()
+        .find(|event| event["name"] == "teams.message_received")
+        .expect("message event type");
+    assert_eq!(received["delivery"], json!(["poll"]));
+    assert_eq!(received["inputSchema"]["type"], "object");
+    assert_eq!(received["payloadSchema"]["type"], "object");
+
+    let start = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/poll",
+            Some(json!({"name": "teams.message_received", "cursor": null})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(start) = start else {
+        panic!("expected custom result");
+    };
+    assert_eq!(start.0["resultType"], "complete");
+    assert!(start.0["events"].as_array().unwrap().is_empty());
+    let cursor = start.0["cursor"].as_str().unwrap().to_owned();
+
+    harness.hub.message_arrived(
+        ALLOWED_CHAT,
+        "m-event",
+        false,
+        Utc::now(),
+        Some("Ada Example".to_owned()),
+        "hello event",
+    );
+    harness.hub.message_arrived(
+        HIDDEN_CHAT,
+        "m-hidden",
+        false,
+        Utc::now(),
+        Some("Bob Sample".to_owned()),
+        "secret event",
+    );
+    let polled = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/poll",
+            Some(json!({"name": "teams.message_received", "cursor": cursor})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(polled) = polled else {
+        panic!("expected custom result");
+    };
+    let events = polled.0["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["name"], "teams.message_received");
+    assert_eq!(events[0]["data"]["conversation_id"], ALLOWED_CHAT);
+    assert_eq!(events[0]["data"]["message_id"], "m-event");
+    assert_eq!(events[0]["data"]["preview"], "hello event");
+    assert_eq!(polled.0["hasMore"], false);
+    assert!(events[0].get("cursor").is_none());
+
+    let forbidden = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/poll",
+            Some(json!({
+                "name": "teams.message_received",
+                "arguments": {"conversation_id": HIDDEN_CHAT},
+                "cursor": polled.0["cursor"]
+            })),
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = forbidden else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode(-32024));
+
+    let missing = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/poll",
+            Some(json!({"name": "teams.missing", "cursor": polled.0["cursor"]})),
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = missing else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode(-32023));
+
+    let unknown = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "events/unknown",
+            None,
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = unknown else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::METHOD_NOT_FOUND);
+}
+
+#[tokio::test]
 async fn rejects_missing_token_bad_host_and_serves_healthz() {
     let harness = Harness::start(true).await;
     let addr = harness.server.addr;
