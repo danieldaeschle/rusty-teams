@@ -477,7 +477,6 @@ impl Element for SelectableRichText {
         cx: &mut App,
     ) {
         let layout = self.styled_text.layout().clone();
-        let selected_before = TextSelection::selected_text(window, cx);
         let projection = participant.handle.update_runs(
             &[TextSelectionRun::new(
                 self.text.clone(),
@@ -486,9 +485,6 @@ impl Element for SelectableRichText {
             )],
             cx,
         );
-        if selected_before != TextSelection::selected_text(window, cx) {
-            window.refresh();
-        }
         paint_pills(&self.pills, &self.text, &layout, window);
         let color = Theme::global(cx).tokens.colors.selection;
         let content_end = self.text.trim_end_matches(TIME_ROOM).len();
