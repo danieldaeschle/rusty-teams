@@ -733,11 +733,17 @@ async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
                 // A member of several tenants: the home one knows the account under its home id.
-                let home_user_id = if chatsvc::home_is_ambiguous(&tenants) {
+                let ambiguous = chatsvc::home_is_ambiguous(&tenants);
+                let home_user_id = if ambiguous {
                     crate::org_watch::own_object_id(&home).await
                 } else {
                     None
                 };
+                // Not a guess: the wrong home org would be shown and saved as the home org.
+                if ambiguous && home_user_id.is_none() {
+                    tokio::time::sleep(CONNECT_RETRY).await;
+                    continue;
+                }
                 let tenants = chatsvc::settle_home(tenants, home_user_id.as_deref());
                 let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
                 let mut orgs = Vec::with_capacity(tenants.len());

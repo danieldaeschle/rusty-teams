@@ -22,7 +22,8 @@ pub struct Org {
     /// Another org than the account's home org, so it needs its own tokens and cache: a tenant
     /// the account is a guest in, or a second tenant it is a member of (`member`).
     pub guest: bool,
-    /// The account is a member of this other org, not a guest. Only the name shown differs.
+    /// The account is a member of this other org, not a guest. It is opened, watched and cached
+    /// like a guest org; only the name shown differs.
     #[serde(default)]
     pub member: bool,
 }

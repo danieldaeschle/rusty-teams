@@ -757,15 +757,10 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
-    /// The page behind the stored older-page link. State stored before chats kept the link has
-    /// none: walk from the newest page to the first page reaching past the oldest loaded message.
-    /// Returns the items of the pages walked past (newest first; they can hold old messages
-    /// edited since, so they are stored too) and the page found. A walk that reaches its page cap
-    /// first returns the last page read: its link is stored, so the next round goes on from there.
-    /// The links walked are added to `seen_links`, which starts afresh for a walk.
     /// One page of a chat's messages. While the account has no notes thread on the server the
     /// chat service answers the notes chat's first page with 404 `LocationLookupFailed`: that
-    /// is an empty history, not a failed read to show and retry.
+    /// is an empty history, not a failed read to show and retry. Only while nothing of the chat
+    /// is stored: with a history here, the same answer must not close it.
     async fn chat_page(&self, conversation_id: &str, link: Option<&str>) -> Result<RemotePage> {
         let page = self
             .remote
@@ -775,7 +770,8 @@ impl<R: Remote> SyncEngine<R> {
             Err(error)
                 if link.is_none()
                     && crate::notes_chat::is_notes_chat(conversation_id)
-                    && thread_not_located(&error) =>
+                    && thread_not_located(&error)
+                    && self.nothing_stored(conversation_id)? =>
             {
                 Ok(RemotePage {
                     items: Vec::new(),
@@ -788,6 +784,19 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    fn nothing_stored(&self, conversation_id: &str) -> Result<bool> {
+        Ok(self
+            .store
+            .sync_state(conversation_id)?
+            .is_none_or(|state| state.newest_seen.is_none() && state.oldest_loaded.is_none()))
+    }
+
+    /// The page behind the stored older-page link. State stored before chats kept the link has
+    /// none: walk from the newest page to the first page reaching past the oldest loaded message.
+    /// Returns the items of the pages walked past (newest first; they can hold old messages
+    /// edited since, so they are stored too) and the page found. A walk that reaches its page cap
+    /// first returns the last page read: its link is stored, so the next round goes on from there.
+    /// The links walked are added to `seen_links`, which starts afresh for a walk.
     async fn older_chat_page(
         &self,
         conversation_id: &str,
@@ -961,12 +970,14 @@ fn is_stale_link(error: &Error) -> bool {
         || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }
 
+const THREAD_NOT_LOCATED: &str = "LocationLookupFailed";
+
 /// The chat service knows no place for the thread: it does not exist (yet).
 fn thread_not_located(error: &Error) -> bool {
     matches!(
         error,
-        Error::Graph(graph::Error::Session(session::Error::Api { status: 404, message, .. }))
-            if message.contains("LocationLookupFailed")
+        Error::Graph(graph::Error::Session(session::Error::Api { status: 404, message, body, .. }))
+            if message.contains(THREAD_NOT_LOCATED) || body.to_string().contains(THREAD_NOT_LOCATED)
     )
 }
 

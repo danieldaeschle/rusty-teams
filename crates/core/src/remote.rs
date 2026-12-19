@@ -1693,9 +1693,10 @@ impl Remote for Graph {
             return Ok(tenant.to_owned());
         }
         let tenants = chatsvc::list_tenants(self.session()).await?;
-        // A member of several tenants: the home one knows the account under its home id.
+        // A member of several tenants: the home one knows the account under its home id. A
+        // failed read is an error, not a guess: the engine keeps the answer for good.
         let home_user_id = if chatsvc::home_is_ambiguous(&tenants) {
-            Graph::me(self).await.ok().map(|user| user.id)
+            Some(Graph::me(self).await?.id)
         } else {
             None
         };
