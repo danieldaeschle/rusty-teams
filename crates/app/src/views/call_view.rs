@@ -411,6 +411,7 @@ fn name_plate(
                 .min_w_0()
                 .flex_shrink(CAPTION_SHRINK)
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .debug_selector(|| NAME_PLATE_CAPTION.into())
                 .child(caption)
         }))
@@ -2289,22 +2290,27 @@ mod tests {
         }
     }
 
-    fn plate_widths(cx: &mut TestAppContext, name: &str, caption: bool) -> (f32, Option<f32>) {
+    /// Widths of the name and the caption, and the height of the caption.
+    fn plate_widths(
+        cx: &mut TestAppContext,
+        name: &str,
+        caption: bool,
+    ) -> (f32, Option<(f32, f32)>) {
         let name = name.to_owned();
         let (_, cx) = cx.add_window_view(|_, _| PlateHost { name, caption });
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let mut width = |selector| {
-            cx.debug_bounds(selector)
-                .map(|bounds| f32::from(bounds.size.width))
-        };
-        (
-            width(super::NAME_PLATE_NAME).expect("name rendered"),
-            width(super::NAME_PLATE_CAPTION),
-        )
+        let name = cx
+            .debug_bounds(super::NAME_PLATE_NAME)
+            .expect("name rendered");
+        let caption = cx
+            .debug_bounds(super::NAME_PLATE_CAPTION)
+            .map(|bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height)));
+        (f32::from(name.size.width), caption)
     }
 
-    /// The name keeps its whole width while it fits; the caption only gets what is left.
+    /// The name keeps its whole width while it fits; the caption only gets what is left and stays on
+    /// one line.
     #[gpui_kit::test]
     fn the_caption_never_takes_width_from_the_name(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -2317,7 +2323,8 @@ mod tests {
         let room = span - 2. * plate.padding_x;
         let room_alone = span * plate.max_width_share - 2. * plate.padding_x;
         let full = "Maximilian Alexander Featherstonehaugh-Whittington the Third";
-        let caption_width = plate_widths(cx, "Ann", true).1.expect("caption rendered");
+        let (caption_width, caption_height) =
+            plate_widths(cx, "Ann", true).1.expect("caption rendered");
         assert!(
             caption_width > 20.,
             "caption beside a short name: {caption_width} px"
@@ -2327,7 +2334,11 @@ mod tests {
             let name = &full[..end];
             let (alone, _) = plate_widths(cx, name, false);
             let (beside, caption) = plate_widths(cx, name, true);
-            let caption = caption.expect("caption rendered");
+            let (caption, height) = caption.expect("caption rendered");
+            assert!(
+                height <= caption_height + 0.01,
+                "{name:?}: a {caption} px caption wraps to {height} px, one line is {caption_height} px"
+            );
             if alone < room_alone - 0.5 {
                 assert!(
                     (beside - alone).abs() < 0.01,
