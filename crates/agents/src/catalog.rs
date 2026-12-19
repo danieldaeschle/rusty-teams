@@ -41,6 +41,16 @@ pub fn scan_clis() -> Vec<CliHit> {
             build: AgentProfile::agy_host,
             cursor: false,
         },
+        Template {
+            names: &["dsh"],
+            build: AgentProfile::dsh_host,
+            cursor: false,
+        },
+        Template {
+            names: &["hermes"],
+            build: AgentProfile::hermes_host,
+            cursor: false,
+        },
     ];
     templates
         .into_iter()
