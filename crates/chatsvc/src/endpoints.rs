@@ -137,6 +137,12 @@ impl ServiceEndpoints {
 struct Known {
     endpoints: ServiceEndpoints,
     retry_at: Option<Instant>,
+    has_discovered: bool,
+}
+
+struct Discovered {
+    endpoints: ServiceEndpoints,
+    complete: bool,
 }
 
 static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::new(Mutex::default);
@@ -168,33 +174,47 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     }
     let discovered = discover(session).await;
     let mut cache = ENDPOINTS.lock().await;
-    if discovered.is_none()
-        && let Some(existing) = cache.get(&tenant)
-        && existing.retry_at.is_none()
-    {
-        return existing.endpoints.clone();
-    }
-    let known = Known {
-        retry_at: discovered
-            .is_none()
-            .then(|| Instant::now() + RETRY_AFTER_FAILURE),
-        endpoints: discovered.unwrap_or_default(),
+    let known = match discovered {
+        Some(found) => Known {
+            retry_at: (!found.complete).then(|| Instant::now() + RETRY_AFTER_FAILURE),
+            endpoints: found.endpoints,
+            has_discovered: true,
+        },
+        None => {
+            if let Some(existing) = cache.get(&tenant)
+                && existing.has_discovered
+            {
+                Known {
+                    retry_at: existing
+                        .retry_at
+                        .map(|_| Instant::now() + RETRY_AFTER_FAILURE),
+                    endpoints: existing.endpoints.clone(),
+                    has_discovered: true,
+                }
+            } else {
+                Known {
+                    retry_at: Some(Instant::now() + RETRY_AFTER_FAILURE),
+                    endpoints: ServiceEndpoints::default(),
+                    has_discovered: false,
+                }
+            }
+        }
     };
     let endpoints = known.endpoints.clone();
     cache.insert(tenant, known);
     endpoints
 }
 
-async fn discover(session: &Session) -> Option<ServiceEndpoints> {
+async fn discover(session: &Session) -> Option<Discovered> {
     let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
     let answer = session
         .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
         .await
         .ok()?;
     if let Some(gtms) = answer.get("regionGtms")
-        && let Some(endpoints) = from_region_gtms(gtms)
+        && let Some(discovered) = discover_from_region_gtms(gtms)
     {
-        return Some(endpoints);
+        return Some(discovered);
     }
     // Fallback only for commercial-origin tabs (e.g. GCC Moderate tabs on teams.cloud.microsoft
     // that hit CORS on teams.microsoft.com): never send sovereign-cloud tokens to commercial hosts.
@@ -208,10 +228,14 @@ async fn discover(session: &Session) -> Option<ServiceEndpoints> {
     if !fallback.is_success() {
         return None;
     }
-    from_region_gtms(fallback.body.get("regionGtms")?)
+    discover_from_region_gtms(fallback.body.get("regionGtms")?)
 }
 
 pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
+    discover_from_region_gtms(gtms).map(|found| found.endpoints)
+}
+
+fn discover_from_region_gtms(gtms: &Value) -> Option<Discovered> {
     let object = gtms.as_object()?;
     if object.is_empty() {
         return None;
@@ -328,18 +352,22 @@ pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
         return None;
     }
 
+    let complete = presence.is_some();
     let defaults = ServiceEndpoints::default();
-    Some(ServiceEndpoints {
-        middle_tier: middle_tier.unwrap_or(defaults.middle_tier),
-        csa: csa.unwrap_or(defaults.csa),
-        chatsvc: chatsvc.unwrap_or(defaults.chatsvc),
-        nss: nss.unwrap_or(defaults.nss),
-        fabric: fabric.unwrap_or(defaults.fabric),
-        ams: ams.unwrap_or(defaults.ams),
-        urlp: urlp.unwrap_or(defaults.urlp),
-        registrar: registrar.unwrap_or(defaults.registrar),
-        presence: presence.unwrap_or(defaults.presence),
-        trouter_host,
+    Some(Discovered {
+        endpoints: ServiceEndpoints {
+            middle_tier: middle_tier.unwrap_or(defaults.middle_tier),
+            csa: csa.unwrap_or(defaults.csa),
+            chatsvc: chatsvc.unwrap_or(defaults.chatsvc),
+            nss: nss.unwrap_or(defaults.nss),
+            fabric: fabric.unwrap_or(defaults.fabric),
+            ams: ams.unwrap_or(defaults.ams),
+            urlp: urlp.unwrap_or(defaults.urlp),
+            registrar: registrar.unwrap_or(defaults.registrar),
+            presence: presence.unwrap_or(defaults.presence),
+            trouter_host,
+        },
+        complete,
     })
 }
 
@@ -581,6 +609,26 @@ mod tests {
             endpoints.csa,
             "https://gov.teams.microsoft.us/api/csa/usgov"
         );
+    }
+
+    #[test]
+    fn partial_discovery_without_presence_keeps_retry_eligibility() {
+        let partial = discover_from_region_gtms(&json!({
+            "middleTier": "https://teams.microsoft.com/api/mt/gcc"
+        }))
+        .unwrap();
+        assert!(!partial.complete);
+        assert_eq!(
+            partial.endpoints.middle_tier,
+            "https://teams.microsoft.com/api/mt/gcc"
+        );
+
+        let full = discover_from_region_gtms(&json!({
+            "middleTier": "https://teams.microsoft.com/api/mt/gcc",
+            "unifiedPresence": "https://presence.gcc.teams.microsoft.com/"
+        }))
+        .unwrap();
+        assert!(full.complete);
     }
 
     #[test]
