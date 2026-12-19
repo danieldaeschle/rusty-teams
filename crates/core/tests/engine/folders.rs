@@ -13,6 +13,7 @@ pub(crate) struct FakeFolders {
     pub(crate) state: Mutex<Vec<ChatFolder>>,
     pub(crate) channels: Vec<String>,
     pub(crate) layout: Vec<TeamLayoutRecord>,
+    pub(crate) listing: Vec<chatsvc::ListedTeam>,
     pub(crate) settings: ChatSectionSettings,
     pub(crate) folders_fail: bool,
     pub(crate) layout_fail: bool,
@@ -38,6 +39,7 @@ impl FakeFolders {
             ]),
             channels: ids(&["ch1", "ch2"]),
             layout: Vec::new(),
+            listing: Vec::new(),
             settings: ChatSectionSettings::default(),
             folders_fail: false,
             layout_fail: false,
@@ -73,6 +75,10 @@ impl FolderSource for FakeFolders {
             }
             Ok(self.layout.clone())
         })
+    }
+
+    fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
+        Box::pin(async { Ok(self.listing.clone()) })
     }
 
     fn section_settings(&self) -> BoxFuture<'_, Result<ChatSectionSettings>> {

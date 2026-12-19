@@ -119,8 +119,8 @@ pub use members::{
 };
 pub use messages::{ConversationRef, Messages};
 pub use pins::{
-    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, PinnedChannels, PinnedChats,
-    PinnedMessage, Pins, TeamLayout, TeamRights,
+    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
+    PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};
 pub use presence::{
