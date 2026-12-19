@@ -177,7 +177,9 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
             } else {
                 start + Duration::hours(1)
             }
-        });
+        })
+        // A start moved forward out of a DST gap can pass an end inside the same hour.
+        .max(start);
     let join = teams_join_url(
         skype.as_deref(),
         url.as_deref(),
@@ -308,12 +310,14 @@ fn zoned_instant(tz: chrono_tz::Tz, naive: NaiveDateTime) -> Option<DateTime<Utc
     if let Some(instant) = tz.from_local_datetime(&naive).earliest() {
         return Some(instant.with_timezone(&Utc));
     }
+    let day_before = naive.checked_sub_signed(Duration::days(1))?;
     let before_gap = tz
-        .from_local_datetime(&(naive - Duration::days(1)))
+        .from_local_datetime(&day_before)
         .earliest()?
         .offset()
         .fix();
-    Some(Utc.from_utc_datetime(&(naive - before_gap)))
+    let utc = naive.checked_sub_signed(Duration::seconds(before_gap.local_minus_utc().into()))?;
+    Some(Utc.from_utc_datetime(&utc))
 }
 
 fn parse_multi_dates(params: &[(String, String)], value: &str) -> Vec<DateTime<Utc>> {
@@ -528,5 +532,12 @@ mod tests {
             events[0].end,
             Utc.with_ymd_and_hms(2026, 3, 29, 2, 0, 0).unwrap()
         );
+    }
+
+    #[test]
+    fn an_end_inside_the_skipped_hour_never_comes_before_the_start() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Gap\nDTSTART;TZID=Europe/Berlin:20260329T023000\nDTEND;TZID=Europe/Berlin:20260329T030000\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert!(event.end >= event.start);
     }
 }
