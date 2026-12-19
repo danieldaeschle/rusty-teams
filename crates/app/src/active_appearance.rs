@@ -205,8 +205,8 @@ mod tests {
     use store::Store;
 
     use super::{
-        apply_theme_files, current, install, set_color_scheme, set_font, set_sharepoint_folder_colors,
-        set_theme, set_zoom, system_appearance_changed,
+        apply_theme_files, current, install, set_color_scheme, set_font,
+        set_sharepoint_folder_colors, set_theme, set_zoom, system_appearance_changed,
     };
     use crate::appearance::{self, AppearanceSettings, FontChoice, ThemeChoice};
     use crate::theme::{self, Shade};
