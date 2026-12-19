@@ -1,7 +1,8 @@
 //! Release check for every install kind. A Linux copy under `~/.local` asks, then
 //! downloads and swaps. Windows downloads quietly from the shell poll. Every other
 //! release build opens the release page and leaves the binary in place. Flatpak and
-//! a build without a release tag stay quiet. Settings > General uses `updates.enabled`.
+//! a build without a release tag stay quiet. Settings > General uses `updates.enabled`
+//! and `updates.nightly`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use crate::theme;
 use crate::updater;
 
 const ENABLED_META_KEY: &str = "updates.enabled";
+const NIGHTLY_META_KEY: &str = "updates.nightly";
 /// How often an offer waits for a main window closed into the tray to come back.
 const WINDOW_WAIT: Duration = Duration::from_secs(30);
 /// How often the progress dialog redraws while downloading.
@@ -81,6 +83,74 @@ pub fn set_enabled(enabled: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Whether the running build itself is a nightly / pre-release tag.
+pub fn running_prerelease() -> bool {
+    app_base::version::release_tag().is_some_and(release_feed::is_prerelease_tag)
+}
+
+fn nightly_from_store(stored: Option<&str>, running_prerelease: bool) -> bool {
+    match stored {
+        Some("1") => true,
+        Some("0") => false,
+        _ => running_prerelease,
+    }
+}
+
+/// Whether release checks also include nightly and pre-release builds.
+/// Defaults to `true` on a nightly/pre-release build and `false` on a stable build.
+pub fn nightly(cx: &App) -> bool {
+    let default = running_prerelease();
+    with_store(cx, |store| {
+        let stored = store.meta(NIGHTLY_META_KEY).ok().flatten();
+        nightly_from_store(stored.as_deref(), default)
+    })
+    .unwrap_or(default)
+}
+
+/// Removes an already-staged pre-release update from disk when the user opts out of nightlies.
+pub fn clear_staged_prerelease() {
+    if let Some(paths) = updater::current_paths() {
+        release_feed::discard_unallowed_staged(&paths, false);
+    }
+}
+
+fn tag_allowed(tag: &str, cx: &App) -> bool {
+    nightly(cx) || !release_feed::is_prerelease_tag(tag)
+}
+
+fn update_allowed(update: &AvailableUpdate, cx: &App) -> bool {
+    nightly(cx) || !update.prerelease
+}
+
+/// After a download: an update staged as a pre-release while the user has nightlies off is
+/// deleted, even when its tag has no pre-release suffix. Returns whether it was.
+pub fn discard_unallowed_staged(cx: &App) -> bool {
+    !nightly(cx)
+        && updater::current_paths()
+            .is_some_and(|paths| release_feed::discard_unallowed_staged(&paths, false))
+}
+
+pub fn set_nightly(enabled: bool, cx: &mut App) {
+    with_store(cx, |store| {
+        let _ = store.set_meta(NIGHTLY_META_KEY, if enabled { "1" } else { "0" });
+    });
+    if !enabled {
+        let staged_prerelease = updater::current_paths()
+            .is_some_and(|paths| release_feed::staged_is_prerelease(&paths));
+        clear_staged_prerelease();
+        let drop_stage = match stage(cx) {
+            Stage::Offer(update) => update.prerelease,
+            Stage::Notice(tag) => release_feed::is_prerelease_tag(&tag),
+            Stage::Ready(tag) => staged_prerelease || release_feed::is_prerelease_tag(&tag),
+            _ => false,
+        };
+        if drop_stage {
+            set_stage(Stage::Idle, cx);
+        }
+    }
+    cx.refresh_windows();
+}
+
 /// Flatpak updates through the package. A build without a release tag does not look.
 pub fn checks_releases() -> bool {
     if app_base::updater::updates_disabled() {
@@ -121,20 +191,12 @@ fn decline(tag: &str, cx: &mut App) {
 }
 
 /// A newer release a previous run downloaded but did not install ("Later").
-fn staged_update(running_tag: &str) -> Option<String> {
+fn staged_update(running_tag: &str, include_prereleases: bool) -> Option<String> {
     let paths = updater::current_paths()?;
     if !updater::check(&paths) {
         return None;
     }
-    let tag = std::fs::read_to_string(&paths.version_file).ok()?;
-    let tag = tag.trim();
-    if release_feed::is_newer(tag, running_tag) {
-        return Some(tag.to_owned());
-    }
-    // Same or older than this build, e.g. after installing a release by hand.
-    let _ = std::fs::remove_file(&paths.version_file);
-    let _ = std::fs::remove_file(&paths.update_exe);
-    None
+    release_feed::staged_update(&paths, running_tag, include_prereleases)
 }
 
 fn args(name: &str, value: impl Into<String>) -> HashMap<String, String> {
@@ -167,7 +229,7 @@ pub fn start(cx: &mut App) {
     }
     ensure_state(cx);
     if let Some(running_tag) = installed_release()
-        && let Some(tag) = staged_update(running_tag)
+        && let Some(tag) = staged_update(running_tag, nightly(cx))
     {
         set_stage(Stage::Ready(tag), cx);
         show_when_window_is_open(cx);
@@ -218,13 +280,17 @@ pub fn check(manual: bool, cx: &mut App) {
     if manual {
         notice(tr("install.update_checking"), cx);
     }
-    let find = release_feed::find_update(running_tag, cx);
+    let find = release_feed::find_update(running_tag, nightly(cx), cx);
     cx.spawn(async move |cx| {
         let found = find.await;
         cx.update(|cx| match found {
-            Ok(Some(update)) if manual || declined(cx).as_deref() != Some(&update.tag) => {
+            Ok(Some(update))
+                if update_allowed(&update, cx)
+                    && (manual || declined(cx).as_deref() != Some(&update.tag)) =>
+            {
                 offer(update, cx)
             }
+            Ok(Some(_)) if manual => notice(tr("install.up_to_date"), cx),
             Ok(Some(_)) => {}
             Ok(None) if manual => notice(tr("install.up_to_date"), cx),
             Ok(None) => {}
@@ -250,10 +316,15 @@ fn check_windows(manual: bool, cx: &mut App) {
     if manual {
         notice(tr("install.update_checking"), cx);
     }
-    let fetch = release_feed::fetch_update(running_tag, paths, cx);
+    let fetch = release_feed::fetch_update(running_tag, nightly(cx), paths, cx);
     cx.spawn(async move |cx| {
         let found = fetch.await;
         cx.update(|cx| match found {
+            Ok(Some(_)) if discard_unallowed_staged(cx) => {
+                if manual {
+                    notice(tr("install.up_to_date"), cx);
+                }
+            }
             Ok(Some(tag)) if manual => notice(
                 tr_args("install.update_ready_body", &args("version", tag)),
                 cx,
@@ -281,14 +352,18 @@ fn check_notice(manual: bool, cx: &mut App) {
     if manual {
         notice(tr("install.update_checking"), cx);
     }
-    let find = release_feed::find_release(running_tag, cx);
+    let find = release_feed::find_release(running_tag, nightly(cx), cx);
     cx.spawn(async move |cx| {
         let found = find.await;
         cx.update(|cx| match found {
-            Ok(Some(update)) if manual || declined(cx).as_deref() != Some(&update.tag) => {
+            Ok(Some(update))
+                if tag_allowed(&update.tag, cx)
+                    && (manual || declined(cx).as_deref() != Some(&update.tag)) =>
+            {
                 set_stage(Stage::Notice(update.tag), cx);
                 show_when_window_is_open(cx);
             }
+            Ok(Some(_)) if manual => notice(tr("install.up_to_date"), cx),
             Ok(Some(_)) => {}
             Ok(None) if manual => notice(tr("install.up_to_date"), cx),
             Ok(None) => {}
@@ -350,6 +425,10 @@ fn download(update: AvailableUpdate, cx: &mut App) {
         drop(redraw);
         cx.update(|cx| {
             match result {
+                Ok(()) if discard_unallowed_staged(cx) => {
+                    set_stage(Stage::Idle, cx);
+                    return;
+                }
                 Ok(()) => set_stage(Stage::Ready(tag), cx),
                 Err(error) => {
                     log::warn!("update download failed: {error}");
@@ -529,7 +608,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::percent;
+    use super::{nightly_from_store, percent};
 
     #[test]
     fn percent_is_clamped_and_safe_without_a_size() {
@@ -538,5 +617,14 @@ mod tests {
         assert_eq!(percent(&progress, 0), 0);
         progress.store(500, Ordering::Relaxed);
         assert_eq!(percent(&progress, 200), 100);
+    }
+
+    #[test]
+    fn nightly_preference_defaults_to_running_build_and_honors_override() {
+        assert!(!nightly_from_store(None, false));
+        assert!(nightly_from_store(None, true));
+        assert!(nightly_from_store(Some("1"), false));
+        assert!(!nightly_from_store(Some("0"), true));
+        assert!(nightly_from_store(Some("unexpected"), true));
     }
 }
