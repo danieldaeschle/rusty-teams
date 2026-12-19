@@ -24,6 +24,8 @@ pub struct Folder {
     pub kind: FolderKind,
     pub expanded: bool,
     pub conversation_ids: Vec<String>,
+    /// Teams emoji metadata id for a user-created section icon, when one is set.
+    pub emoji: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +133,12 @@ fn parse_folder(folder: &Value) -> Option<Folder> {
                     .collect()
             })
             .unwrap_or_default(),
+        // Only user-created sections carry an icon in Teams.
+        emoji: (kind == FolderKind::UserCreated)
+            .then(|| folder.get("emojiMetadataId").and_then(Value::as_str))
+            .flatten()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -263,6 +271,29 @@ fn keeps_folders(before: &Folders, after: &Folders) -> bool {
         .all(|folder| after.folders.iter().any(|kept| kept.id == folder.id))
 }
 
+fn normalized_emoji(emoji: Option<&str>) -> Option<&str> {
+    emoji.filter(|id| !id.is_empty())
+}
+
+fn folder_emoji_field(emoji: Option<&str>) -> Value {
+    json!(normalized_emoji(emoji).unwrap_or(""))
+}
+
+fn folder_create_fields(name: &str, emoji: Option<&str>) -> Value {
+    json!({
+        "folderName": name,
+        "emojiMetadataId": folder_emoji_field(emoji),
+        "actions": [{"action": "AddFolder"}],
+    })
+}
+
+fn folder_rename_fields(name: &str, emoji: Option<&str>) -> Value {
+    json!({
+        "folderName": name,
+        "emojiMetadataId": folder_emoji_field(emoji),
+    })
+}
+
 impl<T: CsaTransport> Pins<T> {
     pub async fn folders(&self) -> Result<Folders> {
         let url = format!("{}/conversationFolders?{FOLDER_QUERY}", self.base_url);
@@ -304,29 +335,87 @@ impl<T: CsaTransport> Pins<T> {
         .await
     }
 
-    pub async fn create_folder(&self, name: &str) -> Result<Folders> {
-        self.write(|_| {
-            Ok(Some(FolderWrite::reread(
-                Method::Post,
-                None,
-                json!({"folderName": name, "actions": [{"action": "AddFolder"}]}),
-            )))
-        })
-        .await
+    pub async fn create_folder(&self, name: &str, emoji: Option<&str>) -> Result<Folders> {
+        let emoji = normalized_emoji(emoji);
+        let before = if emoji.is_some() {
+            Some(self.folders().await?)
+        } else {
+            None
+        };
+        let folders = self
+            .write(|_| {
+                Ok(Some(FolderWrite::reread(
+                    Method::Post,
+                    None,
+                    folder_create_fields(name, emoji),
+                )))
+            })
+            .await?;
+        if let Some(emoji) = emoji {
+            let created = folders.folders.iter().find(|folder| {
+                folder.name == name
+                    && !before
+                        .as_ref()
+                        .is_some_and(|before| before.folders.iter().any(|old| old.id == folder.id))
+            });
+            if created.and_then(|folder| folder.emoji.as_deref()) != Some(emoji) {
+                return Err(Error::UnexpectedAnswer(format!(
+                    "new folder {name} was not created with the selected icon"
+                )));
+            }
+        }
+        Ok(folders)
     }
 
-    pub async fn rename_folder(&self, folder_id: &str, name: &str) -> Result<Folders> {
-        self.write(|state| {
-            if state.user_created(folder_id)?.name == name {
-                return Ok(None);
-            }
-            Ok(Some(FolderWrite::reread(
-                Method::Put,
-                Some(folder_id),
-                json!({"folderName": name}),
-            )))
-        })
-        .await
+    /// Changes the name, the icon, or both. `name: None` keeps the current name and
+    /// `emoji: None` keeps the current icon; `emoji: Some(None)` clears it. Untouched fields are
+    /// taken from the freshly read folder, so a concurrent change to the other field is not
+    /// overwritten with a stale dialog value.
+    pub async fn rename_folder(
+        &self,
+        folder_id: &str,
+        name: Option<&str>,
+        emoji: Option<Option<&str>>,
+    ) -> Result<Folders> {
+        let requested_emoji = emoji.map(|value| normalized_emoji(value).map(str::to_owned));
+        let folders = self
+            .write(|state| {
+                let folder = state.user_created(folder_id)?;
+                let next_name = name.unwrap_or(&folder.name);
+                let next_emoji = match &requested_emoji {
+                    Some(value) => value.clone(),
+                    None => folder.emoji.clone(),
+                };
+                if next_name == folder.name && next_emoji == folder.emoji {
+                    return Ok(None);
+                }
+                Ok(Some(FolderWrite::reread(
+                    Method::Put,
+                    Some(folder_id),
+                    folder_rename_fields(next_name, next_emoji.as_deref()),
+                )))
+            })
+            .await?;
+        let updated = folders
+            .folders
+            .iter()
+            .find(|folder| folder.id == folder_id)
+            .ok_or_else(|| Error::UnknownFolder(folder_id.to_owned()))?;
+        if let Some(name) = name
+            && updated.name != name
+        {
+            return Err(Error::UnexpectedAnswer(format!(
+                "folder {folder_id} was not renamed to {name}"
+            )));
+        }
+        if let Some(emoji) = emoji
+            && updated.emoji.as_deref() != normalized_emoji(emoji)
+        {
+            return Err(Error::UnexpectedAnswer(format!(
+                "folder {folder_id} icon change was not confirmed"
+            )));
+        }
+        Ok(folders)
     }
 
     pub async fn delete_folder(&self, folder_id: &str) -> Result<Folders> {
@@ -543,6 +632,7 @@ mod tests {
                     kind: *kind,
                     expanded: true,
                     conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+                    emoji: None,
                 })
                 .collect(),
             order: Vec::new(),
@@ -622,6 +712,58 @@ mod tests {
                 "supportsSliceItems": true,
                 "isExpanded": false,
             })
+        );
+    }
+
+    #[test]
+    fn folder_icons_read_emoji_metadata_and_ignore_empty_values() {
+        let body = json!({
+            "folderHierarchyVersion": 2,
+            "conversationFolders": [
+                {"id": "a", "name": "Work", "folderType": "UserCreated", "emojiMetadataId": "rocket", "conversationFolderItems": []},
+                {"id": "b", "name": "Cleared", "folderType": "UserCreated", "emojiMetadataId": "", "conversationFolderItems": []},
+                {"id": "c", "name": "Plain", "folderType": "UserCreated", "conversationFolderItems": []},
+                {"id": "f", "name": "Favorites", "folderType": "Favorites", "emojiMetadataId": "star", "conversationFolderItems": []}
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        assert_eq!(parsed.folders[0].emoji.as_deref(), Some("rocket"));
+        assert_eq!(parsed.folders[1].emoji, None);
+        assert_eq!(parsed.folders[2].emoji, None);
+        assert_eq!(parsed.folders[3].emoji, None);
+    }
+
+    #[test]
+    fn non_string_or_empty_icons_are_ignored() {
+        let body = json!({
+            "folderHierarchyVersion": 2,
+            "conversationFolders": [
+                {"id": "a", "name": "Work", "folderType": "UserCreated", "emojiMetadataId": 42, "conversationFolderItems": []},
+                {"id": "b", "name": "Empty", "folderType": "UserCreated", "emojiMetadataId": "   ", "conversationFolderItems": []}
+            ]
+        });
+        let parsed = parse_folders(&body).unwrap();
+        assert_eq!(parsed.folders[0].emoji, None);
+        assert_eq!(parsed.folders[1].emoji.as_deref(), Some("   "));
+    }
+
+    #[test]
+    fn create_and_rename_send_the_icon_and_an_empty_value_clears_it() {
+        assert_eq!(
+            folder_create_fields("Work", Some("rocket")),
+            json!({"folderName": "Work", "emojiMetadataId": "rocket", "actions": [{"action": "AddFolder"}]})
+        );
+        assert_eq!(
+            folder_create_fields("Work", None),
+            json!({"folderName": "Work", "emojiMetadataId": "", "actions": [{"action": "AddFolder"}]})
+        );
+        assert_eq!(
+            folder_rename_fields("Work", Some("rocket")),
+            json!({"folderName": "Work", "emojiMetadataId": "rocket"})
+        );
+        assert_eq!(
+            folder_rename_fields("Work", Some("")),
+            json!({"folderName": "Work", "emojiMetadataId": ""})
         );
     }
 }

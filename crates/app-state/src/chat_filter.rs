@@ -354,6 +354,7 @@ mod tests {
                     kind: FolderKind::Favorites,
                     expanded: None,
                     conversation_ids: vec!["fav".into()],
+                    emoji: None,
                 },
                 FolderInfo {
                     id: "empty".into(),
@@ -361,6 +362,7 @@ mod tests {
                     kind: FolderKind::UserCreated,
                     expanded: None,
                     conversation_ids: Vec::new(),
+                    emoji: None,
                 },
             ],
             ..Default::default()

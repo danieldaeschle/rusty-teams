@@ -33,7 +33,7 @@ use crate::channel_menu::{
 };
 use crate::chat_actions::TITLE_LIMIT;
 use crate::chat_filter::{ChatFilter, filtered_sections, has_no_matches};
-use crate::data::{AvatarState, Directory, is_pending_folder};
+use crate::data::{AvatarState, Directory, is_pending_folder, section_icon};
 use crate::format;
 use crate::i18n::{tr, tr_args};
 use crate::local_previews::LocalPreview;
@@ -193,6 +193,7 @@ impl Render for DragGhost {
 struct SectionMenuTarget {
     id: String,
     name: String,
+    emoji: Option<String>,
     user_created: bool,
     previous_id: Option<String>,
     next_id: Option<String>,
@@ -218,6 +219,7 @@ fn section_menu_targets(
         .map(|(index, section)| SectionMenuTarget {
             id: section.id.clone(),
             name: section.name.clone(),
+            emoji: section.emoji.clone(),
             user_created: section.kind == SectionKind::Folder && movable(section),
             previous_id: sections[..index]
                 .iter()
@@ -288,6 +290,7 @@ fn section_menu(
         let rename_target = SectionNameTarget::Rename {
             folder_id: target.id.clone(),
             name: target.name.clone(),
+            emoji: target.emoji.clone(),
         };
         popup = popup.item(
             PopupMenuItem::new(tr("sidebar.rename_section"))
@@ -927,6 +930,15 @@ impl SidebarView {
                 12.,
                 theme::text_muted(),
             ))
+            .when_some(section_icon(section.emoji.as_deref()), |header, glyph| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(14.))
+                        .font_family(theme::EMOJI_FONT_FAMILY)
+                        .child(app_base::emoticons::emoji_presentation(glyph)),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -2543,6 +2555,7 @@ mod tests {
         Section {
             id: id.to_owned(),
             name: id.to_owned(),
+            emoji: None,
             kind,
             collapsed: false,
             count: 0,
