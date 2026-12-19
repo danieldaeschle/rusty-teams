@@ -47,6 +47,8 @@ const PIXEL_PNG: [u8; 67] = [
 
 struct FakeSource {
     store: Arc<Store>,
+    /// The longest calendar interval the fake serves; longer reads fail.
+    calendar_limit: Option<chrono::Duration>,
 }
 
 impl TeamsSource for FakeSource {
@@ -197,6 +199,13 @@ impl TeamsSource for FakeSource {
             recording_id: None,
         };
         let meeting = |title: &str, hour: u32, chat_id: &str| meeting_on(7, title, hour, chat_id);
+        let meeting_between = |day: u32, title: &str, from: (u32, u32), to: (u32, u32)| Meeting {
+            start: Utc
+                .with_ymd_and_hms(2026, 10, day, from.0, from.1, 0)
+                .unwrap(),
+            end: Utc.with_ymd_and_hms(2026, 10, day, to.0, to.1, 0).unwrap(),
+            ..meeting_on(day, title, 9, MEETING_CHAT)
+        };
         let meetings = vec![
             meeting("Sprint review", 9, MEETING_CHAT),
             meeting("Live sync", 11, LIVE_MEETING_CHAT),
@@ -208,8 +217,15 @@ impl TeamsSource for FakeSource {
             meeting_on(12, "Sprint review", 9, MEETING_CHAT),
             meeting_on(12, "Sprint review", 10, MEETING_CHAT),
             meeting_on(12, "Kickoff", 13, NEW_MEETING_CHAT),
+            // A short occurrence, then a long one that starts five minutes after it ends.
+            meeting_between(14, "Sprint review", (9, 30), (10, 25)),
+            meeting_between(14, "Sprint review workshop", (10, 30), (18, 0)),
         ];
+        let too_wide = self.calendar_limit.is_some_and(|limit| end - start > limit);
         Box::pin(async move {
+            if too_wide {
+                return Err(SourceError::Failed("calendar interval too long".to_owned()));
+            }
             Ok(meetings
                 .into_iter()
                 .filter(|meeting| meeting.start >= start && meeting.start < end)
@@ -307,6 +323,15 @@ impl Harness {
     }
 
     async fn start_with(write: bool, calendar: bool, transcripts: bool) -> Harness {
+        Harness::start_limited(write, calendar, transcripts, None).await
+    }
+
+    async fn start_limited(
+        write: bool,
+        calendar: bool,
+        transcripts: bool,
+        calendar_limit: Option<chrono::Duration>,
+    ) -> Harness {
         let store = Arc::new(Store::open_in_memory().unwrap());
         seed(&store);
         let policy = AgentPolicy {
@@ -329,6 +354,7 @@ impl Harness {
             hub.clone(),
             Arc::new(FakeSource {
                 store: store.clone(),
+                calendar_limit,
             }),
             0,
             TOKEN.to_owned(),
@@ -447,6 +473,10 @@ fn seed(store: &Store) {
 
 /// The finished recordings the transcript tests read. Kept out of `seed` so the other tests
 /// see only chat messages.
+fn store_recordings(store: &Store, recordings: &[MessageRecord]) {
+    store.upsert_messages(recordings).unwrap();
+}
+
 fn seed_recordings(store: &Store) {
     store
         .upsert_messages(&[
@@ -1124,7 +1154,10 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
     let hub = AgentHub::new(store.clone(), AgentPolicy::default(), ui);
     let result = mcp::start(
         hub,
-        Arc::new(FakeSource { store }),
+        Arc::new(FakeSource {
+            store,
+            calendar_limit: None,
+        }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
     )
@@ -1265,6 +1298,58 @@ async fn list_meetings_flags_meetings_with_a_finished_recording() {
     let (_, body) = call(&client, "list_meetings", window).await;
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["meetings"][0]["has_transcript"], Value::Null);
+}
+
+#[tokio::test]
+async fn list_meetings_reads_neighbours_from_the_start_of_a_meeting_that_began_earlier() {
+    let harness = Harness::start_with(true, true, true).await;
+    store_recordings(
+        &harness.store,
+        // Began at 10:10 in the short occurrence, twenty minutes before the long one.
+        &[recording_event_lasting(
+            MEETING_CHAT,
+            "e0",
+            Utc.with_ymd_and_hms(2026, 10, 14, 10, 20, 0).unwrap(),
+            600,
+        )],
+    );
+    let client = harness.client().await;
+    // The window starts more than the reach after the short occurrence: it is read anyway,
+    // from the long meeting's own start, and keeps its recording.
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-14T17:00:00Z", "end": "2026-10-14T18:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["meetings"][0]["title"], "Sprint review workshop");
+    assert_eq!(body["meetings"][0]["has_transcript"], false);
+    assert_eq!(body["meetings"][0]["recording_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn list_meetings_still_lists_the_window_when_the_wider_read_fails() {
+    let harness = Harness::start_limited(true, true, true, Some(chrono::Duration::days(1))).await;
+    seed_recordings(&harness.store);
+    let client = harness.client().await;
+    let (is_error, body) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-07T00:00:00Z", "end": "2026-10-08T00:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    let meetings = body["meetings"].as_array().unwrap();
+    assert_eq!(meetings.len(), 3);
+    // Listed, but not checked: the recordings could not be attributed.
+    for meeting in meetings {
+        assert_eq!(meeting["has_transcript"], Value::Null);
+        assert_eq!(meeting["recording_id"], Value::Null);
+    }
 }
 
 #[tokio::test]

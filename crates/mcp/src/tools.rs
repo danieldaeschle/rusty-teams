@@ -1089,23 +1089,38 @@ impl TeamsTools {
         // began up to the grace period after it ends. The calendar is read that far each way.
         let reach = chrono::Duration::hours(RECORDING_GRACE_HOURS)
             + chrono::Duration::minutes(RECORDING_EARLY_MINUTES);
-        let mut around = self
-            .source
-            .calendar(start - reach, end + reach)
-            .await
-            .map_err(failure)?;
-        let mut read_until = end + reach;
         let in_window = |meeting: &Meeting| meeting.start < end && meeting.end > start;
-        let needed = around
+        // The requested window stays the fallback: if the wider read fails, the meetings are
+        // still listed, unchecked (null).
+        let mut around = match self.source.calendar(start - reach, end + reach).await {
+            Ok(around) => around,
+            Err(_) => {
+                let meetings = self.source.calendar(start, end).await.map_err(failure)?;
+                return Ok(render(json!({ "meetings": meetings })));
+            }
+        };
+        let mut read_from = start - reach;
+        let mut read_until = end + reach;
+        // A listed meeting can start before the window or end after it: its own neighbours
+        // are read from its start and until its end, each extended by the reach.
+        let needed_from = around
+            .iter()
+            .filter(|meeting| in_window(meeting))
+            .map(|meeting| meeting.start - reach)
+            .min()
+            .map_or(read_from, |needed| needed.min(read_from));
+        let needed_until = around
             .iter()
             .filter(|meeting| in_window(meeting))
             .map(|meeting| meeting.end + reach)
-            .max();
-        if let Some(needed) = needed.filter(|needed| *needed > read_until) {
+            .max()
+            .map_or(read_until, |needed| needed.max(read_until));
+        if needed_from < read_from || needed_until > read_until {
             // Without the wider read, the meetings it was for stay unchecked.
-            if let Ok(wider) = self.source.calendar(start - reach, needed).await {
+            if let Ok(wider) = self.source.calendar(needed_from, needed_until).await {
                 around = wider;
-                read_until = needed;
+                read_from = needed_from;
+                read_until = needed_until;
             }
         }
         let mut meetings: Vec<Meeting> = around
@@ -1118,7 +1133,7 @@ impl TeamsTools {
             let Some(chat_id) = meeting.meeting_chat_id.clone() else {
                 continue;
             };
-            if meeting.end + reach > read_until {
+            if meeting.start - reach < read_from || meeting.end + reach > read_until {
                 continue;
             }
             // A failed check leaves this meeting unchecked (null) and the others listed.
