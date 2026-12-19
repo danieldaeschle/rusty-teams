@@ -1,0 +1,18 @@
+{
+  "sessions": [
+    {
+      "id": "ses_d719868e5ffestacR6T17YsUHP",
+      "title": "New session - 2026-12-19T13:04:43.290Z",
+      "startedAt": "2026-12-19T13:04:43.290Z",
+      "updatedAt": "2026-12-19T13:05:24.038Z",
+      "parentId": null
+    },
+    {
+      "id": "ses_d7121b9aeffeR3irZzJR6zFp86",
+      "title": "New session - 2026-12-19T15:14:21.394Z",
+      "startedAt": "2026-12-19T15:14:21.394Z",
+      "updatedAt": "2026-12-19T15:42:38.380Z",
+      "parentId": null
+    }
+  ]
+}

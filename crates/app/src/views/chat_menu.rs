@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -12,6 +14,7 @@ use super::widgets::menu_icon;
 use crate::agent_api;
 use crate::app_state::{AppState, chat_title};
 use crate::chat_actions::TITLE_LIMIT;
+use crate::downloads;
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::presence_follow::{notify_when_available, turn_off_notifications};
@@ -207,6 +210,7 @@ pub(crate) fn chat_menu(
                     });
                 }),
         )
+        .item(save_chat_item(context, target))
         .item(pop_out_item(context, target))
         .separator()
         .item(hide_item);
@@ -246,6 +250,56 @@ fn pop_out_item(context: &MenuContext, target: &ChatMenuTarget) -> PopupMenuItem
     PopupMenuItem::new(chat_pop_out::pop_out_chat_label())
         .icon(menu_icon(IconName::ExternalLink))
         .on_click(move |_, _, cx| chat_pop_out::pop_out_chat(&state, &chat_id, cx))
+}
+
+/// "Save chat...": asks where to save when the setting is on, then exports the whole chat into
+/// `<directory>/<chat title>`, like the file downloads do.
+fn save_chat_item(context: &MenuContext, target: &ChatMenuTarget) -> PopupMenuItem {
+    let (state, chat_id, title) = (
+        context.state.clone(),
+        target.id.clone(),
+        target.title.clone(),
+    );
+    PopupMenuItem::new(tr("chat_menu.save_chat"))
+        .icon(menu_icon(IconName::Download))
+        .on_click(move |_, _, cx| {
+            let (demo, ask) = {
+                let state = state.read(cx);
+                (state.mode.demo, downloads::load_ask_where(&state.store))
+            };
+            let directory = if demo {
+                downloads::demo_directory()
+            } else {
+                downloads::downloads_directory()
+            };
+            let name = downloads::free_name(
+                &directory,
+                &state::chat_export::chat_export_folder_name(&title),
+            );
+            if !ask {
+                state.update(cx, |state, cx| {
+                    state.start_chat_export(&chat_id, &title, directory, cx)
+                });
+                return;
+            }
+            let receiver = cx.prompt_for_new_path(&directory, Some(&name));
+            let app = state.clone();
+            let (chat_id, title) = (chat_id.clone(), title.clone());
+            cx.spawn(async move |cx| {
+                if let Ok(Ok(Some(target))) = receiver.await {
+                    let directory = target
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(downloads::downloads_directory);
+                    cx.update(|cx| {
+                        app.update(cx, |state, cx| {
+                            state.start_chat_export(&chat_id, &title, directory, cx)
+                        });
+                    });
+                }
+            })
+            .detach();
+        })
 }
 
 const CHAT_NOTIFICATION_MODES: [(&str, ChatNotificationMode); 2] = [

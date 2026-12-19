@@ -32,6 +32,7 @@ mod emotion_sync;
 mod engine;
 mod error;
 mod events;
+mod export;
 mod external_image;
 mod folders;
 mod forward_sync;
@@ -159,6 +160,10 @@ pub use emoticon_tags::{EmoticonTag, emoticon_tags};
 pub use engine::{Delta, Me, SidebarSummary, SyncConfig, SyncEngine};
 pub use error::{Error, Result};
 pub use events::CoreEvent;
+pub use export::{
+    ExportPlan, ExportedMessage, html_document, markdown_document, message_html, message_markdown,
+    spans_to_markdown,
+};
 pub use external_image::external_image_url;
 pub use folders::{
     BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSource,

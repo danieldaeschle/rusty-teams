@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "비공개: 팀의 특정 사용자가 액세스할 수 있습니다."
   standard: "표준: 팀의 모든 사람이 액세스할 수 있습니다."
 chat_menu:
+  save_chat: "채팅 저장..."
   all_new_messages: "모든 새 메시지"
   desktop_match: "모든 채팅에 사용되는 설정과 일치"
   desktop_off: "데스크톱 알림을 받지 않음"
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: "그러면 목록 및 검색에서 채팅이 제거됩니다. 사용자에게만 영향을 줍니다."
   remove_history_title: "채팅 기록을 제거하시겠습니까?"
   unmute: "음소거 해제"
+chat_export:
+  failed: "채팅을 저장하지 못했습니다: %{reason}"
+  saving: "채팅을 저장하는 중..."
+  saved: "채팅을 저장했습니다: %{path}"
+  video: "동영상"
 chat_pop_out:
   pop_in: "주 창으로 다시 팝업"
   pop_out: "채팅 팝아웃"

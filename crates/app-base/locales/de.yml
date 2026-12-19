@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "Privat: Nur bestimmte Teammitglieder haben Zugriff"
   standard: "Standard: Alle im Team haben Zugriff"
 chat_menu:
+  save_chat: "Chat speichern..."
   all_new_messages: "Alle neuen Nachrichten"
   desktop_match: "Einstellungen für alle Chats verwenden"
   desktop_off: "Keine Desktopbenachrichtigungen erhalten"
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: "Der Chat wird aus Ihrer Liste und der Suche entfernt. Dies betrifft nur Sie."
   remove_history_title: "Chatverlauf entfernen?"
   unmute: "Stummschaltung aufheben"
+chat_export:
+  failed: "Speichern des Chats fehlgeschlagen: %{reason}"
+  saving: "Chat wird gespeichert..."
+  saved: "Chat gespeichert unter %{path}"
+  video: "Video"
 chat_pop_out:
   pop_in: "Zurück ins Hauptfenster holen"
   pop_out: "Chat in eigenem Fenster öffnen"

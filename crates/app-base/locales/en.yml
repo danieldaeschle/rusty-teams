@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "Private: Specific teammates have access"
   standard: "Standard: Everyone on the team has access"
 chat_menu:
+  save_chat: "Save chat..."
   all_new_messages: "All new messages"
   desktop_match: "Match settings used for all chats"
   desktop_off: "Don't get desktop notifications"
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: "This will remove the chat from your list and search. It affects you only."
   remove_history_title: "Remove chat history?"
   unmute: "Unmute"
+chat_export:
+  failed: "Saving the chat failed: %{reason}"
+  saving: "Saving chat..."
+  saved: "Chat saved to %{path}"
+  video: "Video"
 chat_pop_out:
   pop_in: "Pop in back to the main window"
   pop_out: "Pop out chat"

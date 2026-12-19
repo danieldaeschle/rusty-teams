@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "Privé : seuls certains membres de l'équipe ont accès"
   standard: "Standard : toute l'équipe a accès"
 chat_menu:
+  save_chat: "Enregistrer la discussion..."
   all_new_messages: "Tous les nouveaux messages"
   desktop_match: "Utiliser les paramètres de toutes les conversations"
   desktop_off: "Ne pas recevoir de notifications de bureau"
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: "La conversation sera retirée de votre liste et de la recherche. Cela ne concerne que vous."
   remove_history_title: "Supprimer l'historique de la conversation ?"
   unmute: "Réactiver le son"
+chat_export:
+  failed: "Échec de l'enregistrement de la discussion : %{reason}"
+  saving: "Enregistrement de la discussion..."
+  saved: "Discussion enregistrée dans %{path}"
+  video: "Vidéo"
 chat_pop_out:
   pop_in: "Rétablir dans la fenêtre principale"
   pop_out: "Ouvrir la conversation dans une fenêtre"

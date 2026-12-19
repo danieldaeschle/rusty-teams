@@ -19,6 +19,7 @@ pub mod card_state;
 pub mod channel_filter;
 pub mod channel_menu;
 pub mod chat_actions;
+pub mod chat_export;
 pub mod chat_filter;
 pub mod chat_list_width;
 pub mod chat_members;

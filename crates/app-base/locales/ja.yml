@@ -2263,6 +2263,7 @@ channel_dialog:
   private: "プライベート: 特定のチーム メンバーがアクセスできます"
   standard: "標準: チームの全員がアクセスできます"
 chat_menu:
+  save_chat: "チャットを保存..."
   all_new_messages: "すべての新しいメッセージ"
   desktop_match: "すべてのチャットで使われる設定に合わせる"
   desktop_off: "デスクトップ通知を受け取らない"
@@ -2284,6 +2285,11 @@ chat_menu:
   remove_history_text: "チャットがリストと検索から削除されます。影響があるのはあなただけです。"
   remove_history_title: "チャット履歴を削除しますか?"
   unmute: "ミュート解除"
+chat_export:
+  failed: "チャットを保存できませんでした: %{reason}"
+  saving: "チャットを保存中..."
+  saved: "チャットを保存しました: %{path}"
+  video: "動画"
 chat_pop_out:
   pop_in: "メイン ウィンドウに戻す"
   pop_out: "チャットをポップアウト"

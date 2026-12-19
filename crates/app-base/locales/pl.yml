@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "Prywatny: dostęp mają wybrani członkowie zespołu"
   standard: "Standardowy: dostęp mają wszyscy członkowie zespołu"
 chat_menu:
+  save_chat: "Zapisz czat..."
   all_new_messages: "Wszystkie nowe wiadomości"
   desktop_match: "Jak ustawienia wszystkich czatów"
   desktop_off: "Nie otrzymuj powiadomień na pulpicie"
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: "Czat zniknie z Twojej listy i wyszukiwania. Dotyczy to tylko Ciebie."
   remove_history_title: "Usunąć historię czatu?"
   unmute: "Wyłącz wyciszenie"
+chat_export:
+  failed: "Nie udało się zapisać czatu: %{reason}"
+  saving: "Zapisywanie czatu..."
+  saved: "Zapisano czat w: %{path}"
+  video: "Wideo"
 chat_pop_out:
   pop_in: "Przywróć do głównego okna"
   pop_out: "Otwórz czat w osobnym oknie"

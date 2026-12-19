@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "Özel: Belirli ekip arkadaşlarının erişimi var"
   standard: "Standart: Ekipteki herkesin erişimi var"
 chat_menu:
+  save_chat: "Sohbeti kaydet..."
   all_new_messages: Tüm yeni iletiler
   desktop_match: Tüm sohbetler için kullanılan ayarlarla eşleştir
   desktop_off: Masaüstü bildirimleri alma
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: Bu, sohbeti listenizden ve aramadan kaldırır. Yalnızca sizi etkiler.
   remove_history_title: Sohbet geçmişi kaldırılsın mı?
   unmute: Sesi aç
+chat_export:
+  failed: "Sohbet kaydedilemedi: %{reason}"
+  saving: "Sohbet kaydediliyor..."
+  saved: "Sohbet şuraya kaydedildi: %{path}"
+  video: "Video"
 chat_pop_out:
   pop_in: Ana pencereye geri al
   pop_out: Sohbeti ayrı pencerede aç

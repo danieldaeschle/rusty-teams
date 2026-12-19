@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "专用：仅限指定团队成员访问"
   standard: "标准：团队中的所有人均可访问"
 chat_menu:
+  save_chat: "保存聊天..."
   all_new_messages: "所有新消息"
   desktop_match: "与所有聊天的设置保持一致"
   desktop_off: "不接收桌面通知"
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: "此聊天将从你的聊天列表和搜索结果中移除。此操作仅影响你自己。"
   remove_history_title: "要移除聊天记录吗？"
   unmute: "取消静音"
+chat_export:
+  failed: "保存聊天失败：%{reason}"
+  saving: "正在保存聊天..."
+  saved: "聊天已保存到 %{path}"
+  video: "视频"
 chat_pop_out:
   pop_in: "移回主窗口"
   pop_out: "弹出聊天"

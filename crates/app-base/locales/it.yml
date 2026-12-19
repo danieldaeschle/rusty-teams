@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "Privato: accesso solo a determinati membri del team"
   standard: "Standard: accesso a tutti i membri del team"
 chat_menu:
+  save_chat: "Salva la chat..."
   all_new_messages: Tutti i nuovi messaggi
   desktop_match: Usa le impostazioni di tutte le chat
   desktop_off: Non ricevere notifiche desktop
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: La chat verrà rimossa dal tuo elenco e dalla ricerca. Vale solo per te.
   remove_history_title: "Rimuovere la cronologia della chat?"
   unmute: Riattiva notifiche
+chat_export:
+  failed: "Salvataggio della chat non riuscito: %{reason}"
+  saving: "Salvataggio della chat..."
+  saved: "Chat salvata in %{path}"
+  video: "Video"
 chat_pop_out:
   pop_in: Riporta nella finestra principale
   pop_out: Apri in una nuova finestra

@@ -2363,6 +2363,7 @@ channel_dialog:
   private: "Súkromný: prístup majú iba vybraní členovia tímu"
   standard: "Štandardný: prístup majú všetci členovia tímu"
 chat_menu:
+  save_chat: "Uložiť chat..."
   all_new_messages: "Všetky nové správy"
   desktop_match: "Použiť nastavenia platné pre všetky chaty"
   desktop_off: "Nezobrazovať upozornenia na pracovnej ploche"
@@ -2389,6 +2390,11 @@ chat_menu:
   remove_history_text: "Chat sa odstráni z vášho zoznamu a výsledkov vyhľadávania. Ovplyvní to iba vás."
   remove_history_title: "Odstrániť históriu chatu?"
   unmute: "Zapnúť zvuk"
+chat_export:
+  failed: "Uloženie chatu zlyhalo: %{reason}"
+  saving: "Ukladanie chatu..."
+  saved: "Chat uložený do %{path}"
+  video: "Video"
 chat_pop_out:
   pop_in: "Vrátiť chat do hlavného okna"
   pop_out: "Otvoriť chat v samostatnom okne"
