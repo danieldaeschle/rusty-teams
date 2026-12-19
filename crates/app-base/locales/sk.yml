@@ -2326,6 +2326,7 @@ attachments:
   limit_one: "V jednej správe možno priložiť najviac %{max} súborov. 1 súbor nebol pridaný."
   loading_image: "Načítava sa obrázok"
   not_shared: "Vaša organizácia nepovoľuje zdieľanie v tomto chate. Ľudia možno budú musieť požiadať o prístup."
+  files_external: "V chatoch s ľuďmi mimo vašej organizácie nie je možné odosielať súbory."
   read_failed: "Nepodarilo sa prečítať %{name}."
   reading: "Číta sa ..."
   sent_as_file: "%{size}, odoslané ako súbor"
