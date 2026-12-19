@@ -84,6 +84,8 @@ struct Guest {
     _subscription: Subscription,
     /// Its sync; empty until the home org signed in, and in the demo.
     open: Option<OpenOrg>,
+    /// Its sync's events on their way to `state`.
+    events: Option<Task<()>>,
 }
 
 /// How often a guest org that removed the account is checked for the end of its call.
@@ -96,6 +98,8 @@ pub struct LoadedOrgs {
     shown: Entity<AppState>,
     /// Guest orgs that removed the account while they held a call: they close when it ends.
     gone_after_call: HashSet<String>,
+    /// The account closed: no guest org syncs again.
+    stopped: bool,
     _subscription: Subscription,
 }
 
@@ -116,6 +120,8 @@ pub enum LoadedOrgsEvent {
     HangUpElsewhere(Entity<AppState>),
     /// An org's unread chats changed.
     Unread,
+    /// The home org learned who is signed in.
+    Identity,
 }
 
 impl EventEmitter<LoadedOrgsEvent> for LoadedOrgs {}
@@ -128,6 +134,7 @@ impl LoadedOrgs {
             guests: Vec::new(),
             shown: home.clone(),
             gone_after_call: HashSet::new(),
+            stopped: false,
             _subscription: cx.subscribe(&home, LoadedOrgs::on_state_event),
         }
     }
@@ -180,6 +187,7 @@ impl LoadedOrgs {
                 cx.emit(LoadedOrgsEvent::Unread);
             }
             AppEvent::Call => cx.emit(LoadedOrgsEvent::Call),
+            AppEvent::Directory if state == self.home => cx.emit(LoadedOrgsEvent::Identity),
             _ => {}
         }
     }
@@ -248,6 +256,7 @@ impl LoadedOrgs {
             state: state.clone(),
             _subscription: cx.subscribe(&state, Self::on_state_event),
             open: None,
+            events: None,
         });
         self.share_account_orgs(cx);
         self.start_waiting(cx);
@@ -259,9 +268,37 @@ impl LoadedOrgs {
         state
     }
 
+    /// No guest org syncs again: the account closes. Their syncs stop when the returned orgs
+    /// drop; their events no longer arrive.
+    #[must_use]
+    pub fn stop(&mut self) -> Vec<OpenOrg> {
+        self.stopped = true;
+        self.guests
+            .iter_mut()
+            .filter_map(|guest| {
+                guest.events = None;
+                guest.open.take()
+            })
+            .collect()
+    }
+
+    /// Whether [`Self::stop`] ran.
+    #[cfg(test)]
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// Every open guest org syncs with `task`.
+    #[cfg(test)]
+    pub fn run_guests(&mut self, task: tokio::task::AbortHandle) {
+        for guest in &mut self.guests {
+            guest.open = Some(OpenOrg::running(task.clone()));
+        }
+    }
+
     /// Starts the sync of every guest org opened before the home org signed in.
     fn start_waiting(&mut self, cx: &mut Context<Self>) {
-        if self.setup.mode.demo {
+        if self.setup.mode.demo || self.stopped {
             return;
         }
         let Some(opener) = self.home.read(cx).org_opener.clone() else {
@@ -275,7 +312,7 @@ impl LoadedOrgs {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 self.setup.browser.clone(),
             ) {
-                events.forward(guest.state.clone(), cx);
+                guest.events = Some(events.forward(guest.state.downgrade(), cx));
             }
             guest.open = Some(open);
         }

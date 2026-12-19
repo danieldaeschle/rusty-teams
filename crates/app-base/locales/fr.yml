@@ -481,6 +481,11 @@ app_menu:
   menu_help: "Aide"
   menu_view: "Affichage"
   menu_window: "Fenêtre"
+account_duplicate:
+  already_added: "Ce compte est déjà ajouté."
+  go_to_account: "Aller à ce compte"
+  closed: "Ce compte était déjà ajouté. La deuxième connexion a été fermée et sera déconnectée au prochain démarrage."
+  closed_not_signed_out: "Ce compte était déjà ajouté. La deuxième connexion a été fermée."
 sign_out:
   title: "Se déconnecter ?"
   body: "%{app} redémarre et supprime ce compte de cet appareil : la connexion, les conversations en cache, les brouillons et les paramètres de l'application. Vos conversations restent dans Teams."

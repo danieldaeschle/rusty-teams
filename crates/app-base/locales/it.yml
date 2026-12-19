@@ -481,6 +481,11 @@ app_menu:
   menu_help: Aiuto
   menu_view: Vista
   menu_window: Finestra
+account_duplicate:
+  already_added: "Questo account è già stato aggiunto."
+  go_to_account: "Vai a quell'account"
+  closed: "Questo account era già stato aggiunto. Il secondo accesso è stato chiuso e verrà disconnesso al prossimo avvio."
+  closed_not_signed_out: "Questo account era già stato aggiunto. Il secondo accesso è stato chiuso."
 sign_out:
   title: "Disconnettersi?"
   body: "%{app} si riavvia e rimuove questo account da questo dispositivo: l'accesso, le chat memorizzate nella cache, le bozze e le impostazioni dell'app. Le tue chat restano in Teams."

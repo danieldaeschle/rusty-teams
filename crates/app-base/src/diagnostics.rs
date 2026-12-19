@@ -6,7 +6,9 @@ use std::sync::{Arc, OnceLock};
 
 /// A session's log, in its account's folder.
 pub const DIAGNOSTICS_FILE: &str = "diagnostics.log";
-/// The process's own log: lines that belong to no session.
+/// The process-wide log: lines no account owns, such as libwebrtc, panics, the `log` macros and
+/// what the sign-in host writes. One file for every loaded account, kept after a sign-out, so a
+/// support bundle never takes it: nothing in it says which account a line is about.
 pub const PROCESS_FILE: &str = "app.log";
 pub const DIAGNOSTICS_SETTING_KEY: &str = "diagnostics_enabled";
 pub const ENV_DEBUG_LOG: &str = "RUSTY_TEAMS_DEBUG_LOG";
@@ -87,6 +89,8 @@ pub fn record_if_slow(label: &str, elapsed: std::time::Duration) {
     }
 }
 
+/// Writes a line to the process-wide log ([`PROCESS_FILE`]). Only for lines no account owns: a
+/// line about an account goes through its [`SessionDiagnostics`].
 pub fn record(message: impl AsRef<str>) {
     let message = message.as_ref();
     eprintln!("{message}");
@@ -104,14 +108,6 @@ fn append_line(path: &Path, message: &str) {
     ) {
         eprintln!("diagnostics write failed: {error}");
     }
-}
-
-/// Chronological merge of rotated slots then current (capped), for support packages.
-pub fn read_merged(max_bytes: u64) -> String {
-    let Some(path) = PATH.get() else {
-        return String::new();
-    };
-    read_ring_merged(path, RING_SLOTS, max_bytes.min(MERGE_CAP_BYTES).max(1))
 }
 
 /// Removes the process log and the crash log; each session clears its own with

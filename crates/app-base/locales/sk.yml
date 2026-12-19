@@ -481,6 +481,11 @@ app_menu:
   menu_help: "Pomocník"
   menu_view: "Zobraziť"
   menu_window: "Okno"
+account_duplicate:
+  already_added: "Toto konto je už pridané."
+  go_to_account: "Prejsť na toto konto"
+  closed: "Toto konto už bolo pridané. Druhé prihlásenie sa zatvorilo a pri ďalšom spustení sa odhlási."
+  closed_not_signed_out: "Toto konto už bolo pridané. Druhé prihlásenie sa zatvorilo."
 sign_out:
   title: "Odhlásiť sa?"
   body: "Aplikácia %{app} sa reštartuje a odstráni tento účet zo zariadenia vrátane prihlásenia, uložených chatov, konceptov a nastavení aplikácie. Vaše chaty zostanú v Teams."

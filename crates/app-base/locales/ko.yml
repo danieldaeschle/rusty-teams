@@ -481,6 +481,11 @@ app_menu:
   menu_help: "도움말"
   menu_view: "보기"
   menu_window: "윈도우"
+account_duplicate:
+  already_added: "이 계정은 이미 추가되어 있습니다."
+  go_to_account: "해당 계정으로 이동"
+  closed: "이 계정은 이미 추가되어 있었습니다. 두 번째 로그인은 닫혔으며 다음 시작 시 로그아웃됩니다."
+  closed_not_signed_out: "이 계정은 이미 추가되어 있었습니다. 두 번째 로그인은 닫혔습니다."
 sign_out:
   title: "로그아웃하시겠습니까?"
   body: "%{app} 앱이 다시 시작되고 이 장치에서 이 계정의 로그인 정보, 캐시된 채팅, 초안, 앱 설정이 제거됩니다. 채팅은 Teams에 그대로 남아 있습니다."

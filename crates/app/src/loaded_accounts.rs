@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::Mutex;
 
+use app_base::account_context::{AccountContext, TeamsContext};
 use app_base::accounts::{Accounts, Slot};
 use app_base::orgs::Org;
 use app_base::presence_link;
@@ -14,7 +15,7 @@ use app_base::user_activity::UserInput;
 use gpui_kit::*;
 
 use crate::Arguments;
-use crate::account_session::{self, AccountSession};
+use crate::account_session::{self, AccountSession, SessionStop};
 use crate::app_state::{AppHandle, AppState};
 use crate::loaded_orgs::{LoadedOrgs, LoadedOrgsEvent};
 use crate::views::shell::{AppShell, OpenTarget, Startup};
@@ -22,7 +23,7 @@ use crate::views::shell::{AppShell, OpenTarget, Startup};
 /// What quitting undoes for every loaded account, after the app loop ended.
 #[derive(Clone, Default)]
 pub struct OnExit {
-    /// Shared by every account's presence links, so they unregister together.
+    /// Every account's presence links, so quitting unregisters them all.
     pub presence: presence_link::Unregister,
     /// Each loaded account's sign-in browser, by the account it belongs to.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -41,22 +42,17 @@ impl OnExit {
         }
     }
 
-    /// Stops the sign-in browser of `slot` and leaves it out of the ones quitting stops.
+    /// The sign-in browsers of `slot`, which quitting no longer stops: the caller does.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn stop_browser(&self, slot: &Slot) {
-        let stopped: Vec<_> = match self.browsers.lock() {
-            Ok(mut browsers) => {
-                let (stopped, kept) = std::mem::take(&mut *browsers)
-                    .into_iter()
-                    .partition(|(owner, _)| owner == slot);
-                *browsers = kept;
-                stopped
-            }
-            Err(_) => return,
+    fn take_browsers(&self, slot: &Slot) -> Vec<crate::linux_browser::BrowserHost> {
+        let Ok(mut browsers) = self.browsers.lock() else {
+            return Vec::new();
         };
-        for (_, browser) in stopped {
-            browser.stop();
-        }
+        let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *browsers)
+            .into_iter()
+            .partition(|(owner, _)| owner == slot);
+        *browsers = kept;
+        taken.into_iter().map(|(_, browser)| browser).collect()
     }
 }
 
@@ -65,6 +61,9 @@ struct LoadedAccount {
     orgs: Entity<LoadedOrgs>,
     /// Chats with new messages across the account's orgs, for the account menu.
     unread: usize,
+    stop: SessionStop,
+    /// The backend's events on their way to the home org.
+    _events: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -80,6 +79,9 @@ pub struct LoadedAccounts {
     /// Where the list is kept; `None` for a demo or a custom session, which keep none.
     list_path: Option<PathBuf>,
     opener: Option<Opener>,
+    /// Where tests keep the accounts' data folders instead of the real ones.
+    #[cfg(test)]
+    data_root: Option<PathBuf>,
 }
 
 /// What opening another account while the app runs needs.
@@ -112,6 +114,8 @@ pub fn install(on_exit: OnExit, cx: &mut App) -> Entity<LoadedAccounts> {
         list: Accounts::default(),
         list_path: None,
         opener: None,
+        #[cfg(test)]
+        data_root: None,
     });
     cx.set_global(LoadedAccountsHandle(accounts.clone()));
     accounts
@@ -286,6 +290,79 @@ pub fn close_account(slot: Slot, cx: &mut App) {
     });
 }
 
+/// The loaded accounts other than `except` that are signed in, or about to sign in, as
+/// `email`, with the kind of account each one is. An account still at the email prompt is
+/// nobody yet.
+pub fn accounts_with_email(email: &str, except: &Slot, cx: &App) -> Vec<(Slot, TeamsContext)> {
+    let email = email.trim().to_lowercase();
+    if email.is_empty() {
+        return Vec::new();
+    }
+    let Some(accounts) = handle(cx) else {
+        return Vec::new();
+    };
+    accounts
+        .read(cx)
+        .accounts
+        .iter()
+        .filter(|loaded| loaded.slot != *except)
+        .filter_map(|loaded| {
+            let home = loaded.orgs.read(cx).home().read(cx);
+            let known = !home.mode.needs_email_prompt
+                && emails_of(home)
+                    .iter()
+                    .any(|known| known.trim().to_lowercase() == email);
+            known.then(|| (loaded.slot.clone(), home.mode.context))
+        })
+        .collect()
+}
+
+/// The addresses an account's home org is known by: the signed-in mail and sign-in name, else,
+/// until the sign-in tells who it is, the email typed at its prompt. The browser may sign in
+/// someone else than the typed address.
+fn emails_of(home: &AppState) -> Vec<String> {
+    let upn = home.store.meta("me_upn").ok().flatten();
+    known_emails(&home.own_email, upn, || {
+        let path = AccountContext::path(&home.account).filter(|_| !home.mode.demo)?;
+        AccountContext::load(&path).typed_email().map(str::to_owned)
+    })
+}
+
+fn known_emails(
+    own_email: &str,
+    upn: Option<String>,
+    typed: impl FnOnce() -> Option<String>,
+) -> Vec<String> {
+    let signed_in: Vec<String> = std::iter::once(own_email.to_owned())
+        .chain(upn)
+        .filter(|email| !email.trim().is_empty())
+        .collect();
+    if signed_in.is_empty() {
+        typed().into_iter().collect()
+    } else {
+        signed_in
+    }
+}
+
+/// Whether accounts other than the one of `slot` are loaded.
+pub fn others_loaded(slot: &Slot, cx: &App) -> bool {
+    handle(cx).is_some_and(|accounts| {
+        accounts
+            .read(cx)
+            .accounts
+            .iter()
+            .any(|loaded| loaded.slot != *slot)
+    })
+}
+
+/// The account of `slot` leaves at the next start: the account list names another one to show
+/// then. Not deferred: a sign-out quits right after.
+pub fn show_another_at_next_start(slot: &Slot, cx: &mut App) {
+    if let Some(accounts) = handle(cx) {
+        accounts.update(cx, |accounts, _| accounts.hand_over_shown(slot));
+    }
+}
+
 /// The loaded org that holds the call, if one does.
 pub fn call_holder(cx: &App) -> Option<Entity<AppState>> {
     all_states(cx)
@@ -317,6 +394,10 @@ impl LoadedAccounts {
             browsers.push((slot.clone(), browser));
         }
         let setup = session.guests();
+        let stop = session.stopper();
+        let leaving_folder = (!mode.demo)
+            .then(|| self.data_folder(&session.account))
+            .flatten();
         let store = session.store.clone();
         let mut events = None;
         let home = cx.new(|_| {
@@ -332,14 +413,14 @@ impl LoadedAccounts {
                 home.update(cx, |state, _| crate::demo::name_account(state, name));
             }
         }
-        if let Some(events) = events {
-            events.forward(home.clone(), cx);
-        }
+        let events = events.map(|events| events.forward(home.downgrade(), cx));
         let orgs = cx.new(|cx| LoadedOrgs::new(home.clone(), setup, cx));
         self.accounts.push(LoadedAccount {
-            slot,
+            slot: slot.clone(),
             orgs: orgs.clone(),
             unread: 0,
+            stop,
+            _events: events,
             _subscription: cx.subscribe(&orgs, Self::on_orgs_event),
         });
         if first {
@@ -350,7 +431,44 @@ impl LoadedAccounts {
         orgs.update(cx, |orgs, cx| orgs.show_start_org(cx));
         self.count_unread(&orgs, cx);
         self.follow_call(cx);
+        if let Some(folder) = leaving_folder {
+            self.leave_if_signed_out(slot, &folder, cx);
+        }
         home
+    }
+
+    /// An account signed out from among several leaves once its sign-out has finished: it is
+    /// closed and taken off the list. Deferred: the start lists and shows its accounts first.
+    fn leave_if_signed_out(
+        &mut self,
+        slot: Slot,
+        folder: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        if crate::sign_out::leaves_list_in(folder) {
+            close_account(slot, cx);
+        }
+    }
+
+    /// See [`show_another_at_next_start`].
+    fn hand_over_shown(&mut self, slot: &Slot) {
+        if self.list.shown != *slot {
+            return;
+        }
+        let other = self
+            .previous
+            .clone()
+            .filter(|previous| previous != slot && self.index_of(previous).is_some())
+            .or_else(|| {
+                self.accounts
+                    .iter()
+                    .map(|loaded| loaded.slot.clone())
+                    .find(|other| other != slot)
+            });
+        if let Some(other) = other {
+            self.list.shown = other;
+            self.save_list();
+        }
     }
 
     /// Keeps `list` at `path` from now on, and opens the accounts added to it with `opener`.
@@ -419,10 +537,16 @@ impl LoadedAccounts {
     }
 
     /// Closes the loaded account of `slot`: shows the account shown before it first when it is
-    /// the shown one, drops the views and notifications of its orgs, stops its sign-in browser
-    /// and takes it off the account list. Refused for the last account, an account not loaded
-    /// and one in a call. Its data folder stays, so its name is not handed out again.
+    /// the shown one, drops the views and notifications of its orgs, stops its backend and
+    /// sign-in browser and takes it off the account list. Refused for the last account, an
+    /// account not loaded and one in a call. Its data folder stays, so its name is not handed out
+    /// again.
     pub fn close_slot(&mut self, slot: &Slot, cx: &mut Context<Self>) -> bool {
+        self.close(slot, true, cx)
+    }
+
+    /// [`Self::close_slot`]; `delist` false keeps the account on the list.
+    fn close(&mut self, slot: &Slot, delist: bool, cx: &mut Context<Self>) -> bool {
         let Some(index) = self.index_of(slot) else {
             return false;
         };
@@ -442,15 +566,31 @@ impl LoadedAccounts {
                 .unwrap_or(usize::from(index == 0));
             self.show(back, cx);
         }
-        self.accounts.remove(index);
+        let closed = self.accounts.remove(index);
+        // The guest orgs' syncs hold their presence links and the browser holds the tabs the
+        // unregister takes its tokens from: both stop after it.
+        let guests = closed.orgs.update(cx, |orgs, _| orgs.stop());
+        closed.stop.after(move || drop(guests));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let browsers = self.on_exit.take_browsers(slot);
+            closed.stop.after(move || {
+                for browser in browsers {
+                    browser.stop();
+                }
+            });
+        }
+        closed.stop.stop();
+        for state in &states {
+            state.update(cx, |state, _| state.stop_personal_realtime());
+        }
+        drop(closed);
         if self.shown > index {
             self.shown -= 1;
         }
         if self.previous.as_ref() == Some(slot) {
             self.previous = None;
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        self.on_exit.stop_browser(slot);
         let center = crate::views::shell::notification_center(cx);
         for state in &states {
             if let Some(center) = &center {
@@ -459,12 +599,94 @@ impl LoadedAccounts {
             cx.emit(LoadedAccountsEvent::Closed(state.clone()));
             crate::views::shell::forget_org_parts(state, cx);
         }
-        if self.list.remove(slot) {
+        if delist && self.list.remove(slot) {
             self.save_list();
         }
         self.follow_call(cx);
         cx.notify();
         true
+    }
+
+    /// The same person on the same kind of account signed in to two loaded accounts: the later
+    /// one closes, and the earlier one is shown. Deferred: its views go.
+    fn close_duplicates(&mut self, orgs: &Entity<LoadedOrgs>, cx: &mut Context<Self>) {
+        let Some(identity) = identity_of(orgs, cx) else {
+            return;
+        };
+        let mut same = self
+            .accounts
+            .iter()
+            .filter(|loaded| identity_of(&loaded.orgs, cx).as_ref() == Some(&identity))
+            .map(|loaded| loaded.slot.clone());
+        let Some(kept) = same.next() else {
+            return;
+        };
+        let later: Vec<Slot> = same.collect();
+        if later.is_empty() {
+            return;
+        }
+        let accounts = cx.entity();
+        cx.defer(move |cx| {
+            accounts.update(cx, |accounts, cx| {
+                for slot in &later {
+                    accounts.close_duplicate(slot, &kept, cx);
+                }
+            })
+        });
+    }
+
+    /// Closes the account of `slot`, which `kept` is signed in to already, and shows `kept`. Its
+    /// session cannot be removed while this process holds it: the next start signs it out and
+    /// takes it off the list. Left alone in a call; the next sign-in event tries again.
+    fn close_duplicate(&mut self, slot: &Slot, kept: &Slot, cx: &mut Context<Self>) {
+        let Some(index) = self.index_of(slot) else {
+            return;
+        };
+        let keeps_folders = self
+            .opener
+            .as_ref()
+            .is_some_and(|opener| !opener.arguments.demo && opener.arguments.database.is_none());
+        let account = self.accounts[index]
+            .orgs
+            .read(cx)
+            .home()
+            .read(cx)
+            .account
+            .clone();
+        let folder = keeps_folders.then(|| self.data_folder(&account)).flatten();
+        if !self.close(slot, false, cx) {
+            return;
+        }
+        let signs_out = folder.is_some_and(|folder| {
+            crate::sign_out::sign_out_and_leave_in(&folder)
+                .inspect_err(|error| {
+                    app_base::diagnostics::record(format!(
+                        "accounts: duplicate not signed out: {error}"
+                    ))
+                })
+                .is_ok()
+        });
+        let Some(kept) = self.index_of(kept) else {
+            return;
+        };
+        self.show(kept, cx);
+        let notice = if signs_out {
+            "account_duplicate.closed"
+        } else {
+            "account_duplicate.closed_not_signed_out"
+        };
+        let home = self.accounts[kept].orgs.read(cx).home().clone();
+        home.update(cx, |state, cx| {
+            state.raise_notice(app_base::ui_locale::tr(notice), None, cx)
+        });
+    }
+
+    fn data_folder(&self, account: &store::account::Account) -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(root) = &self.data_root {
+            return Some(root.join(account.name().unwrap_or("default")));
+        }
+        account.data_local_dir()
     }
 
     fn set_shown(&mut self, index: usize) {
@@ -620,6 +842,7 @@ impl LoadedAccounts {
                 }
             }
             LoadedOrgsEvent::Unread => self.count_unread(&orgs, cx),
+            LoadedOrgsEvent::Identity => self.close_duplicates(&orgs, cx),
         }
     }
 
@@ -696,6 +919,18 @@ impl LoadedAccounts {
             cx.notify();
         }
     }
+}
+
+/// Who is signed in to the home org of `orgs`, on which kind of account. A work or school
+/// account and a personal account are two accounts even with the same address; the demo
+/// accounts share their person on purpose.
+fn identity_of(orgs: &Entity<LoadedOrgs>, cx: &App) -> Option<(TeamsContext, String)> {
+    let home = orgs.read(cx).home().read(cx);
+    if home.mode.demo {
+        return None;
+    }
+    let me = home.directory.me.as_ref()?;
+    (!me.user_id.is_empty()).then(|| (home.mode.context, me.user_id.clone()))
 }
 
 /// How the account menu names an account: who is signed in to its home org, else its folder.
@@ -1405,6 +1640,235 @@ pub(crate) mod tests {
             })
         });
         assert_eq!(refused, (false, false));
+        cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx), vec![first.clone()]));
+        assert_eq!(Accounts::load(&path).unwrap().slots, [slot(FIRST)]);
+    }
+
+    #[test]
+    fn the_typed_email_counts_only_until_the_sign_in_tells_who_it_is() {
+        let typed = || Some("megan@contoso.example".to_owned());
+        assert_eq!(
+            super::known_emails("", None, typed),
+            ["megan@contoso.example"]
+        );
+        assert_eq!(
+            super::known_emails("adele@contoso.example", None, typed),
+            ["adele@contoso.example"]
+        );
+        assert_eq!(
+            super::known_emails("", Some("adele@contoso.example".to_owned()), typed),
+            ["adele@contoso.example"]
+        );
+        assert!(super::known_emails(" ", Some(String::new()), || None).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn closing_an_account_stops_its_session_and_guest_orgs(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let (accounts, _first, second, _path) = two_listed_accounts(folder.path(), cx);
+        let (stop, orgs) = cx.update(|cx| {
+            let loaded = &accounts.read(cx).accounts[1];
+            (loaded.stop.clone(), loaded.orgs.clone())
+        });
+        let (realtime_ended, ended) = std::sync::mpsc::channel::<()>();
+        cx.update(|cx| {
+            second.update(cx, |state, cx| {
+                state.run_personal_realtime(cx.spawn(async move |_, _| {
+                    let _ended = realtime_ended;
+                    std::future::pending::<()>().await
+                }))
+            })
+        });
+        assert!(!stop.is_stopped());
+        cx.update(|cx| super::close_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        assert!(stop.is_stopped());
+        cx.update(|cx| assert!(orgs.read(cx).stopped()));
+        assert_eq!(
+            ended.recv_timeout(std::time::Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+            "the personal realtime client ends"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_account_unregisters_its_guest_orgs_presence_before_their_sync_stops(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        let (accounts, _first, second, _path) = two_listed_accounts(folder.path(), cx);
+        let org = guest(&second, cx);
+        cx.update(|cx| second.update(cx, |state, cx| state.switch_org(&org, None, cx)));
+        cx.run_until_parked();
+        let (stop, orgs) = cx.update(|cx| {
+            let loaded = &accounts.read(cx).accounts[1];
+            (loaded.stop.clone(), loaded.orgs.clone())
+        });
+        // The guest org's sync holds its presence link, as the real one does.
+        let mut unregisters = stop.presence().add_link();
+        let (unregistered, answered) = std::sync::mpsc::channel();
+        let runtime = app_base::runtime::handle();
+        let sync = runtime.spawn(async move {
+            if let Some(done) = unregisters.recv().await {
+                let _ = unregistered.send(());
+                let _ = done.send(());
+            }
+            std::future::pending::<()>().await
+        });
+        cx.update(|cx| {
+            orgs.update(cx, |orgs, _| {
+                assert_eq!(orgs.states().len(), 2, "the guest org is open");
+                orgs.run_guests(sync.abort_handle())
+            })
+        });
+        cx.update(|cx| super::close_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        let timeout = std::time::Duration::from_secs(5);
+        assert_eq!(answered.recv_timeout(timeout), Ok(()));
+        assert!(runtime.block_on(sync).unwrap_err().is_cancelled());
+    }
+
+    /// Takes the two homes out of the demo, whose accounts share their person on purpose, and
+    /// signs both in as the same person.
+    fn sign_in_as_one_person(
+        first: &Entity<AppState>,
+        second: &Entity<AppState>,
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            for home in [first, second] {
+                home.update(cx, |state, _| {
+                    state.mode.demo = false;
+                    if let Some(me) = &mut state.directory.me {
+                        me.user_id = "contoso-user-0001".to_owned();
+                    }
+                });
+            }
+        });
+    }
+
+    fn learn_who_signed_in(home: &Entity<AppState>, cx: &mut TestAppContext) {
+        cx.update(|cx| home.update(cx, |_, cx| cx.emit(AppEvent::Directory)));
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn the_same_person_signed_in_twice_closes_the_later_account_and_shows_the_first(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        let (accounts, first, second, path) = two_listed_accounts(folder.path(), cx);
+        cx.update(|cx| super::show_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        sign_in_as_one_person(&first, &second, cx);
+        learn_who_signed_in(&second, cx);
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).homes(cx), vec![first.clone()]);
+            assert_eq!(accounts.read(cx).shown(cx), Some(first.clone()));
+            let notice = first
+                .read(cx)
+                .notice
+                .as_ref()
+                .map(|notice| notice.text.clone());
+            assert_eq!(
+                notice,
+                Some(app_base::ui_locale::tr(
+                    "account_duplicate.closed_not_signed_out"
+                ))
+            );
+        });
+        // Listed until the next start has signed it out.
+        assert_eq!(
+            Accounts::load(&path).unwrap().slots,
+            [slot(FIRST), slot(SECOND)]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_duplicate_of_a_real_account_is_marked_for_sign_out(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (accounts, first, second, _path) = two_listed_accounts(folder.path(), cx);
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, _| {
+                accounts.opener = Some(super::Opener {
+                    arguments: Arguments::default(),
+                    user_input: UserInput::new(),
+                });
+                accounts.data_root = Some(data.path().to_owned());
+            })
+        });
+        sign_in_as_one_person(&first, &second, cx);
+        learn_who_signed_in(&second, cx);
+        let second_folder = data.path().join(SECOND);
+        assert!(second_folder.join("sign-out-pending").exists());
+        assert!(second_folder.join("sign-out-leaves-list").exists());
+        assert!(!data.path().join(FIRST).exists());
+        cx.update(|cx| {
+            let notice = first
+                .read(cx)
+                .notice
+                .as_ref()
+                .map(|notice| notice.text.clone());
+            assert_eq!(
+                notice,
+                Some(app_base::ui_locale::tr("account_duplicate.closed"))
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_work_and_a_personal_account_of_one_person_both_stay(cx: &mut TestAppContext) {
+        let (accounts, first, second) = two_accounts(cx);
+        sign_in_as_one_person(&first, &second, cx);
+        cx.update(|cx| {
+            second.update(cx, |state, _| {
+                state.mode.context = app_base::account_context::TeamsContext::Personal
+            })
+        });
+        learn_who_signed_in(&second, cx);
+        learn_who_signed_in(&first, cx);
+        cx.update(|cx| {
+            assert_eq!(
+                accounts.read(cx).homes(cx),
+                vec![first.clone(), second.clone()]
+            )
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_accounts_share_their_person_and_stay(cx: &mut TestAppContext) {
+        let (accounts, first, second) = two_accounts(cx);
+        learn_who_signed_in(&second, cx);
+        cx.update(|cx| {
+            assert_eq!(
+                accounts.read(cx).homes(cx),
+                vec![first.clone(), second.clone()]
+            )
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_account_signed_out_from_among_several_leaves_the_list_once_the_sign_out_finished(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        let (accounts, first, _second, path) = two_listed_accounts(folder.path(), cx);
+        let data = tempfile::tempdir().unwrap();
+        crate::sign_out::sign_out_and_leave_in(data.path()).unwrap();
+        let leave = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                accounts.update(cx, |accounts, cx| {
+                    accounts.leave_if_signed_out(slot(SECOND), data.path(), cx)
+                })
+            });
+            cx.run_until_parked();
+        };
+        // The sign-out has not finished yet: it stays for the next start.
+        leave(cx);
+        cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx).len(), 2));
+        std::fs::remove_file(data.path().join("sign-out-pending")).unwrap();
+        leave(cx);
         cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx), vec![first.clone()]));
         assert_eq!(Accounts::load(&path).unwrap().slots, [slot(FIRST)]);
     }

@@ -320,6 +320,11 @@ app_menu:
   help: "Help voor %{app}"
   collect_support_files: Ondersteuningsbestanden verzamelen
   check_for_updates: Controleren op updates…
+account_duplicate:
+  already_added: "Dit account is al toegevoegd."
+  go_to_account: "Naar dat account gaan"
+  closed: "Dit account was al toegevoegd. De tweede aanmelding is gesloten en wordt bij de volgende start afgemeld."
+  closed_not_signed_out: "Dit account was al toegevoegd. De tweede aanmelding is gesloten."
 sign_out:
   title: "Afmelden?"
   body: "%{app} wordt opnieuw gestart en verwijdert dit account van dit apparaat: de aanmelding, chats in de cache, concepten en app-instellingen. Je chats blijven in Teams."

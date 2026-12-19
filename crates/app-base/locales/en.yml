@@ -481,6 +481,11 @@ app_menu:
   menu_help: "Help"
   menu_view: "View"
   menu_window: "Window"
+account_duplicate:
+  already_added: "This account is already added."
+  go_to_account: "Go to that account"
+  closed: "This account was already added. The second sign-in was closed and is signed out at the next start."
+  closed_not_signed_out: "This account was already added. The second sign-in was closed."
 sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."

@@ -320,6 +320,11 @@ app_menu:
   help: "Ayuda de %{app}"
   collect_support_files: Recopilar archivos de soporte
   check_for_updates: Buscar actualizaciones…
+account_duplicate:
+  already_added: "Esta cuenta ya está agregada."
+  go_to_account: "Ir a esa cuenta"
+  closed: "Esta cuenta ya estaba agregada. El segundo inicio de sesión se cerró y se cerrará la sesión en el próximo inicio."
+  closed_not_signed_out: "Esta cuenta ya estaba agregada. El segundo inicio de sesión se cerró."
 sign_out:
   title: "¿Cerrar sesión?"
   body: "%{app} se reinicia y elimina esta cuenta de este dispositivo: el inicio de sesión, los chats en caché, los borradores y la configuración de la aplicación. Tus chats permanecen en Teams."

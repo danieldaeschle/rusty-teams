@@ -50,7 +50,7 @@ use crate::active_locale::ActiveLocale;
 use crate::activity::ActivityCenter;
 use crate::agent_api::{self, pending::PendingProposal};
 use crate::agents::{AgentRun, AgentRunsEvent, RunState};
-use crate::app_state::{AppEvent, AppState, selection_for_or_store};
+use crate::app_state::{AppEvent, AppState, Selection, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
@@ -504,6 +504,31 @@ impl NotificationCenter {
         cx.notify();
     }
 
+    /// The notification settings of the account `state` belongs to: what it saved locally, and
+    /// the Teams settings of that account.
+    fn settings_of(state: &Entity<AppState>, cx: &App) -> Settings {
+        let state = state.read(cx);
+        let mut settings = settings::load(&state.store);
+        settings.account = state.account_chat_settings().notifications;
+        if let Some(sounds) = state.account_sounds.clone() {
+            settings.sounds = sounds;
+        }
+        settings
+    }
+
+    fn same_account(&self, a: &Entity<AppState>, b: &Entity<AppState>, cx: &App) -> bool {
+        a == b || a.read(cx).account == b.read(cx).account
+    }
+
+    /// The settings a toast from `source` follows: the shown account's, or its own account's
+    /// mute and sound rules when the window shows another account.
+    fn settings_for(&self, source: &Entity<AppState>, cx: &App) -> Settings {
+        if self.same_account(&self.app, source, cx) {
+            return self.settings.clone();
+        }
+        Self::settings_of(source, cx)
+    }
+
     fn on_account_notifications(&mut self, cx: &mut Context<Self>) {
         self.settings.account = self.app.read(cx).account_chat_settings().notifications;
         cx.notify();
@@ -547,15 +572,18 @@ impl NotificationCenter {
         sound_cache::play(file_name, cx);
     }
 
-    fn play_urgent_sound(&self, cx: &App) {
-        let file_name = self.settings.sounds.urgent_sound_type.file_name();
-        sound_cache::play(file_name, cx);
-    }
-
     /// The window shows `state` now: selection, badge and tray follow it.
     pub fn show(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         self.watch_org(state, cx);
+        let other_account = !self.same_account(&self.app, state, cx);
         self.app = state.clone();
+        if other_account {
+            self.settings = Self::settings_of(state, cx);
+            self.show_in_tray(self.settings.show_in_tray, cx);
+            if !self.demo_mode {
+                self.prefetch_sounds(cx);
+            }
+        }
         if let Some(activity) = crate::views::shell::activity_for(state, cx) {
             self.use_activity(activity, cx);
         }
@@ -770,13 +798,14 @@ impl NotificationCenter {
             self.unread_mentions
                 .insert(incoming.conversation_id.clone());
         }
-        let decision = decide(&self.settings, &incoming, environment);
+        let settings = self.settings_for(source, cx);
+        let decision = decide(&settings, &incoming, environment);
         self.present(source, &incoming, decision, cx);
         if !environment.chat_in_foreground {
             self.urgent_repeats.track(&incoming, Utc::now());
             self.waker.wake();
         }
-        if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
+        if should_flash(&settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
         {
             platform::flash(native);
@@ -808,11 +837,13 @@ impl NotificationCenter {
         let audible =
             outcome.plays_sound(throttle_allows) || (decision.urgent_sound && throttle_allows);
         if decision.sound && audible && !self.app.read(cx).mode.demo {
-            if decision.urgent_sound {
-                self.play_urgent_sound(cx);
+            let sounds = self.settings_for(&source, cx).sounds;
+            let file_name = if decision.urgent_sound {
+                sounds.urgent_sound_type.file_name()
             } else {
-                self.play_notification_sound(cx);
-            }
+                sounds.notification_sound_type.file_name()
+            };
+            sound_cache::play(file_name, cx);
         }
         if let Some(user_id) = incoming.sender_id.clone() {
             source.update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
@@ -1770,14 +1801,15 @@ impl NotificationCenter {
                     .stop_conversation(&incoming.conversation_id);
                 continue;
             }
-            let decision = decide(&self.settings, &incoming, environment);
+            let source = self.org_of_conversation(&incoming.conversation_id, cx);
+            let settings = self.settings_for(&source, cx);
+            let decision = decide(&settings, &incoming, environment);
             // Only a repeat that shows replaces the chat's toasts; a held-back one leaves them.
             if decision.toast {
                 self.stack.remove_conversation(&incoming.conversation_id);
             }
-            let source = self.org_of_conversation(&incoming.conversation_id, cx);
             self.present(&source, &incoming, decision, cx);
-            if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
+            if should_flash(&settings, decision.toast, self.main_window_active(cx))
                 && let Some(native) = self.main_native
             {
                 platform::flash(native);
@@ -2501,11 +2533,47 @@ impl NotificationCenter {
         }) else {
             return;
         };
+        let hidden_source = self.hidden_source(id);
         self.drop_toast(id, cx);
         if let Some(proposal_id) = proposal_id {
             agent_api::mark_proposal_seen(&proposal_id, cx);
         }
-        self.open_conversation(&conversation_id, message_id, cx);
+        match hidden_source {
+            Some(source) => self.open_in_hidden_account(&source, conversation_id, message_id, cx),
+            None => self.open_conversation(&conversation_id, message_id, cx),
+        }
+    }
+
+    /// The state of a toast that came from an account the window does not show now: it has no
+    /// org to switch to (a personal account, or a work account before its orgs are known).
+    fn hidden_source(&self, id: u64) -> Option<Entity<AppState>> {
+        let source = self.stack.get(id)?.source.clone()?;
+        (source != self.app).then_some(source)
+    }
+
+    /// Shows the account of `source`, then opens the chat there: never in the shown account.
+    fn open_in_hidden_account(
+        &mut self,
+        source: &Entity<AppState>,
+        conversation_id: String,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.raise_main_window(cx);
+        crate::loaded_accounts::show_account(crate::loaded_accounts::slot_of(source, cx), cx);
+        let source = source.clone();
+        // Deferred after the account is shown: the toast click runs inside the centre's update.
+        cx.defer(move |cx| {
+            let state = source.read(cx);
+            let Some(selection) =
+                selection_for_or_store(&state.sidebar, &state.store, &conversation_id)
+            else {
+                return;
+            };
+            source.update(cx, |state, cx| {
+                open_selection(state, selection, message_id, cx)
+            });
+        });
     }
 
     /// The org a toast opens in: the one it names, else its source's when the window shows
@@ -2539,6 +2607,7 @@ impl NotificationCenter {
         conversation_id: String,
         cx: &mut Context<Self>,
     ) {
+        self.raise_main_window(cx);
         if crate::loaded_accounts::handle(cx).is_none() {
             owner.update(cx, |state, cx| {
                 state.switch_org(&org, Some(&conversation_id), cx)
@@ -2560,15 +2629,7 @@ impl NotificationCenter {
         let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
-                if !message_id.is_empty() {
-                    state.jump_to_message(selection, message_id, cx);
-                } else if state.selection.as_ref() == Some(&selection) {
-                    // Conversation already open — still emit so the view scrolls/refreshes.
-                    cx.emit(crate::app_state::AppEvent::Selection);
-                    cx.notify();
-                } else {
-                    state.select(selection, cx);
-                }
+                open_selection(state, selection, message_id, cx)
             });
         }
     }
@@ -2604,7 +2665,12 @@ impl NotificationCenter {
             self.open_in_org(&owner, org, target.conversation_id, cx);
             return;
         }
-        self.open_conversation(&target.conversation_id, target.message_id, cx);
+        match target.source.clone().filter(|source| *source != self.app) {
+            Some(source) => {
+                self.open_in_hidden_account(&source, target.conversation_id, target.message_id, cx)
+            }
+            None => self.open_conversation(&target.conversation_id, target.message_id, cx),
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -3093,6 +3159,23 @@ fn demo_incoming() -> Vec<Incoming> {
     ]
 }
 
+fn open_selection(
+    state: &mut AppState,
+    selection: Selection,
+    message_id: String,
+    cx: &mut Context<AppState>,
+) {
+    if !message_id.is_empty() {
+        state.jump_to_message(selection, message_id, cx);
+    } else if state.selection.as_ref() == Some(&selection) {
+        // Conversation already open — still emit so the view scrolls/refreshes.
+        cx.emit(crate::app_state::AppEvent::Selection);
+        cx.notify();
+    } else {
+        state.select(selection, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use store::{ChannelRecord, ChatRecord, SidebarTeam, TeamRecord};
@@ -3305,5 +3388,137 @@ mod tests {
             let long = "Cristina: ok, thanks for the info! I think not now ".repeat(3);
             assert!(preview_lines(&long, cx) >= 2);
         });
+    }
+
+    mod accounts {
+        use gpui_kit::{AppContext as _, Entity, TestAppContext};
+
+        use super::super::{NotificationCenter, settings};
+        use crate::app_state::AppState;
+        use crate::loaded_accounts::tests::{FIRST, SECOND, slot, two_accounts};
+        use crate::notify::rules::Corner;
+
+        /// The main window of `first`, which makes the notification center.
+        fn main_window(first: &Entity<AppState>, cx: &mut TestAppContext) {
+            cx.update(|cx| {
+                crate::theme::apply(cx);
+                crate::views::shell::install_globals(
+                    first,
+                    app_base::user_activity::UserInput::new(),
+                    cx,
+                );
+                crate::agents::install(first.clone(), cx);
+                gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        crate::loaded_accounts::MainRoot::new(
+                            None,
+                            crate::views::shell::Startup::default(),
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .expect("open the main window");
+            });
+            cx.run_until_parked();
+        }
+
+        fn center(cx: &mut TestAppContext) -> Entity<NotificationCenter> {
+            cx.update(|cx| crate::views::shell::notification_center(cx))
+                .expect("the main window made the notification center")
+        }
+
+        #[gpui_kit::test]
+        fn a_toast_of_a_hidden_account_without_orgs_opens_in_that_account(cx: &mut TestAppContext) {
+            let (accounts, first, second) = two_accounts(cx);
+            main_window(&first, cx);
+            let center = center(cx);
+            // A personal account has no org to switch to.
+            cx.update(|cx| second.update(cx, |state, _| state.orgs.list.clear()));
+            let chat = cx.update(|cx| {
+                let state = second.read(cx);
+                assert!(state.orgs.current().is_none());
+                let open = state
+                    .selection
+                    .as_ref()
+                    .map(|selection| selection.conversation_id().to_owned());
+                state
+                    .sidebar
+                    .chats
+                    .iter()
+                    .map(|chat| chat.id.clone())
+                    .find(|id| Some(id) != open.as_ref())
+                    .expect("the demo has a chat that is not open")
+            });
+            let toast = cx.update(|cx| {
+                center.update(cx, |center, cx| {
+                    center.present_message_from(&second, &chat, cx)
+                })
+            });
+            cx.run_until_parked();
+            cx.update(|cx| center.update(cx, |center, cx| center.activate(toast, cx)));
+            cx.run_until_parked();
+            cx.update(|cx| {
+                assert_eq!(accounts.read(cx).shown(cx), Some(second.clone()));
+                assert!(second.read(cx).shown && !first.read(cx).shown);
+                let selected = second
+                    .read(cx)
+                    .selection
+                    .as_ref()
+                    .map(|selection| selection.conversation_id().to_owned());
+                assert_eq!(
+                    selected,
+                    Some(chat.clone()),
+                    "the chat opens in its account"
+                );
+                let in_first = first
+                    .read(cx)
+                    .selection
+                    .as_ref()
+                    .map(|selection| selection.conversation_id().to_owned());
+                assert_ne!(in_first, Some(chat.clone()), "not in the shown account");
+            });
+        }
+
+        #[gpui_kit::test]
+        fn notification_settings_follow_the_shown_account_and_a_toast_its_own(
+            cx: &mut TestAppContext,
+        ) {
+            let (_accounts, first, second) = two_accounts(cx);
+            main_window(&first, cx);
+            let center = center(cx);
+            cx.update(|cx| {
+                let store = second.read(cx).store.clone();
+                let mut saved = settings::load(&store);
+                saved.corner = Corner::TopLeft;
+                saved.mute_in_calls = true;
+                settings::save(&store, &saved);
+            });
+            let shown = |cx: &mut TestAppContext| {
+                center.read_with(cx, |center, _| {
+                    (center.settings().corner, center.settings().mute_in_calls)
+                })
+            };
+            assert_eq!(shown(cx), (Corner::BottomRight, false));
+
+            // A toast of the hidden account follows that account's rules, the window's stay.
+            let (own, hidden) = cx.update(|cx| {
+                center.read_with(cx, |center, cx| {
+                    (
+                        center.settings_for(&first, cx).mute_in_calls,
+                        center.settings_for(&second, cx).mute_in_calls,
+                    )
+                })
+            });
+            assert!(!own && hidden);
+
+            cx.update(|cx| crate::loaded_accounts::show_account(slot(SECOND), cx));
+            cx.run_until_parked();
+            assert_eq!(shown(cx), (Corner::TopLeft, true));
+
+            cx.update(|cx| crate::loaded_accounts::show_account(slot(FIRST), cx));
+            cx.run_until_parked();
+            assert_eq!(shown(cx), (Corner::BottomRight, false));
+        }
     }
 }

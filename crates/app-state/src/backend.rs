@@ -16,6 +16,7 @@ use store::Store;
 use store::account::Account;
 use teams_core::{ChatsvcFolderSource, CoreEvent, SyncEngine};
 use tokio::sync::{Notify, mpsc, watch};
+use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use crate::browser_sign_in::BrowserSignInState;
@@ -345,7 +346,7 @@ pub fn start(
     activity: watch::Receiver<bool>,
     presence: presence_link::Unregister,
     diagnostics: SessionDiagnostics,
-) -> mpsc::UnboundedReceiver<BackendEvent> {
+) -> (mpsc::UnboundedReceiver<BackendEvent>, AbortHandle) {
     start_with_context(
         account,
         store,
@@ -359,6 +360,8 @@ pub fn start(
 }
 
 /// Starts the account's home org into `store`. Its events bring an [`OrgOpener`] for the other orgs.
+/// Aborting the returned handle stops the account's sync, live updates, presence, org watches and
+/// calls; guest orgs opened with the [`OrgOpener`] stop when their [`OpenOrg`] drops.
 pub fn start_with_context(
     account: Account,
     store: Arc<Store>,
@@ -368,12 +371,12 @@ pub fn start_with_context(
     context: TeamsContext,
     presence: presence_link::Unregister,
     diagnostics: SessionDiagnostics,
-) -> mpsc::UnboundedReceiver<BackendEvent> {
+) -> (mpsc::UnboundedReceiver<BackendEvent>, AbortHandle) {
     let (sender, receiver) = mpsc::unbounded_channel();
     if REQUEST_COUNT_STARTED.set(()).is_ok() {
         crate::runtime::handle().spawn(request_count_loop());
     }
-    crate::runtime::handle().spawn(supervise(
+    let task = crate::runtime::handle().spawn(supervise(
         account,
         store,
         transport,
@@ -384,7 +387,7 @@ pub fn start_with_context(
         diagnostics,
         sender,
     ));
-    receiver
+    (receiver, task.abort_handle())
 }
 
 async fn supervise(
@@ -405,16 +408,27 @@ async fn supervise(
     }
     let home = Home::connect(account, transport, diagnostics, &events).await;
     let watches = OrgWatches::default();
-    tokio::spawn(org_list(
-        home.diagnostics.clone(),
-        home.session.clone(),
-        watches.clone(),
-        events.clone(),
-    ));
-    tokio::spawn(msal_key_loop(
-        home.diagnostics.clone(),
-        home.session.clone(),
-    ));
+    let mut beside = BesideHome {
+        tasks: Vec::new(),
+        watches: Some(watches.clone()),
+        launcher: None,
+    };
+    beside.tasks.push(
+        tokio::spawn(org_list(
+            home.diagnostics.clone(),
+            home.session.clone(),
+            watches.clone(),
+            events.clone(),
+        ))
+        .abort_handle(),
+    );
+    beside.tasks.push(
+        tokio::spawn(msal_key_loop(
+            home.diagnostics.clone(),
+            home.session.clone(),
+        ))
+        .abort_handle(),
+    );
     let org = OrgBackend::open(&home, None, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
@@ -426,6 +440,7 @@ async fn supervise(
             let _ = ring_events.send(BackendEvent::Ring(event));
         },
     );
+    beside.launcher = Some(launcher.clone());
     let _ = events.send(BackendEvent::Calls(
         launcher.clone(),
         Arc::new(org.session.clone()),
@@ -438,6 +453,37 @@ async fn supervise(
         watches,
     }));
     org.run(activity, presence, events).await;
+    beside.keep_running();
+}
+
+/// What the home org starts beside its own sync. It stops with the backend's task, see
+/// [`start_with_context`].
+struct BesideHome {
+    tasks: Vec<AbortHandle>,
+    watches: Option<OrgWatches>,
+    launcher: Option<Arc<CallLauncher>>,
+}
+
+impl BesideHome {
+    fn keep_running(mut self) {
+        self.tasks.clear();
+        self.watches = None;
+        self.launcher = None;
+    }
+}
+
+impl Drop for BesideHome {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+        if let Some(watches) = &self.watches {
+            watches.stop();
+        }
+        if let Some(launcher) = &self.launcher {
+            launcher.stop();
+        }
+    }
 }
 
 /// Opens a guest org of a signed-in account on its home session, with the org's own cache and
@@ -479,6 +525,14 @@ pub struct OpenOrg {
     task: tokio::task::AbortHandle,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl OpenOrg {
+    /// An open org whose sync is `task`.
+    pub fn running(task: tokio::task::AbortHandle) -> OpenOrg {
+        OpenOrg { events: None, task }
+    }
+}
+
 impl Drop for OpenOrg {
     fn drop(&mut self) {
         self.task.abort();
@@ -493,6 +547,7 @@ struct OrgWatches(Arc<std::sync::Mutex<WatchList>>);
 struct WatchList {
     running: std::collections::HashMap<String, tokio::task::AbortHandle>,
     opened: std::collections::HashSet<String>,
+    stopped: bool,
 }
 
 impl OrgWatches {
@@ -509,9 +564,18 @@ impl OrgWatches {
         let Ok(mut list) = self.0.lock() else {
             return;
         };
-        if !list.opened.contains(tenant) {
+        if !list.stopped && !list.opened.contains(tenant) {
             let task = tokio::spawn(watch);
             list.running.insert(tenant.to_owned(), task.abort_handle());
+        }
+    }
+
+    fn stop(&self) {
+        if let Ok(mut list) = self.0.lock() {
+            list.stopped = true;
+            for (_, watch) in list.running.drain() {
+                watch.abort();
+            }
         }
     }
 }
@@ -1751,6 +1815,81 @@ mod tests {
         assert!(!running(&watches));
         watches.start("a", std::future::pending());
         assert!(!running(&watches));
+    }
+
+    #[test]
+    fn a_stopped_backend_stops_the_org_watches_loops_and_calls_beside_the_home_org() {
+        let runtime = crate::runtime::handle();
+        let _runtime = runtime.enter();
+        let watches = OrgWatches::default();
+        let running = |watches: &OrgWatches| !watches.0.lock().unwrap().running.is_empty();
+        watches.start("a", std::future::pending());
+        let org_list = runtime.spawn(std::future::pending::<()>());
+        let launcher = CallLauncher::start(
+            Arc::new(session::CdpTransport::new("http://127.0.0.1:1")),
+            false,
+            SessionDiagnostics::default(),
+            |_| {},
+        );
+        drop(BesideHome {
+            tasks: vec![org_list.abort_handle()],
+            watches: Some(watches.clone()),
+            launcher: Some(launcher.clone()),
+        });
+        assert!(runtime.block_on(org_list).unwrap_err().is_cancelled());
+        assert!(!running(&watches));
+        watches.start("b", std::future::pending());
+        assert!(!running(&watches));
+        let started = std::time::Instant::now();
+        while !launcher.is_stopped() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the call engine start goes on"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_backend_that_ends_by_itself_leaves_what_runs_beside_the_home_org() {
+        let runtime = crate::runtime::handle();
+        let _runtime = runtime.enter();
+        let watches = OrgWatches::default();
+        watches.start("a", std::future::pending());
+        let org_list = runtime.spawn(std::future::pending::<()>());
+        BesideHome {
+            tasks: vec![org_list.abort_handle()],
+            watches: Some(watches.clone()),
+            launcher: None,
+        }
+        .keep_running();
+        assert!(!org_list.is_finished());
+        assert!(watches.0.lock().unwrap().running.contains_key("a"));
+        org_list.abort();
+    }
+
+    #[test]
+    fn aborting_the_backend_task_ends_it() {
+        let (events, backend) = start(
+            Account::named("backend-test-abort").unwrap(),
+            Arc::new(Store::open_in_memory().unwrap()),
+            Arc::new(session::CdpTransport::new("http://127.0.0.1:1")),
+            false,
+            watch::channel(false).1,
+            presence_link::Unregister::default(),
+            SessionDiagnostics::default(),
+        );
+        backend.abort();
+        let started = std::time::Instant::now();
+        while !backend.is_finished() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the backend runs on"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut events = events;
+        crate::runtime::handle().block_on(async { while events.recv().await.is_some() {} });
     }
 
     #[test]

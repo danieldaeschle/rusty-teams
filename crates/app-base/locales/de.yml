@@ -481,6 +481,11 @@ app_menu:
   menu_help: "Hilfe"
   menu_view: "Ansicht"
   menu_window: "Fenster"
+account_duplicate:
+  already_added: "Dieses Konto ist bereits hinzugefügt."
+  go_to_account: "Zu diesem Konto wechseln"
+  closed: "Dieses Konto war bereits hinzugefügt. Die zweite Anmeldung wurde geschlossen und beim nächsten Start abgemeldet."
+  closed_not_signed_out: "Dieses Konto war bereits hinzugefügt. Die zweite Anmeldung wurde geschlossen."
 sign_out:
   title: "Abmelden?"
   body: "%{app} startet neu und entfernt dieses Konto von diesem Gerät: die Anmeldung, zwischengespeicherte Chats, Entwürfe und App-Einstellungen. Deine Chats bleiben in Teams."

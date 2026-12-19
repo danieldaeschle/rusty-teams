@@ -481,6 +481,11 @@ app_menu:
   menu_help: "說明"
   menu_view: "檢視"
   menu_window: "視窗"
+account_duplicate:
+  already_added: "已新增此帳戶。"
+  go_to_account: "前往該帳戶"
+  closed: "此帳戶已新增。第二次登入已關閉，並會在下次啟動時登出。"
+  closed_not_signed_out: "此帳戶已新增。第二次登入已關閉。"
 sign_out:
   title: "確定要登出嗎？"
   body: "%{app} 將重新啟動並從這台裝置移除此帳戶，包括登入狀態、快取的聊天、草稿與應用程式設定。您的聊天內容仍會保留在 Teams 中。"

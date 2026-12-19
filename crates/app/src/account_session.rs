@@ -2,7 +2,8 @@
 //! it is handed to the window's `AppState`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use app_base::account_context::{AccountContext, TeamsContext};
 use app_base::diagnostics::SessionDiagnostics;
@@ -26,6 +27,7 @@ const PERSONAL_WEBVIEW_FOLDER: &str = "WebView2-personal";
 const DEMO_WEBVIEW_FOLDER: &str = "rusty-teams-demo-WebView2";
 const STORE_OPEN_ATTEMPTS: u32 = 20;
 const STORE_OPEN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+const PRESENCE_UNREGISTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct AccountSession {
     pub account: Account,
@@ -46,6 +48,168 @@ pub struct AccountSession {
     inline_video: Option<WebViewProfile>,
     diagnostics: SessionDiagnostics,
     events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
+    stop: SessionStop,
+}
+
+/// Stops what a session started when its account closes while the app runs. At once its
+/// transport refuses reloads and new connections, which could bring a sign-in page up again.
+/// Then, off the UI thread, its presence endpoints are unregistered, still through the
+/// transport, after which the transport refuses everything, its backend (sync, live updates,
+/// presence, calls) and events stop, and the steps given to [`Self::after`] run.
+#[derive(Clone, Default)]
+pub struct SessionStop(Arc<StopState>);
+
+type StopStep = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct StopState {
+    stopped: AtomicBool,
+    unregistered: AtomicBool,
+    presence: presence_link::Unregister,
+    tasks: Mutex<Vec<tokio::task::AbortHandle>>,
+    after: Mutex<Vec<StopStep>>,
+}
+
+impl SessionStop {
+    fn new(presence: presence_link::Unregister) -> SessionStop {
+        SessionStop(Arc::new(StopState {
+            presence,
+            ..StopState::default()
+        }))
+    }
+
+    pub fn stop(&self) {
+        if self.0.stopped.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let state = self.0.clone();
+        let spawned = std::thread::Builder::new()
+            .name("session-stop".into())
+            .spawn(move || {
+                app_base::runtime::handle().block_on(
+                    state
+                        .presence
+                        .on_account_closed(PRESENCE_UNREGISTER_TIMEOUT),
+                );
+                state.unregistered.store(true, Ordering::SeqCst);
+                for task in take(&state.tasks) {
+                    task.abort();
+                }
+                for step in take(&state.after) {
+                    step();
+                }
+            });
+        if let Err(error) = spawned {
+            self.0.unregistered.store(true, Ordering::SeqCst);
+            app_base::diagnostics::record(format!("account close: no stop thread: {error}"));
+        }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.0.stopped.load(Ordering::SeqCst)
+    }
+
+    fn is_unregistered(&self) -> bool {
+        self.0.unregistered.load(Ordering::SeqCst)
+    }
+
+    fn keep(&self, task: tokio::task::AbortHandle) {
+        if self.is_stopped() {
+            task.abort();
+        } else if let Ok(mut tasks) = self.0.tasks.lock() {
+            tasks.push(task);
+        }
+    }
+
+    /// Runs `step` once the backend stopped. Given after [`Self::stop`], it runs right away.
+    pub fn after(&self, step: impl FnOnce() + Send + 'static) {
+        if self.is_stopped() {
+            std::thread::spawn(step);
+        } else if let Ok(mut steps) = self.0.after.lock() {
+            steps.push(Box::new(step));
+        }
+    }
+
+    /// Where the account's presence links unregister.
+    #[cfg(test)]
+    pub(crate) fn presence(&self) -> &presence_link::Unregister {
+        &self.0.presence
+    }
+}
+
+fn take<T>(list: &Mutex<Vec<T>>) -> Vec<T> {
+    list.lock()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default()
+}
+
+/// The session's transport until its [`SessionStop`] stops it.
+struct StoppableTransport {
+    inner: Arc<dyn session::Transport>,
+    stop: SessionStop,
+}
+
+impl StoppableTransport {
+    fn refused<T: Send + 'static>() -> session::BoxFuture<'static, session::Result<T>> {
+        Box::pin(async {
+            Err(session::Error::NoBrowser {
+                endpoint: String::new(),
+                reason: "the account was closed".to_owned(),
+            })
+        })
+    }
+}
+
+impl session::Transport for StoppableTransport {
+    /// A failed check restarts the sign-in host.
+    fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+        if self.stop.is_stopped() {
+            return Self::refused();
+        }
+        self.inner.check()
+    }
+
+    /// The presence unregister reads its tokens through the open tabs.
+    fn open(
+        &self,
+        app: session::App,
+        with_events: bool,
+    ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+        if self.stop.is_unregistered() {
+            return Self::refused();
+        }
+        self.inner.open(app, with_events)
+    }
+
+    fn wake(&self, app: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+        if self.stop.is_stopped() {
+            return Self::refused();
+        }
+        self.inner.wake(app)
+    }
+
+    fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+        if self.stop.is_unregistered() {
+            return Self::refused();
+        }
+        self.inner.diagnose()
+    }
+
+    fn os_sso_took_personal_account(&self) -> bool {
+        self.inner.os_sso_took_personal_account()
+    }
+
+    fn supports_cdp(&self) -> bool {
+        self.inner.supports_cdp()
+    }
+
+    fn supports_cookie_storage(&self) -> bool {
+        self.inner.supports_cookie_storage()
+    }
+
+    fn hold(&self, app: session::App, held: bool) {
+        self.inner.hold(app, held);
+    }
 }
 
 /// The session's backend events on their way into the window's `AppState`.
@@ -170,6 +334,7 @@ impl AccountSession {
             });
             open_store(&path, &account)
         };
+        let presence = presence.for_account();
         AccountSession {
             account,
             mode,
@@ -180,7 +345,6 @@ impl AccountSession {
             database: arguments.database.clone(),
             #[cfg(windows)]
             os_sso,
-            presence,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
             #[cfg(windows)]
@@ -188,6 +352,8 @@ impl AccountSession {
             inline_video,
             diagnostics,
             events: None,
+            stop: SessionStop::new(presence.clone()),
+            presence,
         }
     }
 
@@ -220,8 +386,11 @@ impl AccountSession {
                 self.diagnostics.clone(),
             ));
         }
-        let transport = self.transport(arguments);
-        let mut backend_events = backend::start_with_context(
+        let transport: Arc<dyn session::Transport> = Arc::new(StoppableTransport {
+            inner: self.transport(arguments),
+            stop: self.stop.clone(),
+        });
+        let (mut backend_events, backend) = backend::start_with_context(
             self.account.clone(),
             self.store.clone(),
             transport,
@@ -231,13 +400,15 @@ impl AccountSession {
             self.presence.clone(),
             self.diagnostics.clone(),
         );
-        app_base::runtime::handle().spawn(async move {
+        self.stop.keep(backend);
+        let bridge = app_base::runtime::handle().spawn(async move {
             while let Some(event) = backend_events.recv().await {
                 if ui_events.send(event).is_err() {
                     break;
                 }
             }
         });
+        self.stop.keep(bridge.abort_handle());
         self.events = Some(receiver);
     }
 
@@ -264,13 +435,15 @@ impl AccountSession {
                     app_base::app_name(),
                     app_base::ui_locale::tr("auth.sign_in")
                 ),
-                log: |line| app_base::diagnostics::record(line),
+                log: host_log(self.diagnostics.clone()),
                 apps: match self.context {
                     TeamsContext::Work => &session::App::ALL,
                     TeamsContext::Personal => &session::App::PERSONAL,
                 },
             });
             self.task_dialog_host = Some(transport.clone());
+            let host = transport.clone();
+            self.stop.after(move || host.shutdown());
             return transport;
         };
         Arc::new(session::CdpTransport::new(endpoint))
@@ -288,6 +461,11 @@ impl AccountSession {
                 .as_deref()
                 .unwrap_or(session::DEFAULT_ENDPOINT),
         ))
+    }
+
+    /// Stops this session's backend when its account closes, see [`SessionStop`].
+    pub fn stopper(&self) -> SessionStop {
+        self.stop.clone()
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -358,7 +536,8 @@ impl SessionEvents {
         })
     }
 
-    pub fn forward(self, state: Entity<AppState>, cx: &mut App) {
+    /// Hands the events to `state` until the returned task drops or `state` is released.
+    pub fn forward(self, state: WeakEntity<AppState>, cx: &mut App) -> Task<()> {
         let SessionEvents {
             mut receiver,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -379,20 +558,29 @@ impl SessionEvents {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let BackendEvent::GuestOrgRefused(tenant_id) = &event
                     && let Some(browser) = &browser
-                    && !state.read_with(cx, |state, _| state.call.is_some())
+                    && !state
+                        .read_with(cx, |state, _| state.call.is_some())
+                        .unwrap_or(false)
                     && browser.request_guest_sign_in(tenant_id)
                 {
                     continue;
                 }
-                let diagnostics = state.update(cx, |state, cx| {
+                let Ok(diagnostics) = state.update(cx, |state, cx| {
                     state.apply(event, cx);
                     state.diagnostics.clone()
-                });
+                }) else {
+                    return;
+                };
                 diagnostics.record_if_slow(&kind, started.elapsed());
             }
         })
-        .detach();
     }
+}
+
+/// The sign-in host's log lines go to the account's own log.
+#[cfg(any(windows, test))]
+fn host_log(diagnostics: SessionDiagnostics) -> Arc<dyn Fn(&str) + Send + Sync> {
+    Arc::new(move |line: &str| diagnostics.record(line))
 }
 
 pub(crate) fn data_path(account: &Account, name: &str) -> PathBuf {
@@ -489,5 +677,133 @@ mod tests {
         let mut state = AppState::new(session.store.clone(), session.mode);
         session.connect(&mut state);
         assert_eq!(state.database, Some(database));
+    }
+
+    #[test]
+    fn a_stopped_session_aborts_its_tasks_and_its_transport_refuses() {
+        use session::Transport as _;
+        let stop = super::SessionStop::default();
+        let runtime = app_base::runtime::handle();
+        let task = runtime.spawn(std::future::pending::<()>());
+        stop.keep(task.abort_handle());
+        let transport = super::StoppableTransport {
+            inner: std::sync::Arc::new(session::CdpTransport::new("http://127.0.0.1:1")),
+            stop: stop.clone(),
+        };
+        stop.stop();
+        assert!(stop.is_stopped());
+        assert!(runtime.block_on(task).unwrap_err().is_cancelled());
+        assert!(matches!(
+            runtime.block_on(transport.check()),
+            Err(session::Error::NoBrowser { .. })
+        ));
+        assert!(runtime.block_on(transport.diagnose()).is_err());
+        // A task kept after the stop does not run on.
+        let late = runtime.spawn(std::future::pending::<()>());
+        stop.keep(late.abort_handle());
+        assert!(runtime.block_on(late).unwrap_err().is_cancelled());
+    }
+
+    fn closed<T>(result: session::Result<T>) -> bool {
+        matches!(result, Err(session::Error::NoBrowser { reason, .. }) if reason == "the account was closed")
+    }
+
+    #[test]
+    fn a_closing_session_unregisters_through_its_transport_before_it_refuses_it() {
+        use session::Transport as _;
+        let presence = app_base::presence_link::Unregister::default();
+        let mut unregisters = presence.add_link();
+        let stop = super::SessionStop::new(presence);
+        let transport = super::StoppableTransport {
+            inner: std::sync::Arc::new(session::CdpTransport::new("http://127.0.0.1:1")),
+            stop: stop.clone(),
+        };
+        let runtime = app_base::runtime::handle();
+        stop.stop();
+        let done = runtime.block_on(unregisters.recv()).unwrap();
+        // No reload or new connection could bring a sign-in page up; tabs still give tokens.
+        assert!(closed(
+            runtime.block_on(transport.wake(session::App::Teams))
+        ));
+        assert!(closed(runtime.block_on(transport.check())));
+        assert!(!closed(runtime.block_on(transport.diagnose())));
+        assert!(!closed(
+            runtime.block_on(transport.open(session::App::Teams, false))
+        ));
+        done.send(()).unwrap();
+        let started = std::time::Instant::now();
+        while !closed(runtime.block_on(transport.diagnose())) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(closed(
+            runtime.block_on(transport.open(session::App::Teams, false))
+        ));
+    }
+
+    #[test]
+    fn a_stopped_session_runs_its_later_steps_once_its_tasks_ended() {
+        let stop = super::SessionStop::default();
+        let runtime = app_base::runtime::handle();
+        let task = runtime.spawn(std::future::pending::<()>());
+        stop.keep(task.abort_handle());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let after_stop = sender.clone();
+        stop.after(move || {
+            let cancelled = runtime.block_on(task).unwrap_err().is_cancelled();
+            let _ = sender.send(cancelled);
+        });
+        stop.stop();
+        stop.stop();
+        let timeout = std::time::Duration::from_secs(5);
+        assert_eq!(receiver.recv_timeout(timeout), Ok(true));
+        stop.after(move || {
+            let _ = after_stop.send(true);
+        });
+        assert_eq!(receiver.recv_timeout(timeout), Ok(true));
+        assert!(
+            receiver
+                .recv_timeout(std::time::Duration::from_millis(200))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_sign_in_host_logs_to_its_account() {
+        let folder = tempfile::tempdir().unwrap();
+        let diagnostics =
+            app_base::diagnostics::SessionDiagnostics::in_folder(folder.path().to_owned());
+        super::host_log(diagnostics.clone())("webview: asleep");
+        let log = std::fs::read_to_string(diagnostics.log_path().unwrap()).unwrap();
+        assert!(log.contains("webview: asleep"));
+    }
+
+    #[gpui_kit::test]
+    fn forwarding_ends_with_its_task_and_holds_no_state(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let events = super::SessionEvents::new(
+            Some(receiver),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            None,
+        )
+        .unwrap();
+        let state = cx.new(|_| {
+            AppState::new(
+                std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
+                super::Mode::default(),
+            )
+        });
+        let weak = state.downgrade();
+        let task = cx.update(|cx| events.forward(weak.clone(), cx));
+        drop(state);
+        cx.run_until_parked();
+        assert!(
+            weak.upgrade().is_none(),
+            "the forwarding keeps no state alive"
+        );
+        drop(task);
+        cx.run_until_parked();
+        assert!(sender.is_closed());
     }
 }

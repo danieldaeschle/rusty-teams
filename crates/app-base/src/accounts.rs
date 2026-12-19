@@ -33,8 +33,14 @@ impl Accounts {
             shown: saved.shown,
         };
         for slot in saved.slots {
-            if account(&slot).is_ok() {
-                accounts.add(&slot);
+            match account(&slot) {
+                Ok(_) => {
+                    accounts.add(&slot);
+                }
+                Err(error) => crate::diagnostics::record(format!(
+                    "accounts: {:?} left off the list: {error}",
+                    slot.as_deref().unwrap_or_default()
+                )),
             }
         }
         Some(accounts)
@@ -45,7 +51,20 @@ impl Accounts {
             std::fs::create_dir_all(folder)?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, bytes)
+        // A crash halfway through an in-place write would leave a file `load` cannot read, and
+        // every added account would drop off the list.
+        let mut temp = path.as_os_str().to_owned();
+        temp.push(".tmp");
+        let temp = PathBuf::from(temp);
+        let written = std::fs::File::create(&temp).and_then(|mut file| {
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.sync_all()
+        });
+        written
+            .and_then(|()| std::fs::rename(&temp, path))
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&temp);
+            })
     }
 
     /// Adds `slot` at the end. False when it is listed already.
@@ -155,6 +174,24 @@ mod tests {
         accounts.save(&path).unwrap();
         assert_eq!(Accounts::load(&path), Some(accounts.clone()));
         assert_eq!(accounts.shown_index(), 1);
+    }
+
+    #[test]
+    fn saving_replaces_the_file_whole_and_leaves_no_temp_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(ACCOUNTS_FILE);
+        std::fs::write(&path, b"{\"slots\":[null,\"account-2\",\"account-3\"]}").unwrap();
+        let accounts = Accounts {
+            slots: vec![None],
+            shown: None,
+        };
+        accounts.save(&path).unwrap();
+        assert_eq!(Accounts::load(&path), Some(accounts));
+        let names: Vec<_> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [ACCOUNTS_FILE]);
     }
 
     #[test]

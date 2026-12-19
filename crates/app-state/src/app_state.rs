@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -177,9 +178,6 @@ pub struct AppState {
     pub inline_video: Option<WebViewProfile>,
     /// Where this account's log, call reports and call dumps go.
     pub diagnostics: app_base::diagnostics::SessionDiagnostics,
-    /// One relaunch per session: the sync and realtime loops can both ask for one before
-    /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
-    relaunching: bool,
     /// The account was added while the app ran ("Add another account"): its email prompt
     /// offers Cancel, which closes it again. A first run has nothing to go back to.
     pub added_while_running: bool,
@@ -195,6 +193,8 @@ pub struct AppState {
     personal_image_cache: Option<Arc<store::ImageFileCache>>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
+    /// The personal realtime client's events; dropping it ends the client.
+    personal_realtime: Option<Task<()>>,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     pub sidebar: Sidebar,
@@ -481,7 +481,6 @@ impl AppState {
             task_dialog_host: None,
             inline_video: None,
             diagnostics: Default::default(),
-            relaunching: false,
             added_while_running: false,
             store,
             engine: None,
@@ -496,6 +495,7 @@ impl AppState {
             personal_session: None,
             personal_image_cache: None,
             personal_realtime_started: false,
+            personal_realtime: None,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             sidebar,
             selection: None,
@@ -1519,7 +1519,7 @@ impl AppState {
             return;
         }
         let log = self.diagnostics.clone();
-        cx.spawn(async move |this, cx| {
+        self.personal_realtime = Some(cx.spawn(async move |this, cx| {
             // The Trouter client is built with Tokio timers and sockets, so it has to start on
             // the network runtime. The GPUI executor only waits for the result.
             let started = app_base::runtime::spawn(async move {
@@ -1544,9 +1544,12 @@ impl AppState {
             while let Some(event) = realtime.recv().await {
                 match event {
                     RealtimeEvent::Presence(updates) => {
-                        let _ = this.update(cx, |state, cx| {
+                        let applied = this.update(cx, |state, cx| {
                             state.apply_personal_presence(updates, cx);
                         });
+                        if applied.is_err() {
+                            return;
+                        }
                     }
                     RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
                         log.record(format!(
@@ -1557,8 +1560,18 @@ impl AppState {
                     _ => {}
                 }
             }
-        })
-        .detach();
+        }));
+    }
+
+    /// Ends the personal realtime client for good: the account closes.
+    pub fn stop_personal_realtime(&mut self) {
+        self.personal_realtime_started = true;
+        self.personal_realtime = None;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_personal_realtime(&mut self, task: Task<()>) {
+        self.personal_realtime = Some(task);
     }
 
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
@@ -2267,13 +2280,13 @@ impl AppState {
             BackendEvent::SwitchToPersonal => {
                 self.diagnostics
                     .record("connection: switching to the personal Teams Free path");
-                self.relaunch_once(cx, "personal path");
+                self.relaunch_process(cx, "personal path");
             }
             BackendEvent::RetryWithoutOsSso => {
                 self.diagnostics.record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
-                self.relaunch_once(cx, "os sso refused");
+                self.relaunch_process(cx, "os sso refused");
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
@@ -2338,38 +2351,51 @@ impl AppState {
     }
 }
 
-impl AppState {
-    fn relaunch_once(&mut self, cx: &mut Context<Self>, reason: &'static str) {
-        if std::mem::replace(&mut self.relaunching, true) {
-            return;
-        }
-        self.relaunch_process(cx, reason);
-    }
+/// One relaunch per process, whichever account or guest org asks: the sync and realtime loops
+/// or two accounts can all ask before `cx.quit()` runs, and a second child would claim the
+/// single instance after its retry timeout and share caches and browser profiles with the first.
+static RELAUNCHING: AtomicBool = AtomicBool::new(false);
 
+/// Runs `spawn` for the first caller only; `None` for the others. After a failed spawn the next
+/// caller may try again.
+fn relaunch_once(spawn: impl FnOnce() -> std::io::Result<()>) -> Option<std::io::Result<()>> {
+    if RELAUNCHING.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    let spawned = spawn();
+    if spawned.is_err() {
+        RELAUNCHING.store(false, Ordering::Release);
+    }
+    Some(spawned)
+}
+
+impl AppState {
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever
     /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
     /// caller before this runs) and opens every listed account, instead of threading the
     /// target context through argv.
     fn relaunch_process(&self, cx: &mut Context<Self>, reason: &'static str) {
-        let Ok(executable) = std::env::current_exe() else {
-            return;
-        };
-        if let Some(browser) = &self.browser {
-            browser.stop();
-        }
-        let mut command = std::process::Command::new(executable);
-        if let Some(link) = self.pending_link_to_keep() {
-            command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
-        }
-        command.env(
-            app_base::updater::RELAUNCH_ENV,
-            std::process::id().to_string(),
-        );
-        match command.spawn() {
-            Ok(_) => cx.quit(),
-            Err(error) => self
+        let spawned = relaunch_once(|| {
+            let executable = std::env::current_exe()?;
+            if let Some(browser) = &self.browser {
+                browser.stop();
+            }
+            let mut command = std::process::Command::new(executable);
+            if let Some(link) = self.pending_link_to_keep() {
+                command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
+            }
+            command.env(
+                app_base::updater::RELAUNCH_ENV,
+                std::process::id().to_string(),
+            );
+            command.spawn().map(drop)
+        });
+        match spawned {
+            Some(Ok(())) => cx.quit(),
+            Some(Err(error)) => self
                 .diagnostics
                 .record(format!("could not relaunch for {reason}: {error}")),
+            None => {}
         }
     }
 }
@@ -2520,10 +2546,41 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
-    use super::{AppEvent, AppState, Mode, Selection, chat_title, selection_for, selection_title};
+    use super::{
+        AppEvent, AppState, Mode, RELAUNCHING, Selection, chat_title, relaunch_once, selection_for,
+        selection_title,
+    };
     use crate::backend::BackendEvent;
     use crate::data::Person;
     use store::Sidebar;
+
+    #[test]
+    fn only_one_relaunch_per_process_goes_through_and_a_failed_one_can_be_retried() {
+        let failed = relaunch_once(|| Err(std::io::Error::other("no binary")));
+        assert!(matches!(failed, Some(Err(_))));
+        let spawns = AtomicUsize::new(0);
+        let relaunched = std::thread::scope(|scope| {
+            let tasks: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        relaunch_once(|| {
+                            spawns.fetch_add(1, Ordering::SeqCst);
+                            Ok(())
+                        })
+                    })
+                })
+                .collect();
+            tasks
+                .into_iter()
+                .filter_map(|task| task.join().unwrap())
+                .count()
+        });
+        let after = relaunch_once(|| Ok(()));
+        RELAUNCHING.store(false, Ordering::SeqCst);
+        assert_eq!(relaunched, 1);
+        assert_eq!(spawns.load(Ordering::SeqCst), 1);
+        assert!(after.is_none());
+    }
 
     #[tokio::test]
     async fn a_section_change_fails_when_teams_refuses_it_or_the_save_is_dropped() {

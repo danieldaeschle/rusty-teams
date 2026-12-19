@@ -481,6 +481,11 @@ app_menu:
   menu_help: "帮助"
   menu_view: "视图"
   menu_window: "窗口"
+account_duplicate:
+  already_added: "已添加此帐户。"
+  go_to_account: "转到该帐户"
+  closed: "此帐户已添加。第二次登录已关闭，并将在下次启动时注销。"
+  closed_not_signed_out: "此帐户已添加。第二次登录已关闭。"
 sign_out:
   title: "要注销吗？"
   body: "%{app} 将重启并从此设备移除该帐户及其登录信息、缓存的聊天、草稿和应用设置。你的聊天仍保留在 Teams 中。"

@@ -481,6 +481,11 @@ app_menu:
   menu_help: "Pomoc"
   menu_view: "Widok"
   menu_window: "Okno"
+account_duplicate:
+  already_added: "To konto zostało już dodane."
+  go_to_account: "Przejdź do tego konta"
+  closed: "To konto zostało już dodane. Drugie logowanie zostało zamknięte i zostanie wylogowane przy następnym uruchomieniu."
+  closed_not_signed_out: "To konto zostało już dodane. Drugie logowanie zostało zamknięte."
 sign_out:
   title: "Wylogować się?"
   body: "%{app} uruchomi się ponownie i usunie to konto z tego urządzenia: logowanie, zapisane czaty, wersje robocze i ustawienia aplikacji. Twoje czaty zostają w Teams."

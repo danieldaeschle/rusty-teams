@@ -481,6 +481,11 @@ app_menu:
   menu_help: Yardım
   menu_view: Görünüm
   menu_window: Pencere
+account_duplicate:
+  already_added: "Bu hesap zaten eklendi."
+  go_to_account: "O hesaba git"
+  closed: "Bu hesap zaten eklenmişti. İkinci oturum açma kapatıldı ve bir sonraki başlangıçta oturumu kapatılacak."
+  closed_not_signed_out: "Bu hesap zaten eklenmişti. İkinci oturum açma kapatıldı."
 sign_out:
   title: Oturum kapatılsın mı?
   body: "%{app} yeniden başlar ve bu hesabı bu cihazdan kaldırır: oturum, önbelleğe alınmış sohbetler, taslaklar ve uygulama ayarları. Sohbetleriniz Teams'te kalır."

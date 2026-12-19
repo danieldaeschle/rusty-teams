@@ -43,14 +43,14 @@ const LOGIN_PROMPT_INTERVAL: Duration = Duration::from_secs(600);
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 800;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HostConfig {
     pub user_data_folder: PathBuf,
     /// OS single sign-on for the sign-in webview. Off once a consumer token was refused, so the
     /// account picker shows instead of the Windows account signing in again.
     pub os_sso: bool,
     pub window_title: String,
-    pub log: fn(&str),
+    pub log: Arc<dyn Fn(&str) + Send + Sync>,
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
     pub apps: &'static [App],
 }
@@ -78,6 +78,8 @@ pub(crate) struct Shared {
     sleep_blocker: Cell<Option<&'static str>>,
     calls: RefCell<CallTally>,
     busy_checks: Cell<u32>,
+    /// `shut_down` ran: views still being created close again and no request runs.
+    shut_down: Cell<bool>,
 }
 
 thread_local! {
@@ -152,6 +154,7 @@ fn run(
         sleep_blocker: Cell::new(None),
         calls: RefCell::new(CallTally::default()),
         busy_checks: Cell::new(0),
+        shut_down: Cell::new(false),
     });
     SHARED.with(|slot| *slot.borrow_mut() = Some(shared.clone()));
     load(&shared);
@@ -199,7 +202,13 @@ fn create_windows(title: &str, apps: &[App]) -> windows::core::Result<HashMap<Ap
 }
 
 fn load(shared: &Rc<Shared>) {
-    match create_views(shared, |app| app.start_url(false)) {
+    let created = create_views(shared, |app| app.start_url(false));
+    if shared.shut_down.get() {
+        // The creation pumped messages and may have taken the quit message.
+        unsafe { PostQuitMessage(0) };
+        return;
+    }
+    match created {
         Ok(()) => shared.state.send_modify(|state| {
             state.ready = true;
             state.failure = None;
@@ -279,6 +288,14 @@ fn create_view(
         }),
         Box::new(move |code, controller| {
             code?;
+            if shared().is_some_and(|shared| shared.shut_down.get()) {
+                if let Some(controller) = controller {
+                    unsafe {
+                        let _ = controller.Close();
+                    }
+                }
+                return Ok(());
+            }
             let _ = sender.send(controller);
             Ok(())
         }),
@@ -489,6 +506,9 @@ fn current_url(shared: &Shared, app: App) -> String {
 }
 
 fn drain(shared: &Rc<Shared>) {
+    if shared.shut_down.get() {
+        return;
+    }
     while let Ok(request) = shared.requests.try_recv() {
         match request {
             UiRequest::Call { app, command } => call(shared, app, command),
@@ -508,8 +528,32 @@ fn drain(shared: &Rc<Shared>) {
                 host_dialog::open(shared, id, spec, events)
             }
             UiRequest::Dialog { id, command } => host_dialog::run(shared, id, command),
+            UiRequest::Shutdown => return shut_down(shared),
         }
     }
+}
+
+/// Closes the views and windows and ends the message loop, so the thread and WebView2 exit.
+fn shut_down(shared: &Rc<Shared>) {
+    shared.shut_down.set(true);
+    host_dialog::close_all(shared);
+    let views: Vec<View> = shared
+        .views
+        .borrow_mut()
+        .drain()
+        .map(|(_, view)| view)
+        .collect();
+    for view in views {
+        unsafe {
+            let _ = view.controller.Close();
+        }
+    }
+    for window in shared.windows.values() {
+        unsafe {
+            let _ = DestroyWindow(*window);
+        }
+    }
+    unsafe { PostQuitMessage(0) };
 }
 
 fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {

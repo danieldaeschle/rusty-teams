@@ -49,10 +49,7 @@ pub fn start(
     log: SessionDiagnostics,
 ) -> mpsc::UnboundedSender<LinkSignal> {
     let (signals, receiver) = mpsc::unbounded_channel();
-    let (sender, unregisters) = mpsc::unbounded_channel();
-    if let Ok(mut senders) = unregister.0.lock() {
-        senders.push(sender);
-    }
+    let unregisters = unregister.add_link();
     let link = Link::new(PresenceService::new(session), activity, resend, log);
     tokio::spawn(link.run(receiver, unregisters));
     signals
@@ -61,28 +58,77 @@ pub fn start(
 /// Unregisters the presence endpoints of a session's orgs when the app quits. Empty until an
 /// org's presence link starts.
 #[derive(Clone, Default)]
-pub struct Unregister(Arc<Mutex<Vec<mpsc::UnboundedSender<oneshot::Sender<()>>>>>);
+pub struct Unregister(Arc<Mutex<Links>>);
+
+type UnregisterSender = mpsc::UnboundedSender<oneshot::Sender<()>>;
+
+#[derive(Default)]
+struct Links {
+    senders: Vec<UnregisterSender>,
+    accounts: Vec<Unregister>,
+}
 
 impl Unregister {
+    /// One more link: its unregister requests arrive here, each answered once it is done.
+    pub fn add_link(&self) -> mpsc::UnboundedReceiver<oneshot::Sender<()>> {
+        let (sender, unregisters) = mpsc::unbounded_channel();
+        if let Ok(mut links) = self.0.lock() {
+            links.senders.push(sender);
+        }
+        unregisters
+    }
+
+    /// An account's own links: [`Self::on_account_closed`] unregisters only them, and this one
+    /// still unregisters them when the app quits.
+    pub fn for_account(&self) -> Unregister {
+        let account = Unregister::default();
+        if let Ok(mut links) = self.0.lock() {
+            links.accounts.push(account.clone());
+        }
+        account
+    }
+
     /// Gives up after `timeout` so quitting is never held back.
     pub fn on_exit(&self, timeout: Duration) {
-        let senders = match self.0.lock() {
-            Ok(senders) => senders.clone(),
-            Err(_) => return,
-        };
-        let finished: Vec<_> = senders
-            .iter()
-            .filter_map(|unregister| {
-                let (done, finished) = oneshot::channel();
-                unregister.send(done).ok().map(|()| finished)
-            })
-            .collect();
+        let finished = self.ask(false);
         if finished.is_empty() {
             return;
         }
         let _ = crate::runtime::handle().block_on(async move {
             tokio::time::timeout(timeout, futures_util::future::join_all(finished)).await
         });
+    }
+
+    /// Unregisters the links once, before the account's sync stops; the app quitting later
+    /// leaves them alone. Gives up after `timeout`.
+    pub async fn on_account_closed(&self, timeout: Duration) {
+        let finished = self.ask(true);
+        if finished.is_empty() {
+            return;
+        }
+        let _ = tokio::time::timeout(timeout, futures_util::future::join_all(finished)).await;
+    }
+
+    fn ask(&self, forget: bool) -> Vec<oneshot::Receiver<()>> {
+        self.senders(forget)
+            .iter()
+            .filter_map(|unregister| {
+                let (done, finished) = oneshot::channel();
+                unregister.send(done).ok().map(|()| finished)
+            })
+            .collect()
+    }
+
+    fn senders(&self, forget: bool) -> Vec<UnregisterSender> {
+        let (mut senders, accounts) = match self.0.lock() {
+            Ok(mut links) if forget => (std::mem::take(&mut links.senders), Vec::new()),
+            Ok(links) => (links.senders.clone(), links.accounts.clone()),
+            Err(_) => return Vec::new(),
+        };
+        for account in accounts {
+            senders.extend(account.senders(false));
+        }
+        senders
     }
 }
 
@@ -299,6 +345,38 @@ mod tests {
         let started = std::time::Instant::now();
         Unregister::default().on_exit(Duration::from_secs(5));
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    fn counted_link(unregister: &Unregister) -> Arc<std::sync::atomic::AtomicUsize> {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut unregisters = unregister.add_link();
+        let counted = count.clone();
+        crate::runtime::handle().spawn(async move {
+            while let Some(done) = unregisters.recv().await {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = done.send(());
+            }
+        });
+        count
+    }
+
+    #[test]
+    fn a_closed_account_unregisters_once_and_quitting_unregisters_each_other_account_once() {
+        use std::sync::atomic::Ordering;
+        let all = Unregister::default();
+        let (work, school) = (all.for_account(), all.for_account());
+        let (work_home, work_guest) = (counted_link(&work), counted_link(&work));
+        let school_home = counted_link(&school);
+
+        crate::runtime::handle().block_on(work.on_account_closed(Duration::from_secs(5)));
+        assert_eq!(work_home.load(Ordering::SeqCst), 1);
+        assert_eq!(work_guest.load(Ordering::SeqCst), 1);
+        assert_eq!(school_home.load(Ordering::SeqCst), 0);
+
+        all.on_exit(Duration::from_secs(5));
+        assert_eq!(work_home.load(Ordering::SeqCst), 1);
+        assert_eq!(work_guest.load(Ordering::SeqCst), 1);
+        assert_eq!(school_home.load(Ordering::SeqCst), 1);
     }
 
     type Sent = Arc<Mutex<Vec<(Method, String, Option<String>)>>>;

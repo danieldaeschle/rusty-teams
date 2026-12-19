@@ -9,7 +9,6 @@ use chrono::Utc;
 
 const KEEP_CALL_REPORTS: usize = 3;
 const DIAGNOSTICS_NAME: &str = app_base::diagnostics::DIAGNOSTICS_FILE;
-const PROCESS_NAME: &str = app_base::diagnostics::PROCESS_FILE;
 const CRASH_NAME: &str = "crash.log";
 const TIMELINE_NAME: &str = "last-call-timeline.log";
 const DIAGNOSTICS_MERGE_CAP: u64 = 1024 * 1024;
@@ -21,8 +20,9 @@ pub struct SupportBundle {
     pub folder_name: String,
 }
 
-/// A bundle of one account: its own log, call reports and last call timeline, with the process log
-/// and crash log, which hold no account's data.
+/// A bundle of one account: its own log, call reports and last call timeline, with the crash log.
+/// The process-wide log is left out: it mixes the loaded accounts' lines and says which is whose
+/// nowhere, so any of it could be another account's.
 pub fn write_support_bundle(
     session: &SessionDiagnostics,
     client: &ClientInfo,
@@ -39,10 +39,6 @@ pub fn write_support_bundle(
     write_scrubbed_text(
         &session.read_merged(DIAGNOSTICS_MERGE_CAP),
         &directory.join(DIAGNOSTICS_NAME),
-    )?;
-    write_scrubbed_text(
-        &app_base::diagnostics::read_merged(DIAGNOSTICS_MERGE_CAP),
-        &directory.join(PROCESS_NAME),
     )?;
     write_scrubbed_text(
         &app_base::crash_log::read_merged(CRASH_MERGE_CAP),
@@ -175,6 +171,33 @@ mod tests {
         );
         assert!(!bundle.directory.join("store.db").exists());
         assert!(bundle.directory.join("README.md").is_file());
+    }
+
+    #[test]
+    fn support_bundle_leaves_out_the_process_log_of_every_account() {
+        let root = tempdir().unwrap();
+        let data = root.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join(DIAGNOSTICS_NAME), "line of the Contoso account\n").unwrap();
+        let process = app_base::diagnostics::PROCESS_FILE;
+        fs::write(data.join(process), "line of the Fabrikam account\n").unwrap();
+        let reports = root.path().join("call-reports");
+
+        let bundle = write_support_bundle(
+            &SessionDiagnostics::in_folder(data.clone()),
+            &sample_client(),
+            &reports,
+        )
+        .unwrap();
+
+        assert!(!bundle.directory.join(process).exists());
+        let bundled: String = fs::read_dir(&bundle.directory)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| fs::read_to_string(entry.path()).ok())
+            .collect();
+        assert!(bundled.contains("Contoso"));
+        assert!(!bundled.contains("Fabrikam"));
     }
 
     #[test]

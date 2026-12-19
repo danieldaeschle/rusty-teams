@@ -104,6 +104,7 @@ pub struct CallLauncher {
     starts: Arc<Starts>,
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
+    task: std::sync::OnceLock<tokio::task::AbortHandle>,
 }
 
 impl CallLauncher {
@@ -118,11 +119,12 @@ impl CallLauncher {
             starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
+            task: std::sync::OnceLock::new(),
         });
         let running = launcher.clone();
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
         let sessions = Arc::new(OnceCell::new());
-        crate::runtime::handle().spawn(async move {
+        let task = crate::runtime::handle().spawn(async move {
             let (engine, mut events) = start_with_retry(
                 &diagnostics,
                 || {
@@ -147,7 +149,24 @@ impl CallLauncher {
                 on_event(event);
             }
         });
+        let _ = launcher.task.set(task.abort_handle());
         launcher
+    }
+
+    /// Stops starting the call engine, and stops the engine once it runs: no rings, no
+    /// registration. For an account that closes; calls cannot start on it again.
+    pub fn stop(&self) {
+        if let Some(task) = self.task.get() {
+            task.abort();
+        }
+        if let Some(engine) = self.engine.send_replace(None) {
+            crate::runtime::handle().spawn(async move { engine.stop().await });
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.task.get().is_some_and(|task| task.is_finished())
     }
 
     fn engine(&self) -> Option<CallEngine> {

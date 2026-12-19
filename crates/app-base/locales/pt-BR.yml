@@ -333,6 +333,11 @@ app_menu:
   help: "Ajuda do %{app}"
   collect_support_files: Coletar Arquivos de Suporte
   check_for_updates: Verificar Atualizações…
+account_duplicate:
+  already_added: "Esta conta já foi adicionada."
+  go_to_account: "Ir para essa conta"
+  closed: "Esta conta já tinha sido adicionada. O segundo login foi fechado e será desconectado na próxima inicialização."
+  closed_not_signed_out: "Esta conta já tinha sido adicionada. O segundo login foi fechado."
 sign_out:
   title: "Sair?"
   body: "%{app} será reiniciado e removerá esta conta deste dispositivo: o login, chats em cache, rascunhos e configurações do app. Seus chats permanecem no Teams."
