@@ -2302,6 +2302,46 @@ two https://c.d"
         }
     }
 
+    fn image_item() -> gpui_kit::ClipboardItem {
+        gpui_kit::ClipboardItem {
+            entries: vec![gpui_kit::ClipboardEntry::Image(
+                gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png_bytes(2)),
+            )],
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_message_waits_for_a_picture_still_reading_the_clipboard(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("see this");
+        let composer = typist.composer.clone();
+        let item = image_item();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.paste(&item, window, cx);
+                assert!(!composer.can_send(cx), "sent before the picture was in");
+            });
+        });
+        typist.cx.run_until_parked();
+        assert!(typist.cx.update(|cx| composer.read(cx).can_send(cx)));
+        assert_eq!(typist.outgoing().images.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_switch_does_not_leave_the_message_waiting(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let item = image_item();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.paste(&item, window, cx);
+                composer.set_conversation("chat-b", window, cx);
+            });
+        });
+        typist.type_text("hello");
+        assert!(typist.cx.update(|cx| composer.read(cx).can_send(cx)));
+    }
+
     #[gpui_kit::test]
     fn a_copied_picture_with_html_stays_a_picture(cx: &mut TestAppContext) {
         let mut typist = typist(cx);

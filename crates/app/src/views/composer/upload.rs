@@ -343,6 +343,8 @@ impl Composer {
             self.add_pasted_image(pasted, window, cx);
             return;
         }
+        self.image_paste = true;
+        cx.notify();
         let earlier = self.paste.take();
         self.paste = Some(cx.spawn_in(window, async move |this, cx| {
             if let Some(earlier) = earlier {
@@ -353,6 +355,8 @@ impl Composer {
                 .spawn(async { (clipboard_html(), clipboard_text()) })
                 .await;
             this.update_in(cx, |this, window, cx| {
+                this.image_paste = false;
+                cx.notify();
                 let markdown_mode = this.app.read(cx).markdown_mode;
                 let html = html
                     .as_deref()

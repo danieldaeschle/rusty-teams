@@ -238,6 +238,9 @@ pub struct Composer {
     paste_hint: Option<Task<()>>,
     /// The clipboard HTML read of a paste in progress; dropped when the draft is replaced.
     paste: Option<Task<()>>,
+    /// An image paste is still reading the clipboard to see whether its text is the paste. Until
+    /// it knows, the picture is not in the tray yet, so the message waits for it.
+    image_paste: bool,
     copied: Option<(String, Vec<DraftLine>)>,
     toolbar_dismissed: Option<Range<usize>>,
     mouse_selecting: bool,
@@ -400,6 +403,7 @@ impl Composer {
             pasted_markdown: None,
             paste_hint: None,
             paste: None,
+            image_paste: false,
             copied: None,
             toolbar_dismissed: None,
             mouse_selecting: false,
@@ -742,6 +746,7 @@ impl Composer {
         self.pasted_markdown = None;
         self.paste_hint = None;
         self.paste = None;
+        self.image_paste = false;
         self.link_editor = None;
         self.toolbar_dismissed = None;
         self.pending_anchors.clear();
@@ -1295,7 +1300,7 @@ impl Composer {
         if self.editing.is_some() {
             return has_text;
         }
-        (has_text || self.has_attachments(cx)) && !self.tray.blocks_send()
+        (has_text || self.has_attachments(cx)) && !self.tray.blocks_send() && !self.image_paste
     }
 
     fn has_attachments(&self, cx: &App) -> bool {
