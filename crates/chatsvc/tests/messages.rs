@@ -514,3 +514,118 @@ async fn cards_go_to_the_cards_property_of_the_post() {
     );
     assert_eq!(requests[1].body.as_ref().unwrap()["cards"], "[]");
 }
+
+struct ReplyMock {
+    status: u16,
+    body: Value,
+}
+
+impl chatsvc::messages::MessageTransport for &ReplyMock {
+    async fn send(&self, _request: Request) -> Result<ApiResponse> {
+        Ok(ApiResponse {
+            status: self.status,
+            body: self.body.clone(),
+            retry_after: None,
+        })
+    }
+}
+
+async fn post_with(status: u16, body: Value) -> Result<String> {
+    let mock = ReplyMock { status, body };
+    Messages::with_transport(&mock, "emea")
+        .post_message(
+            &ConversationRef::chat("19:a@thread.v2"),
+            "<p>hi</p>",
+            "Daniel",
+            &serde_json::json!({}),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn post_message_reads_alternate_id_fields() {
+    for (key, value, expected) in [
+        (
+            "originalArrivalTime",
+            serde_json::json!(1727203440000u64),
+            "1727203440000",
+        ),
+        (
+            "ORIGINALARRIVALTIME",
+            serde_json::json!("1727203440001"),
+            "1727203440001",
+        ),
+        ("ID", serde_json::json!("1727203440002"), "1727203440002"),
+        (
+            "MessageId",
+            serde_json::json!(1727203440003u64),
+            "1727203440003",
+        ),
+    ] {
+        let body = serde_json::json!({ key: value });
+        assert_eq!(post_with(201, body).await.unwrap(), expected, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn post_message_reads_the_id_from_a_created_location_header() {
+    let body = serde_json::json!({
+        "location": "https://teams.cloud.microsoft/api/chatsvc/amer/v1/users/ME/conversations/19%3Aa%40thread.v2/messages/1727203440000?x=1"
+    });
+    assert_eq!(post_with(201, body).await.unwrap(), "1727203440000");
+}
+
+#[tokio::test]
+async fn post_message_ignores_a_location_that_is_not_a_message() {
+    for (status, body) in [
+        (
+            201,
+            serde_json::json!({"location": "https://teams.cloud.microsoft/"}),
+        ),
+        (
+            201,
+            serde_json::json!({"location": "https://teams.cloud.microsoft/messages"}),
+        ),
+        (
+            200,
+            serde_json::json!({"location": "https://teams.cloud.microsoft/messages/1727203440000"}),
+        ),
+    ] {
+        let error = post_with(status, body).await.unwrap_err();
+        assert!(
+            matches!(error, Error::UnexpectedAnswer(_)),
+            "{status}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn post_message_reports_the_status_and_shape_of_a_malformed_answer() {
+    let body = serde_json::json!({
+        "_metadata": {"type": "x"},
+        "messages": [{"content": "private message text"}],
+        "tenantId": "t"
+    });
+    let error = post_with(200, body).await.unwrap_err();
+    let Error::UnexpectedAnswer(message) = error else {
+        panic!("expected UnexpectedAnswer, got {error:?}");
+    };
+    assert!(message.contains("HTTP 200"), "{message}");
+    assert!(
+        message.contains("keys [_metadata, messages, tenantId]"),
+        "{message}"
+    );
+    assert!(!message.contains("private message text"), "{message}");
+}
+
+#[tokio::test]
+async fn post_message_reports_a_redirect_instead_of_a_missing_id() {
+    let body = serde_json::json!({
+        "location": "https://teams.cloud.microsoft/api/chatsvc/amer/v1/users/ME/conversations/19%3Aa%40thread.v2/messages"
+    });
+    let error = post_with(302, body).await.unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Session(session::Error::Api { status: 302, .. })
+    ));
+}

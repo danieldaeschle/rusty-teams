@@ -1,5 +1,5 @@
 use crate::i18n::{tr, tr_with};
-use crate::views::image_memory::{bounded, preview};
+use crate::views::image_memory::{bounded, cached_image, preview};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::POPUP_PRIORITY;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{h_flex, menu::PopupMenu, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,12 +15,16 @@ use gpui_kit::*;
 use image::{Frame, ImageReader};
 use teams_core::ImageRef;
 
+mod picture_file;
+
+use self::picture_file::OpenFile;
+pub use self::picture_file::{PICTURE_FOLDER, remove_opened_pictures};
 use super::avatar::person_avatar;
 use super::image_menu::{ImageMenuActions, fill_image_menu};
 use super::shortcuts::{ZoomIn, ZoomOut, ZoomReset};
 use super::widgets::symbol;
 use crate::app_state::AppState;
-use crate::data::Directory;
+use crate::data::{Directory, ImageEntry};
 use crate::downloads;
 use crate::image_clipboard::ClipboardImage;
 use crate::image_view_gallery::{GalleryItem, ViewerRequest};
@@ -55,6 +60,9 @@ const WHEEL_LINE_HEIGHT: f32 = 20.;
 pub(super) const BACKDROP: u32 = 0x080809fc;
 const DISABLED_OPACITY: f32 = 0.35;
 const NOTICE_DURATION: Duration = Duration::from_secs(2);
+
+const IMAGE_VIEWER_BROWSER_TAG: &str = "image-viewer/refusal/open";
+const IMAGE_VIEWER_DOWNLOAD_TAG: &str = "image-viewer/refusal/download";
 
 pub enum ImageViewerEvent {
     Close,
@@ -95,6 +103,8 @@ pub struct ImageViewer {
     items: Vec<GalleryItem>,
     /// Per item, the full-resolution view fetched when it is opened; messages carry a compressed one.
     full_sizes: Vec<Option<ImageRef>>,
+    /// Set when the only item is a picture file, whose full size does not come from the image cache.
+    file: Option<OpenFile>,
     index: usize,
     scale: Option<f32>,
     pan: Pair,
@@ -283,7 +293,9 @@ impl ImageViewer {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let observation = cx.observe(&app, |_, _, cx| cx.notify());
+        let file = request.file.map(|file| OpenFile::open(file, &app, cx));
         let mut viewer = ImageViewer {
+            file,
             app,
             conversation_id: request.conversation_id,
             conversation_title: request.conversation_title,
@@ -348,7 +360,8 @@ impl ImageViewer {
             .iter()
             .map(|item| item.image.clone())
             .chain(full_size)
-            .filter(|image| directory.image(&image.url).is_none())
+            // A file without a thumbnail has no url here.
+            .filter(|image| !image.url.is_empty() && directory.image(&image.url).is_none())
             .collect();
         if !missing.is_empty() {
             self.app
@@ -383,36 +396,61 @@ impl ImageViewer {
             .is_some_and(|item| self.app.read(cx).directory.image_failed(&item.image.url))
     }
 
-    /// Cache key of what is drawn for the current picture: its full-size view once downloaded, until then the inline one.
-    fn shown_key(&self, cx: &App) -> Option<&str> {
+    /// What is drawn for the current picture, with its key: the full-size view once downloaded, until then the inline one.
+    fn shown_entry<'a>(&'a self, cx: &'a App) -> Option<(&'a str, &'a ImageEntry)> {
         let item = self.current()?;
+        if let Some(file) = &self.file {
+            if file.refusal().is_some() {
+                return None;
+            }
+            if let Some(shown) = file.shown() {
+                return Some(shown);
+            }
+        }
         let directory = &self.app.read(cx).directory;
-        let full_size = self
-            .full_sizes
+        let cached = |image: &'a ImageRef| Some((image.url.as_str(), directory.image(&image.url)?));
+        self.full_sizes
             .get(self.index)
             .and_then(Option::as_ref)
-            .map(|full| full.url.as_str())
-            .filter(|url| directory.image(url).is_some());
-        Some(full_size.unwrap_or(item.image.url.as_str()))
+            .and_then(cached)
+            .or_else(|| cached(&item.image))
     }
 
     fn current_path(&self, cx: &App) -> Option<PathBuf> {
-        let entry = self.app.read(cx).directory.image(self.shown_key(cx)?)?;
-        Some(entry.path.clone())
+        Some(self.shown_entry(cx)?.1.path.clone())
+    }
+
+    /// The file to hand out: a picture file as it was downloaded, not the copy turned upright.
+    fn original_path(&self, cx: &App) -> Option<PathBuf> {
+        let original = self.file.as_ref().and_then(OpenFile::original);
+        original.map_or_else(|| self.current_path(cx), |path| Some(path.to_path_buf()))
+    }
+
+    /// Only the thumbnail of the picture file is there yet.
+    fn file_loading(&self) -> bool {
+        self.file.as_ref().is_some_and(OpenFile::loading)
+    }
+
+    /// Why the picture can't be copied or saved right now.
+    fn not_ready(&self) -> Option<String> {
+        if self.file_loading() {
+            Some(tr("image_viewer.loading"))
+        } else if self.rotation_pending() {
+            Some(tr("image_viewer.rotating"))
+        } else {
+            None
+        }
     }
 
     /// Keeps the zoom and rotation when the full-size view replaces the inline one under them.
     fn follow_full_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.shown_key(cx).map(str::to_owned) else {
+        let Some((key, size)) = self
+            .shown_entry(cx)
+            .map(|(key, entry)| (key.to_owned(), entry.size))
+        else {
             self.shown = None;
             return;
         };
-        let size = self
-            .app
-            .read(cx)
-            .directory
-            .image(&key)
-            .and_then(|entry| entry.size);
         let previous = self.shown.replace(Shown {
             index: self.index,
             key: key.clone(),
@@ -448,7 +486,7 @@ impl ImageViewer {
 
     fn layout(&self, window: &Window, cx: &App) -> Option<Layout> {
         let item = self.current()?;
-        let entry = self.app.read(cx).directory.image(self.shown_key(cx)?)?;
+        let (_, entry) = self.shown_entry(cx)?;
         let stage = Self::stage_size(window);
         let declared = item.image.width.zip(item.image.height);
         let source = entry
@@ -683,8 +721,8 @@ impl ImageViewer {
         let Some(path) = self.current_path(cx) else {
             return;
         };
-        if self.rotation_pending() {
-            self.show_notice(tr("image_viewer.rotating"), cx);
+        if let Some(reason) = self.not_ready() {
+            self.show_notice(reason, cx);
             return;
         }
         let quarter_turns = self.quarter_turns;
@@ -711,14 +749,21 @@ impl ImageViewer {
     }
 
     fn save_as(&mut self, cx: &mut Context<Self>) {
-        let Some(source) = self.current_path(cx) else {
+        let quarter_turns = self.quarter_turns;
+        let source = if quarter_turns == 0 {
+            self.original_path(cx)
+        } else {
+            self.current_path(cx)
+        };
+        let Some(source) = source else {
             return;
         };
-        if self.rotation_pending() {
-            self.show_notice(tr("image_viewer.rotating"), cx);
+        if let Some(reason) = self.not_ready() {
+            self.show_notice(reason, cx);
             return;
         }
-        let quarter_turns = self.quarter_turns;
+        // The viewer may be closed while the save dialog is still open.
+        let folder = self.file.as_ref().and_then(OpenFile::folder);
         cx.spawn(async move |this, cx| {
             let name_source = source.clone();
             let name = cx
@@ -737,6 +782,7 @@ impl ImageViewer {
                     write_image(&source, &target, quarter_turns).map(|_| target)
                 })
                 .await;
+            drop(folder);
             this.update(cx, |this, cx| match written {
                 Ok(target) => {
                     let name = target
@@ -768,9 +814,17 @@ impl ImageViewer {
     }
 
     fn open_externally(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = self.current_path(cx) {
-            cx.open_with_system(&path);
+        let Some(path) = self.original_path(cx) else {
+            return;
+        };
+        if self.file_loading() {
+            self.show_notice(tr("image_viewer.loading"), cx);
+            return;
         }
+        if let Some(file) = &self.file {
+            file.keep_on_disk();
+        }
+        cx.open_with_system(&path);
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -808,7 +862,10 @@ impl ImageViewer {
         let item = self.current();
         let author = item.map(|item| item.author.clone()).unwrap_or_default();
         let subtitle = item
-            .map(|item| format!("{} \u{b7} {}", item.time, self.conversation_title))
+            .map(|item| match item.time.as_str() {
+                "" => self.conversation_title.clone(),
+                time => format!("{time} \u{b7} {}", self.conversation_title),
+            })
             .unwrap_or_default();
         let sender_id = item.and_then(|item| item.sender_id.clone());
         let can_zoom_out = layout.is_some_and(|layout| layout.scale > layout.fit);
@@ -817,6 +874,8 @@ impl ImageViewer {
             .map(|layout| percent_label(layout.scale))
             .unwrap_or_default();
         let loaded = layout.is_some();
+        let complete = loaded && !self.file_loading();
+        let has_message = item.is_some_and(|item| !item.message_key.is_empty());
         h_flex()
             .id("viewer-header")
             .absolute()
@@ -876,23 +935,25 @@ impl ImageViewer {
                         "viewer-copy",
                         "content_copy",
                         tr("image_viewer.copy_image"),
-                        loaded,
+                        complete,
                         cx.listener(|this, _, _, cx| this.copy_image(cx)),
                     ))
                     .child(control_button(
                         "viewer-save",
                         "download",
                         tr("image_viewer.save_as"),
-                        loaded,
+                        complete,
                         cx.listener(|this, _, _, cx| this.save_as(cx)),
                     ))
-                    .child(control_button(
-                        "viewer-forward",
-                        "forward",
-                        tr("image_viewer.forward"),
-                        true,
-                        cx.listener(|this, _, _, cx| this.forward(cx)),
-                    ))
+                    .when(has_message, |buttons| {
+                        buttons.child(control_button(
+                            "viewer-forward",
+                            "forward",
+                            tr("image_viewer.forward"),
+                            true,
+                            cx.listener(|this, _, _, cx| this.forward(cx)),
+                        ))
+                    })
                     .child(control_button(
                         "viewer-fullscreen",
                         "fullscreen",
@@ -904,7 +965,7 @@ impl ImageViewer {
                         "viewer-open",
                         "open_in_new",
                         tr("image_viewer.open_photos"),
-                        loaded,
+                        complete,
                         cx.listener(|this, _, _, cx| this.open_externally(cx)),
                     ))
                     .child(control_button(
@@ -949,12 +1010,22 @@ impl ImageViewer {
             }))
     }
 
+    /// The inline picture, as long as the full-size view over it is still being decoded.
+    fn underlay(&self, full_size: &ImageSource, cx: &App) -> Option<PathBuf> {
+        if self.quarter_turns != 0 || cached_image(full_size, cx).is_some() {
+            return None;
+        }
+        let url = &self.current()?.image.url;
+        let inline = self.app.read(cx).directory.image(url)?.path.clone();
+        (self.current_path(cx).as_ref() != Some(&inline)).then_some(inline)
+    }
+
     fn picture(&self, layout: Layout, cx: &mut Context<Self>) -> AnyElement {
         let display = display_size(layout.source, layout.scale);
         let origin = image_origin(display, layout.stage, layout.pan);
-        if self.current().is_none() {
+        let Some(key) = self.shown_entry(cx).map(|(key, _)| key.to_owned()) else {
             return div().into_any_element();
-        }
+        };
         let source: Option<ImageSource> = if self.quarter_turns == 0 {
             self.current_path(cx).map(Into::into)
         } else {
@@ -964,6 +1035,7 @@ impl ImageViewer {
         let Some(source) = source else {
             return loading_placeholder();
         };
+        let underlay = self.underlay(&source, cx);
         div()
             .id("viewer-picture")
             .absolute()
@@ -971,7 +1043,22 @@ impl ImageViewer {
             .top(px(origin.1))
             .w(px(display.0))
             .h(px(display.1))
-            .child(img(bounded(source)).size_full().object_fit(ObjectFit::Fill))
+            .when_some(underlay, |picture, path| {
+                picture.child(
+                    img(bounded(path))
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                )
+            })
+            .child(
+                img(bounded(source))
+                    // GPUI plays an animation only with an id.
+                    .id(ElementId::Name(key.into()))
+                    .size_full()
+                    .object_fit(ObjectFit::Fill),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -992,6 +1079,38 @@ impl ImageViewer {
                     this.toggle_zoom(event.position(), window, cx);
                 }
             }))
+            .into_any_element()
+    }
+
+    /// Why a picture file can't be shown, with the other ways to get at it. Both close the viewer.
+    fn refusal_view(reason: String, file: &OpenFile, cx: &Context<Self>) -> AnyElement {
+        let (url, download) = (file.card_url.clone(), file.download.clone());
+        status_placeholder(reason)
+            .child(
+                h_flex()
+                    .pt(px(6.))
+                    .gap(px(8.))
+                    .child(
+                        Button::new("viewer-open-in-browser")
+                            .debug_selector(|| IMAGE_VIEWER_BROWSER_TAG.into())
+                            .label(tr("text_viewer.open_in_browser"))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(ImageViewerEvent::Close);
+                                app_base::open_link::open_url(cx, &url);
+                            })),
+                    )
+                    .child(
+                        Button::new("viewer-download")
+                            .debug_selector(|| IMAGE_VIEWER_DOWNLOAD_TAG.into())
+                            .label(tr("text_viewer.download"))
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                cx.stop_propagation();
+                                cx.emit(ImageViewerEvent::Close);
+                                download(window, cx);
+                            })),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -1073,6 +1192,7 @@ impl ImageViewer {
             .read(cx)
             .directory
             .image(&item.image.url)
+            .or_else(|| Some(self.file.as_ref()?.shown()?.1))
             .map(|entry| entry.path.clone());
         div()
             .id(ElementId::Name(format!("viewer-thumbnail-{index}").into()))
@@ -1127,6 +1247,7 @@ impl ImageViewer {
         let status = self
             .notice
             .clone()
+            .or_else(|| self.file_loading().then(|| tr("image_viewer.loading")))
             .unwrap_or_else(|| counter_label(self.index, self.items.len()));
         v_flex()
             .id("viewer-footer")
@@ -1170,7 +1291,7 @@ impl ImageViewer {
     }
 }
 
-fn status_placeholder(text: String) -> AnyElement {
+fn status_placeholder(text: String) -> Div {
     v_flex()
         .size_full()
         .gap(px(6.))
@@ -1183,11 +1304,10 @@ fn status_placeholder(text: String) -> AnyElement {
                 .text_color(white().opacity(0.6))
                 .child(text),
         )
-        .into_any_element()
 }
 
 fn loading_placeholder() -> AnyElement {
-    status_placeholder(tr("image_viewer.loading"))
+    status_placeholder(tr("image_viewer.loading")).into_any_element()
 }
 
 impl Render for ImageViewer {
@@ -1197,10 +1317,16 @@ impl Render for ImageViewer {
         let stage = Self::stage_size(window);
         let has_previous = self.index > 0;
         let has_next = self.index + 1 < self.items.len();
-        let picture = match layout {
-            Some(layout) => self.picture(layout, cx),
-            None if self.current_failed(cx) => status_placeholder(tr("image_viewer.unavailable")),
-            None => loading_placeholder(),
+        let picture = match (layout, &self.file) {
+            (Some(layout), _) => self.picture(layout, cx),
+            (None, Some(file)) => match file.refusal() {
+                Some(reason) => Self::refusal_view(reason.to_owned(), file, cx),
+                None => loading_placeholder(),
+            },
+            (None, None) if self.current_failed(cx) => {
+                status_placeholder(tr("image_viewer.unavailable")).into_any_element()
+            }
+            (None, None) => loading_placeholder(),
         };
         let header = self.header(layout, window, cx);
         let footer = self.footer(window, cx);
@@ -1299,15 +1425,20 @@ mod tests {
         use gpui_kit::{
             AnyWindowHandle, AppContext as _, Bounds, ClipboardEntry, Entity, InputEvent as _,
             Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Point, TestAppContext,
-            WindowBounds, WindowOptions, point, px, size,
+            VisualTestContext, WindowBounds, WindowOptions, point, px, size,
         };
         use store::Store;
-        use teams_core::ImageRef;
+        use teams_core::{FileCard, FileKind, ImageRef};
 
-        use super::super::{FOOTER_HEIGHT, HEADER_HEIGHT, ImageViewer, ImageViewerEvent};
+        use super::super::{
+            FOOTER_HEIGHT, HEADER_HEIGHT, IMAGE_VIEWER_BROWSER_TAG, IMAGE_VIEWER_DOWNLOAD_TAG,
+            ImageViewer, ImageViewerEvent,
+        };
         use crate::app_state::{AppState, Mode};
+        use crate::channel_files::DownloadSource;
         use crate::data::ImageEntry;
-        use crate::image_view_gallery::{GalleryItem, ViewerRequest};
+        use crate::i18n::tr;
+        use crate::image_view_gallery::{GalleryItem, PictureFile, ViewerRequest};
 
         const URL: &str = "https://example.test/wide.png";
         const WINDOW: f32 = 400.;
@@ -1348,6 +1479,7 @@ mod tests {
                     caption: String::new(),
                 }],
                 index: 0,
+                file: None,
             };
             let closes = Rc::new(Cell::new(0));
             let (handle, viewer) = cx.update(|cx| {
@@ -1431,6 +1563,168 @@ mod tests {
                     .collect()
             })
             .unwrap()
+        }
+
+        struct OpenedFile {
+            handle: AnyWindowHandle,
+            closes: Rc<Cell<usize>>,
+            downloads: Rc<Cell<usize>>,
+            viewer: Entity<ImageViewer>,
+        }
+
+        /// The viewer on a demo picture file whose thumbnail is 60x30. The file is not loaded yet.
+        fn open_file(cx: &mut TestAppContext, name: &str, size: Option<u64>) -> OpenedFile {
+            cx.update(gpui_kit::init);
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let mode = Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let (closes, downloads) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+            let downloaded = downloads.clone();
+            let request = ViewerRequest {
+                conversation_id: "channel".into(),
+                conversation_title: "Channel".into(),
+                items: vec![GalleryItem {
+                    message_key: String::new(),
+                    image: ImageRef {
+                        id: "thumbnail".into(),
+                        url: URL.into(),
+                        width: None,
+                        height: None,
+                        alt: None,
+                    },
+                    sender_id: None,
+                    author: "Ada".into(),
+                    time: "10:00".into(),
+                    caption: name.into(),
+                }],
+                index: 0,
+                file: Some(PictureFile {
+                    card: FileCard {
+                        name: name.into(),
+                        kind: FileKind::Image,
+                        content_type: None,
+                        size,
+                        open_url: format!("https://example.test/{name}"),
+                    },
+                    source: DownloadSource::Share,
+                    download: Rc::new(move |_, _| downloaded.set(downloaded.get() + 1)),
+                }),
+            };
+            let (handle, viewer) = cx.update(|cx| {
+                let app = cx.new(|_| AppState::new(store, mode));
+                app.update(cx, |state, _| {
+                    state.directory.images.insert(
+                        URL.into(),
+                        ImageEntry {
+                            path: "thumbnail.png".into(),
+                            size: Some((60, 30)),
+                        },
+                    );
+                });
+                let (handle, viewer) =
+                    gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                        cx.new(|cx| ImageViewer::new(app, request, false, window, cx))
+                    })
+                    .unwrap();
+                let counted = closes.clone();
+                cx.subscribe(&viewer, move |_, ImageViewerEvent::Close, _| {
+                    counted.set(counted.get() + 1)
+                })
+                .detach();
+                (handle, viewer)
+            });
+            OpenedFile {
+                handle,
+                closes,
+                downloads,
+                viewer,
+            }
+        }
+
+        fn shown_size(cx: &mut TestAppContext, viewer: &Entity<ImageViewer>) -> Option<(u32, u32)> {
+            cx.update(|cx| viewer.read(cx).shown_entry(cx)?.1.size)
+        }
+
+        #[gpui_kit::test]
+        fn a_picture_file_shows_its_thumbnail_until_the_file_is_in(cx: &mut TestAppContext) {
+            let opened = open_file(cx, "staging.png", None);
+            assert_eq!(shown_size(cx, &opened.viewer), Some((60, 30)));
+            opened.viewer.update(cx, |viewer, cx| viewer.copy_image(cx));
+            let notice = cx.update(|cx| opened.viewer.read(cx).notice.clone());
+            assert_eq!(notice, Some(tr("image_viewer.loading")));
+            assert!(cx.read_from_clipboard().is_none(), "never the thumbnail");
+
+            cx.run_until_parked();
+            let size = shown_size(cx, &opened.viewer).unwrap();
+            assert!(size.0 > 60, "still the thumbnail: {size:?}");
+            let original = cx.update(|cx| opened.viewer.read(cx).original_path(cx).unwrap());
+            assert_eq!(original.file_name().unwrap(), "staging.png");
+        }
+
+        #[gpui_kit::test]
+        fn a_picture_file_is_saved_even_if_the_viewer_closes_before_the_dialog(
+            cx: &mut TestAppContext,
+        ) {
+            let opened = open_file(cx, "staging.png", None);
+            cx.run_until_parked();
+            let original = cx.update(|cx| opened.viewer.read(cx).original_path(cx).unwrap());
+            let bytes = std::fs::read(&original).unwrap();
+            opened.viewer.update(cx, |viewer, cx| viewer.save_as(cx));
+            cx.run_until_parked();
+
+            let viewer = opened.viewer.downgrade();
+            drop(opened.viewer);
+            cx.update_window(opened.handle, |_, window, _| window.remove_window())
+                .unwrap();
+            cx.run_until_parked();
+            assert!(viewer.upgrade().is_none(), "the viewer is still open");
+
+            let folder = tempfile::tempdir().unwrap();
+            let target = folder.path().join("saved.png");
+            cx.simulate_new_path_selection(|_| Some(target.clone()));
+            cx.run_until_parked();
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            assert!(!original.exists(), "the downloaded copy stayed on disk");
+        }
+
+        #[gpui_kit::test]
+        fn a_picture_file_stays_on_disk_for_the_app_it_was_opened_in(cx: &mut TestAppContext) {
+            let opened = open_file(cx, "staging.png", None);
+            cx.run_until_parked();
+            let original = cx.update(|cx| {
+                let viewer = opened.viewer.read(cx);
+                viewer.file.as_ref().unwrap().keep_on_disk();
+                viewer.original_path(cx).unwrap()
+            });
+            drop(opened.viewer);
+            cx.update_window(opened.handle, |_, window, _| window.remove_window())
+                .unwrap();
+            cx.run_until_parked();
+            assert!(original.exists());
+            std::fs::remove_dir_all(original.parent().unwrap()).unwrap();
+        }
+
+        #[gpui_kit::test]
+        fn a_file_we_cannot_show_offers_the_browser_and_the_download(cx: &mut TestAppContext) {
+            for (name, size) in [("scan.heic", None), ("huge.png", Some(u64::MAX))] {
+                let opened = open_file(cx, name, size);
+                cx.run_until_parked();
+                assert_eq!(shown_size(cx, &opened.viewer), None, "{name}");
+                let mut visual = VisualTestContext::from_window(opened.handle, cx);
+                let browser = visual.debug_bounds(IMAGE_VIEWER_BROWSER_TAG).unwrap();
+                visual.simulate_click(browser.center(), Modifiers::none());
+                let url = format!("https://example.test/{name}");
+                assert_eq!(visual.cx.opened_url(), Some(url));
+                let download = visual.debug_bounds(IMAGE_VIEWER_DOWNLOAD_TAG).unwrap();
+                visual.simulate_click(download.center(), Modifiers::none());
+                assert_eq!(
+                    (opened.downloads.get(), opened.closes.get()),
+                    (1, 2),
+                    "{name}: both buttons close the viewer"
+                );
+            }
         }
 
         #[gpui_kit::test]

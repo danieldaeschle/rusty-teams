@@ -5,8 +5,13 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+doctest = false
+
 [dev-dependencies]
+anyhow = "1"
 gpui-kit = { workspace = true, features = ["test-support"] }
+unicode-bidi = "0.3.18"
 
 [dependencies]
 app-base.workspace = true

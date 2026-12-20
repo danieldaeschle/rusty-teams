@@ -130,10 +130,15 @@ async fn test_call(
     );
     let (mut handle, control) = call_channel();
     let commands = handle.commands.clone();
+    let last_audio = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let drained_audio = last_audio.clone();
     let drain = tokio::spawn(async move {
         let mut hold_scheduled = !hold;
         while let Some(update) = handle.updates.recv().await {
             match update {
+                CallUpdate::Sample(sample) => {
+                    *drained_audio.lock().unwrap() = Some(sample.audio);
+                }
                 CallUpdate::State(CallState::Connected { .. }) if !hold_scheduled => {
                     hold_scheduled = true;
                     let commands = commands.clone();
@@ -154,6 +159,17 @@ async fn test_call(
     });
     let outcome = run_test_call(session, poll_session, options, control).await;
     drain.abort();
+    if let Some(audio) = last_audio.lock().unwrap().take() {
+        println!(
+            "# audio send codec: {} | receive codec: {} | in lost {} concealed {}/{} fec {}",
+            audio.out_codec,
+            audio.in_codec,
+            audio.in_lost,
+            audio.in_concealed_samples,
+            audio.in_samples,
+            audio.in_fec_packets
+        );
+    }
     match outcome {
         Ok(report) => {
             print_report(&report);

@@ -488,6 +488,9 @@ pub fn hour_label(hour: u32, twelve_hour: bool) -> String {
     if !twelve_hour {
         return format!("{hour:02}:00");
     }
+    if let Some(label) = app_base::format::unit_hour_label(hour) {
+        return label;
+    }
     match hour {
         0 => "12 AM".to_owned(),
         12 => "12 PM".to_owned(),
@@ -972,6 +975,11 @@ mod tests {
         assert_eq!(hour_label(13, true), "1 PM");
         assert_eq!(hour_label(13, false), "13:00");
         assert_eq!(hour_label(7, false), "07:00");
+        app_base::format::set_date_locale(Some("ko-KR"));
+        assert_eq!(hour_label(0, true), "오전 12시");
+        assert_eq!(hour_label(13, true), "오후 1시");
+        assert_eq!(hour_label(13, false), "13:00");
+        app_base::format::set_date_locale(None);
     }
 
     #[test]

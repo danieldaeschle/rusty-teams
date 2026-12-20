@@ -27,6 +27,8 @@ pub struct MeetingDraft {
     pub local_start: NaiveDateTime,
     pub local_end: NaiveDateTime,
     pub time_zone_name: Option<String>,
+    /// Days the mailbox-zone date is ahead of the picked date, see `chatsvc::NewEvent`.
+    pub day_shift: i64,
     pub repeat: Repeat,
     pub details: String,
     pub show_as: ShowAs,
@@ -82,12 +84,28 @@ pub fn draft_from_form(
     if end <= start {
         return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
     }
+    // The event goes out as wall-clock time in the mailbox zone. When the computer is in
+    // another zone, the typed time has to be moved into that zone first, or the meeting
+    // lands hours off (#882).
+    let in_mailbox_zone = |moment: DateTime<Utc>| {
+        let name = time_zone_name.as_deref()?;
+        teams_core::local_time(name, moment)
+            .map(|local| local.naive_local())
+            // IANA names and Windows zones the table above does not list.
+            .or_else(|| {
+                chatsvc::ical::resolve_tzid(name)
+                    .map(|zone| moment.with_timezone(&zone).naive_local())
+            })
+    };
+    let local_start = in_mailbox_zone(start).unwrap_or(date.and_time(values.start));
+    let local_end = in_mailbox_zone(end).unwrap_or(date.and_time(values.end));
     Ok(MeetingDraft {
         subject: subject.to_owned(),
         start,
         end,
-        local_start: date.and_time(values.start),
-        local_end: date.and_time(values.end),
+        local_start,
+        local_end,
+        day_shift: (local_start.date() - date).num_days(),
         time_zone_name,
         repeat: values.repeat,
         details: values.details.trim().to_owned(),
@@ -114,6 +132,20 @@ pub fn response_for(reply: Reply) -> ResponseType {
         Reply::Accept => ResponseType::Accepted,
         Reply::Tentative => ResponseType::Tentative,
         Reply::Decline => ResponseType::Declined,
+    }
+}
+
+/// Teams offers Forward on meetings you were invited to; an organizer adds people instead.
+pub fn can_forward(event: &CalendarEvent) -> bool {
+    event.source == chatsvc::CalendarSource::Outlook
+        && event.response != ResponseType::Organizer
+        && !event.cancelled
+}
+
+pub fn forward_target(event: &CalendarEvent, series: bool) -> (String, Option<String>) {
+    match event.series_master_id.as_ref().filter(|_| series) {
+        Some(master) => (master.clone(), None),
+        None => (event.object_id.clone(), event.ical_uid.clone()),
     }
 }
 
@@ -383,6 +415,8 @@ impl AppState {
     }
 
     pub fn request_calendar_event_peek(&mut self, event: CalendarEvent, cx: &mut Context<Self>) {
+        // A card the user opens wins over one still waiting from Activity.
+        self.calendar_week.drop_peek_target();
         self.calendar_event_peek_request = Some(event);
         cx.emit(crate::app_state::AppEvent::CalendarEventPeek);
         cx.notify();
@@ -526,6 +560,38 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    pub fn forward_event(
+        &mut self,
+        event: &CalendarEvent,
+        series: bool,
+        people: Vec<Invitee>,
+        comment: String,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (sender, receiver) = oneshot::channel();
+        if self.mode.demo {
+            let _ = sender.send(Ok(()));
+            return receiver;
+        }
+        if self.mode.read_only {
+            let _ = sender.send(Err(app_base::ui_locale::tr(
+                "calendar.forward.err_read_only",
+            )));
+            return receiver;
+        }
+        let Some(launcher) = self.call_launcher.clone() else {
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
+            return receiver;
+        };
+        let (event_id, ical_uid) = forward_target(event, series);
+        runtime::spawn(async move {
+            let outcome = launcher
+                .forward_event(&event_id, ical_uid.as_deref(), &people, &comment)
+                .await;
+            let _ = sender.send(outcome);
+        });
+        receiver
     }
 
     pub fn respond_to_event(
@@ -741,6 +807,157 @@ mod tests {
     }
 
     #[test]
+    fn a_computer_in_another_zone_than_the_mailbox_keeps_the_typed_moment() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Never,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            draft.start,
+            Utc.with_ymd_and_hms(2026, 10, 14, 18, 0, 0).unwrap()
+        );
+        // 18:00 UTC is 20:00 in Berlin summer time, the wall-clock time sent with that zone.
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(draft.local_end.to_string(), "2026-10-14 20:30:00");
+    }
+
+    #[test]
+    fn a_weekly_meeting_from_another_zone_repeats_on_the_mailbox_day() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(20, 0),
+                end: time(20, 30),
+                repeat: Repeat::Weekly,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        let body = chatsvc::new_event_body(&chatsvc::NewEvent {
+            subject: draft.subject,
+            start: draft.start,
+            end: draft.end,
+            local_start: draft.local_start,
+            local_end: draft.local_end,
+            time_zone_name: draft.time_zone_name,
+            day_shift: draft.day_shift,
+            attendees: Vec::new(),
+            repeat: draft.repeat,
+            details: draft.details,
+            show_as: draft.show_as,
+        });
+        // Wednesday 20:00 in Pacific time is Thursday 05:00 in Berlin.
+        assert_eq!(body["start"]["dateTime"], "2026-10-15T05:00:00");
+        assert_eq!(body["start"]["timeZone"], "W. Europe Standard Time");
+        assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-15");
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            serde_json::json!(["thursday"])
+        );
+    }
+
+    #[test]
+    fn a_weekday_meeting_keeps_the_typed_weekdays_when_the_mailbox_date_is_ahead() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Standup".into(),
+                date: NaiveDate::from_ymd_opt(2026, 10, 16),
+                start: time(20, 0),
+                end: time(20, 15),
+                repeat: Repeat::Weekdays,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.day_shift, 1);
+        let body = chatsvc::new_event_body(&chatsvc::NewEvent {
+            subject: draft.subject,
+            start: draft.start,
+            end: draft.end,
+            local_start: draft.local_start,
+            local_end: draft.local_end,
+            time_zone_name: draft.time_zone_name,
+            day_shift: draft.day_shift,
+            attendees: Vec::new(),
+            repeat: draft.repeat,
+            details: draft.details,
+            show_as: draft.show_as,
+        });
+        // Friday 20:00 in Pacific time is Saturday 05:00 in Berlin: Monday to Friday there
+        // are Tuesday to Saturday in Berlin.
+        assert_eq!(body["start"]["dateTime"], "2026-10-17T05:00:00");
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            serde_json::json!(["tuesday", "wednesday", "thursday", "friday", "saturday"])
+        );
+    }
+
+    #[test]
+    fn an_iana_mailbox_zone_is_converted_too() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Weekly,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("Europe/Berlin".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(draft.day_shift, 0);
+    }
+
+    #[test]
+    fn an_unknown_mailbox_zone_keeps_the_typed_wall_clock_time() {
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Never,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &plus_two(),
+            Some("Somewhere Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 11:00:00");
+    }
+
+    #[test]
     fn the_form_rejects_a_missing_title_date_or_backwards_times() {
         let build = |subject: &str, date, start, end| {
             let values = FormValues {
@@ -792,5 +1009,43 @@ mod tests {
         assert_eq!(response_for(Reply::Accept), ResponseType::Accepted);
         assert_eq!(response_for(Reply::Tentative), ResponseType::Tentative);
         assert_eq!(response_for(Reply::Decline), ResponseType::Declined);
+    }
+
+    #[test]
+    fn only_an_invited_outlook_meeting_can_be_forwarded() {
+        let invited = CalendarEvent {
+            object_id: "occurrence".into(),
+            response: ResponseType::Accepted,
+            ..Default::default()
+        };
+        assert!(can_forward(&invited));
+        assert!(!can_forward(&CalendarEvent {
+            response: ResponseType::Organizer,
+            ..invited.clone()
+        }));
+        assert!(!can_forward(&CalendarEvent {
+            cancelled: true,
+            ..invited.clone()
+        }));
+        assert!(!can_forward(&CalendarEvent {
+            source: chatsvc::CalendarSource::Google,
+            ..invited
+        }));
+    }
+
+    #[test]
+    fn a_series_is_forwarded_through_its_master() {
+        let event = CalendarEvent {
+            object_id: "occurrence".into(),
+            ical_uid: Some("uid".into()),
+            series: true,
+            series_master_id: Some("master".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            forward_target(&event, false),
+            ("occurrence".to_owned(), Some("uid".to_owned()))
+        );
+        assert_eq!(forward_target(&event, true), ("master".to_owned(), None));
     }
 }

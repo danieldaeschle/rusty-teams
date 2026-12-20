@@ -30,6 +30,18 @@ use std::rc::Rc;
 
 use gpui::WindowingModes;
 
+/// Hands over an xdg-activation token that another process received from the compositor, such
+/// as a second instance of the app that the desktop launched and that then forwarded its launch
+/// to this one. The next toplevel window this process opens or activates on Wayland uses it, so
+/// the compositor activates that window and ends the launch it started for the token (on GNOME,
+/// the busy cursor). `None` drops a token handed before that no window used. X11 ignores it.
+pub fn hand_activation_token(token: Option<String>) {
+    #[cfg(feature = "wayland")]
+    wayland::hand_activation_token(token);
+    #[cfg(not(feature = "wayland"))]
+    drop(token);
+}
+
 /// Returns the default platform implementation for the current OS.
 ///
 /// A windowed platform connects to the display server the process environment names, or starts

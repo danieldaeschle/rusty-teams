@@ -9,6 +9,7 @@ pub mod join;
 pub mod launcher;
 pub mod list;
 pub mod meeting_create;
+pub(crate) mod meeting_switch;
 pub mod outlook_reminders;
 pub mod overlay_layout;
 pub mod people_actions;
@@ -65,7 +66,7 @@ pub use recording_menu::{RecordAction, RecordingChip, record_actions, recording_
 pub use reminder::{MeetingToasts, ReminderPhase, subtitle as meeting_subtitle};
 pub use report::load_enabled as load_report_enabled;
 pub use ring::{MissedCall, RingEntry, Rings};
-pub use schedule::{FormValues, Invitee, default_window, draft_from_form};
+pub use schedule::{FormValues, Invitee, can_forward, default_window, draft_from_form};
 pub use share_actions::ZoomStep;
 pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
 pub use speed_dial::SpeedDialEntry;

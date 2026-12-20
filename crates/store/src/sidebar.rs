@@ -334,6 +334,17 @@ fn compare_names(left: &str, right: &str) -> Ordering {
     sort_key(left).cmp(&sort_key(right))
 }
 
+/// Sort key that orders names the way a person reads them: case and accents only break
+/// ties, so "Élodie" sorts with the E names and "Österreich" with the O names. Build it once
+/// per name (`sort_by_cached_key`), it allocates.
+pub fn name_sort_key(name: &str) -> NameSortKey {
+    let (primary, lowered) = sort_key(name);
+    NameSortKey(primary, lowered, name.to_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NameSortKey(Vec<(u8, u32)>, String, String);
+
 const PUNCTUATION_ORDER: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
 
 const LETTER_FOLDS: &[(&str, &str)] = &[
@@ -352,13 +363,17 @@ const LETTER_FOLDS: &[(&str, &str)] = &[
     ("òóôõöøōŏőǒ", "o"),
     ("œ", "oe"),
     ("ŕŗř", "r"),
-    ("śŝşš", "s"),
+    ("śŝşšș", "s"),
     ("ß", "ss"),
-    ("ţťŧ", "t"),
+    ("ţťŧț", "t"),
     ("ùúûüũūŭůűųǔ", "u"),
     ("ŵ", "w"),
     ("ýÿŷ", "y"),
     ("źżž", "z"),
+    // Cyrillic letters that sort with a base letter in Ukrainian and Russian order.
+    ("ґ", "г"),
+    ("єё", "е"),
+    ("ії", "и"),
 ];
 
 fn primary_weights(character: char) -> Vec<(u8, u32)> {
@@ -393,7 +408,7 @@ fn sort_key(name: &str) -> (Vec<(u8, u32)>, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::compare_names;
+    use super::{compare_names, name_sort_key};
     use std::cmp::Ordering;
 
     #[test]
@@ -402,6 +417,19 @@ mod tests {
         assert_eq!(compare_names("Übergabe", "Zoll"), Ordering::Less);
         assert_eq!(compare_names("Übergabe", "Tests"), Ordering::Greater);
         assert_eq!(compare_names("🚩 Rollout", "Alpha"), Ordering::Less);
+        assert_eq!(compare_names("Élodie", "Zoé"), Ordering::Less);
+        assert_eq!(compare_names("Österreich", "Polen"), Ordering::Less);
+        assert_eq!(compare_names("Łukasz", "Marta"), Ordering::Less);
+        assert_eq!(compare_names("Ștefan", "Tudor"), Ordering::Less);
+        assert_eq!(compare_names("Італія", "Канада"), Ordering::Less);
+        assert_eq!(compare_names("Єгипет", "Жовква"), Ordering::Less);
+    }
+
+    #[test]
+    fn name_sort_key_orders_like_compare_names_and_breaks_case_ties() {
+        let mut names = ["Zoé", "anna", "Élodie", "Anna", "Österreich"];
+        names.sort_by_cached_key(|name| name_sort_key(name));
+        assert_eq!(names, ["Anna", "anna", "Élodie", "Österreich", "Zoé"]);
     }
 
     #[test]

@@ -2,9 +2,10 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use std::time::Duration;
-use tokio::sync::{OnceCell, watch};
+use tokio::sync::{Notify, OnceCell, watch};
+use tokio::time::Instant;
 
-use calling::meeting::{LiveMeeting, fetch_live_meeting};
+use calling::camera::CameraStart;
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
     CallUpdate, DefaultBackground, DeviceChoice, EndReason, EngineConfig, EngineEvent,
@@ -12,7 +13,7 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
-use super::schedule::{MeetingDraft, attendee_for};
+use super::schedule::{Invitee, MeetingDraft, attendee_for};
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -23,10 +24,83 @@ const START_RETRY_STEADY: Duration = Duration::from_secs(10);
 pub(super) fn not_ready() -> String {
     app_base::ui_locale::tr("calls.notice.service_unreachable")
 }
+/// What a call says when Microsoft refuses the session: waiting cannot help, a sign-in can.
+pub(super) fn sign_in_needed() -> String {
+    app_base::ui_locale::tr("calls.notice.sign_in_needed")
+}
 const READY_WAIT: Duration = Duration::from_secs(30);
+/// Why a call cannot start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotReady {
+    Unreachable,
+    SignInNeeded,
+}
+
+impl NotReady {
+    fn text(self) -> String {
+        match self {
+            NotReady::Unreachable => not_ready(),
+            NotReady::SignInNeeded => sign_in_needed(),
+        }
+    }
+}
+
+/// Microsoft refused the session at an engine start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Refused {
+    /// Teams may still renew the session on its own (`renewal_wait`).
+    expired: bool,
+    /// Teams web itself asks for the sign-in, so the sign-in window stays open until it is done.
+    teams_asks: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct StartState {
+    /// Starts begun so far, and the number of the last one that failed.
+    begun: u64,
+    failed: u64,
+    refused: Option<Refused>,
+    /// Since when the session counts as expired. Another failure keeps it: live updates can fail
+    /// before the start gets to the refused token.
+    expired_since: Option<Instant>,
+    sign_in: bool,
+}
+
+/// How the engine starts go, for the calls that wait for one.
+#[derive(Debug, Default)]
+struct Starts {
+    state: watch::Sender<StartState>,
+    /// Cuts the pause before the next start short.
+    wake: Notify,
+}
+
+impl Starts {
+    fn begin(&self) {
+        self.state.send_modify(|state| state.begun += 1);
+    }
+
+    fn failed(&self, refused: Option<Refused>) {
+        self.state.send_modify(|state| {
+            state.failed = state.begun;
+            state.refused = refused;
+            state.sign_in = match refused {
+                Some(Refused { expired: true, .. }) => {
+                    let since = *state.expired_since.get_or_insert_with(Instant::now);
+                    since.elapsed() >= crate::renewal_wait::WAIT
+                }
+                Some(_) => {
+                    state.expired_since = None;
+                    true
+                }
+                None => false,
+            };
+        });
+    }
+}
 
 pub struct CallLauncher {
     engine: watch::Sender<Option<CallEngine>>,
+    starts: Arc<Starts>,
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
 }
@@ -39,6 +113,7 @@ impl CallLauncher {
     ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
+            starts: Arc::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
         });
@@ -48,6 +123,8 @@ impl CallLauncher {
         crate::runtime::handle().spawn(async move {
             let (engine, mut events) = start_with_retry(
                 || start_engine(transport.clone(), sessions.clone(), ringable),
+                &running.starts,
+                start_refused,
                 &START_RETRY_STEPS,
                 START_RETRY_STEADY,
             )
@@ -67,14 +144,47 @@ impl CallLauncher {
         self.engine.borrow().clone()
     }
 
-    async fn ready_engine(&self) -> Option<CallEngine> {
-        wait_until_ready(self.engine.subscribe(), READY_WAIT).await
+    async fn ready_engine(&self) -> Result<CallEngine, String> {
+        wait_until_ready(self.engine.subscribe(), &self.starts, READY_WAIT)
+            .await
+            .map_err(NotReady::text)
     }
 
-    fn start_when_ready(&self, spec: CallSpec, kind: OutgoingKind) -> CallHandle {
-        let (handle, control) = call_channel();
-        let ready = self.engine.subscribe();
-        crate::runtime::handle().spawn(queue_outgoing(ready, READY_WAIT, spec, kind, control));
+    /// Whether the sign-in window helps. Without Teams web asking for the sign-in, the window
+    /// would take the chat token that still works for a finished sign-in and close at once.
+    pub fn teams_asks_for_sign_in(&self) -> bool {
+        let refused = self.starts.state.borrow().refused;
+        refused.is_some_and(|refused| refused.teams_asks)
+    }
+
+    pub(super) fn start_when_ready(
+        &self,
+        spec: CallSpec,
+        concurrent: bool,
+        camera: CameraStart,
+    ) -> CallHandle {
+        let (handle, mut control) = call_channel();
+        let start_camera = camera != CameraStart::Off;
+        if let CameraStart::Preview(binding) = camera {
+            control.bind_preview_camera(binding);
+        }
+        if let Some(engine) = self.engine() {
+            engine.start_call_on(spec, concurrent, start_camera, control);
+            return handle;
+        }
+        let (ready, starts) = (self.engine.subscribe(), self.starts.clone());
+        crate::runtime::handle().spawn(async move {
+            queue_outgoing(
+                ready,
+                &starts,
+                READY_WAIT,
+                spec,
+                concurrent,
+                start_camera,
+                control,
+            )
+            .await
+        });
         handle
     }
 
@@ -93,28 +203,23 @@ impl CallLauncher {
     }
 
     pub fn start_call(&self, spec: CallSpec) -> CallHandle {
-        match self.engine() {
-            Some(engine) => engine.start_call(spec),
-            None => self.start_when_ready(spec, OutgoingKind::Audio),
-        }
+        self.start_when_ready(spec, false, CameraStart::Off)
     }
 
     pub fn start_video_call(&self, spec: CallSpec) -> CallHandle {
-        match self.engine() {
-            Some(engine) => engine.start_video_call(spec),
-            None => self.start_when_ready(spec, OutgoingKind::Video),
-        }
+        self.start_when_ready(spec, false, CameraStart::Saved)
     }
 
     pub fn start_consult(&self, spec: CallSpec) -> CallHandle {
-        match self.engine() {
-            Some(engine) => engine.start_consult(spec),
-            None => self.start_when_ready(spec, OutgoingKind::Consult),
-        }
+        self.start_when_ready(spec, true, CameraStart::Off)
     }
 
     pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
-        self.ready_engine().await?.accept_ring(ring_id, mode).await
+        self.ready_engine()
+            .await
+            .ok()?
+            .accept_ring(ring_id, mode)
+            .await
     }
 
     pub fn decline_ring(&self, ring_id: u64) {
@@ -134,7 +239,7 @@ impl CallLauncher {
         cache: &BackgroundCache,
         thumbnails: usize,
     ) -> Option<Vec<DefaultBackground>> {
-        let session = self.ready_engine().await?.session();
+        let session = self.ready_engine().await.ok()?.session();
         let catalog = cache.refresh_catalog(&session).await.ok()?;
         for image in catalog.iter().take(thumbnails) {
             let _ = cache.ensure_thumbnail(&session, image).await;
@@ -147,7 +252,7 @@ impl CallLauncher {
         cache: &BackgroundCache,
         image: &DefaultBackground,
     ) -> Option<std::path::PathBuf> {
-        let session = self.ready_engine().await?.session();
+        let session = self.ready_engine().await.ok()?.session();
         cache.ensure_image(&session, image).await.ok()
     }
 
@@ -156,19 +261,14 @@ impl CallLauncher {
         meeting_data: &serde_json::Value,
     ) -> Result<MeetingTarget, String> {
         self.ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
+            .await?
             .resolve_meeting(meeting_data)
             .await
             .map_err(|error| error.to_string())
     }
 
     pub async fn create_meet_now(&self, subject: &str) -> Result<String, String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .create_meet_now(subject)
             .await
@@ -179,11 +279,7 @@ impl CallLauncher {
         &self,
         draft: MeetingDraft,
     ) -> Result<chatsvc::NewEvent, String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         let graph = graph::Graph::new(session);
         let mut attendees = Vec::with_capacity(draft.people.len());
         for invitee in &draft.people {
@@ -200,6 +296,7 @@ impl CallLauncher {
             local_start: draft.local_start,
             local_end: draft.local_end,
             time_zone_name: draft.time_zone_name,
+            day_shift: draft.day_shift,
             attendees,
             repeat: draft.repeat,
             details: draft.details,
@@ -211,11 +308,7 @@ impl CallLauncher {
         &self,
         draft: MeetingDraft,
     ) -> Result<chatsvc::CreatedEvent, String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         let event = self.resolve_new_event(draft).await?;
         chatsvc::Calendar::new(&session)
             .create_event(&event)
@@ -228,11 +321,7 @@ impl CallLauncher {
         event: chatsvc::NewEvent,
         join_url: &str,
     ) -> Result<chatsvc::CreatedEvent, String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .create_event_with_join(&event, join_url)
             .await
@@ -256,13 +345,32 @@ impl CallLauncher {
         send_response: bool,
         comment: &str,
     ) -> Result<(), String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .respond(event_id, ical_uid, reply, send_response, comment)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn forward_event(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        people: &[Invitee],
+        comment: &str,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        let graph = graph::Graph::new(session.clone());
+        let mut recipients = Vec::with_capacity(people.len());
+        for invitee in people {
+            let looked_up = match invitee.mail {
+                Some(_) => None,
+                None => graph.user_mail(&invitee.user_id).await.ok().flatten(),
+            };
+            recipients.push(attendee_for(invitee, looked_up)?);
+        }
+        chatsvc::Calendar::new(&session)
+            .forward(event_id, ical_uid, &recipients, comment)
             .await
             .map_err(|error| error.to_string())
     }
@@ -272,11 +380,7 @@ impl CallLauncher {
         event_id: &str,
         ical_uid: Option<&str>,
     ) -> Result<serde_json::Value, String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .event_details(event_id, ical_uid)
             .await
@@ -288,11 +392,7 @@ impl CallLauncher {
         event_id: &str,
         ical_uid: Option<&str>,
     ) -> Result<(), String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .delete_event(event_id, ical_uid)
             .await
@@ -304,11 +404,7 @@ impl CallLauncher {
         start: chrono::DateTime<chrono::Utc>,
         end: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<chatsvc::CalendarEvent>, String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .calendar_view(start, end)
             .await
@@ -332,11 +428,7 @@ impl CallLauncher {
         event_id: &str,
         until: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .snooze_reminder(event_id, until)
             .await
@@ -344,24 +436,38 @@ impl CallLauncher {
     }
 
     pub async fn dismiss_reminder(&self, event_id: &str) -> Result<(), String> {
-        let session = self
-            .ready_engine()
-            .await
-            .ok_or_else(|| not_ready())?
-            .session();
+        let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .dismiss_reminder(event_id)
             .await
             .map_err(|error| error.to_string())
     }
-
-    pub async fn live_meeting(&self, thread_id: &str) -> Option<LiveMeeting> {
-        let session = self.engine()?.session();
-        fetch_live_meeting(&session, thread_id).await.ok().flatten()
-    }
 }
 
-async fn start_with_retry<T, E, F, S>(mut start: S, steps: &[Duration], steady: Duration) -> T
+fn start_refused(error: &calling::Error) -> Option<Refused> {
+    let (calling::Error::Session(error) | calling::Error::Realtime(chatsvc::Error::Session(error))) =
+        error
+    else {
+        return None;
+    };
+    // A personal account has its own way out, see `start_with_retry`.
+    if session::is_consumer_token_refused(&error.to_string()) {
+        return None;
+    }
+    let refused = error.refresh_refused() || matches!(error, session::Error::LoginRequired(_));
+    refused.then(|| Refused {
+        expired: error.teams_session_expired(),
+        teams_asks: error.teams_asks_for_sign_in(),
+    })
+}
+
+async fn start_with_retry<T, E, F, S>(
+    mut start: S,
+    starts: &Starts,
+    refused: impl Fn(&E) -> Option<Refused>,
+    steps: &[Duration],
+    steady: Duration,
+) -> T
 where
     T: Send + 'static,
     E: std::fmt::Display + Send + 'static,
@@ -371,11 +477,13 @@ where
     let mut last_failure = String::new();
     let mut failures = 0usize;
     loop {
-        let failure = match tokio::spawn(start()).await {
+        starts.begin();
+        let (failure, refusal) = match tokio::spawn(start()).await {
             Ok(Ok(started)) => return started,
-            Ok(Err(error)) => error.to_string(),
-            Err(join_error) => format!("start task panicked: {join_error}"),
+            Ok(Err(error)) => (error.to_string(), refused(&error)),
+            Err(join_error) => (format!("start task panicked: {join_error}"), None),
         };
+        starts.failed(refusal);
         if session::is_consumer_token_refused(&failure) {
             crate::diagnostics::record("calls: engine not started: personal account");
             std::future::pending::<()>().await;
@@ -389,7 +497,10 @@ where
             ));
             last_failure = failure;
         }
-        tokio::time::sleep(delay).await;
+        tokio::select! {
+            _ = tokio::time::sleep(delay) => {}
+            _ = starts.wake.notified() => {}
+        }
     }
 }
 
@@ -417,44 +528,70 @@ async fn start_engine(
         dump_dir,
         ..EngineConfig::default()
     };
-    CallEngine::start(session, poll_session, config).await
+    let (engine, events) = CallEngine::start(session, poll_session, config).await?;
+    let mut recovery = engine.subscribe_recovery();
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match recovery.recv().await {
+                Ok(detail) => {
+                    crate::diagnostics::record(format!("calls: trouter recovery: {detail}"))
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+    Ok((engine, events))
 }
 
-#[derive(Clone, Copy)]
-enum OutgoingKind {
-    Audio,
-    Video,
-    Consult,
-}
-
+/// Asks for a new start right away and goes by that one: an earlier refusal may be out of date,
+/// for example just after a sign-in.
 async fn wait_until_ready<T: Clone>(
-    mut receiver: watch::Receiver<Option<T>>,
+    mut ready: watch::Receiver<Option<T>>,
+    starts: &Starts,
     timeout: Duration,
-) -> Option<T> {
-    let ready = tokio::time::timeout(timeout, receiver.wait_for(Option::is_some))
-        .await
-        .ok()?
-        .ok()?;
-    ready.clone()
+) -> Result<T, NotReady> {
+    let mut states = starts.state.subscribe();
+    let begun = states.borrow().begun;
+    starts.wake.notify_one();
+    tokio::select! {
+        biased;
+        value = ready.wait_for(Option::is_some) => value
+            .ok()
+            .and_then(|value| value.clone())
+            .ok_or(NotReady::Unreachable),
+        _ = states.wait_for(|state| state.failed > begun && state.sign_in) => {
+            Err(NotReady::SignInNeeded)
+        }
+        _ = tokio::time::sleep(timeout) => {
+            let state = *starts.state.borrow();
+            Err(if state.failed > begun && state.refused.is_some() {
+                NotReady::SignInNeeded
+            } else {
+                NotReady::Unreachable
+            })
+        }
+    }
 }
 
 async fn queue_outgoing(
     ready: watch::Receiver<Option<CallEngine>>,
+    starts: &Starts,
     timeout: Duration,
     spec: CallSpec,
-    kind: OutgoingKind,
+    concurrent: bool,
+    start_camera: bool,
     mut control: CallControl,
 ) {
     let ended = |reason| CallUpdate::State(CallState::Ended { reason });
-    match control.until_hangup(wait_until_ready(ready, timeout)).await {
+    match control
+        .until_hangup(wait_until_ready(ready, starts, timeout))
+        .await
+    {
         Err(_) => control.send(ended(EndReason::Cancelled)),
-        Ok(None) => control.send(ended(EndReason::Failed(not_ready()))),
-        Ok(Some(engine)) => {
-            let (concurrent, start_camera) = match kind {
-                OutgoingKind::Audio => (false, false),
-                OutgoingKind::Video => (false, true),
-                OutgoingKind::Consult => (true, false),
-            };
+        Ok(Err(reason)) => control.send(ended(EndReason::Failed(reason.text()))),
+        Ok(Ok(engine)) => {
             engine.start_call_on(spec, concurrent, start_camera, control);
         }
     }
@@ -487,6 +624,8 @@ mod tests {
                     }
                 }
             },
+            &Starts::default(),
+            |_| None,
             &[Duration::ZERO],
             Duration::ZERO,
         ));
@@ -497,23 +636,23 @@ mod tests {
     #[tokio::test]
     async fn waiting_resolves_once_value_arrives() {
         let (sender, receiver) = watch::channel(None);
-        let waiter = tokio::spawn(wait_until_ready(receiver, Duration::from_secs(5)));
+        let waiter = tokio::spawn(wait_ready(receiver, Duration::from_secs(5)));
         sender.send_replace(Some(7u32));
-        assert_eq!(waiter.await.unwrap(), Some(7));
+        assert_eq!(waiter.await.unwrap(), Ok(7));
     }
 
     #[tokio::test]
     async fn waiting_returns_immediately_when_already_ready() {
         let (_sender, receiver) = watch::channel(Some(3u32));
-        assert_eq!(wait_until_ready(receiver, Duration::ZERO).await, Some(3));
+        assert_eq!(wait_ready(receiver, Duration::ZERO).await, Ok(3));
     }
 
     #[tokio::test]
     async fn waiting_gives_up_after_the_timeout() {
         let (_sender, receiver) = watch::channel(None::<u32>);
         assert_eq!(
-            wait_until_ready(receiver, Duration::from_millis(20)).await,
-            None
+            wait_ready(receiver, Duration::from_millis(20)).await,
+            Err(NotReady::Unreachable)
         );
     }
 
@@ -522,8 +661,8 @@ mod tests {
         let (sender, receiver) = watch::channel(None::<u32>);
         drop(sender);
         assert_eq!(
-            wait_until_ready(receiver, Duration::from_secs(5)).await,
-            None
+            wait_ready(receiver, Duration::from_secs(5)).await,
+            Err(NotReady::Unreachable)
         );
     }
 
@@ -533,9 +672,11 @@ mod tests {
         let (mut handle, control) = call_channel();
         queue_outgoing(
             receiver,
+            &Starts::default(),
             Duration::from_millis(20),
             CallSpec::Echo,
-            OutgoingKind::Audio,
+            false,
+            false,
             control,
         )
         .await;
@@ -554,9 +695,11 @@ mod tests {
         handle.commands.send(CallCommand::Hangup).unwrap();
         queue_outgoing(
             receiver,
+            &Starts::default(),
             Duration::from_secs(30),
             CallSpec::Echo,
-            OutgoingKind::Video,
+            false,
+            true,
             control,
         )
         .await;
@@ -565,6 +708,159 @@ mod tests {
             Some(CallUpdate::State(CallState::Ended {
                 reason: EndReason::Cancelled
             }))
+        );
+    }
+
+    async fn wait_ready<T: Clone>(
+        ready: watch::Receiver<Option<T>>,
+        timeout: Duration,
+    ) -> Result<T, NotReady> {
+        wait_until_ready(ready, &Starts::default(), timeout).await
+    }
+
+    const REFUSED: Refused = Refused {
+        expired: false,
+        teams_asks: true,
+    };
+    const EXPIRED: Refused = Refused {
+        expired: true,
+        teams_asks: true,
+    };
+
+    /// Runs starts that end as `outcomes` says, one each 10 s, then start for good. Returns how
+    /// a call that comes after `pause` ends, and how long it waited.
+    async fn call_during(
+        outcomes: Vec<Option<Refused>>,
+        pause: Duration,
+    ) -> (Result<u32, NotReady>, Duration) {
+        let starts = Arc::new(Starts::default());
+        let (engine, ready) = watch::channel(None);
+        let running = starts.clone();
+        let retries = tokio::spawn(async move {
+            let mut left = outcomes.into_iter();
+            let started = start_with_retry(
+                move || {
+                    let outcome = left.next();
+                    async move {
+                        match outcome {
+                            Some(refused) => Err(format!("{refused:?}")),
+                            None => Ok(7),
+                        }
+                    }
+                },
+                &running,
+                |failure: &String| match failure.as_str() {
+                    text if text == format!("{:?}", Some(REFUSED)) => Some(REFUSED),
+                    text if text == format!("{:?}", Some(EXPIRED)) => Some(EXPIRED),
+                    _ => None,
+                },
+                &[],
+                START_RETRY_STEADY,
+            )
+            .await;
+            engine.send_replace(Some(started));
+            engine.closed().await;
+        });
+        tokio::time::sleep(pause).await;
+        let since = Instant::now();
+        let outcome = wait_until_ready(ready, &starts, READY_WAIT).await;
+        let waited = since.elapsed();
+        retries.abort();
+        (outcome, waited)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_session_ends_the_wait_at_the_next_start() {
+        let (outcome, waited) = call_during(vec![Some(REFUSED); 50], Duration::from_secs(1)).await;
+        assert_eq!(outcome, Err(NotReady::SignInNeeded));
+        assert!(waited < Duration::from_secs(1), "{waited:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_right_after_the_sign_in_starts() {
+        let (outcome, waited) = call_during(vec![Some(REFUSED)], Duration::from_secs(1)).await;
+        assert_eq!(outcome, Ok(7));
+        assert!(waited < Duration::from_secs(1), "{waited:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_expired_session_gets_time_to_renew() {
+        let second = Duration::from_secs(1);
+        let (outcome, waited) = call_during(vec![Some(EXPIRED); 3], second).await;
+        assert_eq!(outcome, Ok(7));
+        assert!(waited >= Duration::from_secs(10), "{waited:?}");
+
+        // Still refused at the end of the wait: the connection is not to blame.
+        let (outcome, waited) = call_during(vec![Some(EXPIRED); 50], second).await;
+        assert_eq!(outcome, Err(NotReady::SignInNeeded));
+        assert_eq!(waited, READY_WAIT);
+
+        // Teams had its time to renew before the call.
+        let (outcome, waited) =
+            call_during(vec![Some(EXPIRED); 50], crate::renewal_wait::WAIT + second).await;
+        assert_eq!(outcome, Err(NotReady::SignInNeeded));
+        assert!(waited < second, "{waited:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_that_hangs_after_the_sign_in_does_not_ask_for_it_again() {
+        let starts = Starts::default();
+        let (_engine, ready) = watch::channel(None::<u32>);
+        starts.begin();
+        starts.failed(Some(REFUSED));
+        starts.begin();
+        assert_eq!(
+            wait_until_ready(ready, &starts, READY_WAIT).await,
+            Err(NotReady::Unreachable)
+        );
+    }
+
+    #[test]
+    fn a_refusal_by_microsoft_restarts_the_time_to_renew() {
+        let starts = Starts::default();
+        let sign_in = |refused| {
+            starts.failed(refused);
+            let state = *starts.state.borrow();
+            (state.sign_in, state.expired_since.is_some())
+        };
+        assert_eq!(sign_in(Some(EXPIRED)), (false, true));
+        assert_eq!(sign_in(None), (false, true));
+        assert_eq!(sign_in(Some(REFUSED)), (true, false));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn another_failure_still_blames_the_connection() {
+        let (outcome, waited) = call_during(vec![None; 50], Duration::from_secs(1)).await;
+        assert_eq!(outcome, Err(NotReady::Unreachable));
+        assert_eq!(waited, READY_WAIT);
+    }
+
+    #[test]
+    fn only_a_refused_session_asks_for_a_sign_in() {
+        let no_token = |detail: &str| session::Error::NoFreshToken {
+            scope: "graph".into(),
+            detail: detail.into(),
+        };
+        let asks = "(token refresh failed in teams: interaction_required: Teams web asks to sign in again)";
+        assert_eq!(
+            start_refused(&calling::Error::Session(no_token(asks))),
+            Some(EXPIRED)
+        );
+        assert_eq!(
+            start_refused(&calling::Error::Realtime(chatsvc::Error::Session(
+                no_token("(token refresh failed in teams: invalid_grant)")
+            ))),
+            Some(Refused {
+                expired: false,
+                teams_asks: false,
+            })
+        );
+        let personal = session::Error::LoginRequired("AADSTS9002332".into());
+        assert_eq!(start_refused(&calling::Error::Session(personal)), None);
+        assert_eq!(start_refused(&calling::Error::Session(no_token(""))), None);
+        assert_eq!(
+            start_refused(&calling::Error::Callback("no status".into())),
+            None
         );
     }
 }

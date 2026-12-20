@@ -1,5 +1,3 @@
-use std::cmp::Ordering;
-
 use gpui_kit::*;
 
 use crate::app_state::{AppEvent, AppState};
@@ -46,15 +44,9 @@ pub fn member_groups<'a>(members: &'a [TeamMember], query: &str) -> MemberGroups
                     .is_some_and(|email| email.to_lowercase().contains(&query))
         })
         .collect();
-    matching.sort_by(|left, right| compare_names(&left.name, &right.name));
+    matching.sort_by_cached_key(|member| store::name_sort_key(&member.name));
     let (owners, others) = matching.into_iter().partition(|member| member.owner);
     MemberGroups { owners, others }
-}
-
-fn compare_names(left: &str, right: &str) -> Ordering {
-    left.to_lowercase()
-        .cmp(&right.to_lowercase())
-        .then_with(|| left.cmp(right))
 }
 
 fn team_member(member: graph::Member) -> TeamMember {

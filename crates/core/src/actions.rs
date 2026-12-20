@@ -533,7 +533,8 @@ impl<R: Remote> SyncEngine<R> {
                 .set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
                 .await?;
         }
-        self.store.mark_chat_read(conversation_id, now)?;
+        self.store
+            .mark_chat_read(conversation_id, last_message_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
