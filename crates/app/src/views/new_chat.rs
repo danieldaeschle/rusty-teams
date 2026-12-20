@@ -420,6 +420,8 @@ pub struct NewChatDraft {
     allow_email_invite: bool,
     narrow: Option<NarrowField>,
     remote: Vec<Pick>,
+    /// Directory rows already seen in this field, so a later query still knows their mail.
+    seen: HashMap<String, Pick>,
     highlighted: usize,
     popup_open: bool,
     searching: bool,
@@ -455,6 +457,7 @@ impl NewChatDraft {
             allow_email_invite: false,
             narrow: None,
             remote: Vec::new(),
+            seen: HashMap::new(),
             highlighted: 0,
             popup_open: true,
             searching: false,
@@ -581,6 +584,7 @@ impl NewChatDraft {
         if self.allow_email_invite && !self.searching && self.directory_ok && !self.search_failed {
             let mut directory = known;
             directory.extend(remote);
+            directory.extend(self.seen.values().cloned());
             if let Some(invite) = email_invite_pick(&query, &found, &self.chips, &directory, demo) {
                 found.push(invite);
             }
@@ -649,6 +653,10 @@ impl NewChatDraft {
                     .into_iter()
                     .filter_map(pick_from_candidate)
                     .collect();
+                if let Some(pick) = demo_pick_for_address(&query) {
+                    self.remember(std::slice::from_ref(&pick));
+                }
+                self.remember(&self.remote.clone());
             } else if let Some(engine) = engine {
                 self.searching = true;
                 let generation = self.generation;
@@ -719,6 +727,7 @@ impl NewChatDraft {
                         .collect(),
                     users.into_iter().filter_map(pick_from_user).collect(),
                 );
+                self.remember(&self.remote.clone());
             }
             Ok((Err(_), suggestions)) if !suggestions.is_empty() => {
                 self.search_failed = false;
@@ -727,6 +736,7 @@ impl NewChatDraft {
                     .iter()
                     .filter_map(pick_from_search_person)
                     .collect();
+                self.remember(&self.remote.clone());
             }
             _ => {
                 self.search_failed = true;
@@ -766,6 +776,7 @@ impl NewChatDraft {
                 self.search_failed = false;
                 self.directory_ok = true;
                 self.remote = people.into_iter().map(pick_from_personal).collect();
+                self.remember(&self.remote.clone());
             }
             _ => {
                 self.search_failed = true;
@@ -782,6 +793,18 @@ impl NewChatDraft {
         cx.notify();
     }
 
+    fn remember(&mut self, picks: &[Pick]) {
+        for pick in picks {
+            if is_email_invite(pick) {
+                continue;
+            }
+            self.seen
+                .entry(pick.user_id.clone())
+                .and_modify(|kept| merge_pick_addresses(kept, pick))
+                .or_insert_with(|| pick.clone());
+        }
+    }
+
     fn add(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
         let demo = self.app.read(cx).mode.demo;
         let mut pick = pick;
@@ -789,6 +812,7 @@ impl NewChatDraft {
             .remote
             .iter()
             .find(|found| found.user_id == pick.user_id)
+            .or_else(|| self.seen.get(&pick.user_id))
         {
             if pick.mail.is_none() {
                 pick.mail = found.mail.clone();
@@ -800,6 +824,7 @@ impl NewChatDraft {
         if pick.mail.is_none() {
             pick.mail = known_mail(&pick, demo);
         }
+        self.remember(std::slice::from_ref(&pick));
         let demo_hit = demo
             .then(|| {
                 pick.mail
@@ -814,6 +839,14 @@ impl NewChatDraft {
                 || self.remote.iter().any(|found| {
                     found.user_id == chip.user_id && picks_share_address(found, &pick, demo)
                 })
+                || self
+                    .seen
+                    .get(&chip.user_id)
+                    .is_some_and(|found| picks_share_address(found, &pick, demo))
+                || self
+                    .seen
+                    .get(&pick.user_id)
+                    .is_some_and(|found| picks_share_address(found, chip, demo))
                 || demo_hit
                     .as_ref()
                     .is_some_and(|found| found.user_id == chip.user_id)
