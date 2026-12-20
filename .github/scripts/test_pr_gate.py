@@ -1,4 +1,5 @@
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import ANY, patch
 
@@ -327,6 +328,54 @@ class GateTests(unittest.TestCase):
         file = ChangedFile("crates/calling/src/camera.rs", 1, 0, commented)
         self.assertEqual(check(make(body=body, files=[file])), [])
 
+    def test_multiline_rust_literals_do_not_trigger_cfg_fallback(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        cases = (
+            '@@\n let text = r#"description\n+target_family = "windows"\n "#;\n',
+            '@@\n let text = r#"description\n+target_os = r"windows"\n "#;\n',
+            '@@\n let text = "description\n+target_os = \\"windows\\"\n ";\n',
+        )
+        for patch in cases:
+            with self.subTest(patch=patch):
+                file = ChangedFile("crates/calling/src/camera.rs", 1, 0, patch)
+                self.assertEqual(check(make(body=body, files=[file])), [])
+
+    def test_windows_cargo_dependency_headers_need_windows_note(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        headers = (
+            "[target.'cfg(windows)'.dependencies]",
+            "[target.'cfg(target_os = \"windows\")'.dependencies.windows] # platform API",
+            "[target.'cfg(target_family = \"windows\")'.dev-dependencies]",
+            "[target.'cfg(any(windows, target_os = \"linux\"))'.build-dependencies.helper]",
+            "[target.x86_64-pc-windows-msvc.dependencies]",
+        )
+        for header in headers:
+            with self.subTest(header=header):
+                file = ChangedFile("vendor/gpui-pre/Cargo.toml", 1, 0, "@@\n+" + header)
+                self.assertIn("Tests", missing_keys(make(body=body, files=[file])))
+                self.assertNotIn("Tests", missing_keys(make(files=[file])))
+
+    def test_cargo_ignores_unrelated_or_unchanged_windows_text(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        header = "[target.'cfg(windows)'.dependencies]"
+        cases = (
+            ("Cargo.toml", "@@\n+  # " + header),
+            ("Cargo.toml", "@@\n+  description = \"" + header + "\""),
+            ("Cargo.toml", '@@\n description = """example\n+' + header + '\n """'),
+            ("Cargo.toml", "@@\n description = '''example\n+" + header + "\n '''"),
+            ("Cargo.toml", "@@\n " + header + '\n+  # note'),
+            ("Cargo.toml", "@@\n+" + "[target.'cfg(not(windows))'.dependencies]"),
+            ("Cargo.toml", "@@\n+" + "[target.'cfg(target_os = \"linux\")'.dependencies]"),
+            ("Cargo.toml", "@@\n+" + "[target.'cfg(windows)'.metadata]"),
+            ("Cargo.toml", "@@\n+" + "[target.'cfg(windows)'.dependencies"),
+            ("notCargo.toml", "@@\n+" + header),
+            ("README.md", "@@\n+" + header),
+        )
+        for path, patch in cases:
+            with self.subTest(path=path, patch=patch):
+                file = ChangedFile(path, 1, 0, patch)
+                self.assertNotIn("Tests", missing_keys(make(body=body, files=[file])))
+
     def test_windows_cfg_text_outside_rust_files_is_ignored(self):
         body = GOOD_BODY.replace("Not run: Windows.", "")
         script = ChangedFile(".github/scripts/pr_gate.py", 1, 0, "@@\n+# Windows-only code: cfg(windows)\n")
@@ -495,6 +544,146 @@ class FailureTests(unittest.TestCase):
         rerun_failed_gate.assert_not_called()
 
 
+    def test_a_rerun_api_failure_does_not_stop_the_sweep(self):
+        class RerunErrorGitHub(FakeGitHub):
+            def request(self, method, path, payload=None):
+                super().request(method, path, payload)
+                if (method == "GET" and "head_sha=one" in path and failed_method == "GET") or (
+                    method == "POST" and path == "/actions/runs/1/rerun" and failed_method == "POST"
+                ):
+                    raise urllib.error.HTTPError(path, 503, "service unavailable", None, None)
+                if method == "GET":
+                    run_id = 1 if "head_sha=one" in path else 2
+                    return {"workflow_runs": [{"id": run_id, "created_at": "2026-11-25T10:04:38Z", "conclusion": "failure"}]}
+                return None
+
+        pulls = [{"number": 1, "head": {"sha": "one"}}, {"number": 2, "head": {"sha": "two"}}]
+        for failed_method in ("GET", "POST"):
+            github = RerunErrorGitHub({"/pulls?state=open": pulls})
+            with self.subTest(failed_method=failed_method), patch.dict(
+                "os.environ", {"GITHUB_ACTIONS": "true", "PR_NUMBER": "", "ISSUE_NUMBER": "", "GITHUB_TOKEN": ""}
+            ), patch("sys.argv", ["pr_gate.py"]), patch("pr_gate.GitHub", return_value=github), patch(
+                "pr_gate.run_gate", return_value=True
+            ) as run_gate:
+                self.assertEqual(pr_gate.main(), 1)
+                self.assertEqual([call.args[1] for call in run_gate.call_args_list], [1, 2])
+                self.assertEqual(github.calls[-1], ("POST", "/actions/runs/2/rerun", None))
+                self.assertTrue(all(path.startswith("/actions/") for _, path, _ in github.calls))
+
+
+class DraftRecoveryTests(unittest.TestCase):
+    @staticmethod
+    def writes(github):
+        return [call for call in github.calls if call[0] != "GET"]
+
+    def draft(self, labels=(), comments=()):
+        return FakeGitHub(
+            {
+                "/pulls/5": {
+                    "state": "open",
+                    "draft": True,
+                    "title": "fix(chat): a sent image no longer blinks",
+                    "body": GOOD_BODY,
+                    "labels": [{"name": name} for name in labels],
+                    "user": {"type": "User"},
+                    "author_association": "CONTRIBUTOR",
+                },
+                "/pulls/5/files": [],
+                "/issues/5/comments": list(comments),
+            }
+        )
+
+    def test_a_previously_gated_draft_retries_and_recovers_without_stale_labels(self):
+        github = self.draft([pr_gate.LABEL_NEEDS_INFO, "status: needs testing"])
+        with patch.object(pr_gate, "check", side_effect=RuntimeError("temporary check error")):
+            self.assertIsNone(pr_gate.run_gate(github, 5, enforce=True))
+        error_body = pr_gate.render_error_comment(retry_draft=True)
+        self.assertEqual(
+            self.writes(github),
+            [
+                ("POST", "/issues/5/comments", {"body": error_body}),
+                ("DELETE", "/issues/5/labels/status%3A%20needs%20info", None),
+            ],
+        )
+
+        github = self.draft(
+            ["status: needs testing"],
+            [{"id": 42, "body": error_body, "user": {"login": "github-actions[bot]", "type": "Bot"}}],
+        )
+        with patch.object(pr_gate, "check", side_effect=RuntimeError("still temporarily unavailable")) as check_again:
+            self.assertIsNone(pr_gate.run_gate(github, 5, enforce=True))
+        check_again.assert_called_once()
+        self.assertEqual(self.writes(github), [])
+        self.assertTrue(pr_gate.run_gate(github, 5, enforce=True))
+        self.assertEqual(
+            self.writes(github),
+            [("PATCH", "/issues/comments/42", {"body": pr_gate.render_comment([], is_draft=True)})],
+        )
+
+    def test_a_new_draft_does_not_retry_based_on_untrusted_or_unrelated_comments(self):
+        marker = pr_gate.render_error_comment(retry_draft=True)
+        cases = (
+            (),
+            ({"body": marker, "user": {"type": "User", "login": "contributor"}},),
+            ({"body": marker, "user": {"type": "Bot", "login": "unrelated[bot]"}},),
+            ({"body": marker + "\nunrelated", "user": {"type": "Bot", "login": "github-actions[bot]"}},),
+            ({"body": pr_gate.render_error_comment(), "user": {"type": "Bot", "login": "github-actions[bot]"}},),
+        )
+        for comments in cases:
+            with self.subTest(comments=comments), patch.object(pr_gate, "check") as check_draft:
+                github = self.draft(comments=comments)
+                self.assertTrue(pr_gate.run_gate(github, 5, enforce=True))
+                check_draft.assert_not_called()
+                self.assertEqual(self.writes(github), [])
+
+    def test_retry_comment_survives_a_failed_label_write(self):
+        error_body = pr_gate.render_error_comment(retry_draft=True)
+        github = self.draft(
+            comments=[{"id": 42, "body": error_body, "user": {"login": "github-actions[bot]", "type": "Bot"}}]
+        )
+        missing = ["**Problem**: more details needed."]
+        with patch.object(pr_gate, "check", return_value=missing), patch.object(
+            pr_gate, "add_label", side_effect=RuntimeError("label write failed")
+        ), self.assertRaisesRegex(RuntimeError, "label write failed"):
+            pr_gate.run_gate(github, 5, enforce=True)
+        self.assertEqual(self.writes(github), [])
+        with patch.object(pr_gate, "check", return_value=missing) as check_again:
+            pr_gate.run_gate(github, 5, enforce=True)
+        check_again.assert_called_once()
+        self.assertEqual(
+            self.writes(github),
+            [
+                ("POST", "/issues/5/labels", {"labels": [pr_gate.LABEL_NEEDS_INFO]}),
+                ("PATCH", "/issues/comments/42", {"body": pr_gate.render_comment(missing, is_draft=True)}),
+            ],
+        )
+
+    def test_retry_label_survives_a_failed_comment_write(self):
+        github = self.draft([pr_gate.LABEL_NEEDS_INFO])
+        with patch.object(pr_gate, "upsert_comment", side_effect=RuntimeError("comment write failed")), self.assertRaisesRegex(
+            RuntimeError, "comment write failed"
+        ):
+            pr_gate.run_gate(github, 5, enforce=True)
+        self.assertEqual(self.writes(github), [("POST", "/issues/5/labels", {"labels": [pr_gate.LABEL_NEEDS_REVIEW]})])
+        github.responses["/pulls/5"]["labels"].append({"name": pr_gate.LABEL_NEEDS_REVIEW})
+        self.assertTrue(pr_gate.run_gate(github, 5, enforce=True))
+        self.assertEqual(
+            self.writes(github)[1:],
+            [
+                ("POST", "/issues/5/comments", {"body": pr_gate.render_comment([], is_draft=True)}),
+                ("DELETE", "/issues/5/labels/status%3A%20needs%20info", None),
+            ],
+        )
+
+    def test_draft_keeps_the_only_retry_state_if_comment_write_fails(self):
+        github = self.draft([pr_gate.LABEL_NEEDS_INFO])
+        with patch.object(pr_gate, "check", side_effect=RuntimeError("check failed")), patch.object(
+            pr_gate, "upsert_comment", side_effect=RuntimeError("comment write failed")
+        ):
+            self.assertIsNone(pr_gate.run_gate(github, 5, enforce=True))
+        self.assertEqual(self.writes(github), [])
+
+
 class AuthorTests(unittest.TestCase):
     COMMENTS = "/issues/7/comments"
 
@@ -507,7 +696,9 @@ class AuthorTests(unittest.TestCase):
         self.assertEqual(github.calls, [("POST", self.COMMENTS, {"body": "fresh"})])
 
     def test_the_gate_still_edits_its_own_comment(self):
-        github = self.comments({"id": 1, "body": f"{pr_gate.COMMENT_MARKER}\nold", "user": {"type": "Bot"}})
+        github = self.comments(
+            {"id": 1, "body": f"{pr_gate.COMMENT_MARKER}\nold", "user": {"type": "Bot", "login": "github-actions[bot]"}}
+        )
         pr_gate.upsert_comment(github, 7, "new")
         self.assertEqual(github.calls, [("PATCH", "/issues/comments/1", {"body": "new"})])
 
