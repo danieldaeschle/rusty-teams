@@ -1,4 +1,5 @@
 use gpui_kit::App;
+use percent_encoding::percent_decode_str;
 use url::Url;
 
 const WEB_SCHEMES: [&str; 2] = ["https", "http"];
@@ -67,11 +68,13 @@ pub fn office_app_url(raw: &str) -> Option<String> {
                 .is_some_and(|rest| rest.ends_with('.'))
     });
     // Office splits the text on `|`, so a `|` anywhere in the document could add an argument.
+    // The encoded form is refused too, in case Office decodes before it splits.
     if url.scheme() != "https"
         || !on_document_host
         || !url.username().is_empty()
         || url.password().is_some()
         || url.as_str().contains('|')
+        || url.as_str().to_ascii_lowercase().contains("%7c")
     {
         return None;
     }
@@ -82,10 +85,12 @@ pub fn office_app_url(raw: &str) -> Option<String> {
 /// SharePoint share links name the app in the first path segment (`/:w:/r/...`); other links
 /// end in the file name.
 fn office_scheme_for(url: &Url) -> Option<&'static str> {
-    let mut segments = url.path_segments()?;
+    let mut segments = url
+        .path_segments()?
+        .map(|segment| percent_decode_str(segment).decode_utf8_lossy());
     let first = segments.next().unwrap_or_default();
-    let last = segments.next_back().unwrap_or(first);
-    match first {
+    let last = segments.next_back().unwrap_or_else(|| first.clone());
+    match first.as_ref() {
         ":w:" => return Some("ms-word"),
         ":x:" => return Some("ms-excel"),
         ":p:" => return Some("ms-powerpoint"),
@@ -94,8 +99,9 @@ fn office_scheme_for(url: &Url) -> Option<&'static str> {
     // `Doc.aspx?file=plan.docx` carries the file name in the query.
     let query_file = url
         .query_pairs()
-        .find_map(|(key, value)| (key == "file").then(|| value.into_owned()));
-    [Some(last), query_file.as_deref()]
+        .find_map(|(key, value)| (key == "file").then(|| value.into_owned()))
+        .filter(|_| last.eq_ignore_ascii_case("Doc.aspx"));
+    [Some(last.as_ref()), query_file.as_deref()]
         .into_iter()
         .flatten()
         .find_map(office_scheme_for_file_name)
@@ -208,6 +214,14 @@ mod tests {
                 "https://contoso.sharepoint.com/flow.vsdx",
                 "ms-visio:ofe|u|https://contoso.sharepoint.com/flow.vsdx",
             ),
+            (
+                "https://contoso.sharepoint.com/a.%64ocx",
+                "ms-word:ofe|u|https://contoso.sharepoint.com/a.%64ocx",
+            ),
+            (
+                "https://contoso.sharepoint.com/%3Ax%3A/s/team/EAbc",
+                "ms-excel:ofe|u|https://contoso.sharepoint.com/%3Ax%3A/s/team/EAbc",
+            ),
         ] {
             assert_eq!(office_app_url(link).as_deref(), Some(expected), "{link}");
         }
@@ -229,6 +243,9 @@ mod tests {
             "https://contoso.sharepoint.com/a.docx#x|u|\\\\203.0.113.5\\s\\a.docx",
             "https://contoso.sharepoint.com./a.docx",
             "https://contoso.sharepoint.com/Doc.aspx?file=a.pdf",
+            "https://contoso.sharepoint.com/report.pdf?file=plan.docx",
+            "https://contoso.sharepoint.com/a.docx?x=%7Cu%7C",
+            "https://contoso.sharepoint.com/a%7cb.docx",
             "https://contoso.sharepoint.com/a.docx?x=|u|\\\\203.0.113.5\\s\\a.docx",
             "https://contoso.sharepoint.com/a|u|b.docx",
             "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",

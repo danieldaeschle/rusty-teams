@@ -26,6 +26,7 @@ gpui-kit.workspace = true
 log = "0.4"
 mcp.workspace = true
 notify = "8"
+percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 session.workspace = true
