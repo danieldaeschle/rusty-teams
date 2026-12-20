@@ -840,12 +840,28 @@ impl Composer {
         }
     }
 
-    fn leave_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// The arrow key that goes on in the text leaves a quote where it can go no further: the
+    /// left one in right-to-left text.
+    fn step_out_of_quote(&mut self, to_left: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.input.focus_handle(cx).is_focused(window)
+            || self.side_input_focused(window, cx)
+            || self.link_editor.is_some()
+            || self.cell_has_focus(window, cx)
+            || !self.input.read(cx).arrow_key_ends_the_text(to_left)
+        {
+            return;
+        }
+        if self.leave_quote(self.draft.text().len(), window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn leave_quote(&mut self, caret: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let selection = self.selection(cx);
         if !selection.is_empty() || self.input.read(cx).value().as_ref() != self.draft.text() {
             return false;
         }
-        match self.draft.leave_quote_at_end(selection.start) {
+        match self.draft.leave_quote_at_end(caret) {
             Some(cursor) => {
                 self.commit(Some(cursor), window, cx);
                 true

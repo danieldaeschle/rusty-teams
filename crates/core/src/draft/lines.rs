@@ -535,8 +535,8 @@ impl Draft {
         let at_end = self.line_ranges()[index].end == cursor;
         (at_end && self.lines.get(index + 1).is_some_and(LineKind::is_table)).then_some(index + 1)
     }
-    /// Down or Right at the very end of a quote that ends the draft: a text line below it,
-    /// like the empty paragraph Teams keeps after a quote.
+    /// Down or Right (Left in right-to-left text) at the very end of a quote that ends the
+    /// draft: a text line below it, like the empty paragraph Teams keeps after a quote.
     pub fn leave_quote_at_end(&mut self, cursor: usize) -> Option<usize> {
         self.journal = Journal::default();
         let end = self.text.len();
