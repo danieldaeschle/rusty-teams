@@ -1686,10 +1686,6 @@ impl Render for AppShell {
         let title_bar = render_title_bar(
             show_apps,
             crate::active_appearance::current(cx).app_icon,
-            state
-                .account
-                .name()
-                .map(|name| SharedString::from(name.to_owned())),
             mode_label(state.mode),
             [
                 update_button(
