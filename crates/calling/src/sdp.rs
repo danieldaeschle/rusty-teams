@@ -1408,31 +1408,25 @@ fn role_of_teams_line(line: &Media) -> LineRole {
     }
 }
 
-/// Folded gallery lines get the mids just below the carrier line's own mid, unless another line already uses one of them.
+/// Prefer adjacent numeric mids. Both naming schemes must avoid all offered
+/// mids (including later lines) and the mids allocated to earlier groups.
 fn folded_mids(carrier: &str, count: usize, taken: &[String]) -> Vec<String> {
-    let below = match carrier.parse::<usize>() {
-        Ok(last) if last + 1 >= count => Some(
-            (last + 1 - count..=last)
-                .map(|mid| mid.to_string())
-                .collect::<Vec<_>>(),
-        ),
-        _ => None,
-    };
-    match below.filter(|mids| {
-        mids.iter()
-            .all(|mid| mid == carrier || !taken.contains(mid))
-    }) {
-        Some(mids) => mids,
-        None => (0..count)
-            .map(|index| {
-                if index + 1 == count {
-                    carrier.to_owned()
-                } else {
-                    format!("{carrier}-{index}")
-                }
-            })
-            .collect(),
-    }
+    let extra = count - 1;
+    let below = carrier.parse::<usize>().ok().and_then(|last| {
+        let start = last.checked_sub(extra)?;
+        Some((start..last).map(|mid| mid.to_string()).collect::<Vec<_>>())
+    });
+    let mut mids = below
+        .filter(|mids| mids.iter().all(|mid| !taken.contains(mid)))
+        .unwrap_or_else(|| {
+            (0..)
+                .map(|index| format!("{carrier}-{index}"))
+                .filter(|mid| !taken.contains(mid))
+                .take(extra)
+                .collect()
+        });
+    mids.push(carrier.to_owned());
+    mids
 }
 
 pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
@@ -1590,6 +1584,9 @@ fn browser_rtp_from_teams(
             }
             name if name.starts_with("x-") => {}
             "mid" | "rtcp-mux" => {}
+            // Folded slots get per-stream identities or stay empty. Only
+            // the plain carrier keeps the media-level track on a reoffer.
+            "msid" if role == LineRole::ScreenShare && folded.is_some() => {}
             name if TRANSPORT_ATTRIBUTES.contains(&name) => {}
             "candidate" => {
                 if carries_candidate && !value.contains(PLACEHOLDER_CANDIDATE_TAIL) {
@@ -1656,8 +1653,6 @@ fn browser_rtp_from_teams(
             && has_share_ranges(source)
             && let Some((primary, rtx)) = folded_share_ssrcs(source, index, count)
         {
-            // A shared media-level track id would override the per-stream msids.
-            attributes.retain(|attribute| attribute.name != "msid");
             attributes.extend(ssrc_attributes(primary, rtx, role));
         }
     } else {
@@ -2169,16 +2164,37 @@ mod tests {
     }
 
     #[test]
+    fn folded_screen_skips_occupied_fallback_mids() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video")
+            .replace("2 1 1 1", "3 5000 80 40")
+            .replace("1 2 5 3 4", "1 2 3-0 3 3-2")
+            .replace("a=mid:5", "a=mid:3-0")
+            .replace("a=mid:4", "a=mid:3-2");
+        let remote = from_teams_offer(&offer).unwrap();
+        assert_eq!(remote.plan().screen_share_mids, ["3-1", "3-3", "3"]);
+        let browser = parse(&remote.browser_sdp).unwrap();
+        let mids: HashSet<_> = browser.media.iter().filter_map(Media::mid).collect();
+        assert_eq!(mids.len(), browser.media.len());
+    }
+
+    #[test]
     fn screen_reoffers_keep_negotiated_sections_when_the_count_changes() {
         let offer = folded_carrier_neighbor_taken("applicationsharing-video");
         let ranged = offer.replace("2 1 1 1", "3 5000 80 40");
-        let plain = offer.replace("a=x-multi-stream:2 1 1 1", "a=ssrc:9000 cname:screen");
+        let plain = offer.replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=msid:shared track\r\na=ssrc:9000 cname:screen",
+        );
         for (first, next) in [(&offer, &ranged), (&ranged, &plain)] {
             let before = from_teams_offer(first).unwrap();
             let after = translate_offer(next, Some(&before.plan())).unwrap();
             assert_eq!(before.lines, after.lines);
             if next == &plain {
                 assert_eq!(after.browser_sdp.matches("a=ssrc:9000 ").count(), 1);
+                assert_eq!(after.browser_sdp.matches("a=msid:shared track").count(), 1);
+                let browser = parse(&after.browser_sdp).unwrap();
+                let carrier = browser.media.iter().find(|m| m.mid() == Some("3")).unwrap();
+                assert_eq!(carrier.value("msid"), Some("shared track"));
             }
             assert_eq!(
                 after.browser_sdp.contains("a=ssrc-group:FID 5000 5040"),
