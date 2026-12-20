@@ -16,6 +16,7 @@ pub struct PersonalPerson {
     pub user_id: String,
     pub display_name: String,
     pub email: Option<String>,
+    pub aliases: Vec<String>,
     pub organization: Option<String>,
 }
 
@@ -70,6 +71,7 @@ fn people_from_search_body(body: &Value) -> Vec<PersonalPerson> {
                 user_id: key.to_owned(),
                 display_name: key.to_owned(),
                 email: Some(key.to_owned()),
+                aliases: Vec::new(),
                 organization: None,
             });
         }
@@ -96,16 +98,31 @@ fn person_from_profile(profile: &Value) -> Option<PersonalPerson> {
                 .filter(|email| !email.is_empty())
         })?
         .to_owned();
+    let email = profile
+        .get("email")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .map(str::to_owned);
+    let upn = profile
+        .get("userPrincipalName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|upn| !upn.is_empty())
+        .map(str::to_owned);
+    let mail = email.clone().or(upn.clone());
+    let aliases = upn
+        .into_iter()
+        .filter(|address| {
+            mail.as_ref()
+                .is_none_or(|primary| !primary.eq_ignore_ascii_case(address))
+        })
+        .collect();
     Some(PersonalPerson {
         user_id: id.to_owned(),
         display_name,
-        email: profile
-            .get("email")
-            .or_else(|| profile.get("userPrincipalName"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|email| !email.is_empty())
-            .map(str::to_owned),
+        email: mail,
+        aliases,
         organization: profile
             .get("tenantName")
             .and_then(Value::as_str)

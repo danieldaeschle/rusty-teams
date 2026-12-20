@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -229,6 +229,18 @@ fn address_taken(email: &str, picks: &[Pick], demo: bool) -> bool {
         .any(|pick| pick_covers_email(pick, email, demo))
 }
 
+fn pick_addresses(pick: &Pick) -> impl Iterator<Item = &str> {
+    pick.mail
+        .as_deref()
+        .into_iter()
+        .chain(pick.aliases.iter().map(String::as_str))
+}
+
+fn picks_share_address(left: &Pick, right: &Pick, demo: bool) -> bool {
+    pick_addresses(left).any(|email| pick_covers_email(right, email, demo))
+        || pick_addresses(right).any(|email| pick_covers_email(left, email, demo))
+}
+
 fn chosen_covers_email(email: &str, chosen: &[Pick], directory: &[Pick], demo: bool) -> bool {
     address_taken(email, chosen, demo)
         || chosen.iter().any(|chip| {
@@ -323,7 +335,7 @@ fn pick_from_personal(person: chatsvc::personal::PersonalPerson) -> Pick {
         user_id: person.user_id,
         name: person.display_name,
         mail: person.email,
-        aliases: Vec::new(),
+        aliases: person.aliases,
         organization: person.organization,
     }
 }
@@ -358,13 +370,31 @@ fn pick_from_search_person(person: &SearchPerson) -> Option<Pick> {
     })
 }
 
+fn merge_pick_addresses(kept: &mut Pick, extra: &Pick) {
+    if kept.mail.is_none() {
+        kept.mail = extra.mail.clone();
+    }
+    let extras = extra
+        .mail
+        .iter()
+        .cloned()
+        .chain(extra.aliases.iter().cloned())
+        .chain(kept.aliases.iter().cloned());
+    kept.aliases = extra_addresses(kept.mail.as_deref(), extras);
+}
+
 pub fn merge_remote(suggestions: Vec<Pick>, directory: Vec<Pick>) -> Vec<Pick> {
-    let mut seen = HashSet::new();
-    suggestions
-        .into_iter()
-        .chain(directory)
-        .filter(|pick| seen.insert(pick.user_id.clone()))
-        .collect()
+    let mut merged: Vec<Pick> = Vec::new();
+    let mut index = HashMap::new();
+    for pick in suggestions.into_iter().chain(directory) {
+        if let Some(&at) = index.get(&pick.user_id) {
+            merge_pick_addresses(&mut merged[at], &pick);
+        } else {
+            index.insert(pick.user_id.clone(), merged.len());
+            merged.push(pick);
+        }
+    }
+    merged
 }
 
 fn pick_from_candidate(candidate: MentionCandidate) -> Option<Pick> {
@@ -545,7 +575,7 @@ impl NewChatDraft {
             found.insert(0, exact.clone());
             found.truncate(RESULT_LIMIT);
         }
-        if self.allow_email_invite && !self.searching {
+        if self.allow_email_invite && !self.searching && !self.search_failed {
             let mut directory = known;
             directory.extend(remote);
             if let Some(invite) = email_invite_pick(&query, &found, &self.chips, &directory, demo) {
@@ -741,21 +771,26 @@ impl NewChatDraft {
     fn add(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
         let demo = self.app.read(cx).mode.demo;
         let mut pick = pick;
+        if let Some(found) = self
+            .remote
+            .iter()
+            .find(|found| found.user_id == pick.user_id)
+        {
+            if pick.mail.is_none() {
+                pick.mail = found.mail.clone();
+            }
+            if pick.aliases.is_empty() {
+                pick.aliases = found.aliases.clone();
+            }
+        }
         if pick.mail.is_none() {
-            pick.mail = self
-                .remote
-                .iter()
-                .find(|found| found.user_id == pick.user_id)
-                .and_then(|found| found.mail.clone())
-                .or_else(|| known_mail(&pick, demo));
+            pick.mail = known_mail(&pick, demo);
         }
         let taken = self.chips.iter().any(|chip| {
             chip.user_id == pick.user_id
-                || pick.mail.as_deref().is_some_and(|mail| {
-                    pick_covers_email(chip, mail, demo)
-                        || self.remote.iter().any(|found| {
-                            found.user_id == chip.user_id && pick_covers_email(found, mail, demo)
-                        })
+                || picks_share_address(chip, &pick, demo)
+                || self.remote.iter().any(|found| {
+                    found.user_id == chip.user_id && picks_share_address(found, &pick, demo)
                 })
         });
         if !taken {
@@ -1332,6 +1367,16 @@ mod tests {
     }
 
     #[test]
+    fn merge_keeps_a_directory_upn_when_the_suggestion_has_only_mail() {
+        let suggestions = vec![pick("ada", "Ada", Some("ada@other.example"))];
+        let mut directory = pick("ada", "Ada Directory", Some("ada@other.example"));
+        directory.aliases = vec!["ada@upn.example".into()];
+        let merged = merge_remote(suggestions, vec![directory]);
+        assert_eq!(merged.len(), 1);
+        assert!(email_invite_pick("ada@upn.example", &merged, &[], &merged, false).is_none());
+    }
+
+    #[test]
     fn local_search_matches_the_mail_address() {
         let known = vec![pick("ann", "Ann", Some("a.nowak@example.com"))];
         let found = search_results(known, Vec::new(), "nowak", None, &[], 8);
@@ -1523,6 +1568,36 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(chips, [("demo-mara".into(), "Mara Lindqvist".into())]);
+        }
+
+        #[gpui_kit::test]
+        fn a_meeting_field_hides_invite_when_search_failed(cx: &mut TestAppContext) {
+            let _guard = crate::i18n::locale_test_lock();
+            app_base::ui_locale::apply_locale("en");
+            let (handle, draft) = open_with(cx, true);
+            let titles = cx
+                .update_window(handle, |_, window, cx| {
+                    draft.update(cx, |draft, cx| draft.focus_query(window, cx));
+                    window.render_frame(cx);
+                    window.input("guest@example.com", cx);
+                    window.render_frame(cx);
+                    draft.update(cx, |draft, cx| {
+                        draft.search_failed = true;
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                    draft
+                        .read(cx)
+                        .results(cx)
+                        .iter()
+                        .map(super::super::result_title)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            assert!(
+                titles.iter().all(|title| !title.starts_with("Invite ")),
+                "{titles:?}"
+            );
         }
 
         #[gpui_kit::test]
