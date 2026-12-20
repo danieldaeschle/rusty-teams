@@ -197,6 +197,13 @@ impl Bidi {
         self.navigate(&context, url).await
     }
 
+    /// Selects the tab and focuses its window.
+    pub async fn activate(&self, context: &str) -> Result<(), BrowserError> {
+        self.call("browsingContext.activate", json!({"context": context}))
+            .await
+            .map(drop)
+    }
+
     pub async fn close_tab(&self, context: &str) -> Result<(), BrowserError> {
         self.call("browsingContext.close", json!({"context": context}))
             .await

@@ -1816,7 +1816,10 @@ composer:
     style_heading_2: "제목 2"
     style_heading_3: "제목 3"
   mention:
+    add_someone: "채팅에 사람 추가"
     channel: "채널"
+    everyone: "채팅의 모든 사람에게 알림"
+    suggestions: "제안"
     tag: "태그"
     team: "팀"
   plus:

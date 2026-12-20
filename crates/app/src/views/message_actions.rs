@@ -23,6 +23,7 @@ use crate::rows::reaction_glyph;
 use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
 
+pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 const BAR_BUTTON: f32 = 30.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
@@ -534,6 +535,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
     }
     children.push(more_button(&menu, cx));
     let bar = h_flex()
+        .debug_selector(|| MESSAGE_TOOLBAR_TAG.into())
         .h(px(TOOLBAR_HEIGHT))
         .px(px(BAR_PADDING))
         .gap(px(1.))

@@ -819,6 +819,88 @@ impl Browser {
             .await
     }
 
+    /// Brings the open sign-in window forward: selects its Teams tab and answers the
+    /// browser's PID, so the app can raise that program. `None` when no window is open.
+    pub async fn show_login_window(&self) -> Option<u32> {
+        if !self.has_idle_login_window().await {
+            return None;
+        }
+        self.select_sign_in_tab().await;
+        self.browser_process().await
+    }
+
+    /// True when our visible sign-in browser runs and no restart is under way.
+    async fn has_idle_login_window(&self) -> bool {
+        let restarting = self.is_busy();
+        let in_window_mode = self.is_visible_managed();
+        if restarting || !in_window_mode {
+            return false;
+        }
+        let running = self.is_running().await;
+        running && !self.port_taken().await
+    }
+
+    /// Selects the pending sign-in page, or else the Teams tab.
+    async fn select_sign_in_tab(&self) {
+        let probe = self.inner.timeouts.probe;
+        let found = tokio::time::timeout(probe, self.sign_in_tab_id()).await;
+        let Ok(Some(tab_id)) = found else {
+            log::debug!("no sign-in tab found to select");
+            return;
+        };
+        let tab_was_selected = match &self.inner.bidi {
+            Some(bidi) => self.select_tab_with_bidi(bidi, &tab_id).await,
+            None => self.select_tab_with_devtools(&tab_id).await,
+        };
+        if !tab_was_selected {
+            log::debug!("could not select the tab of the sign-in window");
+        }
+    }
+
+    /// The sign-in page (Microsoft's or the organization's own), else the Teams tab.
+    async fn sign_in_tab_id(&self) -> Option<String> {
+        let tabs = self.tabs().await.ok()?;
+        if let Some(microsoft_sign_in) = tabs.iter().find(|tab| tab.login) {
+            return Some(microsoft_sign_in.id.clone());
+        }
+        let from_teams = self.from_teams(&tabs).await;
+        let sign_in_page = targets::sign_in_page(&tabs, self.inner.apps, &from_teams);
+        let tab = sign_in_page.or_else(|| targets::app_tab(&tabs, self.primary_app()))?;
+        Some(tab.id.clone())
+    }
+
+    /// Firefox and Zen, over WebDriver BiDi.
+    async fn select_tab_with_bidi(&self, bidi: &Bidi, tab_id: &str) -> bool {
+        let probe = self.inner.timeouts.probe;
+        let activated = tokio::time::timeout(probe, bidi.activate(tab_id)).await;
+        matches!(activated, Ok(Ok(())))
+    }
+
+    /// Chromium, over the DevTools protocol.
+    async fn select_tab_with_devtools(&self, tab_id: &str) -> bool {
+        let Some(devtools) = self.devtools() else {
+            return false;
+        };
+        let probe = self.inner.timeouts.probe;
+        let brought_to_front = devtools
+            .page_call(tab_id, "Page.bringToFront", json!({}), probe)
+            .await;
+        brought_to_front.is_ok()
+    }
+
+    /// The PID of the browser, known from its port or looked up.
+    async fn browser_process(&self) -> Option<u32> {
+        if let Some(pid) = self.known_process() {
+            return Some(pid);
+        }
+        let launcher = self.inner.launcher.clone();
+        let port = self.inner.config.port;
+        tokio::task::spawn_blocking(move || launcher.window_pid(port))
+            .await
+            .ok()
+            .flatten()
+    }
+
     /// The visible window, opened on `urls` unless it is already showing.
     /// A guest sign-in passes that tenant's Teams URL.
     pub async fn login_window_at(&self, urls: Vec<String>) -> Result<(), BrowserError> {

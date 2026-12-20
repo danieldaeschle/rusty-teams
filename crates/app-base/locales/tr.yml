@@ -1816,7 +1816,10 @@ composer:
     style_heading_2: Başlık 2
     style_heading_3: Başlık 3
   mention:
+    add_someone: "Sohbete birini ekle"
     channel: Kanal
+    everyone: "Sohbetteki herkese bildir"
+    suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
   plus:
