@@ -751,6 +751,31 @@ impl Composer {
         self.edit_table(edit.unwrap_or(menu.chosen()), window, cx);
     }
 
+    pub(super) fn compact_table_remove_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::views::format_toolbar::{self, ButtonState, FormatButton};
+        use teams_core::FormatState;
+
+        let kind = TableLineMenu::Remove;
+        let menu = self.table_menu.is_some_and(|menu| menu.kind == kind);
+        let composer = cx.weak_entity();
+        format_toolbar::button(
+            FormatButton::TableRemoveLine,
+            ButtonState::enabled(if menu {
+                FormatState::On
+            } else {
+                FormatState::Off
+            }),
+            std::rc::Rc::new(move |_, _, cx| {
+                let _ = composer.update(cx, |this, cx| {
+                    this.table_menu = (!menu).then(|| TableMenu::new(kind));
+                    cx.notify();
+                });
+            }),
+            self.render_table_menu(kind, cx),
+        )
+        .debug_selector(|| "composer/table-remove".into())
+    }
+
     pub(super) fn render_table_menu(
         &self,
         kind: TableLineMenu,
@@ -761,6 +786,7 @@ impl Composer {
             let edit = *edit;
             div()
                 .id(ElementId::Name(format!("table-menu-{edit:?}").into()))
+                .debug_selector(move || format!("composer/table-menu-{edit:?}").into())
                 .px(px(MENU_ROW_PADDING_X))
                 .py(px(MENU_ROW_PADDING_Y))
                 .rounded(px(6.))

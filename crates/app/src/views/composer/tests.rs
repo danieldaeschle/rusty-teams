@@ -2359,6 +2359,47 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_pasted_table_row_can_be_deleted_from_the_compact_composer(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        let mut typist = typist(cx);
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                "Name\nKeep\nRemove".to_owned(),
+            ));
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(
+                "<table><tr><th>Name</th></tr><tr><td>Keep</td></tr><tr><td>Remove</td></tr></table>"
+                    .to_owned(),
+            );
+        });
+        typist.press("secondary-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.focus_table_line(0, true, window, cx)
+            });
+        });
+        assert!(!format_bar_open(&mut typist));
+        let mut visual = VisualTestContext::from_window(typist.handle, typist.cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual
+            .debug_bounds("composer/table-remove")
+            .expect("Remove control");
+        visual.simulate_click(button.center(), Default::default());
+        visual.update(|window, cx| window.render_frame(cx));
+        let row = visual
+            .debug_bounds("composer/table-menu-DeleteRow")
+            .expect("Delete row action");
+        visual.simulate_click(row.center(), Default::default());
+        let html = visual.update(|_, cx| composer.read(cx).outgoing(cx).unwrap().html().to_owned());
+        assert!(html.contains("<td>Keep</td>"), "{html}");
+        assert!(!html.contains("<td>Remove</td>"), "{html}");
+    }
+
+    #[gpui_kit::test]
     fn typing_after_a_pasted_table_goes_below_it(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist

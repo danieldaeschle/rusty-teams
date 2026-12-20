@@ -407,11 +407,14 @@ impl Render for Composer {
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_format_bar(window, cx)))
         });
         let format_bar = format_open.then(|| self.render_format_bar(window, cx));
+        let table_remove = (!format_open && self.in_table(window, cx))
+            .then(|| self.compact_table_remove_button(cx));
         let actions = h_flex()
             .debug_selector(|| COMPOSER_ACTIONS_TAG.into())
             .flex_none()
             .gap(px(COMPOSER_BUTTON_INSET))
             .children(format_toggle)
+            .children(table_remove)
             .children(fun)
             .children(attach)
             .children(self.render_rewrite_button(cx))
