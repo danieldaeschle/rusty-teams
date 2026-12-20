@@ -565,7 +565,7 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
     } else {
         Vec::new()
     };
-    everyone.into_iter().chain(people).chain(scope).collect()
+    people.chain(scope).chain(everyone).collect()
 }
 
 pub fn send_in_chat(
@@ -3424,7 +3424,7 @@ mod tests {
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
         let all = mention_candidates("demo-chat-release", "");
         assert_eq!(all.len(), 6);
-        assert!(matches!(all[0], MentionCandidate::Everyone { .. }));
+        assert!(matches!(all[5], MentionCandidate::Everyone { .. }));
         assert!(
             mention_candidates("demo-chat-mara", "")
                 .iter()
