@@ -3584,8 +3584,8 @@ mod accessibility {
 
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-        StyleRefinement, Styled as _, TestAppContext, Window, WindowOptions, div,
+        AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
+        Render, StyleRefinement, Styled as _, TestAppContext, Window, WindowOptions, div,
     };
     use store::Store;
 
@@ -3601,8 +3601,22 @@ mod accessibility {
         }
     }
 
+    /// Holds the composer in a cached view and counts renders, to tell when a redraw reused it.
+    struct CachedComposer {
+        composer: Entity<Composer>,
+        renders: usize,
+    }
+
+    impl Render for CachedComposer {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            div().size_full().child(self.composer.clone())
+        }
+    }
+
     struct Host {
         composer: Entity<Composer>,
+        cached: Entity<CachedComposer>,
         pulse: Entity<Pulse>,
     }
 
@@ -3611,7 +3625,7 @@ mod accessibility {
             div()
                 .size_full()
                 .child(
-                    self.composer
+                    self.cached
                         .clone()
                         .cached(StyleRefinement::default().size_full()),
                 )
@@ -3630,21 +3644,58 @@ mod accessibility {
             let app = cx.new(|_| AppState::new(store, mode));
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 let composer = cx.new(|cx| Composer::new(app, window, cx));
+                let cached = cx.new(|_| CachedComposer {
+                    composer: composer.clone(),
+                    renders: 0,
+                });
                 let pulse = cx.new(|_| Pulse);
-                cx.new(|_| Host { composer, pulse })
+                cx.new(|_| Host {
+                    composer,
+                    cached,
+                    pulse,
+                })
             })
             .unwrap()
         });
         (handle, host)
     }
 
-    fn focused_role(window: &Window) -> serde_json::Value {
+    fn last_tree(window: &Window) -> serde_json::Value {
         let tree = window
             .debug_a11y_tree_json()
             .expect("an accessibility tree");
-        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        serde_json::from_str(&tree).unwrap()
+    }
+
+    fn focused_role(window: &Window) -> serde_json::Value {
+        let tree = last_tree(window);
         let focused = tree["gpui_focus"].as_str().expect("a focused node");
         tree["nodes"][focused]["aria"]["role"].clone()
+    }
+
+    fn node_count(window: &Window) -> usize {
+        last_tree(window)["nodes"].as_object().expect("nodes").len()
+    }
+
+    /// Redraws after only the sibling changed; returns whether the composer's cached view was reused.
+    fn redraw_after_sibling_changes(
+        host: &Entity<Host>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let (cached, pulse) = {
+            let host = host.read(cx);
+            (host.cached.clone(), host.pulse.clone())
+        };
+        let renders = cached.read(cx).renders;
+        pulse.update(cx, |_, cx| cx.notify());
+        window.draw(cx).clear(cx);
+        cached.read(cx).renders == renders
+    }
+
+    fn focus_message_box(host: &Entity<Host>, window: &mut Window, cx: &mut App) {
+        let composer = host.read(cx).composer.clone();
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
     }
 
     #[gpui_kit::test]
@@ -3653,8 +3704,7 @@ mod accessibility {
         let role = cx
             .update_window(handle, |_, window, cx| {
                 window.activate_a11y_for_test();
-                let composer = host.read(cx).composer.clone();
-                composer.update(cx, |composer, cx| composer.focus(window, cx));
+                focus_message_box(&host, window, cx);
                 window.render_frame(cx);
                 focused_role(window)
             })
@@ -3665,17 +3715,44 @@ mod accessibility {
     #[gpui_kit::test]
     fn the_message_box_stays_focused_while_a_sibling_animates(cx: &mut TestAppContext) {
         let (handle, host) = open_host(cx);
-        let role = cx
+        let outcome = cx
             .update_window(handle, |_, window, cx| {
                 window.activate_a11y_for_test();
-                let (composer, pulse) = {
-                    let host = host.read(cx);
-                    (host.composer.clone(), host.pulse.clone())
-                };
-                composer.update(cx, |composer, cx| composer.focus(window, cx));
+                focus_message_box(&host, window, cx);
                 window.render_frame(cx);
-                pulse.update(cx, |_, cx| cx.notify());
-                window.draw(cx).clear(cx);
+                let reused = redraw_after_sibling_changes(&host, window, cx);
+                (reused, focused_role(window))
+            })
+            .unwrap();
+        assert_eq!(outcome, (true, "MultilineTextInput".into()));
+    }
+
+    #[gpui_kit::test]
+    fn a_cached_message_box_keeps_its_nodes_while_a_sibling_animates(cx: &mut TestAppContext) {
+        let (handle, host) = open_host(cx);
+        let (built, reused) = cx
+            .update_window(handle, |_, window, cx| {
+                window.activate_a11y_for_test();
+                window.render_frame(cx);
+                let built = node_count(window);
+                let view_reused = redraw_after_sibling_changes(&host, window, cx);
+                assert!(view_reused, "the composer's view was rendered again");
+                (built, node_count(window))
+            })
+            .unwrap();
+        assert!(built > 1, "the message box should add nodes");
+        assert_eq!(reused, built);
+    }
+
+    #[gpui_kit::test]
+    fn the_message_box_is_focused_when_accessibility_starts_after_caching(cx: &mut TestAppContext) {
+        let (handle, host) = open_host(cx);
+        let role = cx
+            .update_window(handle, |_, window, cx| {
+                focus_message_box(&host, window, cx);
+                window.render_frame(cx);
+                window.activate_a11y_for_test();
+                redraw_after_sibling_changes(&host, window, cx);
                 focused_role(window)
             })
             .unwrap();
