@@ -147,6 +147,18 @@ impl Composer {
         self.draft = draft.clone();
         self.previous_value = draft.text().to_owned();
         self.input.update(cx, |state, cx| {
+            // A shortened mention shares its prefix with the full name. Replay
+            // the entire token in either direction: the input expands a partial
+            // deletion to the token boundary, but not the replacement text.
+            let start = state
+                .tokens()
+                .iter()
+                .map(|span| span.range())
+                .chain(tokens.iter().map(|(range, _)| range.clone()))
+                .filter(|range| range.start < start && start < range.end)
+                .map(|range| range.start)
+                .min()
+                .unwrap_or(start);
             if start != old_end || start != new_end {
                 state.apply_edits(
                     &[(start..old_end, draft.text()[start..new_end].to_owned())],
