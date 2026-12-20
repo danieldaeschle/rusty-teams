@@ -30,6 +30,7 @@ pub mod delivery_options;
 pub mod demo;
 pub mod demo_meetings;
 pub mod demo_profiles;
+pub mod download_actions;
 pub mod emoji;
 pub mod external_browser;
 pub mod find_in_chat;

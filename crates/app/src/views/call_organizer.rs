@@ -689,7 +689,7 @@ fn camera_menu(
     }
     background_items(
         effect_items(
-            super::call_extras::quality_items(popup, app, backgrounds.quality),
+            super::call_extras::quality_items(popup, app, backgrounds),
             app,
         ),
         app,
@@ -790,13 +790,14 @@ pub fn render_focus_stage(
     let call = state.call.as_ref()?;
     let model = &call.model;
     let me = state.directory.me.as_ref();
-    let (name, user_id, speaking, muted, key) = if focus.own {
+    let (name, user_id, speaking, muted, key, caption) = if focus.own {
         (
             tr("common.you"),
             me.map(|person| person.user_id.clone()),
             model.local_speaking,
             model.muted,
             VideoKey::LocalCamera,
+            None,
         )
     } else {
         let tile = model.tiles.iter().find(|tile| tile.mri == focus.mri)?;
@@ -806,9 +807,11 @@ pub fn render_focus_stage(
             model.tile_speaking(tile),
             tile.muted,
             VideoKey::Person(tile.mri.clone()),
+            model.tile_caption(tile),
         )
     };
-    let image: Option<Arc<RenderImage>> = call.pictures.live(&key, now);
+    let image: Option<Arc<RenderImage>> =
+        call.pictures.live(&key, now).filter(|_| caption.is_none());
     let avatar_only = image.is_none();
     let (picture_size, picture) = match image {
         Some(image) => {
@@ -824,17 +827,18 @@ pub fn render_focus_stage(
         }
         None => (
             contain_size(size, (16., 9.)),
-            div()
+            v_flex()
                 .size_full()
-                .flex()
                 .items_center()
                 .justify_center()
+                .gap(px(8.))
                 .child(person_avatar(
                     &state.directory,
                     user_id.as_deref(),
                     &name,
                     FOCUS_AVATAR,
                 ))
+                .children(caption.map(|text| div().text_color(theme::white()).child(text)))
                 .into_any_element(),
         ),
     };

@@ -17,6 +17,7 @@ pub mod copilot;
 pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
+pub mod endpoints;
 mod error;
 pub mod forward;
 pub mod gifs;
@@ -31,6 +32,7 @@ mod mask;
 pub mod members;
 pub mod messages;
 pub mod messaging_policy;
+pub mod outlook_cloud_settings;
 pub mod personal;
 pub mod pins;
 pub mod post_follow;
@@ -119,8 +121,8 @@ pub use members::{
 };
 pub use messages::{ConversationRef, Messages};
 pub use pins::{
-    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, PinnedChannels, PinnedChats,
-    PinnedMessage, Pins, TeamLayout, TeamRights,
+    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
+    PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};
 pub use presence::{

@@ -6,16 +6,8 @@
   const sealed = [];
   let activeHome = null;
   let opened = 0;
-  // Teams web's own sign-in state, one record per signed-in user. A failed renewal records
-  // LoginError or InteractionRequired, and the page shows "We need you to sign in again".
-  const teamsAsksForSignIn = () => {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index) || '';
-      if (/^tmp\.auth\.v1\..+\.UserAuthState\.UserAuthState$/.test(key)
-        && /"(LoginError|InteractionRequired)"/.test(localStorage.getItem(key) || '')) return true;
-    }
-    return false;
-  };
+  // Teams web asks the active account to sign in again ("We need you to sign in again").
+  const teamsAsksForSignIn = __ASKS_FOR_SIGN_IN__;
   const take = (key, entry) => {
     if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
     if (typeof entry.secret === 'string') entries.push(entry);

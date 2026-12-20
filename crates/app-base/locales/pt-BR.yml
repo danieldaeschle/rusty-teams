@@ -346,6 +346,7 @@ quit:
   always_ask: Sempre perguntar antes de sair
   hang_up_and_quit: Desligar e sair
 tray:
+  back_to_meeting: Voltar à reunião
   open: Abrir
   quit: Sair
   do_not_disturb: Não perturbe
@@ -866,3 +867,5 @@ text_viewer:
   failed: "Não foi possível carregar o arquivo: %{detail}"
 shared_tab:
   copy_links: "Copiar links (%{count})"
+attachments:
+  files_external: Não é possível enviar arquivos em chats com pessoas de fora da sua organização.
