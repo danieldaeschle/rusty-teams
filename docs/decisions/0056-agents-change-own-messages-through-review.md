@@ -21,5 +21,5 @@ ADR 0007 lets agents write messages and add reactions through the MCP server, ea
 ## Consequences
 
 - One message holds one pending change: an agent that proposes an edit and then a delete for the same message leaves only the delete.
-- The reaction proposal table gains `action`, `text` and `mentions` (migration 0039). Rows from before read as reactions.
+- The reaction proposal table gains `action`, `text` and `mentions` (migration 0040). Rows from before read as reactions.
 - A reaction removal or a delete counts as accepted once the reaction is gone or the message is deleted, also when the user did it by hand: the result is what the agent asked for. An edit of a message that is gone expires as `stale`.
