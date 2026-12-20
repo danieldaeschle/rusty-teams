@@ -263,10 +263,11 @@ impl MentionInfo {
         let target = self.target_id.as_deref()?;
         match self.group_kind {
             Some(GroupMentionKind::Channel) => Some(MentionInput::channel(target, text)),
-            Some(GroupMentionKind::Team) => Some(MentionInput::team(target, text)),
-            Some(GroupMentionKind::Tag) => Some(MentionInput::tag(target, text)),
             Some(GroupMentionKind::Chat) => Some(MentionInput::everyone(target, text)),
-            None => None,
+            // Team and tag mentions have no chatsvc ids at hand, so a channel edit that
+            // still carries them falls back to Graph PATCH and fails. Leave them as text
+            // until that save path exists.
+            Some(GroupMentionKind::Team) | Some(GroupMentionKind::Tag) | None => None,
         }
     }
 }
@@ -2005,7 +2006,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_input_keeps_channel_team_and_tag_mentions() {
+    fn edit_input_keeps_channel_and_everyone_mentions() {
         let channel = MentionInfo {
             user_id: None,
             name: "General".into(),
@@ -2018,25 +2019,29 @@ mod tests {
             channel.edit_input("General"),
             Some(MentionInput::channel("19:channel", "General"))
         );
+        let everyone = MentionInfo {
+            group_kind: Some(GroupMentionKind::Chat),
+            target_id: Some("19:chat".into()),
+            name: "Everyone".into(),
+            ..channel.clone()
+        };
+        assert_eq!(
+            everyone.edit_input("Everyone"),
+            Some(MentionInput::everyone("19:chat", "Everyone"))
+        );
         let team = MentionInfo {
             group_kind: Some(GroupMentionKind::Team),
             target_id: Some("team-1".into()),
             name: "Squad".into(),
             ..channel.clone()
         };
-        assert_eq!(
-            team.edit_input("Squad"),
-            Some(MentionInput::team("team-1", "Squad"))
-        );
+        assert_eq!(team.edit_input("Squad"), None);
         let tag = MentionInfo {
             group_kind: Some(GroupMentionKind::Tag),
             target_id: Some("tag-1".into()),
             name: "Design".into(),
             ..channel
         };
-        assert_eq!(
-            tag.edit_input("Design"),
-            Some(MentionInput::tag("tag-1", "Design"))
-        );
+        assert_eq!(tag.edit_input("Design"), None);
     }
 }

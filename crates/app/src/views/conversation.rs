@@ -3379,6 +3379,82 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn editing_a_channel_meeting_post_keeps_its_mentions(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let mut post = store
+            .messages_by_id(channel, &["meet-1".into()])
+            .unwrap()
+            .remove("meet-1")
+            .unwrap();
+        post.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        post.reply_to_id = None;
+        post.body_html = r#"<p>Ask <at id="0">Ada</at> in <at id="1">General</at></p>"#.into();
+        post.mentions_json = r#"[
+            {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+            {"user_id":null,"name":"General","id":1,"target_id":"19:channel","group":true,"group_kind":"channel"}
+        ]"#
+        .into();
+        store.upsert_messages(&[post]).unwrap();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _subscription = cx.update(|cx| {
+            let chat = CallChat {
+                selection: Selection::Channel(channel.into()),
+                thread_root: Some("meet-1".into()),
+            };
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.selection = Some(chat.selection.clone());
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    assert_eq!(outgoing.edit.as_ref().unwrap().message_id, "meet-1");
+                    saved.set(Some(outgoing.clone()));
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| view.begin_edit("meet-1", window, cx));
+                window.render_frame(cx);
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        let outgoing = submitted
+            .take()
+            .expect("channel meeting post edit submitted");
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+        assert_eq!(
+            placed[1].target,
+            graph::MentionTarget::Channel {
+                channel_id: "19:channel".into()
+            }
+        );
+    }
+
+    #[gpui_kit::test]
     fn channel_meeting_drafts_are_private_to_the_post_and_drop_foreign_quotes(
         cx: &mut TestAppContext,
     ) {
