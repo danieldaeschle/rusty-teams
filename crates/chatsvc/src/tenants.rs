@@ -59,26 +59,18 @@ pub fn home_is_ambiguous(tenants: &[Tenant]) -> bool {
     tenants.iter().filter(|tenant| tenant.home).count() > 1
 }
 
-/// Lists the home tenant first. A successful account lookup with no matching member
-/// keeps the tenant list's fallback order. A failed lookup leaves an ambiguous list unresolved.
+/// Lists the home tenant first. An ambiguous list stays unresolved until one member
+/// matches the account's home user id.
 pub fn settle_home(mut tenants: Vec<Tenant>, home_user_id: Option<&str>) -> Vec<Tenant> {
     let candidates = || tenants.iter().enumerate().filter(|(_, tenant)| tenant.home);
     let home = if home_is_ambiguous(&tenants) {
         home_user_id.and_then(|home_user_id| {
-            let mut matching = candidates().filter(|(_, tenant)| {
+            unique_index(candidates().filter(|(_, tenant)| {
                 tenant
                     .user_id
                     .as_deref()
                     .is_some_and(|user_id| user_id.eq_ignore_ascii_case(home_user_id))
-            });
-            match (matching.next(), matching.next()) {
-                (Some((index, _)), None) => Some(index),
-                (None, _) => {
-                    unique_index(candidates().filter(|(_, tenant)| tenant.user_id.is_none()))
-                        .or_else(|| candidates().next().map(|(index, _)| index))
-                }
-                _ => None,
-            }
+            }))
         })
     } else {
         unique_index(candidates())
@@ -166,14 +158,15 @@ mod tests {
                 .iter()
                 .all(|tenant| !tenant.home)
         );
-        assert_eq!(
-            homes(&settle_home(tenants, Some("unmatched")))[0],
-            ("aaaa-other", true)
+        assert!(
+            settle_home(tenants, Some("unmatched"))
+                .iter()
+                .all(|tenant| !tenant.home)
         );
     }
 
     #[test]
-    fn without_a_matching_user_id_the_only_member_tenant_without_one_is_home() {
+    fn a_missing_member_id_does_not_identify_the_home_tenant() {
         let body = json!([
             member("aaaa-other", Some("11-aa")),
             member("bbbb-home", None)
@@ -181,7 +174,7 @@ mod tests {
         let settled = settle_home(parse_tenants(&body).unwrap(), Some("99"));
         assert_eq!(
             homes(&settled),
-            [("bbbb-home", true), ("aaaa-other", false)]
+            [("aaaa-other", false), ("bbbb-home", false)]
         );
     }
 
