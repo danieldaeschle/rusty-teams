@@ -197,9 +197,13 @@ fn row_starts(
     max_lines: Option<usize>,
 ) -> SmallVec<[usize; 1]> {
     let mut next_x = px(0.);
+    let mut previous_index = None;
     let positions = glyphs.iter().filter_map(|reading| {
         let x = next_x;
         next_x += reading.advance;
+        if previous_index.replace(reading.glyph.index) == Some(reading.glyph.index) {
+            return None;
+        }
         cluster_starts.binary_search(&reading.glyph.index).ok()?;
         let character = text[reading.glyph.index..].chars().next()?;
         Some((reading.glyph.index, character, x))
