@@ -376,7 +376,9 @@ impl EffectsStage {
     }
 }
 
-/// Runs the effects on a thread of its own, so capture never waits on them; a frame that arrives while one is still in work replaces the queued one.
+/// Runs the effects on a thread of its own, so capture never waits on them. Producers using
+/// `submit` replace any unread frame; camera capture calls `skip_if_pending` before decoding so
+/// frames arriving while a previous frame is already queued are skipped instead of decoded and dropped.
 pub struct EffectsThread {
     frames: Arc<Latest<I420Buffer>>,
     worker: Option<JoinHandle<()>>,
@@ -405,6 +407,11 @@ impl EffectsThread {
 
     pub fn submit(&self, frame: I420Buffer) {
         self.frames.put(frame);
+    }
+
+    /// Returns `true` (counting a drop) when an unread frame is already waiting for the worker.
+    pub fn skip_if_pending(&self) -> bool {
+        self.frames.skip_if_unread()
     }
 
     pub fn dropped(&self) -> u64 {

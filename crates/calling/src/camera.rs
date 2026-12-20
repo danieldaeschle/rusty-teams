@@ -77,6 +77,8 @@ pub struct CameraCaptureStats {
     format: std::sync::Mutex<String>,
     started: std::sync::Mutex<Option<Instant>>,
     frames: AtomicU64,
+    decoded_frames: AtomicU64,
+    skipped: AtomicU64,
     wait_ns: AtomicU64,
     decode_ns: AtomicU64,
     fit_ns: AtomicU64,
@@ -134,6 +136,8 @@ impl CameraCaptureStats {
     fn clear_counters(&self) {
         for counter in [
             &self.frames,
+            &self.decoded_frames,
+            &self.skipped,
             &self.wait_ns,
             &self.decode_ns,
             &self.fit_ns,
@@ -158,6 +162,7 @@ impl CameraCaptureStats {
 
     fn note_frame(&self, times: FrameTimes, flat_luma: Option<u8>) {
         self.frames.fetch_add(1, Ordering::Relaxed);
+        self.decoded_frames.fetch_add(1, Ordering::Relaxed);
         for (total, time) in [
             (&self.wait_ns, times.wait),
             (&self.decode_ns, times.decode),
@@ -169,6 +174,13 @@ impl CameraCaptureStats {
             self.flat_frames.fetch_add(1, Ordering::Relaxed);
             self.flat_luma.store(u64::from(luma), Ordering::Relaxed);
         }
+    }
+
+    fn note_skipped(&self, wait: Duration) {
+        self.frames.fetch_add(1, Ordering::Relaxed);
+        self.skipped.fetch_add(1, Ordering::Relaxed);
+        self.wait_ns
+            .fetch_add(wait.as_nanos() as u64, Ordering::Relaxed);
     }
 
     fn note_failed_read(&self) {
@@ -193,17 +205,19 @@ impl CameraCaptureStats {
             return None;
         }
         let frames = self.frames.swap(0, Ordering::Relaxed);
-        let per_frame_ms = |total: &AtomicU64| {
+        let decoded = self.decoded_frames.swap(0, Ordering::Relaxed);
+        let skipped = self.skipped.swap(0, Ordering::Relaxed);
+        let per_frame_ms = |total: &AtomicU64, count: u64| {
             let total = total.swap(0, Ordering::Relaxed);
-            if frames == 0 {
+            if count == 0 {
                 0.0
             } else {
-                (total as f64 / frames as f64) / 1_000_000.0
+                (total as f64 / count as f64) / 1_000_000.0
             }
         };
-        let wait_ms = per_frame_ms(&self.wait_ns);
-        let decode_ms = per_frame_ms(&self.decode_ns);
-        let fit_ms = per_frame_ms(&self.fit_ns);
+        let wait_ms = per_frame_ms(&self.wait_ns, frames);
+        let decode_ms = per_frame_ms(&self.decode_ns, decoded);
+        let fit_ms = per_frame_ms(&self.fit_ns, decoded);
         let delivered = self.delivered.swap(0, Ordering::Relaxed);
         let failed_reads = self.failed_reads.swap(0, Ordering::Relaxed);
         let flat_frames = self.flat_frames.swap(0, Ordering::Relaxed);
@@ -219,12 +233,15 @@ impl CameraCaptureStats {
             rate(frames),
             rate(delivered),
         );
+        if skipped > 0 {
+            line.push_str(&format!(" skipped={skipped}"));
+        }
         if failed_reads > 0 {
             line.push_str(&format!(" failed_reads={failed_reads}"));
         }
         if flat_frames > 0 {
             line.push_str(&format!(
-                " flat={flat_frames}/{frames} luma={}",
+                " flat={flat_frames}/{decoded} luma={}",
                 self.flat_luma.load(Ordering::Relaxed)
             ));
         }
@@ -1324,29 +1341,69 @@ pub(crate) fn i420_from_yuyv(data: &[u8], width: u32, height: u32) -> Option<I42
     Some(buffer)
 }
 
-fn i420_from_mjpeg(data: &[u8], rgba_scratch: &mut Vec<u8>) -> Option<(I420Buffer, u32, u32)> {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
-    let pixels = decoder.decode().ok()?;
-    let info = decoder.info()?;
-    let (width, height) = (u32::from(info.width), u32::from(info.height));
+fn checked_mjpeg_lengths(width: u16, height: u16) -> Option<(u32, u32, usize, usize)> {
+    let (width, height) = (u32::from(width), u32::from(height));
     if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
         return None;
     }
-    let rgba_len = (width * height * BYTES_PER_PIXEL) as usize;
-    let rgba = if pixels.len() == rgba_len {
-        pixels.as_slice()
-    } else if pixels.len() == (width * height * 3) as usize {
-        rgba_scratch.clear();
-        rgba_scratch.reserve(rgba_len);
-        for chunk in pixels.chunks_exact(3) {
-            rgba_scratch.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+    let pixels = (width as usize).checked_mul(height as usize)?;
+    let rgba_len = pixels.checked_mul(BYTES_PER_PIXEL as usize)?;
+    let rgb_len = pixels.checked_mul(3)?;
+    Some((width, height, rgba_len, rgb_len))
+}
+
+fn expand_rgb_into_rgba(pixels: &[u8], rgba_scratch: &mut Vec<u8>, rgba_len: usize) {
+    rgba_scratch.clear();
+    rgba_scratch.reserve(rgba_len);
+    for chunk in pixels.as_chunks::<3>().0 {
+        rgba_scratch.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+    }
+}
+
+fn i420_from_mjpeg(data: &[u8], rgba_scratch: &mut Vec<u8>) -> Option<(I420Buffer, u32, u32)> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode_headers().ok()?;
+    let info = decoder.info()?;
+    if info.height == 0 {
+        // DNL images declare their height after the scan data; fall back to allocating decode.
+        let pixels = decoder.decode().ok()?;
+        let info = decoder.info()?;
+        let (width, height, rgba_len, rgb_len) = checked_mjpeg_lengths(info.width, info.height)?;
+        let rgba = if pixels.len() == rgba_len {
+            pixels.as_slice()
+        } else if pixels.len() == rgb_len {
+            expand_rgb_into_rgba(&pixels, rgba_scratch, rgba_len);
+            rgba_scratch.as_slice()
+        } else {
+            return None;
+        };
+        return Some((i420_from_rgba(rgba, width, height), width, height));
+    }
+    let (width, height, rgba_len, rgb_len) = checked_mjpeg_lengths(info.width, info.height)?;
+    let out_len = decoder.output_buffer_size()?;
+    if out_len == rgba_len {
+        rgba_scratch.resize(rgba_len, 0);
+        decoder.decode_into(&mut rgba_scratch[..rgba_len]).ok()?;
+        Some((
+            i420_from_rgba(&rgba_scratch[..rgba_len], width, height),
+            width,
+            height,
+        ))
+    } else if out_len == rgb_len {
+        let pixels = decoder.decode().ok()?;
+        if pixels.len() != rgb_len {
+            return None;
         }
-        rgba_scratch.as_slice()
+        expand_rgb_into_rgba(&pixels, rgba_scratch, rgba_len);
+        Some((
+            i420_from_rgba(rgba_scratch.as_slice(), width, height),
+            width,
+            height,
+        ))
     } else {
-        return None;
-    };
-    Some((i420_from_rgba(rgba, width, height), width, height))
+        None
+    }
 }
 
 fn direct_i420(
@@ -1563,6 +1620,10 @@ fn start_camera_with(
                 let resolution = frame.resolution();
                 let (width, height) = (resolution.width(), resolution.height());
                 if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
+                    return None;
+                }
+                if effects.skip_if_pending() {
+                    stats.note_skipped(wait);
                     return None;
                 }
                 let started = Instant::now();
@@ -2690,6 +2751,89 @@ mod tests {
         let (buffer, width, height) = i420_from_mjpeg(&jpeg, &mut scratch).expect("mjpeg decodes");
         assert_eq!((width, height), (16, 16));
         assert_eq!((buffer.width(), buffer.height()), (16, 16));
+    }
+
+    #[test]
+    fn mjpeg_decode_reuses_rgba_scratch_without_reallocating() {
+        let mut rgb = image::RgbImage::new(64, 64);
+        for (x, y, pixel) in rgb.enumerate_pixels_mut() {
+            *pixel = image::Rgb([
+                (x * 4) as u8,
+                (y * 4) as u8,
+                x.wrapping_add(y).wrapping_mul(2) as u8,
+            ]);
+        }
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode(rgb.as_raw(), 64, 64, image::ExtendedColorType::Rgb8)
+            .expect("encode");
+        let mut scratch = Vec::new();
+        let (first, w1, h1) = i420_from_mjpeg(&jpeg, &mut scratch).expect("first decode");
+        assert_eq!((w1, h1), (64, 64));
+        let ptr_after_first = scratch.as_ptr();
+        let cap_after_first = scratch.capacity();
+        assert!(cap_after_first >= 64 * 64 * 4);
+
+        let (second, w2, h2) = i420_from_mjpeg(&jpeg, &mut scratch).expect("second decode");
+        assert_eq!((w2, h2), (64, 64));
+        assert_eq!(scratch.as_ptr(), ptr_after_first);
+        assert_eq!(scratch.capacity(), cap_after_first);
+
+        let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(&jpeg), options);
+        let legacy_rgba = decoder.decode().expect("legacy decode");
+        let legacy = i420_from_rgba(&legacy_rgba, 64, 64);
+        assert_eq!(first.data(), legacy.data());
+        assert_eq!(second.data(), legacy.data());
+
+        // Grayscale JPEG also reuses the already-allocated scratch buffer cleanly.
+        let gray = image::GrayImage::from_pixel(16, 16, image::Luma([128]));
+        let mut gray_jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut gray_jpeg, 90)
+            .encode(gray.as_raw(), 16, 16, image::ExtendedColorType::L8)
+            .expect("encode gray");
+        let (gray_buf, gw, gh) = i420_from_mjpeg(&gray_jpeg, &mut scratch).expect("gray decode");
+        assert_eq!((gw, gh), (16, 16));
+        assert_eq!(scratch.as_ptr(), ptr_after_first);
+        assert_eq!(scratch.capacity(), cap_after_first);
+        assert!(gray_buf.data().1.iter().all(|&c| c == 128));
+        assert!(gray_buf.data().2.iter().all(|&c| c == 128));
+    }
+
+    #[test]
+    fn mjpeg_odd_and_corrupt_inputs_return_none() {
+        let mut scratch = Vec::new();
+        for (width, height) in [(15, 16), (16, 15)] {
+            let rgb = image::RgbImage::from_pixel(width, height, image::Rgb([100, 120, 140]));
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+                .encode(rgb.as_raw(), width, height, image::ExtendedColorType::Rgb8)
+                .expect("encode odd");
+            assert!(i420_from_mjpeg(&jpeg, &mut scratch).is_none());
+        }
+        assert!(i420_from_mjpeg(&[], &mut scratch).is_none());
+        assert!(i420_from_mjpeg(&[0xFF, 0xD8, 0xFF, 0x00, 0x12], &mut scratch).is_none());
+    }
+
+    #[test]
+    fn stats_line_tracks_skipped_frames_without_skewing_decode_average() {
+        let stats = CameraCaptureStats::new();
+        stats.set_format("MJPG 1280x720 @30");
+        let times = FrameTimes {
+            wait: Duration::from_millis(27),
+            decode: Duration::from_millis(6),
+            fit: Duration::from_millis(1),
+        };
+        stats.note_frame(times, Some(16));
+        stats.note_skipped(Duration::from_millis(27));
+        stats.note_skipped(Duration::from_millis(27));
+        let line = stats.summary().expect("stats line");
+        assert!(
+            line.contains("fps decode=6.0ms wait=27.0ms fit=1.0ms delivered="),
+            "{line}"
+        );
+        assert!(line.contains(" skipped=2"), "{line}");
+        assert!(line.contains(" flat=1/1 luma=16"), "{line}");
     }
 
     #[test]
