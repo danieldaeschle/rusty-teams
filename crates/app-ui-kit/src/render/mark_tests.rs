@@ -2,11 +2,14 @@
 //! the dots of most letters as their own glyphs: without an advance, moved into place by an offset.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::{
-    FontRun, LineLayout, Pixels, PlatformTextSystem as _, ShapedGlyph, TextRun, TextSystem,
-    WindowTextSystem, WrappedLine, font, point, px,
+    App, AppContext as _, Context, FontRun, HeadlessAppContext, HighlightStyle, IntoElement,
+    LineLayout, ParentElement as _, Pixels, PlatformTextSystem as _, Render, ShapedGlyph,
+    Styled as _, StyledText, TextRun, TextSystem, Window, WindowTextSystem, WrappedLine, div, font,
+    hsla, point, px, size,
 };
 use gpui_wgpu::CosmicTextSystem;
 
@@ -123,6 +126,76 @@ fn the_caret_stands_beside_a_persian_letter_and_not_on_its_dot() {
     let letter = yeh.last().expect("the letter after its dots");
     assert_eq!(letter.position.y, px(0.));
     assert_eq!(layout.x_for_index(before_yeh), letter.position.x);
+}
+
+#[test]
+fn a_lone_letter_stays_at_the_start_of_its_row_whatever_the_side_of_its_mark() {
+    for text in ["l\u{335}", "ن"] {
+        let layout = shape(text);
+        assert_eq!(glyphs_at(&layout, 0).len(), 2, "a letter and its mark");
+        assert_eq!(layout.x_for_index(0), px(0.), "{text}");
+
+        let line = wrapped(text, None);
+        let letter = glyphs_at(&line.unwrapped_layout, 0)[0];
+        assert_eq!(letter.position, point(px(0.), px(0.)), "{text}");
+    }
+}
+
+/// The left and right edge of the background painted behind `marked` in `text`.
+fn painted_background(text: &'static str, marked: &str) -> (f32, f32) {
+    let color = hsla(0.1, 1., 0.5, 1.);
+    let start = text.find(marked).expect("in the text");
+    let style = HighlightStyle {
+        background_color: Some(color),
+        ..Default::default()
+    };
+    let mut cx = HeadlessAppContext::new(Arc::new(shaper()));
+    let window = cx
+        .open_window(size(px(600.), px(400.)), |_, cx: &mut App| {
+            cx.new(|_| Highlighted {
+                text,
+                highlight: (start..start + marked.len(), style),
+            })
+        })
+        .expect("open a headless window");
+    cx.update_window(window.into(), |_, window, _| {
+        let scale = window.scale_factor();
+        let quads = window.painted_quads();
+        let quad = quads
+            .iter()
+            .find(|quad| quad.background == color.into())
+            .expect("a painted background");
+        let left = quad.bounds.origin.x.as_f32() / scale;
+        (left, left + quad.bounds.size.width.as_f32() / scale)
+    })
+    .expect("the window is open")
+}
+
+struct Highlighted {
+    text: &'static str,
+    highlight: (Range<usize>, HighlightStyle),
+}
+
+impl Render for Highlighted {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .font_family(FAMILY)
+            .text_size(px(FONT_SIZE))
+            .child(StyledText::new(self.text).with_highlights([self.highlight.clone()]))
+    }
+}
+
+#[test]
+fn a_mark_left_of_its_letter_does_not_move_the_painted_row() {
+    for (text, letter) in [
+        ("l\u{335}a", "l\u{335}"),
+        ("l\u{335}", "l\u{335}"),
+        ("ناً", "اً"),
+    ] {
+        let (left, right) = painted_background(text, letter);
+        assert_eq!(left, 0., "{text}");
+        assert!(right > 20., "{text}: {right}");
+    }
 }
 
 #[test]

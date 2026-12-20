@@ -941,8 +941,11 @@ impl CosmicTextSystemState {
 
 /// The left edge of a row and the advances in it are read from the glyph positions. A mark is
 /// moved away from its pen position, so a cluster has to start with a glyph that advances.
-/// Right-to-left clusters come out of the shaper with their marks on the left.
-fn keep_marks_right_of_their_base(glyphs: &mut [LayoutGlyph], laid_out_from_the_right: bool) {
+/// Right-to-left clusters come out of the shaper with their marks on the left. A line of one
+/// cluster is read from the left, as `LineLayout::is_shaped_from_the_right` does.
+fn keep_marks_right_of_their_base(glyphs: &mut [LayoutGlyph], right_to_left: bool) {
+    let laid_out_from_the_right = right_to_left
+        && glyphs.first().map(|glyph| glyph.start) != glyphs.last().map(|glyph| glyph.start);
     for cluster in glyphs.chunk_by_mut(|glyph, next| glyph.start == next.start) {
         cluster.sort_by_key(|glyph| (glyph.w == 0.) != laid_out_from_the_right);
     }

@@ -234,20 +234,17 @@ impl LineLayout {
             && !self.is_shaped_from_the_right()
     }
 
-    fn edge_glyph_positions(&self) -> Option<(Pixels, Pixels)> {
+    fn edge_glyphs(&self) -> Option<(&ShapedGlyph, &ShapedGlyph)> {
         let first = self.runs.iter().find_map(|run| run.glyphs.first())?;
         let last = self.runs.iter().rev().find_map(|run| run.glyphs.last())?;
-        Some((first.position.x, last.position.x))
+        Some((first, last))
     }
 
     pub(super) fn is_shaped_from_the_right(&self) -> bool {
-        self.edge_glyph_positions()
-            .is_some_and(|(first, last)| last < first)
-    }
-
-    pub(super) fn left_edge(&self) -> Pixels {
-        self.edge_glyph_positions()
-            .map_or(Pixels::ZERO, |(first, last)| first.min(last))
+        // A lone letter has no direction: its mark can sit on either side of its origin.
+        self.edge_glyphs().is_some_and(|(first, last)| {
+            first.index != last.index && last.position.x < first.position.x
+        })
     }
 }
 
