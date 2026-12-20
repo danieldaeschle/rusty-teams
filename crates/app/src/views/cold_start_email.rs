@@ -7,8 +7,10 @@
 //! right path with no browser/backend ever started for the wrong one. On Linux and macOS a work
 //! or school email also names the first sign-in, as the `login_hint` of the Teams start URL.
 //!
-//! An account added while the app runs ("Add another account") gets a Cancel button beside
-//! Continue: it closes that account and shows the one shown before it.
+//! With other accounts loaded the prompt gets a Cancel button beside Continue: it closes that
+//! account, takes it off the list and shows the one shown before it. This holds for an account
+//! added while the app runs ("Add another account") and for one still at its prompt after a
+//! restart, which would otherwise stay listed with no way to remove it.
 //!
 //! An email another loaded account of the same kind is known by is refused, with a button that
 //! goes to that account. A work or school account and a personal account may share an address,
@@ -193,9 +195,10 @@ impl ColdStartEmailPrompt {
         crate::loaded_accounts::show_account(found, cx);
     }
 
-    /// Only an account added while the app runs can be cancelled: a first run has no other.
+    /// A first run has no other account to go back to.
     fn cancellable(&self, cx: &App) -> bool {
-        self.app.read(cx).added_while_running
+        let own = crate::loaded_accounts::slot_of(&self.app, cx);
+        crate::loaded_accounts::others_loaded(&own, cx)
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -314,6 +317,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_only_account_has_no_cancel(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let accounts = cx.update(|cx| {
+            crate::loaded_accounts::install(crate::loaded_accounts::OnExit::default(), cx)
+        });
+        let only = crate::loaded_accounts::tests::open(&accounts, FIRST, cx);
+        let prompt = prompt(&only, cx);
+        prompt.read_with(cx, |prompt, cx| assert!(!prompt.cancellable(cx)));
+        cx.update(|cx| prompt.update(cx, |prompt, cx| prompt.cancel(cx)));
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx), vec![only.clone()]));
+    }
+
+    #[gpui_kit::test]
+    fn an_account_still_at_its_prompt_after_a_restart_can_be_cancelled(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let (accounts, first, second, path) = two_listed_accounts(folder.path(), cx);
+        cx.update(|cx| crate::loaded_accounts::show_account(slot(SECOND), cx));
+        cx.run_until_parked();
+        // Opened at start, not added while this process runs.
+        assert!(!cx.update(|cx| second.read(cx).added_while_running));
+        let prompt = prompt(&second, cx);
+        prompt.read_with(cx, |prompt, cx| assert!(prompt.cancellable(cx)));
+        cx.update(|cx| prompt.update(cx, |prompt, cx| prompt.cancel(cx)));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).homes(cx), vec![first.clone()]);
+            assert_eq!(accounts.read(cx).shown(cx), Some(first.clone()));
+        });
+        let saved = Accounts::load(&path).unwrap();
+        assert_eq!((saved.slots, saved.shown), (vec![slot(FIRST)], slot(FIRST)));
+    }
+
+    #[gpui_kit::test]
     fn cancel_closes_an_account_added_while_running_and_shows_the_one_before(
         cx: &mut TestAppContext,
     ) {
@@ -321,14 +358,6 @@ mod tests {
         let (accounts, first, second, path) = two_listed_accounts(folder.path(), cx);
         cx.update(|cx| crate::loaded_accounts::show_account(slot(SECOND), cx));
         cx.run_until_parked();
-
-        // Opened at start: no Cancel, it has nothing to go back to.
-        assert!(!cx.update(|cx| first.read(cx).added_while_running));
-        let first_prompt = prompt(&first, cx);
-        first_prompt.read_with(cx, |prompt, cx| assert!(!prompt.cancellable(cx)));
-        cx.update(|cx| first_prompt.update(cx, |prompt, cx| prompt.cancel(cx)));
-        cx.run_until_parked();
-        cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx).len(), 2));
 
         let added = "cold-start-added";
         cx.update(|cx| crate::loaded_accounts::open_account(added, cx));

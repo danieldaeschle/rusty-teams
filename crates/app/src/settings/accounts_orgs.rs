@@ -1,5 +1,6 @@
 //! Settings > Accounts and orgs, as in Teams desktop (Microsoft support, "Manage accounts and
-//! organizations in Microsoft Teams"): the loaded accounts, each with Sign out, and per org the
+//! organizations in Microsoft Teams"): the loaded accounts, each with Sign out, or Remove for one
+//! beside others that nobody is signed in to (it has nothing to sign out), and per org the
 //! toggle that turns its notifications and its place in the profile menu on or off. Below them
 //! the experimental account group of the rail, which Teams does not have.
 
@@ -21,6 +22,7 @@ const ORG_INSET: f32 = 3. * ROW_INSET;
 
 pub fn render(cx: &App) -> Div {
     let accounts = loaded_accounts::account_settings(cx);
+    let several = accounts.len() > 1;
     v_flex()
         .w_full()
         .child(
@@ -34,13 +36,18 @@ pub fn render(cx: &App) -> Div {
                 .child(tr("settings.accounts_orgs.intro")),
         )
         .child(caption(tr("settings.caption.accounts")))
-        .children(accounts.into_iter().flat_map(account_rows))
+        .children(
+            accounts
+                .into_iter()
+                .flat_map(|account| account_rows(account, several)),
+        )
         .child(caption(tr("settings.caption.experimental")))
         .child(rail_row(cx))
 }
 
-/// The account: who is signed in, else its address, with Sign out; below it its orgs, indented.
-fn account_rows(account: AccountSettings) -> Vec<AnyElement> {
+/// The account: who is signed in, else its address, with Sign out, or Remove when nobody is
+/// signed in to it and others are loaded; below it its orgs, indented.
+fn account_rows(account: AccountSettings, several: bool) -> Vec<AnyElement> {
     let index = account.row.index;
     let home_org = account
         .orgs
@@ -57,14 +64,23 @@ fn account_rows(account: AccountSettings) -> Vec<AnyElement> {
         ),
         None => (account.row.label.clone(), home_org.unwrap_or_default()),
     };
-    let shown = account.shown.clone();
-    let sign_out = text_button(
-        SharedString::from(format!("settings-account-{index}-sign-out")),
-        tr("status_menu.sign_out"),
-    )
-    .on_click(move |_, window, cx| crate::sign_out::confirm(&shown, window, cx));
+    let action = if several && !account.row.signed_in {
+        let slot = account.row.slot.clone();
+        text_button(
+            SharedString::from(format!("settings-account-{index}-remove")),
+            tr("settings.accounts_orgs.remove"),
+        )
+        .on_click(move |_, _, cx| loaded_accounts::close_account(slot.clone(), cx))
+    } else {
+        let shown = account.shown.clone();
+        text_button(
+            SharedString::from(format!("settings-account-{index}-sign-out")),
+            tr("status_menu.sign_out"),
+        )
+        .on_click(move |_, window, cx| crate::sign_out::confirm(&shown, window, cx))
+    };
     let mut rows = vec![
-        control_row(title, detail, sign_out)
+        control_row(title, detail, action)
             .when(index > 0, |row| row.mt(px(ACCOUNT_GAP)))
             .into_any_element(),
     ];

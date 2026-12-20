@@ -1034,6 +1034,7 @@ mod tests {
                 index,
                 slot: account_slot(index),
                 label: format!("user{index}@example.com"),
+                signed_in: true,
                 unread,
                 shown,
             },

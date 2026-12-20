@@ -142,8 +142,11 @@ pub struct AccountRow {
     pub index: usize,
     /// Which account it is; a click targets this, as positions move when accounts go.
     pub slot: Slot,
-    /// The signed-in address, else the signed-in name, else the account's folder name.
+    /// The signed-in address, else the signed-in name, else a text that says nobody is.
     pub label: String,
+    /// Someone is signed in to the account's home org. One nobody is signed in to yet may be
+    /// removed from the list: it has nothing to sign out.
+    pub signed_in: bool,
     /// Chats with new messages across the account's orgs.
     pub unread: usize,
     pub shown: bool,
@@ -506,9 +509,6 @@ impl LoadedAccounts {
         }
         let setup = session.guests();
         let stop = session.stopper();
-        let leaving_folder = (!mode.demo)
-            .then(|| self.data_folder(&session.account))
-            .flatten();
         let store = session.store.clone();
         let mut events = None;
         let home = cx.new(|_| {
@@ -542,23 +542,7 @@ impl LoadedAccounts {
         orgs.update(cx, |orgs, cx| orgs.show_start_org(cx));
         self.count_unread(&orgs, cx);
         self.follow_call(cx);
-        if let Some(folder) = leaving_folder {
-            self.leave_if_signed_out(slot, &folder, cx);
-        }
         home
-    }
-
-    /// An account signed out from among several leaves once its sign-out has finished: it is
-    /// closed and taken off the list. Deferred: the start lists and shows its accounts first.
-    fn leave_if_signed_out(
-        &mut self,
-        slot: Slot,
-        folder: &std::path::Path,
-        cx: &mut Context<Self>,
-    ) {
-        if crate::sign_out::leaves_list_in(folder) {
-            close_account(slot, cx);
-        }
     }
 
     /// See [`show_another_at_next_start`].
@@ -619,6 +603,13 @@ impl LoadedAccounts {
             }
         };
         let notice = account_session::prepare_folder(&account, &opener.arguments);
+        // Asked for again: a finished sign-out from among several no longer takes it off the
+        // list at the next start.
+        if !opener.arguments.demo
+            && let Some(folder) = self.data_folder(&account)
+        {
+            crate::sign_out::leaves_list_in(&folder);
+        }
         let mut session =
             AccountSession::open(account, &opener.arguments, self.on_exit.presence.clone());
         session.start(&opener.arguments, &opener.user_input);
@@ -882,12 +873,17 @@ impl LoadedAccounts {
         self.accounts
             .iter()
             .enumerate()
-            .map(|(index, loaded)| AccountRow {
-                index,
-                slot: loaded.slot.clone(),
-                label: account_label(&loaded.slot, loaded.orgs.read(cx).home().read(cx)),
-                unread: loaded.unread,
-                shown: index == self.shown,
+            .map(|(index, loaded)| {
+                let signed_in = account_label(loaded.orgs.read(cx).home().read(cx));
+                AccountRow {
+                    index,
+                    slot: loaded.slot.clone(),
+                    signed_in: signed_in.is_some(),
+                    label: signed_in
+                        .unwrap_or_else(|| app_base::ui_locale::tr("status_menu.not_signed_in")),
+                    unread: loaded.unread,
+                    shown: index == self.shown,
+                }
             })
             .collect()
     }
@@ -1107,18 +1103,17 @@ fn identity_of(orgs: &Entity<LoadedOrgs>, cx: &App) -> Option<(TeamsContext, Str
     (!me.user_id.is_empty()).then(|| (home.mode.context, me.user_id.clone()))
 }
 
-/// How the account menu names an account: who is signed in to its home org, else its folder.
-fn account_label(slot: &Slot, home: &AppState) -> String {
+/// How the account menu names an account: who is signed in to its home org, `None` while nobody
+/// is. Never the account's folder name, which the user never chose.
+fn account_label(home: &AppState) -> Option<String> {
     if !home.own_email.is_empty() {
-        return home.own_email.clone();
+        return Some(home.own_email.clone());
     }
-    if let Some(me) = &home.directory.me
-        && !me.display_name.is_empty()
-    {
-        return me.display_name.clone();
-    }
-    slot.clone()
-        .unwrap_or_else(|| app_base::app_name().into_owned())
+    home.directory
+        .me
+        .as_ref()
+        .map(|me| me.display_name.clone())
+        .filter(|name| !name.is_empty())
 }
 
 /// The main window's root: the shown org's views. Each org keeps its own views once shown, so
@@ -2031,26 +2026,32 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
-    fn an_account_signed_out_from_among_several_leaves_the_list_once_the_sign_out_finished(
+    fn an_account_nobody_signed_in_to_is_never_named_by_its_folder_and_can_be_removed(
         cx: &mut TestAppContext,
     ) {
         let folder = tempfile::tempdir().unwrap();
-        let (accounts, first, _second, path) = two_listed_accounts(folder.path(), cx);
-        let data = tempfile::tempdir().unwrap();
-        crate::sign_out::sign_out_and_leave_in(data.path()).unwrap();
-        let leave = |cx: &mut TestAppContext| {
-            cx.update(|cx| {
-                accounts.update(cx, |accounts, cx| {
-                    accounts.leave_if_signed_out(slot(SECOND), data.path(), cx)
-                })
-            });
-            cx.run_until_parked();
-        };
-        // The sign-out has not finished yet: it stays for the next start.
-        leave(cx);
-        cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx).len(), 2));
-        std::fs::remove_file(data.path().join("sign-out-pending")).unwrap();
-        leave(cx);
+        let (accounts, first, second, path) = two_listed_accounts(folder.path(), cx);
+        cx.update(|cx| {
+            second.update(cx, |state, _| {
+                state.own_email.clear();
+                state.directory.me = None;
+            })
+        });
+        let rows = cx.update(|cx| super::rows(cx));
+        assert!(rows[0].signed_in);
+        assert!(!rows[1].signed_in);
+        assert_eq!(
+            rows[1].label,
+            app_base::ui_locale::tr("status_menu.not_signed_in")
+        );
+        assert!(!rows[1].label.contains(SECOND));
+        cx.update(|cx| {
+            assert_eq!(super::accounts_with_orgs(cx)[1].row, rows[1]);
+            assert_eq!(super::account_settings(cx)[1].row, rows[1]);
+        });
+
+        cx.update(|cx| super::close_account(slot(SECOND), cx));
+        cx.run_until_parked();
         cx.update(|cx| assert_eq!(accounts.read(cx).homes(cx), vec![first.clone()]));
         assert_eq!(Accounts::load(&path).unwrap().slots, [slot(FIRST)]);
     }

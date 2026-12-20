@@ -6,6 +6,7 @@
 //! profile and the account's files before it opens anything, then shows the sign-in as on a
 //! first start. During a call the app hangs up first, like quitting does.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -170,13 +171,18 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
             std::fs::write(&marker, b"")?;
             let slot = crate::loaded_accounts::slot_of(state, cx);
             crate::loaded_accounts::forget_inactive_orgs(&slot, cx);
-            if let Err(error) = leave_list_after(state, &folder, cx) {
+            let leaves = leave_list_after(state, &folder, cx).unwrap_or_else(|error| {
                 let log = state.read(cx).diagnostics.clone();
                 log.record(format!("sign-out: stays on the account list: {error}"));
+                false
+            });
+            let mut arguments = app_base::start_flags::current_restart_arguments();
+            if leaves && let Some(name) = slot.as_deref() {
+                arguments = without_account(arguments, name);
             }
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
-                    .args(app_base::start_flags::current_restart_arguments())
+                    .args(arguments)
                     .env(
                         app_base::updater::RELAUNCH_ENV,
                         std::process::id().to_string(),
@@ -238,6 +244,54 @@ pub fn leaves_list_in(folder: &Path) -> bool {
     }
     let _ = std::fs::remove_file(leave);
     true
+}
+
+/// Takes the accounts whose sign-out from among several has finished off the start's `list`,
+/// before any of them opens, and returns them. `folder_of` names an account's data folder. One
+/// account always stays: the last one asks to sign in again. A shown account that goes leaves
+/// the first one shown.
+pub fn drop_signed_out(
+    list: &mut app_base::accounts::Accounts,
+    folder_of: impl Fn(&app_base::accounts::Slot) -> Option<PathBuf>,
+) -> Vec<app_base::accounts::Slot> {
+    let leaving: Vec<_> = list
+        .slots
+        .iter()
+        .filter(|slot| folder_of(slot).is_some_and(|folder| leaves_list_in(&folder)))
+        .cloned()
+        .collect();
+    let mut gone = Vec::new();
+    for slot in leaving {
+        if list.slots.len() > 1 && list.remove(&slot) {
+            gone.push(slot);
+        }
+    }
+    if !list.slots.contains(&list.shown)
+        && let Some(first) = list.slots.first()
+    {
+        list.shown = first.clone();
+    }
+    gone
+}
+
+/// `arguments` without `--account name`: the restart after signing out that account from among
+/// several must not open it again.
+fn without_account(arguments: Vec<OsString>, name: &str) -> Vec<OsString> {
+    let mut kept = Vec::with_capacity(arguments.len());
+    let mut arguments = arguments.into_iter().peekable();
+    while let Some(argument) = arguments.next() {
+        if argument == store::account::ACCOUNT_FLAG
+            && arguments.peek().is_some_and(|value| value == name)
+        {
+            arguments.next();
+            continue;
+        }
+        if argument == format!("{}={name}", store::account::ACCOUNT_FLAG).as_str() {
+            continue;
+        }
+        kept.push(argument);
+    }
+    kept
 }
 
 fn marker_path(account: &Account) -> Option<PathBuf> {
@@ -492,6 +546,8 @@ fn remove(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
     #[cfg(unix)]
     use std::time::Instant;
 
@@ -771,6 +827,89 @@ mod tests {
         std::fs::remove_file(folder.path().join(super::MARKER_FILE)).unwrap();
         assert!(super::leaves_list_in(folder.path()));
         assert!(!super::leaves_list_in(folder.path()), "asked once");
+    }
+
+    /// Account folders under `root`, the default account's as `default`.
+    fn folder_of(root: &std::path::Path) -> impl Fn(&app_base::accounts::Slot) -> Option<PathBuf> {
+        let root = root.to_owned();
+        move |slot| Some(root.join(slot.as_deref().unwrap_or("default")))
+    }
+
+    fn signed_out(root: &std::path::Path, name: &str, finished: bool) {
+        let folder = root.join(name);
+        super::sign_out_and_leave_in(&folder).unwrap();
+        if finished {
+            std::fs::remove_file(folder.join(super::MARKER_FILE)).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_start_drops_accounts_signed_out_from_among_several_before_any_opens() {
+        let root = tempfile::tempdir().unwrap();
+        let mut list = app_base::accounts::Accounts {
+            slots: vec![
+                None,
+                slot("account-2"),
+                slot("account-3"),
+                slot("account-4"),
+            ],
+            shown: slot("account-3"),
+            ..Default::default()
+        };
+        signed_out(root.path(), "account-2", false);
+        signed_out(root.path(), "account-3", true);
+        signed_out(root.path(), "account-4", true);
+        let gone = super::drop_signed_out(&mut list, folder_of(root.path()));
+        assert_eq!(gone, [slot("account-3"), slot("account-4")]);
+        assert_eq!(list.slots, [None, slot("account-2")]);
+        assert_eq!(list.shown, None, "the shown one went: the first shows");
+        assert!(
+            root.path()
+                .join("account-2")
+                .join(super::LEAVE_FILE)
+                .exists(),
+            "a sign-out not finished leaves at a later start"
+        );
+        // Asked once: the next start keeps the list as it is.
+        assert!(super::drop_signed_out(&mut list, folder_of(root.path())).is_empty());
+    }
+
+    #[test]
+    fn the_default_account_leaves_too_and_the_last_account_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let mut list = app_base::accounts::Accounts {
+            slots: vec![None, slot("work")],
+            shown: slot("work"),
+            ..Default::default()
+        };
+        signed_out(root.path(), "default", true);
+        signed_out(root.path(), "work", true);
+        let gone = super::drop_signed_out(&mut list, folder_of(root.path()));
+        assert_eq!(gone, [None]);
+        assert_eq!((list.slots, list.shown), (vec![slot("work")], slot("work")));
+        assert!(
+            !root.path().join("work").join(super::LEAVE_FILE).exists(),
+            "the last account asks to sign in and leaves no later start"
+        );
+    }
+
+    #[test]
+    fn the_restart_after_leaving_does_not_ask_for_that_account_again() {
+        let arguments =
+            |values: &[&str]| -> Vec<OsString> { values.iter().map(OsString::from).collect() };
+        assert_eq!(
+            super::without_account(
+                arguments(&["--demo-sync", "--account", "account-3", "--read-only"]),
+                "account-3"
+            ),
+            arguments(&["--demo-sync", "--read-only"])
+        );
+        assert_eq!(
+            super::without_account(arguments(&["--account=account-3"]), "account-3"),
+            arguments(&[])
+        );
+        let other = arguments(&["--account", "work"]);
+        assert_eq!(super::without_account(other.clone(), "account-3"), other);
     }
 
     #[gpui_kit::test]

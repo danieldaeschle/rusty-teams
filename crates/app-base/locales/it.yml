@@ -50,6 +50,7 @@ settings:
     rail: "Mostra gli account nella barra delle app"
     rail_detail: "Un'icona per ogni account e organizzazione in fondo alla barra delle app. Selezionane una per passarci."
     rail_forced: "Attivo per questa sessione: l'app è stata avviata con %{flag}."
+    remove: "Rimuovi"
   search:
     no_results: Nessuna impostazione trovata
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: Si è verificato un problema con questa organizzazione. Passa a questo account per saperne di più.
   view_account: Visualizza account
   sign_out: Disconnetti
+  not_signed_in: "Nuovo account (accesso non effettuato)"
   add_account: "Aggiungi un altro account"
   set_status_message: Imposta messaggio di stato
   resume_notifications: Riprendi le notifiche

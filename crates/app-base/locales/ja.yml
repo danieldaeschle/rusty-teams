@@ -50,6 +50,7 @@ settings:
     rail: "アプリ バーにアカウントを表示"
     rail_detail: "アプリ バーの下部に、アカウントと組織ごとのアイコンを表示します。選択すると切り替わります。"
     rail_forced: "この起動ではオンです: アプリは %{flag} で起動されました。"
+    remove: "削除"
   search:
     no_results: 設定が見つかりません
   nav:
@@ -1276,6 +1277,7 @@ status_menu:
   org_sign_in: この組織で問題が発生しました。詳細を確認するには切り替えてください。
   view_account: アカウントを表示
   sign_out: "サインアウト"
+  not_signed_in: "新しいアカウント (未サインイン)"
   add_account: "別のアカウントを追加"
   set_status_message: ステータス メッセージを設定
   resume_notifications: 通知を再開

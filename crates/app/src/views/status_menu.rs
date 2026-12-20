@@ -736,6 +736,7 @@ mod tests {
             index,
             slot: Some(format!("account-{index}")),
             label: format!("user{index}@example.com"),
+            signed_in: true,
             unread: index,
             shown,
         }

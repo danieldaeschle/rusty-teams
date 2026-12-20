@@ -50,6 +50,7 @@ settings:
     rail: "Konten in der App-Leiste anzeigen"
     rail_detail: "Ein Symbol für jedes Konto und jede Organisation unten in der App-Leiste. Wählen Sie eines aus, um dorthin zu wechseln."
     rail_forced: "Für diesen Start aktiv: Die App wurde mit %{flag} gestartet."
+    remove: "Entfernen"
   search:
     no_results: Keine Einstellungen gefunden
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: Bei dieser Organisation ist ein Problem aufgetreten. Wechseln Sie zu dieser Organisation, um weitere Informationen zu erhalten.
   view_account: Konto anzeigen
   sign_out: "Abmelden"
+  not_signed_in: "Neues Konto (nicht angemeldet)"
   add_account: "Weiteres Konto hinzufügen"
   set_status_message: Statusmeldung festlegen
   resume_notifications: Benachrichtigungen fortsetzen

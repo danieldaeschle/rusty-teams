@@ -50,6 +50,7 @@ settings:
     rail: "Pokaż konta na pasku aplikacji"
     rail_detail: "Ikona każdego konta i organizacji u dołu paska aplikacji. Wybierz jedną, aby się przełączyć."
     rail_forced: "Włączone w tym uruchomieniu: aplikację uruchomiono z %{flag}."
+    remove: "Usuń"
   search:
     no_results: Nie znaleziono ustawień
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: Wystąpił problem z tą organizacją. Przełącz się, aby dowiedzieć się więcej.
   view_account: Wyświetl konto
   sign_out: "Wyloguj się"
+  not_signed_in: "Nowe konto (niezalogowane)"
   add_account: "Dodaj inne konto"
   set_status_message: Ustaw komunikat o stanie
   resume_notifications: Wznów powiadomienia

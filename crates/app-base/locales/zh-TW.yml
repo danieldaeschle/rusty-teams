@@ -50,6 +50,7 @@ settings:
     rail: "在應用程式列中顯示帳戶"
     rail_detail: "在應用程式列底部為每個帳戶和組織顯示一個圖示。選取一個即可切換過去。"
     rail_forced: "本次執行已開啟: 應用程式是以 %{flag} 啟動的。"
+    remove: "移除"
   search:
     no_results: 找不到設定
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: 這個組織發生問題，請切換過去以深入了解。
   view_account: 檢視帳戶
   sign_out: "登出"
+  not_signed_in: "新帳戶 (未登入)"
   add_account: "新增其他帳戶"
   set_status_message: 設定狀態訊息
   resume_notifications: 恢復通知

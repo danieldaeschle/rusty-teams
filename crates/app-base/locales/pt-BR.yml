@@ -44,6 +44,7 @@ settings:
     rail: "Mostrar contas na barra de aplicativos"
     rail_detail: "Um ícone para cada conta e organização na parte inferior da barra de aplicativos. Selecione um para alternar para ele."
     rail_forced: "Ativado nesta execução: o aplicativo foi iniciado com %{flag}."
+    remove: "Remover"
   search:
     no_results: Nenhuma configuração encontrada
   nav:
@@ -762,6 +763,7 @@ status_menu:
   guest_org: "%{name} (Convidado)"
   view_account: Ver conta
   sign_out: "Sair"
+  not_signed_in: "Nova conta (não conectada)"
   add_account: "Adicionar outra conta"
   set_status_message: Definir mensagem de status
   resume_notifications: Retomar notificações

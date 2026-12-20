@@ -50,6 +50,7 @@ settings:
     rail: "Zobraziť kontá na paneli aplikácií"
     rail_detail: "Ikona pre každé konto a organizáciu v dolnej časti panela aplikácií. Výberom ikony sa prepnete."
     rail_forced: "Zapnuté pre toto spustenie: aplikácia sa spustila s %{flag}."
+    remove: "Odstrániť"
   search:
     no_results: Nenašli sa žiadne nastavenia
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: V tejto organizácii sa vyskytol problém. Prepnite sa do nej a zistite viac.
   view_account: Zobraziť účet
   sign_out: "Odhlásiť sa"
+  not_signed_in: "Nový účet (neprihlásený)"
   add_account: "Pridať ďalšie konto"
   set_status_message: Nastaviť stavovú správu
   resume_notifications: Obnoviť upozornenia

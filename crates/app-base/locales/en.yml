@@ -50,6 +50,7 @@ settings:
     rail: "Show accounts in the app bar"
     rail_detail: "An icon for each account and org at the bottom of the app bar. Select one to switch to it."
     rail_forced: "On for this run: the app started with %{flag}."
+    remove: "Remove"
   search:
     no_results: No settings found
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: There was a problem with this organization. Switch to learn more.
   view_account: View account
   sign_out: "Sign out"
+  not_signed_in: "New account (not signed in)"
   add_account: "Add another account"
   set_status_message: Set status message
   resume_notifications: Resume notifications

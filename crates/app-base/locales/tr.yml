@@ -50,6 +50,7 @@ settings:
     rail: "Hesapları uygulama çubuğunda göster"
     rail_detail: "Uygulama çubuğunun altında her hesap ve kuruluş için bir simge. Geçiş yapmak için birini seçin."
     rail_forced: "Bu çalıştırmada açık: uygulama %{flag} ile başlatıldı."
+    remove: "Kaldır"
   search:
     no_results: Ayar bulunamadı
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: "Bu kuruluşla ilgili bir sorun oluştu. Ayrıntılar için bu kuruluşa geçin."
   view_account: Hesabı görüntüle
   sign_out: Oturumu kapat
+  not_signed_in: "Yeni hesap (oturum açılmadı)"
   add_account: "Başka bir hesap ekle"
   set_status_message: Durum iletisi ayarla
   resume_notifications: Bildirimleri sürdür

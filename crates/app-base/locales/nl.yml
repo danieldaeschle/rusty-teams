@@ -40,6 +40,7 @@ settings:
     rail: "Accounts weergeven in de app-balk"
     rail_detail: "Een pictogram voor elk account en elke organisatie onder in de app-balk. Selecteer er een om ernaar over te schakelen."
     rail_forced: "Aan voor deze sessie: de app is gestart met %{flag}."
+    remove: "Verwijderen"
   search:
     no_results: Geen instellingen gevonden
   nav:
@@ -737,6 +738,7 @@ status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Account bekijken
   sign_out: "Afmelden"
+  not_signed_in: "Nieuw account (niet aangemeld)"
   add_account: "Een ander account toevoegen"
   set_status_message: Statusbericht instellen
   resume_notifications: Meldingen hervatten

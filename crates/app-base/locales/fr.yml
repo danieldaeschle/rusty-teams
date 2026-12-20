@@ -50,6 +50,7 @@ settings:
     rail: "Afficher les comptes dans la barre d’applications"
     rail_detail: "Une icône pour chaque compte et organisation en bas de la barre d’applications. Sélectionnez-en une pour y basculer."
     rail_forced: "Activé pour cette session : l’application a démarré avec %{flag}."
+    remove: "Supprimer"
   search:
     no_results: Aucun paramètre trouvé
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: Un problème est survenu avec cette organisation. Changez de compte pour en savoir plus.
   view_account: Afficher le compte
   sign_out: "Se déconnecter"
+  not_signed_in: "Nouveau compte (non connecté)"
   add_account: "Ajouter un autre compte"
   set_status_message: "Définir le message d'état"
   resume_notifications: Reprendre les notifications

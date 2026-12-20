@@ -50,6 +50,7 @@ settings:
     rail: "在应用栏中显示帐户"
     rail_detail: "在应用栏底部为每个帐户和组织显示一个图标。选择一个即可切换到它。"
     rail_forced: "本次运行已打开: 应用是使用 %{flag} 启动的。"
+    remove: "删除"
   search:
     no_results: 未找到相关设置
   nav:
@@ -1321,6 +1322,7 @@ status_menu:
   org_sign_in: 此组织出现问题。切换到该组织以了解详情。
   view_account: 查看帐户
   sign_out: "注销"
+  not_signed_in: "新帐户 (未登录)"
   add_account: "添加其他帐户"
   set_status_message: 设置状态消息
   resume_notifications: 恢复通知

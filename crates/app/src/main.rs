@@ -349,8 +349,26 @@ fn main() {
         (!arguments.demo && arguments.database.is_none() && arguments.endpoint.is_none())
             .then(Accounts::path)
             .flatten();
-    let list = start_list(&arguments, list_path.as_deref());
+    let mut list = start_list(&arguments, list_path.as_deref());
+    let another = arguments.for_another_account();
+    // A pending sign-out finishes first: only then may an account signed out from among several
+    // leave the list, before anything of it opens or shows.
+    let mut prepared: Vec<_> = list
+        .slots
+        .iter()
+        .filter_map(|slot| Some((slot.clone(), app_base::accounts::account(slot).ok()?)))
+        .enumerate()
+        .map(|(index, (slot, account))| {
+            let flags = if index == 0 { &arguments } else { &another };
+            let notice = account_session::prepare_folder(&account, flags);
+            (slot, account, notice)
+        })
+        .collect();
     if let Some(path) = &list_path {
+        let gone = sign_out::drop_signed_out(&mut list, |slot| {
+            app_base::accounts::account(slot).ok()?.data_local_dir()
+        });
+        prepared.retain(|(slot, _, _)| !gone.contains(slot));
         if let Err(error) = list.save(path) {
             diagnostics::record(format!("accounts: not saved: {error}"));
         }
@@ -359,16 +377,12 @@ fn main() {
             diagnostics::record(format!("autostart: {error}"));
         }
     }
-    let another = arguments.for_another_account();
     let on_exit = loaded_accounts::OnExit::default();
-    let mut sessions: Vec<(AccountSession, Option<&'static str>)> = list
-        .slots
-        .iter()
-        .filter_map(|slot| app_base::accounts::account(slot).ok())
+    let mut sessions: Vec<(AccountSession, Option<&'static str>)> = prepared
+        .into_iter()
         .enumerate()
-        .map(|(index, account)| {
+        .map(|(index, (_, account, notice))| {
             let flags = if index == 0 { &arguments } else { &another };
-            let notice = account_session::prepare_folder(&account, flags);
             if !flags.demo {
                 views::image_viewer::remove_opened_pictures(&account, flags.database.as_deref());
             }

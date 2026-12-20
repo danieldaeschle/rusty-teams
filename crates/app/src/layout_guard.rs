@@ -4108,6 +4108,28 @@ pub(crate) mod frames {
         check_settings_dialog_in(cx, handle, state, &[SettingsSection::AccountsOrgs]);
     }
 
+    /// An account nobody is signed in to, with its own text and Remove instead of Sign out.
+    #[gpui_kit::test]
+    fn accounts_and_orgs_fits_an_account_nobody_signed_in_to(cx: &mut TestAppContext) {
+        let names = [
+            "layout-guard-settings-unsigned-a",
+            "layout-guard-settings-unsigned-b",
+        ];
+        let handle = mount_accounts_with(cx, &names, false, (0, 0), false);
+        let state = cx.update(|cx| {
+            let homes = loaded_accounts::homes(cx);
+            homes[1].update(cx, |home, _| {
+                home.own_email.clear();
+                home.directory.me = None;
+            });
+            assert!(!loaded_accounts::rows(cx)[1].signed_in);
+            loaded_accounts::handle(cx)
+                .and_then(|accounts| accounts.read(cx).shown(cx))
+                .expect("an account is shown")
+        });
+        check_settings_dialog_in(cx, handle, state, &[SettingsSection::AccountsOrgs]);
+    }
+
     fn check_settings_dialog_in(
         cx: &mut TestAppContext,
         handle: gpui_kit::AnyWindowHandle,
