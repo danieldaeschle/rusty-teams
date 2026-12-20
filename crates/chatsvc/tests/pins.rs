@@ -617,7 +617,6 @@ async fn create_folder_posts_add_folder_with_the_name() {
 async fn create_folder_confirms_the_selected_icon() {
     let mock = Mock::new(vec![
         (200, sections(10, &[], &[])),
-        (200, sections(10, &[], &[])),
         (200, sections(11, &[], &[])),
         (200, sections(11, &[], &[])),
     ]);
@@ -640,7 +639,6 @@ async fn create_folder_confirms_the_selected_icon() {
         }));
     let mock = Mock::new(vec![
         (200, sections(10, &[], &[])),
-        (200, sections(10, &[], &[])),
         (200, sections(11, &[], &[])),
         (200, created),
     ]);
@@ -649,6 +647,72 @@ async fn create_folder_confirms_the_selected_icon() {
         .await
         .unwrap();
     assert_eq!(folders.folders[1].emoji.as_deref(), Some("rocket"));
+}
+
+#[tokio::test]
+async fn create_folder_ignores_an_unrelated_section_from_the_planning_snapshot() {
+    let with_other = |version, zz: bool| {
+        let mut body = sections(version, &[], &[]);
+        body["conversationFolders"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "other-id",
+                "name": "Other",
+                "folderType": "UserCreated",
+                "emojiMetadataId": "rocket",
+                "conversationFolderItems": [],
+            }));
+        if zz {
+            body["conversationFolders"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "id": "zz-id",
+                    "name": "zz",
+                    "folderType": "UserCreated",
+                    "emojiMetadataId": "rocket",
+                    "conversationFolderItems": [],
+                }));
+        }
+        body
+    };
+    let mock = Mock::new(vec![
+        (200, with_other(10, false)),
+        (200, with_other(11, true)),
+        (200, with_other(11, true)),
+    ]);
+    let folders = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap();
+    assert_eq!(folders.folders.len(), 3);
+    assert!(folders.folders.iter().any(|folder| folder.id == "zz-id"));
+}
+
+#[tokio::test]
+async fn create_folder_fallback_confirmation_requires_the_requested_name() {
+    let mut other = sections(11, &[], &[]);
+    other["conversationFolders"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "other-id",
+            "name": "Other",
+            "folderType": "UserCreated",
+            "emojiMetadataId": "rocket",
+            "conversationFolderItems": [],
+        }));
+    let mock = Mock::new(vec![
+        (200, sections(10, &[], &[])),
+        (200, sections(11, &[], &[])),
+        (200, other),
+    ]);
+    let error = pins(&mock)
+        .create_folder("zz", Some("rocket"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::UnexpectedAnswer(_)), "{error}");
 }
 
 #[tokio::test]
@@ -674,7 +738,6 @@ async fn create_folder_rejects_an_ambiguous_new_folder_reread() {
             }),
         ]);
     let mock = Mock::new(vec![
-        (200, sections(10, &[], &[])),
         (200, sections(10, &[], &[])),
         (200, sections(11, &[], &[])),
         (200, final_state),
@@ -711,7 +774,6 @@ async fn create_folder_confirmation_uses_the_post_answer_folder_identity() {
             "conversationFolderItems": [],
         }));
     let mock = Mock::new(vec![
-        (200, sections(10, &[], &[])),
         (200, sections(10, &[], &[])),
         (200, answer),
         (200, replacement),

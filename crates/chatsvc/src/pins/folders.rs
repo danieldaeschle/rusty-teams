@@ -356,12 +356,7 @@ impl<T: CsaTransport> Pins<T> {
 
     pub async fn create_folder(&self, name: &str, emoji: Option<&str>) -> Result<Folders> {
         let emoji = normalized_emoji(emoji);
-        let before = if emoji.is_some() {
-            Some(self.folders().await?)
-        } else {
-            None
-        };
-        let (folders, answer) = self
+        let (folders, answer, before) = self
             .write_answer(|_| {
                 Ok(Some(FolderWrite::reread(
                     Method::Post,
@@ -371,18 +366,19 @@ impl<T: CsaTransport> Pins<T> {
             })
             .await?;
         if let Some(emoji) = emoji {
-            let before = before.as_ref().expect("read before creating with an icon");
+            // Compare against the snapshot the successful POST was planned from, not an earlier
+            // read, so another section created before planning does not look like ours.
             // Tie confirmation to the folder created by the POST when its answer identifies one;
             // a later replacement with the same name and icon must not count as success.
             let written_id = answer.as_ref().and_then(|state| {
-                let created = new_user_folders(before, state);
+                let created = new_user_folders(&before, state);
                 (created.len() == 1 && created[0].name == name).then(|| created[0].id.clone())
             });
             let created = match written_id {
                 Some(id) => folders.folders.iter().find(|folder| folder.id == id),
                 None => {
-                    let new = new_user_folders(before, &folders);
-                    if new.len() != 1 {
+                    let new = new_user_folders(&before, &folders);
+                    if new.len() != 1 || new[0].name != name {
                         return Err(Error::UnexpectedAnswer(format!(
                             "new folder {name} could not be identified unambiguously"
                         )));
@@ -550,12 +546,13 @@ impl<T: CsaTransport> Pins<T> {
     async fn write_answer(
         &self,
         plan: impl Fn(&Folders) -> Result<Option<FolderWrite>>,
-    ) -> Result<(Folders, Option<Folders>)> {
+    ) -> Result<(Folders, Option<Folders>, Folders)> {
         let mut state = self.folders().await?;
         for attempt in 0..2 {
             let Some(write) = plan(&state)? else {
-                return Ok((state, None));
+                return Ok((state.clone(), None, state));
             };
+            let planned_from = state.clone();
             let path = match &write.folder_id {
                 Some(folder_id) => format!("conversationFolders/{}", encode(folder_id)),
                 None => "conversationFolders".to_owned(),
@@ -574,10 +571,10 @@ impl<T: CsaTransport> Pins<T> {
                             .as_ref()
                             .is_some_and(|current| keeps_folders(&state, current))
                     {
-                        return Ok((parsed.expect("checked"), None));
+                        return Ok((parsed.expect("checked"), None, planned_from));
                     }
                     let folders = self.folders().await?;
-                    return Ok((folders, parsed));
+                    return Ok((folders, parsed, planned_from));
                 }
                 412 if attempt == 0 => {
                     // The conflict answer is trusted on the same terms as a success answer, and
@@ -595,7 +592,7 @@ impl<T: CsaTransport> Pins<T> {
                 }
                 412 => return Err(Error::VersionConflict),
                 400 if error_code(&answer.body).is_some_and(|code| NO_OP_CODES.contains(&code)) => {
-                    return Ok((self.folders().await?, None));
+                    return Ok((self.folders().await?, None, planned_from));
                 }
                 _ => return Err(api_error(&answer)),
             }
