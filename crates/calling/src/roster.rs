@@ -79,6 +79,7 @@ pub struct Member {
     pub mri: String,
     pub display_name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub server_muted: bool,
     pub in_lobby: bool,
     pub audio_sources: Vec<u32>,
@@ -100,6 +101,7 @@ pub struct RosterEntry {
     pub mri: String,
     pub display_name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub in_lobby: bool,
     pub has_video: bool,
     pub sharing: bool,
@@ -130,6 +132,7 @@ impl Roster {
                 mri: member.mri.clone(),
                 display_name: member.display_name.clone(),
                 muted: member.muted,
+                on_hold: member.on_hold,
                 in_lobby: member.in_lobby,
                 has_video: member.video_source.is_some(),
                 sharing: member.screen_source.is_some(),
@@ -143,6 +146,13 @@ impl Roster {
     }
 
     pub fn apply(&mut self, body: &Value) -> bool {
+        if body["type"] == "MultiPartyEndpoint" {
+            return self.apply_snapshot(body);
+        }
+        self.apply_update(body)
+    }
+
+    fn apply_update(&mut self, body: &Value) -> bool {
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
         if let Some(count) = body["participantCounts"]["lobbyParticipants"].as_u64() {
@@ -152,7 +162,24 @@ impl Roster {
             return self.lobby_count != old_lobby_count;
         };
         for (mri, participant) in participants {
-            let state = participant["state"].as_str();
+            let state = participant["state"].as_str().or_else(|| {
+                let endpoints = participant["endpoints"].as_object()?;
+                // Full endpoint rosters need not carry the Delta membership
+                // state. Do not turn preview subscribers into live tiles.
+                if body["type"] != "MultiPartyEndpoint" {
+                    return None;
+                }
+                Some(
+                    if endpoints
+                        .values()
+                        .any(|ep| ep["lobby"].is_object() || live_endpoint(ep))
+                    {
+                        ACTIVE
+                    } else {
+                        "inactive"
+                    },
+                )
+            });
             let departed = participant.is_null() || state == Some("inactive");
             if state.is_none() && !departed {
                 continue;
@@ -205,11 +232,27 @@ impl Roster {
         self.members != before || self.lobby_count != old_lobby_count
     }
 
+    pub(crate) fn stale_snapshot(&self, snapshot: &Value) -> bool {
+        snapshot["sequenceNumber"]
+            .as_u64()
+            .zip(self.snapshot_sequence)
+            .is_some_and(|(seq, floor)| seq < floor)
+    }
+
+    pub(crate) fn advances_snapshot(&self, snapshot: &Value) -> bool {
+        snapshot["sequenceNumber"]
+            .as_u64()
+            .is_some_and(|seq| self.snapshot_sequence.is_none_or(|floor| seq > floor))
+    }
+
     /// A conversation answer lists everyone present; deltas only ever name who changed.
     pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
+        if self.stale_snapshot(snapshot) {
+            return false;
+        }
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
-        self.apply(snapshot);
+        self.apply_update(snapshot);
         if let (Some(sequence), Some(listed)) = (
             snapshot["sequenceNumber"].as_u64(),
             snapshot["participants"].as_object(),
@@ -287,7 +330,7 @@ impl Roster {
 
     /// Mute, lobby and stream directions per member for the call report: own entry
     /// first, the others by position. No names, MRIs or source ids. With more than
-    /// `DIAGNOSTIC_PEERS` peers only the own entry and the peer count are written.
+    /// `DIAGNOSTIC_PEERS` peers only the own entry and aggregate counts are written.
     pub fn diagnostic_summary(&self, own_mri: &str) -> String {
         let peers = self
             .members
@@ -295,6 +338,7 @@ impl Roster {
             .filter(|member| member.mri != own_mri)
             .count();
         let detailed = peers <= DIAGNOSTIC_PEERS;
+        let mut muted_peers = 0;
         let mut parts: Vec<String> = Vec::new();
         let mut position = 0;
         for member in &self.members {
@@ -305,6 +349,7 @@ impl Roster {
                 position += 1;
                 format!("peer {position}")
             } else {
+                muted_peers += usize::from(member.muted);
                 continue;
             };
             // Stream summaries read "<type> source <id> <direction> request <id>".
@@ -331,7 +376,7 @@ impl Roster {
             }
         }
         if !detailed {
-            parts.push(format!("{peers} peers"));
+            parts.push(format!("{peers} peers, {muted_peers} muted"));
         }
         parts.join("; ")
     }
@@ -421,6 +466,11 @@ pub fn direct_roster(members: &[(&str, &str)]) -> Value {
     serde_json::json!({"participants": participants})
 }
 
+fn live_endpoint(endpoint: &Value) -> bool {
+    endpoint["call"].is_object()
+        && endpoint["endpointState"]["endpointProperties"]["preheatProperties"] != 1
+}
+
 fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&Member>) -> Member {
     let display_name = participant["details"]["displayName"]
         .as_str()
@@ -440,10 +490,40 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         && endpoints
             .iter()
             .any(|endpoint| endpoint.get("lobby").is_some());
-    let muted = !in_call.is_empty() && in_call.iter().all(|endpoint| endpoint_muted(endpoint));
-    let server_muted = in_call
-        .iter()
-        .any(|endpoint| endpoint_server_muted(endpoint));
+    let muted = if participant.get("endpoints").is_none() {
+        previous.is_some_and(|member| member.muted)
+    } else {
+        !in_call.is_empty() && in_call.iter().all(|endpoint| endpoint_muted(endpoint))
+    };
+    let server_muted = if participant.get("endpoints").is_none() {
+        previous.is_some_and(|member| member.server_muted)
+    } else {
+        in_call
+            .iter()
+            .any(|endpoint| endpoint_server_muted(endpoint))
+    };
+    // Teams checks the first unmapped endpoint, not the mute flag or the
+    // participant's membership state. Reduced updates can omit endpoints.
+    let on_hold = if participant.get("endpoints").is_none() {
+        previous.is_some_and(|member| member.on_hold)
+    } else {
+        !in_lobby
+            && endpoints
+                .iter()
+                .find(|endpoint| endpoint["mappedTo"].is_null())
+                .and_then(|endpoint| {
+                    let media = endpoint
+                        .get("mappedParticipant")
+                        .unwrap_or(&endpoint["call"]);
+                    media["mediaStreams"].as_array()
+                })
+                .is_some_and(|streams| {
+                    !streams.is_empty()
+                        && streams
+                            .iter()
+                            .all(|stream| stream["direction"] == "inactive")
+                })
+    };
     let audio_sources = in_call
         .iter()
         .flat_map(|endpoint| audio_streams(endpoint))
@@ -457,11 +537,16 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         mri: mri.to_owned(),
         display_name,
         muted,
+        on_hold,
         server_muted,
         in_lobby,
         audio_sources,
-        video_source: sending_source(&in_call, VIDEO),
-        screen_source: sending_source(&in_call, SCREEN),
+        video_source: (!on_hold)
+            .then(|| sending_source(&in_call, VIDEO))
+            .flatten(),
+        screen_source: (!on_hold)
+            .then(|| sending_source(&in_call, SCREEN))
+            .flatten(),
         streams: stream_summaries(&in_call),
         hand: published_state(participant, &endpoints, RAISE_HANDS),
         spotlight: published_state(participant, &endpoints, SPOTLIGHT),
@@ -679,6 +764,53 @@ mod tests {
     }
 
     #[test]
+    fn hold_requires_every_stream_inactive_and_resume_keeps_the_participant() {
+        let mut roster = Roster::default();
+        let mut person = participant("Ana", 1, ACTIVE, true, 201);
+        person["endpoints"]["ep"]["call"]["mediaStreams"] = json!([
+            {"type": "audio", "direction": "recvonly"},
+            {"type": "video", "direction": "inactive"},
+            {"type": "data", "direction": "inactive"}
+        ]);
+        roster.apply(&delta(json!({"ana": person})));
+        assert!(roster.entries()[0].muted);
+        assert!(!roster.entries()[0].on_hold);
+
+        person["version"] = json!(2);
+        person["endpoints"]["ep"]["call"]["mediaStreams"][0]["direction"] = json!("inactive");
+        person["endpoints"]["companion"] = json!({
+            "mappedTo": "ep", "call": {"mediaStreams": [{"type": "video", "direction": "sendrecv", "sourceId": 5}]}
+        });
+        assert!(roster.apply(&delta(json!({"ana": person}))));
+        assert!(roster.entries()[0].on_hold);
+        assert!(!roster.entries()[0].has_video);
+        assert_eq!(roster.members()[0].mri, "ana");
+        roster.apply(&delta(json!({"ana": {"version": 3, "state": "active"}})));
+        assert!(roster.entries()[0].on_hold);
+
+        person["version"] = json!(4);
+        person["endpoints"]["ep"]["call"]["mediaStreams"][0]["direction"] = json!("sendrecv");
+        assert!(roster.apply(&delta(json!({"ana": person}))));
+        assert_eq!(roster.entries().len(), 1);
+        assert!(!roster.entries()[0].on_hold);
+    }
+
+    #[test]
+    fn empty_incomplete_or_partly_active_streams_are_not_hold() {
+        for streams in [
+            json!([]),
+            json!([{"type":"audio"}]),
+            json!([{"type":"audio","direction":"inactive"}, {"type":"data","direction":"sendrecv"}]),
+        ] {
+            let mut roster = Roster::default();
+            let mut person = participant("Ana", 1, ACTIVE, false, 201);
+            person["endpoints"]["ep"]["call"]["mediaStreams"] = streams;
+            roster.apply(&delta(json!({"ana": person})));
+            assert!(!roster.entries()[0].on_hold);
+        }
+    }
+
+    #[test]
     fn older_versions_are_ignored() {
         let mut roster = Roster::default();
         roster.apply(&delta(
@@ -741,6 +873,34 @@ mod tests {
         roster.apply(&delta(json!({"8:orgid:a": local})));
         assert!(roster.members()[0].muted);
         assert!(!roster.members()[0].server_muted);
+    }
+
+    #[test]
+    fn full_endpoint_push_repairs_a_missed_mute_and_departure_without_losing_newer_changes() {
+        let mut roster = Roster::default();
+        roster.apply(&delta(json!({
+            "ana":participant("Ana", 1, ACTIVE, false, 201),
+            "gone":participant("Bo", 1, ACTIVE, false, 301),
+            "subscriber":participant("Dee", 1, ACTIVE, false, 501),
+            "later":participant("Cai", 6, ACTIVE, false, 401)
+        })));
+        let mut muted = participant("Ana", 4, ACTIVE, true, 201);
+        muted.as_object_mut().unwrap().remove("state");
+        let mut full = json!({"type":"MultiPartyEndpoint","sequenceNumber":5,
+            "participants":{"ana":muted,"subscriber":{"endpoints":{"ep":{}}}}});
+        assert!(roster.apply(&full));
+        assert_eq!(roster.entries().len(), 2);
+        assert!(roster.entries()[0].muted);
+        assert_eq!(roster.entries()[1].mri, "later");
+        full["sequenceNumber"] = json!(4);
+        full["participants"] = json!({});
+        assert!(!roster.apply(&full));
+        roster.apply(&json!({"sequenceNumber":7,"participants":{"ana":{"state":"active"}}}));
+        assert!(roster.entries()[0].muted);
+        roster.apply(&delta(
+            json!({"ana":participant("Ana", 8, ACTIVE, false, 201)}),
+        ));
+        assert!(!roster.entries()[0].muted);
     }
 
     #[test]
@@ -856,7 +1016,7 @@ mod tests {
         let summary = roster_with_peers(300, false).diagnostic_summary("8:orgid:me");
         assert_eq!(
             summary,
-            "self: role=- muted=false server_muted=false lobby=false streams=[audio ?, video ?]; 300 peers"
+            "self: role=- muted=false server_muted=false lobby=false streams=[audio ?, video ?]; 300 peers, 0 muted"
         );
     }
 
@@ -870,11 +1030,27 @@ mod tests {
     }
 
     #[test]
-    fn four_peers_give_only_the_count() {
-        let summary = roster_with_peers(4, false).diagnostic_summary("8:orgid:me");
-        assert!(summary.starts_with("self: "), "{summary}");
+    fn a_remote_mute_changes_the_large_meeting_report_without_identifying_the_peer() {
+        let mut roster = roster_with_peers(4, false);
+        let mut report = RosterReport::default();
+        let own = "8:orgid:me";
+        roster.apply(&delta(
+            json!({own: participant("Me", 2, ACTIVE, true, 201)}),
+        ));
+        assert!(
+            report
+                .line(&roster, own)
+                .unwrap()
+                .ends_with("4 peers, 0 muted")
+        );
+        roster.apply(&delta(
+            json!({"8:orgid:p1": participant("Peer", 2, ACTIVE, true, 1010)}),
+        ));
+        let summary = report.line(&roster, own).unwrap();
+        assert!(!summary.contains("orgid") && !summary.contains("Peer"));
         assert_eq!(summary.matches("peer ").count(), 0, "{summary}");
-        assert!(summary.ends_with("; 4 peers"), "{summary}");
+        assert!(summary.ends_with("; 4 peers, 1 muted"), "{summary}");
+        assert!(report.line(&roster, own).is_none());
     }
 
     #[test]

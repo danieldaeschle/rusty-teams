@@ -468,7 +468,8 @@ impl ConversationView {
                 .map(|(index, _)| index)
                 .collect(),
         );
-        let file_states = self.item_download_states();
+        let state = self.app.read(cx);
+        let file_states = self.item_download_states(&state.downloads);
         let files = file_indices
             .iter()
             .map(|index| self.shared.items[*index].clone())

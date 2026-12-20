@@ -333,6 +333,7 @@ quit:
   always_ask: Altijd vragen voordat je afsluit
   hang_up_and_quit: Ophangen en afsluiten
 tray:
+  back_to_meeting: Terug naar vergadering
   open: Openen
   quit: Afsluiten
   do_not_disturb: Niet storen
@@ -835,3 +836,5 @@ regional:
     us: Verenigde Staten
 shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
+attachments:
+  files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.

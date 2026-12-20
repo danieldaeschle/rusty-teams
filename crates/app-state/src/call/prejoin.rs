@@ -1,6 +1,8 @@
+use calling::camera::{CameraBinding, CameraStart};
 use calling::{CallCommand, CallSpec, MeetingTarget, MuteCommand};
 use gpui_kit::Context;
 
+use super::BackgroundPick;
 use super::demo::{DemoCall, demo_guests};
 use super::end_screen::join_tone;
 use super::model::CallModel;
@@ -100,12 +102,54 @@ pub struct MeetingJoin {
 }
 
 #[derive(Debug, Clone)]
+struct PreviewDevices {
+    camera: calling::DeviceChoice,
+    binding: Option<CameraBinding>,
+    input: calling::DeviceChoice,
+    output: calling::DeviceChoice,
+}
+
+#[derive(Debug, Clone)]
 pub struct PendingJoin {
+    devices: PreviewDevices,
     pub id: u64,
     pub join: MeetingJoin,
+    pub separate_window: bool,
+    pub background: BackgroundPick,
+    pub quality: calling::VideoQuality,
+}
+
+impl PendingJoin {
+    fn camera_start(&self, camera_on: bool) -> CameraStart {
+        if !camera_on {
+            return CameraStart::Off;
+        }
+        // A separate preview can outlive its original call. Even if Hold is
+        // no longer needed, never re-resolve its choice after Join.
+        if self.separate_window {
+            return self
+                .devices
+                .binding
+                .clone()
+                .map_or(CameraStart::Off, CameraStart::Preview);
+        }
+        CameraStart::Saved
+    }
 }
 
 impl AppState {
+    pub fn register_preview_camera(&self, preview: &super::CameraPreview) {
+        self.preview_capture
+            .replace(preview.capture_handle())
+            .release();
+    }
+
+    pub fn live_camera_starting(&self) -> bool {
+        self.call.as_ref().is_some_and(|call| {
+            self.camera_starting.get() == Some(call.id) || call.video.camera_pick_pending()
+        })
+    }
+
     pub(super) fn stage_meeting_join(&mut self, join: MeetingJoin, cx: &mut Context<Self>) {
         if self.call_elsewhere {
             self.raise_notice(
@@ -115,7 +159,7 @@ impl AppState {
             );
             return;
         }
-        if self.call.is_some() {
+        if self.call.is_some() && !self.can_join_target(&join.target) {
             self.show_call(true, cx);
             return;
         }
@@ -124,18 +168,75 @@ impl AppState {
         self.prejoin = Some(PendingJoin {
             id: self.prejoin_count,
             join,
+            separate_window: self.call.is_some(),
+            devices: PreviewDevices {
+                camera: self.call_camera.clone(),
+                binding: None,
+                input: self.call_input.clone(),
+                output: self.call_output.clone(),
+            },
+            background: self.call_background.clone(),
+            quality: self.call_video_quality,
         });
         self.new_chat = false;
         cx.notify();
     }
 
-    pub fn confirm_prejoin(&mut self, options: JoinOptions, cx: &mut Context<Self>) {
-        let Some(pending) = self.prejoin.take() else {
+    pub fn adopt_preview_camera_list(
+        &mut self,
+        preview: &calling::DeviceChoice,
+        cameras: &[calling::CameraDevice],
+    ) -> calling::DeviceChoice {
+        // The preview picker may have changed independently while enumeration ran.
+        self.adopt_camera_list(cameras);
+        calling::camera::migrated_camera_choice(preview, cameras).unwrap_or_else(|| preview.clone())
+    }
+
+    pub fn set_preview_devices(
+        &mut self,
+        id: u64,
+        camera: calling::DeviceChoice,
+        binding: Option<CameraBinding>,
+        input: calling::DeviceChoice,
+        output: calling::DeviceChoice,
+    ) {
+        if let Some(pending) = self.prejoin.as_mut().filter(|join| join.id == id) {
+            pending.devices = PreviewDevices {
+                camera,
+                binding,
+                input,
+                output,
+            };
+        }
+    }
+
+    pub fn confirm_prejoin(&mut self, id: u64, options: JoinOptions, cx: &mut Context<Self>) {
+        let Some(pending) = self.prejoin.take_if(|pending| pending.id == id) else {
             return;
         };
         let _ = self.store.set_meta(OPTIONS_META_KEY, &options.to_meta());
         self.join_options = options.clone();
-        self.start_meeting(pending.join, Some(&options), cx);
+        if self.call.is_some() {
+            if self.can_join_target(&pending.join.target) {
+                self.hold_for_meeting(pending, options, cx);
+            } else {
+                self.show_call(true, cx);
+            }
+        } else {
+            self.connect_pending(pending, &options, cx);
+        }
+    }
+
+    pub fn cancel_pending_join(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        if self
+            .prejoin
+            .as_ref()
+            .is_some_and(|pending| pending.id == id)
+        {
+            self.cancel_prejoin(cx);
+            return true;
+        }
+        false
     }
 
     pub fn cancel_prejoin(&mut self, cx: &mut Context<Self>) {
@@ -144,24 +245,40 @@ impl AppState {
         }
     }
 
-    pub(super) fn start_meeting(
+    pub(super) fn connect_pending(
         &mut self,
-        join: MeetingJoin,
-        options: Option<&JoinOptions>,
+        pending: PendingJoin,
+        options: &JoinOptions,
         cx: &mut Context<Self>,
     ) {
-        if self.call.is_some() {
-            self.show_call(true, cx);
-            return;
-        }
+        // Apply the devices shown in this preview only after Hold is acknowledged.
+        // The live meeting may have changed the defaults in the meantime.
+        let camera = pending.camera_start(options.camera_on);
+        self.save_call_camera(pending.devices.camera);
+        self.save_call_input(pending.devices.input);
+        self.save_call_output(pending.devices.output);
+        let video = pending
+            .separate_window
+            .then_some((pending.background, pending.quality));
+        self.connect_meeting(pending.join, options, video, camera, cx);
+    }
+
+    pub(super) fn connect_meeting(
+        &mut self,
+        join: MeetingJoin,
+        options: &JoinOptions,
+        video: Option<(BackgroundPick, calling::VideoQuality)>,
+        camera: CameraStart,
+        cx: &mut Context<Self>,
+    ) {
         let demo = DemoCall::Meeting {
             guests: demo_guests(join.demo.guests),
             lobby: join.demo.lobby,
             organizer: join.demo.organizer,
         };
-        let with_video = options.is_some_and(|options| options.camera_on);
+        let preview_bound = matches!(camera, CameraStart::Preview(_));
         let Some(handle) =
-            self.place_call(CallSpec::Meeting(join.target.clone()), demo, with_video, cx)
+            self.place_call(CallSpec::Meeting(join.target.clone()), demo, camera, cx)
         else {
             return;
         };
@@ -169,16 +286,20 @@ impl AppState {
         if let Some(tone) = join_tone(model.kind) {
             cx.emit(AppEvent::CallTone(tone));
         }
-        self.begin_call(handle, model, join.conversation_id, cx);
+        if self.call.is_some() {
+            self.park_meeting();
+        }
+        if let Some((background, quality)) = video {
+            self.save_call_background(background);
+            self.call_video_quality = quality;
+            super::actions::save_video_quality(&self.store, quality);
+        }
+        self.begin_call_with_camera(handle, model, join.conversation_id, preview_bound, cx);
         if let Some(call) = self.call.as_mut() {
             call.meeting_target = Some(join.target);
-            call.model.audio_off =
-                options.is_some_and(|options| options.audio == AudioChoice::NoAudio);
+            call.model.audio_off = options.audio == AudioChoice::NoAudio;
         }
-        for command in options
-            .map(JoinOptions::commands_after_join)
-            .unwrap_or_default()
-        {
+        for command in options.commands_after_join() {
             self.send_call_command(command);
         }
     }
@@ -187,6 +308,176 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+
+    fn live_meeting(cx: &mut TestAppContext) -> (Entity<AppState>, calling::CallControl) {
+        cx.update(gpui_kit::init);
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                AppState::new(
+                    std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
+                    crate::app_state::Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            })
+        });
+        let (handle, mut control) = calling::call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.demo_live_meetings();
+            state.join_meeting_call("demo-chat-meeting-standup", cx);
+            let id = state.prejoin.as_ref().unwrap().id;
+            state.confirm_prejoin(id, JoinOptions::default(), cx);
+            state.apply_call_update(
+                1,
+                calling::CallUpdate::State(calling::CallState::Connected {
+                    since: std::time::Instant::now(),
+                }),
+                cx,
+            );
+            while control.try_recv_command().is_some() {}
+        });
+        (app, control)
+    }
+
+    #[gpui_kit::test]
+    fn migrating_a_live_index_keeps_a_new_preview_default(cx: &mut TestAppContext) {
+        use calling::DeviceChoice;
+        let (app, _first) = live_meeting(cx);
+        app.update(cx, |state, cx| {
+            state.save_call_camera(DeviceChoice::Device("1".into()));
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            let cameras = ["front", "rear"].map(|name| calling::CameraDevice {
+                key: name.into(),
+                name: name.into(),
+            });
+            let preview = state.adopt_preview_camera_list(&DeviceChoice::SystemDefault, &cameras);
+            assert_eq!(preview, DeviceChoice::SystemDefault);
+            assert_eq!(state.call_camera, DeviceChoice::Device("rear".into()));
+            let binding = CameraBinding::for_capture("front".into()).unwrap();
+            state.set_preview_devices(
+                state.prejoin.as_ref().unwrap().id,
+                preview,
+                Some(binding.clone()),
+                DeviceChoice::SystemDefault,
+                DeviceChoice::SystemDefault,
+            );
+            assert_eq!(
+                state.prejoin.as_ref().unwrap().camera_start(true),
+                CameraStart::Preview(binding)
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn deferred_join_keeps_the_preview_binding_and_never_replays_a_saved_pick(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::call::meeting_switch::MeetingSwitch;
+        use calling::{CallUpdate, DeviceChoice, HoldState};
+        let (app, mut first) = live_meeting(cx);
+        let (handle, mut second) = calling::call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            let pending = state.prejoin.as_ref().unwrap();
+            assert_eq!(pending.camera_start(true), CameraStart::Off);
+            let id = pending.id;
+            let binding = CameraBinding::for_capture("preview".into()).unwrap();
+            let preference = DeviceChoice::Device("preview".into());
+            state.set_preview_devices(
+                id,
+                preference.clone(),
+                Some(binding.clone()),
+                DeviceChoice::SystemDefault,
+                DeviceChoice::SystemDefault,
+            );
+            state.confirm_prejoin(
+                id,
+                JoinOptions {
+                    camera_on: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+            assert_eq!(first.try_recv_command(), Some(CallCommand::HoldForSwitch));
+            state.save_call_camera(DeviceChoice::Device("replacement".into()));
+            let Some(MeetingSwitch::Join(pending, options)) = &state.meeting_switch else {
+                panic!("waiting for Hold")
+            };
+            assert_eq!(
+                pending.camera_start(options.camera_on),
+                CameraStart::Preview(binding)
+            );
+            assert_eq!(pending.camera_start(false), CameraStart::Off);
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
+            assert_eq!(state.call_camera, preference);
+            assert!(
+                !std::iter::from_fn(|| second.try_recv_command())
+                    .any(|cmd| matches!(cmd, CallCommand::SelectCamera(_)))
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn preview_yields_until_the_live_camera_reports_its_state(cx: &mut TestAppContext) {
+        let (app, mut control) = live_meeting(cx);
+        app.update(cx, |state, cx| {
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            assert!(state.prejoin.as_ref().unwrap().separate_window);
+            state
+                .call
+                .as_mut()
+                .unwrap()
+                .model
+                .cameras
+                .push(calling::CameraDevice {
+                    key: "camera".into(),
+                    name: "Camera".into(),
+                });
+            state.toggle_call_camera(cx);
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::SetCamera(true))
+            );
+            assert!(state.live_camera_starting());
+            assert!(!state.call.as_ref().unwrap().model.camera_on);
+            state.apply_call_update(1, calling::CallUpdate::Camera(false), cx);
+            assert!(!state.live_camera_starting());
+            state.toggle_call_camera(cx);
+            state.apply_call_update(1, calling::CallUpdate::Camera(true), cx);
+            assert!(!state.live_camera_starting());
+            assert!(state.call.as_ref().unwrap().model.camera_on);
+            for key in ["front", "rear"] {
+                state.select_call_camera(calling::DeviceChoice::Device(key.into()), cx);
+            }
+            assert!(state.live_camera_starting());
+            control.video.finish_camera_pick();
+            assert!(state.live_camera_starting());
+            control.video.finish_camera_pick();
+            assert!(!state.live_camera_starting());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn breakout_room_stays_active_to_handle_room_closure(cx: &mut TestAppContext) {
+        let (app, mut control) = live_meeting(cx);
+        app.update(cx, |state, cx| {
+            let call = state.call.as_mut().unwrap();
+            call.model.breakout = Some(crate::call::model::BreakoutState {
+                main: call.meeting_target.clone(),
+                main_title: "Standup".into(),
+                room_name: "Room".into(),
+            });
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            assert!(state.prejoin.is_none());
+            assert!(!state.can_join_another_meeting());
+            assert_eq!(control.try_recv_command(), None);
+        });
+    }
 
     #[test]
     fn options_survive_a_round_trip_through_the_store_text() {

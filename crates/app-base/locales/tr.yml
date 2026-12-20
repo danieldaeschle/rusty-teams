@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
+    color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
     theme: Tema
     theme_detail: Teams için kullanılacak tema
+    theme_detail_locked_light: Bu renk şeması her zaman açıktır. Yüksek karşıtlık yine geçerlidir
+    theme_detail_locked_dark: Bu renk şeması her zaman koyudur. Yüksek karşıtlık yine geçerlidir
     theme_follow_os: İşletim sistemi temasını izle
     theme_light: Açık
     theme_dark: Koyu
     theme_high_contrast: Yüksek karşıtlık
+    font: Yazı tipi
+    font_detail: Rusty Teams yazı tipi
+    font_teams: Teams yazı tipi
+    font_system: Sistem yazı tipi
     language:
       title: Dil
       detail: Rusty Teams ve denetimler için dil
@@ -487,6 +494,7 @@ quit:
   always_ask: Çıkmadan önce her zaman sor
   hang_up_and_quit: Aramayı bitir ve çık
 tray:
+  back_to_meeting: Toplantıya geri dön
   open: Aç
   quit: Çık
   do_not_disturb: Rahatsız etmeyin
@@ -639,6 +647,7 @@ calls:
     moving_main: Ana toplantıya geri taşınıyorsunuz
     moving_room: "Şu odaya taşınıyorsunuz: %{room}"
     service_unreachable: Teams arama hizmetine ulaşılamadı. Bağlantınızı kontrol edip yeniden deneyin.
+    sign_in_needed: "Aramaları ve toplantıları kullanabilmeniz için Microsoft yeniden oturum açmanızı istiyor."
     captions_no_chat: Bu aramada altyazılar ve kayıt için sohbet yok
     mic_default_fallback: Seçilen mikrofon ses paylaşılırken yakalanamadı, varsayılan mikrofon kullanılıyor
     mic_unavailable_sharing: Ses paylaşılırken mikrofon yakalanamadı, diğerleri sizi duyamıyor
@@ -1287,6 +1296,11 @@ status:
   clear_after: Durum iletisini şu süreden sonra temizle
   show_when_messaged: Kişiler bana ileti gönderdiğinde göster
   clear_message: İletiyi temizle
+downloads:
+  title: "İndirilenler"
+  empty: "Sohbetlerden ve kanallardan indirdiğiniz dosyalar burada görünür."
+  show_in_folder: "Klasörde göster"
+  failed: "Kaydetme başarısız: %{reason}"
 status_menu:
   guest_org: "%{name} (Konuk)"
   org_sign_in: "Bu kuruluşla ilgili bir sorun oluştu. Ayrıntılar için bu kuruluşa geçin."
@@ -1632,6 +1646,8 @@ conversation:
     load_post_failed: "Gönderi yüklenemedi: %{error}"
     load_replies_failed: "Tüm yanıtlar yüklenemedi: %{error}"
     message_not_found: İleti bulunamadı
+    link_unreadable: Bu bağlantı bir Teams iletisi açmaz
+    link_other_org: "Bu ileti %{name} içinde. %{name} kuruluşuna geçin ve bağlantıyı yeniden açın"
     no_access: Bu sohbete erişim yok
     not_connected: bağlı değil
     posted_without_banner: "Gönderi yayımlandı ancak Teams başlık resmini kabul etmedi."
@@ -2325,6 +2341,7 @@ attachments:
   limit_one: İleti başına en fazla %{max} ek. 1 dosya eklenmedi.
   loading_image: Resim yükleniyor
   not_shared: Kuruluşunuz bu sohbetle paylaşıma izin vermiyor. Kişilerin erişim istemesi gerekebilir.
+  files_external: Kuruluşunuzun dışındaki kişilerle yapılan sohbetlerde dosya gönderilemez.
   read_failed: "%{name} okunamadı."
   reading: Okunuyor ...
   sent_as_file: "%{size}, dosya olarak gönderildi"

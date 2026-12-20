@@ -160,9 +160,12 @@ async fn serve(
     loop {
         tokio::select! {
             command = commands.recv(), if commands_open => match command {
-                Some(command) => {
+                Some(mut command) => {
                     let (bidi, context, state) = (bidi.clone(), context.clone(), state.clone());
                     tokio::spawn(async move {
+                        if !command.begin_dispatch() {
+                            return;
+                        }
                         let outcome =
                             translate(&bidi, &context, &state, &command.method, &command.params).await;
                         command.respond(outcome);

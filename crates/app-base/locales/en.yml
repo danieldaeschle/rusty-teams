@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
+    color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
     theme: Theme
     theme_detail: The theme to use for Teams
+    theme_detail_locked_light: This color scheme is always light. High contrast still applies
+    theme_detail_locked_dark: This color scheme is always dark. High contrast still applies
     theme_follow_os: Follow operating system theme
     theme_light: Light
     theme_dark: Dark
     theme_high_contrast: High contrast
+    font: Font
+    font_detail: Font for Rusty Teams
+    font_teams: Teams font
+    font_system: System font
     language:
       title: Language
       detail: Language for Rusty Teams and controls
@@ -487,6 +494,7 @@ quit:
   always_ask: Always ask before quitting
   hang_up_and_quit: Hang up and quit
 tray:
+  back_to_meeting: Back to meeting
   open: Open
   quit: Quit
   do_not_disturb: Do not disturb
@@ -639,6 +647,7 @@ calls:
     moving_main: "Moving you back to the main meeting"
     moving_room: "Moving you to %{room}"
     service_unreachable: "Could not reach the Teams calling service. Check your connection and try again."
+    sign_in_needed: "Microsoft asks you to sign in again before you can use calls and meetings."
     captions_no_chat: "This call has no chat for the captions and the recording"
     mic_default_fallback: "The picked microphone could not be captured while sharing sound, using the default one"
     mic_unavailable_sharing: "The microphone could not be captured while sharing sound, others cannot hear you"
@@ -1287,6 +1296,11 @@ status:
   clear_after: Clear status message after
   show_when_messaged: Show when people message me
   clear_message: Clear message
+downloads:
+  title: "Downloads"
+  empty: "Files from chats and channels that you download appear here."
+  show_in_folder: "Show in folder"
+  failed: "Save failed: %{reason}"
 status_menu:
   guest_org: "%{name} (Guest)"
   org_sign_in: There was a problem with this organization. Switch to learn more.
@@ -1632,6 +1646,8 @@ conversation:
     load_post_failed: "Could not load the post: %{error}"
     load_replies_failed: "Could not load all replies: %{error}"
     message_not_found: "Could not find the message"
+    link_unreadable: "This link does not open a Teams message"
+    link_other_org: "That message is in %{name}. Switch to %{name} and open the link again"
     no_access: "No access to this chat"
     not_connected: "not connected"
     posted_without_banner: "Posted, but Teams did not take the banner."
@@ -2325,6 +2341,7 @@ attachments:
   limit_one: "Up to %{max} attachments per message. 1 file was not added."
   loading_image: "Loading image"
   not_shared: "Your organization does not allow sharing with this chat. People may need to request access."
+  files_external: "Files can't be sent in chats with people outside your organization."
   read_failed: "Could not read %{name}."
   reading: "Reading ..."
   sent_as_file: "%{size}, sent as file"

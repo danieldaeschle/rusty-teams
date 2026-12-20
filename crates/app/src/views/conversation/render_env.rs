@@ -284,10 +284,14 @@ impl RenderEnv {
         let right_click_opens_actions = self.app.read(cx).actions_on_right_click;
         let open_context = (right_click_opens_actions && actionable).then(|| {
             let (view, key) = (view.clone(), message.key.clone());
-            Rc::new(move |position: Point<Pixels>, cx: &mut App| {
-                view.update(cx, |this, cx| this.open_context_menu(&key, position, cx))
-                    .ok();
-            }) as Rc<dyn Fn(Point<Pixels>, &mut App)>
+            Rc::new(move |position, window: &Window, cx: &mut App| {
+                let selection =
+                    gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
+                view.update(cx, |this, cx| {
+                    this.open_context_menu(&key, position, selection, cx)
+                })
+                .ok();
+            }) as crate::views::message_row::OpenMessageContext
         });
         let context_menu = view
             .upgrade()
@@ -341,9 +345,13 @@ impl RenderEnv {
             .then(|| view.upgrade())
             .flatten()
             .map(|entity| {
-                entity
-                    .read(cx)
-                    .file_actions(&message.key, &message.files, view.clone())
+                let state = self.app.read(cx);
+                entity.read(cx).file_actions(
+                    &state.downloads,
+                    &message.key,
+                    &message.files,
+                    view.clone(),
+                )
             });
         let open_image = (is_real
             && !message.deleted

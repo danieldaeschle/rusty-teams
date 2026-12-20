@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use app_base::format::{self, WeekdayWidth, weekday_name};
+use chatsvc::outlook_cloud_settings::ShortenEvents;
 use chatsvc::{CalendarEvent, ResponseType, join_info_text};
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, Offset, Timelike, Utc};
 use gpui_kit::assets::IconName;
@@ -26,7 +27,7 @@ use crate::call::calendar_now::{
     now_scroll_offset_y, offset_differs, shows_hour_grid, work_start_scroll_offset_y,
 };
 use crate::call::schedule::DEFAULT_LENGTH_MINUTES;
-use crate::call::slot_select::{SlotSelection, minute_at};
+use crate::call::slot_select::{FormTimes, SlotSelection, minute_at};
 use crate::call::week::CalendarLoadFailure;
 use crate::call::week_grid::{
     CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_lanes,
@@ -1111,6 +1112,29 @@ fn grid_offset() -> FixedOffset {
     Local::now().offset().fix()
 }
 
+/// The form times of a picked block, shortened as Teams web shortens a meeting made from the grid
+/// (Outlook's "end meetings early"). The form ends a block that runs to midnight at 23:59, so a
+/// late start can leave no time: the block is then kept as picked.
+fn shortened_form<Tz: chrono::TimeZone>(
+    picked: SlotSelection,
+    shorten: ShortenEvents,
+    offset: FixedOffset,
+    zone: &Tz,
+) -> FormTimes {
+    let (start_minute, end_minute) = shorten.apply(picked.start_minute, picked.end_minute);
+    let shortened = SlotSelection {
+        start_minute,
+        end_minute,
+        ..picked
+    }
+    .form_times(offset, zone);
+    if shortened.end > shortened.start {
+        shortened
+    } else {
+        picked.form_times(offset, zone)
+    }
+}
+
 /// New meeting for a block picked on the grid.
 fn open_meeting_for(
     state: Entity<AppState>,
@@ -1118,7 +1142,7 @@ fn open_meeting_for(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form = picked.form_times(grid_offset(), &Local);
+    let form = shortened_form(picked, state.read(cx).shorten_events, grid_offset(), &Local);
     open_new_meeting_at(state, form.date, form.start, form.end, window, cx);
 }
 
@@ -1443,7 +1467,8 @@ impl Render for CalendarView {
 
 #[cfg(test)]
 mod tests {
-    use super::{header_labels, source_label};
+    use super::{FixedOffset, SlotSelection, header_labels, shortened_form, source_label};
+    use chatsvc::outlook_cloud_settings::{ShortenEvents, ShortenScope};
     use chatsvc::{CalendarEvent, CalendarSource};
 
     #[test]
@@ -1471,5 +1496,36 @@ mod tests {
         assert!(middle.primary && !middle.secondary);
         let narrow = header_labels(600.);
         assert!(!narrow.primary && !narrow.secondary);
+    }
+
+    #[test]
+    fn a_late_start_never_leaves_a_midnight_block_without_time() {
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 10, 14).unwrap();
+        let utc = FixedOffset::east_opt(0).unwrap();
+        let time = |hour, minute| chrono::NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        let block = |start_minute, end_minute| SlotSelection {
+            date,
+            start_minute,
+            end_minute,
+        };
+        let late = ShortenEvents {
+            scope: ShortenScope::StartLate,
+            short_minutes: 29,
+            long_minutes: 10,
+        };
+        // 23:30-24:00 starting 29 minutes late would be 23:59-23:59 in the form.
+        let kept = shortened_form(block(1410, 1440), late, utc, &utc);
+        assert_eq!((kept.start, kept.end), (time(23, 30), time(23, 59)));
+        let shortened = shortened_form(block(780, 870), late, utc, &utc);
+        assert_eq!(
+            (shortened.start, shortened.end),
+            (time(13, 10), time(14, 30))
+        );
+        let early = ShortenEvents {
+            scope: ShortenScope::EndEarly,
+            ..late
+        };
+        let ended = shortened_form(block(1380, 1440), early, utc, &utc);
+        assert_eq!((ended.start, ended.end), (time(23, 0), time(23, 50)));
     }
 }

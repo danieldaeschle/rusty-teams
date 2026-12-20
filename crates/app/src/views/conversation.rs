@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,8 @@ pub use forward_select::{
 mod absence;
 mod appear_tracker;
 mod header;
+mod header_fit;
+pub(crate) use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod jump;
 mod notes_space;
 mod open;
@@ -78,12 +80,11 @@ use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{AppEvent, AppState, Selection, selection_title};
-use crate::backend::Engine;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
 use crate::demo_library::DemoLibrary;
-use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
+use crate::downloads::{self, ClickAction, DownloadKey, Downloads, RevealTarget};
 use crate::emoji;
 use crate::i18n::{tr, tr_with};
 use crate::image_view_gallery::{
@@ -140,8 +141,6 @@ const OLDER_EMPTY_PAGE_GAP: Duration = Duration::from_secs(1);
 const MAX_EMPTY_OLDER_ROUNDS: usize = 3;
 const META_USER_ID: &str = "me_user_id";
 const PENDING_KEY_PREFIX: &str = "pending-";
-const DEMO_DOWNLOAD_STEPS: u8 = 10;
-const DEMO_DOWNLOAD_STEP: Duration = Duration::from_millis(100);
 const JUMP_SCAN_LIMIT: usize = 5000;
 const JUMP_CONTEXT_MESSAGES: usize = 12;
 const PROGRESS_DELAY: Duration = Duration::from_millis(400);
@@ -310,7 +309,6 @@ pub struct ConversationView {
     pending_outgoing: HashMap<String, Outgoing>,
     sent_previews: VecDeque<(String, Vec<LocalImage>)>,
     pending_reactions: PendingReactions,
-    downloads: Downloads,
     hovered_message: Option<String>,
     hover_leave_serial: u64,
     pointer_on: PointerOn,
@@ -322,6 +320,7 @@ pub struct ConversationView {
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
+    header_fit: header_fit::HeaderFit,
     toolbar_pinned: Option<String>,
     toolbar_suppressed: Option<String>,
     recent: Entity<emoji::Recent>,
@@ -528,34 +527,10 @@ fn shown_in_view(mode: &ViewMode, record: &store::OutboxRecord) -> bool {
     }
 }
 
-enum DownloadEvent {
-    Progress(u8),
-    Finished(Result<PathBuf, String>),
-}
-
-async fn save_file(
-    engine: &Engine,
-    card: &FileCard,
-    target: &Path,
-    source: &DownloadSource,
-    events: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
-) -> Result<PathBuf, String> {
-    let mut part = PartFile::create_at(target).map_err(|error| short_error(&error))?;
-    let write = |bytes: &[u8]| part.write(bytes);
-    let progress = |percent| {
-        let _ = events.send(DownloadEvent::Progress(percent));
-    };
-    match source {
-        DownloadSource::Share => engine.download_file(&card.open_url, write, progress).await,
-        DownloadSource::Library(file) => engine.download_library_file(file, write, progress).await,
-    }
-    .map_err(|error| short_error(&error))?;
-    part.finish().map_err(|error| short_error(&error))
-}
-
 impl ConversationView {
     fn file_actions(
         &self,
+        downloads: &Downloads,
         message_key: &str,
         files: &[FileCard],
         view: WeakEntity<Self>,
@@ -565,9 +540,7 @@ impl ConversationView {
         let (preview_cards, preview_view, preview_key) = (cards.clone(), view.clone(), key.clone());
         let open_urls: Vec<&str> = files.iter().map(|card| card.open_url.as_str()).collect();
         FileActions {
-            states: self
-                .downloads
-                .states_for(&conversation_id, message_key, &open_urls),
+            states: downloads.states_for(&conversation_id, message_key, &open_urls),
             activate: Rc::new(move |index, cx| {
                 let Some(card) = cards.get(index).cloned() else {
                     return;
@@ -818,19 +791,17 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
-        match downloads::click_action(self.downloads.state(&key)) {
+        let current = self.app.read(cx).downloads.state(&key).cloned();
+        match downloads::click_action(current.as_ref()) {
             ClickAction::Ignore => {}
-            ClickAction::Reveal(path) => {
-                let folder = path
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(downloads::downloads_directory);
-                match downloads::reveal_target(&path, path.exists(), folder) {
+            ClickAction::Reveal(path) if path.exists() => {
+                let folder = downloads::saved_folder(&path);
+                match downloads::reveal_target(&path, true, folder) {
                     RevealTarget::File(path) => downloads::reveal_in_file_manager(&path),
                     RevealTarget::Folder(folder) => cx.open_with_system(&folder),
                 }
             }
-            ClickAction::Start => {
+            ClickAction::Start | ClickAction::Reveal(_) => {
                 let (demo, ask) = {
                     let state = self.app.read(cx);
                     (state.mode.demo, downloads::load_ask_where(&state.store))
@@ -842,14 +813,15 @@ impl ConversationView {
                 };
                 let name = downloads::free_name(&directory, &card.name);
                 if !ask {
-                    self.start_download(key, card, source, directory.join(name), cx);
+                    self.start_download(key, card, source, directory.join(name), false, cx);
                     return;
                 }
                 let receiver = cx.prompt_for_new_path(&directory, Some(&name));
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(target))) = receiver.await {
                         this.update(cx, |this, cx| {
-                            this.start_download(key, card, source, target, cx)
+                            let replace = target.exists();
+                            this.start_download(key, card, source, target, replace, cx)
                         })
                         .ok();
                     }
@@ -865,65 +837,25 @@ impl ConversationView {
         card: FileCard,
         source: DownloadSource,
         target: PathBuf,
+        replace: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.downloads.begin(&key) {
-            return;
-        }
-        cx.notify();
-        let state = self.app.read(cx);
-        let (demo, engine) = (state.mode.demo, state.engine.clone());
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
-        if demo {
-            cx.spawn(async move |this, cx| {
-                for step in 1..=DEMO_DOWNLOAD_STEPS {
-                    cx.background_executor().timer(DEMO_DOWNLOAD_STEP).await;
-                    let percent = (u32::from(step) * 100 / u32::from(DEMO_DOWNLOAD_STEPS)) as u8;
-                    let progressed = this.update(cx, |this, cx| {
-                        this.downloads.set_progress(&key, percent);
-                        cx.notify();
-                    });
-                    if progressed.is_err() {
-                        return;
-                    }
-                }
-                let outcome =
-                    downloads::write_demo_file(&target).map_err(|error| short_error(&error));
-                this.update(cx, |this, cx| {
-                    this.downloads.finish(&key, outcome);
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-            return;
-        }
-        let Some(engine) = engine else {
-            self.downloads
-                .finish(&key, Err(tr("conversation.notice.not_connected")));
+        self.app.update(cx, |state, cx| {
+            state.start_download(key, card, source, target, replace, cx);
+        });
+    }
+
+    pub fn retry_download(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
+        let Some(request) = self.app.read(cx).download_request(&key) else {
             return;
         };
-        drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &target, &source, &sender).await;
-            let _ = sender.send(DownloadEvent::Finished(outcome));
-        }));
-        cx.spawn(async move |this, cx| {
-            while let Some(event) = receiver.recv().await {
-                let updated = this.update(cx, |this, cx| {
-                    match event {
-                        DownloadEvent::Progress(percent) => {
-                            this.downloads.set_progress(&key, percent)
-                        }
-                        DownloadEvent::Finished(outcome) => this.downloads.finish(&key, outcome),
-                    }
-                    cx.notify();
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        self.activate_file(
+            &key.conversation_id,
+            &key.message_key,
+            request.card,
+            request.source,
+            cx,
+        );
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -997,6 +929,22 @@ impl ConversationView {
         if let Some(api) = crate::agent_api::handle(cx) {
             subscriptions.push(cx.observe(&api, |this, _, cx| this.sync_reaction_pills(cx)));
         }
+        if let Some(super::shell::UserActive(active)) = cx.try_global() {
+            let mut active = active.clone();
+            cx.spawn(async move |this, cx| {
+                while active.changed().await.is_ok() {
+                    let back = *active.borrow_and_update();
+                    if back
+                        && this
+                            .update(cx, |this, cx| this.mark_read(ReadTrigger::Activation, cx))
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let typing_measure = Rc::new(TypingMeasure::default());
         let typing_pulse = cx.new({
             let typing_measure = typing_measure.clone();
@@ -1036,7 +984,6 @@ impl ConversationView {
             pending_outgoing: HashMap::new(),
             sent_previews: VecDeque::new(),
             pending_reactions: HashMap::new(),
-            downloads: Downloads::default(),
             hovered_message: None,
             hover_leave_serial: 0,
             pointer_on: PointerOn::default(),
@@ -1048,6 +995,7 @@ impl ConversationView {
             typing_measure,
             typing_pulse,
             header_width: Rc::default(),
+            header_fit: header_fit::HeaderFit::default(),
             toolbar_pinned: None,
             toolbar_suppressed: None,
             recent,
@@ -1240,6 +1188,7 @@ impl ConversationView {
             | AppEvent::Call => {}
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),
+            AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.rebuild(false, cx),
             AppEvent::ChatSettings => {
                 let order = self.channel_post_order(cx);
@@ -1515,9 +1464,20 @@ impl ConversationView {
         self.context_menu.clone().filter(|open| open.key == key)
     }
 
-    fn open_context_menu(&mut self, key: &str, position: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_context_menu(
+        &mut self,
+        key: &str,
+        position: Point<Pixels>,
+        selection: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.context_serial += 1;
-        self.context_menu = Some(OpenContextMenu::new(key, position, self.context_serial));
+        self.context_menu = Some(OpenContextMenu::new(
+            key,
+            position,
+            self.context_serial,
+            selection,
+        ));
         cx.notify();
     }
 
@@ -2154,7 +2114,7 @@ impl Render for ConversationView {
                     Some(tabs) if self.tabs_below_title(window, cx) => (None, Some(tabs)),
                     tabs => (tabs, None),
                 };
-                root.child(self.render_header(current, inline_tabs, cx))
+                root.child(self.render_header(current, inline_tabs, window, cx))
                     .children(tabs_row.map(|tabs| {
                         h_flex()
                             .w_full()
