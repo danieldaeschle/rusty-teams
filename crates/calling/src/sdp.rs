@@ -1171,10 +1171,7 @@ fn browser_rtp_line(
                 .map(|value| Attribute::new("candidate", browser_candidate(value))),
         );
     }
-    if signaled.role == LineRole::ScreenShare
-        && signaled.browser_mids.len() > 1
-        && teams_line.has("x-multi-stream")
-    {
+    if signaled.role == LineRole::ScreenShare && has_share_ranges(teams_line) {
         if let Some((primary, rtx)) =
             folded_share_ssrcs(teams_line, stream_index, signaled.browser_mids.len())
         {
@@ -1452,11 +1449,9 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
         let carrier = source.mid().unwrap_or_default().to_owned();
         let folded = source
             .value("x-multi-stream")
-            .and_then(|value| value.split(' ').next()?.parse::<usize>().ok())
+            .and_then(|value| value.split_ascii_whitespace().next()?.parse::<usize>().ok())
             .filter(|count| *count > 1)
-            // The screen line stays one line, as in the Teams web client: unfolded,
-            // it carries no remote share video.
-            .filter(|_| role != LineRole::ScreenShare);
+            .filter(|_| role != LineRole::ScreenShare || has_share_ranges(source));
         let mids = match folded {
             Some(count) => folded_mids(&carrier, count, &taken),
             None => vec![carrier.clone()],
@@ -1646,6 +1641,26 @@ fn browser_rtp_from_teams(
         bandwidths: Vec::new(),
         attributes,
     }
+}
+
+// The 1:1 offer advertises capacity with `count 1 1 1`. Keep its screen line
+// intact as Teams web does; only mixer ranges identify separate streams.
+fn has_share_ranges(source: &Media) -> bool {
+    let Some(value) = source.value("x-multi-stream") else {
+        return false;
+    };
+    let mut fields = value.split_ascii_whitespace();
+    let (Some(count), Some(start), Some(stride)) = (
+        fields.next().and_then(|v| v.parse::<u32>().ok()),
+        fields.next().and_then(|v| v.parse::<u32>().ok()),
+        fields.next().and_then(|v| v.parse::<u32>().ok()),
+    ) else {
+        return false;
+    };
+    if (start, stride, fields.next()) == (1, 1, Some("1")) {
+        return false;
+    }
+    count > 0 && stride > 0 && u64::from(start) + u64::from(count) * u64::from(stride) <= 1 << 32
 }
 
 /// Teams web assigns substream zero to the original presentation mid. Unlike
@@ -2107,6 +2122,19 @@ mod tests {
     }
 
     #[test]
+    fn a_mixer_answer_can_supply_ranges_for_a_single_screen_line() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video");
+        let remote = from_teams_offer(&offer).unwrap();
+        let signaled = to_teams_offer(&remote.browser_sdp, &remote.plan(), &mut counter()).unwrap();
+        let answer = offer.replace("2 1 1 1", "2 5000 80 40");
+        let browser = to_browser_answer(&answer, &signaled, &remote.browser_sdp).unwrap();
+        let browser = parse(&browser).unwrap();
+        let carrier = browser.media.iter().find(|m| m.mid() == Some("3")).unwrap();
+        assert_eq!(carrier.value("ssrc-group"), Some("FID 5000 5040"));
+        assert_eq!(browser.media.len(), remote.lines.len());
+    }
+
+    #[test]
     fn a_mixer_reoffer_routes_the_base_share_stream_to_the_subscribed_carrier() {
         let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
             "a=x-multi-stream:2 1 1 1",
@@ -2133,11 +2161,12 @@ mod tests {
 
     #[test]
     fn a_same_peer_answer_keeps_the_folded_share_on_the_subscribed_carrier() {
-        let offer = folded_carrier_neighbor_taken("applicationsharing-video");
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video")
+            .replace("2 1 1 1", "2 3000 80 40");
         let remote = from_teams_offer(&offer).unwrap();
         let signaled = to_teams_offer(&remote.browser_sdp, &remote.plan(), &mut counter()).unwrap();
         let answer = offer.replace(
-            "a=x-multi-stream:2 1 1 1",
+            "a=x-multi-stream:2 3000 80 40",
             "a=x-multi-stream:2 5000 80 40\r\na=x-source-streamid:72",
         );
         let streams = stream_lines(&answer, &signaled.lines).unwrap();
@@ -2218,10 +2247,11 @@ mod tests {
 
     #[test]
     fn malformed_folded_share_ranges_do_not_invent_streams() {
-        for fields in ["2", "2 0 0", "2 4294967290 100 50"] {
+        for fields in ["2", "2 0 0", "2 4294967290 100 50", "2 4294967196 100 50"] {
             let offer = folded_carrier_neighbor_taken("applicationsharing-video")
                 .replace("2 1 1 1", fields);
             let remote = from_teams_offer(&offer).unwrap();
+            assert!(remote.plan().fold_groups.is_empty());
             let browser = parse(&remote.browser_sdp).unwrap();
             assert!(
                 browser
@@ -2234,9 +2264,8 @@ mod tests {
 
     #[test]
     fn a_folded_answer_keeps_one_teams_line_when_carrier_neighbors_are_taken() {
-        {
-            let label = "main-video";
-            let offer = folded_carrier_neighbor_taken(label);
+        for label in ["main-video", "applicationsharing-video"] {
+            let offer = folded_carrier_neighbor_taken(label).replace("2 1 1 1", "2 5000 80 40");
             let remote = from_teams_offer(&offer).unwrap();
             let folded = remote
                 .lines
