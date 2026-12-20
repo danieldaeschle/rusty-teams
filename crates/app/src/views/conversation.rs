@@ -17,7 +17,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::{ChannelTabRecord, MessageRecord, OutboxTarget, is_bot_id};
-use teams_core::{ExecuteAction, FileCard, FileKind, ImageRef, WindowDirection, without_islands};
+use teams_core::{
+    ExecuteAction, FileCard, FileKind, ImageRef, MessageDensity, WindowDirection, without_islands,
+};
 
 mod channel_details;
 #[cfg(test)]
@@ -295,6 +297,7 @@ pub struct ConversationView {
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
     last_channel_post_order: ChannelPostOrder,
+    last_message_density: MessageDensity,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
     draft_active: bool,
@@ -953,6 +956,7 @@ impl ConversationView {
             }
         });
         let last_channel_post_order = app.read(cx).channel_post_order;
+        let last_message_density = app.read(cx).account_chat_settings().message_density;
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
@@ -970,6 +974,7 @@ impl ConversationView {
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
             last_channel_post_order,
+            last_message_density,
             older_anchor: None,
             draft,
             draft_active: false,
@@ -1198,6 +1203,13 @@ impl ConversationView {
                     self.feed_stash = None;
                 }
                 self.rebuild(order_changed && self.in_feed(), cx);
+                let density = self.app.read(cx).account_chat_settings().message_density;
+                if density != self.last_message_density {
+                    self.last_message_density = density;
+                    let len = self.rows.borrow().len();
+                    self.scroller
+                        .update(cx, |scroller, cx| scroller.remeasure_items(0..len, cx));
+                }
             }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
             AppEvent::Typing => cx.notify(),
@@ -1994,7 +2006,7 @@ impl Render for ConversationView {
                         let state = env.app.read(cx);
                         render_post(post, index, actions, &state.directory, cx)
                     }
-                    Some(Row::Skeleton(skeleton)) => render_skeleton_row(skeleton, index),
+                    Some(Row::Skeleton(skeleton)) => render_skeleton_row(skeleton, index, !comfy),
                     Some(Row::LoadOlder) => {
                         let view = env.view.clone();
                         cx.defer(move |cx| {
@@ -3525,6 +3537,70 @@ mod tests {
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
             assert_eq!(composer.reply_target_id(), None);
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_short_newest_first_feed_does_not_follow_older_pages(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let start = store.messages(channel, None, 1).unwrap()[0].created_at;
+        // One long meeting fills the first database page but only one post
+        // on screen. Further pages contain enough posts to fill the viewport.
+        let records: Vec<_> = (0..super::CHANNEL_OPEN_LIMIT + 200)
+            .map(|i| store::MessageRecord {
+                conversation_id: channel.into(),
+                message_id: format!("post-{i}"),
+                reply_to_id: (i > 200).then(|| "post-200".into()),
+                sender_id: Some("user-demo".into()),
+                sender_name: Some("Demo".into()),
+                created_at: start + chrono::Duration::seconds(i as i64 + 1),
+                body_html: "<p>Message</p>".into(),
+                links_json: "[]".into(),
+                attachments_json: "[]".into(),
+                reactions_json: "[]".into(),
+                mentions_json: "[]".into(),
+                ..Default::default()
+            })
+            .collect();
+        store.upsert_messages(&records).unwrap();
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let render_pages = |cx: &mut TestAppContext| {
+            for _ in 0..6 {
+                cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                    .unwrap();
+            }
+            cx.update(|cx| view.read(cx).current.as_ref().unwrap().loaded_count)
+        };
+        let loaded = render_pages(cx);
+        cx.update(|cx| {
+            assert_eq!(
+                loaded,
+                super::CHANNEL_OPEN_LIMIT + super::OLDER_CACHED_ROWS,
+                "one older page fills the short viewport"
+            );
+            assert_eq!(view.read(cx).scroller.read(cx).top_item(), 0);
+            view.update(cx, |this, cx| {
+                this.scroll_messages(super::MessageScroll::Bottom, cx);
+            });
+        });
+        let after_scroll = render_pages(cx);
+        assert_eq!(
+            after_scroll,
+            loaded + super::OLDER_CACHED_ROWS,
+            "End should fetch one page without chasing the loader"
+        );
     }
 
     #[gpui_kit::test]

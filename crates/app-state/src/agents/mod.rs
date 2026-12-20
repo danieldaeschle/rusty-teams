@@ -214,6 +214,8 @@ fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
             command.args(&invocation.args);
             #[cfg(target_os = "linux")]
             app_base::linux_gpu::keep_from(&mut command);
+            #[cfg(target_os = "linux")]
+            app_base::linux_fonts::keep_from(&mut command);
             command.spawn().map(drop).map_err(|error| error.to_string())
         });
     if let Err(error) = spawned {

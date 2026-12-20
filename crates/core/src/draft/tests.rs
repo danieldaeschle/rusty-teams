@@ -167,6 +167,19 @@ fn typed_link_keeps_the_label_and_carries_the_url() {
     );
 }
 
+#[test]
+fn typed_and_pasted_markdown_links_keep_balanced_parentheses() {
+    let url = "https://example.com/a_(b(c))/Ticket/912";
+    let markdown = format!("see [docs]({url}).");
+    for draft in [typed_draft(&markdown), Draft::from_markdown(&markdown)] {
+        assert_eq!(draft.text(), "see docs.");
+        assert_eq!(draft.marks(), [mark(4..8, MarkKind::Link(url.into()))]);
+    }
+
+    let incomplete = "[docs](https://example.com/a_(b)/next";
+    assert_eq!(typed_draft(incomplete).text(), incomplete);
+}
+
 fn typed_autolinked(draft: &mut Draft, text: &str) {
     for character in text.chars() {
         let mut next = draft.text().to_owned();

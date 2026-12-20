@@ -12,7 +12,7 @@ use super::paste_colors;
 
 use std::ops::Range;
 
-use crate::markdown::escape_html;
+use crate::markdown::{escape_html, link_destination_end};
 use crate::mentions::MentionInput;
 use crate::spans::{FontSize, Span, pasted_html_to_spans};
 use crate::stored::MentionInfo;
@@ -466,10 +466,12 @@ pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usi
     if rest.starts_with('[') {
         let captures = LINK_AT.captures(rest)?;
         let label = captures.get(1)?;
+        let start = captures.get(0)?.end();
+        let end = start + link_destination_end(rest[start..].char_indices())?;
         return Some((
             label.as_str(),
-            captures.get(0)?.end(),
-            MarkKind::Link(link_url(&captures[2])?),
+            end + 1,
+            MarkKind::Link(link_url(&rest[start..end])?),
         ));
     }
     for (marker, kind) in [("**", MarkKind::Bold), ("~~", MarkKind::Strike)] {

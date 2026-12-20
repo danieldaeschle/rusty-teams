@@ -129,7 +129,31 @@ pub struct DayChoice {
     pub label: String,
 }
 
-pub fn day_choices(today: NaiveDate) -> Vec<DayChoice> {
+pub struct CustomDates {
+    opened_on: NaiveDate,
+    pub selected: NaiveDate,
+}
+
+impl CustomDates {
+    pub fn new(now: DateTime<Local>) -> (Self, NaiveTime) {
+        let (day_index, time) = default_custom_slot(now);
+        let opened_on = now.date_naive();
+        let selected = opened_on + Duration::days(day_index);
+        (
+            Self {
+                opened_on,
+                selected,
+            },
+            time,
+        )
+    }
+
+    pub fn days(&self) -> Vec<DayChoice> {
+        day_choices(self.opened_on)
+    }
+}
+
+fn day_choices(today: NaiveDate) -> Vec<DayChoice> {
     (0..DAY_CHOICES as i64)
         .map(|offset| {
             let date = today + Duration::days(offset);
@@ -159,11 +183,13 @@ pub fn custom_time(day: NaiveDate, text: &str) -> Option<DateTime<Local>> {
     local_at(day, parse_time(text)?)
 }
 
-pub fn default_custom_time(now: DateTime<Local>) -> NaiveTime {
+fn default_custom_slot(now: DateTime<Local>) -> (i64, NaiveTime) {
     let step = TIME_STEP_MINUTES as u32;
     let minutes = now.hour() * 60 + now.minute();
     let next = (minutes / step + 1) * step;
-    NaiveTime::from_hms_opt(next / 60 % 24, next % 60, 0).unwrap_or_default()
+    let day_index = i64::from(next / (24 * 60));
+    let time = NaiveTime::from_hms_opt(next / 60 % 24, next % 60, 0).unwrap_or_default();
+    (day_index, time)
 }
 
 pub fn step_time(time: NaiveTime, steps: i32) -> NaiveTime {
@@ -311,9 +337,42 @@ mod tests {
 
     #[test]
     fn the_default_custom_time_is_the_next_quarter_hour() {
-        assert_eq!(format_time(default_custom_time(at(9, 10, 0))), "10:15");
-        assert_eq!(format_time(default_custom_time(at(9, 10, 14))), "10:15");
-        assert_eq!(format_time(default_custom_time(at(9, 23, 50))), "00:00");
+        assert_eq!(format_time(default_custom_slot(at(9, 10, 0)).1), "10:15");
+        assert_eq!(format_time(default_custom_slot(at(9, 10, 14)).1), "10:15");
+        assert_eq!(format_time(default_custom_slot(at(9, 23, 50)).1), "00:00");
+    }
+
+    #[test]
+    fn custom_default_selects_the_day_of_the_next_quarter_hour() {
+        let evening = Local.with_ymd_and_hms(2026, 12, 31, 23, 0, 0).unwrap();
+        for (minute, expected_minutes_ahead) in [(44, 1), (45, 15), (59, 1)] {
+            let now = evening.with_minute(minute).unwrap();
+            let (choices, time) = CustomDates::new(now);
+            let chosen = custom_time(choices.selected, &format_time(time)).unwrap();
+            assert_eq!(validate(chosen, now), Ok(()), "minute {minute}: {chosen}");
+            assert_eq!(chosen, now + Duration::minutes(expected_minutes_ahead));
+        }
+    }
+
+    #[test]
+    fn an_open_custom_picker_keeps_its_selected_calendar_date_after_midnight() {
+        let opened = Local.with_ymd_and_hms(2026, 12, 31, 23, 50, 0).unwrap();
+        let after_midnight = opened + Duration::minutes(11);
+        let midnight = opened + Duration::minutes(10);
+
+        let (choices, time) = CustomDates::new(opened);
+        let chosen = custom_time(choices.selected, &format_time(time)).unwrap();
+        assert_eq!(chosen, midnight);
+        assert_eq!(validate(chosen, after_midnight), Err(ScheduleError::Past));
+
+        // An explicitly picked day also keeps its date and remains usable.
+        let mut choices = choices;
+        let later = choices.days()[2].date;
+        choices.selected = later;
+        let chosen = custom_time(choices.selected, "09:00").unwrap();
+        assert_eq!(chosen.date_naive(), later);
+        assert_eq!(validate(chosen, after_midnight), Ok(()));
+        assert_eq!(choices.days()[0].date, opened.date_naive());
     }
 
     #[test]
