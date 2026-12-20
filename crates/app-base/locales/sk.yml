@@ -1816,6 +1816,9 @@ composer:
     style_heading_2: "Nadpis 2"
     style_heading_3: "Nadpis 3"
   mention:
+    add_someone: "Pridať niekoho do chatu"
+    everyone: "Upozorniť všetkých v chate"
+    suggestions: "Návrhy"
     channel: "Kanál"
     tag: "Značka"
     team: "Tím"
