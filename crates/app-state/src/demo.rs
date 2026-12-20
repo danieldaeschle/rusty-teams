@@ -20,12 +20,15 @@ use teams_core::{
 use crate::app_state::{AppState, Selection};
 use crate::card_actions::{CardAnswer, CardTask};
 use crate::data::{AvatarState, FolderInfo, FolderKind, Person, PresenceKind};
-use crate::demo_gifs;
 use crate::message_actions::ForwardSource;
+use crate::{demo_clip, demo_gifs};
 
 static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
 
 pub const DEMO_USER_ID: &str = "demo-me";
+pub const DEMO_HOME_ORG: &str = "00000000-0000-4000-8000-00000000c050";
+pub const DEMO_FABRIKAM_ORG: &str = "00000000-0000-4000-8000-00000000fab1";
+pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";
 pub(crate) const DEMO_USER_NAME: &str = "Dana Demo";
 const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
@@ -35,6 +38,8 @@ const DEMO_PHOTO_SIDE: usize = 240;
 const RELEASE_PICTURE_URL: &str =
     "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-release/views/avatar_fullsize";
 const STAGING_IMAGE_KEY: &str = "demo://staging-dashboard";
+const DEMO_PICTURE_FILE_URL: &str =
+    "https://contoso.sharepoint.com/sites/demo/Staging-dashboard.png";
 const PENDING_IMAGE_KEY: &str = "demo://pending-screenshot";
 const STAGING_SIZE: (usize, usize) = (960, 540);
 const LINK_IMAGE_KEY: &str =
@@ -53,6 +58,17 @@ const BOT_ID: &str = "00000000-0000-0000-0000-00000000b07a";
 const CARD_ANSWER_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 const CARD_PERSON_URL: &str = "https://avatars.githubusercontent.com/u/9919?s=64";
 const CARD_PAGE_URL: &str = "https://avatars.githubusercontent.com/u/9919?s=64";
+/// The share of votes each option of the demo poll got, with its bar image behind the Teams URL proxy
+/// (served from a generated file, never fetched), as a Forms poll result card carries them.
+const POLL_RESULTS: [(&str, u32, u32); 4] = [
+    ("Tuesday", 6, 60),
+    ("Wednesday", 3, 30),
+    ("Thursday", 1, 10),
+    ("Friday", 0, 0),
+];
+const POLL_BAR_SIZE: (usize, usize) = (400, 8);
+const POLL_BAR_FILL: [u8; 3] = [0x5B, 0x5F, 0xC7];
+const POLL_BAR_TRACK: [u8; 3] = [0xE1, 0xE1, 0xE1];
 const NEW_CHAT_PREFIX: &str = "demo-chat-new-";
 const PEOPLE_DIRECTORY: [(&str, &str, &str, &str); 5] = [
     (
@@ -175,8 +191,13 @@ const DEMO_CHANNEL_NOTIFICATIONS: [(&str, ChannelNotificationLevel, bool); 4] = 
 const UNREAD_CHAT: &str = "demo-chat-atlas";
 const RELEASE_CHAT: &str = "demo-chat-release";
 const PINNED_MESSAGE: &str = "m5b";
-const FRENCH_MESSAGE: &str = "m10";
-const SPANISH_MESSAGE: &str = "m11";
+// Messages the demo Activity feed points at.
+const MERGE_REPLY: &str = "t3-merge";
+const ALLHANDS_POLICY: &str = "demo-allhands-policy";
+const RELEASE_POST: &str = "demo-release-post";
+
+const FRENCH_MESSAGE: &str = "m10-fr";
+const SPANISH_MESSAGE: &str = "m11-es";
 const SAVED_MESSAGES: [&str; 2] = ["m4", "m5c"];
 const FORWARD_ITEMTYPE: &str = "http://schema.skype.com/Forward";
 const FAVORITES_ID: &str = "demo-folder-favorites";
@@ -243,9 +264,13 @@ fn demo_chats() -> Vec<DemoChat> {
             kind: "oneOnOne",
             title: "Mara Lindqvist",
             members: people(&[(MARA_ID, "Mara Lindqvist")]),
-            time: at(0, 13, 40),
+            time: at(0, 13, 38),
             unread: false,
-            preview: Some((MARA_ID, "Mara Lindqvist", "Sure, 2 pm works")),
+            preview: Some((
+                MARA_ID,
+                "Mara Lindqvist",
+                "Let's sync live, here is the meeting: Join the Teams meeting",
+            )),
             deleted: false,
         },
         DemoChat {
@@ -258,12 +283,12 @@ fn demo_chats() -> Vec<DemoChat> {
                 (PRIYA_ID, "Priya Nair"),
                 (LEA_ID, "Lea Schneider"),
             ]),
-            time: at(0, 13, 35),
+            time: at(0, 13, 52),
             unread: false,
             preview: Some((
-                DEMO_USER_ID,
-                DEMO_USER_NAME,
-                "Build 42 is green, see pipeline",
+                LEA_ID,
+                "Lea Schneider",
+                "1\u{fe0f}\u{20e3}Freeze the branch 2\u{fe0f}\u{20e3}Tag the release 3\u{fe0f}\u{20e3} Publish the notes",
             )),
             deleted: false,
         },
@@ -358,7 +383,7 @@ fn demo_chats() -> Vec<DemoChat> {
             members: people(&[(PRIYA_ID, "Priya Nair")]),
             time: at(0, 10, 47),
             unread: false,
-            preview: Some((PRIYA_ID, "Priya Nair", "Sent an image")),
+            preview: Some((PRIYA_ID, "Priya Nair", "Yes, here is the screenshot:")),
             deleted: false,
         },
         DemoChat {
@@ -378,7 +403,11 @@ fn demo_chats() -> Vec<DemoChat> {
             members: group(&[(LEA_ID, "Lea Schneider"), (MARA_ID, "Mara Lindqvist")]),
             time: at(0, 9, 0),
             unread: true,
-            preview: Some((LEA_ID, "Lea Schneider", "New vacation policy from November")),
+            preview: Some((
+                LEA_ID,
+                "Lea Schneider",
+                "Dana please read the new vacation policy before Friday.",
+            )),
             deleted: false,
         },
         DemoChat {
@@ -406,9 +435,13 @@ fn demo_chats() -> Vec<DemoChat> {
             kind: "meeting",
             title: "Daily standup",
             members: group(&[(JONAS_ID, "Jonas Ortega"), (PRIYA_ID, "Priya Nair")]),
-            time: at(0, 9, 45),
+            time: at(0, 9, 52),
             unread: true,
-            preview: Some(("", "", "Recording is ready")),
+            preview: Some((
+                PRIYA_ID,
+                "Priya Nair",
+                "I will quickly fix the comments and then push the final version before the review starts.",
+            )),
             deleted: false,
         },
         DemoChat {
@@ -448,7 +481,11 @@ fn demo_chats() -> Vec<DemoChat> {
             members: group(&[(MARA_ID, "Mara Lindqvist"), (LEA_ID, "Lea Schneider")]),
             time: at(2, 10, 0),
             unread: false,
-            preview: Some((MARA_ID, "Mara Lindqvist", "Thanks for the release!")),
+            preview: Some((
+                MARA_ID,
+                "Mara Lindqvist",
+                "Thanks for the release! \u{1F602}",
+            )),
             deleted: false,
         },
         DemoChat {
@@ -528,7 +565,7 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
     } else {
         Vec::new()
     };
-    everyone.into_iter().chain(people).chain(scope).collect()
+    people.chain(scope).chain(everyone).collect()
 }
 
 pub fn send_in_chat(
@@ -703,9 +740,144 @@ pub fn read_message_ids(records: &[MessageRecord]) -> std::collections::HashSet<
 pub fn start_session(state: &Entity<AppState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         seed_directory(state);
+        seed_orgs(state);
         state.demo_live_meetings();
         state.select(first_selection(), cx);
     });
+}
+
+/// Three orgs for the account menu: the home org, a guest org with a new chat message and
+/// one that asks to sign in again.
+fn seed_orgs(state: &mut AppState) {
+    let org = |id: &str, name: &str, guest: bool| app_base::orgs::Org {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        guest,
+    };
+    state.orgs.replace_list(vec![
+        org(DEMO_HOME_ORG, "Contoso", false),
+        org(DEMO_FABRIKAM_ORG, "Fabrikam", true),
+        org(DEMO_NORTHWIND_ORG, "Northwind Traders", true),
+    ]);
+    state
+        .org_unread
+        .entry(DEMO_FABRIKAM_ORG.to_owned())
+        .or_default()
+        .insert(guest_chat_id(DEMO_FABRIKAM_ORG, "project"));
+    state.org_sign_in.insert(DEMO_NORTHWIND_ORG.to_owned());
+}
+
+/// A guest org of the demo, opened from the account menu: its own chats in its own cache.
+pub fn start_guest_session(state: &Entity<AppState>, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        seed_directory(state);
+        for folder in &mut state.directory.folders {
+            folder.conversation_ids.clear();
+        }
+        state
+            .directory
+            .folders
+            .retain(|folder| folder.kind != FolderKind::UserCreated);
+        let project = state
+            .org()
+            .map(|org| guest_chat_id(&org.id, "project"))
+            .unwrap_or_default();
+        state.select(Selection::Chat(project), cx);
+    });
+}
+
+fn guest_chat_id(org_id: &str, name: &str) -> String {
+    format!(
+        "19:demo-{name}-{}@thread.v2",
+        &org_id[org_id.len().saturating_sub(4)..]
+    )
+}
+
+/// Chats of a demo guest org: a project group and a one-on-one with its host.
+pub fn seed_guest(store: &Store, org: &app_base::orgs::Org) {
+    let host = ("demo-guest-host", "Lena Fischer");
+    let colleague = ("demo-guest-colleague", "Tomás Ruiz");
+    let project = guest_chat_id(&org.id, "project");
+    let direct = guest_chat_id(&org.id, "host");
+    let chat = |id: &str,
+                kind: &str,
+                title: &str,
+                members: Vec<MemberRecord>,
+                time,
+                unread,
+                preview: (&str, &str, &str)| ChatRecord {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        title: title.to_owned(),
+        member_summary: title.to_owned(),
+        last_message_at: Some(time),
+        unread,
+        members,
+        last_message_preview: Some(preview.2.to_owned()),
+        last_message_sender_id: Some(preview.0.to_owned()),
+        last_message_sender_name: Some(preview.1.to_owned()),
+        picture_known: true,
+        ..Default::default()
+    };
+    let welcome = format!("Welcome to {}! The shared workspace is ready.", org.name);
+    let _ = store.upsert_chats(&[
+        chat(
+            &project,
+            "group",
+            &format!("{} rollout", org.name),
+            people(&[host, colleague]),
+            at(0, 9, 40),
+            true,
+            (
+                colleague.0,
+                colleague.1,
+                "Can you review the checklist before Friday?",
+            ),
+        ),
+        chat(
+            &direct,
+            "oneOnOne",
+            host.1,
+            people(&[host]),
+            at(1, 16, 5),
+            false,
+            (host.0, host.1, &welcome),
+        ),
+    ]);
+    let _ = store.set_meta("me_user_id", DEMO_USER_ID);
+    let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
+    let _ = store.upsert_messages(&[
+        message(
+            &direct,
+            "g1",
+            None,
+            host,
+            at(1, 16, 5),
+            &format!("<p>{welcome}</p>"),
+            "[]",
+            false,
+        ),
+        message(
+            &project,
+            "g2",
+            None,
+            host,
+            at(0, 9, 12),
+            "<p>Kickoff notes are in the files tab.</p>",
+            "[]",
+            false,
+        ),
+        message(
+            &project,
+            "g3",
+            None,
+            colleague,
+            at(0, 9, 40),
+            "<p>Can you review the checklist before Friday?</p>",
+            "[]",
+            false,
+        ),
+    ]);
 }
 
 pub fn first_selection() -> Selection {
@@ -749,8 +921,8 @@ pub fn activity_snapshot() -> ActivitySnapshot {
             "",
             UNREAD_CHAT,
             "chat",
-            "u3",
-            (LEA_ID, "Lea Schneider"),
+            "u6",
+            (PRIYA_ID, "Priya Nair"),
             "Who is taking the review?",
             at(0, 13, 12),
             false,
@@ -760,7 +932,7 @@ pub fn activity_snapshot() -> ActivitySnapshot {
             ..item(
                 "demo-activity-2",
                 "reactionInChat",
-                "laugh",
+                CUSTOM_REACTIONS[1],
                 RELEASE_CHAT,
                 "chat",
                 "m3",
@@ -770,27 +942,31 @@ pub fn activity_snapshot() -> ActivitySnapshot {
                 false,
             )
         },
-        item(
-            "demo-activity-3",
-            "mention",
-            "person",
-            "demo-channel-1-1",
-            "topic",
-            "t1",
-            (MARA_ID, "Mara Lindqvist"),
-            "@Dana can you approve the merge? The pipeline is waiting.",
-            at(0, 11, 40),
-            false,
-        ),
+        ActivityItem {
+            // A reply: the thread is the rollout post it answers.
+            source_reply_chain_id: Some(PINNED_POST.to_owned()),
+            ..item(
+                "demo-activity-3",
+                "mention",
+                "person",
+                PINNED_CHANNEL,
+                "topic",
+                MERGE_REPLY,
+                (MARA_ID, "Mara Lindqvist"),
+                "Dana can you approve the merge? The pipeline is waiting.",
+                at(0, 11, 40),
+                false,
+            )
+        },
         item(
             "demo-activity-4",
             "mentionInChat",
             "person",
             "demo-chat-allhands",
             "chat",
-            "demo-allhands-policy",
+            ALLHANDS_POLICY,
             (LEA_ID, "Lea Schneider"),
-            "@Dana please read the new vacation policy before Friday.",
+            "Dana please read the new vacation policy before Friday.",
             at(0, 9, 0),
             false,
         ),
@@ -800,7 +976,7 @@ pub fn activity_snapshot() -> ActivitySnapshot {
             "channelNewMessage",
             "demo-channel-1-3",
             "topic",
-            "demo-release-post",
+            RELEASE_POST,
             (MARA_ID, "Mara Lindqvist"),
             "Release 4.2 is tagged, notes are in the wiki.",
             at(1, 17, 30),
@@ -840,6 +1016,33 @@ pub fn activity_snapshot() -> ActivitySnapshot {
                 "You're following this meeting",
                 at(1, 11, 30),
                 true,
+            )
+        },
+        // A Calendar app item for "Design review" in the demo calendar: clicking it opens the
+        // event in the app calendar.
+        ActivityItem {
+            source_thread_id: String::new(),
+            source_message_id: None,
+            source_reply_chain_id: None,
+            source_user_id: None,
+            source_app_name: Some("Calendar".to_owned()),
+            event_start_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(240)).timestamp_millis(),
+            ),
+            event_end_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(300)).timestamp_millis(),
+            ),
+            ..item(
+                "demo-activity-8",
+                "msGraph",
+                "eventUpdated",
+                "",
+                "",
+                "",
+                ("", "Calendar"),
+                "Design review",
+                at(0, 8, 15),
+                false,
             )
         },
     ];
@@ -886,6 +1089,7 @@ pub fn seed_personal(store: &Store) {
     let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
     let _ = store.upsert_messages(&release_messages());
     let _ = store.upsert_messages(&unread_messages());
+    let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
     let _ = store.set_meta("demo_personal", "1");
@@ -932,8 +1136,10 @@ pub fn seed(store: &Store) {
     );
     let _ = store.set_meta("me_user_id", DEMO_USER_ID);
     let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
+    crate::call::week::seed_demo_outlook_calendars(store);
     let _ = store.upsert_messages(&release_messages());
     let _ = store.upsert_messages(&unread_messages());
+    let _ = store.upsert_messages(&allhands_messages());
     let _ = store.upsert_messages(&channel_messages());
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
@@ -997,7 +1203,7 @@ fn seed_agent_access(store: &Store) {
             height: Some(PHOTO_SIZE as u32),
         }],
         agent: Some("claude".to_owned()),
-        session_id: None,
+        session_id: Some("demo-session-1".to_owned()),
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -1034,6 +1240,22 @@ fn photo(palette: &Palette) -> AvatarState {
     crate::data::avatar_state_from("image/png", encode_png(palette), false)
 }
 
+pub const CUSTOM_REACTIONS: [&str; 3] = [
+    "team-coffee;demo-coffee",
+    "team-party;demo-party",
+    "team-wave;demo-wave",
+];
+
+/// An org emoji typed inline in a message, as Teams sends it.
+fn inline_custom_emoji(key: &str) -> String {
+    let emoji = chatsvc::custom_emoji(key).expect("demo custom emoji");
+    format!(
+        "<span contenteditable=\"false\"><img alt=\"{}\" itemid=\"{key}\" itemtype=\"http://schema.skype.com/CustomEmoji\" src=\"{}\" style=\"width:20px;height:20px;\"></span>",
+        emoji.name,
+        emoji.image_url()
+    )
+}
+
 pub fn seed_directory(state: &mut AppState) {
     state.own_status = crate::own_status::demo_status();
     state.own_email = DEMO_USER_EMAIL.to_owned();
@@ -1053,7 +1275,8 @@ pub fn seed_directory(state: &mut AppState) {
             name: String::new(),
             kind: FolderKind::Favorites,
             expanded: None,
-            conversation_ids: ids(&["demo-chat-mara", RELEASE_CHAT]),
+            // Teams keeps a favorite channel in Favorites next to the chats.
+            conversation_ids: ids(&["demo-chat-mara", DEMO_EXTRA_TABS_CHANNEL, RELEASE_CHAT]),
         },
         FolderInfo {
             id: CUSTOMERS_FOLDER.to_owned(),
@@ -1110,6 +1333,10 @@ pub fn seed_directory(state: &mut AppState) {
         &teams_core::chat_picture_key(RELEASE_PICTURE_URL),
         crate::data::avatar_state_from("image/png", release_picture_png(), false),
     );
+    directory.set_avatar(
+        &format!("{}{BOT_ID}", store::BOT_MRI_PREFIX),
+        crate::data::avatar_state_from("image/png", bot_icon_png(), true),
+    );
     for (user_id, kind) in [
         (MARA_ID, PresenceKind::Available),
         (JONAS_ID, PresenceKind::Busy),
@@ -1129,9 +1356,39 @@ pub fn seed_directory(state: &mut AppState) {
         if std::fs::write(&path, png).is_ok() {
             state.directory.set_image(STAGING_IMAGE_KEY, &path);
             state.directory.set_image(LINK_IMAGE_KEY, &path);
-            state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, &path);
+            let picture = teams_core::FileCard {
+                name: String::new(),
+                kind: teams_core::FileKind::Image,
+                content_type: None,
+                size: None,
+                open_url: DEMO_PICTURE_FILE_URL.to_owned(),
+            };
+            if let Some(thumbnail) = picture.preview() {
+                state.directory.set_image(&thumbnail.url, &path);
+            }
+        }
+        if let Some((clip, poster)) = demo_clip::write(&directory_path) {
+            state.directory.set_image(DEMO_CLIP_URL, &clip);
+            state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, &poster);
+        }
+        for (_, _, percent) in POLL_RESULTS {
+            let path = directory_path.join(format!("poll-bar-{percent}.png"));
+            let png = encode_rgb(POLL_BAR_SIZE.0, POLL_BAR_SIZE.1, |column, _| {
+                poll_bar_pixel(column, percent)
+            });
+            if std::fs::write(&path, png).is_ok() {
+                state.directory.set_image(&poll_bar_url(percent), &path);
+            }
         }
         let _ = SEARCHABLE_GIFS.set(demo_gifs::generate(&directory_path));
+        for key in CUSTOM_REACTIONS {
+            let emoji = chatsvc::custom_emoji(key).unwrap();
+            let name = emoji.object_id.trim_start_matches("demo-");
+            state.directory.set_image(
+                &emoji.image_url(),
+                &directory_path.join(demo_gifs::file_name(name)),
+            );
+        }
         state.directory.set_image(
             demo_gifs::RECEIVED_GIF_KEY,
             &directory_path.join(demo_gifs::file_name(demo_gifs::RECEIVED_GIF_NAME)),
@@ -1378,12 +1635,20 @@ fn with_subject(mut record: MessageRecord, subject: &str) -> MessageRecord {
     record
 }
 
+/// `record` mentions the demo user in its first `<at>`.
+fn mentioning_me(mut record: MessageRecord) -> MessageRecord {
+    record.mentions_json =
+        serde_json::json!([{ "user_id": DEMO_USER_ID, "name": DEMO_USER_NAME, "id": 0 }])
+            .to_string();
+    record
+}
+
 /// A Graph forward of a Teams video clip, as Teams sends a forwarded phone recording.
 fn forwarded_clip_attachments(message_id: &str, sender_id: &str) -> String {
     let content = serde_json::json!({
         "originalMessageId": message_id,
         "originalMessageContent": format!(
-            r#"<p><video src="{DEMO_CLIP_URL}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" width="720" height="1280" data-duration="PT12S" alt="Media"></video></p>"#
+            r#"<p><video src="{DEMO_CLIP_URL}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" width="720" height="1280" data-duration="PT3S" alt="Media"></video></p>"#
         ),
         "originalMessageSender": {"user": {"id": sender_id, "displayName": null}},
     });
@@ -1474,6 +1739,7 @@ fn bot_messages() -> Vec<MessageRecord> {
             bot_card_message(&format!("c{minute}"), at(0, 15, minute), chart_card)
         },
     ));
+    messages.push(bot_card_message("p1", at(0, 15, 50), &poll_result_card()));
     let mut webhook = bot_card_message("w1", at(0, 16, 0), &connector_card());
     webhook.attachments_json = webhook.attachments_json.replace(
         "application/vnd.microsoft.card.adaptive",
@@ -1481,6 +1747,48 @@ fn bot_messages() -> Vec<MessageRecord> {
     );
     messages.push(webhook);
     messages
+}
+
+/// A Forms-style poll result: per option its name, the votes and a stretched percentage bar image without a height.
+fn poll_result_card() -> serde_json::Value {
+    let options: Vec<serde_json::Value> = POLL_RESULTS
+        .iter()
+        .map(|(option, votes, percent)| {
+            serde_json::json!({"type": "Container", "spacing": "medium", "items": [
+                {"type": "ColumnSet", "columns": [
+                    {"type": "Column", "width": "stretch", "items": [
+                        {"type": "TextBlock", "wrap": true, "text": option}
+                    ]},
+                    {"type": "Column", "width": "auto", "items": [
+                        {"type": "TextBlock", "isSubtle": true, "text": format!("{votes} ({percent}%)")}
+                    ]}
+                ]},
+                {"type": "Image", "url": poll_bar_url(*percent), "size": "stretch", "spacing": "small", "altText": format!("{percent}%")}
+            ]})
+        })
+        .collect();
+    serde_json::json!({
+        "type": "AdaptiveCard",
+        "body": [
+            {"type": "TextBlock", "size": "medium", "weight": "bolder", "wrap": true, "text": "Which day suits the team offsite?"},
+            {"type": "TextBlock", "isSubtle": true, "spacing": "none", "text": "10 responses \u{b7} Results are visible to everyone"},
+            {"type": "Container", "items": options}
+        ]
+    })
+}
+
+fn poll_bar_url(percent: u32) -> String {
+    format!(
+        "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fimages%2Fpercentagebar{percent}.png&v=1"
+    )
+}
+
+fn poll_bar_pixel(column: usize, percent: u32) -> [u8; 3] {
+    if column * 100 < POLL_BAR_SIZE.0 * percent as usize {
+        POLL_BAR_FILL
+    } else {
+        POLL_BAR_TRACK
+    }
 }
 
 fn connector_card() -> serde_json::Value {
@@ -1800,9 +2108,12 @@ fn release_messages() -> Vec<MessageRecord> {
             (JONAS_ID, jonas_name, at(0, 10, 33)),
         ],
     )]);
-    let single = reactions_json(vec![reaction(
-        "laugh",
-        &[(PRIYA_ID, priya_name, at(0, 9, 10))],
+    let party = reactions_json(vec![reaction(
+        CUSTOM_REACTIONS[1],
+        &[
+            (MARA_ID, mara_name, at(0, 9, 10)),
+            (PRIYA_ID, priya_name, at(0, 13, 20)),
+        ],
     )]);
     let many = reactions_json(vec![
         reaction(
@@ -1893,7 +2204,7 @@ fn release_messages() -> Vec<MessageRecord> {
             me,
             at(0, 9, 2),
             "<p>I'll take the changelog.</p>",
-            &single,
+            &party,
             false,
         ),
         message(
@@ -2042,7 +2353,8 @@ fn release_messages() -> Vec<MessageRecord> {
             (PRIYA_ID, priya_name),
             at(0, 13, 45),
             &format!(
-                "<p>Ship it!</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                "<p>Ship it! {}</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                inline_custom_emoji(CUSTOM_REACTIONS[1]),
                 demo_gifs::RECEIVED_GIF_KEY,
                 demo_gifs::RECEIVED_GIF_SIZE.0,
                 demo_gifs::RECEIVED_GIF_SIZE.1
@@ -2092,6 +2404,16 @@ fn release_messages() -> Vec<MessageRecord> {
         ),
         message(
             chat,
+            "m11b",
+            None,
+            me,
+            at(0, 13, 51) + Duration::seconds(30),
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="m8"><strong itemprop="mri">Jonas Ortega</strong><p itemprop="preview">Big news: the release notes are out.</p></blockquote><p>Got it, checking the links now.</p>"#,
+            "[]",
+            false,
+        ),
+        message(
+            chat,
             "m12",
             None,
             (LEA_ID, lea_name),
@@ -2103,10 +2425,24 @@ fn release_messages() -> Vec<MessageRecord> {
     ]
 }
 
+fn allhands_messages() -> Vec<MessageRecord> {
+    vec![mentioning_me(message(
+        "demo-chat-allhands",
+        ALLHANDS_POLICY,
+        None,
+        (LEA_ID, "Lea Schneider"),
+        at(0, 9, 0),
+        "<p><at id=\"0\">Dana</at> please read the new vacation policy before Friday.</p>",
+        "[]",
+        false,
+    ))]
+}
+
 fn unread_messages() -> Vec<MessageRecord> {
     let me = (DEMO_USER_ID, DEMO_USER_NAME);
     let lea = (LEA_ID, "Lea Schneider");
-    let tobias = (TOBIAS_ID, "Tobias Klein");
+    let mara = (MARA_ID, "Mara Lindqvist");
+    let priya = (PRIYA_ID, "Priya Nair");
     let rows = [
         (
             "u1",
@@ -2114,7 +2450,13 @@ fn unread_messages() -> Vec<MessageRecord> {
             at(1, 17, 5),
             "<p>Can you enable access for North?</p>",
         ),
-        ("u2", tobias, at(1, 17, 20), "<p>I'll check with IT.</p>"),
+        ("u2", mara, at(1, 17, 20), "<p>I'll check with IT.</p>"),
+        (
+            "u2-review",
+            me,
+            at(1, 17, 30),
+            "<p>Thanks. The access review is due on Friday.</p>",
+        ),
         (
             "u3",
             lea,
@@ -2128,13 +2470,22 @@ fn unread_messages() -> Vec<MessageRecord> {
             "<p>Sign in with your company ID, no password needed.</p>",
         ),
         ("u5", lea, at(0, 12, 50), "<p>Access is enabled now</p>"),
+        // The chat list preview and the first Activity item name this message, a reply to
+        // the demo user's own. As the newest unread message it carries the urgent mark the
+        // chat row shows.
+        (
+            "u6",
+            priya,
+            at(0, 13, 12),
+            "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"u2-review\"><strong itemprop=\"mri\">Dana Demo</strong><p itemprop=\"preview\">Thanks. The access review is due on Friday.</p></blockquote><p>Who is taking the review?</p>",
+        ),
     ];
     rows.into_iter()
         .map(|(id, sender, time, html)| {
             message(UNREAD_CHAT, id, None, sender, time, html, "[]", false)
         })
         .map(|record| match record.message_id.as_str() {
-            "u5" => with_importance(record, MessageImportance::Urgent),
+            "u6" => with_importance(record, MessageImportance::Urgent),
             _ => record,
         })
         .collect()
@@ -2343,6 +2694,26 @@ fn channel_messages() -> Vec<MessageRecord> {
         ),
     ];
     records.extend(rollout_replies);
+    records.push(mentioning_me(message(
+        channel,
+        MERGE_REPLY,
+        Some(PINNED_POST),
+        mara,
+        at(0, 11, 40),
+        "<p><at id=\"0\">Dana</at> can you approve the merge? The pipeline is waiting.</p>",
+        "[]",
+        false,
+    )));
+    records.push(message(
+        "demo-channel-1-3",
+        RELEASE_POST,
+        None,
+        mara,
+        at(1, 17, 30),
+        "<p>Release 4.2 is tagged, notes are in the wiki.</p>",
+        "[]",
+        false,
+    ));
     records.extend(code_post(channel, tobias));
     records.extend(shared_channel_messages(channel, mara, tobias));
     records.push(with_subject(
@@ -2498,13 +2869,80 @@ fn shared_channel_messages(
                 false,
             ),
             &format!(
-                "[{},{},{}]",
+                "[{},{},{},{}]",
                 reference("parser.rs", 640),
                 reference("Dockerfile.dev", 380),
+                reference("README.md", 1_200),
                 reference("tool.exe", 5_242_880)
             ),
         ),
+        with_attachments(
+            message(
+                channel,
+                "t10",
+                None,
+                priya,
+                at(22, 9, 0),
+                "<p>The staging dashboard after the fix, and a photo of the whiteboard.</p>",
+                "[]",
+                false,
+            ),
+            &format!(
+                r#"[{{"content_type":"reference","name":"Staging-dashboard.png","url":"{DEMO_PICTURE_FILE_URL}","text":null,"size":48200}},{}]"#,
+                reference("Whiteboard.heic", 1_804_000)
+            ),
+        ),
     ]
+}
+
+/// The text the viewer shows for the demo file `README.md`.
+pub const DEMO_MARKDOWN_TEXT: &str = r#"# Export service
+
+A small service that turns **reports** into *files*, see [the docs](https://example.com/docs).
+
+## Rollout checklist
+
+- [x] Parser merged
+- [x] Staging deploy
+- [ ] Customer pilot
+  - first with the pilot team
+  - then everyone
+
+## Limits
+
+| Format | Size limit | Speed |
+|:-------|:----------:|------:|
+| CSV    | 50 MB      | fast  |
+| XLSX   | 10 MB      | slow  |
+
+```rust
+fn main() {
+    println!("export started");
+}
+```
+
+```mermaid
+flowchart LR
+  Request --> Parser --> Queue
+  Queue --> Writer --> Storage
+  Parser -->|invalid| Rejected
+```
+
+![Staging dashboard](images/staging.png)
+"#;
+
+/// The picture `README.md` shows; the demo has no SharePoint to fetch it from.
+pub fn demo_markdown_image() -> Vec<u8> {
+    encode_rgb(STAGING_SIZE.0, STAGING_SIZE.1, staging_pixel)
+}
+
+/// The bytes of a demo picture file. Like a real HEIC file, `Whiteboard.heic` can't be decoded.
+pub fn demo_picture_file(name: &str) -> Vec<u8> {
+    if name.ends_with(".png") {
+        demo_markdown_image()
+    } else {
+        Vec::new()
+    }
 }
 
 /// The text the viewer shows for the demo file `parser.rs`.
@@ -2598,6 +3036,24 @@ pub(crate) fn new_group_picture_url() -> String {
         "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-{}/views/avatar_fullsize",
         Utc::now().timestamp_millis()
     )
+}
+
+/// A white page on teal, the kind of icon an organization gives its own Teams app.
+fn bot_icon_png() -> Vec<u8> {
+    let scale = PHOTO_SIZE as f32 / DEMO_PHOTO_SIDE as f32;
+    encode_rgb(DEMO_PHOTO_SIDE, DEMO_PHOTO_SIDE, |column, row| {
+        let (x, y) = ((column as f32 + 0.5) * scale, (row as f32 + 0.5) * scale);
+        let page = (14.0..34.).contains(&x) && (10.0..38.).contains(&y);
+        let line =
+            (18.0..30.).contains(&x) && [16., 22., 28.].iter().any(|top| (y - top).abs() < 1.);
+        if page && line {
+            [0x03, 0x83, 0x87]
+        } else if page {
+            [0xf5, 0xf5, 0xf4]
+        } else {
+            [0x00, 0x99, 0x9e]
+        }
+    })
 }
 
 /// A rocket over a dusk sky, the kind of picture a team sets on its group chat.
@@ -2700,6 +3156,214 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
 mod tests {
     use super::*;
 
+    /// Every demo Activity item that names a message opens one that exists and says what
+    /// the item says. A reply item's message quotes the message it answers. A reaction item
+    /// counts the message's reactors and names the newest of them, any other item names
+    /// the message's sender.
+    #[test]
+    fn activity_items_open_the_message_they_describe() {
+        let store = Store::open_in_memory().unwrap();
+        seed(&store);
+        for item in activity_snapshot().items {
+            let Some(message_id) = item.source_message_id.as_deref() else {
+                continue;
+            };
+            if item.source_thread_id.is_empty() {
+                continue;
+            }
+            let messages = store.messages(&item.source_thread_id, None, 1000).unwrap();
+            let find = |id: &str| messages.iter().find(|record| record.message_id == id);
+            let message = find(message_id).unwrap_or_else(|| {
+                panic!("{} opens missing message {message_id}", item.activity_id)
+            });
+            // A reply names its post as its thread, any other message names itself.
+            let thread = message.reply_to_id.as_deref().unwrap_or(message_id);
+            assert!(
+                find(thread).is_some(),
+                "{} has no thread {thread}",
+                item.activity_id
+            );
+            assert_eq!(
+                item.source_reply_chain_id.as_deref(),
+                Some(thread),
+                "{} names another thread",
+                item.activity_id
+            );
+            if !item.preview.is_empty() {
+                assert_eq!(
+                    teams_core::preview_text(&message.body_html).as_deref(),
+                    Some(item.preview.as_str()),
+                    "{}",
+                    item.activity_id
+                );
+            }
+            // The item names the message's sender, a reaction item whoever reacted.
+            if !item.activity_type.starts_with("reaction") {
+                let sender = message
+                    .sender_id
+                    .as_deref()
+                    .map(|sender_id| format!("8:orgid:{sender_id}"));
+                assert_eq!(sender, item.source_user_id, "{}", item.activity_id);
+                assert_eq!(
+                    message.sender_name.as_deref(),
+                    Some(item.source_user_name.as_str()),
+                    "{}",
+                    item.activity_id
+                );
+            }
+            if item.activity_type.starts_with("reply") {
+                let quoted = teams_core::message_quote(message)
+                    .unwrap_or_else(|| panic!("{} opens no reply", item.activity_id));
+                let answered = find(&quoted.message_id).unwrap_or_else(|| {
+                    panic!(
+                        "{} answers missing message {}",
+                        item.activity_id, quoted.message_id
+                    )
+                });
+                assert_eq!(
+                    quoted.sender_name, answered.sender_name,
+                    "{}",
+                    item.activity_id
+                );
+                assert_eq!(
+                    Some(quoted.preview),
+                    teams_core::preview_text(&answered.body_html),
+                    "{}",
+                    item.activity_id
+                );
+            }
+            if item.activity_type.starts_with("mention") {
+                assert!(
+                    teams_core::mentions(message)
+                        .iter()
+                        .any(|mention| mention.user_id.as_deref() == Some(DEMO_USER_ID)),
+                    "{} does not mention the demo user",
+                    item.activity_id
+                );
+            }
+            if item.activity_type.starts_with("reaction") {
+                let reactions = teams_core::reactions(message);
+                let reactors: std::collections::HashSet<&str> = reactions
+                    .iter()
+                    .filter_map(|reaction| reaction.user_id.as_deref())
+                    .collect();
+                assert_eq!(reactors.len(), item.count as usize, "{}", item.activity_id);
+                // The item names whoever reacted last.
+                let newest = reactions
+                    .iter()
+                    .max_by_key(|reaction| reaction.created_at)
+                    .unwrap_or_else(|| panic!("{} has no reaction", item.activity_id));
+                assert_eq!(
+                    newest
+                        .user_id
+                        .as_deref()
+                        .map(|user_id| format!("8:orgid:{user_id}")),
+                    item.source_user_id,
+                    "{}",
+                    item.activity_id
+                );
+                assert_eq!(
+                    newest.user_name.as_deref(),
+                    Some(item.source_user_name.as_str()),
+                    "{}",
+                    item.activity_id
+                );
+            }
+        }
+    }
+
+    /// Whoever writes in the Atlas chat is one of its members, the demo user included.
+    #[test]
+    fn atlas_chat_messages_come_from_its_members() {
+        let store = Store::open_in_memory().unwrap();
+        seed(&store);
+        let chats = store.recent_chats(1000).unwrap();
+        let chat = chats.iter().find(|chat| chat.id == UNREAD_CHAT).unwrap();
+        for message in store.messages(UNREAD_CHAT, None, 1000).unwrap() {
+            let sender = message.sender_id.as_deref();
+            assert!(
+                chat.members
+                    .iter()
+                    .any(|member| member.user_id.as_deref() == sender),
+                "{} comes from {sender:?}, who is not in the chat",
+                message.message_id
+            );
+        }
+    }
+
+    /// Two messages with one ID are one message in the store: the later replaces the
+    /// earlier.
+    #[test]
+    fn release_chat_messages_have_their_own_ids() {
+        let messages = release_messages();
+        let ids: std::collections::HashSet<&str> = messages
+            .iter()
+            .map(|record| record.message_id.as_str())
+            .collect();
+        assert_eq!(ids.len(), messages.len());
+    }
+
+    /// A chat whose newest message comes from a person shows that message in its row: its
+    /// time, its sender and, when the message has text, that text. A bot's card has no
+    /// sender, and its row shows a summary.
+    #[test]
+    fn chat_rows_show_their_newest_message() {
+        // Seeding reads the clock for the rows and again for the messages. Seed again if
+        // the local day changed in between, which would set them a day apart.
+        let store = loop {
+            let day = Local::now().date_naive();
+            let store = Store::open_in_memory().unwrap();
+            seed(&store);
+            if Local::now().date_naive() == day {
+                break store;
+            }
+        };
+        for chat in store.recent_chats(1000).unwrap() {
+            let messages = store.messages(&chat.id, None, 1000).unwrap();
+            let Some(newest) = messages.iter().max_by_key(|record| record.created_at) else {
+                continue;
+            };
+            let Some(newest_sender) = newest.sender_id.as_deref() else {
+                continue;
+            };
+            assert_eq!(chat.last_message_at, Some(newest.created_at), "{}", chat.id);
+            assert_eq!(
+                chat.last_message_sender_id.as_deref(),
+                Some(newest_sender),
+                "{}",
+                chat.id
+            );
+            assert_eq!(
+                chat.last_message_sender_name, newest.sender_name,
+                "{}",
+                chat.id
+            );
+            if let Some(text) = teams_core::preview_text(&newest.body_html) {
+                assert_eq!(
+                    chat.last_message_preview.as_deref(),
+                    Some(text.as_str()),
+                    "{}",
+                    chat.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_poll_result_card_draws_thin_bars_from_the_url_proxy() {
+        let card = teams_core::AdaptiveCard::parse(&poll_result_card().to_string()).unwrap();
+        let bars = card.image_urls();
+        assert_eq!(bars.len(), POLL_RESULTS.len());
+        assert!(bars.iter().all(|url| teams_core::is_account_image_url(url)));
+        let png = encode_rgb(POLL_BAR_SIZE.0, POLL_BAR_SIZE.1, |column, _| {
+            poll_bar_pixel(column, 60)
+        });
+        let bar = image::load_from_memory(&png).unwrap().to_rgb8();
+        assert_eq!(bar.dimensions(), (400, 8));
+        assert_eq!(bar.get_pixel(239, 4).0, POLL_BAR_FILL);
+        assert_eq!(bar.get_pixel(240, 4).0, POLL_BAR_TRACK);
+    }
+
     #[test]
     fn the_demo_has_one_important_and_one_urgent_message() {
         let store = Store::open_in_memory().unwrap();
@@ -2717,7 +3381,7 @@ mod tests {
             Some(MessageImportance::High)
         );
         assert_eq!(
-            importance(UNREAD_CHAT, "u5"),
+            importance(UNREAD_CHAT, "u6"),
             Some(MessageImportance::Urgent)
         );
     }
@@ -2771,7 +3435,7 @@ mod tests {
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
         let all = mention_candidates("demo-chat-release", "");
         assert_eq!(all.len(), 6);
-        assert!(matches!(all[0], MentionCandidate::Everyone { .. }));
+        assert!(matches!(all[5], MentionCandidate::Everyone { .. }));
         assert!(
             mention_candidates("demo-chat-mara", "")
                 .iter()

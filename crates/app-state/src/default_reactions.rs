@@ -12,6 +12,9 @@ pub fn quick_reaction_glyphs(reaction_ids: &[String], skin_tone: u8) -> Vec<Stri
 }
 
 pub fn reaction_id_for_glyph(glyph: &str) -> Option<String> {
+    if chatsvc::custom_emoji(glyph).is_some() {
+        return None;
+    }
     chatsvc::reaction_key(&emoticons::without_tone(glyph))
 }
 
@@ -61,7 +64,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            "Customising default reactions",
+            app_base::ui_locale::tr("state.label.default_reactions"),
             async move { engine.set_default_reactions(&reaction_ids).await },
             move |state, cx| {
                 let _ = teams_core::store_account_default_reactions(&state.store, Some(&previous));

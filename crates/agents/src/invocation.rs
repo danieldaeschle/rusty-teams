@@ -8,7 +8,7 @@ const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
-const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
+const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -173,7 +173,7 @@ pub fn build_invocation(
     };
     let raw_tokens: Vec<String> = split_command(&profile.command)
         .into_iter()
-        .chain(split_command(&action.extra_args))
+        .chain(split_command(action.extra_args_for(profile)))
         .collect();
     if raw_tokens.is_empty() {
         return Err(InvocationError::EmptyCommand);
@@ -352,6 +352,11 @@ pub fn open_session_invocation(
     action: &AgentAction,
     session_id: &str,
 ) -> Result<Invocation, InvocationError> {
+    // Checked for every profile, because whether the id reaches a shell depends on the command:
+    // the WSL presets render it inside an `sh -lc` argument, the host ones pass it on its own.
+    if !is_plain_session_id(session_id) {
+        return Err(InvocationError::InvalidSessionId);
+    }
     let values = Values {
         session_id: session_id.to_string(),
         agent: profile.id.clone(),
@@ -467,6 +472,36 @@ mod tests {
         assert_eq!(plan.run.args[..2], ["-e".to_string(), "sh".to_string()]);
         let prompt_position = plan.run.args.iter().position(|arg| arg == "-p").unwrap() + 1;
         assert_eq!(plan.run.args[prompt_position], "a b\nc");
+    }
+
+    #[test]
+    fn copilot_runs_without_claude_only_flags() {
+        for action in [
+            AgentAction::answer_this("copilot"),
+            AgentAction::build_this("copilot"),
+        ] {
+            let plan = build_invocation(
+                &AgentProfile::copilot_host(),
+                &action,
+                "p",
+                "sid",
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(
+                plan.run
+                    .args
+                    .iter()
+                    .any(|arg| arg.starts_with("--allow-tool="))
+            );
+            for claude_only in ["--allowedTools", "--permission-mode"] {
+                assert!(
+                    !plan.run.args.iter().any(|arg| arg == claude_only),
+                    "{claude_only}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -654,7 +689,7 @@ mod tests {
             [
                 "wsl.exe",
                 "--cd",
-                "~",
+                "~/.rusty-teams/build",
                 "-e",
                 "sh",
                 "-lc",
@@ -664,6 +699,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn open_session_rejects_a_session_id_that_is_not_plain() {
+        let action = AgentAction::build_this("claude");
+        assert_eq!(
+            open_session_invocation(&AgentProfile::claude_wsl(), &action, "a b; rm"),
+            Err(InvocationError::InvalidSessionId)
+        );
+        // The host command reaches no shell, but wt.exe reads `;` as the next subcommand, so the
+        // check is applied there too. It runs before the empty-command check, so this holds on
+        // every platform even though the host command is empty off Windows.
+        assert_eq!(
+            open_session_invocation(&AgentProfile::claude_host(), &action, "x;calc"),
+            Err(InvocationError::InvalidSessionId)
+        );
+    }
     #[test]
     fn version_check_runs_the_first_token_in_the_same_environment() {
         let host = version_check_invocation(&AgentProfile::claude_host());
@@ -850,9 +900,15 @@ mod tests {
     mod unix_kill {
         use super::super::*;
 
+        // `; true` keeps the shell alive. Bash, unlike dash, execs a lone simple command
+        // in place, so `/proc/<pid>/cmdline` would read `sleep 30` and lose the arguments
+        // the stop scripts match on. The `sleep` outlives a killed shell, so it must not
+        // hold the test's output open.
+        const SLEEPER: &str = "sleep 30 </dev/null >/dev/null 2>&1; true";
+
         fn spawn_agent_like(arguments: &[&str]) -> std::process::Child {
             std::process::Command::new("sh")
-                .args(["-c", "sleep 30", "claude"])
+                .args(["-c", SLEEPER, "claude"])
                 .args(arguments)
                 .spawn()
                 .unwrap()
@@ -910,7 +966,9 @@ mod tests {
             let mut lookalike = std::process::Command::new("sh")
                 .args([
                     "-c",
-                    &format!("sleep 30 # {APP_STOP_SCRIPT}"),
+                    // Only the marker: the whole script also holds `--fork-session`,
+                    // which skips the kill on its own.
+                    &format!("{SLEEPER} # app-stop-marker"),
                     "sh",
                     "-p",
                     "--output-format",
@@ -928,7 +986,7 @@ mod tests {
 
         fn spawn_sleeper(label: &str) -> std::process::Child {
             std::process::Command::new("sh")
-                .args(["-c", "sleep 30", label])
+                .args(["-c", SLEEPER, label])
                 .spawn()
                 .unwrap()
         }

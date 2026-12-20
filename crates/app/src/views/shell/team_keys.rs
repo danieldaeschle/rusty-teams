@@ -32,25 +32,25 @@ impl AppShell {
     pub(super) fn team_keys(&self, shell: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         shell
             .on_action(cx.listener(|this, _: &GoToComposeBox, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.focus_composer(window, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &ReplyToLastMessage, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.reply_to_latest_from_others(window, cx)
                 });
             }))
             .on_action(
                 cx.listener(|this, _: &PreviousUnreadConversation, window, cx| {
-                    this.close_image_viewer(window, cx);
+                    this.close_lightbox(window, cx);
                     this.select_unread(Step::Previous, cx);
                 }),
             )
             .on_action(cx.listener(|this, _: &NextUnreadConversation, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.select_unread(Step::Next, cx);
             }))
             .on_action(presence_listener::<SetPresenceAvailable>(
@@ -94,13 +94,12 @@ impl AppShell {
     }
 
     fn select_unread(&mut self, step: Step, cx: &mut Context<Self>) {
-        let target = self.state.read(cx).adjacent_unread_chat_id(step);
-        if let Some(chat_id) = target {
+        let target = self.state.read(cx).adjacent_unread_chat_selection(step);
+        if let Some(selection) = target {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.show_chats(cx));
-            self.state.update(cx, |state, cx| {
-                state.select(crate::app_state::Selection::Chat(chat_id), cx)
-            });
+            self.state
+                .update(cx, |state, cx| state.select(selection, cx));
         }
     }
 }

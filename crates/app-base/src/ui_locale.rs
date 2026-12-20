@@ -115,7 +115,18 @@ fn match_os_locale(os_tag: &str, locales: &[&'static str]) -> &'static str {
             break;
         }
     }
-    let language = tag.split('-').next().unwrap_or(tag.as_str());
+    let mut parts = tag.split('-');
+    let language = parts.next().unwrap_or_default();
+    // The first regional catalog is zh-CN, even for a Traditional Chinese OS.
+    if language == "zh" {
+        let preferred = match parts.next() {
+            Some("hant" | "hk" | "mo" | "tw") => "zh-TW",
+            _ => "zh-CN",
+        };
+        if locales.contains(&preferred) {
+            return preferred;
+        }
+    }
     let regional = format!("{language}-");
     if let Some(code) = locales
         .iter()
@@ -131,9 +142,27 @@ fn match_os_locale(os_tag: &str, locales: &[&'static str]) -> &'static str {
         .unwrap_or("en")
 }
 
+thread_local! {
+    /// Set only by [`locale_test_lock`]: the language of the current test thread.
+    static THREAD_LOCALE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn apply_locale(locale: &str) {
-    rust_i18n::set_locale(locale);
-    gpui_kit::component::set_locale(locale);
+    let thread_scoped = THREAD_LOCALE.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let scoped = cell.is_some();
+        if scoped {
+            *cell = Some(locale.to_owned());
+        }
+        scoped
+    });
+    // The catalog language of a test thread stays on that thread, so tests that read text
+    // without the lock never see another test's language.
+    // `gpui_kit` shares the same process-wide `rust_i18n` language, so it is left alone too.
+    if !thread_scoped {
+        rust_i18n::set_locale(locale);
+        gpui_kit::component::set_locale(locale);
+    }
 }
 
 pub fn load(store: &Store) -> LocalePreference {
@@ -162,8 +191,19 @@ fn parse(text: &str) -> LocalePreference {
     LocalePreference::default()
 }
 
+/// The language `tr` reads text in: the test thread's own language under a locale lock.
+pub fn active_language() -> String {
+    THREAD_LOCALE
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(|| rust_i18n::locale().to_string())
+}
+
 pub fn tr(key: &str) -> String {
-    rust_i18n::t!(key).to_string()
+    let thread_locale = THREAD_LOCALE.with(|cell| cell.borrow().clone());
+    match thread_locale {
+        Some(locale) => rust_i18n::t!(key, locale = &locale).to_string(),
+        None => rust_i18n::t!(key).to_string(),
+    }
 }
 
 pub fn tr_args(key: &str, args: &HashMap<String, String>) -> String {
@@ -194,7 +234,7 @@ pub fn localize_notice(payload: &str) -> String {
         args.insert("detail".to_owned(), detail.to_owned());
         return tr_args(key, &args);
     }
-    if payload.contains('.') {
+    if payload.contains('.') && !payload.contains(char::is_whitespace) {
         return tr(payload);
     }
     payload.to_owned()
@@ -204,11 +244,25 @@ pub fn notice_payload(key: &str, detail: impl std::fmt::Display) -> String {
     format!("{key}{NOTICE_DETAIL_SEP}{detail}")
 }
 
-/// Serialises tests in this crate that read or set the global UI language.
-#[cfg(test)]
-pub(crate) fn locale_test_lock() -> std::sync::MutexGuard<'static, ()> {
+/// Held by a test that reads or sets the UI language. It serialises such tests (the language of
+/// `gpui_kit` is global) and keeps the catalog language on this thread, starting in English.
+#[doc(hidden)]
+pub struct LocaleTestGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for LocaleTestGuard {
+    fn drop(&mut self) {
+        THREAD_LOCALE.with(|cell| *cell.borrow_mut() = None);
+    }
+}
+
+#[doc(hidden)]
+pub fn locale_test_lock() -> LocaleTestGuard {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|error| error.into_inner())
+    let lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    THREAD_LOCALE.with(|cell| *cell.borrow_mut() = Some("en".to_owned()));
+    LocaleTestGuard { _lock: lock }
 }
 
 #[cfg(test)]
@@ -357,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn every_key_resolves_in_english_and_german() {
+    fn every_key_resolves_in_english_german_and_french() {
         let _guard = locale_test_lock();
         let catalogs = catalogs();
         assert!(
@@ -365,15 +419,25 @@ mod tests {
             "only {} keys found",
             catalogs["en"].len()
         );
-        for locale in ["en", "de"] {
-            rust_i18n::set_locale(locale);
+        for locale in ["en", "de", "fr"] {
+            apply_locale(locale);
             let raw: Vec<_> = catalogs[locale]
                 .keys()
                 .filter(|key| tr(key) == key.as_str())
                 .collect();
             assert!(raw.is_empty(), "{locale} shows raw keys: {raw:?}");
         }
-        rust_i18n::set_locale("en");
+        apply_locale("en");
+    }
+
+    #[test]
+    fn a_test_language_stays_on_its_thread() {
+        let _guard = locale_test_lock();
+        apply_locale("de");
+        assert_eq!(tr("common.cancel"), "Abbrechen");
+        // A test that holds no lock reads the process-wide language, which stays English.
+        let elsewhere = std::thread::spawn(|| tr("common.cancel")).join().unwrap();
+        assert_eq!(elsewhere, "Cancel");
     }
 
     fn rust_sources(directory: &std::path::Path, out: &mut Vec<PathBuf>) {
@@ -442,10 +506,18 @@ mod tests {
         assert!(missing.is_empty(), "keys missing from en.yml: {missing:#?}");
     }
 
+    /// Languages that still lack keys, which then show in English. Every other language has
+    /// every key of `en.yml`, so a change that adds a key translates it into each of them. Once
+    /// a language here is complete, the test below asks to take it off, and it stays complete.
+    const PARTIAL_LOCALES: [&str; 4] = ["es", "ja", "nl", "pt-BR"];
+
     #[test]
-    fn locale_files_share_placeholders_and_german_is_complete() {
+    fn locale_files_share_placeholders_and_complete_languages_stay_complete() {
         let catalogs = catalogs();
         let english = &catalogs["en"];
+        for code in PARTIAL_LOCALES {
+            assert!(catalogs.contains_key(code), "no locale file for {code}");
+        }
         for (code, keys) in &catalogs {
             if code == "en" {
                 continue;
@@ -455,12 +527,20 @@ mod tests {
                 .filter(|key| !english.contains_key(*key))
                 .collect();
             assert!(extra.is_empty(), "{code} has unknown keys: {extra:?}");
-            if code == "de" {
-                let missing: Vec<_> = english
-                    .keys()
-                    .filter(|key| !keys.contains_key(*key))
-                    .collect();
-                assert!(missing.is_empty(), "de is missing keys: {missing:?}");
+            let missing: Vec<_> = english
+                .keys()
+                .filter(|key| !keys.contains_key(*key))
+                .collect();
+            if PARTIAL_LOCALES.contains(&code.as_str()) {
+                assert!(
+                    !missing.is_empty(),
+                    "{code} has every key now: take it off PARTIAL_LOCALES so it stays complete"
+                );
+            } else {
+                assert!(
+                    missing.is_empty(),
+                    "{code} is missing keys, add them to locales/{code}.yml: {missing:#?}"
+                );
             }
             if code == "de" || code.starts_with("de-") {
                 let sharp_s: Vec<_> = keys
@@ -579,6 +659,17 @@ mod tests {
     }
 
     #[test]
+    fn auto_keeps_the_chinese_script_with_regional_catalogs() {
+        let locales = ["en", "zh-CN", "zh-TW"];
+        for tag in ["zh-CN", "zh-Hans", "zh-Hans-TW", "zh-SG", "zh"] {
+            assert_eq!(match_os_locale(tag, &locales), "zh-CN", "{tag}");
+        }
+        for tag in ["zh-TW", "zh-Hant", "zh_Hant_TW", "zh-HK", "zh-MO"] {
+            assert_eq!(match_os_locale(tag, &locales), "zh-TW", "{tag}");
+        }
+    }
+
+    #[test]
     fn ui_locale_load_save_roundtrip_in_store() {
         let _guard = locale_test_lock();
         let store = Store::open_in_memory().expect("in-memory store");
@@ -616,6 +707,20 @@ mod tests {
         assert_eq!(tr("common.cancel"), "Cancel");
         apply_locale("de");
         assert_eq!(tr("common.cancel"), "Abbrechen");
+    }
+
+    #[test]
+    fn help_signed_in_status_resolves_in_all_three_languages() {
+        let _guard = locale_test_lock();
+        for (locale, yes, no) in [
+            ("en", "Yes", "No"),
+            ("de", "Ja", "Nein"),
+            ("fr", "Oui", "Non"),
+        ] {
+            apply_locale(locale);
+            assert_eq!(tr("settings.help.yes"), yes);
+            assert_eq!(tr("settings.help.no"), no);
+        }
     }
 
     #[test]

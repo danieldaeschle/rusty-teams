@@ -80,6 +80,9 @@ pub struct ChatItem {
     pub avatar: AvatarSpec,
     pub presence_user: Option<String>,
     pub folder_id: Option<String>,
+    /// A channel the user put in a chat folder, as Teams does for favorite channels: its team.
+    /// Such a row opens the channel and is drawn as a channel, not as a chat.
+    pub team_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,12 +109,37 @@ pub struct Section {
 
 pub struct SectionInput<'a> {
     pub chats: &'a [ChatRecord],
+    /// Teams whose channels a chat folder may hold.
+    pub teams: &'a [SidebarTeam],
     pub directory: &'a Directory,
     pub collapsed: &'a HashSet<String>,
     pub expanded_lists: &'a HashSet<String>,
     pub typing: &'a TypingState,
     pub now: DateTime<Utc>,
     pub offset: Zone,
+}
+
+/// The stored chat-list line is English for the bodies without text ("Sent a file"); shown in the UI language.
+fn localized_preview(text: &str) -> String {
+    use teams_core as core;
+    let key = match text {
+        core::IMAGE_PREVIEW => "sidebar.preview.image",
+        core::GIF_PREVIEW => "sidebar.preview.gif",
+        core::VIDEO_PREVIEW => "sidebar.preview.video",
+        core::FILE_PREVIEW => "sidebar.preview.file",
+        core::CARD_PREVIEW => "sidebar.preview.card",
+        core::FORWARD_PREVIEW => "sidebar.preview.forward",
+        core::AUDIO_PREVIEW => "sidebar.preview.audio",
+        core::LOOP_PREVIEW => "sidebar.preview.loop",
+        core::RECORDING_STARTED_PREVIEW => "sidebar.preview.recording_started",
+        core::RECORDING_STOPPED_PREVIEW => "sidebar.preview.recording_stopped",
+        core::RECORDING_READY_PREVIEW => "sidebar.preview.recording_ready",
+        core::TRANSCRIPT_PREVIEW => "sidebar.preview.transcript",
+        core::USER_ADDED_PREVIEW => "sidebar.preview.user_added",
+        core::USER_JOINED_PREVIEW => "sidebar.preview.user_joined",
+        _ => return text.to_owned(),
+    };
+    tr(key)
 }
 
 pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
@@ -131,7 +159,7 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
         .as_deref()
         .filter(|sender_id| !sender_id.is_empty());
     if sender_id.is_none() && is_event_preview(text) {
-        return Preview::Event(text.to_owned());
+        return Preview::Event(localized_preview(text));
     }
     let from_me = match (sender_id, me) {
         (Some(sender), Some(me)) => sender == me.user_id,
@@ -149,7 +177,7 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
     };
     Preview::Text {
         prefix,
-        text: text.to_owned(),
+        text: localized_preview(text),
     }
 }
 
@@ -247,6 +275,36 @@ pub fn chat_item(chat: &ChatRecord, input: &SectionInput<'_>, folder_id: Option<
         },
         presence_user,
         folder_id: folder_id.map(str::to_owned),
+        team_id: None,
+    }
+}
+
+/// A channel kept in a chat folder: named like its row in the Teams list, with the team on the
+/// second line, and unread under the same rules.
+pub fn channel_item(team: &SidebarTeam, channel: &ChannelRecord, folder_id: &str) -> ChatItem {
+    ChatItem {
+        id: channel.id.clone(),
+        title: channel.name.clone(),
+        time_label: String::new(),
+        preview: Preview::Text {
+            prefix: None,
+            text: team.team.name.clone(),
+        },
+        unread: if channel_shows_unread(team, channel) {
+            Unread::Dot
+        } else {
+            Unread::None
+        },
+        importance: MessageImportance::Normal,
+        // A personal mention still counts in a channel with notifications off, as in the Teams list.
+        muted: team.channel_notifications(&channel.id).level == ChannelNotificationLevel::Off
+            && team.channel_mentions(&channel.id).personal == 0,
+        is_group: false,
+        member_count: 0,
+        avatar: AvatarSpec::Meeting,
+        presence_user: None,
+        folder_id: Some(folder_id.to_owned()),
+        team_id: Some(team.team.id.clone()),
     }
 }
 
@@ -289,6 +347,20 @@ pub fn channel_name_style(unread: bool, shown: bool, selected: bool) -> NameStyl
             NameWeight::Bold
         },
         highlighted: true,
+    }
+}
+
+/// Teams web chat list: an unread chat is bold in the main text color, a read one
+/// regular and muted (#377). The open chat keeps the main color. Unlike a
+/// channel, an unread chat stays bold while open; opening it marks it read.
+pub fn chat_name_style(unread: bool, selected: bool) -> NameStyle {
+    NameStyle {
+        weight: if unread {
+            NameWeight::Bold
+        } else {
+            NameWeight::Regular
+        },
+        highlighted: unread || selected,
     }
 }
 
@@ -408,6 +480,15 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         .iter()
         .map(|chat| (chat.id.as_str(), chat))
         .collect();
+    let channels: HashMap<&str, (&SidebarTeam, &ChannelRecord)> = input
+        .teams
+        .iter()
+        .flat_map(|team| {
+            team.channels
+                .iter()
+                .map(move |channel| (channel.id.as_str(), (team, channel)))
+        })
+        .collect();
     let mut placed: HashSet<&str> = HashSet::new();
     let mut built: Vec<Option<Section>> = input
         .directory
@@ -426,12 +507,21 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
                 FolderKind::UserCreated => (SectionKind::Folder, folder.name.clone()),
                 FolderKind::Recent | FolderKind::Meeting | FolderKind::Muted => return None,
             };
+            // Teams keeps favorite channels in the same folders as chats.
             let items: Vec<ChatItem> = folder
                 .conversation_ids
                 .iter()
-                .filter_map(|id| by_id.get(id.as_str()).copied())
-                .filter(|chat| placed.insert(chat.id.as_str()))
-                .map(|chat| chat_item(chat, input, Some(&folder.id)))
+                .filter_map(|id| {
+                    if let Some(chat) = by_id.get(id.as_str()).copied() {
+                        return placed
+                            .insert(chat.id.as_str())
+                            .then(|| chat_item(chat, input, Some(&folder.id)));
+                    }
+                    let (team, channel) = channels.get(id.as_str()).copied()?;
+                    placed
+                        .insert(channel.id.as_str())
+                        .then(|| channel_item(team, channel, &folder.id))
+                })
                 .collect();
             Some(section(folder.id.clone(), name, kind, items, input))
         })
@@ -823,6 +913,7 @@ mod tests {
     ) -> SectionInput<'a> {
         SectionInput {
             chats,
+            teams: &[],
             directory,
             collapsed,
             expanded_lists: &NO_EXPANDED,
@@ -961,6 +1052,86 @@ mod tests {
         }
     }
 
+    /// Teams keeps a favorite channel in the Favorites folder next to the chats; the folder
+    /// keeps its order, and a channel of a team the user left is dropped like a gone chat.
+    #[test]
+    fn a_channel_in_a_chat_folder_is_listed_in_its_place() {
+        let chats = vec![chat("a", "oneOnOne", false), chat("b", "oneOnOne", false)];
+        let teams = vec![with_unread(
+            team("it", false, &["wordle", "general"], &[]),
+            &["wordle"],
+        )];
+        let directory = sectioned_directory(
+            false,
+            vec![folder(
+                "fav",
+                FolderKind::Favorites,
+                &["a", "wordle", "gone", "b"],
+            )],
+        );
+        let collapsed = HashSet::new();
+        let sections = build_sections(&SectionInput {
+            teams: &teams,
+            ..input(&chats, &directory, &collapsed)
+        });
+        assert_eq!(item_ids(&sections[0]), ["a", "wordle", "b"]);
+        let channel = &sections[0].items[1];
+        assert_eq!(channel.team_id.as_deref(), Some("it"));
+        assert_eq!(channel.title, "wordle");
+        assert_eq!(
+            channel.preview,
+            Preview::Text {
+                prefix: None,
+                text: "it".into()
+            }
+        );
+        assert_eq!(channel.unread, Unread::Dot);
+        assert_eq!(sections[0].unread_chats, 1);
+        assert!(sections[0].items[0].team_id.is_none());
+        assert!(
+            sections
+                .iter()
+                .all(|section| section.kind == SectionKind::Favorites
+                    || !item_ids(section).contains(&"wordle")),
+            "the channel is not repeated under other chats"
+        );
+    }
+
+    /// A favorite channel with notifications off stays quiet, unless it holds a personal mention.
+    #[test]
+    fn a_muted_favorite_channel_counts_only_with_a_personal_mention() {
+        let muted = |personal: u32| {
+            let mut entry = with_mentions(
+                with_unread(team("it", false, &["wordle"], &[]), &["wordle"]),
+                &[("wordle", personal, 0, 0)],
+            );
+            entry.notifications.insert(
+                "wordle".to_owned(),
+                store::ChannelNotifications {
+                    level: ChannelNotificationLevel::Off,
+                    include_replies: false,
+                },
+            );
+            vec![entry]
+        };
+        let directory = sectioned_directory(
+            false,
+            vec![folder("fav", FolderKind::Favorites, &["wordle"])],
+        );
+        let collapsed = HashSet::new();
+        for (personal, counted) in [(0, 0), (1, 1)] {
+            let teams = muted(personal);
+            let sections = build_sections(&SectionInput {
+                teams: &teams,
+                ..input(&[], &directory, &collapsed)
+            });
+            assert_eq!(
+                sections[0].unread_chats, counted,
+                "{personal} personal mentions"
+            );
+        }
+    }
+
     fn with_unread(mut entry: SidebarTeam, unread_ids: &[&str]) -> SidebarTeam {
         for channel in &mut entry.channels {
             channel.unread = unread_ids.contains(&channel.id.as_str());
@@ -988,6 +1159,24 @@ mod tests {
                 highlighted: true,
             }
         );
+    }
+
+    #[test]
+    fn read_chats_are_muted_and_unread_ones_bold() {
+        let style = |weight, highlighted| NameStyle {
+            weight,
+            highlighted,
+        };
+        assert_eq!(chat_name_style(true, false), style(NameWeight::Bold, true));
+        assert_eq!(
+            chat_name_style(false, false),
+            style(NameWeight::Regular, false)
+        );
+        assert_eq!(
+            chat_name_style(false, true),
+            style(NameWeight::Regular, true)
+        );
+        assert_eq!(chat_name_style(true, true), style(NameWeight::Bold, true));
     }
 
     #[test]

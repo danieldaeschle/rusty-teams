@@ -1,6 +1,11 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use app_base::channel_files::DownloadSource;
 use app_base::format::Zone;
-use chrono::NaiveDate;
-use teams_core::ImageRef;
+use chrono::{DateTime, NaiveDate, Utc};
+use gpui_kit::{App, Window};
+use teams_core::{FileCard, ImageRef};
 
 use crate::format;
 use crate::rows::{MessageRow, Row};
@@ -15,12 +20,42 @@ pub struct GalleryItem {
     pub caption: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct ViewerRequest {
     pub conversation_id: String,
     pub conversation_title: String,
     pub items: Vec<GalleryItem>,
     pub index: usize,
+    /// Set when the only item is a picture file; the viewer downloads it itself.
+    pub file: Option<PictureFile>,
+}
+
+/// A picture stored in OneDrive or SharePoint. Its gallery item holds the thumbnail.
+#[derive(Clone)]
+pub struct PictureFile {
+    pub card: FileCard,
+    pub source: DownloadSource,
+    /// Saves the file to the Downloads folder.
+    pub download: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+/// A chat video clip that is already on disk, ready for the in-app player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoClipRequest {
+    pub path: PathBuf,
+    pub thumbnail_url: Option<String>,
+    pub conversation_title: String,
+    pub sender_id: Option<String>,
+    pub author: String,
+    pub time: String,
+    pub caption: String,
+    pub declared_size: Option<(u32, u32)>,
+}
+
+#[derive(Clone)]
+pub enum MediaViewerRequest {
+    Image(ViewerRequest),
+    Video(VideoClipRequest),
 }
 
 pub fn caption_of(row: &MessageRow) -> String {
@@ -34,11 +69,11 @@ pub fn caption_of(row: &MessageRow) -> String {
         .join(" ")
 }
 
-pub fn viewer_time_label(row: &MessageRow, today: NaiveDate, offset: impl Into<Zone>) -> String {
+pub fn viewer_time_label(time: DateTime<Utc>, today: NaiveDate, offset: impl Into<Zone>) -> String {
     let offset = offset.into();
-    let label = format::post_time_label(row.created_at, today, offset);
-    if offset.at(row.created_at).date_naive() == today {
-        format!("Today {label}")
+    let label = format::post_time_label(time, today, offset);
+    if offset.at(time).date_naive() == today {
+        app_base::ui_locale::tr_with("state.viewer.today_time", &[("time", &label)])
     } else {
         label
     }
@@ -55,7 +90,7 @@ pub fn collect_gallery(
         .filter(|message| !message.deleted)
         .flat_map(|message| {
             let caption = caption_of(message);
-            let time = viewer_time_label(message, today, offset);
+            let time = viewer_time_label(message.created_at, today, offset);
             let pictures = message
                 .images
                 .iter()
@@ -78,12 +113,39 @@ pub fn position_of(items: &[GalleryItem], message_key: &str, url: &str) -> Optio
         .position(|item| item.message_key == message_key && item.image.url == url)
 }
 
+/// What the video player shows around the clip `image` of message `message_key`, which is
+/// downloaded to `path`. `None` once the message is gone.
+pub fn video_clip_request(
+    rows: &[Row],
+    message_key: &str,
+    image: &ImageRef,
+    path: PathBuf,
+    conversation_title: String,
+    today: NaiveDate,
+    offset: impl Into<Zone>,
+) -> Option<VideoClipRequest> {
+    let message = rows
+        .iter()
+        .flat_map(Row::messages)
+        .find(|message| message.key == message_key && !message.deleted)?;
+    Some(VideoClipRequest {
+        path,
+        thumbnail_url: Some(image.url.clone()),
+        conversation_title,
+        sender_id: message.sender_id.clone(),
+        author: message.author.clone(),
+        time: viewer_time_label(message.created_at, today, offset),
+        caption: caption_of(message),
+        declared_size: image.width.zip(image.height),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::FixedOffset;
     use std::collections::HashMap;
 
-    use chrono::{TimeZone, Utc};
+    use chrono::TimeZone;
     use store::MessageRecord;
 
     use super::*;
@@ -181,6 +243,39 @@ mod tests {
     }
 
     #[test]
+    fn teams_gateway_clips_show_in_the_message_but_stay_out_of_the_gallery() {
+        let object = |id: &str, view: &str| {
+            format!("https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/{id}/views/{view}")
+        };
+        let body = format!(
+            r#"<img src="{}"><video src="{}" itemtype="http://schema.skype.com/AMSVideo"></video><img src="{}"><video src="{}" itemtype="http://schema.skype.com/AMSVideo"></video>"#,
+            object("p1", "imgo"),
+            object("c1", "video"),
+            object("p2", "imgo"),
+            object("c2", "video"),
+        );
+        let rows = rows(&[record("a", 7, &body)]);
+        let shown: Vec<&str> = rows
+            .iter()
+            .flat_map(Row::messages)
+            .flat_map(|message| &message.images)
+            .map(|image| image.url.as_str())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                object("p1", "imgo"),
+                object("c1", "thumbnail"),
+                object("p2", "imgo"),
+                object("c2", "thumbnail"),
+            ]
+        );
+        let items = collect_gallery(&rows, today(), offset());
+        let urls: Vec<&str> = items.iter().map(|item| item.image.url.as_str()).collect();
+        assert_eq!(urls, [object("p1", "imgo"), object("p2", "imgo")]);
+    }
+
+    #[test]
     fn position_matches_message_and_url() {
         let records = [
             record("a", 6, "<img src=\"https://x/one\">"),
@@ -190,5 +285,45 @@ mod tests {
         assert_eq!(position_of(&items, "b", "https://x/one"), Some(1));
         assert_eq!(position_of(&items, "a", "https://x/one"), Some(0));
         assert_eq!(position_of(&items, "a", "https://x/other"), None);
+    }
+
+    #[test]
+    fn a_clip_request_carries_its_message_details_and_poster() {
+        let mut deleted = record("d", 7, "<p>gone</p>");
+        deleted.deleted = true;
+        let rows = rows(&[record("a", 6, "<p>Watch   this</p>"), deleted]);
+        let clip = ImageRef {
+            id: "c1".into(),
+            url: "https://x/c1/thumbnail".into(),
+            width: Some(720),
+            height: Some(1280),
+            alt: None,
+        };
+        let request = |key: &str| {
+            video_clip_request(
+                &rows,
+                key,
+                &clip,
+                PathBuf::from("/cache/c1"),
+                "Design".into(),
+                today(),
+                offset(),
+            )
+        };
+        assert_eq!(
+            request("a"),
+            Some(VideoClipRequest {
+                path: PathBuf::from("/cache/c1"),
+                thumbnail_url: Some("https://x/c1/thumbnail".into()),
+                conversation_title: "Design".into(),
+                sender_id: Some("u".into()),
+                author: "Mara".into(),
+                time: "Yesterday 13:40".into(),
+                caption: "Watch this".into(),
+                declared_size: Some((720, 1280)),
+            })
+        );
+        assert_eq!(request("d"), None);
+        assert_eq!(request("missing"), None);
     }
 }

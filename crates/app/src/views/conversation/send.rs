@@ -94,7 +94,7 @@ impl ConversationView {
             author: record
                 .sender_name
                 .clone()
-                .unwrap_or_else(|| "Unknown".to_owned()),
+                .unwrap_or_else(|| crate::i18n::tr("common.unknown")),
             excerpt: reply_excerpt(&record),
         };
         Some((record, preview))
@@ -123,6 +123,64 @@ impl ConversationView {
             composer.set_reply(Some(preview), cx);
             composer.focus(window, cx);
         });
+    }
+    /// Right-click reply: on the message already quoted it drops the quote and keeps the text, on any other
+    /// message it quotes that one instead. During an edit the composer shows the edit, not a quote, so a
+    /// right-click always ends the edit (the draft from before it comes back) and quotes the message.
+    pub(super) fn toggle_reply(
+        &mut self,
+        message_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let composer = if self.in_feed() {
+            self.reply_composer
+                .clone()
+                .filter(|_| self.reply_root.is_some())
+        } else {
+            Some(self.composer.clone())
+        };
+        let drops_quote = composer.as_ref().is_some_and(|composer| {
+            let composer = composer.read(cx);
+            right_click_drops_quote(
+                composer.reply_target_id(),
+                composer.is_editing(),
+                message_id,
+            )
+        });
+        match composer {
+            Some(composer) if drops_quote => {
+                composer.update(cx, |composer, cx| composer.set_reply(None, cx));
+            }
+            _ => self.begin_reply(message_id, window, cx),
+        }
+    }
+    /// Escape in the chat composer drops the quote and keeps the text, as in Teams. It comes last: the composer's own
+    /// popups, an edit, forward selection and the view's Escape (feed reply box, new post, thread view) take it
+    /// first. While an IME is composing, Escape belongs to the IME (it cancels the candidate) and the quote stays.
+    pub(super) fn drop_reply_on_escape(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.in_feed() {
+            return false;
+        }
+        let composer = self.composer.clone();
+        let quoted = {
+            let composer = composer.read(cx);
+            composer.reply_target_id().is_some()
+                && !composer.is_editing()
+                && composer.has_focus(window, cx)
+        };
+        quoted
+            && composer.update(cx, |composer, cx| {
+                let composing = composer.is_composing(window, cx);
+                if !composing {
+                    composer.set_reply(None, cx);
+                }
+                !composing
+            })
     }
     pub(super) fn clear_pending(&mut self) {
         self.pending.clear();
@@ -227,7 +285,7 @@ impl ConversationView {
         };
         if mode.read_only || mode.demo {
             self.restore_unsent(
-                "Read-only mode: nothing was sent",
+                &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
                 &outgoing,
                 reply_root.as_deref(),
                 window,
@@ -238,7 +296,7 @@ impl ConversationView {
         if engine.is_none() && !personal_ready {
             self.discard_outbox_row(&id, cx);
             self.restore_unsent(
-                "Not connected yet: nothing was sent",
+                &crate::i18n::tr("conversation.notice.not_connected_nothing_sent"),
                 &outgoing,
                 reply_root.as_deref(),
                 window,
@@ -270,8 +328,13 @@ impl ConversationView {
         self.rebuild(false, cx);
         if self.in_feed() {
             if thread_root_id.is_none() {
-                self.scroller
-                    .update(cx, |scroller, cx| scroller.scroll_to_item(0, cx));
+                if self.feed_newest_first(cx) {
+                    self.scroller
+                        .update(cx, |scroller, cx| scroller.scroll_to_item(0, cx));
+                } else {
+                    self.scroller
+                        .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+                }
             }
         } else {
             self.scroller
@@ -301,11 +364,11 @@ impl ConversationView {
                 )
                 .await
             });
+            let (app, conversation) = (self.app.clone(), refresh_conversation.clone());
             cx.spawn_in(window, async move |this, cx| {
                 let result = receiver.await;
                 let accepted = matches!(result, Ok(Ok(_)));
-                this.update(cx, |this, cx| this.finish_send(&id, result, cx))
-                    .ok();
+                settle_send(&this, &app, &id, conversation, result, cx);
                 if !accepted {
                     return;
                 }
@@ -332,6 +395,7 @@ impl ConversationView {
             return;
         };
 
+        let (app, conversation) = (self.app.clone(), conversation_id.clone());
         let receiver = runtime::spawn(async move {
             deliver(
                 &engine,
@@ -344,8 +408,7 @@ impl ConversationView {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.await;
-            this.update(cx, |this, cx| this.finish_send(&id, result, cx))
-                .ok();
+            settle_send(&this, &app, &id, conversation, result, cx);
         })
         .detach();
     }
@@ -413,7 +476,13 @@ impl ConversationView {
             (draft.chips().to_vec(), topic)
         };
         if recipients.is_empty() {
-            self.restore_unsent("Add at least one person first", &outgoing, None, window, cx);
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.add_person"),
+                &outgoing,
+                None,
+                window,
+                cx,
+            );
             self.draft
                 .update(cx, |draft, cx| draft.focus_query(window, cx));
             return;
@@ -423,14 +492,20 @@ impl ConversationView {
             .iter()
             .any(|row| matches!(row.delivery, Delivery::Sending))
         {
-            self.restore_unsent("Still creating the chat", &outgoing, None, window, cx);
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.still_creating"),
+                &outgoing,
+                None,
+                window,
+                cx,
+            );
             return;
         }
         let state = self.app.read(cx);
         let (mode, engine) = (state.mode, state.engine.clone());
         if mode.read_only {
             self.restore_unsent(
-                "Read-only mode: nothing was sent",
+                &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
                 &outgoing,
                 None,
                 window,
@@ -440,7 +515,7 @@ impl ConversationView {
         }
         if mode.demo && outgoing.has_attachments() {
             self.restore_unsent(
-                "Read-only mode: nothing was sent",
+                &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
                 &outgoing,
                 None,
                 window,
@@ -454,7 +529,7 @@ impl ConversationView {
         }
         let Some(engine) = engine else {
             self.restore_unsent(
-                "Not connected yet: nothing was sent",
+                &crate::i18n::tr("conversation.notice.not_connected_nothing_sent"),
                 &outgoing,
                 None,
                 window,
@@ -539,14 +614,11 @@ impl ConversationView {
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error.unwrap_or_default());
                 }
-                self.draft_error = Some(
-                    if created.is_some() {
-                        "Couldn't send the message."
-                    } else {
-                        "Couldn't create the chat."
-                    }
-                    .to_owned(),
-                );
+                self.draft_error = Some(if created.is_some() {
+                    crate::i18n::tr("conversation.notice.send_failed")
+                } else {
+                    crate::i18n::tr("conversation.notice.create_failed")
+                });
                 self.rebuild(false, cx);
             }
         }
@@ -609,14 +681,26 @@ impl ConversationView {
             scheduled: None,
             post,
         };
-        let mentions = if in_chat {
-            teams_core::user_mention_inputs(&record)
+        let (draft, mentions) = if !in_chat && record.reply_to_id.is_some() {
+            teams_core::Draft::from_spans_with_user_mentions(
+                &teams_core::message_spans(&record),
+                &teams_core::mentions(&record),
+            )
+        } else if in_chat {
+            (
+                message_draft(&record),
+                teams_core::user_mention_inputs(&record),
+            )
         } else {
-            Vec::new()
+            let spans: Vec<_> = teams_core::message_spans(&record)
+                .into_iter()
+                .filter(|span| !matches!(span, teams_core::Span::Quote { .. }))
+                .collect();
+            teams_core::Draft::from_spans_with_user_mentions(&spans, &teams_core::mentions(&record))
         };
         let draft = Outgoing {
             banner: None,
-            draft: message_draft(&record),
+            draft,
             subject: record.subject.clone().filter(|_| post),
             mentions,
             reply: None,
@@ -666,22 +750,9 @@ impl ConversationView {
             .post
             .then(|| outgoing.subject.clone().unwrap_or_default());
         let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
-        if mode.demo {
-            if let Some(mut record) = self.own_record(&edit.message_id, cx) {
-                record.body_html = outgoing.html();
-                record.edited_at = Some(Utc::now());
-                record.subject = edited_subject(record.subject, subject.as_deref());
-                let _ = store.upsert_messages(std::slice::from_ref(&record));
-                if record.subject.is_none() {
-                    let _ = store.clear_message_subject(&conversation_id, &record.message_id);
-                }
-                self.rebuild(false, cx);
-            }
-            return;
-        }
         let engine = engine.filter(|_| !mode.read_only);
-        if engine.is_none() && personal_session.is_none() {
-            self.notice = Some("Read-only mode: edit not saved".to_owned());
+        if !mode.demo && engine.is_none() && personal_session.is_none() {
+            self.notice = Some(crate::i18n::tr("conversation.notice.read_only_edit"));
             self.show_main_composer(cx);
             self.composer
                 .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
@@ -689,8 +760,13 @@ impl ConversationView {
             return;
         }
         let original = self.own_record(&edit.message_id, cx);
+        let preserved = original
+            .as_ref()
+            .map(teams_core::edit_preserved)
+            .unwrap_or_default();
+        let text_html = outgoing.html();
         if let Some(mut record) = original.clone() {
-            record.body_html = outgoing.html();
+            record.body_html = preserved.wrap_body_html(&text_html);
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
             let _ = store.upsert_messages(std::slice::from_ref(&record));
@@ -698,10 +774,14 @@ impl ConversationView {
                 let _ = store.clear_message_subject(&conversation_id, &record.message_id);
             }
         }
+        if mode.demo {
+            self.rebuild(false, cx);
+            return;
+        }
         let message_id = edit.message_id.clone();
         self.saving_edits.insert(message_id.clone());
         self.rebuild(false, cx);
-        let sent = outgoing.clone();
+        let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
@@ -709,8 +789,8 @@ impl ConversationView {
                     .edit_post_html(
                         &conversation_id,
                         &edit.message_id,
-                        &sent.html(),
-                        &sent.mentions,
+                        &text_html,
+                        &mentions,
                         subject.as_deref(),
                     )
                     .await
@@ -718,11 +798,13 @@ impl ConversationView {
             } else {
                 let session = personal_session.expect("personal session");
                 let messages = chatsvc::personal::messages(&session);
-                chatsvc::personal::edit_html(
+                let (personal_html, qtd_msgs) = personal_edit_html(&preserved, &text_html);
+                chatsvc::personal::edit_html_with_quotes(
                     &messages,
                     &conversation_id,
                     &edit.message_id,
-                    &sent.html(),
+                    &personal_html,
+                    qtd_msgs.as_deref(),
                 )
                 .await
                 .map_err(|error| error.to_string())
@@ -742,18 +824,18 @@ impl ConversationView {
                 this.rebuild(false, cx);
                 let same_chat = this.conversation_id().as_deref() == Some(&*edited_conversation);
                 if failed && !same_chat {
-                    this.notice = Some("Edit failed".to_owned());
+                    this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
                     cx.notify();
                 } else if failed {
                     this.show_main_composer(cx);
                     if !this.composer.read(cx).is_editing() {
                         this.notice =
-                            Some("Edit failed: your text is back in the composer".to_owned());
+                            Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
                         this.composer.update(cx, |composer, cx| {
                             composer.begin_edit(outgoing.clone(), window, cx)
                         });
                     } else {
-                        this.notice = Some("Edit failed".to_owned());
+                        this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
                     }
                     cx.notify();
                 }
@@ -785,7 +867,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if matches!(result, Ok(Ok(Delivered::WithoutBanner))) {
-            self.notice = Some(POSTED_WITHOUT_BANNER.to_owned());
+            self.notice = Some(tr("conversation.notice.posted_without_banner"));
         }
         if let Ok(Ok(Delivered::Complete {
             message_id: Some(message_id),
@@ -810,7 +892,10 @@ impl ConversationView {
                 store.mark_outbox_failed(key, &error).ok();
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error.clone());
-                    self.notice = Some(format!("Not sent: {error}"));
+                    self.notice = Some(crate::i18n::tr_with(
+                        "conversation.notice.not_sent",
+                        &[("error", &error)],
+                    ));
                 }
             }
         }
@@ -837,5 +922,246 @@ fn edited_subject(stored: Option<String>, edited: Option<&str>) -> Option<String
     match edited {
         Some(subject) => Some(subject.trim().to_owned()).filter(|subject| !subject.is_empty()),
         None => stored,
+    }
+}
+
+fn personal_edit_html(
+    preserved: &teams_core::EditPreserved,
+    text_html: &str,
+) -> (String, Option<String>) {
+    let (mut html, quoted) =
+        teams_core::chatsvc_kept_html(&preserved.kept, &preserved.quote_html, "8:live:");
+    html.push_str(text_html);
+    html.push_str(&preserved.images_html);
+    (html, quoted)
+}
+
+/// Whether a right-click on `clicked` drops the composer's quote instead of quoting it: only when that very
+/// message is quoted and no edit is in progress.
+fn right_click_drops_quote(quoted: Option<&str>, editing: bool, clicked: &str) -> bool {
+    !editing && quoted == Some(clicked)
+}
+
+type SendResult = Result<teams_core::Result<Delivered>, tokio::sync::oneshot::error::RecvError>;
+
+/// Hands the result to the conversation, or settles the outbox row itself when the conversation is
+/// gone: on Linux closing into the tray drops the window, and a reply still on its way would
+/// otherwise leave the row sending, shown again as unsent next to the delivered message.
+fn settle_send(
+    this: &WeakEntity<ConversationView>,
+    app: &Entity<AppState>,
+    id: &str,
+    conversation_id: String,
+    result: SendResult,
+    cx: &mut AsyncWindowContext,
+) {
+    let mut result = Some(result);
+    let handed = this.update(cx, |this, cx| {
+        if let Some(result) = result.take() {
+            this.finish_send(id, result, cx);
+        }
+    });
+    let Some(result) = result.filter(|_| handed.is_err()) else {
+        return;
+    };
+    settle_outbox_row(app, id, conversation_id, result, cx);
+}
+
+fn settle_outbox_row(
+    app: &Entity<AppState>,
+    id: &str,
+    conversation_id: String,
+    result: SendResult,
+    cx: &mut impl AppContext,
+) {
+    app.update(cx, |state, cx| {
+        match result {
+            Ok(Ok(_)) => state.store.delete_outbox(id).ok(),
+            Ok(Err(error)) => state
+                .store
+                .mark_outbox_failed(id, &short_error(&error))
+                .ok(),
+            Err(error) => state
+                .store
+                .mark_outbox_failed(id, &short_error(&error))
+                .ok(),
+        };
+        state.outbox_changed(conversation_id, cx);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chrono::Utc;
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use store::{OutboxRecord, OutboxState, OutboxTarget, Store};
+
+    use super::{Delivered, personal_edit_html, right_click_drops_quote, settle_outbox_row};
+    use crate::app_state::{AppState, Mode};
+
+    #[test]
+    fn personal_reply_edits_keep_one_quote_locally_and_on_the_wire() {
+        let inline = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"><strong itemprop="mri" itemid="8:live:ada">Ada</strong><p itemprop="preview">hi</p></blockquote>"#;
+        let reference = r#"[{"content_type":"messageReference","id":"42","content":"{\"messageId\":\"42\",\"messagePreview\":\"hi\",\"messageSender\":{\"user\":{\"id\":\"ada\",\"displayName\":\"Ada\"}}}","quote":{"message_id":"42","preview":"hi","sender_name":"Ada"}}]"#;
+        for (body, attachments) in [
+            (inline, "[]"),
+            (r#"<attachment id="42"></attachment>"#, reference),
+        ] {
+            let mut record = store::MessageRecord {
+                body_html: format!("{body}old"),
+                attachments_json: attachments.into(),
+                ..Default::default()
+            };
+            let preserved = teams_core::edit_preserved(&record);
+            record.body_html = preserved.wrap_body_html("changed");
+            assert_eq!(
+                teams_core::message_spans(&record)
+                    .iter()
+                    .filter(|span| matches!(span, teams_core::Span::Quote { .. }))
+                    .count(),
+                1
+            );
+            let (html, quoted) = personal_edit_html(&preserved, "changed");
+            assert!(html.ends_with("</blockquote>changed"));
+            assert!(html.contains("itemid=\"8:live:ada\""));
+            assert!(!html.contains("<attachment"));
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&quoted.unwrap()).unwrap(),
+                serde_json::json!([{"messageId":"42","sender":"8:live:ada","time":42}])
+            );
+        }
+    }
+
+    #[test]
+    fn an_edited_personal_message_keeps_its_pictures_once() {
+        let picture = r#"<img src="https://us-api.asm.skype.com/v1/objects/0-a/views/imgo">"#;
+        let emoji = r#"<img itemtype="http://schema.skype.com/Emoji" src="https://x/smile.png">"#;
+        let mut record = store::MessageRecord {
+            body_html: format!("<p>before {emoji}</p><p>{picture}</p>"),
+            ..Default::default()
+        };
+        for text in ["<p>after</p>", "<p>again</p>"] {
+            let (html, quoted) = personal_edit_html(&teams_core::edit_preserved(&record), text);
+            assert_eq!(quoted, None);
+            record.body_html = html;
+            assert!(record.body_html.starts_with(text));
+            assert_eq!(record.body_html.matches("/views/imgo").count(), 1);
+            assert!(!record.body_html.contains("smile.png"));
+        }
+        assert_eq!(
+            personal_edit_html(&Default::default(), "<p>x</p>").0,
+            "<p>x</p>"
+        );
+    }
+
+    #[test]
+    fn an_edited_personal_quote_reply_keeps_its_quote_and_pictures_once() {
+        let quote = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="170"><strong itemprop="mri">Bob Sample</strong><p itemprop="preview">original</p></blockquote>"#;
+        let picture =
+            r#"<p><img src="https://us-api.asm.skype.com/v1/objects/0-a/views/imgo"></p>"#;
+        let mut record = store::MessageRecord {
+            body_html: format!("{quote}<p>before</p>{picture}"),
+            ..Default::default()
+        };
+        for text in ["<p>after</p>", "<p>again</p>"] {
+            let (html, quoted) = personal_edit_html(&teams_core::edit_preserved(&record), text);
+            assert!(quoted.is_some());
+            record.body_html = html;
+            assert!(record.body_html.starts_with("<blockquote"));
+            assert!(record.body_html.contains(r#"itemid="170""#));
+            assert!(record.body_html.contains("original"));
+            assert!(record.body_html.contains(text));
+            assert!(!record.body_html.contains("before"));
+            assert_eq!(record.body_html.matches("<blockquote").count(), 1);
+            assert_eq!(record.body_html.matches("/views/imgo").count(), 1);
+        }
+    }
+
+    #[test]
+    fn an_edited_synced_personal_quote_reply_keeps_its_quote() {
+        let record = store::MessageRecord {
+            body_html: r#"<attachment id="170"></attachment><p>before</p>"#.into(),
+            attachments_json: r#"[{"content_type":"messageReference","id":"170","content":"{\"messageId\":\"170\",\"messagePreview\":\"original\"}","quote":{"message_id":"170","preview":"original","sender_name":"Bob Sample"}}]"#.into(),
+            ..Default::default()
+        };
+        let (html, quoted) =
+            personal_edit_html(&teams_core::edit_preserved(&record), "<p>after</p>");
+        assert!(quoted.is_some());
+        assert!(html.starts_with("<blockquote"));
+        assert!(html.contains(r#"itemid="170""#));
+        assert!(html.contains("Bob Sample"));
+        assert!(html.contains("original"));
+        assert!(html.contains("<p>after</p>"));
+        assert!(!html.contains("<attachment"));
+    }
+
+    #[test]
+    fn an_edited_personal_message_keeps_its_video_clip_once() {
+        let clip = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-clip/views/video";
+        let video = format!(
+            r#"<video src="{clip}" itemscope="" itemtype="http://schema.skype.com/AMSVideo"></video>"#
+        );
+        let mut record = store::MessageRecord {
+            body_html: format!("<p>before</p><p>{video}</p>"),
+            ..Default::default()
+        };
+        for text in ["<p>after</p>", "<p>again</p>"] {
+            let (html, quoted) = personal_edit_html(&teams_core::edit_preserved(&record), text);
+            assert_eq!(quoted, None);
+            record.body_html = html;
+            assert!(record.body_html.starts_with(text));
+            assert_eq!(record.body_html.matches(clip).count(), 1);
+            assert_eq!(record.body_html.matches("<video").count(), 1);
+        }
+    }
+
+    /// The conversation that sent it is gone: the reply still clears or fails the row, so it does
+    /// not come back as unsent next to the delivered message.
+    #[gpui_kit::test]
+    fn a_reply_settles_the_outbox_row_without_its_conversation(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let row = |id: &str| OutboxRecord {
+            id: id.to_owned(),
+            conversation_id: "19:chat".to_owned(),
+            target: OutboxTarget::Flat,
+            thread_root_id: None,
+            payload: "{}".to_owned(),
+            images: Vec::new(),
+            state: OutboxState::Sending,
+            last_error: None,
+            created_at: Utc::now(),
+        };
+        store.put_outbox(&row("sent")).unwrap();
+        store.put_outbox(&row("refused")).unwrap();
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        let delivered = Ok(Ok(Delivered::Complete { message_id: None }));
+        settle_outbox_row(&app, "sent", "19:chat".to_owned(), delivered, cx);
+        let refused = Ok(Err(teams_core::Error::Unsupported("refused")));
+        settle_outbox_row(&app, "refused", "19:chat".to_owned(), refused, cx);
+        let left = store.outbox_for_conversation("19:chat").unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            (left[0].id.as_str(), left[0].state),
+            ("refused", OutboxState::Failed)
+        );
+    }
+
+    #[test]
+    fn right_click_on_the_quoted_message_drops_the_quote() {
+        assert!(right_click_drops_quote(Some("a"), false, "a"));
+    }
+
+    #[test]
+    fn right_click_on_another_message_or_without_a_quote_quotes_it() {
+        assert!(!right_click_drops_quote(Some("a"), false, "b"));
+        assert!(!right_click_drops_quote(None, false, "a"));
+    }
+
+    #[test]
+    fn right_click_during_an_edit_always_quotes() {
+        assert!(!right_click_drops_quote(Some("a"), true, "a"));
+        assert!(!right_click_drops_quote(None, true, "a"));
     }
 }

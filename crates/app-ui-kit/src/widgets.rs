@@ -228,13 +228,3 @@ pub fn unread_marker(unread: Unread, muted: bool) -> Option<Div> {
         Unread::Count(count) => Some(count_badge(count, muted)),
     }
 }
-
-const SMILE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg>"#;
-
-#[allow(dead_code)]
-pub fn smile_icon(size: f32, color: Hsla) -> Icon {
-    Icon::default()
-        .data(SMILE_SVG)
-        .size(px(size))
-        .text_color(color)
-}

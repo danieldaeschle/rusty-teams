@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,16 +16,20 @@ use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_lab
 use crate::i18n::{tr, tr_with};
 use crate::render::render_blocks;
 use crate::theme;
-use crate::views::attachment_tray::{Classification, OutgoingImage, classify, inline_image};
+use crate::views::attachment_tray::{
+    Classification, Destination, OutgoingImage, classify, inline_image,
+};
 use crate::views::composer::{Outgoing, ReplyPreview};
 use crate::views::widgets::icon;
 
 const CARD_MARGIN_X: f32 = 20.;
-const CARD_MARGIN_BOTTOM: f32 = 8.;
+pub const CARD_MARGIN_BOTTOM: f32 = 8.;
 const CARD_PADDING: f32 = 12.;
 const CARD_RADIUS: f32 = 10.;
 const CARD_GAP: f32 = 8.;
 const BUTTON_HEIGHT: f32 = 28.;
+const SLIM_BAR_INSET: f32 = 6.;
+pub const SLIM_BAR_HEIGHT: f32 = BUTTON_HEIGHT + 2. * SLIM_BAR_INSET;
 const BUTTON_RADIUS: f32 = 7.;
 const BODY_LINE_HEIGHT: f32 = 20.;
 const BODY_MAX_LINES: f32 = 12.;
@@ -45,10 +51,22 @@ pub struct CardActions {
     pub edit: CardAction,
     pub discard: CardAction,
     pub allow: AllowAction,
+    pub request_changes: CardAction,
+}
+
+/// The open "Request changes" field under a draft.
+pub struct FeedbackField {
+    pub input: Entity<InputState>,
+    pub submit: CardAction,
+    pub cancel: CardAction,
 }
 
 pub const FREE_WRITING_CHOICES: [u32; 3] = [15, 60, 240];
 pub const FREE_WRITING_BAR: &str = "shell/islands/main/free-writing-bar";
+pub const REVISION_BAR: &str = "shell/islands/main/revision-bar";
+const REVISION_ORIGINAL_MAX_HEIGHT: f32 = 120.;
+/// Share of the window a draft card may take; the draft text is clipped first.
+pub const MAX_HEIGHT_SHARE: f32 = 0.6;
 
 pub fn free_writing_choices(asked: u32) -> Vec<u32> {
     let mut choices: Vec<u32> = FREE_WRITING_CHOICES.to_vec();
@@ -60,82 +78,103 @@ pub fn free_writing_choices(asked: u32) -> Vec<u32> {
 }
 
 pub fn duration_label(minutes: u32) -> String {
+    let (hours, rest) = ((minutes / 60).to_string(), (minutes % 60).to_string());
     match (minutes / 60, minutes % 60) {
-        (0, rest) => format!("{rest} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, rest) => format!("{hours} h {rest} min"),
+        (0, _) => tr_with("proposal.duration_minutes", &[("minutes", &rest)]),
+        (_, 0) => tr_with("proposal.duration_hours", &[("hours", &hours)]),
+        _ => tr_with(
+            "proposal.duration_hours_minutes",
+            &[("hours", &hours), ("minutes", &rest)],
+        ),
     }
 }
 
-fn free_writing_row(entry: &ProposalEntry, allow: AllowAction) -> Option<Div> {
-    let ask = entry.proposal.free_writing_ask.as_ref()?;
+struct FreeWritingOffer {
+    asked: Option<Div>,
+    chips: Div,
+}
+
+fn free_writing_offer(
+    entry: &ProposalEntry,
+    allow: AllowAction,
+    cx: &App,
+) -> Option<FreeWritingOffer> {
+    let ask = entry.proposal.free_writing_ask.as_ref();
+    if ask.is_none() && crate::agent_api::grant_holder(&entry.proposal, cx).is_none() {
+        return None;
+    }
     let agent = agent_label(entry.proposal.agent.as_deref());
-    let chips = free_writing_choices(ask.minutes)
-        .into_iter()
-        .map(|minutes| {
-            let allow = allow.clone();
-            div()
-                .id(ElementId::Name(format!("proposal-allow-{minutes}").into()))
-                .h(px(BUTTON_HEIGHT))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .rounded(px(BUTTON_RADIUS))
-                .cursor_pointer()
-                .text_size(px(12.))
-                .bg(theme::surface_raised())
-                .text_color(theme::text())
-                .hover(|chip| chip.opacity(0.85))
-                .child(duration_label(minutes))
-                .on_click(move |_, window, cx| allow(minutes, window, cx))
-        });
-    let reason = (!ask.reason.is_empty())
-        .then(|| format!(": {}", ask.reason))
-        .unwrap_or_default();
-    Some(
-        v_flex()
-            .w_full()
+    let choices = ask.map_or(FREE_WRITING_CHOICES.to_vec(), |ask| {
+        free_writing_choices(ask.minutes)
+    });
+    let chips = choices.into_iter().map(|minutes| {
+        let allow = allow.clone();
+        div()
+            .id(ElementId::Name(format!("proposal-allow-{minutes}").into()))
+            .h(px(BUTTON_HEIGHT))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(BUTTON_RADIUS))
+            .cursor_pointer()
+            .text_size(px(12.))
+            .bg(theme::surface_raised())
+            .text_color(theme::text())
+            .hover(|chip| chip.opacity(0.85))
+            .child(duration_label(minutes))
+            .on_click(move |_, window, cx| allow(minutes, window, cx))
+    });
+    let asked = ask.map(|ask| {
+        let duration = duration_label(ask.minutes);
+        let text = if ask.reason.is_empty() {
+            tr_with(
+                "proposal.free_writing_request",
+                &[("agent", agent), ("duration", &duration)],
+            )
+        } else {
+            tr_with(
+                "proposal.free_writing_request_reason",
+                &[
+                    ("agent", agent),
+                    ("duration", &duration),
+                    ("reason", &ask.reason),
+                ],
+            )
+        };
+        div()
+            .text_size(px(12.))
+            .text_color(theme::text_muted())
+            .child(text)
+    });
+    Some(FreeWritingOffer {
+        asked,
+        chips: h_flex()
+            .ml_auto()
+            .items_center()
             .gap(px(6.))
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(theme::text_muted())
-                    .child(format!(
-                        "{agent} asks to keep writing here without review for {}{reason}",
-                        duration_label(ask.minutes)
-                    )),
+                    .text_color(theme::text_soft())
+                    .child(tr("proposal.send_and_allow")),
             )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme::text_soft())
-                            .child(tr("proposal.send_and_allow")),
-                    )
-                    .children(chips),
-            ),
-    )
+            .children(chips),
+    })
 }
 
-pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> Div {
-    let until = until
-        .with_timezone(&chrono::Local)
-        .format(crate::format::clock_format());
+fn slim_bar(selector: &'static str, text: String) -> Div {
     h_flex()
         .flex_none()
         .mx(px(CARD_MARGIN_X))
         .mb(px(CARD_MARGIN_BOTTOM))
-        .px(px(CARD_PADDING))
-        .h(px(BUTTON_HEIGHT + CARD_GAP))
+        .pl(px(CARD_PADDING))
+        .pr(px(SLIM_BAR_INSET))
+        .h(px(SLIM_BAR_HEIGHT))
         .gap(px(CARD_GAP))
         .items_center()
         .rounded(px(CARD_RADIUS))
         .bg(theme::row_hover())
-        .debug_selector(|| FREE_WRITING_BAR.into())
+        .debug_selector(move || selector.into())
         .child(
             div()
                 .flex_1()
@@ -143,35 +182,123 @@ pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> 
                 .truncate()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child(tr_with(
-                    "proposal.free_writing",
-                    &[("agent", agent), ("time", &until.to_string())],
-                )),
+                .child(text),
         )
+}
+
+pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> Div {
+    let until = crate::format::clock_label(&until.with_timezone(&chrono::Local));
+    slim_bar(
+        FREE_WRITING_BAR,
+        tr_with(
+            "proposal.free_writing",
+            &[("agent", agent), ("time", &until)],
+        ),
+    )
+    .child(card_button(
+        "free-writing-stop",
+        tr("common.stop"),
+        theme::surface_raised(),
+        theme::text(),
+        stop,
+    ))
+}
+
+pub fn revision_bar(agent: &str, original: &str, feedback: &str, dismiss: CardAction) -> Div {
+    let original = original.to_owned();
+    v_flex()
+        .flex_none()
+        .mx(px(CARD_MARGIN_X))
+        .mb(px(CARD_MARGIN_BOTTOM))
+        .p(px(CARD_PADDING))
+        .gap(px(4.))
+        .rounded(px(CARD_RADIUS))
+        .bg(theme::row_hover())
+        .debug_selector(|| REVISION_BAR.into())
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(CARD_GAP))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr_with(
+                            "proposal.revision_waiting",
+                            &[("agent", agent), ("feedback", feedback)],
+                        )),
+                )
+                .child(dismiss_button(dismiss)),
+        )
+        .child(
+            div()
+                .w_full()
+                .max_h(px(REVISION_ORIGINAL_MAX_HEIGHT))
+                .overflow_hidden()
+                .text_size(px(14.))
+                .text_color(theme::text())
+                .opacity(0.6)
+                .child(original),
+        )
+}
+
+fn dismiss_button(dismiss: CardAction) -> Stateful<Div> {
+    div()
+        .id("revision-dismiss")
+        .size(px(BUTTON_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(BUTTON_RADIUS))
+        .cursor_pointer()
+        .hover(|button| button.bg(theme::surface_raised()))
+        .child(icon(IconName::Close, 14., theme::text_muted()))
+        .on_click(move |_, window, cx| dismiss(window, cx))
+}
+
+fn feedback_row(field: &FeedbackField, agent: &str) -> Div {
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(8.))
+        .debug_selector(|| PROPOSAL_BUTTONS.into())
+        .child(div().flex_1().min_w_0().child(Input::new(&field.input)))
         .child(card_button(
-            "free-writing-stop",
-            tr("common.stop"),
+            "proposal-feedback-send",
+            tr_with("proposal.send_feedback", &[("agent", agent)]),
+            theme::accent(),
+            theme::on_accent(),
+            field.submit.clone(),
+        ))
+        .child(card_button(
+            "proposal-feedback-cancel",
+            tr("common.cancel"),
             theme::surface_raised(),
             theme::text(),
-            stop,
+            field.cancel.clone(),
         ))
 }
 
 fn open_session_available(session_id: &str, cx: &App) -> bool {
-    crate::agents::has_session(session_id, cx)
+    crate::agents::can_open_session(session_id, cx)
 }
 
 fn open_session(session_id: &str, _window: &mut Window, cx: &mut App) {
     crate::agents::open_session(session_id, cx);
 }
 
-fn inline_flags(pictures: &[ProposalPicture]) -> Vec<bool> {
+fn inline_flags(pictures: &[ProposalPicture], destination: Destination) -> Vec<bool> {
     let mut inline_used = 0;
     pictures
         .iter()
         .map(|picture| {
             let inline = matches!(
-                classify(&picture.name, &picture.bytes, inline_used),
+                classify(&picture.name, &picture.bytes, inline_used, destination),
                 Classification::Inline(_)
             );
             if inline {
@@ -182,8 +309,8 @@ fn inline_flags(pictures: &[ProposalPicture]) -> Vec<bool> {
         .collect()
 }
 
-pub fn needs_upload(entry: &ProposalEntry) -> bool {
-    inline_flags(&entry.images).contains(&false)
+pub fn needs_upload(entry: &ProposalEntry, destination: Destination) -> bool {
+    inline_flags(&entry.images, destination).contains(&false)
 }
 
 pub fn picture_files(entry: &ProposalEntry) -> Vec<(String, Vec<u8>)> {
@@ -194,9 +321,22 @@ pub fn picture_files(entry: &ProposalEntry) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
+pub fn mentions(entry: &ProposalEntry) -> Vec<MentionInput> {
+    entry
+        .proposal
+        .mentions
+        .iter()
+        .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
+        .collect()
+}
+
 /// Carries only the images the composer would send inline; `needs_upload` tells when others are left.
-pub fn outgoing_for(entry: &ProposalEntry, reply: Option<ReplyPreview>) -> Outgoing {
-    let flags = inline_flags(&entry.images);
+pub fn outgoing_for(
+    entry: &ProposalEntry,
+    reply: Option<ReplyPreview>,
+    destination: Destination,
+) -> Outgoing {
+    let flags = inline_flags(&entry.images, destination);
     let images: Vec<OutgoingImage> = entry
         .images
         .iter()
@@ -214,12 +354,7 @@ pub fn outgoing_for(entry: &ProposalEntry, reply: Option<ReplyPreview>) -> Outgo
         banner: None,
         draft: Draft::from_markdown(&markdown),
         subject: entry.proposal.subject.clone(),
-        mentions: entry
-            .proposal
-            .mentions
-            .iter()
-            .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
-            .collect(),
+        mentions: mentions(entry),
         reply,
         edit: None,
         images,
@@ -323,12 +458,7 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
                 "proposal.outdated",
                 &[
                     ("agent", &agent),
-                    (
-                        "time",
-                        &answered_at
-                            .format(crate::format::clock_format())
-                            .to_string(),
-                    ),
+                    ("time", &crate::format::clock_label(answered_at)),
                 ],
             ),
             theme::text_muted(),
@@ -346,6 +476,7 @@ pub fn render(
     entry: &ProposalEntry,
     quote: Option<String>,
     actions: CardActions,
+    feedback: Option<&FeedbackField>,
     now: DateTime<Utc>,
     cx: &App,
 ) -> Div {
@@ -398,7 +529,7 @@ pub fn render(
             .border_color(theme::border_strong())
             .text_size(px(12.))
             .text_color(theme::text_muted())
-            .child(quote)
+            .child(emoji_text(quote))
     });
     let subject = entry.proposal.subject.clone().map(|subject| {
         div()
@@ -429,16 +560,23 @@ pub fn render(
             })
         });
     let images = (!entry.images.is_empty()).then(|| thumbnails(&entry.images));
-    let free_writing = (!stale && !failed)
-        .then(|| free_writing_row(entry, actions.allow.clone()))
-        .flatten();
+    let (asked, allow_chips) = match (!stale && !failed)
+        .then(|| free_writing_offer(entry, actions.allow.clone(), cx))
+        .flatten()
+    {
+        Some(offer) => (offer.asked, Some(offer.chips)),
+        None => (None, None),
+    };
+    let chips_shown = allow_chips.is_some();
     let session = entry
         .proposal
         .session_id
         .clone()
         .filter(|session_id| open_session_available(session_id, cx));
     let buttons = h_flex()
+        .flex_none()
         .w_full()
+        .flex_wrap()
         .items_center()
         .gap(px(8.))
         .debug_selector(|| PROPOSAL_BUTTONS.into())
@@ -469,10 +607,20 @@ pub fn render(
             theme::text(),
             actions.discard.clone(),
         ))
+        .when(!stale && !failed, |row| {
+            row.child(card_button(
+                "proposal-request-changes",
+                tr("proposal.request_changes"),
+                theme::surface_raised(),
+                theme::text(),
+                actions.request_changes.clone(),
+            ))
+        })
+        .children(allow_chips)
         .children(session.map(|session_id| {
             div()
                 .id("proposal-open-session")
-                .ml_auto()
+                .when(!chips_shown, |link| link.ml_auto())
                 .cursor_pointer()
                 .text_size(px(12.))
                 .text_color(theme::accent_text())
@@ -488,13 +636,18 @@ pub fn render(
         .rounded(px(CARD_RADIUS))
         .bg(theme::row_hover())
         .debug_selector(|| PROPOSAL_CARD.into())
-        .child(header)
-        .children(quote)
-        .children(subject)
-        .child(body)
-        .children(images)
-        .child(buttons)
-        .children(free_writing)
+        .child(header.flex_none())
+        .children(quote.map(|quote| quote.flex_none()))
+        .children(subject.map(|subject| subject.flex_none()))
+        .child(body.flex_shrink(1.).min_h_0().overflow_hidden())
+        .children(images.map(|images| images.flex_none()))
+        .map(|card| match feedback {
+            Some(field) => card.child(feedback_row(
+                field,
+                agent_label(entry.proposal.agent.as_deref()),
+            )),
+            None => card.children(asked).child(buttons),
+        })
 }
 
 #[cfg(test)]
@@ -533,6 +686,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             images: Vec::new(),
             free_writing_ask: None,
             agent: None,
+            writer: None,
             session_id: None,
             created_at: Utc::now(),
             direct: false,
@@ -559,7 +713,9 @@ mod tests {
         age_label, duration_label, free_writing_choices, needs_upload, outgoing_for, picture_files,
         sample_entry, sample_png, thumbnail_size,
     };
-    use crate::views::attachment_tray::{AttachmentTray, INLINE_IMAGE_MAX_BYTES, OutgoingImage};
+    use crate::views::attachment_tray::{
+        AttachmentTray, CHANNEL_INLINE_IMAGE_MAX_BYTES, Destination, OutgoingImage,
+    };
 
     const TWO_MEGABYTES: usize = 2 * 1024 * 1024;
 
@@ -601,8 +757,8 @@ mod tests {
             &[("u1", "Ada Example"), ("u2", "Bo")],
             &[sample_png(2, 0), sample_png(3, 0)],
         );
-        assert!(!needs_upload(&entry));
-        let outgoing = outgoing_for(&entry, None);
+        assert!(!needs_upload(&entry, Destination::Chat));
+        let outgoing = outgoing_for(&entry, None, Destination::Chat);
         assert_eq!(
             outgoing.mentions,
             [
@@ -625,7 +781,7 @@ mod tests {
 
     #[test]
     fn a_proposal_without_extras_stays_plain_text() {
-        let outgoing = outgoing_for(&sample_entry("hello", &[], &[]), None);
+        let outgoing = outgoing_for(&sample_entry("hello", &[], &[]), None, Destination::Chat);
         assert!(outgoing.mentions.is_empty());
         assert!(outgoing.images.is_empty());
         assert_eq!(outgoing.html(), "hello");
@@ -635,27 +791,43 @@ mod tests {
     fn images_over_the_inline_limits_are_left_for_upload() {
         let big = || sample_png(2, TWO_MEGABYTES);
         let entry = sample_entry("two big ones", &[], &[big(), big()]);
-        assert!(needs_upload(&entry));
-        let outgoing = outgoing_for(&entry, None);
+        assert!(needs_upload(&entry, Destination::Channel));
+        let outgoing = outgoing_for(&entry, None, Destination::Channel);
         assert!(outgoing.images.is_empty());
         assert_eq!(picture_files(&entry).len(), 2);
 
         let mixed = sample_entry("mixed", &[], &[sample_png(2, 0), big(), sample_png(3, 0)]);
-        assert!(needs_upload(&mixed));
-        assert_eq!(outgoing_for(&mixed, None).images.len(), 2);
+        assert!(needs_upload(&mixed, Destination::Channel));
+        assert_eq!(
+            outgoing_for(&mixed, None, Destination::Channel)
+                .images
+                .len(),
+            2
+        );
 
         let over_one = sample_entry(
             "limit",
             &[],
-            &[sample_png(2, INLINE_IMAGE_MAX_BYTES as usize + 1)],
+            &[sample_png(2, CHANNEL_INLINE_IMAGE_MAX_BYTES as usize + 1)],
         );
-        assert!(needs_upload(&over_one));
+        assert!(needs_upload(&over_one, Destination::Channel));
         let at_limit = sample_entry(
             "limit",
             &[],
-            &[sample_png(2, INLINE_IMAGE_MAX_BYTES as usize)],
+            &[sample_png(2, CHANNEL_INLINE_IMAGE_MAX_BYTES as usize)],
         );
-        assert!(!needs_upload(&at_limit));
+        assert!(!needs_upload(&at_limit, Destination::Channel));
+    }
+
+    #[test]
+    fn a_chat_sends_large_images_inline_without_review() {
+        let big = || sample_png(2, TWO_MEGABYTES);
+        let entry = sample_entry("two big ones", &[], &[big(), big()]);
+        assert!(!needs_upload(&entry, Destination::Chat));
+        assert_eq!(
+            outgoing_for(&entry, None, Destination::Chat).images.len(),
+            2
+        );
     }
 
     #[test]
@@ -670,14 +842,19 @@ mod tests {
                 almost_one_megabyte(),
             ],
         );
-        assert!(needs_upload(&entry));
-        assert_eq!(outgoing_for(&entry, None).images.len(), 2);
+        assert!(needs_upload(&entry, Destination::Channel));
+        assert_eq!(
+            outgoing_for(&entry, None, Destination::Channel)
+                .images
+                .len(),
+            2
+        );
     }
 
     #[test]
     fn inline_images_go_back_into_the_tray_in_order() {
         let entry = sample_entry("look", &[], &[sample_png(2, 0), sample_png(3, 0)]);
-        let outgoing = outgoing_for(&entry, None);
+        let outgoing = outgoing_for(&entry, None, Destination::Chat);
         let mut tray = AttachmentTray::default();
         let ids = tray.restore(&outgoing.images, &outgoing.files);
         assert_eq!(ids.len(), 2);

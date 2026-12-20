@@ -1,3 +1,4 @@
+use app_base::ui_locale::tr_with;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::Button,
@@ -62,6 +63,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         .w_full()
         .child(caption(tr("settings.caption.system")))
         .children(startup_rows(center, cx))
+        .child(reopen_row(app, cx))
         .child(settings_toggle(
             center,
             (
@@ -101,8 +103,131 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             app.read(cx).account_chat_settings().up_arrow,
             ChatSettingChange::UpArrow,
         ))
+        .child(caption(tr("settings.caption.spellcheck")))
+        .children(spellcheck_rows(app, cx))
         .child(caption(tr("settings.caption.translation")))
         .children(translation_rows(app, cx))
+}
+
+fn spellcheck_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
+    let spellcheck = &app.read(cx).spellcheck;
+    let enabled = spellcheck.enabled;
+    let toggle_app = app.clone();
+    let toggle = toggle_row(
+        "settings-spellcheck",
+        tr("settings.general.spellcheck"),
+        tr("settings.general.spellcheck_detail"),
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, _, cx| {
+        toggle_app.update(cx, |state, cx| state.set_spellcheck_enabled(!enabled, cx))
+    })
+    .into_any_element();
+    if !enabled {
+        return vec![toggle];
+    }
+    let failed: Vec<String> = spellcheck
+        .failed
+        .iter()
+        .map(|code| crate::spellcheck::native_name(code).to_owned())
+        .collect();
+    let detail = if failed.is_empty() {
+        tr("settings.general.spellcheck_languages_detail")
+    } else {
+        tr_with(
+            "settings.general.spellcheck_download_failed",
+            &[("languages", &failed.join(", "))],
+        )
+    };
+    vec![
+        toggle,
+        control_row(
+            tr("settings.general.spellcheck_languages"),
+            detail,
+            spellcheck_chips(app, cx),
+        )
+        .into_any_element(),
+    ]
+}
+
+fn language_chip(label: String, remove: Option<(String, Entity<AppState>)>) -> Div {
+    h_flex()
+        .h(px(CHIP_HEIGHT))
+        .pl(px(8.))
+        .when(remove.is_none(), |chip| chip.pr(px(8.)))
+        .gap(px(4.))
+        .items_center()
+        .rounded(px(6.))
+        .bg(theme::surface_raised())
+        .text_size(px(12.))
+        .text_color(theme::text_strong())
+        .child(label)
+        .children(remove.map(|(code, app)| {
+            div()
+                .id(SharedString::from(format!(
+                    "settings-spellcheck-remove-{code}"
+                )))
+                .w(px(16.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(icon(IconName::X, 10., theme::text_faint()))
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |state, cx| state.remove_spellcheck_language(&code, cx))
+                })
+        }))
+}
+
+fn spellcheck_chips(app: &Entity<AppState>, cx: &App) -> Div {
+    let spellcheck = &app.read(cx).spellcheck;
+    let chips = spellcheck
+        .languages
+        .iter()
+        .filter(|code| !spellcheck.downloading.contains(*code))
+        .map(|code| {
+            language_chip(
+                crate::spellcheck::native_name(code).to_owned(),
+                Some((code.clone(), app.clone())),
+            )
+        });
+    let mut downloading: Vec<&String> = spellcheck.downloading.iter().collect();
+    downloading.sort();
+    let pending = downloading.into_iter().map(|code| {
+        language_chip(
+            tr_with(
+                "settings.general.spellcheck_downloading",
+                &[("language", crate::spellcheck::native_name(code))],
+            ),
+            None,
+        )
+    });
+    let addable = crate::spellcheck::LANGUAGES
+        .iter()
+        .filter(|language| {
+            !spellcheck
+                .languages
+                .iter()
+                .chain(spellcheck.downloading.iter())
+                .any(|code| code == language.code)
+        })
+        .map(|language| {
+            let (app, code) = (app.clone(), language.code);
+            Choice::new(language.name.to_owned(), false, move |cx| {
+                app.update(cx, |state, cx| state.add_spellcheck_language(code, cx))
+            })
+        })
+        .collect();
+    h_flex()
+        .flex_wrap()
+        .justify_end()
+        .gap(px(6.))
+        .items_center()
+        .children(chips)
+        .children(pending)
+        .child(add_language_button("settings-spellcheck-add", addable))
 }
 
 fn settings_toggle(
@@ -140,6 +265,23 @@ fn confirm_quit_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     })
 }
 
+/// Local database, per account and org, like the view it brings back.
+fn reopen_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
+    let store = app.read(cx).store.clone();
+    let enabled = crate::reopen_view::load_reopen(&store);
+    toggle_row(
+        "settings-reopen-last-view",
+        tr("settings.general.reopen_last_view"),
+        tr("settings.general.reopen_last_view_detail"),
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, window, _| {
+        crate::reopen_view::save_reopen(&store, !enabled);
+        window.refresh();
+    })
+}
+
 /// Local database, like the quit question. Teams has it under Files and links.
 fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     let store = app.read(cx).store.clone();
@@ -157,7 +299,8 @@ fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     })
 }
 
-/// Linux only: the application menu install and the install question.
+/// Linux only: the application menu install and the install question. A packaged app only gets
+/// the Remove of a copy installed before.
 fn install_rows(cx: &App) -> Vec<AnyElement> {
     #[cfg(not(target_os = "linux"))]
     {
@@ -179,13 +322,19 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
         };
         let folder = linux_install::install_folder();
         let installation = linux_install::installation();
+        // A deb, rpm, Flatpak, Nix or AppImage brings its own menu entry: installing would add a
+        // second copy with an entry of its own. A copy installed before can still be removed.
+        let packaged = linux_install::is_packaged();
+        if packaged && installation == Installation::NotInstalled {
+            return Vec::new();
+        }
         let detail = match installation {
             Installation::Running => with("install.installed_detail", "folder", folder),
             Installation::OtherCopy => with("install.other_copy_detail", "folder", folder),
             Installation::NotInstalled => tr("install.not_installed_detail"),
         };
         let mut buttons = h_flex().gap(px(8.)).flex_none();
-        if installation != Installation::Running {
+        if installation != Installation::Running && !packaged {
             let label = match installation {
                 Installation::OtherCopy => tr("install.replace"),
                 _ => tr("install.move"),
@@ -203,7 +352,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
         }
         let mut rows =
             vec![control_row(tr("install.menu_title"), detail, buttons).into_any_element()];
-        if installation != Installation::Running {
+        if installation != Installation::Running && !packaged {
             let asks = linux_install::asks_on_start(cx);
             rows.push(
                 toggle_row(
@@ -332,6 +481,9 @@ fn sign_in_browser_row() -> AnyElement {
     static AUTOMATIC: LazyLock<Option<String>> = LazyLock::new(|| {
         browser::automatic_browser(&INSTALLED).map(|browser| browser.name.clone())
     });
+    // Read once: choosing another browser restarts the app.
+    static LISTENS_ON_PORT: LazyLock<bool> =
+        LazyLock::new(|| browser::Config::detect().is_ok_and(|config| config.listens_on_port()));
 
     let saved = SignInBrowser::load();
     let automatic_label = match AUTOMATIC.as_deref() {
@@ -371,9 +523,16 @@ fn sign_in_browser_row() -> AnyElement {
         .collect();
     let current_label =
         current_label.unwrap_or_else(|| tr("settings.general.sign_in_browser_automatic"));
+    let mut detail = tr("settings.general.sign_in_browser_detail");
+    if *LISTENS_ON_PORT {
+        detail = format!(
+            "{detail} {}",
+            tr("settings.general.sign_in_browser_port_note")
+        );
+    }
     control_row(
         tr("settings.general.sign_in_browser"),
-        tr("settings.general.sign_in_browser_detail"),
+        detail,
         select("settings-sign-in-browser", current_label, false, choices),
     )
     .into_any_element()
@@ -381,9 +540,14 @@ fn sign_in_browser_row() -> AnyElement {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn restart_app(cx: &mut App) {
+    let open_link = cx
+        .try_global::<crate::app_state::AppHandle>()
+        .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
     let spawned = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
-            .args(app_base::start_flags::current_restart_arguments(None))
+            .args(app_base::start_flags::restart_arguments_with_link(
+                open_link.as_deref(),
+            ))
             .env(
                 app_base::updater::RELAUNCH_ENV,
                 std::process::id().to_string(),
@@ -453,7 +617,7 @@ fn translation_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
     vec![
         control_row(
             tr("settings.general.translate_into"),
-            "Read from your Teams account",
+            tr("settings.chats.read_from_account"),
             select(
                 "settings-translation-target",
                 translation.language_name(&target),
@@ -535,11 +699,11 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
         .gap(px(6.))
         .items_center()
         .children(chips)
-        .child(add_language_button(addable))
+        .child(add_language_button("settings-never-add", addable))
 }
 
-fn add_language_button(choices: Vec<Choice>) -> impl IntoElement {
-    Button::new("settings-never-add")
+fn add_language_button(id: &'static str, choices: Vec<Choice>) -> impl IntoElement {
+    Button::new(id)
         .outline()
         .h(px(CHIP_HEIGHT))
         .px(px(8.))

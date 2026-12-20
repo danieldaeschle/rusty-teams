@@ -95,10 +95,17 @@ class VaapiH264EncoderWrapper {
                   int rc_mode);
 
   // Encode a frame and return the encoded data.
+  // Plane conventions by fourcc:
+  //   VA_FOURCC_I420: y=Y, u=U, v=V
+  //   VA_FOURCC_YV12: y=Y, u=V, v=U
+  //   VA_FOURCC_NV12: y=Y, u=interleaved UV, v/stride_v ignored
   bool Encode(int fourcc,
               const uint8_t* y,
+              int stride_y,
               const uint8_t* u,
+              int stride_u,
               const uint8_t* v,
+              int stride_v,
               bool forceIDR,
               std::vector<uint8_t>& output);
 

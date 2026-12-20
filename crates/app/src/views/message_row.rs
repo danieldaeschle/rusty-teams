@@ -2,18 +2,21 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use super::adaptive_card::cards_view;
-use super::attachments::{FileActions, ImageActions, attachments_view, message_body};
+use super::attachments::{
+    FileActions, ImageActions, attachments_view, message_body, table_image_width,
+};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{AppearKind, appear};
-use super::profile_card::opens_profile;
+use super::profile_card::{opens_profile, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
@@ -22,13 +25,14 @@ use super::toolbar_placement::{HoverChange, TimelineBounds, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
+use crate::app_state::AppState;
 use crate::card_state::BotIdentity;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
-use crate::render::Block;
+use crate::render::{Block, table_preferred_width};
 use crate::rows::{
-    Corners, Delivery, MessageRow, Receipt, ScheduledState, Skeleton, bubble_corners,
+    Corners, Delivery, MessageRow, Receipt, ScheduledState, Series, Skeleton, bubble_corners,
 };
 use crate::sidebar_model::deleted_preview;
 use crate::theme;
@@ -75,6 +79,8 @@ const COMPACT_SERIES_GAP: f32 = 1.;
 const COMPACT_BUBBLE_PADDING_Y: f32 = 4.;
 pub(super) const BODY_SIZE: f32 = 13.5;
 const MAX_WIDTH_RATIO: f32 = 0.7;
+/// A message with a table may take nearly the whole row before the table wraps, as in Teams.
+const TABLE_WIDTH_RATIO: f32 = 0.9;
 const NARROW_BUBBLE_WIDTH: f32 = 300.;
 const BUBBLE_PADDING_Y: f32 = 8.;
 const META_BOTTOM_INSET: f32 = 4.;
@@ -114,7 +120,7 @@ pub struct DeliveryActions {
 
 pub struct RowSelect {
     pub checked: bool,
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<String>,
     pub toggle: std::rc::Rc<dyn Fn(&mut App)>,
 }
 
@@ -123,7 +129,8 @@ pub struct RowActions {
     pub bot: Option<BotIdentity>,
     pub delivery: DeliveryActions,
     pub reply: RowAction,
-    pub open_context: Option<Rc<dyn Fn(Point<Pixels>, &mut App)>>,
+    pub open_context: Option<OpenMessageContext>,
+    pub right_press: RightPress,
     pub context_menu: Option<AnyElement>,
     pub hovered: Option<HoverChange>,
     pub menu: Option<MessageMenu>,
@@ -146,6 +153,104 @@ pub struct RowActions {
     pub appear: Option<AppearKind>,
 }
 
+/// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
+/// it acts only over that same message, so moving off before releasing cancels it.
+#[derive(Clone, Default)]
+pub struct RightPress(Rc<RefCell<Option<String>>>);
+
+impl RightPress {
+    pub fn clear(&self) {
+        self.0.borrow_mut().take();
+    }
+
+    fn arm(&self, key: &str) {
+        *self.0.borrow_mut() = Some(key.to_owned());
+    }
+
+    fn clear_if(&self, key: &str) {
+        let mut armed = self.0.borrow_mut();
+        if armed.as_deref() == Some(key) {
+            armed.take();
+        }
+    }
+
+    fn take(&self) -> Option<String> {
+        self.0.borrow_mut().take()
+    }
+
+    /// Any press drops an arm a lost release left behind: capture for presses inside the
+    /// timeline (it runs before the pressed row arms itself), out for presses elsewhere.
+    pub fn clear_on_any_press<E: InteractiveElement>(&self, element: E) -> E {
+        let (inside, outside) = (self.clone(), self.clone());
+        element
+            .capture_any_mouse_down(move |_, _, _| inside.clear())
+            .on_mouse_down_out(move |_, _, _| outside.clear())
+    }
+}
+
+pub type OpenMessageContext = Rc<dyn Fn(Point<Pixels>, &Window, &mut App)>;
+
+pub fn on_right_click<E: InteractiveElement>(
+    element: E,
+    key: &str,
+    press: RightPress,
+    open_context: Option<OpenMessageContext>,
+    reply: RowAction,
+) -> E {
+    let (menu, act): (bool, OpenMessageContext) = match (open_context, reply) {
+        (Some(open_context), _) => (true, open_context),
+        (None, Some(reply)) => (false, Rc::new(move |_, _, cx| reply(cx))),
+        (None, None) => return element,
+    };
+    // Teams on Windows opens the message menu on the release (the browser's contextmenu event); macOS and Linux
+    // open context menus on the press. A reply acts on the release so moving off cancels it, except on macOS: a
+    // Ctrl-click arrives as a right press but its release may come as a left one, which would leave the reply
+    // armed and never fire, so macOS keeps replying on the press.
+    let on_release = if menu {
+        cfg!(windows)
+    } else {
+        !cfg!(target_os = "macos")
+    };
+    if !on_release {
+        return element.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            if menu {
+                cx.stop_propagation();
+            }
+            act(event.position, window, cx)
+        });
+    }
+    let (pressed, released, released_out) = (press.clone(), press.clone(), press);
+    let (armed_key, own_key, out_key) = (key.to_owned(), key.to_owned(), key.to_owned());
+    // Images and reaction pills stop the right press before it bubbles up here, so they
+    // never arm the row. Stale arms are dropped by the timeline (RightPress::clear_on_any_press).
+    element
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            if menu {
+                cx.stop_propagation();
+            }
+            pressed.arm(&armed_key);
+        })
+        .on_mouse_up(MouseButton::Right, move |event, window, cx| {
+            if released.take().as_deref() == Some(own_key.as_str()) {
+                if menu {
+                    cx.stop_propagation();
+                }
+                act(event.position, window, cx);
+            }
+        })
+        .on_mouse_up_out(MouseButton::Right, move |_, _, _| {
+            released_out.clear_if(&out_key)
+        })
+}
+
+pub fn is_right_aligned(own: bool, compact: bool) -> bool {
+    own && !compact
+}
+
+pub fn row_bubble_corners(own: bool, compact: bool, series: Series) -> Corners {
+    bubble_corners(is_right_aligned(own, compact), series)
+}
+
 pub fn row_spacing(has_previous: bool, compact: bool) -> f32 {
     match (has_previous, compact) {
         (true, false) => SERIES_GAP,
@@ -163,7 +268,7 @@ pub fn bubble_padding_y(compact: bool) -> f32 {
     }
 }
 
-const TOOLBAR_RIGHT_INSET: f32 = 0.;
+pub const TOOLBAR_RIGHT_INSET: f32 = 0.;
 
 fn separator_pill(label: &str, fill: Hsla, text_color: Hsla) -> Div {
     h_flex()
@@ -191,7 +296,7 @@ pub(super) fn day_separator(label: &str) -> Div {
 
 pub(super) fn new_marker() -> Div {
     separator_pill(
-        "New",
+        &tr("message_row.new"),
         theme::mention_background(false),
         theme::accent_text(),
     )
@@ -225,13 +330,50 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
     }
 }
 
-fn bubble_max_width(timeline: &TimelineBounds, reserved: f32, compact: bool) -> Length {
+fn bubble_max_width(
+    row: &MessageRow,
+    timeline: &TimelineBounds,
+    reserved: f32,
+    compact: bool,
+    directory: &Directory,
+    cx: &App,
+) -> Length {
+    let image_width = |url: &str| {
+        table_image_width(
+            url,
+            &row.images,
+            &row.local_images,
+            &row.sent_previews,
+            directory,
+        )
+    };
+    let table_width = row
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Table { header, rows } => {
+                Some(table_preferred_width(*header, rows, cx, &image_width))
+            }
+            _ => None,
+        })
+        .reduce(f32::max);
     let Some(bounds) = timeline.get() else {
-        return relative(MAX_WIDTH_RATIO).into();
+        let ratio = if table_width.is_some() {
+            TABLE_WIDTH_RATIO
+        } else {
+            MAX_WIDTH_RATIO
+        };
+        return relative(ratio).into();
     };
     let runway = runway_width(f32::from(bounds.size.width), compact);
     let row_width = (runway - 2. * ROW_PADDING - reserved).max(0.);
-    px((row_width * MAX_WIDTH_RATIO).max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
+    let mut width = row_width * MAX_WIDTH_RATIO;
+    if let Some(table_width) = table_width {
+        // A table may widen its bubble up to 90% of the row, as far as its columns need.
+        let wanted = table_width + 2. * BUBBLE_PADDING_X + 2.;
+        width = width.max(wanted.min(row_width * TABLE_WIDTH_RATIO));
+    }
+    px(width.max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -250,7 +392,8 @@ fn bubble(
     extras: BubbleExtras,
     cx: &App,
 ) -> Stateful<Div> {
-    let corners = bubble_corners(own, row.series);
+    let right_aligned = is_right_aligned(own, extras.compact);
+    let corners = row_bubble_corners(own, extras.compact, row.series);
     let jumbo = row.jumbo.as_deref().filter(|_| {
         !row.deleted && matches!(row.delivery, Delivery::Delivered | Delivery::Sending)
     });
@@ -325,7 +468,16 @@ fn bubble(
         extras.files.as_ref(),
         extras.open_image.as_ref(),
     );
-    let cards = cards_view(&row.adaptive_cards, &row.conversation_id, &row.key, cx);
+    let cards = cards_view(
+        &row.adaptive_cards,
+        &row.conversation_id,
+        &row.key,
+        extras
+            .open_image
+            .as_ref()
+            .and_then(|actions| actions.share.clone()),
+        cx,
+    );
     let trailing_content = attachments.is_some()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
@@ -336,8 +488,11 @@ fn bubble(
         with_meta_room(&row.blocks, meta_room(row, own, saved))
     };
     let meta_inline = has_text(row) && padded_blocks.is_some();
+    // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
+    // line, so the time goes to the bottom left there instead of over the first letters.
+    let meta_left = meta_inline && row.blocks.last().is_some_and(Block::ends_rtl);
     if let Some(jumbo) = jumbo {
-        content = content.child(jumbo_row(&row.key, jumbo, own, cx));
+        content = content.child(jumbo_row(&row.key, jumbo, right_aligned, directory, cx));
     } else if has_text(row) {
         content = content.children(message_body(
             padded_blocks.as_deref().unwrap_or(&row.blocks),
@@ -380,7 +535,7 @@ fn bubble(
             h_flex()
                 .gap(px(8.))
                 .items_end()
-                .when(jumbo.is_some() && own, |line| line.justify_end())
+                .when(jumbo.is_some() && right_aligned, |line| line.justify_end())
                 .child(if jumbo.is_some() {
                     pills
                 } else {
@@ -404,13 +559,13 @@ fn bubble(
     }
     element = element.child(content);
     if meta_inline {
-        element = element.child(
-            div()
-                .absolute()
-                .right(px(META_RIGHT_INSET))
-                .bottom(px(META_BOTTOM_INSET))
-                .child(bubble_meta(row, index, own, saved)),
-        );
+        let placed = div().absolute().bottom(px(META_BOTTOM_INSET));
+        let placed = if meta_left {
+            placed.left(px(META_RIGHT_INSET))
+        } else {
+            placed.right(px(META_RIGHT_INSET))
+        };
+        element = element.child(placed.child(bubble_meta(row, index, own, saved)));
     }
     if let Some(menu) = extras.menu {
         element = element.child(placed_toolbar(
@@ -477,7 +632,7 @@ pub(super) fn forwarded_header() -> Div {
         .text_size(px(FORWARDED_SIZE))
         .text_color(theme::text_muted())
         .child(icon(IconName::Forward, FORWARDED_SIZE, theme::text_muted()))
-        .child("Forwarded")
+        .child(tr("message_row.forwarded"))
 }
 
 /// Every time and tick ends `META_RIGHT_INSET` from the bubble edge, inside a padded bubble or under a big emoji.
@@ -516,7 +671,7 @@ fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
         .line_height(px(14.))
         .italic()
         .text_color(tint)
-        .when(row.edited, |meta| meta.child("Edited"))
+        .when(row.edited, |meta| meta.child(tr("message_row.edited")))
         .when(saved, |meta| {
             meta.child(icon(
                 IconName::Bookmark,
@@ -596,8 +751,9 @@ fn receipt_fade_in(message_key: &str, check: Div) -> AnimationElement<Div> {
     )
 }
 
-pub fn render_skeleton_row(skeleton: &Skeleton, index: usize) -> AnyElement {
-    let corners = bubble_corners(skeleton.own, Default::default());
+pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> AnyElement {
+    let right_aligned = is_right_aligned(skeleton.own, compact);
+    let corners = row_bubble_corners(skeleton.own, compact, Default::default());
     let height = 14. + SKELETON_LINE_HEIGHT * f32::from(skeleton.lines);
     let shape = div()
         .w(relative(skeleton.width_ratio))
@@ -613,8 +769,8 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize) -> AnyElement {
         });
     let line = h_flex()
         .w_full()
-        .when(skeleton.own, |line| line.justify_end())
-        .when(!skeleton.own, |line| {
+        .when(right_aligned, |line| line.justify_end())
+        .when(!right_aligned, |line| {
             line.gap(px(AVATAR_GAP)).child(
                 div()
                     .size(px(AVATAR_SIZE))
@@ -628,7 +784,7 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize) -> AnyElement {
         .id(ElementId::Name(format!("row-{index}").into()))
         .w_full()
         .px(px(ROW_PADDING))
-        .pt(px(SERIES_START_GAP))
+        .pt(px(row_spacing(false, compact)))
         .child(pulse("skeleton", line))
         .into_any_element()
 }
@@ -662,12 +818,7 @@ pub(super) fn has_text(row: &MessageRow) -> bool {
             && row.adaptive_cards.is_empty())
 }
 
-fn delivery_link(
-    index: usize,
-    name: &str,
-    label: &'static str,
-    action: RowAction,
-) -> Stateful<Div> {
+fn delivery_link(index: usize, name: &str, label: String, action: RowAction) -> Stateful<Div> {
     div()
         .id(ElementId::Name(format!("{name}-{index}").into()))
         .cursor_pointer()
@@ -689,7 +840,7 @@ pub(super) fn delivery_note(
         delete,
         send_now,
     } = delivery;
-    let note = |text: &'static str| {
+    let note = |text: String| {
         h_flex()
             .gap(px(4.))
             .text_size(px(11.))
@@ -701,48 +852,70 @@ pub(super) fn delivery_note(
             None
         }
         Delivery::Failed(_) => Some(
-            note("Failed to send.")
-                .child(delivery_link(index, "retry", "Retry", retry))
-                .child(delivery_link(index, "delete", "Delete", delete))
+            note(tr("message_row.send_failed"))
+                .child(delivery_link(index, "retry", tr("common.retry"), retry))
+                .child(delivery_link(index, "delete", tr("common.delete"), delete))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::DeliveryFailed) => Some(
-            note("Couldn't send at the scheduled time.")
-                .child(delivery_link(index, "send-now", "Send now", send_now))
-                .child(delivery_link(index, "delete", "Delete", delete))
+            note(tr("message_row.scheduled_failed"))
+                .child(delivery_link(
+                    index,
+                    "send-now",
+                    tr("message_row.send_now"),
+                    send_now,
+                ))
+                .child(delivery_link(index, "delete", tr("common.delete"), delete))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::ChangeFailed) => Some(
-            note("Couldn't change the scheduled message.")
-                .child(delivery_link(index, "retry", "Retry", retry))
+            note(tr("message_row.scheduled_change_failed"))
+                .child(delivery_link(index, "retry", tr("common.retry"), retry))
                 .into_any_element(),
         ),
     }
 }
 
-fn others_row(
+fn display_author(row: &MessageRow, directory: &Directory) -> String {
+    if row.own
+        && (row.delivery != Delivery::Delivered
+            || row.author.is_empty()
+            || row.author == crate::rows::unknown_author())
+        && let Some(me) = &directory.me
+    {
+        return me.display_name.clone();
+    }
+    row.author.clone()
+}
+
+fn left_row(
     row: &MessageRow,
     index: usize,
-    directory: &Directory,
+    app: &Entity<AppState>,
     bot: Option<&BotIdentity>,
     delivery: DeliveryActions,
     mut extras: BubbleExtras,
     cx: &App,
 ) -> Div {
+    let directory = &app.read(cx).directory;
+    let own = row.own;
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
     let first = !row.series.has_prev;
-    let author = bot.map_or_else(|| row.author.clone(), |bot| bot.name.clone());
+    let author = bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone());
     let profile_user = row.sender_id.as_deref().filter(|_| bot.is_none());
     let mut column = v_flex()
         .gap(px(if extras.compact { 1. } else { 2. }))
         .flex_1()
         .min_w_0()
         .max_w(bubble_max_width(
+            row,
             &extras.timeline,
             AVATAR_SIZE + AVATAR_GAP,
             extras.compact,
+            directory,
+            cx,
         ))
         .items_start();
     if first {
@@ -759,22 +932,17 @@ fn others_row(
             ),
         );
     }
-    column = column.child(bubble(row, index, false, directory, extras, cx));
+    column = column.child(bubble(row, index, own, directory, extras, cx));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
     column = column.children(translation_line(row, index, translation.as_ref()));
     if let Some(note) = delivery_note(row, delivery, index) {
         column = column.child(note);
     }
-    let lead = if let Some(bot) = bot.filter(|_| first) {
+    let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
         bot_avatar(bot, AVATAR_SIZE)
     } else if first {
-        let avatar = person_avatar(
-            directory,
-            row.sender_id.as_deref(),
-            &row.author,
-            AVATAR_SIZE,
-        );
+        let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {
             Some(sender_id) => with_presence(
                 avatar,
@@ -793,8 +961,9 @@ fn others_row(
         .gap(px(AVATAR_GAP))
         .items_start()
         .child(
-            opens_profile(
+            opens_profile_on_avatar(
                 div().id(ElementId::Name(format!("author-avatar-{index}").into())),
+                app,
                 profile_user.filter(|_| first),
             )
             .w(px(AVATAR_SIZE))
@@ -820,7 +989,14 @@ fn own_row(
         h_flex().w_full().justify_end().child(
             div()
                 .min_w_0()
-                .max_w(bubble_max_width(&extras.timeline, 0., extras.compact))
+                .max_w(bubble_max_width(
+                    row,
+                    &extras.timeline,
+                    0.,
+                    extras.compact,
+                    directory,
+                    cx,
+                ))
                 .child(bubble(row, index, true, directory, extras, cx)),
         ),
     );
@@ -837,9 +1013,10 @@ pub fn render_message_row(
     row: &MessageRow,
     index: usize,
     actions: RowActions,
-    directory: &Directory,
+    app: &Entity<AppState>,
     cx: &App,
 ) -> AnyElement {
+    let directory = &app.read(cx).directory;
     if let Some(call) = &row.call {
         let selecting = actions.select.is_some();
         let card = call_card_row(row, call, index, directory, actions.call);
@@ -859,6 +1036,7 @@ pub fn render_message_row(
         delivery,
         reply,
         open_context,
+        right_press,
         context_menu,
         hovered,
         menu,
@@ -897,7 +1075,7 @@ pub fn render_message_row(
         compact,
         highlighted,
     };
-    let own = row.own;
+    let right_aligned = is_right_aligned(row.own, compact);
     let spacing = px(row_spacing(row.series.has_prev, compact));
     let mut container = v_flex().w_full().px(px(ROW_PADDING));
     if let Some(day) = &row.day_header {
@@ -906,10 +1084,10 @@ pub fn render_message_row(
     if row.new_marker {
         container = container.child(new_marker());
     }
-    let body = if own {
+    let body = if right_aligned {
         own_row(row, index, directory, delivery, extras, cx)
     } else {
-        others_row(row, index, directory, bot.as_ref(), delivery, extras, cx)
+        left_row(row, index, app, bot.as_ref(), delivery, extras, cx)
     };
     let body = match appear_kind.filter(|_| !cx.reduce_motion()) {
         Some(kind) => appear(body, &row.key, kind).into_any_element(),
@@ -930,18 +1108,7 @@ pub fn render_message_row(
                 .when(checked && !highlighted, |element| {
                     element.bg(theme::accent().opacity(SELECTED_TINT))
                 })
-                .map(|element| match (open_context, reply) {
-                    (Some(open_context), _) => {
-                        element.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                            cx.stop_propagation();
-                            open_context(event.position, cx)
-                        })
-                    }
-                    (None, Some(reply)) => {
-                        element.on_mouse_down(MouseButton::Right, move |_, _, cx| reply(cx))
-                    }
-                    (None, None) => element,
-                })
+                .map(|element| on_right_click(element, &row.key, right_press, open_context, reply))
                 .children(context_menu)
                 .child(body),
         )
@@ -963,7 +1130,7 @@ fn selectable_body(select: RowSelect, index: usize, body: impl IntoElement) -> S
         .child(div().flex_1().min_w_0().child(body))
         .map(|row| match blocked {
             Some(reason) => row.tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(reason).build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
             }),
             None => row.cursor_pointer().on_click(move |_, _, cx| {
                 cx.stop_propagation();
@@ -1010,7 +1177,11 @@ mod highlight_tests {
 
 #[cfg(test)]
 mod density_tests {
-    use super::{META_BOTTOM_INSET, bubble_padding_y, row_spacing, runway_width};
+    use super::{
+        META_BOTTOM_INSET, bubble_padding_y, is_right_aligned, row_bubble_corners, row_spacing,
+        runway_width,
+    };
+    use crate::rows::Series;
 
     #[test]
     fn compact_density_tightens_gaps_and_bubble_padding() {
@@ -1025,5 +1196,216 @@ mod density_tests {
         assert_eq!(runway_width(2400., false), 1060.);
         assert_eq!(runway_width(800., false), 800.);
         assert_eq!(runway_width(2400., true), 2400.);
+    }
+
+    #[test]
+    fn compact_density_aligns_own_messages_and_series_corners_left() {
+        assert!(is_right_aligned(true, false));
+        assert!(!is_right_aligned(false, false));
+        assert!(!is_right_aligned(true, true));
+        assert!(!is_right_aligned(false, true));
+
+        let series = Series {
+            has_prev: true,
+            has_next: true,
+        };
+        let comfy_own = row_bubble_corners(true, false, series);
+        assert!(comfy_own.top_right < comfy_own.top_left);
+        assert!(comfy_own.bottom_right < comfy_own.bottom_left);
+
+        let compact_own = row_bubble_corners(true, true, series);
+        let compact_other = row_bubble_corners(false, true, series);
+        assert_eq!(compact_own, compact_other);
+        assert!(compact_own.top_left < compact_own.top_right);
+        assert!(compact_own.bottom_left < compact_own.bottom_right);
+    }
+
+    #[test]
+    fn compact_own_display_author_resolves_unknown_and_pending_to_me() {
+        use super::display_author;
+        use crate::data::{Directory, Person};
+        use crate::rows::{Delivery, MessageRow, Receipt, unknown_author};
+        use chrono::Utc;
+        use store::MessageImportance;
+
+        let mut directory = Directory::default();
+        directory.me = Some(Person {
+            user_id: "me".to_owned(),
+            display_name: "Dana Demo".to_owned(),
+        });
+        let base = MessageRow {
+            key: "k1".to_owned(),
+            conversation_id: "c1".to_owned(),
+            author: unknown_author(),
+            sender_id: Some("me".to_owned()),
+            application_id: None,
+            created_at: Utc::now(),
+            series: Series::default(),
+            time: "09:00".to_owned(),
+            day_header: None,
+            blocks: Vec::new(),
+            jumbo: None,
+            edited: false,
+            deleted: false,
+            reactions: Vec::new(),
+            images: Vec::new(),
+            local_images: Vec::new(),
+            sent_previews: Vec::new(),
+            files: Vec::new(),
+            link_preview: None,
+            meeting_link: None,
+            adaptive_cards: Vec::new(),
+            subject: None,
+            banner: None,
+            importance: MessageImportance::Normal,
+            new_marker: false,
+            reply_root: None,
+            delivery: Delivery::Delivered,
+            own: true,
+            receipt: Receipt::Hidden,
+            receipt_label: None,
+            forwarded: false,
+            translation: None,
+            call: None,
+        };
+        assert_eq!(display_author(&base, &directory), "Dana Demo");
+
+        let sending = MessageRow {
+            author: "You".to_owned(),
+            delivery: Delivery::Sending,
+            ..base
+        };
+        assert_eq!(display_author(&sending, &directory), "Dana Demo");
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod right_click_tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::{
+        App, Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+        ParentElement as _, Pixels, Point, Render, Styled as _, TestAppContext, VisualTestContext,
+        Window, div, point, px,
+    };
+
+    use super::{RightPress, on_right_click};
+
+    const ROW_HEIGHT: f32 = 40.;
+    const IMAGE_LEFT: f32 = 100.;
+
+    /// Two message rows in a timeline; row A holds an image that keeps the right press for itself.
+    struct Rows {
+        press: RightPress,
+        replies: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl Rows {
+        fn row(&self, key: &'static str) -> gpui_kit::Div {
+            let replies = self.replies.clone();
+            let reply: super::RowAction =
+                Some(Box::new(move |_: &mut App| replies.borrow_mut().push(key)));
+            on_right_click(
+                div().w(px(200.)).h(px(ROW_HEIGHT)),
+                key,
+                self.press.clone(),
+                None,
+                reply,
+            )
+        }
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let image = div()
+                .absolute()
+                .left(px(IMAGE_LEFT))
+                .top_0()
+                .size(px(ROW_HEIGHT))
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+            self.press.clear_on_any_press(
+                div()
+                    .size_full()
+                    .child(self.row("a").relative().child(image))
+                    .child(self.row("b")),
+            )
+        }
+    }
+
+    fn on_a() -> Point<Pixels> {
+        point(px(10.), px(ROW_HEIGHT / 2.))
+    }
+
+    fn on_b() -> Point<Pixels> {
+        point(px(10.), px(ROW_HEIGHT * 1.5))
+    }
+
+    fn on_image() -> Point<Pixels> {
+        point(px(IMAGE_LEFT + 10.), px(ROW_HEIGHT / 2.))
+    }
+
+    fn rows(cx: &mut TestAppContext) -> (Rc<RefCell<Vec<&'static str>>>, &mut VisualTestContext) {
+        let replies = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view({
+            let replies = replies.clone();
+            move |_, _| Rows {
+                press: RightPress::default(),
+                replies,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (replies, cx)
+    }
+
+    fn press(cx: &mut VisualTestContext, at: Point<Pixels>, button: MouseButton) {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, button, Modifiers::default());
+    }
+
+    fn release(cx: &mut VisualTestContext, at: Point<Pixels>, button: MouseButton) {
+        cx.simulate_mouse_move(at, button, Modifiers::default());
+        cx.simulate_mouse_up(at, button, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn right_press_on_one_row_and_release_on_another_does_nothing(cx: &mut TestAppContext) {
+        let (replies, cx) = rows(cx);
+        press(cx, on_a(), MouseButton::Right);
+        release(cx, on_b(), MouseButton::Right);
+        assert!(replies.borrow().is_empty());
+        // Nothing stays armed: a release on A afterwards does not reply either.
+        release(cx, on_a(), MouseButton::Right);
+        assert!(replies.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn right_release_on_the_pressed_row_replies_once(cx: &mut TestAppContext) {
+        let (replies, cx) = rows(cx);
+        press(cx, on_a(), MouseButton::Right);
+        release(cx, on_a(), MouseButton::Right);
+        assert_eq!(*replies.borrow(), ["a"]);
+        release(cx, on_a(), MouseButton::Right);
+        assert_eq!(*replies.borrow(), ["a"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_lost_release_is_cleared_by_the_next_press(cx: &mut TestAppContext) {
+        let (replies, cx) = rows(cx);
+        // The right release never arrives (e.g. it went to another window).
+        press(cx, on_a(), MouseButton::Right);
+        press(cx, on_b(), MouseButton::Left);
+        release(cx, on_b(), MouseButton::Left);
+        release(cx, on_a(), MouseButton::Right);
+        assert!(replies.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_right_press_on_an_image_does_not_arm_its_row(cx: &mut TestAppContext) {
+        let (replies, cx) = rows(cx);
+        press(cx, on_image(), MouseButton::Right);
+        release(cx, on_a(), MouseButton::Right);
+        assert!(replies.borrow().is_empty());
     }
 }

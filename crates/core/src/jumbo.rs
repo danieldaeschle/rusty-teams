@@ -6,6 +6,8 @@ pub const MAX_JUMBO_EMOJI: usize = 3;
 const EMOJI_ITEMTYPE: &str = "schema.skype.com/Emoji";
 const SKIN_TONES: std::ops::RangeInclusive<char> = '\u{1f3fb}'..='\u{1f3ff}';
 const BLOCKING_ELEMENTS: [&str; 4] = ["table", "attachment", "blockquote", "pre"];
+/// Deeper markup is not an emoji-only message; the cap keeps the recursion off the stack limit.
+const MAX_DEPTH: usize = 64;
 const IGNORED_CHARACTERS: [char; 5] = ['\u{a0}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{feff}'];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +38,7 @@ impl Scan {
 pub fn jumbo_emoji(html: &str) -> Option<Vec<JumboEmoji>> {
     let fragment = Html::parse_fragment(html);
     let mut scan = Scan::default();
-    walk(fragment.root_element(), &mut scan);
+    walk(fragment.root_element(), &mut scan, 0);
     if scan.blocked || scan.break_before_content {
         return None;
     }
@@ -50,7 +52,11 @@ pub fn jumbo_emoji(html: &str) -> Option<Vec<JumboEmoji>> {
         .then_some(found)
 }
 
-fn walk(element: ElementRef<'_>, scan: &mut Scan) {
+fn walk(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
+    if depth > MAX_DEPTH {
+        scan.blocked = true;
+        return;
+    }
     for child in element.children() {
         if scan.blocked {
             return;
@@ -68,7 +74,7 @@ fn walk(element: ElementRef<'_>, scan: &mut Scan) {
             }
             Node::Element(_) => {
                 if let Some(child_element) = ElementRef::wrap(child) {
-                    visit_element(child_element, scan);
+                    visit_element(child_element, scan, depth + 1);
                 }
             }
             _ => {}
@@ -76,12 +82,17 @@ fn walk(element: ElementRef<'_>, scan: &mut Scan) {
     }
 }
 
-fn visit_element(element: ElementRef<'_>, scan: &mut Scan) {
+fn visit_element(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
     let value = element.value();
     let is_emoji_image = value.name() == "img"
-        && value
-            .attr("itemtype")
-            .is_some_and(|itemtype| itemtype.contains(EMOJI_ITEMTYPE));
+        && value.attr("itemtype").is_some_and(|itemtype| {
+            itemtype.contains(EMOJI_ITEMTYPE)
+                || (itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
+                    && value
+                        .attr("itemid")
+                        .and_then(chatsvc::custom_emoji)
+                        .is_some())
+        });
     match value.name() {
         "emoji" => {
             scan.content_follows();
@@ -97,10 +108,11 @@ fn visit_element(element: ElementRef<'_>, scan: &mut Scan) {
                 glyph: glyph(element),
             });
         }
-        "img" => scan.blocked = true,
+        // Graph customemoji uses a hosted image, not the itemid the jumbo row needs.
+        "img" | "customemoji" => scan.blocked = true,
         "br" => scan.break_pending = true,
         name if BLOCKING_ELEMENTS.contains(&name) => scan.blocked = true,
-        _ => walk(element, scan),
+        _ => walk(element, scan, depth),
     }
 }
 
@@ -188,6 +200,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deeply_nested_markup_is_not_jumbo_and_does_not_overflow() {
+        let html = "<span>".repeat(20_000) + "😀";
+        let nested = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || jumbo_emoji(&html))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(nested, None);
+    }
+
+    #[test]
     fn repeated_skin_tones_from_graph_are_dropped() {
         assert_eq!(without_repeated_skin_tone("👍🏼🏼"), "👍🏼");
         assert_eq!(without_repeated_skin_tone("🤷🏽\u{200d}♂️🏽"), "🤷🏽\u{200d}♂️");
@@ -218,6 +242,16 @@ mod tests {
         assert_eq!(
             jumbo_emoji(html),
             Some(vec![emoticon("smile", "🙂"), emoticon("heart", "❤️")])
+        );
+    }
+
+    #[test]
+    fn graph_custom_emoji_keep_the_whole_message_inline() {
+        let custom = r#"<customemoji alt="cat" source="https://graph.microsoft.com/v1.0/chats/c/messages/m/hostedContents/aWQ9/$value"></customemoji>"#;
+        assert_eq!(jumbo_emoji(&format!("🙂{custom}")), None);
+        assert_eq!(
+            jumbo_emoji(&format!("{custom}<emoji alt=\"🙂\"></emoji>")),
+            None
         );
     }
 

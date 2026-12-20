@@ -54,10 +54,12 @@ pub mod conversation;
 pub mod create_channel_dialog;
 pub mod customize_reactions;
 pub mod dialog_overlay;
+pub mod downloads_dialog;
 pub mod emoji_popup;
 pub mod find_panel;
 pub mod format_toolbar;
 pub mod forward_dialog;
+pub mod forward_meeting_dialog;
 pub mod fun_picker;
 pub mod group_name;
 pub mod group_picture;
@@ -68,6 +70,7 @@ pub mod image_viewer_host;
 pub mod join_dialog;
 pub mod jumbo_emoji;
 mod last_views;
+pub mod lightbox;
 pub mod link_preview;
 pub mod manage_team_page;
 pub mod meeting_proposal_card;
@@ -110,6 +113,7 @@ pub mod title_bar;
 pub mod toolbar_placement;
 pub mod transfer_picker;
 pub mod translation_line;
+pub mod video_viewer;
 pub mod window_zoom;
 
 pub use app_ui_kit::{

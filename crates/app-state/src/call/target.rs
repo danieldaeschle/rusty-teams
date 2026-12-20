@@ -154,7 +154,11 @@ mod tests {
     #[test]
     fn the_organizer_may_end_the_meeting() {
         let meeting = LiveMeeting {
+            subject: None,
+            started_at: None,
+            attendance: Default::default(),
             thread_id: "t".into(),
+            message_id: None,
             conversation_url: None,
             expiration: None,
             organizer_id: Some("ME-ID".into()),

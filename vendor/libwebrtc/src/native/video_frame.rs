@@ -357,10 +357,14 @@ impl I420Buffer {
         }
     }
 
-    pub fn scale(&mut self, scaled_width: i32, scaled_height: i32) -> vf::I420Buffer {
+    pub fn scale(&self, scaled_width: i32, scaled_height: i32) -> vf::I420Buffer {
+        assert!(
+            scaled_width > 0 && scaled_height > 0,
+            "scaled dimensions must be positive"
+        );
         vf::I420Buffer {
             handle: I420Buffer {
-                sys_handle: self.sys_handle.pin_mut().scale(scaled_width, scaled_height),
+                sys_handle: self.sys_handle.scale(scaled_width, scaled_height),
             },
         }
     }
@@ -910,7 +914,51 @@ impl NV12Buffer {
         dst_width: i32,
         dst_height: i32,
     ) {
-        self.to_i420().to_argb(format, dst, dst_stride, dst_width, dst_height)
+        match format {
+            VideoFormatType::ARGB | VideoFormatType::ABGR => {
+                assert!(dst_width > 0, "dst_width must be positive");
+                assert!(dst_height != 0 && dst_height != i32::MIN, "dst_height must be non-zero");
+                let dst_w = dst_width as u32;
+                let dst_h = dst_height.unsigned_abs();
+                assert!(dst_w <= self.width(), "dst_width exceeds buffer width");
+                assert!(dst_h <= self.height(), "dst_height exceeds buffer height");
+                let min_stride = dst_w.checked_mul(4).expect("dst_stride overflow");
+                assert!(dst_stride >= min_stride, "dst_stride is smaller than dst_width * 4");
+                assert!(i32::try_from(dst_stride).is_ok(), "dst_stride exceeds i32::MAX");
+                let min_dst_len = (dst_stride as usize)
+                    .checked_mul(dst_h as usize)
+                    .expect("dst size overflow");
+                assert!(dst.len() >= min_dst_len, "dst isn't large enough");
+
+                let (data_y, data_uv) = self.data();
+                match format {
+                    VideoFormatType::ARGB => yuv_helper::nv12_to_argb(
+                        data_y,
+                        self.stride_y(),
+                        data_uv,
+                        self.stride_uv(),
+                        dst,
+                        dst_stride,
+                        dst_width,
+                        dst_height,
+                    ),
+                    VideoFormatType::ABGR => yuv_helper::nv12_to_abgr(
+                        data_y,
+                        self.stride_y(),
+                        data_uv,
+                        self.stride_uv(),
+                        dst,
+                        dst_stride,
+                        dst_width,
+                        dst_height,
+                    ),
+                    _ => unreachable!(),
+                }
+            }
+            VideoFormatType::BGRA | VideoFormatType::RGBA => {
+                self.to_i420().to_argb(format, dst, dst_stride, dst_width, dst_height);
+            }
+        }
     }
 
     pub fn data(&self) -> (&[u8], &[u8]) {
@@ -928,10 +976,14 @@ impl NV12Buffer {
         }
     }
 
-    pub fn scale(&mut self, scaled_width: i32, scaled_height: i32) -> vf::NV12Buffer {
+    pub fn scale(&self, scaled_width: i32, scaled_height: i32) -> vf::NV12Buffer {
+        assert!(
+            scaled_width > 0 && scaled_height > 0,
+            "scaled dimensions must be positive"
+        );
         vf::NV12Buffer {
             handle: NV12Buffer {
-                sys_handle: self.sys_handle.pin_mut().scale(scaled_width, scaled_height),
+                sys_handle: self.sys_handle.scale(scaled_width, scaled_height),
             },
         }
     }

@@ -1,7 +1,7 @@
-//! Linux with a Chromium browser: parks the hidden Teams tab on a static page of its own
-//! origin, like the WebView2 host does on Windows. The running Teams web app holds close to a
-//! gigabyte; the parked page keeps the MSAL cache reachable for token refreshes at a fraction
-//! of that. The session wakes the tab when it needs the running app again
+//! Linux and macOS with a Chromium browser: parks the hidden Teams tab on a static page of
+//! its own origin, like the WebView2 host does on Windows. The running Teams web app holds
+//! close to a gigabyte; the parked page keeps the MSAL cache reachable for token refreshes at
+//! a fraction of that. The session wakes the tab when it needs the running app again
 //! (`Transport::wake`), and this parks it once more.
 //!
 //! The quiet period counts from the last time the session opened or woke the tab, not from
@@ -23,7 +23,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use session::Transport as _;
 
 const PARK_DELAY: Duration = Duration::from_secs(60);
 const PARK_POLL: Duration = Duration::from_secs(15);
@@ -124,13 +123,17 @@ impl ParkClock {
     }
 }
 
-pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
-    let transport = session::CdpTransport::new(endpoint);
+pub fn spawn(
+    clock: Arc<ParkClock>,
+    browser: browser::Browser,
+    endpoint: &str,
+    on_guest_tenant: impl Fn() -> bool + Send + 'static,
+) {
+    let transport = browser::session_transport(&browser, endpoint);
     app_base::runtime::handle().spawn(async move {
         while !clock.given_up() {
             tokio::time::sleep(PARK_POLL).await;
-            // the proxy can make the park page a blocked download, so dont park behind it
-            if browser.behind_mcas() {
+            if !session_may_park(browser.behind_mcas(), on_guest_tenant()) {
                 continue;
             }
             if !clock.due(Instant::now()) || browser.is_busy() || browser.is_visible_managed() {
@@ -161,6 +164,12 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
     });
 }
 
+/// The MCAS proxy can turn the park page into a blocked download. A guest sign-in moves the tab
+/// onto that tenant, and a wake loads the plain start URL, which drops the tenantId.
+fn session_may_park(behind_mcas: bool, on_guest_tenant: bool) -> bool {
+    !behind_mcas && !on_guest_tenant
+}
+
 /// What one park attempt says about the park page.
 #[derive(Debug, PartialEq, Eq)]
 enum Attempt {
@@ -174,7 +183,7 @@ enum Attempt {
 
 async fn park(
     browser: &browser::Browser,
-    transport: &session::CdpTransport,
+    transport: &std::sync::Arc<dyn session::Transport>,
     clock: &ParkClock,
     attempt: u64,
 ) -> Attempt {
@@ -194,11 +203,17 @@ async fn park(
     if !clock.may_navigate(attempt) {
         return Attempt::Inconclusive;
     }
+    let park_url = tabs
+        .iter()
+        .find(|tab| tab.app == Some(browser::App::Teams))
+        .and_then(|tab| tab.host.as_deref())
+        .map(|host| app.park_url_like(&format!("https://{host}/")))
+        .unwrap_or_else(|| app.park_url(false));
     // the tab is not on the proxy, so the park page is the plain origin one. A blocked or
     // failed page load still answers Ok, an Err is a lost connection to the tab, which says
     // nothing about the park page.
     if let Err(error) = control
-        .call("Page.navigate", json!({ "url": app.park_url(false) }))
+        .call("Page.navigate", json!({ "url": park_url }))
         .await
     {
         log::debug!("park navigation lost the tab: {error}");
@@ -308,7 +323,16 @@ mod tests {
             host: host.map(str::to_owned),
             login: false,
             parked: false,
+            web: host.is_some(),
+            secure: host.is_some(),
         }
+    }
+
+    #[test]
+    fn a_tab_on_a_guest_tenant_or_behind_mcas_never_parks() {
+        assert!(session_may_park(false, false));
+        assert!(!session_may_park(false, true));
+        assert!(!session_may_park(true, false));
     }
 
     #[test]

@@ -1,0 +1,39 @@
+# Reruns the macOS job of a Test or Build run once when it never got a runner: hosted macOS runners
+# are often out of capacity and GitHub cancels such a job after about 15 minutes. In a Build run
+# the Release job runs again with it and adds the macOS zip to the release. The rules are in
+# .github/scripts/macos_retry.py. This runs the scripts of the default branch, never code from
+# the pull request, and only reads the run's jobs and reruns one of them.
+name: macOS retry
+
+on:
+  workflow_run:
+    workflows: [Test, Build]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    name: Rerun the macOS job
+    if: ${{ github.event.workflow_run.conclusion != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: python3 -I .github/scripts/macos_retry.py

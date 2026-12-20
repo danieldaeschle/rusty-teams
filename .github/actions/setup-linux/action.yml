@@ -18,6 +18,8 @@ runs:
         # (bindgen wants libclang), xkbcommon and fontconfig for GPUI
         # (font lookup via yeslogic-fontconfig-sys),
         # libva enables the hardware video codecs of webrtc-sys.
+        printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' |
+          sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
         sudo apt-get update
         sudo apt-get install --no-install-recommends -y \
           clang mold pkg-config libclang-dev \
@@ -29,6 +31,6 @@ runs:
         # apt.llvm.org's llvm.sh adds their apt repo and installs clang-21 (lld-21
         # and friends alongside). The distro clang above stays: it carries
         # libclang-dev, which bindgen loads for nokhwa, and mold is the linker.
-        curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+        curl -fsSL --retry 3 https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
         sudo bash "$RUNNER_TEMP/llvm.sh" 21
         sudo apt-get install --no-install-recommends -y clang-21

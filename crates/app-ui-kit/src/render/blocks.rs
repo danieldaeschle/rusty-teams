@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use teams_core::{FontSize, PROFILE_LINK_PREFIX, Span};
+use teams_core::{Align, FontSize, PROFILE_LINK_PREFIX, Span};
 
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
 pub const CODE_PADDING: &str = "\u{2004}";
@@ -142,6 +142,30 @@ impl Inline {
             .collect()
     }
 
+    pub fn starts_rtl(&self) -> bool {
+        let is_flowed = self
+            .segments
+            .iter()
+            .any(|segment| segment.style.is_flowed());
+        !is_flowed
+            && self
+                .text
+                .chars()
+                .find(|character| character.is_alphabetic())
+                .is_some_and(is_rtl_letter)
+    }
+
+    /// True when the last line starts with a letter of a right-to-left script (Hebrew, Arabic, ...). That line
+    /// runs right to left, so its logical end, where trailing room goes, is the visual left.
+    pub fn is_rtl(&self) -> bool {
+        self.text
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .and_then(|line| line.chars().find(|c| c.is_alphabetic()))
+            .is_some_and(is_rtl_letter)
+    }
+
     pub fn with_trailing_room(&self, width_in_spaces: usize) -> Inline {
         let mut padded = self.clone();
         padded.push(
@@ -265,10 +289,11 @@ pub struct TableCell {
     pub inline: Inline,
     /// Images inside the cell, drawn in the cell by a renderer that knows them.
     pub images: Vec<String>,
+    pub align: Align,
 }
 
 impl TableCell {
-    fn of(spans: &[Span]) -> TableCell {
+    fn of(spans: &[Span], align: Align) -> TableCell {
         let mut images = Vec::new();
         collect_images(spans, &mut images);
         let inline = inline_of(spans);
@@ -277,7 +302,11 @@ impl TableCell {
         } else {
             inline.without(IMAGE_PLACEHOLDER)
         };
-        TableCell { inline, images }
+        TableCell {
+            inline,
+            images,
+            align,
+        }
     }
 }
 
@@ -371,6 +400,24 @@ impl Block {
         }
     }
 
+    pub fn starts_rtl(&self) -> bool {
+        match self {
+            Block::Paragraph(inline) | Block::Heading { inline, .. } => inline.starts_rtl(),
+            _ => false,
+        }
+    }
+
+    pub fn ends_rtl(&self) -> bool {
+        match self {
+            Block::Paragraph(inline) => inline.is_rtl(),
+            Block::List { items, .. } => items
+                .last()
+                .and_then(|item| item.last())
+                .is_some_and(Block::ends_rtl),
+            _ => false,
+        }
+    }
+
     pub fn last_inline_mut(&mut self) -> Option<&mut Inline> {
         match self {
             Block::Paragraph(inline) => Some(inline),
@@ -378,6 +425,13 @@ impl Block {
             _ => None,
         }
     }
+}
+
+fn is_rtl_letter(letter: char) -> bool {
+    matches!(
+        letter,
+        '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}' | '\u{10800}'..='\u{10FFF}'
+    )
 }
 
 fn unlink(blocks: &mut [Block]) {
@@ -470,14 +524,27 @@ pub fn emoji_urls(blocks: &[Block]) -> Vec<String> {
 }
 
 pub fn layout_blocks(spans: &[Span]) -> Vec<Block> {
-    layout_blocks_with(spans, true, true)
+    layout_blocks_with(spans, Images::TopLevel, true)
+}
+
+/// Chat messages can draw pictures inside list items. Text previews and cards
+/// still need the inline placeholder there.
+pub fn layout_message_blocks(spans: &[Span]) -> Vec<Block> {
+    layout_blocks_with(spans, Images::Message, true)
 }
 
 pub fn layout_card_blocks(spans: &[Span]) -> Vec<Block> {
-    layout_blocks_with(spans, true, false)
+    layout_blocks_with(spans, Images::TopLevel, false)
 }
 
-fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> Vec<Block> {
+#[derive(Clone, Copy, PartialEq)]
+enum Images {
+    Inline,
+    TopLevel,
+    Message,
+}
+
+fn layout_blocks_with(spans: &[Span], images: Images, frame_code: bool) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut current = Inline::default();
     for span in spans {
@@ -494,7 +561,7 @@ fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> V
                 children,
             } => {
                 flush(&mut current, &mut blocks, frame_code);
-                let mut inner = layout_blocks_with(children, false, frame_code);
+                let mut inner = layout_blocks_with(children, Images::Inline, frame_code);
                 unlink(&mut inner);
                 if !inner.is_empty() {
                     blocks.push(Block::Reply {
@@ -505,14 +572,14 @@ fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> V
             }
             Span::BlockQuote(children) => {
                 flush(&mut current, &mut blocks, frame_code);
-                let inner = layout_blocks_with(children, false, frame_code);
+                let inner = layout_blocks_with(children, Images::Inline, frame_code);
                 if !inner.is_empty() {
                     blocks.push(Block::Quote(inner));
                 }
             }
             Span::Indent { level, children } => {
                 flush(&mut current, &mut blocks, frame_code);
-                let inner = layout_blocks_with(children, split_images, frame_code);
+                let inner = layout_blocks_with(children, images, frame_code);
                 if !inner.is_empty() {
                     blocks.push(Block::Indent {
                         level: *level,
@@ -526,12 +593,17 @@ fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> V
                 items,
             } => {
                 flush(&mut current, &mut blocks, frame_code);
+                let item_images = if images == Images::Message {
+                    Images::Message
+                } else {
+                    Images::Inline
+                };
                 let items: Vec<Vec<Block>> = items
                     .iter()
                     // The bullet shares the item's line, so code alone in an item is
                     // not "alone on its line": it stays an inline chip instead of
                     // becoming a framed code line.
-                    .map(|item| layout_blocks_with(item, false, false))
+                    .map(|item| layout_blocks_with(item, item_images, false))
                     .filter(|item| !item.is_empty())
                     .collect();
                 if !items.is_empty() {
@@ -542,11 +614,21 @@ fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> V
                     });
                 }
             }
-            Span::Table { header_rows, rows } => {
+            Span::Table {
+                header_rows,
+                aligns,
+                rows,
+            } => {
                 flush(&mut current, &mut blocks, frame_code);
                 let rows: Vec<Vec<TableCell>> = rows
                     .iter()
-                    .map(|row| row.iter().map(|cell| TableCell::of(cell)).collect())
+                    .map(|row| {
+                        (row.iter().enumerate())
+                            .map(|(column, cell)| {
+                                TableCell::of(cell, aligns.get(column).copied().unwrap_or_default())
+                            })
+                            .collect()
+                    })
                     .collect();
                 if !rows.is_empty() {
                     blocks.push(Block::Table {
@@ -569,7 +651,7 @@ fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> V
                 flush(&mut current, &mut blocks, frame_code);
                 blocks.push(Block::Rule);
             }
-            Span::Image { hosted_content_url } if split_images => {
+            Span::Image { hosted_content_url } if images != Images::Inline => {
                 flush(&mut current, &mut blocks, frame_code);
                 blocks.push(Block::Image {
                     url: hosted_content_url.clone(),
@@ -954,6 +1036,60 @@ mod tests {
     }
 
     #[test]
+    fn a_paragraph_starting_with_a_right_to_left_letter_is_rtl() {
+        assert!(Inline::plain("\u{05d6}\u{05d4} C++").is_rtl());
+        assert!(Inline::plain("1. \u{0645}\u{0631}\u{062d}\u{0628}\u{0627}").is_rtl());
+        assert!(!Inline::plain("hello \u{05d6}\u{05d4}").is_rtl());
+        assert!(!Inline::plain("@John \u{05e9}\u{05dc}\u{05d5}\u{05dd}").is_rtl());
+        assert!(!Inline::plain("123").is_rtl());
+    }
+
+    #[test]
+    fn the_first_letter_decides_the_side_a_paragraph_starts_on() {
+        assert!(Inline::plain("\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}\nhello").starts_rtl());
+        assert!(!Inline::plain("hello\n\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}").starts_rtl());
+    }
+
+    #[test]
+    fn the_paragraph_that_holds_the_time_decides_the_side_of_a_list() {
+        let arabic = "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}";
+        let list = |paragraphs: &[&str]| Block::List {
+            ordered: false,
+            start: 1,
+            items: vec![
+                paragraphs
+                    .iter()
+                    .map(|text| Block::Paragraph(Inline::plain(text)))
+                    .collect(),
+            ],
+        };
+        assert!(list(&["hello", arabic]).ends_rtl());
+        assert!(!list(&[arabic, "hello"]).ends_rtl());
+    }
+
+    #[test]
+    fn the_last_item_decides_the_side_of_a_list() {
+        let list = |items: &[&str]| Block::List {
+            ordered: false,
+            start: 1,
+            items: items
+                .iter()
+                .map(|item| vec![Block::Paragraph(Inline::plain(item))])
+                .collect(),
+        };
+        let arabic = "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}";
+        assert!(list(&["hello", arabic]).ends_rtl());
+        assert!(!list(&[arabic, "hello"]).ends_rtl());
+    }
+
+    #[test]
+    fn the_last_line_decides_the_direction() {
+        assert!(Inline::plain("hello\n\u{05e9}\u{05dc}\u{05d5}\u{05dd}").is_rtl());
+        assert!(!Inline::plain("\u{05e9}\u{05dc}\u{05d5}\u{05dd}\nhello").is_rtl());
+        assert!(Inline::plain("hello\n\u{05e9}\u{05dc}\u{05d5}\u{05dd}\n").is_rtl());
+    }
+
+    #[test]
     fn teams_emoji_in_text_carry_their_image_and_stay_in_copied_text() {
         let blocks = layout_blocks(&[text("ok \u{1f60a} done \u{1f600}")]);
         let Block::Paragraph(inline) = &blocks[0] else {
@@ -988,6 +1124,7 @@ mod tests {
         let emoji = |url: &str| Span::CustomEmoji {
             name: "cat".into(),
             url: url.into(),
+            glyph: None,
         };
         let blocks = layout_blocks(&[text("hi "), emoji("a"), emoji("a"), text(" ok")]);
         let Block::Paragraph(inline) = &blocks[0] else {
@@ -1071,8 +1208,19 @@ mod tests {
 
     #[test]
     fn balanced_parentheses_stay_in_url() {
-        let inline = paragraph_inline(&[text("https://example.com/Rust_(language)")]);
-        assert_eq!(inline.links()[0].1, "https://example.com/Rust_(language)");
+        for url in [
+            "https://example.com/Rust_(language)",
+            "https://example.com/Product_Support_(2nd_level)/Ticket/912",
+        ] {
+            for body in [
+                format!("<p>({url}).</p>"),
+                teams_core::markdown_to_html(&format!("([{url}]({url})).")),
+            ] {
+                let inline = paragraph_inline(&teams_core::html_to_spans(&body));
+                assert_eq!(inline.text, format!("({url})."));
+                assert_eq!(inline.links(), vec![(1..1 + url.len(), url.to_owned())]);
+            }
+        }
         let wrapped = paragraph_inline(&[text("(see https://example.com)")]);
         assert_eq!(wrapped.links()[0].1, "https://example.com");
     }
@@ -1201,6 +1349,7 @@ mod tests {
         TableCell {
             inline: Inline::plain(text),
             images: Vec::new(),
+            align: Align::Left,
         }
     }
 
@@ -1211,6 +1360,7 @@ mod tests {
         };
         let blocks = layout_blocks(&[Span::Table {
             header_rows: 0,
+            aligns: vec![],
             rows: vec![vec![vec![image], vec![text("words")]]],
         }]);
         let [Block::Table { rows, .. }] = blocks.as_slice() else {
@@ -1223,6 +1373,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_takes_its_column_alignment() {
+        let blocks = layout_blocks(&[Span::Table {
+            header_rows: 0,
+            aligns: vec![Align::Center],
+            rows: vec![vec![vec![text("a")], vec![text("b")]]],
+        }]);
+        let [Block::Table { rows, .. }] = blocks.as_slice() else {
+            panic!("one table: {blocks:?}");
+        };
+        assert_eq!(
+            (rows[0][0].align, rows[0][1].align),
+            (Align::Center, Align::Left)
+        );
+    }
+
+    #[test]
     fn heading_rule_and_table_are_blocks() {
         let blocks = layout_blocks(&[
             Span::Heading {
@@ -1232,6 +1398,7 @@ mod tests {
             Span::Rule,
             Span::Table {
                 header_rows: 1,
+                aligns: vec![],
                 rows: vec![vec![vec![text("a")], vec![text("b")]]],
             },
         ]);
@@ -1366,7 +1533,37 @@ mod tests {
     }
 
     #[test]
-    fn image_inside_a_list_keeps_the_placeholder() {
+    fn a_message_keeps_the_picture_in_its_list_item() {
+        let spans = [Span::List {
+            ordered: true,
+            start: 3,
+            items: vec![
+                vec![text("before"), image("u"), text("after")],
+                vec![image("v")],
+            ],
+        }];
+        let blocks = strip_image_placeholders(layout_message_blocks(&spans));
+        assert_eq!(
+            blocks,
+            vec![Block::List {
+                ordered: true,
+                start: 3,
+                items: vec![
+                    vec![
+                        Block::Paragraph(Inline::plain("before")),
+                        Block::Image { url: "u".into() },
+                        Block::Paragraph(Inline::plain("after"))
+                    ],
+                    vec![Block::Image { url: "v".into() }],
+                ],
+            }]
+        );
+        let quoted = layout_message_blocks(&[Span::BlockQuote(spans.to_vec())]);
+        assert_eq!(quoted, vec![Block::Quote(layout_blocks(&spans))]);
+    }
+
+    #[test]
+    fn image_inside_a_list_keeps_the_placeholder_in_text_previews() {
         let blocks = layout_blocks(&[Span::List {
             ordered: false,
             start: 1,

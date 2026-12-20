@@ -13,11 +13,15 @@ pub(crate) struct FakeFolders {
     pub(crate) state: Mutex<Vec<ChatFolder>>,
     pub(crate) channels: Vec<String>,
     pub(crate) layout: Vec<TeamLayoutRecord>,
+    pub(crate) listing: Vec<chatsvc::ListedTeam>,
     pub(crate) settings: ChatSectionSettings,
     pub(crate) folders_fail: bool,
     pub(crate) layout_fail: bool,
     pub(crate) team_order: Mutex<Option<Vec<(String, i64)>>>,
     pub(crate) calls: Mutex<Vec<String>>,
+    /// Held by a folder read from its snapshot until the test releases it, so the answer is
+    /// older than anything written meanwhile.
+    pub(crate) slow_read: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 impl FakeFolders {
     pub(crate) fn new() -> Arc<Self> {
@@ -35,11 +39,13 @@ impl FakeFolders {
             ]),
             channels: ids(&["ch1", "ch2"]),
             layout: Vec::new(),
+            listing: Vec::new(),
             settings: ChatSectionSettings::default(),
             folders_fail: false,
             layout_fail: false,
             team_order: Mutex::new(Some(Vec::new())),
             calls: Mutex::new(Vec::new()),
+            slow_read: Mutex::new(None),
         })
     }
 }
@@ -49,7 +55,12 @@ impl FolderSource for FakeFolders {
             if self.folders_fail {
                 return Err(Error::Folders("folders down".to_owned()));
             }
-            Ok(self.state.lock().unwrap().clone())
+            let snapshot = self.state.lock().unwrap().clone();
+            let release = self.slow_read.lock().unwrap().take();
+            if let Some(release) = release {
+                let _ = release.await;
+            }
+            Ok(snapshot)
         })
     }
 
@@ -64,6 +75,10 @@ impl FolderSource for FakeFolders {
             }
             Ok(self.layout.clone())
         })
+    }
+
+    fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
+        Box::pin(async { Ok(self.listing.clone()) })
     }
 
     fn section_settings(&self) -> BoxFuture<'_, Result<ChatSectionSettings>> {
@@ -402,6 +417,38 @@ async fn folder_create_rename_move_and_delete_update_the_cache() {
         .unwrap();
     assert_eq!(names(&engine), ["fav", "later"]);
     assert_eq!(source.calls.lock().unwrap().len(), 4);
+}
+#[tokio::test]
+async fn a_section_created_during_a_slow_folder_read_survives_it() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_folders().await.unwrap();
+    let names = |engine: &SyncEngine<_>| -> Vec<String> {
+        engine
+            .chat_folders()
+            .unwrap()
+            .into_iter()
+            .map(|folder| folder.name)
+            .collect()
+    };
+
+    let (release, held) = tokio::sync::oneshot::channel();
+    *source.slow_read.lock().unwrap() = Some(held);
+    let refresh = engine.refresh_folders();
+    let create = async {
+        engine
+            .change_folders(FolderChange::Create {
+                name: "todo".into(),
+            })
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+    };
+    let (refreshed, ()) = tokio::join!(refresh, create);
+    refreshed.unwrap();
+
+    assert_eq!(names(&engine), ["fav", "work", "todo"]);
 }
 #[tokio::test]
 async fn folders_refresh_move_and_remove_go_through_the_source_and_cache() {

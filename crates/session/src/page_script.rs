@@ -43,6 +43,20 @@ impl Session {
         args: &Value,
         force_refresh: bool,
     ) -> Result<Value> {
+        self.run_with_token_allowing(app, scope, body, args, force_refresh, Duration::ZERO)
+            .await
+    }
+
+    /// Like `run_with_token`, waiting `extra` beyond the evaluate timeout, e.g. for a large upload.
+    pub async fn run_with_token_allowing(
+        &self,
+        app: App,
+        scope: &Scope,
+        body: &str,
+        args: &Value,
+        force_refresh: bool,
+        extra: Duration,
+    ) -> Result<Value> {
         let marker_at = FETCH_SCRIPT
             .find(TOKEN_MARKER)
             .expect("fetch.js contains the token marker");
@@ -63,10 +77,10 @@ impl Session {
         );
         let expression = format!("({script})({payload})");
         // Right after launch the app tab can still hold a document without storage access; it settles within a second.
-        let outcome = match self.evaluate_in(app, &expression).await {
+        let outcome = match self.evaluate_in_allowing(app, &expression, extra).await {
             Err(Error::Cdp(text)) if text.contains(LOADING_DOCUMENT_DENIAL) => {
                 tokio::time::sleep(LOADING_DOCUMENT_WAIT).await;
-                self.evaluate_in(app, &expression).await
+                self.evaluate_in_allowing(app, &expression, extra).await
             }
             outcome => outcome,
         }?
@@ -100,14 +114,26 @@ impl Session {
     /// For the personal path, where chatsvc/CSA calls carry only page cookies (ADR 0031): no
     /// Graph scope, no consumer bearer, nothing held in Rust.
     pub async fn run_page_script(&self, app: App, body: &str, args: &Value) -> Result<Value> {
+        self.run_page_script_allowing(app, body, args, Duration::ZERO)
+            .await
+    }
+
+    /// Like `run_page_script`, waiting `extra` beyond the evaluate timeout, e.g. for a large upload.
+    pub async fn run_page_script_allowing(
+        &self,
+        app: App,
+        body: &str,
+        args: &Value,
+        extra: Duration,
+    ) -> Result<Value> {
         let script = format!("(async () => {{\nconst args = {args};\n{body}\n}})");
         let expression = format!("({script})()");
         // Same cold-start race as `run_with_token`: the app tab can still hold a document
         // without storage access for about a second after launch.
-        let outcome = match self.evaluate_in(app, &expression).await {
+        let outcome = match self.evaluate_in_allowing(app, &expression, extra).await {
             Err(Error::Cdp(text)) if text.contains(LOADING_DOCUMENT_DENIAL) => {
                 tokio::time::sleep(LOADING_DOCUMENT_WAIT).await;
-                self.evaluate_in(app, &expression).await
+                self.evaluate_in_allowing(app, &expression, extra).await
             }
             outcome => outcome,
         }?;
@@ -118,6 +144,46 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::SessionConfig;
+    use crate::test_tab::ScriptedTab;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_page_script_gets_the_extra_time_it_asks_for() {
+        let session =
+            Session::with_transport(ScriptedTab::answering(Vec::new()), SessionConfig::default())
+                .await
+                .unwrap();
+        let scope = Scope::graph("User.Read");
+        let wait = SessionConfig::default().evaluate_timeout * 2;
+        let plain = tokio::time::timeout(
+            wait,
+            session.run_with_token(App::Teams, &scope, "", &json!({}), false),
+        )
+        .await;
+        assert!(matches!(plain, Ok(Err(Error::Cdp(_)))), "{plain:?}");
+        let allowing = tokio::time::timeout(
+            wait,
+            session.run_with_token_allowing(App::Teams, &scope, "", &json!({}), false, wait),
+        )
+        .await;
+        assert!(allowing.is_err(), "still waiting for the page");
+    }
+
+    #[tokio::test]
+    async fn an_independent_queue_reaches_the_personal_page() {
+        let session = Session::with_transport(
+            ScriptedTab::answering(Vec::new()),
+            SessionConfig::for_personal(),
+        )
+        .await
+        .unwrap();
+        // The scripted browser has no personal tab: the lookup must report that, not panic.
+        let outcome = session
+            .with_independent_page_queue()
+            .run_page_script(App::Personal, "", &json!({}))
+            .await;
+        assert!(matches!(outcome, Err(Error::NoAppTab)), "{outcome:?}");
+    }
 
     #[test]
     fn acquirer_script_returns_the_acquire_function_before_any_request_runs() {

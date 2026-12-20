@@ -1,20 +1,23 @@
 use store::MessageImportance;
 
 /// Teams strings "Important!" / "Urgent!", shown in capitals (`text-transform: uppercase`).
-pub const IMPORTANT_LABEL: &str = "IMPORTANT!";
-pub const URGENT_LABEL: &str = "URGENT!";
-pub const URGENT_TOAST_SUFFIX: &str = "sent an urgent message";
+pub fn important_label() -> String {
+    app_base::ui_locale::tr("state.importance.important")
+}
+pub fn urgent_label() -> String {
+    app_base::ui_locale::tr("state.importance.urgent")
+}
 
-pub fn importance_label(importance: MessageImportance) -> Option<&'static str> {
+pub fn importance_label(importance: MessageImportance) -> Option<String> {
     match importance {
         MessageImportance::Normal => None,
-        MessageImportance::High => Some(IMPORTANT_LABEL),
-        MessageImportance::Urgent => Some(URGENT_LABEL),
+        MessageImportance::High => Some(important_label()),
+        MessageImportance::Urgent => Some(urgent_label()),
     }
 }
 
 pub fn urgent_toast_title(sender: &str) -> String {
-    format!("{sender} {URGENT_TOAST_SUFFIX}")
+    app_base::ui_locale::tr_with("state.importance.urgent_toast", &[("sender", sender)])
 }
 
 #[cfg(test)]
@@ -26,9 +29,12 @@ mod tests {
         assert_eq!(importance_label(MessageImportance::Normal), None);
         assert_eq!(
             importance_label(MessageImportance::High),
-            Some("IMPORTANT!")
+            Some("IMPORTANT!".to_owned())
         );
-        assert_eq!(importance_label(MessageImportance::Urgent), Some("URGENT!"));
+        assert_eq!(
+            importance_label(MessageImportance::Urgent),
+            Some("URGENT!".to_owned())
+        );
     }
 
     #[test]

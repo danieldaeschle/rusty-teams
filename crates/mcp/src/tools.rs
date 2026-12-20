@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,8 +8,13 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ProgressNotificationParam, RequestMetaObject};
-use rmcp::service::Peer;
+use rmcp::model::{
+    CallToolResult, ContentBlock, CustomRequest, CustomResult, ErrorData, Implementation,
+    ListResourcesResult, PaginatedRequestParams, ProgressNotificationParam,
+    ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::service::{Peer, RequestContext};
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -71,6 +76,8 @@ pub struct TeamsTools {
     hub: Arc<AgentHub>,
     source: Arc<dyn TeamsSource>,
     refreshed: Arc<Mutex<HashMap<String, (DateTime<Utc>, Instant)>>>,
+    connection_id: String,
+    writers: Arc<Mutex<Vec<String>>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -78,6 +85,14 @@ pub struct TeamsTools {
 pub struct ListChatsParams {
     /// Maximum number of chats to return, newest first. Default 50, max 200.
     pub limit: Option<usize>,
+    /// The session_id from your task prompt, so free_until also counts a window granted to your session.
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListChannelsParams {
+    /// The session_id from your task prompt, so free_until also counts a window granted to your session.
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -146,8 +161,6 @@ pub struct WriteMessageParams {
     pub subject: Option<String>,
     /// Your session id, so the user can tell messages of different sessions apart.
     pub session_id: Option<String>,
-    /// Your name, shown to the user next to the message.
-    pub agent: Option<String>,
     /// People to @mention, in the order they appear in text. Every name must appear in text as "@Name". Only people of this conversation.
     pub mentions: Option<Vec<MentionParams>>,
     /// Up to 4 images (png, jpeg, gif or webp, at most 4 MB each) that are sent after the text.
@@ -190,8 +203,6 @@ pub struct AddReactionParams {
     pub emoji: String,
     /// Your session id, so the user can tell messages of different sessions apart.
     pub session_id: Option<String>,
-    /// Your name, shown to the user next to the message.
-    pub agent: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -325,18 +336,21 @@ impl TeamsTools {
             hub,
             source,
             refreshed: Arc::default(),
+            connection_id: uuid::Uuid::new_v4().to_string(),
+            writers: Arc::default(),
             tool_router: Self::tool_router(),
         }
     }
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "List the Teams chats (1:1, group and meeting chats) the user allowed for agents, newest activity first. Returns id, title, kind, last_message_at, unread. Use the id with read_messages and write_message."
+        description = "List the Teams chats (1:1, group and meeting chats) the user allowed for agents, newest activity first. Returns id, title, kind, last_message_at, unread, free_until (until when you may write there without review, else null). Use the id with read_messages and write_message."
     )]
     async fn list_chats(
         &self,
         Parameters(params): Parameters<ListChatsParams>,
     ) -> Result<String, String> {
+        self.writer(params.session_id.as_deref());
         let policy = self.hub.policy();
         let store = self.store()?;
         let limit = params
@@ -353,6 +367,7 @@ impl TeamsTools {
                     "kind": chat.kind,
                     "last_message_at": chat.last_message_at.map(timestamp),
                     "unread": chat.unread,
+                    "free_until": self.free_until(&chat.id),
                 })
             })
             .collect();
@@ -361,9 +376,13 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "List the Teams channels the user allowed for agents. Returns id, team, channel name, last_message_at, unread. Use the id with read_messages and write_message."
+        description = "List the Teams channels the user allowed for agents. Returns id, team, channel name, last_message_at, unread, free_until (until when you may write there without review, else null). Use the id with read_messages and write_message."
     )]
-    async fn list_channels(&self) -> Result<String, String> {
+    async fn list_channels(
+        &self,
+        Parameters(params): Parameters<ListChannelsParams>,
+    ) -> Result<String, String> {
+        self.writer(params.session_id.as_deref());
         let policy = self.hub.policy();
         let store = self.store()?;
         let mut channels = Vec::new();
@@ -376,6 +395,7 @@ impl TeamsTools {
                         "channel": channel.name,
                         "last_message_at": channel.last_message_at.map(timestamp),
                         "unread": channel.unread,
+                        "free_until": self.free_until(&channel.id),
                     }));
                 }
             }
@@ -706,11 +726,12 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Write a message in a conversation. When the user wants to review (rusty-teams Settings > MCP > Review before sending, on by default) it becomes a draft card: the user can send, edit or discard it, and the result has state \"pending\". Otherwise rusty-teams sends it right away and the result has state \"sending\". To mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id and mentions), with each name written as @Name in text and in text order; a full @Display Name that matches exactly one conversation member is mentioned automatically, anything else stays plain text and is listed in not_mentioned. Optional images (up to 4, png, jpeg, gif or webp, 4 MB each). A new post in a channel (no reply_to_message_id) takes an optional subject, its title. Only one message per conversation is pending, a new one replaces the old one. To keep following the conversation and answer on your own, pass ask_free_writing {minutes, reason}: the user can allow a time window, and until then write_message and add_reaction in this conversation go out without review (result free_until). Returns proposal_id and state. Use wait_for_event (proposal_resolved) to learn what happened; outcome sent means it is queued for delivery, edited also means images too large to send inline were moved into the composer to upload as files."
+        description = "Write a message in a conversation. When the user wants to review (rusty-teams Settings > MCP > Review before sending, on by default) it becomes a draft card: the user can send, edit or discard it, and the result has state \"pending\". Otherwise rusty-teams sends it right away and the result has state \"sending\". To mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id and mentions), with each name written as @Name in text and in text order; a full @Display Name that matches exactly one conversation member is mentioned automatically, anything else stays plain text and is listed in not_mentioned. Optional images (up to 4, png, jpeg, gif or webp, 4 MB each). A new post in a channel (no reply_to_message_id) takes an optional subject, its title. Only one message per conversation is pending, a new one replaces the old one. To keep following the conversation and answer on your own, pass ask_free_writing {minutes, reason}: the user can allow a time window, and until then write_message and add_reaction in this conversation go out without review (result free_until). Such a window holds for this MCP connection, or for your session_id when rusty-teams started your session, and ends when you reconnect otherwise. Returns proposal_id and state. Use wait_for_event (proposal_resolved) to learn what happened; outcome sent means it is queued for delivery, edited also means images too large to send inline were moved into the composer to upload as files, revision_requested means the user wants changes: feedback says what, write the message again with them."
     )]
     async fn write_message(
         &self,
         Parameters(params): Parameters<WriteMessageParams>,
+        client: Peer<RoleServer>,
     ) -> Result<String, String> {
         ensure_short(&[
             ("conversation_id", &params.conversation_id),
@@ -722,11 +743,10 @@ impl TeamsTools {
                 "session_id",
                 params.session_id.as_deref().unwrap_or_default(),
             ),
-            ("agent", params.agent.as_deref().unwrap_or_default()),
         ])?;
         let store = self.store()?;
         let kind = self.readable_kind(&store, &params.conversation_id)?;
-        if !self.hub.policy().write {
+        if !self.hub.policy().can_write(kind, &params.conversation_id) {
             return Err(WRITE_DISABLED.to_owned());
         }
         let subject = post_subject(
@@ -762,9 +782,10 @@ impl TeamsTools {
             params.mentions.unwrap_or_default(),
             params.images.unwrap_or_default(),
         );
-        let (reply_to_message_id, agent, session_id) =
-            (params.reply_to_message_id, params.agent, params.session_id);
-        let direct = !self.hub.needs_review(&conversation_id, agent.as_deref());
+        let (reply_to_message_id, session_id) = (params.reply_to_message_id, params.session_id);
+        let agent = self.agent(session_id.as_deref(), &client);
+        let writer = Some(self.writer(session_id.as_deref()));
+        let direct = !self.hub.needs_review(&conversation_id, writer.as_deref());
         let free_writing_ask =
             params
                 .ask_free_writing
@@ -809,6 +830,7 @@ impl TeamsTools {
                     images,
                     free_writing_ask,
                     agent,
+                    writer,
                     session_id,
                     direct,
                 })
@@ -819,8 +841,8 @@ impl TeamsTools {
         .map_err(failure)??;
         let mut result =
             json!({ "proposal_id": proposal.id, "state": write_state(proposal.direct) });
-        if let Some(grant) = self.hub.free_writing(&proposal.conversation_id) {
-            result["free_until"] = json!(timestamp(grant.until));
+        if let Some(until) = self.free_until(&proposal.conversation_id) {
+            result["free_until"] = json!(until);
         }
         if !not_mentioned.is_empty() {
             result["not_mentioned"] = json!(not_mentioned);
@@ -835,6 +857,7 @@ impl TeamsTools {
     async fn add_reaction(
         &self,
         Parameters(params): Parameters<AddReactionParams>,
+        client: Peer<RoleServer>,
     ) -> Result<String, String> {
         ensure_short(&[
             ("conversation_id", &params.conversation_id),
@@ -844,11 +867,10 @@ impl TeamsTools {
                 "session_id",
                 params.session_id.as_deref().unwrap_or_default(),
             ),
-            ("agent", params.agent.as_deref().unwrap_or_default()),
         ])?;
         let store = self.store()?;
-        self.readable_kind(&store, &params.conversation_id)?;
-        if !self.hub.policy().write {
+        let kind = self.readable_kind(&store, &params.conversation_id)?;
+        if !self.hub.policy().can_write(kind, &params.conversation_id) {
             return Err(WRITE_DISABLED.to_owned());
         }
         let found = store
@@ -893,16 +915,18 @@ impl TeamsTools {
                 "emoji is not a reaction Teams supports, use a single common emoji".to_owned(),
             );
         }
+        let writer = Some(self.writer(params.session_id.as_deref()));
         let direct = !self
             .hub
-            .needs_review(&params.conversation_id, params.agent.as_deref());
+            .needs_review(&params.conversation_id, writer.as_deref());
         let reaction = self
             .hub
             .add_reaction_proposal(NewReactionProposal {
                 conversation_id: params.conversation_id,
                 message_id: params.message_id,
                 emoji: emoji.to_owned(),
-                agent: params.agent,
+                agent: self.agent(params.session_id.as_deref(), &client),
+                writer,
                 session_id: params.session_id,
                 direct,
             })
@@ -914,7 +938,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale or superseded), reaction_resolved (outcome accepted, discarded or stale), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned."
+        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), reaction_resolved (outcome accepted, discarded or stale), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned."
     )]
     async fn wait_for_event(
         &self,
@@ -999,22 +1023,22 @@ impl TeamsTools {
     async fn create_meeting(
         &self,
         Parameters(params): Parameters<CreateMeetingParams>,
+        client: Peer<RoleServer>,
     ) -> Result<String, String> {
         if !self.hub.policy().can_organize_meetings() {
             return Err(MEETINGS_DISABLED.to_owned());
         }
-        ensure_short(&[
-            ("agent", params.agent.as_deref().unwrap_or_default()),
-            (
-                "session_id",
-                params.session_id.as_deref().unwrap_or_default(),
-            ),
-        ])?;
+        ensure_short(&[(
+            "session_id",
+            params.session_id.as_deref().unwrap_or_default(),
+        )])?;
         let draft = meeting_draft(&params, Utc::now())?;
         if self.hub.policy().review {
-            let proposal = self
-                .hub
-                .propose_meeting(draft, params.agent, params.session_id)?;
+            let proposal = self.hub.propose_meeting(
+                draft,
+                self.agent(params.session_id.as_deref(), &client),
+                params.session_id,
+            )?;
             return Ok(render(
                 json!({ "state": "pending", "proposal_id": proposal.id }),
             ));
@@ -1144,6 +1168,37 @@ impl TeamsTools {
         }
     }
 
+    fn agent(&self, session_id: Option<&str>, client: &Peer<RoleServer>) -> Option<String> {
+        match session_id.and_then(|session_id| self.hub.app_session_agent(session_id)) {
+            Some(agent) => Some(agent),
+            None => client_agent(client),
+        }
+    }
+
+    fn writer(&self, session_id: Option<&str>) -> String {
+        let writer = self.hub.writer_identity(session_id, &self.connection_id);
+        let mut writers = self
+            .writers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !writers.contains(&writer) {
+            writers.push(writer.clone());
+        }
+        writer
+    }
+
+    fn free_until(&self, conversation_id: &str) -> Option<String> {
+        let mut writers = self
+            .writers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        writers.push(format!("connection:{}", self.connection_id));
+        self.hub
+            .free_until_for(conversation_id, &writers)
+            .map(timestamp)
+    }
+
     fn readable_kind(
         &self,
         store: &Store,
@@ -1177,10 +1232,13 @@ fn post_subject(
     Ok(Some(subject.to_owned()))
 }
 
-#[tool_handler(
-    router = self.tool_router,
-    name = "rusty-teams",
-    instructions = "Read access to the user's Teams chats and channels from their local rusty-teams app; writing goes through write_message and add_reaction. \
+fn supports_cache_hints(context: &RequestContext<RoleServer>) -> bool {
+    context
+        .protocol_version()
+        .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28)
+}
+
+const INSTRUCTIONS: &str = "Read access to the user's Teams chats and channels from their local rusty-teams app; writing goes through write_message and add_reaction. \
 Only conversations the user allowed in rusty-teams Settings > MCP are visible; anything else looks like it does not exist. \
 Start with list_chats or list_channels, then read_messages or search_messages; use recent_messages to catch up on what is new across all allowed conversations (cached messages only). \
 Messages list their images, reactions, files, quote, forwarded content, cards and links; call get_image with an image_id to see an image. \
@@ -1189,9 +1247,55 @@ To write, call write_message (text, optional mentions and up to 4 images) or add
 list_meetings and get_transcript only work when the user turned on calendar or transcripts access. \
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
-In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting."
-)]
-impl ServerHandler for TeamsTools {}
+In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting.";
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for TeamsTools {
+    fn get_info(&self) -> ServerConfig {
+        let mut extensions = BTreeMap::new();
+        extensions.insert(
+            crate::skills::SKILLS_EXTENSION.to_owned(),
+            crate::skills::extension_capability(),
+        );
+        let mut capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .build();
+        capabilities.extensions = Some(extensions);
+        ServerConfig::new(capabilities)
+            .with_server_info(Implementation::new(
+                "rusty-teams",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        crate::skills::handle_custom(&request, supports_cache_hints(&context))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(crate::skills::list_resources_result(supports_cache_hints(
+            &context,
+        )))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        crate::skills::read_resource(&request.uri, supports_cache_hints(&context))
+    }
+}
 
 fn write_state(direct: bool) -> &'static str {
     if direct { "sending" } else { "pending" }
@@ -1633,6 +1737,28 @@ fn allowed_chats(store: &Store, policy: &AgentPolicy) -> Result<Vec<store::ChatR
         .collect())
 }
 
+/// The agent name shown on cards, from the client's MCP handshake rather than a tool argument.
+fn client_agent(client: &Peer<RoleServer>) -> Option<String> {
+    let info = client.peer_info()?;
+    let agent = agent_from_client_name(&info.client_info.name);
+    if agent.is_none() {
+        eprintln!(
+            "mcp: client {:?} has no known agent name",
+            info.client_info.name
+        );
+    }
+    agent.map(str::to_owned)
+}
+
+/// Exact clientInfo names, read from the clients' code; anything else shows as "Agent".
+fn agent_from_client_name(name: &str) -> Option<&'static str> {
+    match name {
+        "claude-code" => Some("claude"),
+        "codex-mcp-client" => Some("codex"),
+        _ => None,
+    }
+}
+
 fn chat_kind(chat: &store::ChatRecord) -> ConversationKind {
     if chat.kind.eq_ignore_ascii_case("meeting") {
         ConversationKind::Meeting
@@ -1643,8 +1769,16 @@ fn chat_kind(chat: &store::ChatRecord) -> ConversationKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_matches, post_subject, text_occurrences};
+    use super::{agent_from_client_name, name_matches, post_subject, text_occurrences};
     use crate::policy::ConversationKind;
+
+    #[test]
+    fn the_card_name_comes_from_the_client_handshake() {
+        assert_eq!(agent_from_client_name("claude-code"), Some("claude"));
+        assert_eq!(agent_from_client_name("codex-mcp-client"), Some("codex"));
+        assert_eq!(agent_from_client_name("claude-clone"), None);
+        assert_eq!(agent_from_client_name("Visual Studio Code"), None);
+    }
 
     #[test]
     fn a_subject_is_only_for_a_new_channel_post() {

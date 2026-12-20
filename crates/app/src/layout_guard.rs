@@ -151,15 +151,15 @@ fn hover_styles_never_toggle_display() {
     );
 }
 
-mod frames {
+pub(crate) mod frames {
     use std::collections::HashSet;
     use std::sync::Arc;
     use std::time::Duration;
 
-    use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP, ROW_PADDING};
+    use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP, RAIL_WIDTH, ROW_PADDING};
     use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
     use gpui_kit::{
-        AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
+        App, AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
         TestAppContext, VisualTestContext, WindowOptions, point, px, size,
     };
     use store::Store;
@@ -172,12 +172,15 @@ mod frames {
     };
     use gpui_kit::Entity;
 
-    use crate::app_state::{AppHandle, AppState, Mode, Selection};
+    use crate::app_state::{AppHandle, AppState, Mode, QuickView, Selection};
     use crate::call::side_panel::{SIDE_PANEL_WIDTH, SIDE_PANELS_MAX_SHARE};
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::channel_files::DownloadSource;
     use crate::demo;
-    use crate::render::{CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG};
+    use crate::render::{
+        CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, TABLE_SCROLL_TAG, TABLE_TAG,
+    };
+    use crate::reopen_view::{self, LastView};
     use crate::settings::select_selector;
     use crate::settings::{item_selector, label, label_selector, metrics};
     use crate::settings_section::SettingsSection;
@@ -187,6 +190,10 @@ mod frames {
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
+    use crate::views::calls_page::{
+        CALLS_DIAL_TAG, CALLS_DIAL_TO_TAG, CALLS_HISTORY_FILTERS_TAG, CALLS_HISTORY_TAG,
+        CALLS_HISTORY_TITLE_TAG, PAGE_PADDING, history_filter_selector,
+    };
     use crate::views::composer::delivery::{
         COMPOSER_IMPORTANCE_LABEL_TAG, COMPOSER_URGENT_BANNER_TAG, DELIVERY_MENU_TAG,
     };
@@ -199,12 +206,15 @@ mod frames {
         POST_CARD_SEND_TAG, POST_CARD_SUBJECT_TAG,
     };
     use crate::views::conversation::{
-        CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PINNED_TAG, CHANNEL_DETAILS_SHARED_TAG,
-        CHANNEL_DETAILS_TAG,
+        CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
+        CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,
     };
     use crate::views::conversation::{
         FEED_EDGE_TAG, FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG,
         FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, TIMELINE_TAG, TYPING_TAG,
+    };
+    use crate::views::downloads_dialog::{
+        DOWNLOADS_DIALOG_TAG, DOWNLOADS_EMPTY_TAG, row_selector as downloads_row_selector,
     };
     use crate::views::find_panel::{
         FIND_DIVIDER_TAG, FIND_INPUT_TAG, FIND_PANEL_TAG, FIND_RESULTS_TAG,
@@ -215,8 +225,10 @@ mod frames {
         GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
         GROUP_PICTURE_UPLOAD,
     };
+    use crate::views::message_actions::MESSAGE_TOOLBAR_TAG;
     use crate::views::message_row::{
-        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, bubble_padding_y, select_box_selector,
+        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, TOOLBAR_RIGHT_INSET, bubble_padding_y,
+        select_box_selector,
     };
     use crate::views::pin_banner::{BANNER_INSET, PIN_BANNER_TAG};
     use crate::views::post_card::{
@@ -225,7 +237,8 @@ mod frames {
     use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
-    use crate::views::shell::{AppShell, Startup, bind_keys, install_globals};
+    use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
+    use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
         ClearChatFilters, FilterMutedChats, FindInChat, OpenActivity, OpenAgents, OpenCalendar,
         OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenSaved,
@@ -245,17 +258,17 @@ mod frames {
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
     };
-    use gpui_kit::MouseButton;
     use gpui_kit::component::fluent::{
-        DROPDOWN_OFFSET, MENU_ICON_LABEL_GAP, MENU_LIST_PADDING, OPTION_CHECK_GAP,
-        OPTION_CHECK_INSET,
+        BUTTON_ICON_GAP_SMALL, DROPDOWN_OFFSET, MENU_ICON_LABEL_GAP, MENU_LIST_PADDING,
+        OPTION_CHECK_GAP, OPTION_CHECK_INSET,
     };
     use gpui_kit::component::menu::selectors::{
         ITEMS_SELECTOR, icon_selector, item_selector as menu_item_selector,
         label_selector as menu_label_selector,
     };
+    use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
     use std::rc::Rc;
-    use teams_core::{FileCard, FileKind};
+    use teams_core::{ChatSection, FileCard, FileKind};
 
     fn runway_margin(width: f32) -> f32 {
         ((width - COMFY_RUNWAY_WIDTH) / 2.).max(0.)
@@ -269,7 +282,7 @@ mod frames {
         "shell/title-bar/own-status/avatar",
         OWN_AVATAR_DISC,
         "shell/islands",
-        "shell/islands/rail",
+        RAIL_TAG,
         "shell/islands/sidebar",
         "shell/islands/main",
     ];
@@ -285,6 +298,7 @@ mod frames {
     use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG};
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
+        CALENDAR_SPAN_BUTTON_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -413,7 +427,7 @@ mod frames {
     const KNOWN_VIOLATIONS: &[&str] = &[];
     const ZOOM_STEP: f32 = 1.25;
 
-    type Tag = (&'static str, Bounds<Pixels>);
+    pub(crate) type Tag = (&'static str, Bounds<Pixels>);
 
     #[derive(Clone, Copy, Debug)]
     enum Edge {
@@ -558,6 +572,8 @@ mod frames {
         )
     }
 
+    const RAIL_TAG: &str = "shell/islands/rail";
+
     fn violations(
         tags: &[Tag],
         window: Bounds<Pixels>,
@@ -569,7 +585,16 @@ mod frames {
                 .find(|(tag, _)| *tag == path)
                 .map(|(_, bounds)| *bounds)
         };
-        for path in expected {
+        // A narrow window folds the rail into the title bar's menu button.
+        let folded = app_ui_kit::layout::rail_collapsed(f32::from(window.size.width));
+        // The menu button's flyout lays the rail over the islands on purpose.
+        use crate::views::shell::rail_flyout::RAIL_FLYOUT_TAG;
+        let rail_floats = bounds_of(RAIL_FLYOUT_TAG).is_some();
+        for &path in expected {
+            let path = match path {
+                RAIL_TAG if folded => crate::views::shell::rail_flyout::SHOW_APPS_TAG,
+                path => path,
+            };
             if bounds_of(path).is_none() {
                 found.push((
                     format!("{path}:missing"),
@@ -611,7 +636,11 @@ mod frames {
                     && parent_of(path).is_some()
                     && parent_of(path) == parent_of(other)
                     && !overlays(path, other)
-                    && !overlays(other, path);
+                    && !overlays(other, path)
+                    && !(rail_floats
+                        && [*path, *other]
+                            .iter()
+                            .any(|p| [RAIL_TAG, RAIL_FLYOUT_TAG].contains(p)));
                 if siblings && overlaps(*bounds, *other_bounds) {
                     found.push((
                         format!("{path}:overlaps:{other}"),
@@ -632,12 +661,22 @@ mod frames {
     const SETTLE_LIMIT: usize = 60;
     const SETTLE_STEP: Duration = Duration::from_millis(50);
 
-    fn collect(visual: &mut VisualTestContext, awaited: Option<&'static str>) -> Vec<Tag> {
+    pub(crate) fn collect(
+        visual: &mut VisualTestContext,
+        awaited: Option<&'static str>,
+    ) -> Vec<Tag> {
         let mut frames = 0;
+        // The shell paints its controls underneath the startup splash. Their bounds
+        // exist before the splash has finished fading and stopped intercepting input.
         while frames < SETTLE_FRAMES
+            || visual.debug_bounds("shell/splash").is_some()
             || awaited.is_some_and(|path| visual.debug_bounds(path).is_none())
         {
-            assert!(frames < SETTLE_LIMIT, "{awaited:?} never rendered");
+            assert!(
+                frames < SETTLE_LIMIT,
+                "layout did not settle for {awaited:?} (startup splash present: {})",
+                visual.debug_bounds("shell/splash").is_some()
+            );
             visual.executor().advance_clock(SETTLE_STEP);
             std::thread::sleep(SETTLE_STEP);
             visual.run_until_parked();
@@ -668,6 +707,8 @@ mod frames {
                 &RECAP_TAB,
                 &RECAP_REGION,
                 &PEOPLE_PANEL,
+                &crate::views::shell::rail_flyout::SHOW_APPS_TAG,
+                &crate::views::shell::rail_flyout::RAIL_FLYOUT_TAG,
             ])
             .chain(&AGENT_TAGS)
             .chain(SETTINGS_TAGS)
@@ -753,13 +794,21 @@ mod frames {
         panic!("the call window never opened");
     }
 
-    fn mount(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
+    pub(crate) fn mount(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
         mount_with(cx, false)
     }
 
     fn mount_with(
         cx: &mut TestAppContext,
         agent_api: bool,
+    ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
+        mount_prepared(cx, agent_api, |_, _| {})
+    }
+
+    fn mount_prepared(
+        cx: &mut TestAppContext,
+        agent_api: bool,
+        prepare: impl FnOnce(&Entity<AppState>, &mut App),
     ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
         cx.update(gpui_kit::init);
         cx.update(|cx| {
@@ -781,6 +830,7 @@ mod frames {
             install_globals(&state, UserInput::new(), cx);
             crate::agents::install(state.clone(), cx);
             demo::start_session(&state, cx);
+            prepare(&state, cx);
             let shared_state = state.clone();
             let startup = Startup {
                 switcher_query: None,
@@ -795,6 +845,147 @@ mod frames {
             .0;
             (window, shared_state)
         })
+    }
+
+    /// Starts with `saved` as the view of the last run and closes the window again. Returns the
+    /// conversation the start opened and the view the close saved.
+    fn reopen(cx: &mut TestAppContext, saved: &LastView) -> (Option<Selection>, Option<LastView>) {
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                // The demo session opens a chat on its own; a real start opens none.
+                state.selection = None;
+                reopen_view::save(&state.store, saved);
+            })
+        });
+        cx.run_until_parked();
+        let (selection, store) = state.read_with(cx, |state, _| {
+            (state.selection.clone(), state.store.clone())
+        });
+        store.set_meta("ui.last_view", "").expect("clear the view");
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("close the window");
+        cx.run_until_parked();
+        (selection, reopen_view::load(&store))
+    }
+
+    /// A start hidden in the tray closes its window before the user saw it. The demo never starts
+    /// hidden, so the wait is set by hand.
+    #[gpui_kit::test]
+    fn a_window_nobody_saw_leaves_the_last_view_to_the_next_one(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let saved = last_view("channels", channel, None);
+        let (first, state) = mount(cx);
+        cx.run_until_parked();
+        let store = state.read_with(cx, |state, _| state.store.clone());
+        reopen_view::save(&store, &saved);
+        cx.update(|cx| cx.set_global(LastViewWaits));
+        first
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("close the window");
+        cx.run_until_parked();
+        assert_eq!(reopen_view::load(&store), Some(saved));
+
+        state.update(cx, |state, _| state.selection = None);
+        let shown = state.clone();
+        cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| AppShell::new(shown, None, Startup::default(), window, cx))
+            })
+            .expect("open the window from the tray");
+        });
+        cx.run_until_parked();
+        let selection = state.read_with(cx, |state, _| state.selection.clone());
+        assert_eq!(selection, Some(Selection::Channel(channel.to_owned())));
+    }
+
+    fn last_view(tab: &str, conversation: &str, thread: Option<&str>) -> LastView {
+        LastView {
+            tab: tab.to_owned(),
+            conversation_id: Some(conversation.to_owned()),
+            thread_root_id: thread.map(str::to_owned),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_start_reopens_the_last_channel_thread(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let root = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            let posts = store.messages(channel, None, 50).expect("demo posts");
+            let root = posts.iter().find(|post| post.reply_to_id.is_none());
+            root.expect("a demo post").message_id.clone()
+        };
+        let saved = last_view("channels", channel, Some(&root));
+        let (selection, kept) = reopen(cx, &saved);
+        assert_eq!(selection, Some(Selection::Channel(channel.to_owned())));
+        assert_eq!(kept, Some(saved));
+    }
+
+    #[gpui_kit::test]
+    fn a_restored_calendar_keeps_the_chat_behind_it_closed(cx: &mut TestAppContext) {
+        let chat = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            store.sidebar().expect("demo sidebar").chats[0].id.clone()
+        };
+        let saved = last_view("calendar", &chat, None);
+        let (selection, kept) = reopen(cx, &saved);
+        assert_eq!(selection, None);
+        assert_eq!(kept, Some(saved));
+    }
+
+    #[gpui_kit::test]
+    fn a_change_of_view_is_saved_while_the_window_stays_open(cx: &mut TestAppContext) {
+        let (_window, state) = mount(cx);
+        cx.run_until_parked();
+        let store = state.read_with(cx, |state, _| state.store.clone());
+        let open = |cx: &mut TestAppContext, selection: Selection| {
+            state.update(cx, |state, cx| state.select(selection, cx));
+            cx.run_until_parked();
+        };
+        let saved = || reopen_view::load(&store).and_then(|view| view.conversation_id);
+        open(cx, Selection::Chat("demo-chat-priya".to_owned()));
+        open(cx, Selection::Channel("demo-channel-1-1".to_owned()));
+        assert_ne!(saved().as_deref(), Some("demo-channel-1-1"));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(saved().as_deref(), Some("demo-channel-1-1"));
+    }
+
+    /// Activity shows the conversation, so a chat only kept behind the calendar must not open there.
+    #[gpui_kit::test]
+    fn leaving_a_restored_calendar_forgets_the_chat_nobody_opened(cx: &mut TestAppContext) {
+        let saved = last_view("calendar", "demo-chat-priya", None);
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                state.selection = None;
+                reopen_view::save(&state.store, &saved);
+            })
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("ctrl-1");
+        visual.executor().advance_clock(Duration::from_secs(1));
+        visual.run_until_parked();
+        let (selection, store) = state.read_with(&visual, |state, _| {
+            (state.selection.clone(), state.store.clone())
+        });
+        assert_eq!(selection, None);
+        let kept = reopen_view::load(&store).expect("saved view");
+        assert_eq!(
+            (kept.tab.as_str(), kept.conversation_id),
+            ("activity", None)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_that_is_gone_leaves_the_default_start(cx: &mut TestAppContext) {
+        let (selection, kept) = reopen(cx, &last_view("chats", "19:gone", None));
+        assert_eq!(selection, None);
+        let kept = kept.expect("saved view");
+        assert_eq!((kept.tab.as_str(), kept.conversation_id), ("chats", None));
     }
 
     fn rectangle(left: f32, top: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -1104,8 +1295,7 @@ mod frames {
                 };
                 let first_island =
                     bounds_of("shell/islands/sidebar").or_else(|| bounds_of(CALENDAR));
-                if let (Some(rail), Some(island)) = (bounds_of("shell/islands/rail"), first_island)
-                {
+                if let (Some(rail), Some(island)) = (bounds_of(RAIL_TAG), first_island) {
                     let gap =
                         f32::from(island.origin.x) - f32::from(rail.origin.x + rail.size.width);
                     if gap.abs() > 0.5 {
@@ -1202,6 +1392,79 @@ mod frames {
         );
     }
     #[gpui_kit::test]
+    fn a_profile_contact_copies_on_click_and_selects_on_drag(cx: &mut TestAppContext) {
+        const PERSON: &str = "profile-test";
+        const PHONE: &str = "+49 30 5550100";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-priya".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, None);
+        let drag = |visual: &mut VisualTestContext,
+                    from: gpui_kit::Point<Pixels>,
+                    to: gpui_kit::Point<Pixels>| {
+            visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+            collect(visual, None);
+            visual.update(gpui_kit::base::TextSelection::selected_text)
+        };
+        let clipboard = |visual: &mut VisualTestContext| {
+            visual.read_from_clipboard().and_then(|item| item.text())
+        };
+        let (from, to) = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .map(|bubble| {
+                (
+                    point(bubble.left() + px(14.), bubble.top() + px(18.)),
+                    point(bubble.right() - px(4.), bubble.top() + px(18.)),
+                )
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .find(|(from, to)| !drag(&mut visual, *from, *to).is_empty())
+            .expect("a message selects");
+
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                // `fetching` keeps the demo loader, which runs on its own thread, out of the test.
+                let entry = state.profiles.entry(PERSON.to_owned()).or_default();
+                entry.fetching = true;
+                let mut profile = crate::demo_profiles::profile("demo-mara").unwrap();
+                profile.email = None;
+                profile.work_phones = vec![format!(" {PHONE} ")];
+                entry.profile = Some(Arc::new(profile));
+                state.open_profile_card(PERSON, point(px(600.), px(200.)), cx);
+            })
+        });
+        visual.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+        collect(&mut visual, None);
+        let row = visual
+            .debug_bounds("profile-contact-0")
+            .expect("contact row rendered");
+
+        // Right of the glyph, where the number starts.
+        let start = point(row.left() + px(27.), row.center().y);
+        let selected = drag(&mut visual, start, point(row.right() - px(5.), start.y));
+        assert_eq!(selected, PHONE);
+        assert_eq!(clipboard(&mut visual).as_deref(), Some("before"));
+
+        visual.simulate_click(row.center(), Default::default());
+        assert_eq!(clipboard(&mut visual).as_deref(), Some(PHONE));
+
+        assert!(visual.debug_bounds("profile-contact-0").is_some());
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("profile-contact-0").is_none());
+        assert!(!drag(&mut visual, from, to).is_empty(), "scope restored");
+    }
+
+    #[gpui_kit::test]
     fn own_avatar_matches_the_teams_me_control(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -1236,10 +1499,74 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_chat_header_keeps_its_title_and_buttons_at_every_width(cx: &mut TestAppContext) {
+        use crate::views::conversation::HEADER_TITLE_MIN_WIDTH;
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        // From where the chat list still shows to wide enough for every button.
+        const WIDTHS: [f32; 14] = [
+            900., 950., 1000., 1050., 1100., 1150., 1200., 1250., 1300., 1350., 1400., 1600.,
+            1920., 1000.,
+        ];
+        const FULL_FROM: f32 = 1600.;
+        const HEADER_PADDING: f32 = 20.;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for chat in [MEMBERS_CHAT, REACTION_CHAT] {
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.select(Selection::Chat(chat.to_owned()), cx)
+                })
+            });
+            for width in WIDTHS {
+                visual.simulate_resize(size(px(width), px(800.)));
+                collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+                let at = format!("{chat} at {width} px");
+                let main = visual
+                    .debug_bounds("shell/islands/main")
+                    .expect("main island");
+                let title = visual
+                    .debug_bounds(CHAT_HEADER_TITLE_TAG)
+                    .expect("chat header title");
+                let more = visual
+                    .debug_bounds(CHAT_HEADER_MORE_TAG)
+                    .expect("chat header More button");
+                assert!(
+                    f32::from(title.size.width) >= HEADER_TITLE_MIN_WIDTH,
+                    "{at}: the title is squeezed to {}",
+                    describe(title)
+                );
+                assert!(
+                    (f32::from(main.right() - more.right()) - HEADER_PADDING).abs() < TOLERANCE,
+                    "{at}: More {} is not {HEADER_PADDING} px inside the conversation {}",
+                    describe(more),
+                    describe(main)
+                );
+                if let Some(rename) = visual.debug_bounds(GROUP_NAME_BUTTON) {
+                    assert!(
+                        contains(title, rename),
+                        "{at}: the rename button {} is cut by the title {}",
+                        describe(rename),
+                        describe(title)
+                    );
+                }
+                if width >= FULL_FROM {
+                    assert!(
+                        visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some(),
+                        "{at}: the header folded although every button fits"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
     fn a_narrow_composer_puts_its_actions_below_a_full_width_input(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.simulate_resize(size(px(760.), px(700.)));
+        // Narrow enough that the conversation is tight even with the rail folded away.
+        visual.simulate_resize(size(px(700.), px(700.)));
         collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
         let bounds_of = |visual: &mut VisualTestContext, path: &'static str| {
             visual
@@ -1276,6 +1603,64 @@ mod frames {
         );
     }
 
+    #[gpui_kit::test]
+    fn wrapped_draft_uses_full_width_then_returns_to_inline(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_INPUT_TAG));
+        for _ in 0..SETTLE_LIMIT {
+            if visual.debug_bounds("shell/splash").is_none() {
+                break;
+            }
+            collect(&mut visual, None);
+        }
+        assert!(
+            visual.debug_bounds("shell/splash").is_none(),
+            "startup splash still blocks the composer"
+        );
+        let compact = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        visual.simulate_click(compact.center(), Default::default());
+        // Stop at the first soft wrap. The draft still fits on one line in the
+        // wider input, which is the boundary at which using its height would flap.
+        for _ in 0..100 {
+            visual.simulate_input("sample ");
+            visual.update(|window, cx| window.render_frame(cx));
+            visual.run_until_parked();
+            if visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_some() {
+                break;
+            }
+        }
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+        let expanded = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        let actions = visual.debug_bounds(COMPOSER_ACTIONS_TAG).unwrap();
+        assert!(expanded.size.width > compact.size.width);
+        assert!(expanded.bottom() <= actions.top());
+        assert_eq!(expanded.size.height, compact.size.height);
+        for _ in 0..4 {
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_some());
+        }
+        visual.simulate_resize(size(px(1560.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_none());
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+
+        visual.simulate_input(&"More release notes. ".repeat(12));
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+        assert!(visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap().size.height > compact.size.height);
+
+        visual.simulate_keystrokes("secondary-a backspace");
+        visual.simulate_input("Thanks");
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_none());
+        assert_eq!(
+            visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap().size.width,
+            compact.size.width
+        );
+    }
+
     const TITLE_SEARCH: &str = "shell/title-bar/search";
     const TITLE_NEIGHBOURS: &[&str] = &[
         "shell/title-bar/leading",
@@ -1292,6 +1677,10 @@ mod frames {
 
     #[gpui_kit::test]
     fn title_search_is_centered_on_the_window(cx: &mut TestAppContext) {
+        // The update button's label sets how much room the search has. Other tests switch the
+        // process-wide language to German, whose label is wider; hold the language on English.
+        let _locale = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         let shell = visual.update(|window, cx| {
@@ -1341,6 +1730,67 @@ mod frames {
                     )),
                     Some(_) => {}
                 }
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// The sizes Teams desktop uses: a 48 px title bar with a 470 x 32 px search field.
+    #[gpui_kit::test]
+    fn the_title_bar_and_its_search_have_the_sizes_of_teams(cx: &mut TestAppContext) {
+        // The labels' width depends on the language, as in `title_search_is_centered_on_the_window`.
+        let _locale = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for (width, height, full_width) in TITLE_SEARCH_SIZES {
+            visual.simulate_resize(size(px(width), px(height)));
+            collect(&mut visual, Some(TITLE_SEARCH));
+            let bar = visual
+                .debug_bounds("shell/title-bar")
+                .expect("title bar rendered");
+            let search = visual
+                .debug_bounds(TITLE_SEARCH)
+                .expect("title search rendered");
+            eprintln!(
+                "title bar @{width}x{height}: {} search {}",
+                describe(bar),
+                describe(search)
+            );
+            if (f32::from(bar.size.height) - 48.).abs() > TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: title bar {} is not 48 px high",
+                    describe(bar)
+                ));
+            }
+            if (f32::from(search.size.height) - 32.).abs() > TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: search {} is not 32 px high",
+                    describe(search)
+                ));
+            }
+            let above = f32::from(search.top() - bar.top());
+            let below = f32::from(bar.bottom() - search.bottom());
+            if (above - below).abs() > TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: search {} is not centered in the title bar {}",
+                    describe(search),
+                    describe(bar)
+                ));
+            }
+            let search_width = f32::from(search.size.width);
+            if full_width && (search_width - 470.).abs() > TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: search {} is not 470 px wide",
+                    describe(search)
+                ));
+            }
+            if search_width > 470. + TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: search {} is wider than 470 px",
+                    describe(search)
+                ));
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
@@ -1560,6 +2010,231 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn dragging_the_chat_list_edge_resizes_it_and_a_double_click_resets_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let width = |visual: &mut VisualTestContext| {
+            let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+            let main = visual.debug_bounds(MAIN).expect("main area rendered");
+            assert_eq!(f32::from(main.left() - list.right()), ISLAND_GAP);
+            f32::from(list.size.width)
+        };
+        let grip = |visual: &mut VisualTestContext| {
+            visual
+                .debug_bounds(CHAT_LIST_HANDLE_TAG)
+                .expect("chat list handle rendered")
+                .center()
+        };
+        let before = width(&mut visual);
+        let mut found = Vec::new();
+        for (distance, expected) in [(100., before + 100.), (900., 520.), (-900., 240.)] {
+            let from = grip(&mut visual);
+            let to = point(from.x + px(distance), from.y);
+            let start = point(from.x + px(distance.signum() * 10.), from.y);
+            visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(start, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+            let tags = collect(&mut visual, None);
+            assert_eq!(width(&mut visual), expected, "dragged by {distance}");
+            let window = rectangle(0., 0., 1280., 800.);
+            found.extend(violations(&tags, window, &[SIDEBAR, MAIN]));
+        }
+        let messages: Vec<String> = found.into_iter().map(|(_, text)| text).collect();
+        assert!(messages.is_empty(), "{}", messages.join("\n"));
+
+        let at = grip(&mut visual);
+        for click_count in [1, 2] {
+            visual.simulate_event(MouseDownEvent {
+                position: at,
+                click_count,
+                ..Default::default()
+            });
+            visual.simulate_event(MouseUpEvent {
+                position: at,
+                click_count,
+                ..Default::default()
+            });
+        }
+        collect(&mut visual, None);
+        assert_eq!(width(&mut visual), before);
+    }
+
+    /// The app state, watched by many views, only changes when the drag ends.
+    #[gpui_kit::test]
+    fn the_chat_list_width_reaches_the_app_state_on_release(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let saved = |visual: &mut VisualTestContext| {
+            app.read_with(visual, |state, _| state.chat_list_width.shown(1280.))
+        };
+        let before = saved(&mut visual);
+        let from = visual
+            .debug_bounds(CHAT_LIST_HANDLE_TAG)
+            .expect("chat list handle rendered")
+            .center();
+        let to = point(from.x + px(80.), from.y);
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(
+            point(from.x + px(10.), from.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        assert_eq!(f32::from(list.size.width), before + 80.);
+        assert_eq!(saved(&mut visual), before);
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        assert_eq!(saved(&mut visual), before + 80.);
+    }
+
+    /// The widest list in the narrowest window: the list gives way, the conversation keeps its
+    /// room and nothing overlaps.
+    #[gpui_kit::test]
+    fn the_widest_chat_list_gives_way_in_a_640_window(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let from = visual
+            .debug_bounds(CHAT_LIST_HANDLE_TAG)
+            .expect("chat list handle rendered")
+            .center();
+        let to = point(from.x + px(900.), from.y);
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(
+            point(from.x + px(10.), from.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        assert_eq!(
+            app.read_with(&visual, |state, _| state.chat_list_width.shown(1920.)),
+            520.
+        );
+        visual.simulate_resize(size(px(640.), px(800.)));
+        let tags = collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        let main = visual.debug_bounds(MAIN).expect("main area rendered");
+        // The rail has folded away at 640, so only the outer gap is left of the list.
+        assert_eq!(f32::from(list.size.width), 640. - 3. * ISLAND_GAP - 360.);
+        assert_eq!(f32::from(main.left() - list.right()), ISLAND_GAP);
+        let window = rectangle(0., 0., 640., 800.);
+        let found: Vec<String> = violations(&tags, window, &[SIDEBAR, MAIN])
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        // A wider window gets the chosen width back.
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        assert_eq!(f32::from(list.size.width), 520.);
+    }
+
+    /// Below the fold width the rail leaves the islands; the title bar's menu button opens it over
+    /// them. Picking an app, a click outside (in the title bar too), the menu button, Escape or an
+    /// app shortcut closes it again. A wide window brings the rail back in place.
+    #[gpui_kit::test]
+    fn a_narrow_window_folds_the_rail_into_the_menu_button(cx: &mut TestAppContext) {
+        use crate::views::shell::rail_flyout::{RAIL_FLYOUT_TAG, SHOW_APPS_TAG};
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(700.), px(800.)));
+        collect(&mut visual, Some(SHOW_APPS_TAG));
+        assert!(visual.debug_bounds(RAIL_TAG).is_none(), "rail stays folded");
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        assert_eq!(f32::from(list.left()), ISLAND_GAP);
+
+        let button = visual.debug_bounds(SHOW_APPS_TAG).expect("menu button");
+        let open = |visual: &mut VisualTestContext| {
+            visual.simulate_click(button.center(), Default::default());
+            collect(visual, Some(RAIL_FLYOUT_TAG))
+        };
+        let closed = |visual: &mut VisualTestContext| {
+            collect(visual, None);
+            visual.debug_bounds(RAIL_FLYOUT_TAG).is_none()
+        };
+
+        let tags = open(&mut visual);
+        let flyout = visual.debug_bounds(RAIL_FLYOUT_TAG).expect("flyout open");
+        let rail = visual.debug_bounds(RAIL_TAG).expect("rail in the flyout");
+        assert!(
+            contains(flyout, rail),
+            "rail {} leaves the flyout {}",
+            describe(rail),
+            describe(flyout)
+        );
+        let window = rectangle(0., 0., 700., 800.);
+        let messages: Vec<String> = violations(&tags, window, &[SIDEBAR, MAIN, RAIL_FLYOUT_TAG])
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        assert!(messages.is_empty(), "{}", messages.join("\n"));
+
+        // The first app sits at the top of the rail.
+        let first_app = point(rail.center().x, rail.top() + px(RAIL_WIDTH / 2.));
+        visual.simulate_click(first_app, Default::default());
+        assert!(closed(&mut visual), "picking an app closes");
+
+        open(&mut visual);
+        let main = visual.debug_bounds(MAIN).expect("main area rendered");
+        visual.simulate_click(main.center(), Default::default());
+        assert!(closed(&mut visual), "outside click closes");
+
+        open(&mut visual);
+        visual.simulate_keystrokes("escape");
+        assert!(closed(&mut visual), "Escape closes");
+
+        open(&mut visual);
+        visual.simulate_keystrokes("ctrl-2");
+        assert!(closed(&mut visual), "an app shortcut closes");
+
+        open(&mut visual);
+        visual.simulate_click(button.center(), Default::default());
+        assert!(closed(&mut visual), "the menu button closes it again");
+
+        // The backdrop leaves the title bar free, so a press there must close the flyout too.
+        open(&mut visual);
+        let search = visual
+            .debug_bounds(TITLE_SEARCH)
+            .expect("title search rendered");
+        visual.simulate_click(search.center(), Default::default());
+        assert!(
+            closed(&mut visual),
+            "a click in the title bar search closes"
+        );
+        let shell = visual.update(|window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<AppShell>().ok())
+                .expect("app shell is the root view")
+        });
+        assert!(
+            visual.update(|_, cx| shell.read(cx).switcher_open()),
+            "the click still opens the search"
+        );
+
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(RAIL_TAG));
+        assert!(
+            visual.debug_bounds(SHOW_APPS_TAG).is_none(),
+            "no menu button when wide"
+        );
+    }
+
+    #[gpui_kit::test]
     fn dragging_the_side_panel_keeps_the_toolbar_as_it_is(cx: &mut TestAppContext) {
         let (handle, app) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -1723,6 +2398,7 @@ mod frames {
                     room_name: "Room 1".into(),
                     main: Some(calling::MeetingTarget {
                         thread_id: "19:meeting_guard@thread.v2".into(),
+                        message_id: None,
                         tenant_id: "tenant".into(),
                         organizer_id: "organizer".into(),
                         meeting_data: None,
@@ -2642,6 +3318,72 @@ mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
+    /// A table message with `columns` columns of long words, in a window `window` wide.
+    fn open_table_chat(cx: &mut TestAppContext, columns: usize, window: f32) -> VisualTestContext {
+        const CHAT: &str = "demo-chat-priya";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(window), px(800.)));
+        let cell = |tag: &str, n: usize| {
+            format!("<{tag}>{tag}{n} words that keep going for a while</{tag}>")
+        };
+        let head: String = (0..columns).map(|n| cell("th", n)).collect();
+        let body: String = (0..columns).map(|n| cell("td", n)).collect();
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let record = store::MessageRecord {
+                    conversation_id: CHAT.to_owned(),
+                    message_id: "wide-table".to_owned(),
+                    sender_id: Some("someone-else".to_owned()),
+                    sender_name: Some("Priya".to_owned()),
+                    created_at: chrono::Utc::now().max(demo::at(0, 10, 48)),
+                    body_html: format!("<table><thead><tr>{head}</tr></thead><tbody><tr>{body}</tr></tbody></table>"),
+                    links_json: "[]".to_owned(),
+                    attachments_json: "[]".to_owned(),
+                    reactions_json: "[]".to_owned(),
+                    mentions_json: "[]".to_owned(),
+                    ..Default::default()
+                };
+                state.store.upsert_messages(&[record]).expect("store message");
+                state.select(Selection::Chat(CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(TABLE_TAG));
+        visual
+    }
+
+    #[gpui_kit::test]
+    fn a_wide_table_scrolls_sideways(cx: &mut TestAppContext) {
+        let mut visual = open_table_chat(cx, 40, 900.);
+        let viewport = visual.debug_bounds(TABLE_SCROLL_TAG).expect("scroll area");
+        let table = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert!(viewport.right() <= px(900.));
+        assert!(table.right() > viewport.right());
+
+        visual.simulate_event(ScrollWheelEvent {
+            position: viewport.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-80.))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        let viewport = visual.debug_bounds(TABLE_SCROLL_TAG).expect("scroll area");
+        let after_vertical = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert_eq!(after_vertical.left(), table.left());
+
+        visual.simulate_event(ScrollWheelEvent {
+            position: viewport.center(),
+            delta: ScrollDelta::Pixels(point(viewport.right() - table.right(), px(0.))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        let scrolled = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert!(
+            scrolled.left() < table.left(),
+            "the table must scroll sideways"
+        );
+        assert!((scrolled.right() - viewport.right()).abs() <= px(1.));
+    }
+
     #[gpui_kit::test]
     fn a_long_code_line_scrolls_sideways(cx: &mut TestAppContext) {
         let mut visual = open_code_chat(cx, &format!("{}\nshort", "x".repeat(300)));
@@ -2911,6 +3653,17 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn settings_dialog_keeps_its_inset_in_french(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        let sections: Vec<_> = SETTINGS_SECTIONS
+            .into_iter()
+            .filter(|section| *section != SettingsSection::Devices)
+            .collect();
+        check_settings_dialog(cx, &sections);
+    }
+
+    #[gpui_kit::test]
     fn settings_dialog_keeps_its_inset_in_the_teams_scheme(cx: &mut TestAppContext) {
         crate::theme::set_thread_scheme(Some("teams"));
         check_settings_dialog(cx, &[SettingsSection::Appearance, SettingsSection::General]);
@@ -2973,6 +3726,111 @@ mod frames {
                 );
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn downloads_dialog_shows_progress_saved_and_failed_rows(cx: &mut TestAppContext) {
+        use crate::downloads::DownloadKey;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        open_downloads_popover(&mut visual);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_some());
+        let empty = visual
+            .debug_bounds(DOWNLOADS_EMPTY_TAG)
+            .expect("empty downloads hint");
+        assert!(f32::from(empty.bottom() - empty.top()) > 0.);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                let saving = DownloadKey::new("chat-1", "m1", "https://example.invalid/a.pdf");
+                state.begin_download(saving.clone(), "a.pdf", "Design", cx);
+                state.set_download_progress(&saving, 42, cx);
+                let saved = DownloadKey::new("chat-2", "m2", "https://example.invalid/b.pdf");
+                state.begin_download(saved.clone(), "b.pdf", "Weekly sync", cx);
+                state.finish_download(&saved, Ok(std::path::PathBuf::from("/tmp/b.pdf")), cx);
+                let failed = DownloadKey::new("chat-3", "m3", "https://example.invalid/c.pdf");
+                state.begin_download(failed.clone(), "c.pdf", "Design", cx);
+                state.finish_download(&failed, Err("HTTP 500".to_owned()), cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("downloads dialog");
+        assert!(f32::from(dialog.right() - dialog.left()) > 0.);
+        assert!(visual.debug_bounds(DOWNLOADS_EMPTY_TAG).is_none());
+        for index in 0..3 {
+            let row = downloads_row_selector(index);
+            let bounds = visual
+                .debug_bounds(Box::leak(row.into_boxed_str()))
+                .unwrap_or_else(|| panic!("download row {index} did not render"));
+            assert!(
+                f32::from(bounds.bottom() - bounds.top()) > 0.,
+                "download row {index} has no height"
+            );
+        }
+        assert!(visual.debug_bounds("downloads-close").is_some());
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn downloads_dialog_fits_minimum_window_with_long_history(cx: &mut TestAppContext) {
+        use crate::downloads::DownloadKey;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(640.), px(480.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                for index in 0..15 {
+                    let key = DownloadKey::new(
+                        "chat-1",
+                        &format!("m{index}"),
+                        &format!("https://example.invalid/{index}.pdf"),
+                    );
+                    state.begin_download(key.clone(), &format!("{index}.pdf"), "Design", cx);
+                    state.finish_download(
+                        &key,
+                        Ok(std::path::PathBuf::from(format!("/tmp/{index}.pdf"))),
+                        cx,
+                    );
+                }
+            });
+        });
+        open_downloads_popover(&mut visual);
+        visual.update(|window, cx| window.render_frame(cx));
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("downloads dialog");
+        assert!(f32::from(dialog.top()) >= 0., "dialog top is off-screen");
+        assert!(
+            f32::from(dialog.bottom()) <= 480.,
+            "dialog bottom is off-screen"
+        );
+        let close = visual
+            .debug_bounds("downloads-close")
+            .expect("downloads close button");
+        assert!(f32::from(close.top()) >= 0.);
+        assert!(f32::from(close.bottom()) <= 480.);
+    }
+
+    fn open_downloads_popover(visual: &mut VisualTestContext) {
+        collect(
+            visual,
+            Some(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG),
+        );
+        let trigger = visual
+            .debug_bounds(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG)
+            .expect("downloads button rendered");
+        visual.simulate_mouse_down(trigger.center(), MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(trigger.center(), MouseButton::Left, Default::default());
+        visual.run_until_parked();
     }
 
     const NAV_LABEL_SIZES: [(f32, f32); 3] = [(960., 640.), (1280., 800.), (1920., 1080.)];
@@ -3335,6 +4193,87 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn text_viewer_copies_everything_after_select_all(cx: &mut TestAppContext) {
+        let (handle, _state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual
+            .update(|window, cx| open_with_text_for_test(b"one\ntwo\nthree".to_vec(), window, cx));
+        visual.run_until_parked();
+        visual.simulate_keystrokes("secondary-a secondary-c");
+        let copied = visual.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("one\ntwo\nthree"));
+    }
+
+    /// The list reports rows without its top padding; a drag must still land mid-line.
+    #[gpui_kit::test]
+    fn text_viewer_drag_selects_from_mid_line(cx: &mut TestAppContext) {
+        let (handle, _state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let text = format!("{}\n{}", "a".repeat(60), "b".repeat(60));
+        let list =
+            visual.update(|window, cx| open_with_text_for_test(text.into_bytes(), window, cx));
+        visual.run_until_parked();
+        let viewport = list.viewport_bounds();
+        let row = |index: f32| {
+            gpui_kit::point(
+                viewport.left() + px(300.),
+                viewport.top() + px(8. + (index + 0.5) * app_ui_kit::render::CODE_ROW_HEIGHT),
+            )
+        };
+        visual.simulate_mouse_down(row(0.), MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(row(1.), MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(row(1.), MouseButton::Left, Default::default());
+        visual.simulate_keystrokes("secondary-c");
+        let copied = visual
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let (first, second) = copied.split_once('\n').expect("two lines copied");
+        assert!((1..60).contains(&first.len()), "copied {copied:?}");
+        assert!((1..60).contains(&second.len()), "copied {copied:?}");
+    }
+
+    #[gpui_kit::test]
+    fn sharing_a_card_only_message_image_opens_the_forward_dialog(cx: &mut TestAppContext) {
+        use gpui_kit::http_client::{FakeHttpClient, Response};
+
+        const CHAT: &str = "demo-chat-wiki-bot";
+        const IMAGE: &str = "b1-card-0-0-0-0";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            cx.set_http_client(FakeHttpClient::create(|_| async {
+                let mut png = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::new(2, 2).write_to(&mut png, image::ImageFormat::Png)?;
+                Ok(Response::new(png.into_inner().into()))
+            }));
+            state.update(cx, |state, cx| {
+                let mut record = state
+                    .store
+                    .messages_by_id(CHAT, &["b1".to_owned()])
+                    .unwrap()
+                    .remove("b1")
+                    .expect("Wiki Cloud card");
+                record.created_at = demo::at(0, 23, 59);
+                state.store.upsert_messages(&[record]).unwrap();
+                state.select(Selection::Chat(CHAT.to_owned()), cx);
+            });
+        });
+        collect(&mut visual, Some(IMAGE));
+        let image = visual.debug_bounds(IMAGE).unwrap().center();
+        visual.simulate_mouse_down(image, MouseButton::Right, Default::default());
+        visual.simulate_mouse_up(image, MouseButton::Right, Default::default());
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            let mut menu = window.within("popup-menu");
+            assert_eq!(menu.find(2usize).label(), Some("Share"));
+            menu.click(2usize, cx);
+        });
+        collect(&mut visual, Some(FORWARD_PREVIEW_TAG));
+    }
+
+    #[gpui_kit::test]
     fn forward_selection_footer_checks_and_dialog_keep_their_insets(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -3451,14 +4390,14 @@ mod frames {
     const THEME_SELECT: &str = "settings-theme";
     const CALENDAR_DEFAULT_VIEW_SELECT: &str = "settings-calendar-default-view";
 
-    struct MenuRow {
-        index: usize,
+    pub(crate) struct MenuRow {
+        pub(crate) index: usize,
         item: Bounds<Pixels>,
         icon: Option<Bounds<Pixels>>,
         label: Option<Bounds<Pixels>>,
     }
 
-    fn menu_rows(visual: &mut VisualTestContext) -> Vec<MenuRow> {
+    pub(crate) fn menu_rows(visual: &mut VisualTestContext) -> Vec<MenuRow> {
         (0..MENU_ITEMS_SCANNED)
             .filter_map(|index| {
                 let item =
@@ -3623,6 +4562,37 @@ mod frames {
                 "popup-menu:check-inset",
             ]
         );
+    }
+
+    /// The demo keeps a favorite channel in Favorites between two chats. Its row takes the chat
+    /// row's slot, with message previews and without, and never runs into the row below it.
+    #[gpui_kit::test]
+    fn a_favorite_channel_fills_a_chat_row_slot(cx: &mut TestAppContext) {
+        use crate::views::sidebar::channel_row_selector;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let channel: &'static str =
+            Box::leak(channel_row_selector("demo-channel-1-2").into_boxed_str());
+        let below: &'static str =
+            Box::leak(chat_row_selector("demo-chat-release").into_boxed_str());
+        for (previews, height) in [(true, 54.), (false, 32.)] {
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.set_chat_section(ChatSection::MessagePreviews, previews, cx)
+                })
+            });
+            collect(&mut visual, Some(channel));
+            let row = visual
+                .debug_bounds(channel)
+                .expect("favorite channel listed");
+            let next = visual.debug_bounds(below).expect("next favorite listed");
+            assert_eq!(f32::from(row.size.height), height, "previews {previews}");
+            assert!(
+                row.bottom() <= next.top(),
+                "previews {previews}: row runs into the next one"
+            );
+        }
     }
 
     #[gpui_kit::test]
@@ -3796,6 +4766,279 @@ mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
+    /// Side of a small button's icon and of its dropdown arrow, in rems.
+    const SMALL_ICON_REMS: f32 = 0.875;
+
+    /// Without its label the view button still has room for the icon and the arrow.
+    #[gpui_kit::test]
+    fn the_icon_only_view_button_keeps_room_for_its_arrow(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (width, height) = SIZES[0];
+        visual.simulate_resize(size(px(width), px(height)));
+        visual.dispatch_action(OpenCalendar);
+        collect(&mut visual, Some(CALENDAR_SPAN_BUTTON_TAG));
+        let button = visual
+            .debug_bounds(CALENDAR_SPAN_BUTTON_TAG)
+            .expect("view button");
+        let header = visual.debug_bounds(CALENDAR_HEADER_TAG).expect("header");
+        assert!(
+            !crate::views::calendar_view::header_labels(f32::from(header.size.width)).primary,
+            "the view button must be icon-only at {width} px for this test"
+        );
+        // An icon-only small button is a 1.5 rem square, too narrow for the icon, the gap
+        // and the arrow.
+        let rem = visual.update(|window, _| f32::from(window.rem_size()));
+        // Layout rounds an icon to whole pixels.
+        let icon = (SMALL_ICON_REMS * rem).round();
+        let content = 2. * icon + f32::from(BUTTON_ICON_GAP_SMALL);
+        assert!(
+            f32::from(button.size.height) < content,
+            "a square of {:?} must be too narrow for this test",
+            button.size.height
+        );
+        // The button's padding is half a rem on each side.
+        let needed = content + rem - TOLERANCE;
+        assert!(
+            f32::from(button.size.width) >= needed,
+            "view button {button:?} has no room for its icon, arrow and padding ({needed} px)"
+        );
+    }
+
+    /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each
+    /// of which ends inside History's padding.
+    fn history_filters_in_the_narrowest_window(
+        cx: &mut TestAppContext,
+        zoom: f32,
+    ) -> Vec<Bounds<Pixels>> {
+        let (handle, _) = mount(cx);
+        let platform_scale = cx
+            .update_window(handle, |_, window, _| window.scale_factor())
+            .expect("test window");
+        cx.simulate_window_scale_factor_change(handle, platform_scale * zoom);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (width, height) = SIZES[0];
+        visual.simulate_resize(size(px(width / zoom), px(height / zoom)));
+        visual.dispatch_action(OpenCallsTab);
+        collect(&mut visual, Some(CALLS_HISTORY_FILTERS_TAG));
+        let history = visual.debug_bounds(CALLS_HISTORY_TAG).expect("history");
+        let padding = px(PAGE_PADDING);
+        (0..crate::call::HistoryFilter::ALL.len())
+            .map(|index| {
+                let filter: &'static str =
+                    Box::leak(history_filter_selector(index).into_boxed_str());
+                let filter = visual.debug_bounds(filter).expect("filter");
+                assert!(
+                    filter.left() >= history.left() + padding
+                        && filter.right() <= history.right() - padding,
+                    "filter {index} {} leaves the padded History {}",
+                    describe(filter),
+                    describe(history)
+                );
+                filter
+            })
+            .collect()
+    }
+
+    /// In the narrowest window History's filters end inside History's padding, on one
+    /// line.
+    #[gpui_kit::test]
+    fn calls_history_filters_fit_the_narrowest_window(cx: &mut TestAppContext) {
+        let filters = history_filters_in_the_narrowest_window(cx, 1.);
+        assert!(
+            filters
+                .iter()
+                .all(|filter| filter.top() == filters[0].top()),
+            "the filters do not share a line: {}",
+            filters
+                .iter()
+                .map(|&filter| describe(filter))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
+    /// Zoomed in, the narrowest window has no room for the filters on one line. They
+    /// wrap onto a second one and still end inside History's padding.
+    #[gpui_kit::test]
+    fn calls_history_filters_wrap_in_the_narrowest_zoomed_window(cx: &mut TestAppContext) {
+        let filters = history_filters_in_the_narrowest_window(cx, ZOOM_STEP);
+        let mut lines: Vec<Pixels> = filters.iter().map(|filter| filter.top()).collect();
+        lines.dedup();
+        assert_eq!(
+            lines.len(),
+            2,
+            "the filters must take two lines at this zoom: {}",
+            filters
+                .iter()
+                .map(|&filter| describe(filter))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
+    /// With the filters under it, History's title is as far from History's top as with
+    /// the filters beside it, where it is level with the Speed dial title.
+    #[gpui_kit::test]
+    fn the_history_title_keeps_its_place_above_wrapped_filters(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut measure = |(width, height): (f32, f32)| {
+            visual.simulate_resize(size(px(width), px(height)));
+            visual.dispatch_action(OpenCallsTab);
+            collect(&mut visual, Some(CALLS_HISTORY_TITLE_TAG));
+            let history = visual.debug_bounds(CALLS_HISTORY_TAG).expect("history");
+            let title = visual.debug_bounds(CALLS_HISTORY_TITLE_TAG).expect("title");
+            let filters = visual
+                .debug_bounds(CALLS_HISTORY_FILTERS_TAG)
+                .expect("filters");
+            (title.top() - history.top(), filters.top() >= title.bottom())
+        };
+        let (beside, wide_wraps) = measure(SIZES[1]);
+        let (above, narrow_wraps) = measure(SIZES[0]);
+        assert!(
+            !wide_wraps && narrow_wraps,
+            "the filters must be under the title only in the narrowest window for this test"
+        );
+        assert_eq!(
+            above, beside,
+            "the title moved when the filters wrapped under it"
+        );
+    }
+
+    /// The dial is narrower in the narrowest window. "To:" and its input still share a
+    /// line there, as in a wide window.
+    #[gpui_kit::test]
+    fn the_narrow_dial_keeps_its_to_field_on_one_line(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut measure = |(width, height): (f32, f32)| {
+            visual.simulate_resize(size(px(width), px(height)));
+            visual.dispatch_action(OpenCallsTab);
+            collect(&mut visual, Some(CALLS_DIAL_TO_TAG));
+            (
+                visual.debug_bounds(CALLS_DIAL_TAG).expect("dial"),
+                visual.debug_bounds(CALLS_DIAL_TO_TAG).expect("to field"),
+            )
+        };
+        let (wide_dial, wide_field) = measure(SIZES[1]);
+        let (narrow_dial, narrow_field) = measure(SIZES[0]);
+        assert!(
+            narrow_dial.size.width < wide_dial.size.width,
+            "the dial {} must be narrower than {} for this test",
+            describe(narrow_dial),
+            describe(wide_dial)
+        );
+        assert_eq!(
+            narrow_field.size.height,
+            wide_field.size.height,
+            "the To field {} is taller than on one line {}",
+            describe(narrow_field),
+            describe(wide_field)
+        );
+    }
+
+    /// Picks a person called `name` in the Calls dial.
+    fn pick_in_dial(visual: &mut VisualTestContext, name: &str) {
+        let shell = visual.update(|window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<AppShell>().ok())
+                .expect("app shell is the root view")
+        });
+        let person = crate::views::new_chat::Pick {
+            user_id: "demo-picked".to_owned(),
+            name: name.to_owned(),
+            mail: None,
+            aliases: Vec::new(),
+            organization: None,
+        };
+        visual
+            .update(|_, cx| shell.update(cx, |shell, cx| shell.set_dial_people(vec![person], cx)));
+    }
+
+    /// The dial's "To:" field in a window of the given size.
+    fn dial_to_field(
+        visual: &mut VisualTestContext,
+        (width, height): (f32, f32),
+    ) -> Bounds<Pixels> {
+        visual.simulate_resize(size(px(width), px(height)));
+        collect(visual, Some(CALLS_DIAL_TO_TAG));
+        visual.debug_bounds(CALLS_DIAL_TO_TAG).expect("to field")
+    }
+
+    /// A picked person whose name is wider than the narrow dial's field is cut short
+    /// inside the field, beside "To:": the field is as tall as in a wide window. Only
+    /// the name gives way: the remove button keeps its size.
+    #[gpui_kit::test]
+    fn a_long_name_stays_inside_the_narrow_dial(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.dispatch_action(OpenCallsTab);
+        pick_in_dial(&mut visual, "Maximiliane Christina von Hohenberg-Lindqvist");
+        let chip: &'static str =
+            Box::leak(crate::views::new_chat::chip_selector(0).into_boxed_str());
+        let remove: &'static str =
+            Box::leak(crate::views::new_chat::chip_remove_selector(0).into_boxed_str());
+        let wide_field = dial_to_field(&mut visual, SIZES[1]);
+        let wide_chip = visual.debug_bounds(chip).expect("chip");
+        let field = dial_to_field(&mut visual, SIZES[0]);
+        let chip = visual.debug_bounds(chip).expect("chip");
+        let remove = visual.debug_bounds(remove).expect("remove button");
+        assert!(
+            chip.size.width < wide_chip.size.width,
+            "the chip {} must be cut short in the narrow dial for this test, it is {} in a wide one",
+            describe(chip),
+            describe(wide_chip)
+        );
+        assert!(
+            chip.left() >= field.left() && chip.right() <= field.right(),
+            "chip {} leaves the To field {}",
+            describe(chip),
+            describe(field)
+        );
+        assert_eq!(
+            field.size.height,
+            wide_field.size.height,
+            "the To field {} is taller than in a wide window {}",
+            describe(field),
+            describe(wide_field)
+        );
+        assert_eq!(
+            remove.size.width,
+            px(crate::views::new_chat::CHIP_REMOVE_SIZE),
+            "the chip's remove button {} was squeezed",
+            describe(remove)
+        );
+    }
+
+    /// A name short enough to share the wide dial's line with the input shares the
+    /// narrow dial's line too.
+    #[gpui_kit::test]
+    fn a_short_name_keeps_the_narrow_dial_on_one_line(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.dispatch_action(OpenCallsTab);
+        let empty = dial_to_field(&mut visual, SIZES[1]);
+        pick_in_dial(&mut visual, "Li");
+        let wide = dial_to_field(&mut visual, SIZES[1]);
+        let narrow = dial_to_field(&mut visual, SIZES[0]);
+        assert_eq!(
+            wide.size.height,
+            empty.size.height,
+            "the name must share the wide dial's line with the input for this test: {}",
+            describe(wide)
+        );
+        assert_eq!(
+            narrow.size.height,
+            wide.size.height,
+            "the To field {} is taller than in a wide window {}",
+            describe(narrow),
+            describe(wide)
+        );
+    }
+
     const PINNED_CHAT: &str = "demo-chat-release";
     const PINNED_CHANNEL: &str = "demo-channel-1-1";
 
@@ -3837,6 +5080,59 @@ mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
+    /// A popped-out chat keeps its own selection, so its header's call button must call
+    /// that chat and not the one the main window shows.
+    #[gpui_kit::test]
+    fn a_popped_out_chat_calls_its_own_chat(cx: &mut TestAppContext) {
+        use crate::views::call_controls::HEADER_CALL_TAG;
+        const POPPED_OUT: &str = "demo-chat-mara";
+        // A meeting chat cannot be called: a call that went to it is refused. Of the two
+        // chats, only the popped-out one gets as far as placing a call.
+        const IN_MAIN_WINDOW: &str = "demo-chat-meeting-standup";
+        const TRIED_TO_CALL: &str = "Not connected to Teams yet";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            let state = state.read(cx);
+            let in_main_window = state
+                .sidebar
+                .chats
+                .iter()
+                .find(|chat| chat.id == IN_MAIN_WINDOW)
+                .expect("the meeting chat");
+            let callable =
+                crate::call::plan_for_chat(in_main_window, state.directory.me.as_ref()).is_some();
+            assert!(!callable, "the test needs a chat that cannot be called");
+        });
+        visual.update(|_, cx| {
+            crate::views::chat_pop_out::pop_out_chat(&state, POPPED_OUT, cx);
+            state.update(cx, |state, cx| {
+                // Outside demo mode a test has no connection, so no call starts. The
+                // notice tells whether the app tried to place the call or refused the chat.
+                state.mode.demo = false;
+                state.select(Selection::Chat(IN_MAIN_WINDOW.to_owned()), cx)
+            });
+        });
+        collect(&mut visual, None);
+        let pop_out = visual
+            .update(|window, cx| {
+                let main = window.window_handle();
+                cx.windows().into_iter().find(|handle| *handle != main)
+            })
+            .expect("pop-out window");
+        let mut popped = VisualTestContext::from_window(pop_out, &visual);
+        collect(&mut popped, Some(HEADER_CALL_TAG));
+        let button = popped.debug_bounds(HEADER_CALL_TAG).expect("call button");
+        popped.simulate_click(button.center(), Default::default());
+        popped.run_until_parked();
+        let notice = popped.update(|_, cx| {
+            let state = state.read(cx);
+            assert!(state.call.is_none());
+            state.notice.as_ref().map(|notice| notice.text.clone())
+        });
+        assert_eq!(notice.as_deref(), Some(TRIED_TO_CALL));
+    }
+
     #[gpui_kit::test]
     fn channels_show_no_pin_banner_like_teams(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
@@ -3862,6 +5158,35 @@ mod frames {
         });
         collect(&mut visual, Some(awaited));
         visual
+    }
+
+    #[gpui_kit::test]
+    fn channel_composer_follows_the_selected_post_order(cx: &mut TestAppContext) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel(PINNED_CHANNEL.to_owned()), cx);
+            });
+        });
+        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.bottom() <= timeline.top());
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);
+            });
+        });
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.top() >= timeline.bottom());
     }
 
     #[gpui_kit::test]
@@ -4087,6 +5412,45 @@ mod frames {
             "pinned {pinned:?} must come before shared {shared:?}"
         );
         for (name, section) in [("pinned", pinned), ("shared", shared)] {
+            let left = f32::from(section.left() - pane.left());
+            let right = f32::from(pane.right() - section.right());
+            assert!(
+                (left - right).abs() < INSET_TOLERANCE && left > 0.,
+                "{name} section insets left {left} right {right} must match"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_details_list_people_first_with_equal_insets(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat(PINNED_CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(CHANNEL_DETAILS_BUTTON));
+        let button = visual
+            .debug_bounds(CHANNEL_DETAILS_BUTTON)
+            .expect("chat details button");
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(CHANNEL_DETAILS_PEOPLE_TAG));
+        let pane = visual
+            .debug_bounds(CHANNEL_DETAILS_TAG)
+            .expect("details pane");
+        let people = visual
+            .debug_bounds(CHANNEL_DETAILS_PEOPLE_TAG)
+            .expect("people section");
+        let pinned = visual
+            .debug_bounds(CHANNEL_DETAILS_PINNED_TAG)
+            .expect("pinned section");
+        assert!(
+            people.bottom() <= pinned.top(),
+            "people {people:?} must come before pinned {pinned:?}"
+        );
+        for (name, section) in [("people", people), ("pinned", pinned)] {
             let left = f32::from(section.left() - pane.left());
             let right = f32::from(pane.right() - section.right());
             assert!(
@@ -4533,7 +5897,7 @@ mod frames {
 
     /// The row lookups match English labels; the i18n tests switch the
     /// process-wide language, so hold their lock while a test looks rows up.
-    fn english_ui() -> std::sync::MutexGuard<'static, ()> {
+    fn english_ui() -> app_base::ui_locale::LocaleTestGuard {
         let guard = crate::i18n::locale_test_lock();
         app_base::ui_locale::apply_locale("en");
         guard
@@ -4759,7 +6123,7 @@ mod frames {
         collect(&mut call_window, Some(MUSIC_MODE_ROW));
         let hint = menu_item(
             &mut call_window,
-            crate::views::call_view::NO_MICROPHONE_HINT,
+            &crate::i18n::tr("calls.chrome.no_microphone"),
         )
         .expect("the disabled microphone hint row is missing");
         call_window.simulate_mouse_move(hint.bounds().center(), None, Default::default());
@@ -5052,6 +6416,131 @@ mod frames {
             "Enter on the blocked noise switch closed the microphone menu"
         );
     }
+    #[gpui_kit::test]
+    fn collapsed_quick_view_shortcut_opens_without_expanding(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_collapsed("quick-views", cx))
+        });
+        collect(&mut visual, None);
+        let shortcut = visual
+            .debug_bounds("quick-view/Saved")
+            .expect("collapsed Quick views header shows the Saved shortcut");
+        visual.simulate_click(shortcut.center(), Default::default());
+        let (open_view, still_collapsed) = visual.update(|_, cx| {
+            (
+                state.read(cx).quick_view,
+                state.read(cx).collapsed.contains("quick-views"),
+            )
+        });
+        assert_eq!(open_view, Some(QuickView::Saved));
+        assert!(still_collapsed, "the shortcut must not expand Quick views");
+    }
+
+    #[gpui_kit::test]
+    fn compact_density_aligns_own_and_other_messages_left(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let window_size = size(px(1280.), px(800.));
+        visual.simulate_resize(window_size);
+        let window = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: window_size,
+        };
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-priya".to_owned()), cx);
+            });
+        });
+        let bubbles = |visual: &mut VisualTestContext| -> Vec<Bounds<Pixels>> {
+            let mut found: Vec<Bounds<Pixels>> = BUBBLE_TAGS
+                .iter()
+                .filter_map(|tag| visual.debug_bounds(tag))
+                .collect();
+            found.sort_by(|left, right| f32::from(left.top()).total_cmp(&f32::from(right.top())));
+            found
+        };
+
+        collect(&mut visual, Some(TIMELINE_TAG));
+        let comfy = bubbles(&mut visual);
+        assert!(comfy.len() >= 2, "expected own and other bubbles in comfy");
+        assert!(
+            comfy[0].left() > comfy[1].left(),
+            "comfy keeps own message right-aligned: own {:?} other {:?}",
+            comfy[0],
+            comfy[1]
+        );
+        visual.simulate_mouse_move(comfy[0].center(), None, Default::default());
+        collect(&mut visual, Some(TIMELINE_TAG));
+        let comfy_toolbar = visual
+            .debug_bounds(MESSAGE_TOOLBAR_TAG)
+            .expect("comfy own hover toolbar");
+        let comfy_timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            (f32::from(comfy_toolbar.right())
+                - (f32::from(comfy[0].right()) - TOOLBAR_RIGHT_INSET))
+                .abs()
+                <= TOLERANCE
+                && comfy_toolbar.left() >= comfy_timeline.left() - px(TOLERANCE)
+                && comfy_toolbar.right() <= comfy_timeline.right() + px(TOLERANCE),
+            "comfy own toolbar keeps its right edge flush inside timeline: toolbar {:?} bubble {:?} timeline {:?}",
+            comfy_toolbar,
+            comfy[0],
+            comfy_timeline
+        );
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.save_chat_setting(
+                    teams_core::ChatSettingChange::MessageDensity(
+                        teams_core::MessageDensity::Compact,
+                    ),
+                    cx,
+                );
+            });
+        });
+        collect(&mut visual, Some(TIMELINE_TAG));
+        let compact = bubbles(&mut visual);
+        assert!(
+            compact.len() >= 2,
+            "expected own and other bubbles in compact"
+        );
+        let left_delta = (f32::from(compact[0].left()) - f32::from(compact[1].left())).abs();
+        assert!(
+            left_delta <= TOLERANCE,
+            "compact aligns own and other messages on the same left edge: own {:?} other {:?}",
+            compact[0],
+            compact[1]
+        );
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            compact[0].right() < comfy[0].right()
+                && compact[0].right() < timeline.right() - px(100.),
+            "compact moves own bubble from the right edge to the left: comfy {:?} compact {:?} timeline {:?}",
+            comfy[0],
+            compact[0],
+            timeline
+        );
+        visual.simulate_mouse_move(compact[0].center(), None, Default::default());
+        let tags = collect(&mut visual, Some(TIMELINE_TAG));
+        let compact_toolbar = visual
+            .debug_bounds(MESSAGE_TOOLBAR_TAG)
+            .expect("compact own hover toolbar");
+        assert!(
+            compact_toolbar.left() >= timeline.left() - px(TOLERANCE)
+                && compact_toolbar.right() <= timeline.right() + px(TOLERANCE),
+            "compact own toolbar stays clamped inside timeline: toolbar {:?} timeline {:?}",
+            compact_toolbar,
+            timeline
+        );
+        let found: Vec<String> = violations(&tags, window, &GUARDED)
+            .into_iter()
+            .map(|(key, message)| format!("compact:{key}: {message}"))
+            .collect();
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
 }
 
 #[test]
@@ -5094,6 +6583,11 @@ const STATE_RING_COLORS: &[&str] = &[
     "if state.failed",
 ];
 const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
+    (
+        "views/reaction_pills.rs",
+        "theme::accent().opacity(MINE_RING_ALPHA)",
+        "state signal (own reaction), a tinted ring that keeps the emoji readable on the pill",
+    ),
     (
         "notify/ring_view.rs",
         "theme::green()",
@@ -5180,6 +6674,11 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
     ),
     (
         "views/new_meeting_dialog.rs",
+        "theme::border()",
+        "input field",
+    ),
+    (
+        "views/forward_meeting_dialog.rs",
         "theme::border()",
         "input field",
     ),

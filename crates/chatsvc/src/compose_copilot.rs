@@ -333,6 +333,20 @@ mod tests {
     }
 
     #[test]
+    fn the_token_placeholder_occurs_once_unless_the_draft_quotes_it() {
+        let request = |user_html: &str| {
+            let rewrite = ComposeRewrite {
+                user_html: user_html.into(),
+                ..rewrite()
+            };
+            Request::augloop(AUGLOOP_URL, exchange(&rewrite, "session-1"))
+        };
+        assert!(request("<p>hallo</p>").token_placeholders_unambiguous());
+        // The session refuses this one: the page would put the token into the draft.
+        assert!(!request(&format!("<p>{TOKEN_PLACEHOLDER}</p>")).token_placeholders_unambiguous());
+    }
+
+    #[test]
     fn actions_send_the_tone_and_length_teams_sends() {
         let sent = |action: ComposeAction| {
             let body = signal(&ComposeRewrite {

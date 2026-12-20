@@ -10,9 +10,13 @@ use crate::table::{TABLE_MARK, Table};
 pub const MAX_DEPTH: u8 = 2;
 pub const MAX_HEADING: u8 = 3;
 pub const OBJECT_MARK: char = '\u{FFFC}';
+/// One editing unit. Its mark carries the Teams key, separate from uploaded images.
+pub const CUSTOM_EMOJI_MARK: char = '\u{FFF7}';
 pub const RULE_MARK: char = '\u{FFFA}';
 /// The marker of a code block's first line: the composer shows the block's header there.
 pub const CODE_HEADER_MARK: char = '\u{FFF9}';
+/// Where a pasted image goes, until the paste is in the draft.
+pub(crate) const IMAGE_SLOT: char = '\u{FFF8}';
 pub const MAX_INDENT: u8 = 8;
 pub const INDENT_PIXELS: u32 = 40;
 pub const RULE_HTML: &str = "<hr>";
@@ -25,10 +29,7 @@ const FENCE: &str = "```";
 const PLAIN_LANGUAGE: &str = "plaintext";
 const MARKDOWN_INDENT: usize = 2;
 
-static TYPED_LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[([^\]\n]+)\]\(([^)\s]+)\)$").unwrap());
-static LINK_AT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[([^\]\n]+)\]\(([^)\s]+)\)").unwrap());
+static TYPED_LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]\n]+)\]\(").unwrap());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum SizeStep {
@@ -58,6 +59,7 @@ pub enum MarkKind {
     Color(u32),
     Highlight(u32),
     Code,
+    CustomEmoji(String),
 }
 
 impl MarkKind {
@@ -112,6 +114,7 @@ impl MarkKind {
                 format!("<span style=\"background-color:{};\">", hex_color(*color))
             }
             MarkKind::Code => "<code>".to_owned(),
+            MarkKind::CustomEmoji(_) => String::new(),
         }
     }
 
@@ -126,6 +129,7 @@ impl MarkKind {
             MarkKind::Subscript => "</sub>",
             MarkKind::Size(_) | MarkKind::Color(_) | MarkKind::Highlight(_) => "</span>",
             MarkKind::Code => "</code>",
+            MarkKind::CustomEmoji(_) => "",
         }
     }
 }
@@ -147,11 +151,92 @@ pub enum LineKind {
     Heading(u8),
     Table(Table),
     Rule,
+    /// A bullet or numbered item inside a quote.
+    QuotedList {
+        ordered: bool,
+        depth: u8,
+    },
+    /// A line inside the list item above it, after a soft break: no marker of its own.
+    ListContinuation {
+        ordered: bool,
+        depth: u8,
+        quoted: bool,
+    },
 }
 
 impl LineKind {
+    /// A list item with a marker, inside a quote or not.
     pub fn is_list(&self) -> bool {
-        matches!(self, LineKind::Bullet(_) | LineKind::Numbered(_))
+        matches!(
+            self,
+            LineKind::Bullet(_) | LineKind::Numbered(_) | LineKind::QuotedList { .. }
+        )
+    }
+
+    pub fn is_list_continuation(&self) -> bool {
+        matches!(self, LineKind::ListContinuation { .. })
+    }
+
+    /// A list item or a line inside one.
+    pub fn is_in_list(&self) -> bool {
+        self.is_list() || self.is_list_continuation()
+    }
+
+    /// A line the quote bar covers.
+    pub fn is_quoted(&self) -> bool {
+        matches!(
+            self,
+            LineKind::Quote
+                | LineKind::QuotedList { .. }
+                | LineKind::ListContinuation { quoted: true, .. }
+        )
+    }
+
+    /// Whether the list the line belongs to is numbered, or `None` outside lists.
+    pub fn list_ordered(&self) -> Option<bool> {
+        match self {
+            LineKind::Bullet(_) => Some(false),
+            LineKind::Numbered(_) => Some(true),
+            LineKind::QuotedList { ordered, .. } | LineKind::ListContinuation { ordered, .. } => {
+                Some(*ordered)
+            }
+            _ => None,
+        }
+    }
+
+    /// The item with a marker for a list of this style.
+    pub fn list_item(ordered: bool, depth: u8, quoted: bool) -> LineKind {
+        match (quoted, ordered) {
+            (true, _) => LineKind::QuotedList { ordered, depth },
+            (false, true) => LineKind::Numbered(depth),
+            (false, false) => LineKind::Bullet(depth),
+        }
+    }
+
+    /// The line a soft break inside this list line starts.
+    pub fn as_continuation(&self) -> Option<LineKind> {
+        Some(LineKind::ListContinuation {
+            ordered: self.list_ordered()?,
+            depth: self.depth(),
+            quoted: self.is_quoted(),
+        })
+    }
+
+    /// What a list line becomes when it leaves the list: quoted text in a quote.
+    pub fn exit_list(&self) -> LineKind {
+        if self.is_quoted() {
+            LineKind::Quote
+        } else {
+            LineKind::Text
+        }
+    }
+
+    fn with_list_style(&self, ordered: bool, quoted: bool) -> LineKind {
+        let item = LineKind::list_item(ordered, self.depth(), quoted);
+        match self {
+            LineKind::ListContinuation { .. } => item.as_continuation().unwrap_or(item),
+            _ => item,
+        }
     }
 
     pub fn is_table(&self) -> bool {
@@ -169,19 +254,41 @@ impl LineKind {
 
     pub fn depth(&self) -> u8 {
         match self {
-            LineKind::Bullet(depth) | LineKind::Numbered(depth) => *depth,
+            LineKind::Bullet(depth)
+            | LineKind::Numbered(depth)
+            | LineKind::QuotedList { depth, .. }
+            | LineKind::ListContinuation { depth, .. } => *depth,
             _ => 0,
         }
     }
 
-    pub fn same_format(&self, other: &LineKind) -> bool {
-        std::mem::discriminant(self) == std::mem::discriminant(other)
+    /// Whether this line carries the format of the toolbar's `format`: a quoted list is
+    /// both a quote and a list.
+    pub fn same_format(&self, format: &LineKind) -> bool {
+        match format {
+            LineKind::Quote => self.is_quoted(),
+            LineKind::Bullet(_) | LineKind::Numbered(_) => {
+                self.list_ordered() == format.list_ordered()
+            }
+            _ => std::mem::discriminant(self) == std::mem::discriminant(format),
+        }
     }
 
-    fn with_depth(&self, depth: u8) -> LineKind {
+    pub fn with_depth(&self, depth: u8) -> LineKind {
         match self {
             LineKind::Bullet(_) => LineKind::Bullet(depth),
             LineKind::Numbered(_) => LineKind::Numbered(depth),
+            LineKind::QuotedList { ordered, .. } => LineKind::QuotedList {
+                ordered: *ordered,
+                depth,
+            },
+            LineKind::ListContinuation {
+                ordered, quoted, ..
+            } => LineKind::ListContinuation {
+                ordered: *ordered,
+                depth,
+                quoted: *quoted,
+            },
             other => other.clone(),
         }
     }
@@ -332,12 +439,15 @@ mod edits;
 mod html;
 mod lines;
 mod marks;
+mod paste_colors;
 mod shortcuts;
 
 use edits::Journal;
 pub use edits::{changed_span, map_offset, reverse_edits};
 pub use html::has_markdown;
 use html::hex_color;
+pub(crate) use marks::range_within;
+pub use paste_colors::{FONT_COLORS, HIGHLIGHT_COLORS};
 pub use shortcuts::link_url;
 
 /// Composer text plus formatting. List and quote lines carry their marker in `text`.
@@ -352,6 +462,29 @@ pub struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Draft::plain("")
+    }
+}
+
+/// Formatted text from the clipboard's HTML and the sources of its images, in order.
+/// [`Draft::insert_pasted`] puts it in a draft and says where each image goes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PastedHtml {
+    pub(crate) draft: Draft,
+    pub images: Vec<String>,
+}
+
+impl PastedHtml {
+    /// Whether it has any text besides its images.
+    pub fn has_text(&self) -> bool {
+        self.draft
+            .text()
+            .chars()
+            .any(|c| c != IMAGE_SLOT && !c.is_whitespace())
+    }
+
+    /// The text, with a placeholder character where each image goes.
+    pub fn draft(&self) -> &Draft {
+        &self.draft
     }
 }
 

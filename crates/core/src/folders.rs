@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use chatsvc::settings::{
@@ -63,6 +64,10 @@ pub trait FolderSource: Send + Sync {
     fn folders(&self) -> BoxFuture<'_, Result<Vec<ChatFolder>>>;
     fn pinned_channels(&self) -> BoxFuture<'_, Result<Vec<String>>>;
     fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>>;
+    /// Teams and channels as Teams lists them, for when Graph refuses `/me/joinedTeams`.
+    fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
+        Box::pin(async { Err(Error::Unsupported("team listing")) })
+    }
     fn section_settings(&self) -> BoxFuture<'_, Result<ChatSectionSettings>>;
     fn teams_order(&self) -> BoxFuture<'_, Result<Vec<(String, i64)>>> {
         Box::pin(async { Ok(Vec::new()) })
@@ -256,6 +261,10 @@ impl FolderSource for ChatsvcFolderSource {
         mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { Ok(self.team_admin.delete_channel(channel, mailbox).await?) })
+    }
+
+    fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
+        Box::pin(async { Ok(self.pins.team_listing().await?) })
     }
 
     fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>> {
@@ -622,8 +631,18 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn refresh_folders(&self) -> Result<()> {
         let source = self.folder_source()?;
+        // The reads below can wait a long time for a token. A section created while they are in
+        // flight is newer than their answer, which would drop it from the list (issue #290).
+        let writes = self.folder_writes.load(Ordering::SeqCst);
         let folders = match tokio::try_join!(source.folders(), source.pinned_channels()) {
-            Ok((folders, channels)) => self.store_folders(&folders, &channels),
+            Ok((folders, channels)) => {
+                let _guard = self.folder_write_lock.lock().await;
+                if self.folder_writes.load(Ordering::SeqCst) == writes {
+                    self.store_folders(&folders, &channels)
+                } else {
+                    Ok(())
+                }
+            }
             Err(error) => Err(error),
         };
         self.refresh_section_settings(source).await;
@@ -734,6 +753,8 @@ impl<R: Remote> SyncEngine<R> {
             .folder_source()?
             .move_to_folder(conversation_id, target_folder_id, index)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
+        self.note_folder_write();
         self.store_folders(&folders, &self.store.pinned_channel_ids()?)
     }
 
@@ -742,12 +763,22 @@ impl<R: Remote> SyncEngine<R> {
             .folder_source()?
             .remove_from_folder(conversation_id, folder_id)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
+        self.note_folder_write();
         self.store_folders(&folders, &self.store.pinned_channel_ids()?)
     }
 
     pub async fn change_folders(&self, change: FolderChange) -> Result<()> {
         let folders = self.folder_source()?.change_folders(change).await?;
+        let _guard = self.folder_write_lock.lock().await;
+        self.note_folder_write();
         self.store_folders(&folders, &self.store.pinned_channel_ids()?)
+    }
+
+    /// Records a completed section or pin write. A folder read that started before one of these
+    /// answers with the state from before it.
+    pub(crate) fn note_folder_write(&self) {
+        self.folder_writes.fetch_add(1, Ordering::SeqCst);
     }
 
     pub(crate) fn folder_source(&self) -> Result<&Arc<dyn FolderSource>> {

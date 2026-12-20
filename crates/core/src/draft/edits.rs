@@ -17,7 +17,7 @@ impl PartialEq for Journal {
 impl Eq for Journal {}
 
 impl Journal {
-    fn record(&mut self, range: Range<usize>, inserted: usize, text: &str) {
+    pub(super) fn record(&mut self, range: Range<usize>, inserted: usize, text: &str) {
         if range.is_empty() && inserted == 0 {
             return;
         }
@@ -171,6 +171,10 @@ impl Draft {
         let mut kinds = self.style_for_insertion(start, old_end);
         if let Some(typing) = typing.filter(|typing| typing.at == start) {
             kinds = typing.apply(kinds);
+        }
+        // An image takes no text format, like an inline image in the Teams web editor.
+        if !replacement.is_empty() && replacement.chars().all(|c| c == OBJECT_MARK) {
+            kinds.clear();
         }
         let marker = self.marker_range(self.line_at(start));
         let auto_urls = self.auto_link_urls(&(start..old_end));

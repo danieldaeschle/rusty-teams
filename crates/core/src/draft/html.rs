@@ -1,18 +1,21 @@
 use super::*;
 
+use super::AUTOLINK_TRAILING;
 use super::lines::numbered_marker;
-use super::shortcuts::{bare_url_at, fence_language, valid_inner};
+use super::shortcuts::{autolink_prefix, bare_url_at, fence_language, valid_inner};
 
 use super::FENCE;
-use super::LINK_AT;
 use super::MARKDOWN_INDENT;
 use super::PASTED_BULLETS;
 use super::PLAIN_LANGUAGE;
+use super::paste_colors;
 
 use std::ops::Range;
 
 use crate::markdown::escape_html;
+use crate::mentions::MentionInput;
 use crate::spans::{FontSize, Span, pasted_html_to_spans};
+use crate::stored::MentionInfo;
 use crate::table::{TABLE_MARK, Table, markdown_table};
 
 /// The official client sends a link whose text is its own URL with the text cut to this many
@@ -36,6 +39,66 @@ pub(super) fn joined_inline(lines: &[DraftLine]) -> String {
         .map(|line| inline_html(&line.content, &line.marks))
         .collect::<Vec<_>>()
         .join("<br>")
+}
+
+/// The empty paragraph Teams sends for an empty line.
+const EMPTY_PARAGRAPH: &str = "<p>&nbsp;</p>";
+
+fn inline_run_html(run: &[DraftLine], block_before: bool, block_after: bool) -> String {
+    let blank = |line: &&DraftLine| line.content.trim().is_empty() && line.marks.is_empty();
+    let leading = if block_before {
+        run.iter().take_while(blank).count()
+    } else {
+        0
+    };
+    if leading == run.len() {
+        return if block_after {
+            EMPTY_PARAGRAPH.repeat(run.len())
+        } else {
+            joined_inline(run)
+        };
+    }
+    let trailing = if block_after {
+        run.iter().rev().take_while(blank).count()
+    } else {
+        0
+    };
+    format!(
+        "{}{}{}",
+        EMPTY_PARAGRAPH.repeat(leading),
+        joined_inline(&run[leading..run.len() - trailing]),
+        EMPTY_PARAGRAPH.repeat(trailing)
+    )
+}
+
+fn quote_html(run: &[DraftLine]) -> String {
+    let mut html = String::new();
+    let mut index = 0;
+    while index < run.len() {
+        let in_list = run[index].kind.is_in_list();
+        let end = index
+            + run[index..]
+                .iter()
+                .take_while(|line| line.kind.is_in_list() == in_list)
+                .count();
+        let part = &run[index..end];
+        if in_list {
+            html.push_str(&list_html(part));
+        } else {
+            html.push_str(&inline_run_html(part, index > 0, end < run.len()));
+        }
+        index = end;
+    }
+    html
+}
+
+fn same_block(first: &LineKind, line: &LineKind) -> bool {
+    match first {
+        LineKind::Code(_) => line == first,
+        _ if first.is_quoted() => line.is_quoted(),
+        _ if first.is_in_list() => line.is_in_list() && !line.is_quoted(),
+        _ => line.same_format(first),
+    }
 }
 
 /// Shortens the text of each link that spells out its own URL past `LINK_TEXT_LIMIT`.
@@ -115,6 +178,15 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
             .filter(|mark| mark.range.start <= segment.start && segment.end <= mark.range.end)
             .map(|mark| &mark.kind)
             .collect();
+        // An emoji is an object, not a continuing format, even next to an identical one.
+        let mut custom = None;
+        active.retain(|kind| match kind {
+            MarkKind::CustomEmoji(key) => {
+                custom = Some(key.as_str());
+                false
+            }
+            _ => true,
+        });
         active.sort();
         active.dedup();
         let common = open
@@ -135,7 +207,16 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
             }
         }
         open.extend(active[common..].iter().copied());
-        html.push_str(&escape_html(&content[segment]));
+        if let Some(key) = custom
+            && active.contains(&&MarkKind::Code)
+            && let Some(emoji) = chatsvc::custom_emoji(key)
+        {
+            html.push_str(&escape_html(&format!(":{}:", emoji.name)));
+        } else if let Some(key) = custom {
+            html.push_str(&crate::emoticon_tags::custom_span(key));
+        } else {
+            html.push_str(&escape_html(&content[segment]));
+        }
     }
     for kind in open.into_iter().rev() {
         html.push_str(kind.close_tag());
@@ -146,39 +227,55 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
 pub(super) fn list_html(lines: &[DraftLine]) -> String {
     let close = |ordered: bool| if ordered { "</li></ol>" } else { "</li></ul>" };
     let mut html = String::new();
-    let mut open: Vec<(u8, bool)> = Vec::new();
+    let mut open: Vec<(u8, u8, bool)> = Vec::new();
     for line in lines {
-        let ordered = matches!(line.kind, LineKind::Numbered(_));
-        let depth = line
-            .kind
-            .depth()
-            .min(open.last().map_or(0, |(depth, _)| depth + 1));
+        let raw_depth = line.kind.depth();
+        if line.kind.is_list_continuation() && !open.is_empty() {
+            let mut closed_nested = false;
+            while open
+                .last()
+                .is_some_and(|(open_raw, _, _)| *open_raw > raw_depth)
+            {
+                let (_, _, was_ordered) = open.pop().unwrap_or_default();
+                html.push_str(close(was_ordered));
+                closed_nested = true;
+            }
+            if !closed_nested {
+                html.push_str("<br>");
+            }
+            html.push_str(&inline_html(&line.content, &line.marks));
+            continue;
+        }
+        let ordered = line.kind.list_ordered() == Some(true);
+        let depth = raw_depth.min(open.last().map_or(0, |(_, depth, _)| depth + 1));
         while open
             .last()
-            .is_some_and(|(open_depth, _)| *open_depth > depth)
+            .is_some_and(|(_, open_depth, _)| *open_depth > depth)
         {
-            let (_, was_ordered) = open.pop().unwrap_or_default();
+            let (_, _, was_ordered) = open.pop().unwrap_or_default();
             html.push_str(close(was_ordered));
         }
         match open.last().copied() {
-            Some((open_depth, open_ordered)) if open_depth == depth && open_ordered == ordered => {
+            Some((_, open_depth, open_ordered))
+                if open_depth == depth && open_ordered == ordered =>
+            {
                 html.push_str("</li>");
             }
-            Some((open_depth, open_ordered)) if open_depth == depth => {
+            Some((_, open_depth, open_ordered)) if open_depth == depth => {
                 html.push_str(close(open_ordered));
                 open.pop();
                 html.push_str(&list_open(ordered, line.number));
-                open.push((depth, ordered));
+                open.push((raw_depth, depth, ordered));
             }
             _ => {
                 html.push_str(&list_open(ordered, line.number));
-                open.push((depth, ordered));
+                open.push((raw_depth, depth, ordered));
             }
         }
         html.push_str("<li>");
         html.push_str(&inline_html(&line.content, &line.marks));
     }
-    for (_, ordered) in open.into_iter().rev() {
+    for (_, _, ordered) in open.into_iter().rev() {
         html.push_str(close(ordered));
     }
     html
@@ -201,7 +298,16 @@ fn formats(draft: &Draft) -> bool {
     !draft.marks.is_empty() || draft.lines.iter().any(|kind| *kind != LineKind::Text)
 }
 
-pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
+fn markdown_lines<'a>(text: &str, emoji: &mut impl Iterator<Item = &'a str>) -> Vec<DraftLine> {
+    // Parsing removes delimiters, but keeps object markers in reading order.
+    let mut restore_emoji = |content: &str, marks: &mut Vec<Mark>| {
+        for ((start, marker), key) in content.match_indices(CUSTOM_EMOJI_MARK).zip(&mut *emoji) {
+            marks.push(Mark {
+                range: start..start + marker.len(),
+                kind: MarkKind::CustomEmoji(key.to_owned()),
+            });
+        }
+    };
     let sources: Vec<&str> = text
         .split('\n')
         .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
@@ -217,11 +323,13 @@ pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
             if trimmed.starts_with(FENCE) && trimmed.trim_end() == FENCE {
                 code = None;
             } else {
+                let mut marks = Vec::new();
+                restore_emoji(raw, &mut marks);
                 lines.push(DraftLine {
                     kind: LineKind::Code(language.clone()),
                     number: None,
                     content: raw.to_owned(),
-                    marks: Vec::new(),
+                    marks,
                 });
             }
             continue;
@@ -236,7 +344,15 @@ pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
         if let Some((rows, consumed)) = markdown_table(&sources[position - 1..]) {
             let rows = rows
                 .into_iter()
-                .map(|row| row.iter().map(|cell| parse_inline(cell)).collect())
+                .map(|row| {
+                    row.iter()
+                        .map(|cell| {
+                            let (content, mut marks) = parse_inline(cell);
+                            restore_emoji(&content, &mut marks);
+                            (content, marks)
+                        })
+                        .collect()
+                })
                 .collect();
             lines.push(table_line(Table::from_rich_rows(rows).with_header_rows(1)));
             position += consumed - 1;
@@ -264,7 +380,8 @@ pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
         } else {
             (LineKind::Text, None, raw)
         };
-        let (content, marks) = parse_inline(content);
+        let (content, mut marks) = parse_inline(content);
+        restore_emoji(&content, &mut marks);
         lines.push(DraftLine {
             kind,
             number,
@@ -301,10 +418,13 @@ pub(super) fn parse_inline(source: &str) -> (String, Vec<Mark>) {
 }
 
 pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>, autolink: bool) {
-    let mut rest = source;
+    let mut scans = Scans::default();
+    let mut at = 0;
     let mut previous: Option<char> = None;
-    while let Some(character) = rest.chars().next() {
+    while let Some(character) = source[at..].chars().next() {
+        let rest = &source[at..];
         if autolink
+            && !no_link_at(source, at, &mut scans)
             && let Some(length) = bare_url_at(rest, previous)
             && let Some(url) = link_url(&rest[..length])
         {
@@ -315,10 +435,10 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
                 kind: MarkKind::Link(url),
             });
             previous = rest[..length].chars().next_back();
-            rest = &rest[length..];
+            at += length;
             continue;
         }
-        if let Some((inner, consumed, kind)) = inline_at(rest, previous) {
+        if let Some((inner, consumed, kind)) = inline_at(source, at, previous, &mut scans) {
             let start = text.len();
             match kind {
                 MarkKind::Code => text.push_str(inner),
@@ -330,29 +450,193 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
                 kind,
             });
             previous = rest[..consumed].chars().next_back();
-            rest = &rest[consumed..];
+            at += consumed;
             continue;
         }
         text.push(character);
         previous = Some(character);
-        rest = &rest[character.len_utf8()..];
+        at += character.len_utf8();
     }
 }
 
-/// A format starting at the beginning of `rest`: its inner text, the bytes it spans, its kind.
-pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usize, MarkKind)> {
+/// The next byte offset at or after a position where a search matches, remembered so that
+/// asking again from a later position before that match costs nothing. One `parse_into`
+/// asks from ever later positions, which keeps a line of many openers linear.
+#[derive(Default)]
+struct NextMatch {
+    searched: bool,
+    from: usize,
+    found: Option<usize>,
+}
+
+impl NextMatch {
+    fn at_or_after(
+        &mut self,
+        from: usize,
+        search: impl FnOnce(usize) -> Option<usize>,
+    ) -> Option<usize> {
+        let known =
+            self.searched && self.from <= from && self.found.is_none_or(|found| found >= from);
+        if !known {
+            self.searched = true;
+            self.from = from;
+            self.found = search(from);
+        }
+        self.found
+    }
+    /// The next character at or after `from` that `matches`.
+    fn char_at_or_after(
+        &mut self,
+        source: &str,
+        from: usize,
+        matches: impl Fn(char) -> bool,
+    ) -> Option<usize> {
+        self.at_or_after(from, |from| {
+            source[from..].find(matches).map(|offset| from + offset)
+        })
+    }
+}
+
+#[derive(Default)]
+struct Scans {
+    /// `]` or a line break: where a link label ends.
+    label_end: NextMatch,
+    /// Where a link URL starting at each byte ends; filled for the whole source at the first
+    /// link.
+    destination_ends: Option<Vec<usize>>,
+    /// An `_` that closes italics.
+    underscore_closer: NextMatch,
+    /// Whitespace: where a bare URL's word ends.
+    word_end: NextMatch,
+    /// A custom emoji placeholder.
+    custom_emoji: NextMatch,
+    /// A character that cannot be in a URL scheme.
+    scheme_end: NextMatch,
+    /// A character an autolink keeps at its end: not trailing punctuation or `)`.
+    kept_at_end: NextMatch,
+    /// Where the last link URL that `link_url` refused starts.
+    refused_url: Option<usize>,
+}
+
+/// A bare URL at `at` that `link_url` is sure to refuse, found without scanning its whole
+/// word: a long word of such URLs would otherwise be scanned once per URL.
+fn no_link_at(source: &str, at: usize, scans: &mut Scans) -> bool {
+    let Some(prefix) = autolink_prefix(&source[at..]) else {
+        return false;
+    };
+    let word_end = scans
+        .word_end
+        .char_at_or_after(source, at, char::is_whitespace)
+        .unwrap_or(source.len());
+    // A custom emoji is not trailing punctuation, so it ends up in the URL.
+    if scans
+        .custom_emoji
+        .char_at_or_after(source, at, |character| character == CUSTOM_EMOJI_MARK)
+        .is_some_and(|emoji| emoji < word_end)
+    {
+        return true;
+    }
+    if prefix != "www." {
+        return false;
+    }
+    // `www.a:b` reads as the scheme `www.a`, unless a port follows the colon or the colon is
+    // trailing punctuation dropped from the URL.
+    let Some(colon) = scans
+        .scheme_end
+        .char_at_or_after(source, at, |character| {
+            !(character.is_ascii_alphanumeric() || "+.-".contains(character))
+        })
+        .filter(|&end| source[end..].starts_with(':'))
+    else {
+        return false;
+    };
+    let after = colon + 1;
+    if source[after..].starts_with(|character: char| character.is_ascii_digit()) {
+        return false;
+    }
+    scans
+        .kept_at_end
+        .char_at_or_after(source, after, |character| {
+            !AUTOLINK_TRAILING.contains(character) && character != ')'
+        })
+        .is_some_and(|kept| kept < word_end)
+}
+
+impl Scans {
+    /// The `)` that ends a link URL starting at `start`, as `link_destination_end` finds it: the
+    /// first one outside balanced parentheses, before any whitespace, not at `start`. Computed
+    /// for every start in `source` in one pass from the end, so a line of many links, or of
+    /// openers whose URL never closes, stays linear.
+    fn destination_end(&mut self, source: &str, start: usize) -> Option<usize> {
+        let ends = self.destination_ends.get_or_insert_with(|| {
+            let mut ends = vec![NO_END; source.len() + 1];
+            let mut closes = Vec::new();
+            let mut next = NO_END;
+            for (index, character) in source.char_indices().rev() {
+                next = match character {
+                    ')' => {
+                        closes.push(index);
+                        index
+                    }
+                    '(' => closes.pop().map_or(NO_END, |close| ends[close + 1]),
+                    character if character.is_whitespace() => {
+                        closes.clear();
+                        NO_END
+                    }
+                    _ => next,
+                };
+                ends[index] = next;
+            }
+            ends
+        });
+        let end = ends[start];
+        (end != NO_END && end > start).then_some(end)
+    }
+}
+
+/// No URL end: whitespace or the end of the source comes first.
+const NO_END: usize = usize::MAX;
+
+/// A format starting at `at` in `source`: its inner text, the bytes it spans, its kind.
+fn inline_at<'a>(
+    source: &'a str,
+    at: usize,
+    previous: Option<char>,
+    scans: &mut Scans,
+) -> Option<(&'a str, usize, MarkKind)> {
+    let rest = &source[at..];
     if let Some(after) = rest.strip_prefix('`') {
         let end = after.find('`')?;
         let inner = &after[..end];
         return (!inner.trim().is_empty()).then_some((inner, end + 2, MarkKind::Code));
     }
     if rest.starts_with('[') {
-        let captures = LINK_AT.captures(rest)?;
-        let label = captures.get(1)?;
+        // `[label](url)`: a label without `]` or a line break, a URL without whitespace whose
+        // parentheses are balanced, both not empty.
+        let label_start = at + 1;
+        let label_end = scans
+            .label_end
+            .char_at_or_after(source, label_start, |character| {
+                character == ']' || character == '\n'
+            })?;
+        if label_end == label_start || !source[label_end..].starts_with("](") {
+            return None;
+        }
+        let url_start = label_end + 2;
+        let url_end = scans.destination_end(source, url_start)?;
+        // Openers sharing a label end share the URL too: one that `link_url` refused is not
+        // checked again for each of them.
+        if scans.refused_url == Some(url_start) {
+            return None;
+        }
+        let Some(url) = link_url(&source[url_start..url_end]) else {
+            scans.refused_url = Some(url_start);
+            return None;
+        };
         return Some((
-            label.as_str(),
-            captures.get(0)?.end(),
-            MarkKind::Link(link_url(&captures[2])?),
+            &source[label_start..label_end],
+            url_end + 1 - at,
+            MarkKind::Link(url),
         ));
     }
     for (marker, kind) in [("**", MarkKind::Bold), ("~~", MarkKind::Strike)] {
@@ -371,29 +655,57 @@ pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usi
         {
             return None;
         }
+        // A closer has no marker right before it and no word character or marker right after.
         let closes = |end: usize| {
-            let before = after[..end].chars().next_back();
-            let next = after[end + 1..].chars().next();
+            let before = source[..end].chars().next_back();
+            let next = source[end + 1..].chars().next();
             before != Some(marker)
                 && !next.is_some_and(|next| next.is_alphanumeric() || next == marker)
         };
+        let after_start = at + 1;
         // Like CommonMark, an `_` inside a word or a run (`AI__MCP__DEV`) is text, not a closer.
         let end = if marker == '_' {
-            after
-                .match_indices(marker)
-                .map(|(end, _)| end)
-                .find(|&end| closes(end))?
+            scans.underscore_closer.at_or_after(after_start, |from| {
+                source[from..]
+                    .match_indices(marker)
+                    .map(|(end, _)| from + end)
+                    .find(|&end| closes(end))
+            })?
         } else {
-            after.find(marker).filter(|&end| closes(end))?
+            source[after_start..]
+                .find(marker)
+                .map(|end| after_start + end)
+                .filter(|&end| closes(end))?
         };
-        let inner = &after[..end];
-        return valid_inner(inner).then_some((inner, end + 2, MarkKind::Italic));
+        let inner = &source[after_start..end];
+        return valid_inner(inner).then_some((inner, end + 1 - at, MarkKind::Italic));
     }
     None
 }
 
-fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
-    let mut builder = SpanLines::default();
+fn custom_emoji_key(name: &str, source: &str) -> Option<String> {
+    let hosted = source
+        .strip_prefix("https://graph.microsoft.com/")
+        .and_then(chatsvc::hosted_content_image_url);
+    let source = hosted.as_deref().unwrap_or(source);
+    if !chatsvc::is_ams_object_url(source) {
+        return None;
+    }
+    let url = url::Url::parse(source).ok()?;
+    let (id, _) = url
+        .path()
+        .strip_prefix("/v1/objects/")?
+        .split_once("/views/")?;
+    let key = format!("{name};{id}");
+    chatsvc::custom_emoji(&key)?;
+    Some(key)
+}
+
+fn cell_content(spans: &[Span], pasted: bool) -> (String, Vec<Mark>) {
+    let mut builder = SpanLines {
+        pasted,
+        ..SpanLines::default()
+    };
     builder.walk(spans, &LineKind::Text, &[]);
     let mut text = String::new();
     let mut marks = Vec::new();
@@ -412,12 +724,20 @@ fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
 }
 
 #[derive(Default)]
-struct SpanLines {
+struct SpanLines<'a> {
     lines: Vec<DraftLine>,
     open: bool,
+    mention_info: &'a [MentionInfo],
+    /// Line and byte column before list markers are inserted.
+    mentions: Vec<(usize, usize, MentionInput)>,
+    /// The sources of the images kept as an `IMAGE_SLOT` each, `None` when images are dropped.
+    images: Option<Vec<String>>,
+    /// Clipboard HTML: colours snap to the Teams palettes or go, as the Teams compose box
+    /// pastes them.
+    pasted: bool,
 }
 
-impl SpanLines {
+impl SpanLines<'_> {
     fn start_line(&mut self, kind: &LineKind, number: Option<u32>) {
         self.lines.push(DraftLine {
             kind: kind.clone(),
@@ -429,9 +749,16 @@ impl SpanLines {
     }
 
     fn append(&mut self, text: &str, kind: &LineKind, marks: &[MarkKind]) {
+        let cleaned;
+        let text = if self.images.is_some() && text.contains(IMAGE_SLOT) {
+            cleaned = text.replace(IMAGE_SLOT, "");
+            cleaned.as_str()
+        } else {
+            text
+        };
         for (index, piece) in text.split('\n').enumerate() {
             if index > 0 || !self.open {
-                self.start_line(kind, None);
+                self.start_line(&continue_or_keep(kind), None);
             }
             let Some(line) = self.lines.last_mut() else {
                 continue;
@@ -489,17 +816,55 @@ impl SpanLines {
                     background,
                     children,
                 } => {
+                    // Teams snaps each element's colour before nesting applies: a colour
+                    // that goes leaves the outer one, one that stays replaces it.
+                    let pasted = self.pasted;
+                    let color = color.and_then(|color| {
+                        if pasted {
+                            paste_colors::text_color(color)
+                        } else {
+                            Some(color)
+                        }
+                    });
+                    let background = background.and_then(|background| {
+                        if pasted {
+                            paste_colors::highlight(background)
+                        } else {
+                            Some(background)
+                        }
+                    });
                     let mut colored = marks.to_vec();
-                    colored.extend(color.map(MarkKind::Color));
-                    colored.extend(background.map(MarkKind::Highlight));
+                    if let Some(color) = color {
+                        colored.retain(|mark| !matches!(mark, MarkKind::Color(_)));
+                        colored.push(MarkKind::Color(color));
+                    }
+                    if let Some(background) = background {
+                        colored.retain(|mark| !matches!(mark, MarkKind::Highlight(_)));
+                        colored.push(MarkKind::Highlight(background));
+                    }
                     self.walk(children, kind, &colored)
                 }
                 Span::Code(text) => self.append(text, kind, &with(MarkKind::Code)),
                 Span::Link { url, children } => {
                     self.walk(children, kind, &with(MarkKind::Link(url.clone())))
                 }
-                Span::Mention { name, .. } => {
-                    self.append(&format!("@{}", name.trim_start_matches('@')), kind, marks)
+                Span::Mention { name, id } => {
+                    let name = name.trim_start_matches('@');
+                    let label = format!("@{name}");
+                    self.append(&label, kind, marks);
+                    if !self.mention_info.is_empty()
+                        && let Some(id) = id.as_deref().and_then(|id| id.parse::<i64>().ok())
+                        && let Some(input) = self
+                            .mention_info
+                            .iter()
+                            .find(|info| info.id == Some(id))
+                            .and_then(|info| info.edit_input(name))
+                        && let Some(line) = self.lines.last()
+                        && let Some(before) = line.content.strip_suffix(&label)
+                    {
+                        self.mentions
+                            .push((self.lines.len() - 1, before.len(), input));
+                    }
                 }
                 Span::Rule if *kind == LineKind::Text => {
                     self.lines.push(DraftLine {
@@ -526,19 +891,16 @@ impl SpanLines {
                 Span::LineBreak
                     if !self.open
                         && !block_follows
-                        && *kind == LineKind::Text
-                        && self
-                            .lines
-                            .last()
-                            .is_some_and(|line| line.kind != LineKind::Text) =>
+                        && matches!(kind, LineKind::Text | LineKind::Quote)
+                        && self.lines.last().is_some_and(|line| line.kind != *kind) =>
                 {
-                    self.start_line(&LineKind::Text, None);
+                    self.start_line(kind, None);
                 }
                 Span::LineBreak | Span::Rule if !self.open || block_follows => {}
                 Span::LineBreak | Span::Rule => {
                     let continued = match kind {
                         LineKind::Quote | LineKind::Code(_) | LineKind::Indent(_) => kind.clone(),
-                        _ => LineKind::Text,
+                        _ => kind.as_continuation().unwrap_or(LineKind::Text),
                     };
                     self.start_line(&continued, None);
                 }
@@ -557,7 +919,10 @@ impl SpanLines {
                     self.open = false;
                 }
                 Span::BlockQuote(children) => {
-                    self.start_line(&LineKind::Quote, None);
+                    self.open = false;
+                    if children.is_empty() {
+                        self.start_line(&LineKind::Quote, None);
+                    }
                     self.walk(children, &LineKind::Quote, marks);
                     self.open = false;
                 }
@@ -566,16 +931,12 @@ impl SpanLines {
                     start,
                     items,
                 } => {
-                    let depth = if kind.is_list() {
+                    let depth = if kind.is_in_list() {
                         (kind.depth() + 1).min(MAX_DEPTH)
                     } else {
                         0
                     };
-                    let item_kind = if *ordered {
-                        LineKind::Numbered(depth)
-                    } else {
-                        LineKind::Bullet(depth)
-                    };
+                    let item_kind = LineKind::list_item(*ordered, depth, kind.is_quoted());
                     for (position, item) in items.iter().enumerate() {
                         let number = (position == 0).then_some(*start);
                         self.start_line(&item_kind, number);
@@ -583,17 +944,47 @@ impl SpanLines {
                     }
                     self.open = false;
                 }
-                Span::Table { header_rows, rows } => {
+                Span::Table {
+                    header_rows, rows, ..
+                } => {
                     let rows = rows
                         .iter()
-                        .map(|row| row.iter().map(|cell| cell_content(cell)).collect())
+                        .map(|row| {
+                            row.iter()
+                                .map(|cell| cell_content(cell, self.pasted))
+                                .collect()
+                        })
                         .collect();
                     self.lines.push(table_line(
                         Table::from_rich_rows(rows).with_header_rows(*header_rows),
                     ));
                     self.open = false;
                 }
-                Span::Image { .. } | Span::Quote { .. } | Span::CustomEmoji { .. } => {}
+                Span::Image { hosted_content_url }
+                    if self.images.is_some() && fetchable_image(hosted_content_url) =>
+                {
+                    if !self.open {
+                        self.start_line(&continue_or_keep(kind), None);
+                    }
+                    if let Some(line) = self.lines.last_mut() {
+                        line.content.push(IMAGE_SLOT);
+                    }
+                    self.images
+                        .get_or_insert_default()
+                        .push(hosted_content_url.trim().to_owned());
+                }
+                Span::CustomEmoji { name, url, .. } => {
+                    if let Some(key) = custom_emoji_key(name, url) {
+                        self.append(
+                            &CUSTOM_EMOJI_MARK.to_string(),
+                            kind,
+                            &with(MarkKind::CustomEmoji(key)),
+                        );
+                    } else {
+                        self.append(&format!(":{name}:"), kind, marks);
+                    }
+                }
+                Span::Image { .. } | Span::Quote { .. } => {}
             }
         }
     }
@@ -614,23 +1005,77 @@ impl SpanLines {
     }
 }
 
+fn continue_or_keep(kind: &LineKind) -> LineKind {
+    kind.as_continuation().unwrap_or_else(|| kind.clone())
+}
+
+fn fetchable_image(src: &str) -> bool {
+    let src = src.trim();
+    let lower = src.to_ascii_lowercase();
+    if let Some(media) = lower.strip_prefix("data:") {
+        let raster = [
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+            "image/gif",
+            "image/webp",
+            "image/bmp",
+        ]
+        .iter()
+        .any(|kind| media.starts_with(kind));
+        return raster && crate::images::data_url_image(src).is_some();
+    }
+    url::Url::parse(src)
+        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+}
+
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
-        Draft::from_lines(&markdown_lines(text))
+        Draft::from_lines(&markdown_lines(text, &mut std::iter::empty()))
+    }
+
+    pub fn into_markdown(self) -> Draft {
+        let mut emoji: Vec<_> = self.custom_emojis().collect();
+        if emoji.is_empty() {
+            return Self::from_markdown(self.text());
+        }
+        // Marks are normalized by kind (including the key), not by position.
+        emoji.sort_by_key(|(range, _)| range.start);
+        if !emoji.iter().map(|(range, _)| range.start).eq(self
+            .text
+            .match_indices(CUSTOM_EMOJI_MARK)
+            .map(|(start, _)| start))
+        {
+            return self;
+        }
+        let mut keys = emoji.into_iter().map(|(_, key)| key);
+        let lines = markdown_lines(self.text(), &mut keys);
+        if keys.next().is_some() {
+            return self;
+        }
+        Draft::from_lines(&lines)
     }
 
     /// The HTML a browser or Office puts on the clipboard, when it has more than colors: an
     /// editor's colored code (VS Code) is better served by the plain text.
-    pub fn from_pasted_html(html: &str) -> Option<Draft> {
-        let draft = Draft::from_spans(&pasted_html_to_spans(html));
-        let formatted = draft.lines.iter().any(|kind| *kind != LineKind::Text)
+    pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
+        let mut builder = SpanLines {
+            images: Some(Vec::new()),
+            pasted: true,
+            ..SpanLines::default()
+        };
+        builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
+        let images = builder.images.take().unwrap_or_default();
+        let draft = Draft::from_lines(&builder.finish());
+        let formatted = !images.is_empty()
+            || draft.lines.iter().any(|kind| *kind != LineKind::Text)
             || draft.marks.iter().any(|mark| {
                 !matches!(
                     mark.kind,
                     MarkKind::Color(_) | MarkKind::Highlight(_) | MarkKind::Size(_)
                 )
             });
-        formatted.then_some(draft)
+        formatted.then_some(PastedHtml { draft, images })
     }
 
     pub(crate) fn inline_lines_html(&self) -> Vec<String> {
@@ -645,6 +1090,28 @@ impl Draft {
         builder.walk(spans, &LineKind::Text, &[]);
         Draft::from_lines(&builder.finish())
     }
+
+    /// Resolve mentions while `<at>` spans are still distinct from literal `@name`s.
+    pub fn from_spans_with_user_mentions(
+        spans: &[Span],
+        infos: &[MentionInfo],
+    ) -> (Draft, Vec<MentionInput>) {
+        let mut builder = SpanLines {
+            mention_info: infos,
+            ..Default::default()
+        };
+        builder.walk(spans, &LineKind::Text, &[]);
+        let draft = Draft::from_lines(&builder.lines);
+        let mentions = builder
+            .mentions
+            .into_iter()
+            .filter_map(|(line, column, input)| {
+                input.at_offset(&draft, draft.content_range(line).start + column)
+            })
+            .collect();
+        (draft.trimmed(), mentions)
+    }
+
     /// Teams chat HTML.
     pub fn to_html(&self) -> String {
         let lines = self.slice(0..self.text.len());
@@ -655,18 +1122,16 @@ impl Draft {
             let run_end = index
                 + lines[index..]
                     .iter()
-                    .take_while(|line| match kind {
-                        LineKind::Code(_) => line.kind == *kind,
-                        _ if kind.is_list() => line.kind.is_list(),
-                        _ => line.kind.same_format(kind),
-                    })
+                    .take_while(|line| same_block(kind, &line.kind))
                     .count();
             let run = &lines[index..run_end];
             match kind {
-                LineKind::Text => html.push_str(&joined_inline(run)),
-                LineKind::Quote => {
+                LineKind::Text => {
+                    html.push_str(&inline_run_html(run, index > 0, run_end < lines.len()))
+                }
+                _ if kind.is_quoted() => {
                     html.push_str("<blockquote>");
-                    html.push_str(&joined_inline(run));
+                    html.push_str(&quote_html(run));
                     html.push_str("</blockquote>");
                 }
                 LineKind::Heading(_) => {
@@ -709,7 +1174,7 @@ impl Draft {
                     ));
                     let code = run
                         .iter()
-                        .map(|line| escape_html(&line.content))
+                        .map(|line| escape_html(&line.clone().visible_content()))
                         .collect::<Vec<_>>()
                         .join("<br>");
                     html.push_str(&code);
@@ -728,11 +1193,66 @@ impl Draft {
             .map(|line| match &line.kind {
                 LineKind::Table(table) => table.plain_text(),
                 LineKind::Rule => String::new(),
-                _ => line.content,
+                _ => line.visible_content(),
             })
             .collect::<Vec<_>>()
             .join("\n")
             .replace(&format!(" {OBJECT_MARK} "), " ")
             .replace(OBJECT_MARK, "")
+    }
+}
+
+impl DraftLine {
+    fn visible_content(mut self) -> String {
+        if self.content.contains(CUSTOM_EMOJI_MARK) {
+            self.marks
+                .sort_by_key(|mark| std::cmp::Reverse(mark.range.start));
+            for mark in self.marks {
+                if let MarkKind::CustomEmoji(key) = mark.kind
+                    && let Some(emoji) = chatsvc::custom_emoji(&key)
+                {
+                    self.content
+                        .replace_range(mark.range, &format!(":{}:", emoji.name));
+                }
+            }
+        }
+        self.content
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Scans;
+    use crate::markdown::link_destination_end;
+
+    /// Every string of up to seven of these characters, from every start: the ends found in one
+    /// pass match a scan from that start.
+    #[test]
+    fn destination_ends_match_a_scan_from_each_start() {
+        const CHARACTERS: [char; 5] = ['(', ')', 'a', ' ', 'é'];
+        let mut indices = Vec::new();
+        for length in 0..=7 {
+            indices.clear();
+            indices.resize(length, 0);
+            loop {
+                let source: String = indices.iter().map(|&index| CHARACTERS[index]).collect();
+                let mut scans = Scans::default();
+                for (start, _) in source.char_indices() {
+                    assert_eq!(
+                        scans.destination_end(&source, start),
+                        link_destination_end(source[start..].char_indices()).map(|end| start + end),
+                        "{source:?} from {start}"
+                    );
+                }
+                let Some(position) = indices
+                    .iter()
+                    .rposition(|&index| index + 1 < CHARACTERS.len())
+                else {
+                    break;
+                };
+                indices[position] += 1;
+                indices[position + 1..].fill(0);
+            }
+        }
     }
 }

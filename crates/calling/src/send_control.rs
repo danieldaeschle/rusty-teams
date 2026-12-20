@@ -8,7 +8,6 @@ const FPS_UNIT: f64 = 100.0;
 const BITRATE_UNIT: u64 = 1200;
 const SCALE_STEP: f64 = 1.01;
 const MAX_SCALE: f64 = 16.0;
-pub const KEYFRAME_NUDGE: f64 = 1.1;
 const KNOWN_KEYS: [&str; 10] = [
     "max-fs",
     "max-fps",
@@ -250,6 +249,14 @@ pub fn plan_layers(
         .collect()
 }
 
+pub fn keyframe_rids(plans: &[LayerPlan]) -> Vec<String> {
+    plans
+        .iter()
+        .filter(|plan| plan.active && plan.keyframe)
+        .map(|plan| plan.rid.clone())
+        .collect()
+}
+
 pub fn capture_macroblocks(width: u32, height: u32) -> u32 {
     macroblocks(f64::from(width), f64::from(height))
 }
@@ -257,6 +264,7 @@ pub fn capture_macroblocks(width: u32, height: u32) -> u32 {
 const GOVERNOR_STRESS_RTT_MS: f64 = 400.0;
 const GOVERNOR_STRESS_LOSS_PCT: f64 = 5.0;
 const GOVERNOR_RECOVER_RTT_MS: f64 = 150.0;
+const GOVERNOR_RECOVER_LOSS_PCT: f64 = 1.0;
 const GOVERNOR_FLOOR_BPS: u64 = 300_000;
 const GOVERNOR_CUT: f64 = 0.7;
 const GOVERNOR_RECOVER: f64 = 1.15;
@@ -268,24 +276,33 @@ pub struct BitrateGovernor {
     stress_streak: u8,
     last_change: Option<Instant>,
     cap_bps: Option<u64>,
+    resume_target_bps: Option<u64>,
 }
 
 impl BitrateGovernor {
     pub fn observe(&mut self, now: Instant, rtt_ms: f64, loss_pct: f64, target_bps: u64) -> bool {
-        if target_bps == 0 {
+        if target_bps == 0
+            || !rtt_ms.is_finite()
+            || !loss_pct.is_finite()
+            || rtt_ms < 0.0
+            || loss_pct < 0.0
+        {
             return false;
         }
         let stressed = rtt_ms > GOVERNOR_STRESS_RTT_MS || loss_pct > GOVERNOR_STRESS_LOSS_PCT;
-        let recovering = rtt_ms < GOVERNOR_RECOVER_RTT_MS && loss_pct == 0.0;
+        let recovering = rtt_ms < GOVERNOR_RECOVER_RTT_MS && loss_pct <= GOVERNOR_RECOVER_LOSS_PCT;
         if stressed {
             self.stress_streak = self.stress_streak.saturating_add(1);
             if self.stress_streak >= GOVERNOR_STRESS_SAMPLES {
-                let base = self.cap_bps.unwrap_or(target_bps);
+                let ceiling = *self
+                    .resume_target_bps
+                    .get_or_insert_with(|| target_bps.max(GOVERNOR_FLOOR_BPS));
+                let base = self.cap_bps.unwrap_or(ceiling);
                 let next = ((base as f64) * GOVERNOR_CUT).round() as u64;
-                let next = next.max(GOVERNOR_FLOOR_BPS).min(target_bps);
+                let next = next.max(GOVERNOR_FLOOR_BPS).min(ceiling);
+                self.last_change = Some(now);
                 if self.cap_bps != Some(next) {
                     self.cap_bps = Some(next);
-                    self.last_change = Some(now);
                     return true;
                 }
             }
@@ -298,15 +315,17 @@ impl BitrateGovernor {
         if !recovering {
             return false;
         }
-        let ready = self
-            .last_change
-            .is_none_or(|at| now.duration_since(at).as_secs() >= GOVERNOR_RECOVER_WAIT_SECS);
+        let ready = self.last_change.is_none_or(|at| {
+            now.saturating_duration_since(at).as_secs() >= GOVERNOR_RECOVER_WAIT_SECS
+        });
         if !ready {
             return false;
         }
+        let ceiling = self.resume_target_bps.unwrap_or(target_bps).max(target_bps);
         let next = ((cap as f64) * GOVERNOR_RECOVER).round() as u64;
-        if next >= target_bps {
+        if next >= ceiling {
             self.cap_bps = None;
+            self.resume_target_bps = None;
             self.last_change = Some(now);
             return true;
         }
@@ -317,6 +336,10 @@ impl BitrateGovernor {
 
     pub fn cap_bps(&self) -> Option<u64> {
         self.cap_bps
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -487,6 +510,16 @@ mod tests {
     }
 
     #[test]
+    fn a_keyframe_is_asked_only_for_active_layers_that_request_one() {
+        let mut limits = simulcast_request(1, THREE_LAYERS).limits;
+        limits[1].keyframe = true;
+        let mut plans = plan_layers(&limits, Some((1280, 720)), &rids());
+        assert_eq!(keyframe_rids(&plans), vec![plans[1].rid.clone()]);
+        plans[1].active = false;
+        assert!(keyframe_rids(&plans).is_empty());
+    }
+
+    #[test]
     fn the_keyframe_flag_stays_on_its_rid() {
         let mut limits = simulcast_request(1, THREE_LAYERS).limits;
         limits[1].keyframe = true;
@@ -548,6 +581,56 @@ mod tests {
         assert!(governor.observe(start + Duration::from_secs(12), 100.0, 0.0, 1_000_000));
         assert_eq!(governor.cap_bps(), Some(925_750));
         assert!(governor.observe(start + Duration::from_secs(17), 100.0, 0.0, 1_000_000));
+        assert_eq!(governor.cap_bps(), None);
+    }
+
+    #[test]
+    fn bitrate_governor_recovers_gradually_with_clamped_target_and_minor_loss() {
+        let mut governor = BitrateGovernor::default();
+        let start = Instant::now();
+        assert!(!governor.observe(start, 550.0, 0.0, 1_000_000));
+        assert!(governor.observe(start + Duration::from_secs(2), 550.0, 0.0, 1_000_000));
+        assert_eq!(governor.cap_bps(), Some(700_000));
+
+        // Once the cap is applied, WebRTC's live target_bps stays <= cap_bps.
+        // Recovery should still step gradually back toward the pre-cap target
+        // even with minor background packet loss (<= 1%).
+        assert!(governor.observe(start + Duration::from_secs(7), 60.0, 0.5, 700_000));
+        assert_eq!(governor.cap_bps(), Some(805_000));
+        assert!(governor.observe(start + Duration::from_secs(12), 60.0, 1.0, 805_000));
+        assert_eq!(governor.cap_bps(), Some(925_750));
+        // Loss above 1% pauses recovery without cutting.
+        assert!(!governor.observe(start + Duration::from_secs(17), 60.0, 2.0, 925_750));
+        assert_eq!(governor.cap_bps(), Some(925_750));
+        assert!(governor.observe(start + Duration::from_secs(22), 60.0, 0.2, 925_750));
+        assert_eq!(governor.cap_bps(), None);
+    }
+
+    #[test]
+    fn bitrate_governor_does_not_cap_below_floor_when_live_target_dips() {
+        let mut governor = BitrateGovernor::default();
+        let start = Instant::now();
+        assert!(!governor.observe(start, 500.0, 0.0, 180_000));
+        assert!(governor.observe(start + Duration::from_secs(2), 500.0, 0.0, 180_000));
+        assert_eq!(governor.cap_bps(), Some(GOVERNOR_FLOOR_BPS));
+        // Prolonged stress at the floor postpones recovery until 4 s after stress ends.
+        assert!(!governor.observe(start + Duration::from_secs(8), 500.0, 0.0, 180_000));
+        assert!(!governor.observe(start + Duration::from_secs(10), 50.0, 0.0, 180_000));
+        assert!(governor.observe(start + Duration::from_secs(12), 50.0, 0.0, 180_000));
+        assert_eq!(governor.cap_bps(), None);
+    }
+
+    #[test]
+    fn bitrate_governor_ignores_invalid_samples_and_supports_reset() {
+        let mut governor = BitrateGovernor::default();
+        let start = Instant::now();
+        assert!(!governor.observe(start, 500.0, 0.0, 1_000_000));
+        // NaN or negative samples must not clear the stress streak.
+        assert!(!governor.observe(start + Duration::from_secs(1), 50.0, f64::NAN, 1_000_000));
+        assert!(!governor.observe(start + Duration::from_secs(1), -10.0, 0.0, 1_000_000));
+        assert!(governor.observe(start + Duration::from_secs(2), 500.0, 0.0, 1_000_000));
+        assert_eq!(governor.cap_bps(), Some(700_000));
+        governor.reset();
         assert_eq!(governor.cap_bps(), None);
     }
 }

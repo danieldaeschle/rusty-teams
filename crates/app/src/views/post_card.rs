@@ -13,6 +13,7 @@ use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
+    on_right_click,
 };
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
@@ -23,6 +24,7 @@ use super::translation_line::translation_line;
 use super::widgets::{icon, symbol};
 use crate::agents::run_chip;
 use crate::data::Directory;
+use crate::i18n::tr;
 use crate::rows::{Delivery, MessageRow, PostRow};
 use crate::theme;
 
@@ -33,20 +35,14 @@ const AVATAR_GAP: f32 = 10.;
 const CARD_PADDING: f32 = 12.;
 const CARD_RADIUS: f32 = 10.;
 const CARD_GAP: f32 = 12.;
-const PINNED_LABEL: &str = "Pinned";
 const SLOTS_PER_POST: usize = 64;
 const TOOLBAR_RIGHT_INSET: f32 = 8.;
 const SUBJECT_SIZE: f32 = 14.;
 const FOOTER_AVATAR: f32 = 20.;
 const FOOTER_BUTTON_PADDING: f32 = 6.;
 const FOOTER_BUTTON_VERTICAL: f32 = 4.;
-const REPLY_IN_THREAD: &str = "Reply in thread";
 const NEW_STRIPE_WIDTH: f32 = 3.;
 const NEW_BADGE_HEIGHT: f32 = 20.;
-const NEW_LABEL: &str = "New";
-const POST_IN_CHANNEL: &str = "Post in channel";
-const POST_LABEL: &str = "Post";
-const ANNOUNCEMENT_LABEL: &str = "Announcement";
 pub const POST_IN_CHANNEL_ANNOUNCE_TAG: &str = "post-in-channel/announcement";
 pub const POST_CARD_TAG: &str = "post-card";
 pub const POST_AVATAR_TAG: &str = "post-card/avatar";
@@ -79,7 +75,7 @@ fn edited_marker() -> Div {
         .text_size(px(11.))
         .italic()
         .text_color(theme::text_muted())
-        .child("Edited")
+        .child(tr("message_row.edited"))
 }
 
 fn pinned_marker() -> Div {
@@ -89,7 +85,7 @@ fn pinned_marker() -> Div {
         .text_size(px(11.))
         .text_color(theme::text_muted())
         .child(icon(IconName::Pin, 11., theme::text_muted()))
-        .child(PINNED_LABEL)
+        .child(tr("sidebar.pinned"))
 }
 
 fn message_content(
@@ -155,6 +151,10 @@ fn message_content(
         &row.adaptive_cards,
         &row.conversation_id,
         &row.key,
+        actions
+            .open_image
+            .as_ref()
+            .and_then(|actions| actions.share.clone()),
         cx,
     ));
     if !row.reactions.is_empty() {
@@ -239,7 +239,7 @@ fn message_block(
         .as_ref()
         .map_or_else(|| row.author.clone(), |bot| bot.name.clone());
     let avatar = match (&actions.bot, row.sender_id.as_deref()) {
-        (Some(bot), _) => bot_avatar(bot, size),
+        (Some(bot), _) if bot.icon_url.is_some() => bot_avatar(bot, size),
         (None, Some(sender_id)) if role == Role::Root => with_presence(
             person_avatar(directory, Some(sender_id), &row.author, size),
             directory.presence_of(sender_id),
@@ -247,7 +247,7 @@ fn message_block(
             theme::row_hover(),
         )
         .into_any_element(),
-        (None, sender_id) => person_avatar(directory, sender_id, &row.author, size),
+        _ => person_avatar(directory, row.avatar_id().as_deref(), &author, size),
     };
     if let (Role::Reply, Some(call)) = (role, &row.call) {
         let recap = std::mem::replace(&mut actions.call, CallActions::none()).recap;
@@ -283,6 +283,7 @@ fn message_block(
         agent_run,
         reaction_proposal,
         open_context,
+        right_press,
         context_menu,
         ..
     } = actions;
@@ -373,18 +374,7 @@ fn message_block(
         .when_some(hovered, |block, hovered| {
             block.on_hover(move |is_hovered, _, cx| hovered(*is_hovered, cx))
         })
-        .map(|block| match (open_context, reply) {
-            (Some(open_context), _) => {
-                block.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                    cx.stop_propagation();
-                    open_context(event.position, cx)
-                })
-            }
-            (None, Some(reply)) => {
-                block.on_mouse_down(MouseButton::Right, move |_, _, cx| reply(cx))
-            }
-            (None, None) => block,
-        })
+        .map(|block| on_right_click(block, &row.key, right_press, open_context, reply))
         .children(context_menu)
         .child(layout)
         .when_some(menu, |block, menu| {
@@ -476,13 +466,13 @@ fn reply_footer(
                     })
                     .on_click(move |_, window, cx| open(window, cx))
                     .children(own_avatar)
-                    .child(REPLY_IN_THREAD),
+                    .child(tr("composer.reply_in_thread")),
             ),
         ),
     )
 }
 
-fn card_action(label: &'static str, glyph: IconName, primary: bool) -> Div {
+fn card_action(label: String, glyph: IconName, primary: bool) -> Div {
     let color = if primary {
         theme::accent_text()
     } else {
@@ -535,15 +525,19 @@ pub fn post_in_channel_card(
                         .text_size(px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
-                        .child(POST_IN_CHANNEL),
+                        .child(tr("post_card.post_in_channel")),
                 ),
         )
         .child(
             h_flex()
                 .gap(px(4.))
-                .child(card_action(POST_LABEL, IconName::MessageSquare, true))
+                .child(card_action(
+                    tr("post_card.post"),
+                    IconName::MessageSquare,
+                    true,
+                ))
                 .child(
-                    card_action(ANNOUNCEMENT_LABEL, IconName::Megaphone, false)
+                    card_action(tr("post_card.announcement"), IconName::Megaphone, false)
                         .id(POST_IN_CHANNEL_ANNOUNCE_TAG)
                         .debug_selector(|| POST_IN_CHANNEL_ANNOUNCE_TAG.into())
                         .hover(|action| action.bg(theme::reply_surface()))
@@ -570,7 +564,7 @@ fn new_post_badge() -> Div {
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::accent_text())
-        .child(NEW_LABEL)
+        .child(tr("message_row.new"))
 }
 
 fn new_post_stripe() -> Div {

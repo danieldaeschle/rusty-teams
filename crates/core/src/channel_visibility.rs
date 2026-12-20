@@ -13,6 +13,8 @@ impl<R: Remote> SyncEngine<R> {
             .folder_source()?
             .set_channel_pinned(channel_id, pinned)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
+        self.note_folder_write();
         self.store.replace_pinned_channels(&channel_ids)?;
         let _ = self.events.send(CoreEvent::FoldersChanged);
         Ok(())

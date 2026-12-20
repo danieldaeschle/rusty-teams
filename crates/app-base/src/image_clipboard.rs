@@ -33,11 +33,12 @@ impl ClipboardImage {
 
     pub fn write(self, cx: &mut App) {
         #[cfg(windows)]
-        if windows_clipboard::write(&self.png, &self.dib).is_ok() {
+        if !cx.is_test() && windows_clipboard::write(&self.png, &self.dib).is_ok() {
             return;
         }
         #[cfg(target_os = "linux")]
-        if cx.compositor_name() == "Wayland" && wayland_clipboard::write(&self.png) {
+        if !cx.is_test() && cx.compositor_name() == "Wayland" && wayland_clipboard::write(&self.png)
+        {
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
@@ -163,9 +164,8 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
     #[gpui_kit::test]
-    fn a_copy_outside_a_wayland_window_goes_to_gpuis_clipboard(cx: &mut gpui_kit::TestAppContext) {
+    fn a_copy_in_tests_goes_to_gpuis_clipboard(cx: &mut gpui_kit::TestAppContext) {
         let mut png = Vec::new();
         image::DynamicImage::ImageRgba8(RgbaImage::from_pixel(2, 2, Rgba([9, 8, 7, 255])))
             .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)

@@ -1,14 +1,16 @@
 //! One WebDriver BiDi session for the whole app. Firefox allows a single session per browser and
 //! keeps it after the socket closes, so every caller shares this connection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::error::BrowserError;
 use crate::targets::{self, Tab};
@@ -17,6 +19,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const EVENT_BUFFER: usize = 1024;
 /// Subscribed once per session; tab channels filter by context.
 const EVENTS: [&str; 2] = ["script.message", "browsingContext.load"];
+
+type FirstPages = Arc<std::sync::Mutex<HashMap<String, bool>>>;
 
 struct Call {
     method: String,
@@ -31,6 +35,8 @@ pub type Event = Value;
 pub struct Bidi {
     port: u16,
     connection: Arc<Mutex<Option<Connection>>>,
+    /// Per tab, whether the first page this session saw in it was Teams.
+    first_pages: FirstPages,
 }
 
 struct Connection {
@@ -51,7 +57,31 @@ impl Bidi {
         Bidi {
             port,
             connection: Arc::new(Mutex::new(None)),
+            first_pages: Arc::default(),
         }
+    }
+
+    /// Those of `ids` whose tab started on Teams.
+    pub(crate) fn started_on_teams<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> HashSet<String> {
+        let Ok(first_pages) = self.first_pages.lock() else {
+            return HashSet::new();
+        };
+        ids.filter(|id| first_pages.get(*id) == Some(&true))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Marks the tabs open now as started on Teams: a launch with only Teams start URLs opened
+    /// them, whatever page they reached since.
+    pub(crate) async fn note_launched(&self) -> Result<(), BrowserError> {
+        let contexts = self.contexts().await?;
+        if let Ok(mut first_pages) = self.first_pages.lock() {
+            first_pages.extend(contexts.into_iter().map(|context| (context.id, true)));
+        }
+        Ok(())
     }
 
     /// Events of every tab on the current connection, from the moment of the call. The stream
@@ -84,14 +114,21 @@ impl Bidi {
         }
         *connection = None;
         let url = format!("ws://127.0.0.1:{}/session", self.port);
-        let (stream, _) =
-            tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(&url))
-                .await
-                .map_err(|_| BrowserError::NoBrowser(format!("{url}: connect timed out")))?
-                .map_err(|error| BrowserError::NoBrowser(format!("{url}: {error}")))?;
+        let (stream, _) = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            connect_async_with_config(&url, Some(websocket_config()), false),
+        )
+        .await
+        .map_err(|_| BrowserError::NoBrowser(format!("{url}: connect timed out")))?
+        .map_err(|error| BrowserError::NoBrowser(format!("{url}: {error}")))?;
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events_sender, events) = broadcast::channel(EVENT_BUFFER);
-        tokio::spawn(pump(stream, receiver, events_sender));
+        tokio::spawn(pump(
+            stream,
+            receiver,
+            events_sender,
+            self.first_pages.clone(),
+        ));
         let opened = tokio::time::timeout(
             CONNECT_TIMEOUT,
             send(&commands, "session.new", json!({"capabilities": {}})),
@@ -105,6 +142,11 @@ impl Bidi {
             outcome => outcome?,
         };
         send(&commands, "session.subscribe", json!({"events": EVENTS})).await?;
+        if let Ok(tree) = send(&commands, "browsingContext.getTree", json!({"maxDepth": 0})).await {
+            for context in contexts_of(&tree) {
+                note_first_page(&self.first_pages, &context.id, &context.url);
+            }
+        }
         let open = Connection { commands, events };
         let value = read(&open);
         *connection = Some(open);
@@ -151,7 +193,15 @@ impl Bidi {
             .call("browsingContext.create", json!({"type": "tab"}))
             .await?;
         let context = created["context"].as_str().unwrap_or_default().to_owned();
+        note_first_page(&self.first_pages, &context, url);
         self.navigate(&context, url).await
+    }
+
+    /// Selects the tab and focuses its window.
+    pub async fn activate(&self, context: &str) -> Result<(), BrowserError> {
+        self.call("browsingContext.activate", json!({"context": context}))
+            .await
+            .map(drop)
     }
 
     pub async fn close_tab(&self, context: &str) -> Result<(), BrowserError> {
@@ -159,6 +209,15 @@ impl Bidi {
             .await
             .map(drop)
     }
+}
+
+/// A downloaded picture arrives as one base64 frame, up to the session's 60 MiB download cap.
+const MAX_ANSWER_BYTES: usize = 128 * 1024 * 1024;
+
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_ANSWER_BYTES))
+        .max_frame_size(Some(MAX_ANSWER_BYTES))
 }
 
 async fn send(
@@ -182,6 +241,7 @@ async fn pump<S>(
     mut stream: S,
     mut commands: mpsc::UnboundedReceiver<Call>,
     events: broadcast::Sender<Event>,
+    first_pages: FirstPages,
 ) where
     S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
         + futures_util::Sink<Message>
@@ -217,6 +277,14 @@ async fn pump<S>(
                         let _ = reply.send(answer_of(&method, &frame));
                     }
                 } else if frame["type"] == "event" {
+                    if frame["method"] == "browsingContext.load" {
+                        let params = &frame["params"];
+                        if let (Some(context), Some(url)) =
+                            (params["context"].as_str(), params["url"].as_str())
+                        {
+                            note_first_page(&first_pages, context, url);
+                        }
+                    }
                     let _ = events.send(json!({"method": frame["method"], "params": frame["params"]}));
                 }
             }
@@ -226,6 +294,14 @@ async fn pump<S>(
         let _ = reply.send(Err(BrowserError::Cdp(format!(
             "{method}: BiDi connection closed"
         ))));
+    }
+}
+
+fn note_first_page(first_pages: &FirstPages, context: &str, url: &str) {
+    if let Ok(mut first_pages) = first_pages.lock() {
+        first_pages
+            .entry(context.to_owned())
+            .or_insert_with(|| targets::is_app_url(url));
     }
 }
 
@@ -302,6 +378,59 @@ pub fn remote_value_to_json(remote: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_page_seen_in_a_tab_decides() {
+        let bidi = Bidi::new(0);
+        let idp = "https://idp.example.org/login/";
+        let teams = "https://teams.cloud.microsoft/";
+        let login = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+        for (context, url) in [
+            ("a", teams),
+            ("a", idp),
+            ("b", idp),
+            ("b", teams),
+            ("b", idp),
+            ("c", login),
+            ("c", idp),
+        ] {
+            note_first_page(&bidi.first_pages, context, url);
+        }
+        assert_eq!(
+            bidi.started_on_teams(["a", "b", "c", "d"].into_iter()),
+            HashSet::from(["a".to_owned()])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_larger_than_sixteen_megabytes_arrives() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let picture = "A".repeat(27 * 1024 * 1024);
+        let expected = picture.clone();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = stream.next().await {
+                let call = serde_json::from_str::<Value>(&text).unwrap();
+                let result = match call["method"].as_str() {
+                    Some("script.evaluate") => json!({"base64": picture}),
+                    _ => json!({}),
+                };
+                let answer = json!({"id": call["id"], "type": "success", "result": result});
+                stream
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let bidi = Bidi::new(port);
+        let answer = bidi.call("script.evaluate", json!({})).await.unwrap();
+        assert_eq!(
+            answer["base64"].as_str().map(str::len),
+            Some(expected.len())
+        );
+    }
 
     #[test]
     fn remote_values_become_plain_json() {

@@ -6,8 +6,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
-use tokio_tungstenite::connect_async;
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::error::{Error, Result};
 
@@ -33,10 +34,19 @@ impl TabEvent {
 pub struct TabCommand {
     pub method: String,
     pub params: Value,
+    dispatch: Option<oneshot::Sender<()>>,
     reply: oneshot::Sender<Result<Value>>,
 }
 
 impl TabCommand {
+    /// Call immediately before sending. Skip a write if its caller already timed out.
+    #[must_use]
+    pub fn begin_dispatch(&mut self) -> bool {
+        self.dispatch
+            .take()
+            .is_none_or(|started| started.send(()).is_ok())
+    }
+
     pub fn respond(self, outcome: Result<Value>) {
         let _ = self.reply.send(outcome);
     }
@@ -95,15 +105,29 @@ impl Stream for TabEvents {
 
 impl TabControl {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        Self::answer(self.enqueue(method, params, None)?).await
+    }
+
+    fn enqueue(
+        &self,
+        method: &str,
+        params: Value,
+        dispatch: Option<oneshot::Sender<()>>,
+    ) -> Result<oneshot::Receiver<Result<Value>>> {
         let (reply, answer) = oneshot::channel();
         let command = TabCommand {
             method: method.to_owned(),
             params,
+            dispatch,
             reply,
         };
         self.commands
             .send(command)
             .map_err(|_| Error::Cdp("tab connection closed".into()))?;
+        Ok(answer)
+    }
+
+    async fn answer(answer: oneshot::Receiver<Result<Value>>) -> Result<Value> {
         answer
             .await
             .map_err(|_| Error::Cdp("tab connection closed".into()))?
@@ -126,8 +150,38 @@ impl TabControl {
     }
 
     pub async fn evaluate_within(&self, expression: &str, timeout: Duration) -> Result<Value> {
+        self.evaluate_request(expression, timeout, false).await
+    }
+
+    pub(crate) async fn evaluate_request(
+        &self,
+        expression: &str,
+        timeout: Duration,
+        has_write: bool,
+    ) -> Result<Value> {
         let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
-        let result = tokio::time::timeout(timeout, self.call("Runtime.evaluate", params))
+        let (dispatch, started) = has_write.then(oneshot::channel).unzip();
+        let answer = self.enqueue("Runtime.evaluate", params, dispatch)?;
+        Self::evaluation_result(answer, timeout)
+            .await
+            .map_err(|error| {
+                if started.is_some_and(|mut started| {
+                    // Close before checking so a queued write cannot start after a timeout.
+                    started.close();
+                    started.try_recv().is_ok()
+                }) {
+                    Error::WriteInterrupted(error.to_string())
+                } else {
+                    error
+                }
+            })
+    }
+
+    async fn evaluation_result(
+        answer: oneshot::Receiver<Result<Value>>,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let result = tokio::time::timeout(timeout, Self::answer(answer))
             .await
             .map_err(|_| Error::Cdp("Runtime.evaluate timed out".into()))??;
         if let Some(details) = result.get("exceptionDetails") {
@@ -175,12 +229,21 @@ pub(crate) async fn open(
     websocket_url: &str,
     with_events: bool,
 ) -> Result<(TabControl, Option<TabEvents>)> {
-    let (stream, _) = connect_async(websocket_url)
+    let (stream, _) = connect_async_with_config(websocket_url, Some(websocket_config()), false)
         .await
         .map_err(|error| Error::Cdp(format!("websocket connect failed: {error}")))?;
     let channel = TabChannel::new(with_events);
     tokio::spawn(pump(stream, channel.commands, channel.event_sink));
     Ok((channel.control, channel.events))
+}
+
+/// A downloaded picture arrives as one base64 frame, up to the 60 MiB download cap.
+const MAX_ANSWER_BYTES: usize = 128 * 1024 * 1024;
+
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_ANSWER_BYTES))
+        .max_frame_size(Some(MAX_ANSWER_BYTES))
 }
 
 async fn events_closed(events: &Option<mpsc::UnboundedSender<TabEvent>>) {
@@ -205,7 +268,7 @@ async fn pump<S>(
     loop {
         tokio::select! {
             command = commands.recv(), if commands_open => {
-                let Some(command) = command else {
+                let Some(mut command) = command else {
                     if events.is_none() {
                         break;
                     }
@@ -215,6 +278,9 @@ async fn pump<S>(
                 let call_id = next_id;
                 next_id += 1;
                 let frame = json!({"id": call_id, "method": command.method, "params": command.params});
+                if !command.begin_dispatch() {
+                    continue;
+                }
                 if stream.send(Message::text(frame.to_string())).await.is_err() {
                     let _ = command.reply.send(Err(Error::Cdp("websocket send failed".into())));
                     break;
@@ -268,6 +334,64 @@ fn answer_of(frame: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn closing_the_queue_only_interrupts_dispatched_writes() {
+        let mut tab = TabChannel::new(false);
+        let first = tab
+            .control
+            .evaluate_request("hold()", EVALUATE_TIMEOUT, true);
+        let second = tab
+            .control
+            .evaluate_request("resume()", EVALUATE_TIMEOUT, true);
+        let close = async move {
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            assert_eq!(tab.commands.len(), 1);
+            drop(tab.commands);
+            drop(command);
+        };
+        let (sent, queued, ()) = tokio::join!(biased; first, second, close);
+        assert!(matches!(sent, Err(Error::WriteInterrupted(_))));
+        assert!(matches!(queued, Err(Error::Cdp(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timed_out_queued_write_cannot_dispatch_later() {
+        let mut tab = TabChannel::new(false);
+        let outcome = tab
+            .control
+            .evaluate_request("resume()", EVALUATE_TIMEOUT, true)
+            .await;
+        assert!(matches!(outcome, Err(Error::Cdp(_))));
+        assert!(!tab.commands.recv().await.unwrap().begin_dispatch());
+    }
+
+    #[tokio::test]
+    async fn an_answer_larger_than_sixteen_megabytes_arrives() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let picture = "A".repeat(27 * 1024 * 1024);
+        let expected = picture.clone();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = stream.next().await {
+                let id = serde_json::from_str::<Value>(&text).unwrap()["id"].clone();
+                let answer = json!({"id": id, "result": {"base64": picture}});
+                stream
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let (control, _) = open(&format!("ws://{address}"), false).await.unwrap();
+        let answer = control.call("Runtime.evaluate", json!({})).await.unwrap();
+        assert_eq!(
+            answer["base64"].as_str().map(str::len),
+            Some(expected.len())
+        );
+    }
 
     #[test]
     fn binding_payload_matches_name_only() {

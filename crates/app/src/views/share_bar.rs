@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, tooltip::Tooltip};
 use gpui_kit::*;
@@ -6,6 +7,7 @@ use super::call_view::{camera_button, mute_button, round_control};
 use crate::app_state::AppState;
 use crate::call::CallWindows;
 use crate::theme;
+use crate::window_corners::WindowCorners as _;
 
 const BUTTON_SIZE: f32 = 26.;
 const BAR_RADIUS: f32 = 10.;
@@ -48,7 +50,7 @@ fn stop_button(app: &Entity<AppState>) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|button| button.opacity(0.85))
-        .child("Stop sharing")
+        .child(tr("calls.chrome.stop_sharing"))
         .on_click(move |_, _, cx| app.update(cx, |state, cx| state.stop_call_share(cx)))
 }
 
@@ -61,7 +63,9 @@ fn sound_button(app: &Entity<AppState>, sound: bool) -> Stateful<Div> {
     };
     round_control("share-bar-sound", glyph, background, foreground)
         .size(px(BUTTON_SIZE))
-        .tooltip(|window, cx| Tooltip::new("Include computer sound").build(window, cx))
+        .tooltip(|window, cx| {
+            Tooltip::new(tr("calls.chrome.include_computer_sound")).build(window, cx)
+        })
         .on_click(move |_, _, cx| {
             app.update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
         })
@@ -78,17 +82,68 @@ fn pin_button(windows: &Entity<CallWindows>, pinned: bool) -> Stateful<Div> {
         .size(px(BUTTON_SIZE))
         .tooltip(move |window, cx| {
             Tooltip::new(if pinned {
-                "Unpin the bar"
+                tr("share_bar.unpin")
             } else {
-                "Keep the bar visible"
+                tr("share_bar.keep_visible")
             })
             .build(window, cx)
         })
         .on_click(move |_, _, cx| windows.update(cx, |windows, cx| windows.toggle_pin(cx)))
 }
 
+/// Where the window has a rounded client-side frame (Linux), the bar takes its corners: the
+/// frame clips square, so other corners would poke out of it and fray the red outline.
+fn bar_corners(window: &Window, cx: &App) -> Option<Corners<Pixels>> {
+    let corners = gpui_kit::component::window_corner_radii(window, cx);
+    let rounded = [
+        corners.top_left,
+        corners.top_right,
+        corners.bottom_left,
+        corners.bottom_right,
+    ]
+    .iter()
+    .any(|radius| *radius > px(0.));
+    rounded.then_some(corners)
+}
+
+/// Flush against the top of the screen, as the bar opens: only the bottom is rounded.
+fn bottom_corners(radius: f32) -> Corners<Pixels> {
+    Corners {
+        top_left: px(0.),
+        top_right: px(0.),
+        bottom_left: px(radius),
+        bottom_right: px(radius),
+    }
+}
+
+/// The dot and the share text. On Wayland they drag the bar: the compositor places the window
+/// where it likes, and only it can move it. X11 window managers do not move the popup bar.
+fn grip(text: SharedString, draggable: bool) -> Stateful<Div> {
+    let grip = h_flex()
+        .id("share-bar-grip")
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .gap(px(6.))
+        .items_center()
+        .child(
+            div()
+                .size(px(8.))
+                .flex_none()
+                .rounded_full()
+                .bg(theme::red()),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(text));
+    if !draggable {
+        return grip;
+    }
+    grip.cursor_grab()
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+}
+
 impl Render for ShareBarView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let corners = bar_corners(window, cx);
         let windows = self.windows.read(cx);
         let wake = self.windows.clone();
         let wake_on_move = move |_: &MouseMoveEvent, _: &mut Window, cx: &mut App| {
@@ -102,7 +157,7 @@ impl Render for ShareBarView {
                 .child(
                     div()
                         .size_full()
-                        .rounded_b(px(HANDLE_RADIUS))
+                        .corners(corners.unwrap_or(bottom_corners(HANDLE_RADIUS)))
                         .bg(theme::red()),
                 )
                 .into_any_element();
@@ -119,7 +174,7 @@ impl Render for ShareBarView {
             .px(px(10.))
             .gap(px(6.))
             .items_center()
-            .rounded_b(px(BAR_RADIUS))
+            .corners(corners.unwrap_or(bottom_corners(BAR_RADIUS)))
             .bg(theme::surface_raised())
             .border_1()
             .border_color(theme::red())
@@ -127,14 +182,7 @@ impl Render for ShareBarView {
             .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .on_mouse_move(wake_on_move)
-            .child(
-                div()
-                    .size(px(8.))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(theme::red()),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(text))
+            .child(grip(text.into(), cx.compositor_name() == "Wayland"))
             .child(mute_button(
                 &self.app,
                 &call.model,

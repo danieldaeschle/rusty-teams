@@ -23,6 +23,9 @@ pub enum Error {
     /// The post is out; only its banner card could not be set.
     #[error("posted without the banner")]
     PostedWithoutBanner,
+    /// A stored older-page link this client no longer follows, or one answered without messages.
+    #[error("the older chat history link is no longer usable")]
+    StaleOlderLink,
 }
 
 impl From<chatsvc::Error> for Error {
@@ -31,6 +34,7 @@ impl From<chatsvc::Error> for Error {
             chatsvc::Error::Session(inner) => Error::Graph(graph::Error::Session(inner)),
             chatsvc::Error::GifsDisabled => Error::GifsDisabled,
             chatsvc::Error::AccessDenied => Error::Graph(graph::Error::NotAMember),
+            chatsvc::Error::StaleLink(_) => Error::StaleOlderLink,
             other => Error::Folders(other.to_string()),
         }
     }

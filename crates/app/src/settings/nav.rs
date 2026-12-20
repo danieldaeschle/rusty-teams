@@ -57,21 +57,32 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::General => vec![
             tr("settings.general.auto_start"),
             tr("settings.general.open_in_background"),
+            tr("settings.general.reopen_last_view"),
             tr("settings.general.show_in_tray"),
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
             tr("settings.general.ask_where_to_save"),
             tr("settings.general.external_browser"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            tr("settings.general.sign_in_browser"),
             tr("settings.general.up_arrow"),
+            tr("settings.general.spellcheck"),
+            tr("settings.general.spellcheck_languages"),
+            tr("settings.general.translation_title"),
             tr("settings.general.translate_into"),
             tr("settings.general.behavior_title"),
             tr("settings.general.never_translate"),
         ],
         SettingsSection::Notifications => vec![
+            tr("settings.notifications.weekly_pause"),
             tr("settings.notifications.chat_messages"),
+            tr("settings.notifications.personal_mentions"),
+            tr("settings.notifications.everyone_mentions"),
             tr("settings.notifications.meeting_chats"),
             tr("settings.notifications.likes_reactions"),
             tr("settings.notifications.teams_channels"),
+            tr("settings.notifications.team_mentions"),
+            tr("settings.notifications.channel_mentions"),
             tr("settings.notifications.show_preview"),
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
@@ -81,15 +92,17 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.send_test"),
         ],
         SettingsSection::Appearance => vec![
+            tr("settings.appearance.language.title"),
             tr("settings.appearance.region.title"),
             tr("settings.appearance.clock.title"),
             tr("settings.appearance.first_day.title"),
             tr("settings.appearance.theme"),
+            tr("settings.appearance.font"),
             tr("settings.appearance.color_scheme"),
-            tr("settings.appearance.app_icon"),
         ],
         SettingsSection::Chats => vec![
             tr("settings.chats.density"),
+            tr("settings.chats.channel_posts"),
             tr("settings.chats.read_receipts"),
             tr("settings.chats.message_actions"),
             tr("settings.chats.muted_section"),
@@ -102,23 +115,35 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             CALENDAR_ACCOUNTS_TERMS.iter().map(|key| tr(key)).collect()
         }
         SettingsSection::Devices => vec![
-            "Speaker".to_owned(),
-            "Microphone".to_owned(),
+            tr("calls.prejoin.speaker"),
+            tr("calls.prejoin.microphone"),
             tr("settings.devices.auto_gain"),
             tr("settings.devices.noise_suppression"),
             tr("calls.chrome.music_mode"),
-            "Camera".to_owned(),
-            "Background".to_owned(),
-            "Soft focus".to_owned(),
-            "Adjust brightness".to_owned(),
-            "Mirror my video".to_owned(),
-            "Make a test call".to_owned(),
-            "Save a test report after each call".to_owned(),
+            tr("calls.prejoin.camera"),
+            tr("calls.prejoin.background"),
+            tr("calls.chrome.soft_focus"),
+            tr("settings.devices.soft_focus_strength"),
+            tr("calls.chrome.adjust_brightness"),
+            tr("calls.chrome.mirror_video"),
+            tr("settings.devices.auto_framing"),
+            tr("status_menu.test_call"),
+            tr("settings.devices.report"),
         ],
-        SettingsSection::Agents => vec!["Claude".to_owned(), "Agent runs".to_owned()],
+        SettingsSection::Agents => vec!["Claude".to_owned(), tr("settings.nav.agent_runs")],
         SettingsSection::Mcp => vec![
             "Model Context Protocol".to_owned(),
-            "Conversation access".to_owned(),
+            tr("settings.mcp.conversation_access"),
+            tr("settings.mcp.server"),
+            tr("settings.mcp.port"),
+            tr("settings.mcp.token"),
+            tr("settings.mcp.chats"),
+            tr("settings.mcp.channels"),
+            tr("settings.mcp.write"),
+            tr("settings.mcp.review"),
+            tr("settings.mcp.calendar"),
+            tr("settings.mcp.meetings"),
+            tr("settings.mcp.transcripts"),
         ],
         SettingsSection::Help => vec![
             tr("settings.help.create_bundle"),
@@ -127,7 +152,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             "diagnostics".to_owned(),
             "support".to_owned(),
         ],
-        SettingsSection::About => vec!["Version".to_owned(), "Build".to_owned()],
+        SettingsSection::About => vec![tr("settings.help.version"), tr("settings.about.build")],
     }
 }
 
@@ -403,7 +428,20 @@ mod tests {
         assert!(matches(SettingsSection::General, "quitting during a call"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::Calls, "calls"));
+        assert!(matches(SettingsSection::Notifications, "weekly pause"));
         assert!(matches(SettingsSection::Calendar, "full view"));
+        assert!(matches(SettingsSection::Appearance, "Language"));
+        assert!(matches(SettingsSection::General, "Language"));
+        assert_eq!(
+            matches(SettingsSection::General, "session browser"),
+            cfg!(any(target_os = "linux", target_os = "macos"))
+        );
+        assert!(matches(SettingsSection::General, "translation"));
+        assert!(matches(SettingsSection::Notifications, "@mentions"));
+        assert!(matches(SettingsSection::Chats, "channel posts"));
+        assert!(matches(SettingsSection::Devices, "auto framing"));
+        assert!(matches(SettingsSection::Mcp, "transcripts"));
+        assert!(matches(SettingsSection::Mcp, "conversation access"));
         assert!(!matches(SettingsSection::Appearance, "receipts"));
         assert!(matches(SettingsSection::Appearance, "  "));
         assert_eq!(first_match("noise", true), Some(SettingsSection::Devices));
@@ -416,20 +454,28 @@ mod tests {
             SettingsSection::General => &[
                 "settings.general.auto_start",
                 "settings.general.open_in_background",
+                "settings.general.reopen_last_view",
                 "settings.general.show_in_tray",
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",
                 "settings.general.ask_where_to_save",
+                "settings.general.sign_in_browser",
                 "settings.general.up_arrow",
+                "settings.general.translation_title",
                 "settings.general.translate_into",
                 "settings.general.behavior_title",
                 "settings.general.never_translate",
             ],
             SettingsSection::Notifications => &[
+                "settings.notifications.weekly_pause",
                 "settings.notifications.chat_messages",
+                "settings.notifications.personal_mentions",
+                "settings.notifications.everyone_mentions",
                 "settings.notifications.meeting_chats",
                 "settings.notifications.likes_reactions",
                 "settings.notifications.teams_channels",
+                "settings.notifications.team_mentions",
+                "settings.notifications.channel_mentions",
                 "settings.notifications.show_preview",
                 "settings.notifications.notification_sound",
                 "settings.notifications.urgent_sound",
@@ -439,12 +485,13 @@ mod tests {
                 "settings.notifications.send_test",
             ],
             SettingsSection::Appearance => &[
+                "settings.appearance.language.title",
                 "settings.appearance.theme",
                 "settings.appearance.color_scheme",
-                "settings.appearance.app_icon",
             ],
             SettingsSection::Chats => &[
                 "settings.chats.density",
+                "settings.chats.channel_posts",
                 "settings.chats.read_receipts",
                 "settings.chats.message_actions",
                 "settings.chats.muted_section",
@@ -458,6 +505,18 @@ mod tests {
             ],
             SettingsSection::Calendar => &super::CALENDAR_VIEW_TERMS,
             SettingsSection::CalendarAccounts => &super::CALENDAR_ACCOUNTS_TERMS,
+            SettingsSection::Mcp => &[
+                "settings.mcp.server",
+                "settings.mcp.port",
+                "settings.mcp.token",
+                "settings.mcp.chats",
+                "settings.mcp.channels",
+                "settings.mcp.write",
+                "settings.mcp.review",
+                "settings.mcp.calendar",
+                "settings.mcp.meetings",
+                "settings.mcp.transcripts",
+            ],
             _ => &[],
         }
     }
@@ -480,9 +539,11 @@ mod tests {
                 include_str!("notifications.rs"),
             ),
             (SettingsSection::Appearance, include_str!("appearance.rs")),
+            (SettingsSection::Chats, include_str!("chats.rs")),
             (SettingsSection::Devices, include_str!("devices.rs")),
             (SettingsSection::Calendar, include_str!("calendar.rs")),
             (SettingsSection::CalendarAccounts, calendar_accounts_source),
+            (SettingsSection::Mcp, include_str!("mcp.rs")),
         ];
         for (section, source) in pages {
             for key in search_term_keys(section) {
@@ -503,8 +564,14 @@ mod tests {
                     .into_iter()
                     .filter(|term| !translated.contains(term))
                 {
+                    // A page may write the text itself or take it from the catalog.
+                    let in_catalog = source
+                        .split('"')
+                        .skip(1)
+                        .step_by(2)
+                        .any(|key| key.contains('.') && crate::i18n::tr(key) == term);
                     assert!(
-                        source.contains(&term),
+                        source.contains(&term) || in_catalog,
                         "{term} is not on {}",
                         label(section)
                     );

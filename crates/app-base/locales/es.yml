@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Español
 common:
+  copied: Copiado
   cancel: Cancelar
   save: Guardar
   close: Cerrar
@@ -92,7 +93,6 @@ settings:
     language: IDIOMA
     regional_format: FORMATO REGIONAL
     theme: TEMA
-    app_icon: ICONO DE LA APLICACIÓN
     appearance_and_sound: APARIENCIA Y SONIDO
     sound: SONIDO
   calendar:
@@ -184,6 +184,8 @@ settings:
   general:
     auto_start: Iniciar Teams automáticamente
     open_in_background: Abrir la aplicación en segundo plano
+    reopen_last_view: "Continuar donde lo dejaste"
+    reopen_last_view_detail: "Abre el último chat, canal o vista al iniciar la aplicación. Si se desactiva, se inicia en Chat. Se aplica solo a esta organización"
     show_in_tray: Mostrar el icono en la bandeja
     show_in_tray_detail: En la barra de menús de macOS o en la bandeja del sistema. Sin el icono, cerrar la ventana sale de la aplicación
     close_to_tray: Al cerrar, mantener la aplicación en ejecución
@@ -208,6 +210,15 @@ settings:
     behavior_never: No traducir nunca
     never_translate: No traducir nunca los mensajes en estos idiomas
   notifications:
+    weekly_pause: "Pausa semanal"
+    pause_detail: "Pausar las notificaciones en este dispositivo a las horas locales seleccionadas."
+    pause_days: "Días en que empieza la pausa"
+    pause_start: "Hora de inicio"
+    pause_end: "Hora de fin"
+    next_day: "Termina al día siguiente"
+    scheduled_now: "Pausa programada activa"
+    end_manual: "Finalizar pausa manual"
+    schedule_error: "No se pudo guardar la pausa semanal."
     flash_taskbar: Hacer parpadear la barra de tareas al recibir notificaciones
     flash_taskbar_detail: Con mensajes nuevos, hasta que abras la ventana
     play_sounds: Reproducir sonidos con las notificaciones
@@ -237,9 +248,6 @@ settings:
     theme_light: Claro
     theme_dark: Oscuro
     theme_high_contrast: Contraste alto
-    app_icon: Icono de la aplicación
-    app_icon_detail_windows: Se muestra en la barra de título, la barra de tareas y la bandeja. Los accesos directos anclados conservan el icono del .exe
-    app_icon_detail: Se muestra en la barra de título, la barra de tareas y la bandeja
     language:
       title: Idioma
       detail: Idioma de Rusty Teams y de los controles
@@ -271,8 +279,10 @@ settings:
 rail:
   activity: Actividad
   chat: Chat
+  chat_short: Chat
   teams: Teams
   calendar: Calendario
+  calendar_short: Calendario
   calls: Llamadas
   agents: Agentes
   shortcut_activity: Abrir Actividad
@@ -323,6 +333,7 @@ quit:
   always_ask: Preguntar siempre antes de salir
   hang_up_and_quit: Colgar y salir
 tray:
+  back_to_meeting: Volver a la reunión
   open: Abrir
   quit: Salir
   do_not_disturb: No molestar
@@ -376,6 +387,7 @@ install:
 calls:
   notice:
     not_connected: Aún no hay conexión con Teams
+    call_elsewhere: "Ya estás en una llamada en otra organización"
     read_only: Las llamadas están desactivadas en el modo de solo lectura
     not_callable: No se puede llamar a este chat
     meeting_unavailable: No se puede unir a esta reunión
@@ -430,8 +442,10 @@ calls:
     hold_change_failed: La espera no se ha aplicado
     recording_stop_failed: No se ha podido detener la grabación
     background_image_failed: No se ha podido usar esa imagen de fondo
+    camera_effects_failed: No se han podido iniciar los efectos de cámara. El vídeo permanecerá oculto mientras haya un fondo seleccionado.
     camera_stopped: "Cámara detenida: %{detail}"
     screen_share_stopped: "Uso compartido de pantalla detenido: %{detail}"
+    share_stopped_group_call: "Se ha detenido el uso compartido de pantalla porque la llamada ha pasado a ser de grupo"
     admit_failed: No se ha podido admitir a esa persona
     admit_all_failed: No se ha podido admitir a todo el mundo
     deny_failed: No se ha podido denegar a esa persona
@@ -476,6 +490,7 @@ calls:
     audio_off_meeting: El audio está desactivado para esta reunión
     no_camera: No se ha encontrado ninguna cámara
     sharing_when_connected: El uso compartido empieza cuando la llamada está conectada
+    no_share_sources: No hay pantallas ni ventanas disponibles para compartir
     no_windows: No se han encontrado ventanas
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: Incluir el sonido del equipo
@@ -599,6 +614,8 @@ calendar:
     next_month_short: Mes siguiente
     add_calendar: Añadir calendario
     my_calendars: Mis calendarios
+    outlook_groups: Grupos
+    outlook_no_access: Sin acceso
     show_all: Mostrar todo
     show_fewer: Mostrar menos
     series: Serie
@@ -648,6 +665,14 @@ agents:
     start: Iniciar
     message_placeholder: Escribe el mensaje que se enviará
     chat_invisible: Los agentes aún no pueden ver este chat.
+    extra_placeholder: "p. ej., solo el backend, abrir un PR al terminar"
+    action_default: valor predeterminado de la acción
+    from_session: de la sesión
+    other_distro: Esa carpeta está en otra distribución de WSL que el agente
+  panel:
+    empty: Aún no hay ejecuciones de agentes. Pasa el cursor sobre un mensaje y haz clic en el botón del robot.
+    running: En curso
+    show: Mostrar
   settings:
     note: Los agentes reciben el mensaje, quién lo envió y hasta 20 mensajes anteriores. No se envía nada a Teams sin ti.
     on_this_computer: EN ESTE EQUIPO
@@ -661,6 +686,9 @@ agents:
     new_action: Nueva acción
     custom_agent: Agente personalizado
     unknown_agent: Agente desconocido
+  toast:
+    open_chat: Abrir chat
+    review: Revisar
 auth:
   sign_in: Iniciar sesión
   splash:
@@ -686,8 +714,10 @@ auth:
     personal_account_unsupported: Las cuentas personales de Microsoft aún no son compatibles. Inicia sesión con una cuenta profesional o educativa. La aplicación lo comprueba de nuevo una vez por minuto.
     live_unavailable: Actualizaciones en directo no disponibles
     last_synced: "Última sincronización %{time}"
+    sign_in_page: "Página de inicio de sesión: %{host}"
 shell:
   settings_and_more: Configuración y más
+  show_apps: Mostrar aplicaciones
 status_menu:
   guest_org: "%{name} (Invitado)"
   view_account: Ver cuenta
@@ -765,6 +795,8 @@ sidebar:
     drafts_empty: No hay borradores. Los mensajes que empiezas y no envías aparecen aquí.
     saved_empty: No hay mensajes guardados. Usa Guardar mensaje en el menú ... de un mensaje.
 shortcuts:
+  search: "Buscar por acción o teclas"
+  empty: "No hay atajos que coincidan"
   title: Métodos abreviados de teclado
   group:
     general: General
@@ -802,3 +834,7 @@ regional:
     pl: Polonia
     se: Suecia
     us: Estados Unidos
+shared_tab:
+  copy_links: "Copiar vínculos (%{count})"
+attachments:
+  files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.

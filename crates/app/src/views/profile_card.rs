@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
+use crate::i18n::{tr, tr_with};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
-use gpui_kit::base::GlobalState;
+use gpui_kit::base::{ElementExt as _, SelectableText, TextSelectionScopeId};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,10 +14,10 @@ use super::avatar::{person_avatar, with_presence};
 use super::new_chat::Pick;
 use super::new_meeting_dialog::open_new_meeting_with;
 use super::widgets::icon;
-use crate::app_state::{AppHandle, AppState};
+use crate::app_state::{AppEvent, AppHandle, AppState};
 use crate::data::{Presence, PresenceKind, presence_kind_of};
 use crate::people::resolve_names;
-use crate::presence_follow::{NOTIFY_WHEN_AVAILABLE, TURN_OFF_NOTIFICATIONS};
+use crate::presence_follow::{notify_when_available, turn_off_notifications};
 use crate::profile_model::{
     ContactKind, ContactRow, StatusBox, contact_rows, has_organization, local_time_label,
     mailto_url, status_box, status_line, work_location_label,
@@ -35,9 +36,14 @@ const STATUS_LINES: usize = 3;
 const REPORTS_MAX_HEIGHT: f32 = 168.;
 const ACTION_HEIGHT: f32 = 30.;
 const SKELETON_HEIGHT: f32 = 10.;
-const SCHEDULE_MEETING: &str = "Schedule meeting";
-const EMAIL: &str = "Email";
-const COPY_EMAIL: &str = "Copy email";
+/// Reading order of the first contact row among the card's selectable text.
+const CONTACT_ORDER: u64 = 10;
+/// How long a copied contact row shows its check mark.
+const COPIED_MARK: std::time::Duration = std::time::Duration::from_millis(1500);
+
+pub fn contact_selector(index: usize) -> String {
+    format!("profile-contact-{index}")
+}
 
 pub enum ProfileCardEvent {
     Close,
@@ -47,12 +53,19 @@ pub struct ProfileCard {
     app: Entity<AppState>,
     user_id: String,
     history: Vec<String>,
-    anchor: Point<Pixels>,
+    anchor: Option<Point<Pixels>>,
+    dismissed: bool,
     contact_open: bool,
     organization_open: bool,
     reports_open: bool,
     focus_handle: FocusHandle,
+    /// Text selection stays inside the card while it is open.
+    selection_scope: TextSelectionScopeId,
+    /// The contact row copied last, shown with a check mark for a moment.
+    copied: Option<usize>,
     _observation: Subscription,
+    _profile_opened: Option<Subscription>,
+    _preview_escape: Option<Subscription>,
 }
 
 impl EventEmitter<ProfileCardEvent> for ProfileCard {}
@@ -91,6 +104,34 @@ pub fn opens_profile(element: Stateful<Div>, user_id: Option<&str>) -> Stateful<
     }
 }
 
+pub fn opens_profile_on_avatar(
+    element: Stateful<Div>,
+    app: &Entity<AppState>,
+    user_id: Option<&str>,
+) -> Stateful<Div> {
+    let Some(user_id) = user_id else {
+        return element;
+    };
+    opens_profile(previews_profile(element, app, user_id), Some(user_id))
+}
+
+pub fn previews_profile(
+    element: Stateful<Div>,
+    app: &Entity<AppState>,
+    user_id: &str,
+) -> Stateful<Div> {
+    let (app, user_id) = (app.clone(), user_id.to_owned());
+    element.hoverable_tooltip(move |window, cx| {
+        let app = app.clone();
+        app.update(cx, |state, cx| {
+            state.request_profile(&user_id, false, cx);
+            state.request_avatars(vec![user_id.clone()], cx);
+        });
+        cx.new(|cx| ProfileCard::build(app, user_id.clone(), None, window, cx))
+            .into()
+    })
+}
+
 impl ProfileCard {
     pub fn new(
         app: Entity<AppState>,
@@ -99,29 +140,85 @@ impl ProfileCard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(app, user_id, Some(anchor), window, cx)
+    }
+
+    fn build(
+        app: Entity<AppState>,
+        user_id: String,
+        anchor: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle, cx);
         let observation = cx.observe(&app, |_, _, cx| cx.notify());
+        let profile_opened = anchor.is_none().then(|| {
+            cx.subscribe(&app, |this, _, event: &AppEvent, cx| {
+                if matches!(event, AppEvent::Profile) {
+                    this.close(cx);
+                }
+            })
+        });
+        let window_id = window.window_handle().window_id();
+        let preview_escape = anchor.is_none().then(|| {
+            cx.observe_keystrokes(move |this, event, window, cx| {
+                if window.window_handle().window_id() == window_id
+                    && event.keystroke.key == "escape"
+                    && !this.dismissed
+                {
+                    this.close(cx);
+                }
+            })
+        });
+        let selection_scope = TextSelectionScopeId::new();
+        if anchor.is_some() {
+            window.focus(&focus_handle, cx);
+            gpui_kit::component::set_overlay_text_selection_scope(
+                Some(selection_scope),
+                window,
+                cx,
+            );
+        }
         ProfileCard {
             app,
             user_id,
             history: Vec::new(),
             anchor,
+            dismissed: false,
             contact_open: true,
             organization_open: true,
             reports_open: false,
             focus_handle,
+            selection_scope,
+            copied: None,
             _observation: observation,
+            _profile_opened: profile_opened,
+            _preview_escape: preview_escape,
         }
     }
 
-    pub fn move_to(&mut self, user_id: String, anchor: Point<Pixels>, cx: &mut Context<Self>) {
+    pub fn move_to(
+        &mut self,
+        user_id: String,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.history.clear();
-        self.anchor = anchor;
-        self.show(user_id, false, cx);
+        self.anchor = Some(anchor);
+        self.show(user_id, false, window, cx);
     }
 
-    fn show(&mut self, user_id: String, remember: bool, cx: &mut Context<Self>) {
+    fn show(
+        &mut self,
+        user_id: String,
+        remember: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The selection belongs to the person shown; the next person's text reuses its places.
+        gpui_kit::base::TextSelection::clear(window, cx);
+        self.copied = None;
         if remember {
             self.history
                 .push(std::mem::replace(&mut self.user_id, user_id));
@@ -137,16 +234,33 @@ impl ProfileCard {
         cx.notify();
     }
 
-    fn go_back(&mut self, cx: &mut Context<Self>) {
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(previous) = self.history.pop() {
-            self.show(previous, false, cx);
+            self.show(previous, false, window, cx);
         }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
-            cx.emit(ProfileCardEvent::Close);
+            self.close(cx);
         }
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.anchor.is_some() {
+            cx.emit(ProfileCardEvent::Close);
+        } else {
+            self.dismissed = true;
+            cx.notify();
+        }
+    }
+
+    /// Card text the user can select and copy. Each run has its own handle, because runs sharing
+    /// one overwrite each other's registration, so a drag stays inside the run it started in.
+    /// `order` is the run's place in reading order.
+    fn text(&self, id: &str, order: u64, text: impl Into<SharedString>) -> SelectableText {
+        SelectableText::new(ElementId::Name(format!("profile-text-{id}").into()), text)
+            .document_order(order)
     }
 
     fn display_name(&self, profile: Option<&PersonProfile>, cx: &App) -> String {
@@ -156,7 +270,7 @@ impl ProfileCard {
                 resolve_names(self.app.read(cx), std::slice::from_ref(&self.user_id))
                     .remove(&self.user_id)
             })
-            .unwrap_or_else(|| "Unknown person".to_owned())
+            .unwrap_or_else(|| tr("profile_card.unknown_person"))
     }
 
     fn presence(&self, profile: Option<&PersonProfile>, cx: &App) -> Presence {
@@ -180,16 +294,19 @@ impl ProfileCard {
         );
         let availability = directory.status_label(&self.user_id, presence);
         let local_time = profile.and_then(|profile| local_time_label(profile, Utc::now()));
-        let subline = status_line(availability, local_time.as_deref());
+        let subline = status_line(&availability, local_time.as_deref());
         let details = v_flex()
             .gap(px(1.))
             .children(profile.into_iter().flat_map(|profile| {
-                [&profile.job_title, &profile.department]
-                    .into_iter()
-                    .flatten()
-                    .filter(|text| !text.trim().is_empty())
-                    .map(|text| muted_line(text.clone()))
-                    .collect::<Vec<_>>()
+                [
+                    ("job", 4, &profile.job_title),
+                    ("department", 5, &profile.department),
+                ]
+                .into_iter()
+                .filter_map(|(id, order, text)| Some((id, order, text.as_ref()?)))
+                .filter(|(_, _, text)| !text.trim().is_empty())
+                .map(|(id, order, text)| muted_line(self.text(id, order, text.clone())))
+                .collect::<Vec<_>>()
             }));
         let work_location = profile
             .and_then(|profile| profile.work_location)
@@ -202,7 +319,11 @@ impl ProfileCard {
                     .gap(px(5.))
                     .items_center()
                     .child(icon(glyph, 13., theme::text_muted()))
-                    .child(muted_line(work_location_label(location).to_owned()))
+                    .child(muted_line(self.text(
+                        "location",
+                        3,
+                        work_location_label(location),
+                    )))
             });
         let loading = profile.is_none() && !failed;
         h_flex().gap(px(12.)).items_center().child(photo).child(
@@ -216,10 +337,10 @@ impl ProfileCard {
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
-                        .child(name),
+                        .child(self.text("name", 1, name)),
                 )
                 .when(!subline.is_empty(), |column| {
-                    column.child(muted_line(subline))
+                    column.child(muted_line(self.text("status", 2, subline)))
                 })
                 .children(work_location)
                 .child(details)
@@ -248,7 +369,7 @@ impl ProfileCard {
                 div()
                     .line_clamp(STATUS_LINES)
                     .text_ellipsis()
-                    .child(status.text.clone()),
+                    .child(self.text("note", 6, status.text.clone())),
             )
             .tooltip(move |window, cx| Tooltip::new(full_text.clone()).build(window, cx))
             .into_any_element()
@@ -275,6 +396,7 @@ impl ProfileCard {
             user_id: user_id.clone(),
             name: name.clone(),
             mail: email,
+            aliases: Vec::new(),
             organization: None,
         };
         let chat_id = user_id.clone();
@@ -285,14 +407,18 @@ impl ProfileCard {
             .gap(px(8.))
             .when(!is_me, |row| {
                 row.child(
-                    action_button("profile-chat", "Chat", IconName::MessageSquare, true).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            let user_id = chat_id.clone();
-                            this.app
-                                .update(cx, |state, cx| state.open_chat_with(&user_id, cx));
-                            cx.emit(ProfileCardEvent::Close);
-                        }),
-                    ),
+                    action_button(
+                        "profile-chat",
+                        tr("common.chat"),
+                        IconName::MessageSquare,
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let user_id = chat_id.clone();
+                        this.app
+                            .update(cx, |state, cx| state.open_chat_with(&user_id, cx));
+                        this.close(cx);
+                    })),
                 )
                 .child(
                     icon_action(
@@ -304,7 +430,7 @@ impl ProfileCard {
                         let user_id = video_id.clone();
                         this.app
                             .update(cx, |state, cx| state.call_person(&user_id, true, cx));
-                        cx.emit(ProfileCardEvent::Close);
+                        this.close(cx);
                     })),
                 )
                 .child(
@@ -317,18 +443,18 @@ impl ProfileCard {
                         let user_id = audio_id.clone();
                         this.app
                             .update(cx, |state, cx| state.call_person(&user_id, false, cx));
-                        cx.emit(ProfileCardEvent::Close);
+                        this.close(cx);
                     })),
                 )
                 .child(
                     icon_action(
                         "profile-schedule-meeting",
                         IconName::Calendar,
-                        SCHEDULE_MEETING.to_owned(),
+                        tr("profile_card.schedule_meeting"),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         open_new_meeting_with(this.app.clone(), vec![invitee.clone()], window, cx);
-                        cx.emit(ProfileCardEvent::Close);
+                        this.close(cx);
                     })),
                 )
                 .child(
@@ -340,11 +466,10 @@ impl ProfileCard {
                             IconName::BellRing
                         },
                         if followed {
-                            TURN_OFF_NOTIFICATIONS
+                            turn_off_notifications()
                         } else {
-                            NOTIFY_WHEN_AVAILABLE
-                        }
-                        .to_owned(),
+                            notify_when_available()
+                        },
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let (user_id, name) = (follow_id.clone(), follow_name.clone());
@@ -356,22 +481,25 @@ impl ProfileCard {
             })
             .when_some(mail_email, |row, address| {
                 row.child(
-                    icon_action("profile-email", IconName::Mail, EMAIL.to_owned()).on_click(
-                        cx.listener(move |_, _, _, cx| {
+                    icon_action("profile-email", IconName::Mail, tr("profile_card.email"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             app_base::open_link::open_url(cx, &mailto_url(&address));
-                            cx.emit(ProfileCardEvent::Close);
-                        }),
-                    ),
+                            this.close(cx);
+                        })),
                 )
             })
             .when_some(copy_email, |row, address| {
                 row.child(
-                    icon_action("profile-copy-email", IconName::Copy, COPY_EMAIL.to_owned())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.app
-                                .update(cx, |state, cx| state.copy_profile_email(&address, cx));
-                            cx.emit(ProfileCardEvent::Close);
-                        })),
+                    icon_action(
+                        "profile-copy-email",
+                        IconName::Copy,
+                        tr("profile_card.copy_email"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app
+                            .update(cx, |state, cx| state.copy_profile_email(&address, cx));
+                        this.close(cx);
+                    })),
                 )
             })
     }
@@ -379,7 +507,7 @@ impl ProfileCard {
     fn section_header(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: String,
         open: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -414,22 +542,98 @@ impl ProfileCard {
         let open = self.contact_open;
         v_flex()
             .gap(px(6.))
-            .child(self.section_header("profile-contact-header", "Contact", open, cx))
+            .child(self.section_header(
+                "profile-contact-header",
+                tr("profile_card.contact"),
+                open,
+                cx,
+            ))
             .when(open, |section| {
-                section.children(rows.into_iter().map(contact_row))
+                section.children(
+                    rows.into_iter()
+                        .enumerate()
+                        .map(|(index, row)| self.contact_row(index, row, cx)),
+                )
             })
+    }
+
+    /// A contact detail; a click on an email or phone number copies it, with a check mark on the
+    /// row for a moment. This is our addition (#394): in Teams a click on a phone number calls it.
+    fn contact_row(&self, index: usize, row: ContactRow, cx: &mut Context<Self>) -> Stateful<Div> {
+        let glyph = match row.kind {
+            ContactKind::Email => IconName::Mail,
+            ContactKind::WorkPhone => IconName::Phone,
+            ContactKind::MobilePhone => IconName::Smartphone,
+            ContactKind::Office => IconName::MapPin,
+        };
+        let copyable = !matches!(row.kind, ContactKind::Office);
+        let copied = copyable && self.copied == Some(index);
+        let value = row.value.clone();
+        h_flex()
+            .id(ElementId::NamedInteger(
+                "profile-contact".into(),
+                index as u64,
+            ))
+            .debug_selector(move || contact_selector(index))
+            .gap(px(8.))
+            .px(px(4.))
+            .items_center()
+            .rounded(px(4.))
+            .when(copyable, |row| {
+                row.cursor_pointer()
+                    .hover(|row| row.bg(theme::popup_hover()))
+                    .on_click(cx.listener(move |card, _: &ClickEvent, window, cx| {
+                        // A press and release in the row is a click even after a drag; a drag
+                        // that selected text must not also copy the whole value.
+                        if !gpui_kit::base::TextSelection::has_selection(window, cx) {
+                            card.copy_contact(index, value.clone(), cx);
+                        }
+                    }))
+            })
+            .child(icon(glyph, 14., theme::text_muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(theme::text())
+                    .child(self.text(
+                        &format!("contact-{index}"),
+                        CONTACT_ORDER + index as u64,
+                        row.value,
+                    )),
+            )
+            .when(copied, |row| {
+                row.child(icon(IconName::Check, 14., theme::accent_text()))
+            })
+    }
+
+    fn copy_contact(&mut self, index: usize, value: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(value));
+        self.copied = Some(index);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_MARK).await;
+            let _ = this.update(cx, |card, cx| {
+                if card.copied == Some(index) {
+                    card.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn person_row(
         &self,
         id: String,
         person: &OrgPerson,
-        caption: Option<&'static str>,
+        caption: Option<String>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let name = person.display_name.clone().unwrap_or_default();
         let subtitle = caption
-            .map(str::to_owned)
             .or_else(|| person.job_title.clone())
             .filter(|text| !text.is_empty());
         let target = person.id.clone();
@@ -459,14 +663,16 @@ impl ProfileCard {
             .children(
                 subtitle.map(|text| div().flex_1().min_w_0().truncate().child(muted_text(text))),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.show(target.clone(), true, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.show(target.clone(), true, window, cx)),
+            )
     }
 
     fn organization_section(&self, profile: &PersonProfile, cx: &mut Context<Self>) -> Div {
         let open = self.organization_open;
         let mut section = v_flex().gap(px(4.)).child(self.section_header(
             "profile-organization-header",
-            "Organization",
+            tr("profile_card.organization"),
             open,
             cx,
         ));
@@ -477,15 +683,18 @@ impl ProfileCard {
             section = section.child(self.person_row(
                 "profile-manager".to_owned(),
                 manager,
-                Some("Manager"),
+                Some(tr("profile_card.manager")),
                 cx,
             ));
         }
         let count = profile.direct_reports.len();
         if count > 0 {
             let label = match count {
-                1 => "1 direct report".to_owned(),
-                count => format!("{count} direct reports"),
+                1 => tr("profile_card.one_direct_report"),
+                count => tr_with(
+                    "profile_card.direct_reports",
+                    &[("count", &count.to_string())],
+                ),
             };
             let reports_open = self.reports_open;
             section = section.child(
@@ -547,14 +756,14 @@ impl ProfileCard {
             .gap(px(6.))
             .text_size(px(12.))
             .text_color(theme::red_soft())
-            .child("Profile details could not be loaded.")
+            .child(tr("profile_card.load_failed"))
             .child(
                 div()
                     .id("profile-retry")
                     .cursor_pointer()
                     .underline()
                     .text_color(theme::red_tint())
-                    .child("Retry")
+                    .child(tr("common.retry"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let id = this.user_id.clone();
                         this.app
@@ -598,14 +807,14 @@ struct EntryState {
     failed: bool,
 }
 
-fn muted_text(text: String) -> Div {
+fn muted_text(text: impl IntoElement) -> Div {
     div()
         .text_size(px(12.))
         .text_color(theme::text_muted())
         .child(text)
 }
 
-fn muted_line(text: String) -> Div {
+fn muted_line(text: impl IntoElement) -> Div {
     muted_text(text).truncate()
 }
 
@@ -617,35 +826,12 @@ fn skeleton(width_ratio: f32) -> Div {
         .bg(theme::popup_hover())
 }
 
-fn contact_row(row: ContactRow) -> Div {
-    let glyph = match row.kind {
-        ContactKind::Email => IconName::Mail,
-        ContactKind::WorkPhone => IconName::Phone,
-        ContactKind::MobilePhone => IconName::Smartphone,
-        ContactKind::Office => IconName::MapPin,
-    };
-    h_flex()
-        .gap(px(8.))
-        .px(px(4.))
-        .items_center()
-        .child(icon(glyph, 14., theme::text_muted()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(theme::text())
-                .child(row.value),
-        )
-}
-
 pub fn video_call_tooltip(name: &str) -> String {
-    format!("Start a video call with {name}")
+    tr_with("profile_card.video_call_with", &[("name", name)])
 }
 
 pub fn audio_call_tooltip(name: &str) -> String {
-    format!("Start an audio call with {name}")
+    tr_with("profile_card.audio_call_with", &[("name", name)])
 }
 
 fn icon_action(id: &'static str, glyph: IconName, tooltip: String) -> Stateful<Div> {
@@ -664,12 +850,7 @@ fn icon_action(id: &'static str, glyph: IconName, tooltip: String) -> Stateful<D
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
-fn action_button(
-    id: &'static str,
-    label: &'static str,
-    glyph: IconName,
-    filled: bool,
-) -> Stateful<Div> {
+fn action_button(id: &'static str, label: String, glyph: IconName, filled: bool) -> Stateful<Div> {
     let (foreground, background) = if filled {
         (theme::on_accent(), theme::accent())
     } else {
@@ -695,6 +876,9 @@ fn action_button(
 
 impl Render for ProfileCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.dismissed {
+            return div().into_any_element();
+        }
         let entry_state = self
             .app
             .read(cx)
@@ -721,12 +905,17 @@ impl Render for ProfileCard {
                 .text_color(theme::text_muted())
                 .hover(|button| button.text_color(theme::text()))
                 .child(icon(IconName::ArrowLeft, 14., theme::text_muted()))
-                .child("Back")
-                .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
+                .child(tr("conversation.details.back"))
+                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
         });
         let card = v_flex()
             .id("profile-card")
-            .track_focus(&self.focus_handle)
+            .when(self.anchor.is_some(), |card| {
+                card.track_focus(&self.focus_handle)
+            })
+            .when(self.anchor.is_none(), |card| {
+                card.capture_any_mouse_down(|_, window, _| window.prevent_default())
+            })
             .w(px(CARD_WIDTH))
             .p(px(CARD_PADDING))
             .gap(px(CARD_GAP))
@@ -735,14 +924,16 @@ impl Render for ProfileCard {
             .text_color(theme::text())
             .occlude()
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                GlobalState::suppress_text_selection(cx);
-                cx.stop_propagation();
-            })
+            // No stop on a left press: the window's text selection handles it, and the card
+            // occludes the layer that closes it.
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .children(back)
             .child(header)
-            .children(body);
+            .children(body)
+            .text_selection_scope(self.selection_scope);
+        let Some(anchor) = self.anchor else {
+            return card.into_any_element();
+        };
         let offset = point(px(CLICK_OFFSET), px(CLICK_OFFSET));
         div()
             .id("profile-layer")
@@ -762,13 +953,14 @@ impl Render for ProfileCard {
             .child(
                 deferred(
                     anchored()
-                        .position(self.anchor + offset)
+                        .position(anchor + offset)
                         .anchor(Anchor::TopLeft)
                         .snap_to_window_with_margin(px(CARD_MARGIN))
                         .child(card),
                 )
                 .with_priority(2),
             )
+            .into_any_element()
     }
 }
 

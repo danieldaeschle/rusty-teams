@@ -1,3 +1,6 @@
+use crate::notify::pause::WeeklyPause;
+use app_base::format::{WeekdayWidth, clock_label, weekday_name};
+use chrono::NaiveTime;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
@@ -7,14 +10,14 @@ use super::account::{
     ACTIVITY_OR_OFF, CHAT_MESSAGES, MEETING_CHATS, MENTIONS, PRESETS, account_select,
     meeting_chats_detail, preset_detail,
 };
-use super::rows::{Choice, caption, control_row, select, text_button, toggle_row};
+use super::rows::{Choice, caption, control_row, select, stacked_field, text_button, toggle_row};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::notify::NotificationCenter;
 use crate::notify::rules::{Corner, Settings};
 use crate::notify::sounds::AlertSound;
 use crate::presence_follow::{
-    MANAGE_STATUS_NOTIFICATIONS, STATUS_NOTIFICATIONS_DESCRIPTION, TURN_OFF,
+    manage_status_notifications, status_notifications_description, turn_off,
 };
 use crate::theme;
 
@@ -140,7 +143,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             |settings| &mut settings.sounds.urgent_sound_type,
         ))
         .children(call_sounds)
-        .child(caption("TEAMS AND CHANNELS"))
+        .child(caption(tr("settings.caption.teams_and_channels")))
         .child(account_select(
             app,
             (
@@ -154,19 +157,27 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         ))
         .child(account_select(
             app,
-            ("settings-team-mentions", "Team @mentions", ""),
+            (
+                "settings-team-mentions",
+                tr("settings.notifications.team_mentions"),
+                "",
+            ),
             &ACTIVITY_OR_OFF,
             account.team_mentions,
             ChatSettingChange::TeamMentions,
         ))
         .child(account_select(
             app,
-            ("settings-channel-mentions", "Channel @mentions", ""),
+            (
+                "settings-channel-mentions",
+                tr("settings.notifications.channel_mentions"),
+                "",
+            ),
             &ACTIVITY_OR_OFF,
             account.channel_mentions,
             ChatSettingChange::ChannelMentions,
         ))
-        .child(caption("CHAT"))
+        .child(caption(tr("settings.caption.chat")))
         .child(account_select(
             app,
             (
@@ -180,7 +191,11 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         ))
         .child(account_select(
             app,
-            ("settings-personal-mentions", "Personal @mentions", ""),
+            (
+                "settings-personal-mentions",
+                tr("settings.notifications.personal_mentions"),
+                "",
+            ),
             &MENTIONS,
             account.personal_mentions,
             ChatSettingChange::PersonalMentions,
@@ -189,7 +204,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             app,
             (
                 "settings-everyone-mentions",
-                "Everyone in chat @mentions",
+                tr("settings.notifications.everyone_mentions"),
                 "",
             ),
             &ACTIVITY_OR_OFF,
@@ -207,7 +222,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             account.likes,
             ChatSettingChange::Likes,
         ))
-        .child(caption("MEETINGS AND CALLS"))
+        .child(caption(tr("settings.caption.meetings_and_calls")))
         .child(account_select(
             app,
             (
@@ -220,13 +235,128 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             ChatSettingChange::MeetingChats,
         ))
         .child(hide_in_calls)
-        .child(caption("PEOPLE"))
+        .child(caption(tr("settings.caption.people")))
         .child(control_row(
-            MANAGE_STATUS_NOTIFICATIONS,
-            STATUS_NOTIFICATIONS_DESCRIPTION,
+            manage_status_notifications(),
+            status_notifications_description(),
             div(),
         ))
         .children(followed_rows(app, cx))
+        .child(weekly_pause(app, cx))
+}
+
+fn weekly_pause(app: &Entity<AppState>, cx: &App) -> Div {
+    let pause = app.read(cx).weekly_pause;
+    let toggle = app.clone();
+    let rows = v_flex().w_full().child(
+        toggle_row(
+            "settings-weekly-pause",
+            tr("settings.notifications.weekly_pause"),
+            tr("settings.notifications.pause_detail"),
+            theme::text_muted(),
+            pause.enabled,
+        )
+        .on_click(move |_, _, cx| {
+            toggle.update(cx, |state, cx| {
+                state.set_weekly_pause(
+                    WeeklyPause {
+                        enabled: !pause.enabled,
+                        ..pause
+                    },
+                    cx,
+                )
+            });
+        }),
+    );
+    if !pause.enabled {
+        return rows;
+    }
+
+    let days = app.read(cx).calendar_layout().weekdays();
+    let chips = h_flex().gap(px(4.)).flex_wrap().children(days.map(|day| {
+        let on = pause.includes(day);
+        let app = app.clone();
+        let next = pause.days ^ (1 << day.num_days_from_monday());
+        let chip = div()
+            .id(SharedString::from(format!("settings-pause-day-{day}")))
+            .min_w(px(32.))
+            .px(px(4.))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(weekday_name(day, WeekdayWidth::Short));
+        let chip = if on {
+            chip.bg(theme::accent()).text_color(theme::on_accent())
+        } else {
+            chip.bg(theme::surface_raised())
+                .text_color(theme::text_soft())
+                .hover(|chip| chip.bg(theme::popup_hover()))
+        };
+        if next == 0 {
+            return chip;
+        }
+        chip.cursor_pointer().on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| {
+                state.set_weekly_pause(
+                    WeeklyPause {
+                        days: next,
+                        ..pause
+                    },
+                    cx,
+                )
+            });
+        })
+    }));
+    rows.child(stacked_field(
+        tr("settings.notifications.pause_days"),
+        "",
+        chips,
+    ))
+    .child(control_row(
+        tr("settings.notifications.pause_start"),
+        "",
+        pause_time(app, pause, true),
+    ))
+    .child(control_row(
+        tr("settings.notifications.pause_end"),
+        if pause.end < pause.start {
+            tr("settings.notifications.next_day")
+        } else {
+            String::new()
+        },
+        pause_time(app, pause, false),
+    ))
+}
+
+fn pause_time(app: &Entity<AppState>, pause: WeeklyPause, start: bool) -> impl IntoElement {
+    let (id, current, other) = if start {
+        ("settings-pause-start", pause.start, pause.end)
+    } else {
+        ("settings-pause-end", pause.end, pause.start)
+    };
+    let choices = (0..48)
+        .filter_map(|step| NaiveTime::from_hms_opt(step / 2, step % 2 * 30, 0))
+        .filter(|&time| time != other)
+        .map(|time| {
+            let app = app.clone();
+            Choice::new(clock_label(&time), time == current, move |cx| {
+                app.update(cx, |state, cx| {
+                    let mut wanted = state.weekly_pause;
+                    if start {
+                        wanted.start = time;
+                    } else {
+                        wanted.end = time;
+                    }
+                    state.set_weekly_pause(wanted, cx);
+                });
+            })
+        })
+        .collect();
+    select(id, clock_label(&current), false, choices)
 }
 
 fn followed_rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
@@ -239,7 +369,7 @@ fn followed_rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
             control_row(
                 person.name.clone(),
                 "",
-                text_button(("settings-unfollow-presence", index), TURN_OFF).on_click(
+                text_button(("settings-unfollow-presence", index), turn_off()).on_click(
                     move |_, _, cx| {
                         app.update(cx, |state, cx| {
                             state.set_presence_followed(&user_id, &name, false, cx)
@@ -256,7 +386,7 @@ fn preview_toggle(app: &Entity<AppState>, on: bool) -> Stateful<Div> {
     toggle_row(
         "settings-preview",
         tr("settings.notifications.show_preview"),
-        "Off: only \"New message\"",
+        tr("settings.notifications.show_preview_detail"),
         theme::text_muted(),
         on,
     )
@@ -315,7 +445,7 @@ fn sound_row(
         .iter()
         .map(|sound| {
             let (center, sound) = (center.clone(), *sound);
-            Choice::new(sound.label(), sound == current, move |cx| {
+            Choice::new(alert_sound_label(sound), sound == current, move |cx| {
                 center.update(cx, |center, cx| {
                     center.update_settings(cx, |settings| *field(settings) = sound);
                     center.preview_sound(sound.file_name(), cx);
@@ -330,13 +460,20 @@ fn sound_row(
         h_flex()
             .gap(px(8.))
             .items_center()
-            .child(select(id, current.label(), !enabled, choices))
+            .child(select(id, alert_sound_label(current), !enabled, choices))
             .child(
-                text_button(preview_id, "Preview").on_click(move |_, _, cx| {
+                text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {
                     preview_center.update(cx, |center, cx| {
                         center.preview_sound(current.file_name(), cx)
                     })
                 }),
             ),
     )
+}
+
+fn alert_sound_label(sound: AlertSound) -> String {
+    match sound {
+        AlertSound::Default | AlertSound::DefaultUrgent => tr("settings.sound_choice.default"),
+        other => other.label().to_owned(),
+    }
 }

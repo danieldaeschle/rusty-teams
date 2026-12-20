@@ -20,6 +20,7 @@ pub mod channel_filter;
 pub mod channel_menu;
 pub mod chat_actions;
 pub mod chat_filter;
+pub mod chat_list_width;
 pub mod chat_members;
 pub mod chat_settings_actions;
 pub mod connection_banner;
@@ -29,6 +30,7 @@ pub mod delivery_options;
 pub mod demo;
 pub mod demo_meetings;
 pub mod demo_profiles;
+pub mod download_actions;
 pub mod emoji;
 pub mod external_browser;
 pub mod find_in_chat;
@@ -39,15 +41,17 @@ pub mod google_oauth_client;
 pub mod ics_sync;
 pub mod image_view_gallery;
 pub mod importance;
+mod live_backoff;
 pub mod local_previews;
 pub mod manage_team;
 pub mod message_actions;
 pub mod notice;
 pub mod notify;
-mod org_actions;
+pub mod org_actions;
 pub mod org_watch;
 pub mod outbox;
 pub mod outgoing;
+pub mod outlook_calendar_sync;
 pub mod own_status;
 pub mod pending_rows;
 pub mod people;
@@ -59,6 +63,7 @@ pub mod profile_state;
 pub mod reaction_model;
 mod read_receipt;
 pub mod regional_format;
+pub mod renewal_wait;
 pub mod restorable_deletes;
 pub mod rows;
 pub mod scheduled;
@@ -69,6 +74,8 @@ pub mod share_outlook;
 mod sidebar_load;
 pub mod sidebar_model;
 pub mod sound_actions;
+pub mod spellcheck;
+mod spellcheck_actions;
 pub mod stored_outgoing;
 pub mod support_actions;
 pub mod support_bundle;
@@ -81,9 +88,9 @@ mod warm_chats;
 
 pub use app_base::{
     APP_NAME, app_name, appearance, autostart, avatar_image, channel_files, crash_log, demo_cards,
-    demo_chart_cards, demo_gifs, demo_input_cards, demo_library, demo_recap, diagnostics,
-    downloads, emoticons, format, frame_log, fuzzy, image_clipboard, image_view_math, inline_image,
-    presence_link, read_state, recap, regional, remote_image, runtime, schedule_time,
+    demo_chart_cards, demo_clip, demo_gifs, demo_input_cards, demo_library, demo_recap,
+    diagnostics, downloads, emoticons, format, frame_log, fuzzy, image_clipboard, image_view_math,
+    inline_image, presence_link, read_state, recap, regional, remote_image, runtime, schedule_time,
     single_instance, stickers, support, theme, translation, updater, user_activity, zoom,
 };
 pub use app_ui_kit::render;

@@ -16,13 +16,13 @@ use super::call_control_fold::{Foldable, FoldedControls, folded_items};
 use super::call_extras::{CameraMenu, background_items, effect_items, open_transfer_picker};
 use super::call_record::{record_items, transcript_and_settings_items};
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
-use super::call_view::{BANNER_HEIGHT, MENU_WIDTH};
+use super::call_view::{BANNER_HEIGHT, MENU_WIDTH, MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 
 const BANNER_TEXT: f32 = 13.;
 const PILL_HEIGHT: f32 = 26.;
@@ -39,6 +39,8 @@ const FOCUS_BORDER: f32 = 2.;
 const FOCUS_AVATAR: f32 = 140.;
 const CHIP_HEIGHT: f32 = 24.;
 const MORE_SIZE: f32 = 28.;
+const MORE_INSET: f32 = 8.;
+const MORE_GAP: f32 = 4.;
 const NAME_LIMIT: usize = 32;
 
 fn dark_text() -> Hsla {
@@ -74,8 +76,11 @@ pub(super) fn pill(
 
 pub fn lobby_text(waiting: usize) -> String {
     match waiting {
-        1 => "1 person is waiting in the lobby".to_owned(),
-        count => format!("{count} people are waiting in the lobby"),
+        1 => tr("calls.organizer.lobby_one"),
+        count => tr_with(
+            "calls.organizer.lobby_many",
+            &[("count", &count.to_string())],
+        ),
     }
 }
 
@@ -167,12 +172,17 @@ pub fn lobby_banner(
                             .p_0()
                             .h(px(PILL_HEIGHT))
                             .rounded_full()
-                            .child(pill("call-lobby-view-face", "View", false)),
+                            .child(pill("call-lobby-view-face", tr("calls.chrome.view"), false)),
                     )
                     .content(move |_, _, _| lobby_list(&list_app, &guests)),
             )
             .child(
-                pill("call-lobby-admit-all", "Admit all", true).on_click(move |_, _, cx| {
+                pill(
+                    "call-lobby-admit-all",
+                    tr("calls.organizer.admit_all"),
+                    true,
+                )
+                .on_click(move |_, _, cx| {
                     admit_app.update(cx, |state, cx| state.admit_all_call_guests(cx))
                 }),
             )
@@ -189,7 +199,10 @@ fn confirm_remove(
 ) {
     let app = app.clone();
     let mri = mri.to_owned();
-    let heading = format!("Remove {} from the meeting?", truncated(name, NAME_LIMIT));
+    let heading = tr_with(
+        "calls.organizer.remove_title",
+        &[("name", &truncated(name, NAME_LIMIT))],
+    );
     window.open_alert_dialog(cx, move |alert, _, _| {
         let app = app.clone();
         let mri = mri.clone();
@@ -207,7 +220,7 @@ fn confirm_remove(
             });
         alert
             .title(heading.clone())
-            .description("They leave the call and can only come back if they join again.")
+            .description(tr("calls.organizer.remove_detail"))
             .footer(DialogFooter::new().child(cancel).child(remove))
             .on_ok(|_, _, _| false)
     });
@@ -216,7 +229,7 @@ fn confirm_remove(
 fn own_tile_items(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
     let hide_app = app.clone();
     popup.min_w(px(MENU_WIDTH)).item(
-        PopupMenuItem::new("Hide for me")
+        PopupMenuItem::new(tr("calls.organizer.hide_for_me"))
             .icon(IconName::EyeOff)
             .on_click(move |_, _, cx| {
                 hide_app.update(cx, |state, cx| state.set_call_hide_me(true, cx))
@@ -247,11 +260,15 @@ pub fn tile_menu(
     let pin_app = app.clone();
     let pin_mri = mri.to_owned();
     popup = popup.item(
-        PopupMenuItem::new(if pinned { "Unpin" } else { "Pin for me" })
-            .icon(IconName::Frame)
-            .on_click(move |_, _, cx| {
-                pin_app.update(cx, |state, cx| state.toggle_call_pin(&pin_mri, cx))
-            }),
+        PopupMenuItem::new(if pinned {
+            tr("calls.organizer.unpin")
+        } else {
+            tr("calls.organizer.pin_for_me")
+        })
+        .icon(IconName::Frame)
+        .on_click(move |_, _, cx| {
+            pin_app.update(cx, |state, cx| state.toggle_call_pin(&pin_mri, cx))
+        }),
     );
     if model.is_one_to_one()
         || model
@@ -262,24 +279,28 @@ pub fn tile_menu(
         let (fit_app, fit_mri) = (app.clone(), mri.to_owned());
         let fitted = model.is_fitted(mri);
         popup = popup.item(
-            PopupMenuItem::new(if fitted { "Fill frame" } else { "Fit to frame" })
-                .icon(if fitted {
-                    IconName::Expand
-                } else {
-                    IconName::Shrink
-                })
-                .on_click(move |_, _, cx| {
-                    fit_app.update(cx, |state, cx| state.toggle_call_fit(&fit_mri, cx))
-                }),
+            PopupMenuItem::new(if fitted {
+                tr("calls.organizer.fill_frame")
+            } else {
+                tr("calls.organizer.fit_frame")
+            })
+            .icon(if fitted {
+                IconName::Expand
+            } else {
+                IconName::Shrink
+            })
+            .on_click(move |_, _, cx| {
+                fit_app.update(cx, |state, cx| state.toggle_call_fit(&fit_mri, cx))
+            }),
         );
     }
     if organizes {
         let (spotlight_app, spotlight_mri) = (app.clone(), mri.to_owned());
         popup = popup.item(
             PopupMenuItem::new(if spotlighted {
-                "Stop spotlight"
+                tr("calls.organizer.stop_spotlight")
             } else {
-                "Spotlight for everyone"
+                tr("calls.organizer.spotlight_all")
             })
             .icon(IconName::Star)
             .on_click(move |_, _, cx| {
@@ -292,7 +313,7 @@ pub fn tile_menu(
     if organizes {
         let (mute_app, mute_mri) = (app.clone(), mri.to_owned());
         popup = popup.item(
-            PopupMenuItem::new("Mute")
+            PopupMenuItem::new(tr("calls.organizer.mute"))
                 .icon(IconName::MicOff)
                 .disabled(muted)
                 .on_click(move |_, _, cx| {
@@ -307,14 +328,16 @@ pub fn tile_menu(
     }
     if organizes && raised {
         let (hand_app, hand_mri) = (app.clone(), mri.to_owned());
-        popup = popup.item(PopupMenuItem::new("Lower hand").on_click(move |_, _, cx| {
-            hand_app.update(cx, |state, cx| state.lower_call_hand(hand_mri.clone(), cx))
-        }));
+        popup = popup.item(PopupMenuItem::new(tr("calls.chrome.lower_hand")).on_click(
+            move |_, _, cx| {
+                hand_app.update(cx, |state, cx| state.lower_call_hand(hand_mri.clone(), cx))
+            },
+        ));
     }
     if organizes {
         let (remove_app, remove_mri, remove_name) = (app.clone(), mri.to_owned(), name.to_owned());
         popup = popup.separator().item(
-            PopupMenuItem::new("Remove from meeting...")
+            PopupMenuItem::new(tr("calls.organizer.remove_from_meeting"))
                 .icon(IconName::Close)
                 .on_click(move |_, window, cx| {
                     confirm_remove(&remove_app, &remove_mri, &remove_name, window, cx)
@@ -332,10 +355,10 @@ fn modality_item(
 ) -> PopupMenuItem {
     let (app, mri) = (app.clone(), mri.to_owned());
     let (label, glyph) = match (modality, allowed) {
-        (Modality::Mic, true) => ("Disable mic", IconName::MicOff),
-        (Modality::Mic, false) => ("Allow mic", IconName::Mic),
-        (Modality::Camera, true) => ("Disable camera", IconName::VideoOff),
-        (Modality::Camera, false) => ("Allow camera", IconName::Video),
+        (Modality::Mic, true) => (tr("calls.organizer.disable_mic"), IconName::MicOff),
+        (Modality::Mic, false) => (tr("calls.organizer.allow_mic"), IconName::Mic),
+        (Modality::Camera, true) => (tr("calls.organizer.disable_camera"), IconName::VideoOff),
+        (Modality::Camera, false) => (tr("calls.organizer.allow_camera"), IconName::Video),
     };
     PopupMenuItem::new(label)
         .icon(glyph)
@@ -369,9 +392,9 @@ fn restriction_items(
         ))
         .item(
             PopupMenuItem::new(if presenter {
-                "Make attendee"
+                tr("calls.organizer.make_attendee")
             } else {
-                "Make presenter"
+                tr("calls.organizer.make_presenter")
             })
             .icon(IconName::Users)
             .on_click(move |_, _, cx| {
@@ -393,14 +416,23 @@ fn more_overlay(
     mri: &str,
     name: &str,
     own: bool,
+    beside_mute_badge: bool,
     group: SharedString,
 ) -> Div {
     let (app, model, mri_owned, name) =
         (app.clone(), model.clone(), mri.to_owned(), name.to_owned());
+    let (top, right) = if beside_mute_badge {
+        (
+            MUTE_BADGE_INSET - (MORE_SIZE - MUTE_BADGE_SIZE) / 2.,
+            MUTE_BADGE_INSET + MUTE_BADGE_SIZE + MORE_GAP,
+        )
+    } else {
+        (MORE_INSET, MORE_INSET)
+    };
     div()
         .absolute()
-        .top(px(8.))
-        .right(px(8.))
+        .top(px(top))
+        .right(px(right))
         .opacity(0.)
         .group_hover(group, |more| more.opacity(1.))
         .child(
@@ -410,9 +442,10 @@ fn more_overlay(
                 .xsmall()
                 .size(px(MORE_SIZE))
                 .rounded_full()
-                .bg(black().opacity(0.55))
-                .text_color(theme::white())
-                .tooltip("More")
+                // Theme colours: a dark chip looked out of place on light-mode tiles.
+                .toast_surface()
+                .text_color(theme::text())
+                .tooltip(tr("calls.organizer.more"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
                     tile_menu(popup, &app, &model, &mri_owned, &name, own)
                 }),
@@ -427,13 +460,22 @@ pub fn attach_tile_menu(
     mri: &str,
     name: &str,
     own: bool,
+    beside_mute_badge: bool,
 ) -> AnyElement {
     let group = SharedString::from(format!("call-tile-group-{mri}"));
     let (context_app, context_model, context_mri, context_name) =
         (app.clone(), model.clone(), mri.to_owned(), name.to_owned());
     tile.group(group.clone())
         .relative()
-        .child(more_overlay(app, model, mri, name, own, group))
+        .child(more_overlay(
+            app,
+            model,
+            mri,
+            name,
+            own,
+            beside_mute_badge,
+            group,
+        ))
         .context_menu(move |popup, _, _| {
             tile_menu(
                 popup,
@@ -453,13 +495,14 @@ pub fn with_tile_menu(
     mri: &str,
     name: &str,
     own: bool,
+    beside_mute_badge: bool,
     tile: AnyElement,
 ) -> AnyElement {
     let wrapper = div()
         .id(SharedString::from(format!("call-tile-{mri}")))
         .flex_none()
         .child(tile);
-    attach_tile_menu(wrapper, app, model, mri, name, own)
+    attach_tile_menu(wrapper, app, model, mri, name, own, beside_mute_badge)
 }
 
 pub fn more_button(
@@ -483,11 +526,16 @@ pub fn more_button(
     Some(
         tool_trigger(
             "call-more",
-            tool_face("call-more-face", IconName::Ellipsis, "More", false)
-                .relative()
-                .when(chat_folded && unread > 0, |face| {
-                    face.child(corner_badge(Corner::TopRight, 4.).child(count_badge(unread, false)))
-                }),
+            tool_face(
+                "call-more-face",
+                IconName::Ellipsis,
+                tr("calls.organizer.more"),
+                false,
+            )
+            .relative()
+            .when(chat_folded && unread > 0, |face| {
+                face.child(corner_badge(Corner::TopRight, 4.).child(count_badge(unread, false)))
+            }),
         )
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
             more_menu(popup, window, cx, &app, &model, &folded)
@@ -519,7 +567,7 @@ fn incoming_video_item(popup: PopupMenu, app: &Entity<AppState>, model: &CallMod
     }
     let app = app.clone();
     popup.item(
-        PopupMenuItem::new("Turn on incoming video")
+        PopupMenuItem::new(tr("calls.organizer.turn_on_incoming_video"))
             .icon(IconName::Video)
             .on_click(move |_, _, cx| {
                 app.update(cx, |state, cx| state.set_call_incoming_video(true, cx))
@@ -537,15 +585,19 @@ fn one_to_one_items(
     let (hold_app, transfer_app) = (app.clone(), app.clone());
     let held = model.hold == HoldState::Local;
     popup = popup.item(
-        PopupMenuItem::new(if held { "Resume" } else { "Hold" })
-            .icon(IconName::Timer)
-            .disabled(!held && !model.can_hold())
-            .on_click(move |_, _, cx| hold_app.update(cx, |state, cx| state.toggle_call_hold(cx))),
+        PopupMenuItem::new(if held {
+            tr("common.resume")
+        } else {
+            tr("calls.organizer.hold")
+        })
+        .icon(IconName::Timer)
+        .disabled(!held && !model.can_hold())
+        .on_click(move |_, _, cx| hold_app.update(cx, |state, cx| state.toggle_call_hold(cx))),
     );
     popup = record_items(popup, window, cx, app, model);
     let can_transfer = model.can_transfer();
     popup.item(
-        PopupMenuItem::new("Transfer...")
+        PopupMenuItem::new(tr("calls.organizer.transfer_menu"))
             .icon(IconName::Forward)
             .disabled(!can_transfer)
             .on_click(move |_, window, cx| open_transfer_picker(&transfer_app, window, cx)),
@@ -563,7 +615,7 @@ fn meeting_items(
     let captions_on = model.captions_on();
     if model.organizes_meeting() {
         popup = popup.item(
-            PopupMenuItem::new("Mute all")
+            PopupMenuItem::new(tr("calls.people.mute_all"))
                 .icon(IconName::MicOff)
                 .on_click(move |_, _, cx| mute_app.update(cx, |state, cx| state.mute_all_call(cx))),
         );
@@ -571,7 +623,7 @@ fn meeting_items(
     popup = record_items(popup, window, cx, app, model);
     if model.can_open_whiteboard() {
         popup = popup.item(
-            PopupMenuItem::new("Whiteboard")
+            PopupMenuItem::new(tr("calls.organizer.whiteboard"))
                 .icon(IconName::Frame)
                 .on_click(move |_, _, cx| {
                     board_app.update(cx, |state, cx| state.open_call_whiteboard(cx))
@@ -580,9 +632,9 @@ fn meeting_items(
     }
     let popup = popup.item(
         PopupMenuItem::new(if captions_on {
-            "Turn off live captions"
+            tr("calls.organizer.captions_off")
         } else {
-            "Turn on live captions"
+            tr("calls.organizer.captions_on")
         })
         .icon(if captions_on {
             IconName::CaptionsOff
@@ -631,13 +683,13 @@ fn camera_menu(
     );
     let mut popup = popup
         .min_w(px(MENU_WIDTH))
-        .item(PopupMenuItem::label("Camera"));
+        .item(PopupMenuItem::label(tr("calls.chrome.camera")));
     for item in cameras {
         popup = popup.item(item);
     }
     background_items(
         effect_items(
-            super::call_extras::quality_items(popup, app, backgrounds.quality),
+            super::call_extras::quality_items(popup, app, backgrounds),
             app,
         ),
         app,
@@ -695,7 +747,7 @@ pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
     )
 }
 
-fn focus_chip(label: &'static str, glyph: IconName, background: Hsla, foreground: Hsla) -> Div {
+fn focus_chip(label: String, glyph: IconName, background: Hsla, foreground: Hsla) -> Div {
     h_flex()
         .h(px(CHIP_HEIGHT))
         .px(px(8.))
@@ -711,12 +763,17 @@ fn focus_chip(label: &'static str, glyph: IconName, background: Hsla, foreground
 }
 
 pub fn spotlight_chip() -> Div {
-    focus_chip("Spotlight", IconName::Star, theme::amber(), dark_text())
+    focus_chip(
+        tr("calls.organizer.spotlight"),
+        IconName::Star,
+        theme::amber(),
+        dark_text(),
+    )
 }
 
 pub fn pin_chip() -> Div {
     focus_chip(
-        "Pinned",
+        tr("sidebar.pinned"),
         IconName::Frame,
         hsla(0., 0., 0., 0.6),
         theme::white(),
@@ -733,13 +790,14 @@ pub fn render_focus_stage(
     let call = state.call.as_ref()?;
     let model = &call.model;
     let me = state.directory.me.as_ref();
-    let (name, user_id, speaking, muted, key) = if focus.own {
+    let (name, user_id, speaking, muted, key, caption) = if focus.own {
         (
-            "You".to_owned(),
+            tr("common.you"),
             me.map(|person| person.user_id.clone()),
             model.local_speaking,
             model.muted,
             VideoKey::LocalCamera,
+            None,
         )
     } else {
         let tile = model.tiles.iter().find(|tile| tile.mri == focus.mri)?;
@@ -749,9 +807,11 @@ pub fn render_focus_stage(
             model.tile_speaking(tile),
             tile.muted,
             VideoKey::Person(tile.mri.clone()),
+            model.tile_caption(tile),
         )
     };
-    let image: Option<Arc<RenderImage>> = call.pictures.live(&key, now);
+    let image: Option<Arc<RenderImage>> =
+        call.pictures.live(&key, now).filter(|_| caption.is_none());
     let avatar_only = image.is_none();
     let (picture_size, picture) = match image {
         Some(image) => {
@@ -767,17 +827,18 @@ pub fn render_focus_stage(
         }
         None => (
             contain_size(size, (16., 9.)),
-            div()
+            v_flex()
                 .size_full()
-                .flex()
                 .items_center()
                 .justify_center()
+                .gap(px(8.))
                 .child(person_avatar(
                     &state.directory,
                     user_id.as_deref(),
                     &name,
                     FOCUS_AVATAR,
                 ))
+                .children(caption.map(|text| div().text_color(theme::white()).child(text)))
                 .into_any_element(),
         ),
     };
@@ -824,7 +885,8 @@ pub fn render_focus_stage(
                     plate.child(icon(IconName::MicOff, 14., theme::red()))
                 }),
         );
-    let stage = attach_tile_menu(stage, app, model, &focus.mri, &name, focus.own);
+    // The stage shows the mute state in its name plate, not in the corner.
+    let stage = attach_tile_menu(stage, app, model, &focus.mri, &name, focus.own, false);
     Some(
         div()
             .w(px(size.0))
@@ -838,10 +900,10 @@ pub fn render_focus_stage(
     )
 }
 
-pub fn captions_state_hint(model: &CallModel) -> Option<&'static str> {
+pub fn captions_state_hint(model: &CallModel) -> Option<String> {
     match model.captions {
-        CaptionState::Starting => Some("Starting live captions..."),
-        CaptionState::Failed(_) => Some("Live captions could not start"),
+        CaptionState::Starting => Some(tr("calls.organizer.captions_starting")),
+        CaptionState::Failed(_) => Some(tr("calls.organizer.captions_failed")),
         CaptionState::On | CaptionState::Off => None,
     }
 }

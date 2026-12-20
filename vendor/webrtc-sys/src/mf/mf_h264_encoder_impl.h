@@ -60,6 +60,7 @@ class MFH264EncoderImpl : public VideoEncoder {
   bool DrainSyncOutput();
   bool PumpAsyncUntilInputNeeded();
   bool DrainAsyncReadyOutputs();
+  void NoteAsyncInput(uint32_t outputs_ready);
   bool ProcessOneOutputSample();
   void EmitEncodedBuffer(const uint8_t* data,
                          size_t size,
@@ -92,6 +93,10 @@ class MFH264EncoderImpl : public VideoEncoder {
   uint32_t target_bps_ = 1000000;
   int64_t frame_index_ = 0;
   int async_need_input_ = 0;
+  // Where the outputs of an async MFT wait, logged once per configuration.
+  uint32_t async_inputs_ = 0;
+  uint32_t outputs_ = 0;
+  uint32_t outputs_ready_before_input_ = 0;
 
   Microsoft::WRL::ComPtr<IMFTransform> mft_;
   Microsoft::WRL::ComPtr<ICodecAPI> codec_api_;

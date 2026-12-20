@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chatsvc::cards::CardTransport;
@@ -13,8 +13,6 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(30);
 const RETRY_BASE: Duration = Duration::from_secs(30);
 const RETRY_MAX: Duration = Duration::from_secs(240);
 const PERMANENT_FAILURE_RETRY: Duration = Duration::from_secs(30 * 60);
-
-static UNREGISTER: OnceLock<mpsc::UnboundedSender<oneshot::Sender<()>>> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkSignal {
@@ -45,26 +43,44 @@ pub fn start(
     session: &Session,
     activity: watch::Receiver<bool>,
     resend: Arc<Notify>,
+    unregister: &Unregister,
 ) -> mpsc::UnboundedSender<LinkSignal> {
     let (signals, receiver) = mpsc::unbounded_channel();
-    let (unregister, unregisters) = mpsc::unbounded_channel();
-    let _ = UNREGISTER.set(unregister);
+    let (sender, unregisters) = mpsc::unbounded_channel();
+    if let Ok(mut senders) = unregister.0.lock() {
+        senders.push(sender);
+    }
     let link = Link::new(PresenceService::new(session), activity, resend);
     tokio::spawn(link.run(receiver, unregisters));
     signals
 }
 
-/// Gives up after `timeout` so quitting is never held back.
-pub fn unregister_on_exit(timeout: Duration) {
-    let Some(unregister) = UNREGISTER.get() else {
-        return;
-    };
-    let (done, finished) = oneshot::channel();
-    if unregister.send(done).is_err() {
-        return;
+/// Unregisters the presence endpoints of a session's orgs when the app quits. Empty until an
+/// org's presence link starts.
+#[derive(Clone, Default)]
+pub struct Unregister(Arc<Mutex<Vec<mpsc::UnboundedSender<oneshot::Sender<()>>>>>);
+
+impl Unregister {
+    /// Gives up after `timeout` so quitting is never held back.
+    pub fn on_exit(&self, timeout: Duration) {
+        let senders = match self.0.lock() {
+            Ok(senders) => senders.clone(),
+            Err(_) => return,
+        };
+        let finished: Vec<_> = senders
+            .iter()
+            .filter_map(|unregister| {
+                let (done, finished) = oneshot::channel();
+                unregister.send(done).ok().map(|()| finished)
+            })
+            .collect();
+        if finished.is_empty() {
+            return;
+        }
+        let _ = crate::runtime::handle().block_on(async move {
+            tokio::time::timeout(timeout, futures_util::future::join_all(finished)).await
+        });
     }
-    let _ = crate::runtime::handle()
-        .block_on(async move { tokio::time::timeout(timeout, finished).await });
 }
 
 #[derive(Default)]
@@ -108,6 +124,7 @@ struct Link<T: CardTransport> {
     down_since: Option<Instant>,
     last_report: Option<Instant>,
     retry: RetryState,
+    endpoint_logged: bool,
 }
 
 impl<T: CardTransport> Link<T> {
@@ -126,6 +143,7 @@ impl<T: CardTransport> Link<T> {
             down_since: None,
             last_report: None,
             retry: RetryState::default(),
+            endpoint_logged: false,
         }
     }
 
@@ -210,6 +228,14 @@ impl<T: CardTransport> Link<T> {
     }
 
     async fn register(&mut self, endpoint_id: &str, reporting: ActivityReporting, now: Instant) {
+        if !self.endpoint_logged {
+            self.endpoint_logged = true;
+            let endpoint = self.service.endpoint().await;
+            crate::diagnostics::record(format!(
+                "presence: service {} with a token for {}",
+                endpoint.base, endpoint.resource
+            ));
+        }
         match self.service.register_endpoint(endpoint_id, reporting).await {
             Ok(()) => {
                 self.registered = true;
@@ -261,6 +287,13 @@ mod tests {
     use super::*;
 
     const PRESENCE: &str = "https://presence.teams.microsoft.com/v1/me";
+
+    #[test]
+    fn quitting_before_the_link_started_does_not_wait() {
+        let started = std::time::Instant::now();
+        Unregister::default().on_exit(Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 
     type Sent = Arc<Mutex<Vec<(Method, String, Option<String>)>>>;
 

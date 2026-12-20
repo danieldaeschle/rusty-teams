@@ -46,6 +46,9 @@ const WINDOW_HEIGHT: i32 = 800;
 #[derive(Debug, Clone)]
 pub struct HostConfig {
     pub user_data_folder: PathBuf,
+    /// OS single sign-on for the sign-in webview. Off once a consumer token was refused, so the
+    /// account picker shows instead of the Windows account signing in again.
+    pub os_sso: bool,
     pub window_title: String,
     pub log: fn(&str),
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
@@ -68,6 +71,8 @@ pub(crate) struct Shared {
     state: watch::Sender<HostState>,
     requests: mpsc::Receiver<UiRequest>,
     restarting: Cell<bool>,
+    /// `wake_views` is building views; a Retry drained meanwhile must wait for its outcome.
+    waking: Cell<bool>,
     last_login_prompt: Cell<Option<Instant>>,
     sleep: RefCell<Sleep<TabCommand>>,
     sleep_blocker: Cell<Option<&'static str>>,
@@ -89,6 +94,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
     let (state_sender, state) = watch::channel(HostState::default());
     let (window_sender, window_receiver) = mpsc::channel::<isize>();
     let failure_state = state_sender.clone();
+    let os_sso = config.os_sso;
     let spawned = std::thread::Builder::new()
         .name("webview2".into())
         .spawn(move || run(config, requests, state_sender, window_sender));
@@ -104,7 +110,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
             }
         }
     });
-    Arc::new(WebViewTransport::new(requests_sender, waker, state))
+    Arc::new(WebViewTransport::new(requests_sender, waker, state, os_sso))
 }
 
 fn run(
@@ -140,6 +146,7 @@ fn run(
         state,
         requests,
         restarting: Cell::new(false),
+        waking: Cell::new(false),
         last_login_prompt: Cell::new(None),
         sleep: RefCell::new(Sleep::default()),
         sleep_blocker: Cell::new(None),
@@ -196,10 +203,12 @@ fn load(shared: &Rc<Shared>) {
         Ok(()) => shared.state.send_modify(|state| {
             state.ready = true;
             state.failure = None;
+            state.settled += 1;
         }),
         Err(reason) => shared.state.send_modify(|state| {
             state.ready = false;
             state.failure = Some(reason);
+            state.settled += 1;
         }),
     }
 }
@@ -208,7 +217,7 @@ fn create_views(
     shared: &Rc<Shared>,
     first_url: impl Fn(App) -> &'static str,
 ) -> std::result::Result<(), String> {
-    let environment = create_environment(&shared.config.user_data_folder)?;
+    let environment = create_environment(&shared.config.user_data_folder, shared.config.os_sso)?;
     *shared.environment.borrow_mut() = Some(environment.clone());
     for app in shared.config.apps.iter().copied() {
         let view = create_view(shared, &environment, app, first_url(app))
@@ -218,19 +227,20 @@ fn create_views(
     Ok(())
 }
 
-pub(crate) fn environment_options() -> ICoreWebView2EnvironmentOptions {
+pub(crate) fn environment_options(os_sso: bool) -> ICoreWebView2EnvironmentOptions {
     let options = CoreWebView2EnvironmentOptions::default();
     unsafe {
         options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned());
-        options.set_allow_single_sign_on_using_os_primary_account(true);
+        options.set_allow_single_sign_on_using_os_primary_account(os_sso);
     }
     options.into()
 }
 
 fn create_environment(
     user_data_folder: &std::path::Path,
+    os_sso: bool,
 ) -> std::result::Result<ICoreWebView2Environment, String> {
-    let options = environment_options();
+    let options = environment_options(os_sso);
     let folder = HSTRING::from(user_data_folder.as_os_str());
     let (sender, receiver) = mpsc::channel();
     CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
@@ -339,12 +349,13 @@ fn is_running_app(app: App, url: &str) -> bool {
 }
 
 fn park(shared: &Shared, app: App) {
+    let url = current_url(shared, app);
     if let Some(webview) = webview_of(shared, app)
-        && is_running_app(app, &current_url(shared, app))
+        && is_running_app(app, &url)
     {
         set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
         unsafe {
-            let _ = webview.Navigate(&HSTRING::from(app.park_url(false)));
+            let _ = webview.Navigate(&HSTRING::from(app.park_url_like(&url)));
         }
     }
 }
@@ -485,7 +496,10 @@ fn drain(shared: &Rc<Shared>) {
             UiRequest::Wake { app } => wake(shared, app),
             UiRequest::Hold { app, held } => hold(shared, app, held),
             UiRequest::Retry => {
-                if !shared.state.borrow().ready && !shared.restarting.replace(true) {
+                if !shared.state.borrow().ready
+                    && !shared.waking.get()
+                    && !shared.restarting.replace(true)
+                {
                     restart(shared);
                 }
             }
@@ -505,7 +519,7 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
         call_label(&command.method, &command.params)
     ));
     wake_views(shared, None);
-    let Some(command) = shared.sleep.borrow_mut().admit(app, command) else {
+    let Some(mut command) = shared.sleep.borrow_mut().admit(app, command) else {
         return;
     };
     let Some(webview) = webview_of(shared, app) else {
@@ -515,6 +529,9 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
     let parameters_bytes = parameters_json.len();
     let method = HSTRING::from(command.method.as_str());
     let parameters = HSTRING::from(parameters_json);
+    if !command.begin_dispatch() {
+        return;
+    }
     let pending = Rc::new(RefCell::new(Some(command)));
     let answered = pending.clone();
     shared.park_gate.borrow_mut().command_started(app);
@@ -624,7 +641,12 @@ fn show(shared: &Shared, app: App) {
 }
 
 fn restart(shared: &Rc<Shared>) {
-    shared.state.send_modify(|state| state.ready = false);
+    (shared.config.log)("webview: restarting");
+    // The old failure goes, so `check` waits for this restart's outcome.
+    shared.state.send_modify(|state| {
+        state.ready = false;
+        state.failure = None;
+    });
     let stranded = shared.sleep.borrow_mut().reset();
     for command in stranded {
         command.respond(Err(Error::Cdp("webview is restarting".into())));
@@ -711,6 +733,8 @@ fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
         Some(app) => format!("webview: awake, {app} reloads"),
         None => "webview: awake".to_owned(),
     });
+    // Creating the views pumps messages; a Retry drained meanwhile must not restart them half built.
+    shared.waking.set(true);
     let outcome = create_views(shared, |app| {
         if Some(app) == full {
             app.start_url(false)
@@ -718,15 +742,27 @@ fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
             app.park_url(false)
         }
     });
-    if let Err(reason) = outcome {
-        let stranded = shared.sleep.borrow_mut().reset();
-        for command in stranded {
-            command.respond(Err(Error::Cdp(reason.clone())));
+    shared.waking.set(false);
+    match outcome {
+        // After a failed wake the views can fall asleep again (`maybe_sleep`); the next wake
+        // that works must mark them ready, or `open` keeps answering no tab until a restart.
+        Ok(()) => shared.state.send_modify(|state| {
+            state.ready = true;
+            state.failure = None;
+            state.settled += 1;
+        }),
+        Err(reason) => {
+            (shared.config.log)(&format!("webview: wake failed: {reason}"));
+            let stranded = shared.sleep.borrow_mut().reset();
+            for command in stranded {
+                command.respond(Err(Error::Cdp(reason.clone())));
+            }
+            shared.state.send_modify(|state| {
+                state.ready = false;
+                state.failure = Some(reason);
+                state.settled += 1;
+            });
         }
-        shared.state.send_modify(|state| {
-            state.ready = false;
-            state.failure = Some(reason);
-        });
     }
 }
 

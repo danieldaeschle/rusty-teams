@@ -9,7 +9,7 @@ use teams_core::ChannelPrivacy;
 
 use super::new_meeting_dialog::labeled;
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::team_admin::{can_create_channel, channel_name_problem};
 use crate::theme;
 
@@ -37,11 +37,10 @@ impl CreateChannelForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Letters, numbers, and spaces are allowed")
+            InputState::new(window, cx).placeholder(tr("channel_dialog.name_placeholder"))
         });
         let description = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Help others find the right channel by providing a description")
+            InputState::new(window, cx).placeholder(tr("channel_dialog.description_placeholder"))
         });
         let subscriptions = vec![
             cx.subscribe_in(&name, window, Self::on_input),
@@ -95,7 +94,7 @@ impl CreateChannelForm {
 
     fn privacy_options(&self, cx: &mut Context<Self>) -> Div {
         let form = cx.entity();
-        let option = |id: &'static str, label: &'static str, privacy: ChannelPrivacy| {
+        let option = |id: &'static str, label: String, privacy: ChannelPrivacy| {
             let form = form.clone();
             Radio::new(id)
                 .label(label)
@@ -107,13 +106,13 @@ impl CreateChannelForm {
             .gap(px(OPTION_GAP))
             .child(option(
                 "create-channel-standard",
-                "Standard: Everyone on the team has access",
+                tr("channel_dialog.standard"),
                 ChannelPrivacy::Standard,
             ))
             .when(self.private_allowed, |options| {
                 options.child(option(
                     "create-channel-private",
-                    "Private: Specific teammates have access",
+                    tr("channel_dialog.private"),
                     ChannelPrivacy::Private,
                 ))
             })
@@ -126,7 +125,10 @@ impl Render for CreateChannelForm {
         v_flex()
             .debug_selector(|| "create-channel".into())
             .gap(px(FIELD_GAP))
-            .child(labeled("Channel name", Input::new(&self.name)))
+            .child(labeled(
+                &tr("channel_dialog.channel_name"),
+                Input::new(&self.name),
+            ))
             .when_some(problem, |form, problem| {
                 form.child(
                     div()
@@ -136,10 +138,13 @@ impl Render for CreateChannelForm {
                 )
             })
             .child(labeled(
-                "Description (optional)",
+                &tr("channel_dialog.description_optional"),
                 Input::new(&self.description),
             ))
-            .child(labeled("Choose a channel type", self.privacy_options(cx)))
+            .child(labeled(
+                &tr("channel_dialog.choose_type"),
+                self.privacy_options(cx),
+            ))
     }
 }
 
@@ -156,7 +161,7 @@ pub fn open_create_channel_dialog(
             app.team_rights(team_id),
         )
     };
-    let title = format!("Create a channel for \"{team_name}\" team");
+    let title = tr_with("channel_dialog.create_title", &[("team", &team_name)]);
     let team_id = team_id.to_owned();
     let form =
         cx.new(|cx| CreateChannelForm::new(state, team_id, rights.add_private_channel, window, cx));

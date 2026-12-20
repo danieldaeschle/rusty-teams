@@ -1,7 +1,7 @@
 use super::*;
 
 use super::super::message_actions::ReactionAdder;
-use super::super::reaction_picker::PickHandler;
+use super::super::reaction_picker::{Offer, PickHandler};
 use super::super::reaction_pills::{ReactionControls, ReactionPopover};
 use crate::emoticons;
 use crate::notice::short_error;
@@ -152,7 +152,7 @@ impl ConversationView {
             let message = if mode.context == app_base::account_context::TeamsContext::Personal {
                 crate::i18n::tr("notice.personal_reaction_unavailable")
             } else {
-                "Read-only mode: reaction not sent".to_owned()
+                crate::i18n::tr("conversation.notice.read_only_reaction")
             };
             self.show_notice(&message, cx);
             return ReactionAttempt::Blocked;
@@ -328,13 +328,16 @@ impl ConversationView {
         }
         self.rebuild(false, cx);
         if let Err(error) = outcome {
-            self.show_notice(&format!("Reaction failed: {error}"), cx);
+            self.show_notice(
+                &crate::i18n::tr_with(
+                    "conversation.notice.reaction_failed",
+                    &[("error", &error.to_string())],
+                ),
+                cx,
+            );
         }
     }
     pub(super) fn record_reaction_use(&mut self, glyph: &str, cx: &mut Context<Self>) {
-        if chatsvc::custom_emoji(glyph).is_some() {
-            return;
-        }
         let store = self.app.read(cx).store.clone();
         self.recent.update(cx, |recent, cx| {
             recent.reload(&store);
@@ -378,6 +381,16 @@ impl ConversationView {
             done,
             mine,
             pin,
+            offer: self.reaction_offer(),
+        }
+    }
+
+    /// A chat reacts through Teams reaction keys only; a channel also takes any emoji.
+    pub(super) fn reaction_offer(&self) -> Offer {
+        if self.chat_id().is_some() {
+            Offer::ChatReactions
+        } else {
+            Offer::Any
         }
     }
 }

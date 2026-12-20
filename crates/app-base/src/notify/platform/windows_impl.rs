@@ -38,13 +38,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     WS_THICKFRAME,
 };
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
 use super::stack_plan::{StackPlan, stack_plan};
 use super::{NativeHandle, ScreenRect, ShareGeometry, WorkArea};
 use crate::notify::badge::{Badge, render_badge};
 
-const SOUND_BYTES: &[u8] = include_bytes!("../../../../app/assets/sounds/notification.mp3");
 const WINDOW_ICON_SIZE: f32 = 32.;
 const WINDOW_SMALL_ICON_SIZE: f32 = 16.;
 const BASE_DPI: f32 = 96.;
@@ -488,7 +487,8 @@ pub fn set_badge(handle: NativeHandle, badge: Option<&Badge>) {
                 let Some(icon) = icon_from_badge(badge, handle) else {
                     return;
                 };
-                let _ = taskbar.SetOverlayIcon(hwnd(handle), icon, w!("Unread chats"));
+                let description = HSTRING::from(crate::ui_locale::tr("base.taskbar.unread_chats"));
+                let _ = taskbar.SetOverlayIcon(hwnd(handle), icon, &description);
                 let _ = DestroyIcon(icon);
             }
         }
@@ -630,18 +630,6 @@ pub fn play_mp3(bytes: Vec<u8>) {
         };
         sink.log_on_drop(false);
         if let Ok(player) = rodio::play(sink.mixer(), Cursor::new(bytes)) {
-            player.sleep_until_end();
-        }
-    });
-}
-
-pub fn play_sound() {
-    std::thread::spawn(|| {
-        let Some(mut sink) = open_sound_sink() else {
-            return;
-        };
-        sink.log_on_drop(false);
-        if let Ok(player) = rodio::play(sink.mixer(), Cursor::new(SOUND_BYTES)) {
             player.sleep_until_end();
         }
     });

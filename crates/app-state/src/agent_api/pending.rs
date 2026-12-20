@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Utc};
 use mcp::ReactionProposal;
 use store::{Sidebar, Store};
@@ -8,7 +9,7 @@ use super::{ProposalEntry, ProposalStatus, agent_label};
 use crate::activity::preview_label;
 use crate::app_state::chat_title;
 use crate::notify::preview_of;
-use crate::rows::reaction_glyph;
+use crate::rows::{reaction_glyph, reaction_text};
 
 const EXCERPT_CHARACTERS: usize = 120;
 
@@ -36,16 +37,19 @@ pub struct PendingProposal {
 
 impl PendingProposal {
     pub fn title(&self) -> String {
-        let what = match self.kind {
-            PendingKind::Reply { .. } => "a reply",
-            PendingKind::Reaction { .. } => "a reaction",
+        let key = match self.kind {
+            PendingKind::Reply { .. } => "agent_api.proposes_reply",
+            PendingKind::Reaction { .. } => "agent_api.proposes_reaction",
         };
-        format!("{} proposes {what}", self.agent)
+        tr_with(key, &[("agent", self.agent)])
     }
 
     pub fn headline(&self, conversation: Option<&str>) -> String {
         match conversation {
-            Some(conversation) => format!("{} in {conversation}", self.title()),
+            Some(conversation) => tr_with(
+                "agent_api.headline_in",
+                &[("title", self.title().as_str()), ("chat", conversation)],
+            ),
             None => self.title(),
         }
     }
@@ -57,8 +61,14 @@ impl PendingProposal {
                 glyph,
                 excerpt: Some(excerpt),
                 ..
-            } => format!("{glyph} to: {excerpt}"),
-            PendingKind::Reaction { glyph, .. } => glyph.clone(),
+            } => tr_with(
+                "agent_api.reaction_to",
+                &[
+                    ("glyph", &reaction_text(glyph)),
+                    ("excerpt", excerpt.as_str()),
+                ],
+            ),
+            PendingKind::Reaction { glyph, .. } => reaction_text(glyph),
         }
     }
 
@@ -183,6 +193,7 @@ mod tests {
                 images: Vec::new(),
                 free_writing_ask: None,
                 agent: Some("claude".into()),
+                writer: None,
                 session_id: None,
                 created_at: Utc.with_ymd_and_hms(2026, 10, 18, 9, minute, 0).unwrap(),
                 direct: false,
@@ -201,6 +212,7 @@ mod tests {
             message_id: "m7".into(),
             emoji: "like".into(),
             agent: Some("copilot".into()),
+            writer: None,
             session_id: None,
             created_at: Utc.with_ymd_and_hms(2026, 10, 18, 9, minute, 0).unwrap(),
             direct: false,

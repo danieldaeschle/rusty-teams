@@ -11,6 +11,7 @@ pub mod channel_files;
 pub mod crash_log;
 pub mod demo_cards;
 pub mod demo_chart_cards;
+pub mod demo_clip;
 pub mod demo_gifs;
 pub mod demo_input_cards;
 pub mod demo_library;
@@ -30,7 +31,11 @@ pub mod linux_desktop;
 #[cfg(target_os = "linux")]
 pub mod linux_fonts;
 #[cfg(target_os = "linux")]
+pub mod linux_gpu;
+#[cfg(target_os = "linux")]
 mod linux_idle;
+#[cfg(target_os = "linux")]
+pub mod linux_mic_mute;
 pub mod native_dumps;
 pub mod notify;
 pub mod open_link;
@@ -49,6 +54,7 @@ pub mod start_flags;
 pub mod status_choice;
 pub mod stickers;
 pub mod support;
+pub mod system_font;
 pub mod task_dialog;
 pub mod theme;
 pub mod translation;
@@ -56,13 +62,14 @@ pub mod ui_locale;
 pub mod updater;
 pub mod user_activity;
 pub mod version;
+pub mod window_focus;
 pub mod zoom;
 
 pub const APP_NAME: &str = "Rusty Teams";
 
 /// The name the desktop shows for this instance: windows, tray, toasts, autostart.
 pub fn app_name() -> std::borrow::Cow<'static, str> {
-    match store::account::current() {
+    match store::account::process().name() {
         Some(account) => format!("{APP_NAME} ({account})").into(),
         None => APP_NAME.into(),
     }

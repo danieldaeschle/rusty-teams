@@ -7,6 +7,7 @@ publish.workspace = true
 
 [lib]
 name = "teams_core"
+doctest = false
 
 [dependencies]
 chatsvc.workspace = true
@@ -17,6 +18,7 @@ base64.workspace = true
 futures-util.workspace = true
 graph.workspace = true
 log = "0.4"
+markdown = "1.0"
 percent-encoding.workspace = true
 regex.workspace = true
 scraper.workspace = true

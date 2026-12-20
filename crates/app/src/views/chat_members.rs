@@ -13,13 +13,13 @@ use gpui_kit::*;
 use super::add_people_dialog::open_add_people;
 use super::avatar::{person_avatar, with_presence};
 use super::chat_menu::confirm_leave;
-use super::profile_card::opens_profile;
+use super::profile_card::opens_profile_on_avatar;
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::chat_actions::TITLE_LIMIT;
 use crate::chat_members::{MemberRow, can_leave, member_rows};
 use crate::data::Directory;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::theme;
 
@@ -45,7 +45,7 @@ pub fn members_popover(app: &Entity<AppState>, chat_id: &str, trigger: Div) -> A
             Button::new("chat-members-button")
                 .ghost()
                 .compact()
-                .tooltip("View and add participants")
+                .tooltip(tr("members.view_and_add"))
                 .child(trigger),
         )
         .content(move |_, _, cx| members_panel(&app, &chat_id, cx))
@@ -88,7 +88,10 @@ fn members_panel(
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_muted())
-                    .child(format!("People ({})", rows.len())),
+                    .child(tr_with(
+                        "members.people_count",
+                        &[("count", &rows.len().to_string())],
+                    )),
             )
             .children(rows.iter().enumerate().map(|(index, row)| {
                 member_row(app, &popover, &state.directory, chat_id, index, row)
@@ -114,32 +117,33 @@ fn members_panel(
                         .child({
                             let (app, popover, chat_id) =
                                 (app.clone(), popover.clone(), chat_id.to_owned());
-                            action_row("chat-members-add", IconName::UserPlus, "Add people")
-                                .cursor_pointer()
-                                .hover(|row| row.bg(theme::popup_hover()))
-                                .on_click(move |_, window, cx| {
-                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
-                                    open_add_people(&app, &chat_id, false, window, cx);
-                                })
+                            action_row(
+                                "chat-members-add",
+                                IconName::UserPlus,
+                                tr("members.add_people"),
+                            )
+                            .cursor_pointer()
+                            .hover(|row| row.bg(theme::popup_hover()))
+                            .on_click(move |_, window, cx| {
+                                popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                open_add_people(&app, &chat_id, false, window, cx);
+                            })
                         })
                         .when(leave_allowed, |actions| {
                             let (app, popover, chat_id) =
                                 (app.clone(), popover.clone(), chat_id.to_owned());
                             actions.child(
-                                action_row("chat-members-leave", IconName::LogOut, "Leave")
-                                    .cursor_pointer()
-                                    .hover(|row| row.bg(theme::popup_hover()))
-                                    .on_click(move |_, window, cx| {
-                                        popover.update(cx, |state, cx| state.dismiss(window, cx));
-                                        confirm_leave(
-                                            &app,
-                                            &chat_id,
-                                            &title,
-                                            member_count,
-                                            window,
-                                            cx,
-                                        );
-                                    }),
+                                action_row(
+                                    "chat-members-leave",
+                                    IconName::LogOut,
+                                    tr("common.leave"),
+                                )
+                                .cursor_pointer()
+                                .hover(|row| row.bg(theme::popup_hover()))
+                                .on_click(move |_, window, cx| {
+                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                    confirm_leave(&app, &chat_id, &title, member_count, window, cx);
+                                }),
                             )
                         }),
                 )
@@ -185,8 +189,12 @@ fn member_row(
         .items_center()
         .hover(|element| element.bg(theme::popup_hover()))
         .child(
-            opens_profile(div().id(("chat-member-avatar", index)).flex_none(), user_id)
-                .child(avatar),
+            opens_profile_on_avatar(
+                div().id(("chat-member-avatar", index)).flex_none(),
+                app,
+                user_id,
+            )
+            .child(avatar),
         )
         .child(
             v_flex()
@@ -204,7 +212,7 @@ fn member_row(
                         div()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
-                            .child("You"),
+                            .child(tr("common.you")),
                     )
                 }),
         )
@@ -244,7 +252,7 @@ fn remove_button(
                 .ghost()
                 .xsmall()
                 .size(px(REMOVE_BUTTON))
-                .tooltip("Remove from chat")
+                .tooltip(tr("members.remove_from_chat"))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     popover.update(cx, |state, cx| state.dismiss(window, cx));
@@ -253,7 +261,7 @@ fn remove_button(
         )
 }
 
-fn action_row(id: &'static str, icon_name: IconName, label: &'static str) -> Stateful<Div> {
+fn action_row(id: &'static str, icon_name: IconName, label: String) -> Stateful<Div> {
     h_flex()
         .id(id)
         .h(MENU_ITEM_HEIGHT)
@@ -288,9 +296,9 @@ fn confirm_remove(
     cx: &mut App,
 ) {
     let (app, chat_id, user_id) = (app.clone(), chat_id.to_owned(), user_id.to_owned());
-    let heading = format!(
-        "Remove {} from the conversation?",
-        truncated(name, TITLE_LIMIT)
+    let heading = tr_with(
+        "members.remove_title",
+        &[("name", &truncated(name, TITLE_LIMIT))],
     );
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (app, chat_id, user_id) = (app.clone(), chat_id.clone(), user_id.clone());
@@ -308,7 +316,7 @@ fn confirm_remove(
             });
         alert
             .title(heading.clone())
-            .description("They'll still have access to the chat history.")
+            .description(tr("members.remove_detail"))
             .footer(DialogFooter::new().child(cancel).child(remove))
             .on_ok(|_, _, _| false)
     });

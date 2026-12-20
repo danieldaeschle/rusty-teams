@@ -1,9 +1,39 @@
 use serde_json::json;
 use store::MessageRecord;
-use teams_core::{FontSize, Span, card_content_text, html_to_spans, message_spans};
+use teams_core::{Align, FontSize, Span, card_content_text, html_to_spans, message_spans};
 
 fn text(value: &str) -> Span {
     Span::Text(value.to_owned())
+}
+
+#[test]
+fn css_keywords_and_important_ignore_case() {
+    assert_eq!(
+        html_to_spans(
+            "<b style='font-weight:Normal!important'>plain</b>\
+            <span style='font-weight:Bold; font-style:Italic !IMPORTANT'>both</span>\
+            <span style='text-decoration:Underline LINE-THROUGH!important'>two</span>"
+        ),
+        vec![
+            text("plain"),
+            Span::Bold(vec![Span::Italic(vec![text("both")])]),
+            Span::Underline(vec![Span::Strike(vec![text("two")])]),
+        ]
+    );
+}
+
+#[test]
+fn paragraphs_and_links_keep_inline_styles() {
+    assert_eq!(
+        html_to_spans(
+            "<p style='font-style:Italic;font-size:x-large!important;color:#abc'>\
+            <a style='font-weight:bold !Important' href='https://example.com'>label</a><br></p>"
+        ),
+        vec![Span::Italic(vec![Span::Link {
+            url: "https://example.com".into(),
+            children: vec![Span::Bold(vec![text("label")])],
+        }])]
+    );
 }
 
 #[test]
@@ -269,10 +299,36 @@ fn table_rows_and_header() {
         ),
         vec![Span::Table {
             header_rows: 1,
+            aligns: vec![],
             rows: vec![
                 vec![vec![text("Area")], vec![text("Owner")]],
                 vec![vec![text("Sync")], vec![text("Priya")]],
             ],
+        }]
+    );
+}
+
+#[test]
+fn table_column_alignment_comes_from_the_first_row() {
+    let spans = html_to_spans(
+        r#"<table><thead><tr><th>a</th><th align="center">b</th><th style="text-align: right">c</th></tr></thead></table>"#,
+    );
+    let [Span::Table { aligns, .. }] = &spans[..] else {
+        panic!("one table: {spans:?}");
+    };
+    assert_eq!(aligns, &[Align::Left, Align::Center, Align::Right]);
+}
+
+#[test]
+fn a_task_checkbox_is_a_ballot_box() {
+    assert_eq!(
+        html_to_spans(
+            r#"<ul><li><input type="checkbox" disabled="" checked="" /> done</li><li><input type="checkbox" disabled="" /> todo</li></ul>"#
+        ),
+        vec![Span::List {
+            ordered: false,
+            start: 1,
+            items: vec![vec![text("\u{2611} done")], vec![text("\u{2610} todo")]],
         }]
     );
 }
@@ -532,6 +588,7 @@ fn org_emoji_keep_their_image_and_name() {
             Span::CustomEmoji {
                 name: "crying_cat".to_owned(),
                 url: source.to_owned(),
+                glyph: None,
             },
         ]
     );
@@ -567,5 +624,191 @@ fn teams_auto_selected_code_keeps_its_language() {
     assert!(
         matches!(&spans[..], [Span::CodeBlock { language: Some(language), .. }] if language == "python"),
         "{spans:?}"
+    );
+}
+
+#[test]
+fn calendar_body_keeps_an_image_inside_its_link() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let html = r#"<p>Banner</p><p><a href="https://example.test/join"><img src="https://cdn.example/button.png" alt="Click here" width="240px" height="80"></a></p><p>After</p>"#;
+    assert_eq!(
+        calendar_body_parts(html),
+        vec![
+            CalendarBodyPart::Content(vec![text("Banner")]),
+            CalendarBodyPart::Image {
+                url: "https://cdn.example/button.png".into(),
+                link: Some("https://example.test/join".into()),
+                alt: Some("Click here".into()),
+                width: Some(240),
+                height: Some(80),
+            },
+            CalendarBodyPart::Content(vec![text("After")]),
+        ]
+    );
+}
+
+#[test]
+fn calendar_body_keeps_text_around_an_image_in_order() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let parts = calendar_body_parts(
+        r#"<p>Before <img src="https://cdn.example/banner.png" alt="Banner"> after</p>"#,
+    );
+    assert_eq!(
+        parts,
+        vec![
+            CalendarBodyPart::Content(vec![text("Before")]),
+            CalendarBodyPart::Image {
+                url: "https://cdn.example/banner.png".into(),
+                link: None,
+                alt: Some("Banner".into()),
+                width: None,
+                height: None,
+            },
+            CalendarBodyPart::Content(vec![text("after")]),
+        ]
+    );
+}
+
+#[test]
+fn calendar_body_keeps_plain_links_and_formatting() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let parts = calendar_body_parts(
+        r#"<p>Read <b>this</b> <a href="https://example.test/info">link</a></p>"#,
+    );
+    assert_eq!(
+        parts,
+        vec![CalendarBodyPart::Content(vec![
+            text("Read "),
+            Span::Bold(vec![text("this")]),
+            text(" "),
+            Span::Link {
+                url: "https://example.test/info".into(),
+                children: vec![text("link")],
+            },
+        ])]
+    );
+}
+
+#[test]
+fn calendar_body_turns_an_image_without_src_into_its_linked_alt_text() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let parts = calendar_body_parts(
+        r#"<p><a href="https://example.test/join"><img alt="Click here"></a></p>"#,
+    );
+    assert_eq!(
+        parts,
+        vec![CalendarBodyPart::Content(vec![Span::Link {
+            url: "https://example.test/join".into(),
+            children: vec![text("Click here")],
+        }])]
+    );
+}
+
+#[test]
+fn calendar_body_survives_deeply_nested_html() {
+    use teams_core::calendar_body_parts;
+    let html = format!(
+        "{}deep words{}",
+        "<div>".repeat(2_000),
+        "</div>".repeat(2_000)
+    );
+    let parts = calendar_body_parts(&html);
+    assert!(format!("{parts:?}").contains("deep words"));
+}
+
+#[test]
+fn calendar_body_preserves_formatting_and_order_around_images() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let parts = calendar_body_parts(
+        r#"<p><b>before <img src="https://cdn.example/banner.png"> after</b></p><p>tail</p>"#,
+    );
+    assert_eq!(
+        parts,
+        vec![
+            CalendarBodyPart::Content(vec![Span::Bold(vec![text("before")])]),
+            CalendarBodyPart::Image {
+                url: "https://cdn.example/banner.png".into(),
+                link: None,
+                alt: None,
+                width: None,
+                height: None,
+            },
+            CalendarBodyPart::Content(vec![Span::Bold(vec![text("after")])]),
+            CalendarBodyPart::Content(vec![text("tail")]),
+        ]
+    );
+}
+
+#[test]
+fn calendar_body_keeps_a_linked_image_without_src_or_alt_as_the_link() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let parts = calendar_body_parts(r#"<p><a href="https://example.test/join"><img></a></p>"#);
+    assert_eq!(
+        parts,
+        vec![CalendarBodyPart::Content(vec![Span::Link {
+            url: "https://example.test/join".into(),
+            children: vec![text("https://example.test/join")],
+        }])]
+    );
+}
+
+#[test]
+fn calendar_body_keeps_emoji_images_as_text() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let parts = calendar_body_parts(
+        r#"<p><img itemtype="http://schema.skype.com/Emoji" alt="😀" src="https://cdn.example/smile.png"></p>"#,
+    );
+    assert_eq!(parts, vec![CalendarBodyPart::Content(vec![text("😀")])]);
+}
+
+#[test]
+fn calendar_body_ignores_invalid_dimensions_and_accepts_px() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let parts = calendar_body_parts(
+        r#"<p><img src="https://cdn.example/a.png" width="inf" height="NaN"></p><p><img src="https://cdn.example/b.png" width="200PX" height="80"></p>"#,
+    );
+    assert_eq!(
+        parts,
+        vec![
+            CalendarBodyPart::Image {
+                url: "https://cdn.example/a.png".into(),
+                link: None,
+                alt: None,
+                width: None,
+                height: None,
+            },
+            CalendarBodyPart::Image {
+                url: "https://cdn.example/b.png".into(),
+                link: None,
+                alt: None,
+                width: Some(200),
+                height: Some(80),
+            },
+        ]
+    );
+}
+
+#[test]
+fn calendar_body_keeps_images_inside_nested_blocks_in_order() {
+    use teams_core::{CalendarBodyPart, calendar_body_parts};
+    let html = format!(
+        "{}<img src=\"https://cdn.example/banner.png\">{}{}<p>after</p>",
+        "<div>".repeat(30),
+        "</div>".repeat(30),
+        ""
+    );
+    let parts = calendar_body_parts(&html);
+    assert!(
+        parts.iter().any(|part| matches!(
+            part,
+            CalendarBodyPart::Image { url, .. } if url == "https://cdn.example/banner.png"
+        )),
+        "{parts:?}"
+    );
+    assert!(
+        parts
+            .last()
+            .is_some_and(|part| matches!(part, CalendarBodyPart::Content(spans) if format!("{spans:?}").contains("after"))),
+        "{parts:?}"
     );
 }

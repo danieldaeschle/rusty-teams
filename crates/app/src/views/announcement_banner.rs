@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::views::image_memory::bounded;
 use gpui_kit::*;
 use teams_core::{AnnouncementBanner, BannerBackground};
@@ -13,12 +14,12 @@ const HEADLINE_INSET: f32 = 24.;
 const IMAGE_SHADE: f32 = 0.3;
 const GRADIENT_ANGLE: f32 = 120.;
 
-pub fn color_label(color: &str) -> &'static str {
+pub fn color_label(color: &str) -> String {
     match color {
-        "indigo" => "Indigo",
-        "rose" => "Rose",
-        "orangeSherbet" => "Orange sherbet",
-        _ => "Periwinkle",
+        "indigo" => tr("announcement.indigo"),
+        "rose" => tr("announcement.rose"),
+        "orangeSherbet" => tr("announcement.orange_sherbet"),
+        _ => tr("announcement.periwinkle"),
     }
 }
 
