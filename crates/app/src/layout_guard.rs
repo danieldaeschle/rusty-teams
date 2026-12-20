@@ -1321,6 +1321,40 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_profile_menu_indents_the_orgs_under_the_account(cx: &mut TestAppContext) {
+        use crate::views::status_menu::{ACCOUNT_LABEL_TAG, ORG_LABEL_TAG};
+        let names = ["layout-guard-menu-indent-a", "layout-guard-menu-indent-b"];
+        let handle = mount_accounts(cx, &names, false, (0, 0));
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let button = collect(&mut visual, Some(OWN_STATUS))
+            .iter()
+            .find(|(path, _)| *path == OWN_STATUS)
+            .map(|(_, bounds)| *bounds)
+            .expect("own status button rendered");
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(MENU));
+        let menu = visual.debug_bounds(MENU).expect("the menu opened");
+        let org = visual.debug_bounds(ORG_LABEL_TAG).expect("an org row");
+        let account = visual
+            .debug_bounds(ACCOUNT_LABEL_TAG)
+            .expect("another account's row");
+        let indent = f32::from(org.left() - account.left());
+        assert!(
+            indent >= 8.,
+            "orgs sit {indent} px in from accounts, expected a visible step"
+        );
+        for label in [org, account] {
+            assert!(
+                label.left() >= menu.left() && label.right() <= menu.right(),
+                "row label {} leaves the menu {}",
+                describe(label),
+                describe(menu)
+            );
+        }
+    }
+
+    #[gpui_kit::test]
     fn a_pick_in_the_folded_rails_more_menu_closes_the_flyout(cx: &mut TestAppContext) {
         use crate::views::rail::RailEvent;
         use crate::views::shell::rail_flyout::{RAIL_FLYOUT_TAG, SHOW_APPS_TAG};

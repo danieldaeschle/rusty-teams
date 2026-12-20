@@ -336,11 +336,13 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
     rows.into_iter()
         .fold(popup, |popup, (org, label, active, unread, sign_in)| {
             let app = app.clone();
-            popup.item(switch_row(label, sign_in, unread).checked(active).on_click(
-                move |_, _, cx| {
-                    app.update(cx, |state, cx| state.switch_org(&org, None, cx));
-                },
-            ))
+            popup.item(
+                indented_row(label, sign_in, unread, ORG_INDENT)
+                    .checked(active)
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| state.switch_org(&org, None, cx));
+                    }),
+            )
         })
         .separator()
 }
@@ -386,12 +388,35 @@ fn other_accounts(rows: Vec<AccountRow>) -> Vec<AccountRow> {
 
 /// An org or account row: its name, the sign-in sign, and the unread count at the end.
 pub(crate) fn switch_row(label: String, sign_in: bool, unread: usize) -> PopupMenuItem {
+    indented_row(label, sign_in, unread, 0.)
+}
+
+/// How far the orgs of the shown account sit in from the other accounts' rows below them.
+const ORG_INDENT: f32 = 14.;
+pub(crate) const ORG_LABEL_TAG: &str = "popup-menu/org-label";
+pub(crate) const ACCOUNT_LABEL_TAG: &str = "popup-menu/account-label";
+
+fn indented_row(label: String, sign_in: bool, unread: usize, indent: f32) -> PopupMenuItem {
     PopupMenuItem::element(move |_, _| {
         h_flex()
             .w_full()
+            .pl(px(indent))
             .gap(px(8.))
             .items_center()
-            .child(div().min_w_0().truncate().child(label.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .debug_selector(|| {
+                        if indent > 0. {
+                            ORG_LABEL_TAG
+                        } else {
+                            ACCOUNT_LABEL_TAG
+                        }
+                        .into()
+                    })
+                    .child(label.clone()),
+            )
             // Teams puts the sign right after the name.
             .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
             .child(div().flex_1())
