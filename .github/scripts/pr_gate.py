@@ -35,7 +35,8 @@ NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible chang
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
 CFG_TOKEN = re.compile(
-    r'(?:br|cr|r)(?P<hashes>\#*)"[\s\S]*?"(?P=hashes)|//[^\n]*|/\*[\s\S]*?\*/|'
+    r'(?:br|cr|r)(?P<hashes>#{0,255})"|//[^\n]*|/\*|'
+    r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^'\\\n])'|"
     r'"(?:\\.|[^"\\])*"|[a-zA-Z_]\w*|[^\s]'
 )
 PLATFORM_LITERAL = re.compile(r'"[a-zA-Z0-9_-]+"')
@@ -244,33 +245,55 @@ def requires_windows_note(tokens: list[str], depth: int = 0) -> bool:
     return False
 
 
+def cfg_tokens(source: str):
+    """Yield tokens without rescanning a raw string or comment body."""
+    cursor = 0
+    while match := CFG_TOKEN.search(source, cursor):
+        cursor = match.end()
+        if (hashes := match["hashes"]) is not None:
+            terminator = '"' + hashes
+            end = source.find(terminator, cursor)
+            cursor = end + len(terminator) if end >= 0 else len(source)
+        elif match[0] == "/*":
+            end = source.find("*/", cursor)
+            cursor = end + 2 if end >= 0 else len(source)
+            continue
+        elif match[0].startswith("//"):
+            continue
+        yield match
+
+
 def cargo_target_touches_windows(line: str) -> bool:
     header = line.strip()
-    if not header.startswith("[target."):
+    if not header.startswith("["):
         return False
     try:
         targets = tomllib.loads(header).get("target", {})
     except tomllib.TOMLDecodeError:
         return False
+    if not isinstance(targets, dict):
+        return False
     for target in targets:
-        tokens = [match[0] for match in CFG_TOKEN.finditer(target)]
+        tokens = [match[0] for match in cfg_tokens(target)]
         if tokens[:2] == ["cfg", "("] and tokens[-1] == ")" and requires_windows_note(tokens[2:-1]):
             return True
     return False
 
 
-def patch_touches_windows(patch: str) -> bool:
+def patch_touches_windows(patch: str, path: str) -> bool:
     for hunk in re.split(r"^@@.*$", patch, flags=re.MULTILINE):
         lines = [line for line in hunk.splitlines() if line.startswith(("+", " "))]
-        if any(cargo_target_touches_windows(line[1:]) for line in lines if line.startswith("+")):
-            return True
+        if path.rsplit("/", 1)[-1] == "Cargo.toml":
+            if any(cargo_target_touches_windows(line[1:]) for line in lines if line.startswith("+")):
+                return True
+            continue
         source = "\n".join(lines)
         added_starts = [match.start() for match in re.finditer(r"^\+", source, re.MULTILINE)]
         if not added_starts:
             continue
         # Keep offsets while removing the diff prefix before tokenizing multiline predicates.
         source = re.sub(r"^[+ ]", " ", source, flags=re.MULTILINE)
-        tokens = [match for match in CFG_TOKEN.finditer(source) if not match[0].startswith(("//", "/*"))]
+        tokens = list(cfg_tokens(source))
         for index, match in enumerate(tokens):
             if match[0] not in ("cfg", "cfg_attr"):
                 continue
@@ -279,10 +302,16 @@ def patch_touches_windows(patch: str) -> bool:
                 start += 1
             if start >= len(tokens) or tokens[start][0] != "(":
                 continue
-            terms = predicate_terms([token[0] for token in tokens[start + 1:]])
-            if not terms:
+            condition = []
+            depth = 0
+            for offset in range(start + 1, len(tokens)):
+                token = tokens[offset][0]
+                if depth == 0 and token in (",", ")"):
+                    break
+                condition.append(token)
+                depth += (token == "(") - (token == ")")
+            if not condition:
                 continue
-            condition = terms[0]
             ending = tokens[start + len(condition)].end()
             line_start = source.rfind("\n", 0, match.start()) + 1
             if any(line_start <= position < ending for position in added_starts) and requires_windows_note(condition):
@@ -333,7 +362,7 @@ def check(pull_request: PullRequest) -> list[str]:
             f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
             "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
         )
-    touches_windows = any(patch_touches_windows(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
+    touches_windows = any(patch_touches_windows(changed.patch, changed.path) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
         missing.append("**Tests**: the change touches Windows-only code. Say whether you built and ran it on Windows.")
 

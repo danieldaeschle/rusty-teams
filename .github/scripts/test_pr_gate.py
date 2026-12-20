@@ -224,14 +224,29 @@ class GateTests(unittest.TestCase):
             ' #[cfg_attr(\n     // A comment before the predicate.\n+    target_os = "windows",\n     allow(dead_code)\n )]',
             '+#[cfg(all(not(any(test, feature = "x")), target_os = "windows"))]',
             '+#[cfg(any(target_os = "windows",))]',
-            '+[target."cfg(windows)".dependencies]',
-            "+[target.'cfg(windows)'.dependencies]",
+            '+const QUOTE: char = \'"\';\n+#[cfg(windows)]\n+const NAME: &str = "example";',
+            "+fn borrow<'a>(s: &'a str) {}\n+#[cfg(windows)]",
         ):
             with self.subTest(line=line):
                 changed = ChangedFile("crates/app/src/main.rs", 1, 0, line)
                 self.assertEqual(
                     missing_keys(make(body=body, files=[changed])), ["Tests"]
                 )
+
+    def test_cargo_target_conditions_need_windows_note(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        for line in (
+            '+[target."cfg(windows)".dependencies]',
+            "+[target.'cfg(windows)'.dependencies]",
+            '+[ "target" . "cfg(windows)" . dependencies ]',
+        ):
+            with self.subTest(line=line):
+                changed = ChangedFile("crates/app/Cargo.toml", 1, 0, line)
+                self.assertEqual(missing_keys(make(body=body, files=[changed])), ["Tests"])
+        changed = ChangedFile(
+            "crates/app/src/main.rs", 3, 0, '+const RAW: &str = r#"\n+[target."cfg(windows)".dependencies]\n+"#;',
+        )
+        self.assertEqual(check(make(body=body, files=[changed])), [])
 
     def test_other_conditions_do_not_need_windows_note(self):
         body = GOOD_BODY.replace("Not run: Windows.", "")
