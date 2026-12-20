@@ -674,7 +674,7 @@ impl ConversationView {
             self.current.as_ref().map(|current| &current.selection),
             Some(Selection::Chat(_))
         );
-        let post = !in_chat && record.reply_to_id.is_none();
+        let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
         let edit = EditPreview {
             message_id: record.message_id.clone(),
             excerpt: reply_excerpt(&record),

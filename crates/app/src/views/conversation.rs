@@ -3391,6 +3391,7 @@ mod tests {
             .unwrap();
         post.sender_id = Some(crate::demo::DEMO_USER_ID.into());
         post.reply_to_id = None;
+        post.subject = Some("Standup notes".into());
         post.body_html = r#"<p>Ask <at id="0">Ada</at> in <at id="1">General</at></p>"#.into();
         post.mentions_json = r#"[
             {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
@@ -3398,6 +3399,7 @@ mod tests {
         ]"#
         .into();
         store.upsert_messages(&[post]).unwrap();
+        let saved_store = store.clone();
 
         let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
         let _subscription = cx.update(|cx| {
@@ -3440,6 +3442,17 @@ mod tests {
         let outgoing = submitted
             .take()
             .expect("channel meeting post edit submitted");
+        assert!(!outgoing.edit.as_ref().unwrap().post);
+        assert_eq!(
+            saved_store
+                .messages_by_id(channel, &["meet-1".into()])
+                .unwrap()
+                .remove("meet-1")
+                .unwrap()
+                .subject
+                .as_deref(),
+            Some("Standup notes")
+        );
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
