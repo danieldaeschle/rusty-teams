@@ -56,12 +56,25 @@ pub(super) async fn promote_escalation(
     // A successful escalation clears deferred changes. On failure the direct peer still needs the stop.
     let another_offer_pending =
         s.next.is_some() || s.same_peer.is_some() || s.glare_resend.is_some();
-    if !start_camera
-        && take_share_stop_retry(&mut s.deferred_changes, another_offer_pending)
-        && s.negotiator.path() == MediaPath::Direct
-        && !s.local_video.sharing()
+    let retry_dispatch = s
+        .share_stop_dispatch_retry
+        .is_some_and(|at| at <= Instant::now());
+    if s.local_video.sharing() {
+        s.deferred_changes
+            .retain(|change| *change != Change::Share(false));
+        s.share_stop_dispatch_retry = None;
+    } else if s.negotiator.path() == MediaPath::Direct
+        && !start_camera
+        && !another_offer_pending
+        && (retry_dispatch || s.deferred_changes.contains(&Change::Share(false)))
+        && !control.camera_start_waits()
     {
-        commands::offer_share_stop(s, timeline).await;
+        take_share_stop_retry(&mut s.deferred_changes, false);
+        s.share_stop_dispatch_retry = None;
+        if !commands::try_offer_share_stop(s, timeline).await && !retry_dispatch {
+            // Retry a failed dispatch once. A submitted offer is settled by its own answer path.
+            s.share_stop_dispatch_retry = Some(Instant::now() + Duration::from_secs(1));
+        }
     }
     if start_camera {
         s.start_camera_pending = false;
@@ -109,7 +122,8 @@ pub(super) async fn promote_escalation(
             "new peer connection connected, old one dropped",
         );
         s.deferred_changes.clear();
-        s.negotiator.server_escalation_done();
+        s.share_stop_dispatch_retry = None;
+        s.negotiator.escalation_done();
         if s.is_meeting && s.local_hold {
             // Confirm the latest request on the replacement leg.
             s.meeting_hold.on_new_peer();
@@ -760,7 +774,8 @@ pub(super) async fn on_callback(
                             }
                         }
                         share_carry_failed(s, options, live, control, timeline);
-                        if s.layout == Layout::OneToOne {
+                        if s.layout == Layout::OneToOne && s.negotiator.path() != MediaPath::Direct
+                        {
                             s.start_camera_pending = false;
                             drop_local_media(&mut s.local_video, control);
                             // Its capture is gone: starting it later would capture

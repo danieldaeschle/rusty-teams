@@ -193,6 +193,10 @@ async fn offer_hold(
 }
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
+    try_offer_share_stop(s, timeline).await;
+}
+
+pub(super) async fn try_offer_share_stop(s: &mut DriveState, timeline: &Timeline) -> bool {
     match offer_same_peer(
         &s.current,
         s.local_video.share_mid(),
@@ -221,8 +225,12 @@ pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
             });
             s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
             s.same_peer_grace_until = None;
+            true
         }
-        Err(error) => timeline.record("share offer failed", error.to_string()),
+        Err(error) => {
+            timeline.record("share offer failed", error.to_string());
+            false
+        }
     }
 }
 
