@@ -775,6 +775,7 @@ impl AgentApi {
         cx: &mut Context<Self>,
     ) {
         if let mcp::UiEvent::RevisionRequested(revision) = &event {
+            self.revision_watchers.remove(&revision.conversation_id);
             forward_revision(revision, cx);
             self.watch_listening(revision.conversation_id.clone(), cx);
         }

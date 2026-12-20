@@ -1177,6 +1177,7 @@ fn seed_agent_access(store: &Store) {
         }],
         agent: Some("claude".to_owned()),
         session_id: Some("demo-session-1".to_owned()),
+        writer: None,
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,

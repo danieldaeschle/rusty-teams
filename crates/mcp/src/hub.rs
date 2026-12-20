@@ -2426,6 +2426,7 @@ mod tests {
                 }],
                 agent: None,
                 session_id: None,
+                writer: None,
                 created_at: now_millis(),
                 state: "sent".to_owned(),
                 resolved_at: None,
