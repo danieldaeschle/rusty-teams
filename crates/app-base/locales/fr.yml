@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Pas encore disponible sur Teams Free personnel : réaction non envoyée"
   personal_delete_unavailable: "Pas encore disponible sur Teams Free personnel : message non supprimé"
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
+  personal_library_download_unavailable: "Pas encore disponible sur Teams Free personnel : les téléchargements depuis la bibliothèque de fichiers ne sont pas pris en charge"
+  personal_link_download_unavailable: "Pas encore disponible sur Teams Free personnel : ce lien de fichier ne peut pas être téléchargé"
 settings:
   search:
     no_results: Aucun paramètre trouvé

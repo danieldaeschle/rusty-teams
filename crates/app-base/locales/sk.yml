@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: reakcia nebola odoslaná"
   personal_delete_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: správa nebola odstránená"
   personal_reply_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: možno odosielať iba obyčajné chatové správy"
+  personal_library_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: sťahovanie z knižnice súborov nie je podporované"
+  personal_link_download_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: tento odkaz na súbor nemožno stiahnuť"
 settings:
   search:
     no_results: Nenašli sa žiadne nastavenia
