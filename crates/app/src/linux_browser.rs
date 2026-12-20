@@ -227,13 +227,18 @@ impl BrowserHost {
     }
 
     /// Opens the managed browser for Microsoft sign-in when it is hidden.
-    /// `force` is the banner action: it may open the window again after the user closed it.
+    /// `force` is the banner action: it may open the window again after the user closed it,
+    /// and brings a window that is already open to the front.
     /// An automatic request opens it once and does not reopen a closed window.
     pub fn request_login_window(&self, force: bool) {
         let Some(browser) = self.browser() else {
             return;
         };
         let visible = browser.is_visible_managed();
+        if force && visible {
+            bring_login_window_forward(browser);
+            return;
+        }
         let busy = browser.is_busy();
         let current = self.login_launch();
         let Some(next) = login_launch_decision(current, visible, busy, force) else {
@@ -761,6 +766,30 @@ async fn open_login_window(browser: &browser::Browser) -> Result<(), browser::Br
         ));
     }
     Err(second)
+}
+
+/// The banner's Sign in while the window is open: it may be hidden behind other windows.
+fn bring_login_window_forward(browser: browser::Browser) {
+    app_base::runtime::handle().spawn(async move {
+        let pid = browser.show_login_window().await;
+        app_base::diagnostics::record(format!(
+            "browser_sign_in: bring the open window forward (pid {pid:?})"
+        ));
+        #[cfg(target_os = "macos")]
+        raise_browser_app(pid);
+    });
+}
+
+/// macOS keeps another app's window behind ours until that app is activated.
+#[cfg(target_os = "macos")]
+fn raise_browser_app(pid: Option<u32>) {
+    let Some(pid) = pid else {
+        return;
+    };
+    let raised = app_base::window_focus::activate_process(pid);
+    if !raised {
+        log::warn!("could not bring the sign-in browser to the front");
+    }
 }
 
 /// `Some(Opening)` means start the visible window. `None` means leave it alone.

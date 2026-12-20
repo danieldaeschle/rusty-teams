@@ -3360,6 +3360,70 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_short_newest_first_feed_does_not_follow_older_pages(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let start = store.messages(channel, None, 1).unwrap()[0].created_at;
+        // One long meeting fills the first database page but only one post
+        // on screen. Further pages contain enough posts to fill the viewport.
+        let records: Vec<_> = (0..super::CHANNEL_OPEN_LIMIT + 200)
+            .map(|i| store::MessageRecord {
+                conversation_id: channel.into(),
+                message_id: format!("post-{i}"),
+                reply_to_id: (i > 200).then(|| "post-200".into()),
+                sender_id: Some("user-demo".into()),
+                sender_name: Some("Demo".into()),
+                created_at: start + chrono::Duration::seconds(i as i64 + 1),
+                body_html: "<p>Message</p>".into(),
+                links_json: "[]".into(),
+                attachments_json: "[]".into(),
+                reactions_json: "[]".into(),
+                mentions_json: "[]".into(),
+                ..Default::default()
+            })
+            .collect();
+        store.upsert_messages(&records).unwrap();
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let render_pages = |cx: &mut TestAppContext| {
+            for _ in 0..6 {
+                cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                    .unwrap();
+            }
+            cx.update(|cx| view.read(cx).current.as_ref().unwrap().loaded_count)
+        };
+        let loaded = render_pages(cx);
+        cx.update(|cx| {
+            assert_eq!(
+                loaded,
+                super::CHANNEL_OPEN_LIMIT + super::OLDER_CACHED_ROWS,
+                "one older page fills the short viewport"
+            );
+            assert_eq!(view.read(cx).scroller.read(cx).top_item(), 0);
+            view.update(cx, |this, cx| {
+                this.scroll_messages(super::MessageScroll::Bottom, cx);
+            });
+        });
+        let after_scroll = render_pages(cx);
+        assert_eq!(
+            after_scroll,
+            loaded + super::OLDER_CACHED_ROWS,
+            "End should fetch one page without chasing the loader"
+        );
+    }
+
+    #[gpui_kit::test]
     fn channel_post_order_flips_rows_and_loader_position_on_change(cx: &mut TestAppContext) {
         use crate::chat_settings_actions::ChannelPostOrder;
 
