@@ -2475,6 +2475,7 @@ message_row:
   send_now: "立即发送"
 new_chat:
   group_name_placeholder: "群聊名称（可选）"
+  invite_email: "邀请 %{email}"
   name: "名称"
   new_group: "你与另外 %{count} 人的新群聊"
   no_messages: "还没有消息。打个招呼吧。"

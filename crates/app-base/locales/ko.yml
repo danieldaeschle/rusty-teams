@@ -2475,6 +2475,7 @@ message_row:
   send_now: "지금 보내기"
 new_chat:
   group_name_placeholder: "그룹 이름(선택 사항)"
+  invite_email: "%{email} 초대"
   name: "이름"
   new_group: "나와 %{count}명이 참여하는 새 그룹 채팅"
   no_messages: "아직 메시지가 없습니다. 인사를 나눠보세요."

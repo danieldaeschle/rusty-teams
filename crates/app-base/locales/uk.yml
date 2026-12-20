@@ -2475,6 +2475,7 @@ message_row:
   send_now: "Надіслати зараз"
 new_chat:
   group_name_placeholder: "Назва групи (необов’язково)"
+  invite_email: "Запросити %{email}"
   name: "Ім’я"
   new_group: "Новий груповий чат: ви та інші люди (%{count})"
   no_messages: "Повідомлень ще немає. Привітайтеся."

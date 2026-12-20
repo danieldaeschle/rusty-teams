@@ -2475,6 +2475,7 @@ message_row:
   send_now: "Wyślij teraz"
 new_chat:
   group_name_placeholder: "Nazwa grupy (opcjonalnie)"
+  invite_email: "Zaproś %{email}"
   name: "Nazwa"
   new_group: "Nowy czat grupowy z Tobą i innymi osobami (%{count})"
   no_messages: "Brak wiadomości. Przywitaj się."

@@ -35,6 +35,8 @@ const FIELD_PADDING: f32 = 8.;
 /// Below this width the input wraps under "To:" and the chips.
 pub const INPUT_MIN_WIDTH: f32 = 160.;
 const EMPTY_ICON_SIZE: f32 = 72.;
+/// Prefix of a meeting invite that is only an email address, not a directory user.
+const EMAIL_INVITE_PREFIX: &str = "email:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
@@ -172,6 +174,9 @@ pub fn composer_placeholder(chips: &[Pick], group_name: &str) -> String {
 }
 
 fn pick_detail(pick: &Pick) -> String {
+    if is_email_invite(pick) {
+        return String::new();
+    }
     match (&pick.mail, pick.organization.as_deref()) {
         (Some(mail), Some(organization)) if !organization.is_empty() => {
             format!("{mail} · {organization}")
@@ -180,6 +185,45 @@ fn pick_detail(pick: &Pick) -> String {
         (None, Some(organization)) if !organization.is_empty() => organization.to_owned(),
         _ => String::new(),
     }
+}
+
+fn is_email_invite(pick: &Pick) -> bool {
+    pick.user_id.starts_with(EMAIL_INVITE_PREFIX)
+}
+
+fn result_title(pick: &Pick) -> String {
+    if is_email_invite(pick) {
+        tr_with("new_chat.invite_email", &[("email", pick.name.as_str())])
+    } else {
+        pick.name.clone()
+    }
+}
+
+fn address_taken(email: &str, picks: &[Pick]) -> bool {
+    picks.iter().any(|pick| {
+        pick.mail
+            .as_deref()
+            .is_some_and(|mail| mail.eq_ignore_ascii_case(email))
+            || pick.name.eq_ignore_ascii_case(email)
+    })
+}
+
+/// Teams offers "Invite [email]" when the meeting field holds a full address that
+/// no directory hit already covers.
+pub fn email_invite_pick(query: &str, results: &[Pick], chosen: &[Pick]) -> Option<Pick> {
+    let email = query.trim();
+    if !teams_core::native::is_email_address(email) {
+        return None;
+    }
+    if address_taken(email, results) || address_taken(email, chosen) {
+        return None;
+    }
+    Some(Pick {
+        user_id: format!("{EMAIL_INVITE_PREFIX}{email}"),
+        name: email.to_owned(),
+        mail: Some(email.to_owned()),
+        organization: None,
+    })
 }
 
 fn pick_from_user(user: graph::User) -> Option<Pick> {
@@ -253,6 +297,7 @@ pub struct NewChatDraft {
     chips: Vec<Pick>,
     excluded: Vec<String>,
     form_field: bool,
+    allow_email_invite: bool,
     narrow: Option<NarrowField>,
     remote: Vec<Pick>,
     highlighted: usize,
@@ -285,6 +330,7 @@ impl NewChatDraft {
             chips: Vec::new(),
             excluded: Vec::new(),
             form_field: false,
+            allow_email_invite: false,
             narrow: None,
             remote: Vec::new(),
             highlighted: 0,
@@ -301,6 +347,12 @@ impl NewChatDraft {
     pub fn compact(mut self) -> Self {
         self.form_field = true;
         self.popup_open = false;
+        self
+    }
+
+    /// Meeting fields accept a full email that is not in the directory, as Teams does.
+    pub fn invite_by_email(mut self) -> Self {
+        self.allow_email_invite = true;
         self
     }
 
@@ -376,14 +428,20 @@ impl NewChatDraft {
             suggested.truncate(SUGGESTED_LIMIT);
             return suggested;
         }
-        search_results(
+        let mut found = search_results(
             without_excluded(people_in(&state.sidebar.chats, me, false), &self.excluded),
             without_excluded(self.remote.clone(), &self.excluded),
             &query,
             me,
             &self.chips,
             RESULT_LIMIT,
-        )
+        );
+        if self.allow_email_invite {
+            if let Some(invite) = email_invite_pick(&query, &found, &self.chips) {
+                found.push(invite);
+            }
+        }
+        found
     }
 
     fn popup_visible(&self, cx: &App) -> bool {
@@ -691,6 +749,7 @@ impl NewChatDraft {
         };
         let rows = results.into_iter().enumerate().map(|(index, pick)| {
             let detail = pick_detail(&pick);
+            let title = result_title(&pick);
             let chosen = pick.clone();
             h_flex()
                 .id(ElementId::Name(format!("new-chat-result-{index}").into()))
@@ -720,7 +779,7 @@ impl NewChatDraft {
                                 .truncate()
                                 .text_size(px(13.))
                                 .text_color(theme::text())
-                                .child(pick.name.clone()),
+                                .child(title),
                         )
                         .when(!detail.is_empty(), |column| {
                             column.child(
@@ -1036,8 +1095,8 @@ mod tests {
     use store::{ChatRecord, MemberRecord};
 
     use super::{
-        EnterAction, Pick, composer_placeholder, enter_action, merge_remote, pick_detail,
-        search_results, suggested_people,
+        EnterAction, Pick, composer_placeholder, email_invite_pick, enter_action, merge_remote,
+        pick_detail, result_title, search_results, suggested_people,
     };
     use crate::data::{Person, existing_one_on_one};
 
@@ -1148,6 +1207,26 @@ mod tests {
     }
 
     #[test]
+    fn a_full_unknown_email_can_be_invited() {
+        let invite = email_invite_pick(" Guest@Example.com ", &[], &[]).unwrap();
+        assert_eq!(invite.mail.as_deref(), Some("Guest@Example.com"));
+        assert_eq!(invite.name, "Guest@Example.com");
+        assert_eq!(pick_detail(&invite), "");
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(result_title(&invite), "Invite Guest@Example.com");
+    }
+
+    #[test]
+    fn an_email_already_in_the_results_or_chips_is_not_offered_again() {
+        let known = [pick("ann", "Ann", Some("ann@example.com"))];
+        assert!(email_invite_pick("ann@example.com", &known, &[]).is_none());
+        assert!(email_invite_pick("ANN@example.com", &[], &known).is_none());
+        assert!(email_invite_pick("not-an-email", &[], &[]).is_none());
+        assert!(email_invite_pick("ann@", &[], &[]).is_none());
+    }
+
+    #[test]
     fn existing_chat_is_found_only_for_one_on_one() {
         let chats = chats();
         let found = existing_one_on_one(&chats, Some(&me()), "ann").map(|chat| chat.id.as_str());
@@ -1194,6 +1273,13 @@ mod tests {
         use crate::app_state::{AppState, Mode};
 
         fn open(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<NewChatDraft>) {
+            open_with(cx, false)
+        }
+
+        fn open_with(
+            cx: &mut TestAppContext,
+            invite_by_email: bool,
+        ) -> (gpui_kit::AnyWindowHandle, Entity<NewChatDraft>) {
             cx.update(gpui_kit::init);
             let store = Arc::new(Store::open_in_memory().unwrap());
             crate::demo::seed(&store);
@@ -1210,7 +1296,14 @@ mod tests {
                     state
                 });
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| NewChatDraft::new(app, window, cx))
+                    cx.new(|cx| {
+                        let draft = NewChatDraft::new(app, window, cx);
+                        if invite_by_email {
+                            draft.invite_by_email()
+                        } else {
+                            draft
+                        }
+                    })
                 })
                 .unwrap()
             })
@@ -1240,6 +1333,48 @@ mod tests {
                 .unwrap();
             assert_eq!(names.0, ["Mara Lindqvist"]);
             assert_eq!(names.1, 0);
+        }
+
+        #[gpui_kit::test]
+        fn a_meeting_field_adds_an_unknown_email(cx: &mut TestAppContext) {
+            let (handle, draft) = open_with(cx, true);
+            let chips = cx
+                .update_window(handle, |_, window, cx| {
+                    draft.update(cx, |draft, cx| draft.focus_query(window, cx));
+                    window.render_frame(cx);
+                    window.input("guest@example.com", cx);
+                    window.render_frame(cx);
+                    window.press("enter", cx);
+                    window.render_frame(cx);
+                    draft
+                        .read(cx)
+                        .chips()
+                        .iter()
+                        .map(|chip| (chip.name.clone(), chip.mail.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            assert_eq!(
+                chips,
+                [("guest@example.com".into(), Some("guest@example.com".into()))]
+            );
+        }
+
+        #[gpui_kit::test]
+        fn a_new_chat_does_not_add_an_unknown_email(cx: &mut TestAppContext) {
+            let (handle, draft) = open_with(cx, false);
+            let count = cx
+                .update_window(handle, |_, window, cx| {
+                    draft.update(cx, |draft, cx| draft.focus_query(window, cx));
+                    window.render_frame(cx);
+                    window.input("guest@example.com", cx);
+                    window.render_frame(cx);
+                    window.press("enter", cx);
+                    window.render_frame(cx);
+                    draft.read(cx).chips().len()
+                })
+                .unwrap();
+            assert_eq!(count, 0);
         }
     }
 }
