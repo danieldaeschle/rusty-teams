@@ -1138,6 +1138,7 @@ impl SidebarView {
                 div()
                     .id(format!("chat-profile-avatar-{}", item.id))
                     .flex_none(),
+                &self.state,
                 user_id,
             )
             .child(avatar)

@@ -142,9 +142,13 @@ impl ConversationView {
                             None => avatar,
                         };
                         lead = Some(
-                            opens_profile_on_avatar(div().id("header-avatar").flex_none(), user_id)
-                                .child(avatar)
-                                .into_any_element(),
+                            opens_profile_on_avatar(
+                                div().id("header-avatar").flex_none(),
+                                &self.app,
+                                user_id,
+                            )
+                            .child(avatar)
+                            .into_any_element(),
                         );
                         subline = match (user_id, presence) {
                             (Some(id), Some(presence)) => {

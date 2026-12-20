@@ -189,8 +189,12 @@ fn member_row(
         .items_center()
         .hover(|element| element.bg(theme::popup_hover()))
         .child(
-            opens_profile_on_avatar(div().id(("chat-member-avatar", index)).flex_none(), user_id)
-                .child(avatar),
+            opens_profile_on_avatar(
+                div().id(("chat-member-avatar", index)).flex_none(),
+                app,
+                user_id,
+            )
+            .child(avatar),
         )
         .child(
             v_flex()

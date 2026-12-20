@@ -731,6 +731,7 @@ impl Render for Switcher {
                             div()
                                 .id(format!("switch-person-avatar-{}", person.user_id))
                                 .flex_none(),
+                            &self.app,
                             &person.user_id,
                         )
                         .child(person_avatar(

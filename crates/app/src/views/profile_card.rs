@@ -14,7 +14,7 @@ use super::avatar::{person_avatar, with_presence};
 use super::new_chat::Pick;
 use super::new_meeting_dialog::open_new_meeting_with;
 use super::widgets::icon;
-use crate::app_state::{AppHandle, AppState};
+use crate::app_state::{AppEvent, AppHandle, AppState};
 use crate::data::{Presence, PresenceKind, presence_kind_of};
 use crate::people::resolve_names;
 use crate::presence_follow::{notify_when_available, turn_off_notifications};
@@ -64,6 +64,7 @@ pub struct ProfileCard {
     /// The contact row copied last, shown with a check mark for a moment.
     copied: Option<usize>,
     _observation: Subscription,
+    _profile_opened: Option<Subscription>,
 }
 
 impl EventEmitter<ProfileCardEvent> for ProfileCard {}
@@ -102,17 +103,25 @@ pub fn opens_profile(element: Stateful<Div>, user_id: Option<&str>) -> Stateful<
     }
 }
 
-pub fn opens_profile_on_avatar(element: Stateful<Div>, user_id: Option<&str>) -> Stateful<Div> {
+pub fn opens_profile_on_avatar(
+    element: Stateful<Div>,
+    app: &Entity<AppState>,
+    user_id: Option<&str>,
+) -> Stateful<Div> {
     let Some(user_id) = user_id else {
         return element;
     };
-    opens_profile(previews_profile(element, user_id), Some(user_id))
+    opens_profile(previews_profile(element, app, user_id), Some(user_id))
 }
 
-pub fn previews_profile(element: Stateful<Div>, user_id: &str) -> Stateful<Div> {
-    let user_id = user_id.to_owned();
+pub fn previews_profile(
+    element: Stateful<Div>,
+    app: &Entity<AppState>,
+    user_id: &str,
+) -> Stateful<Div> {
+    let (app, user_id) = (app.clone(), user_id.to_owned());
     element.hoverable_tooltip(move |window, cx| {
-        let app = cx.global::<AppHandle>().0.clone();
+        let app = app.clone();
         app.update(cx, |state, cx| {
             state.request_profile(&user_id, false, cx);
             state.request_avatars(vec![user_id.clone()], cx);
@@ -142,6 +151,13 @@ impl ProfileCard {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         let observation = cx.observe(&app, |_, _, cx| cx.notify());
+        let profile_opened = anchor.is_none().then(|| {
+            cx.subscribe(&app, |this, _, event: &AppEvent, cx| {
+                if matches!(event, AppEvent::Profile) {
+                    this.close(cx);
+                }
+            })
+        });
         let selection_scope = TextSelectionScopeId::new();
         if anchor.is_some() {
             window.focus(&focus_handle, cx);
@@ -164,6 +180,7 @@ impl ProfileCard {
             selection_scope,
             copied: None,
             _observation: observation,
+            _profile_opened: profile_opened,
         }
     }
 

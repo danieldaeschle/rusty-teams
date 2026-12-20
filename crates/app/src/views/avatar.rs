@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 
+use crate::app_state::AppState;
 use crate::avatar_image::{AvatarPhoto, TEXTURE_MARGIN, device_span};
 use crate::card_state::BotIdentity;
 use crate::data::{AvatarState, Directory, Presence, PresenceKind};
@@ -362,6 +363,7 @@ pub fn team_avatar(
 
 pub fn member_stack(
     directory: &Directory,
+    app: &Entity<AppState>,
     faces: &[Face],
     total: usize,
     opens_profiles: bool,
@@ -376,6 +378,7 @@ pub fn member_stack(
         stack = stack.child(
             opens_profile_on_avatar(
                 div().id(ElementId::Name(format!("member-face-{index}").into())),
+                app,
                 face.user_id.as_deref().filter(|_| opens_profiles),
             )
             .when(index > 0, |element| element.ml(px(-OVERLAP)))

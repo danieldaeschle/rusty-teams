@@ -25,6 +25,7 @@ use super::toolbar_placement::{HoverChange, TimelineBounds, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
+use crate::app_state::AppState;
 use crate::card_state::BotIdentity;
 use crate::data::Directory;
 use crate::i18n::tr;
@@ -869,12 +870,13 @@ pub(super) fn delivery_note(
 fn others_row(
     row: &MessageRow,
     index: usize,
-    directory: &Directory,
+    app: &Entity<AppState>,
     bot: Option<&BotIdentity>,
     delivery: DeliveryActions,
     mut extras: BubbleExtras,
     cx: &App,
 ) -> Div {
+    let directory = &app.read(cx).directory;
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
@@ -939,6 +941,7 @@ fn others_row(
         .child(
             opens_profile_on_avatar(
                 div().id(ElementId::Name(format!("author-avatar-{index}").into())),
+                app,
                 profile_user.filter(|_| first),
             )
             .w(px(AVATAR_SIZE))
@@ -988,9 +991,10 @@ pub fn render_message_row(
     row: &MessageRow,
     index: usize,
     actions: RowActions,
-    directory: &Directory,
+    app: &Entity<AppState>,
     cx: &App,
 ) -> AnyElement {
+    let directory = &app.read(cx).directory;
     if let Some(call) = &row.call {
         let selecting = actions.select.is_some();
         let card = call_card_row(row, call, index, directory, actions.call);
@@ -1061,7 +1065,7 @@ pub fn render_message_row(
     let body = if own {
         own_row(row, index, directory, delivery, extras, cx)
     } else {
-        others_row(row, index, directory, bot.as_ref(), delivery, extras, cx)
+        others_row(row, index, app, bot.as_ref(), delivery, extras, cx)
     };
     let body = match appear_kind.filter(|_| !cx.reduce_motion()) {
         Some(kind) => appear(body, &row.key, kind).into_any_element(),
