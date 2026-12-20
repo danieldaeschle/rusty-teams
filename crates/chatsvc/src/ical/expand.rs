@@ -1,4 +1,4 @@
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDateTime, Offset, TimeZone, Utc};
 use rrule::{RRuleSet, Tz};
 
 use super::parse::ParsedEvent;
@@ -63,17 +63,10 @@ fn occurrence_starts(
 ) -> Vec<DateTime<Utc>> {
     let mut starts = Vec::new();
     if let Some(rrule) = &master.rrule {
-        let dtstart = master.start.format("%Y%m%dT%H%M%SZ").to_string();
-        let set_text = format!("DTSTART:{dtstart}\nRRULE:{rrule}");
-        if let Ok(set) = set_text.parse::<RRuleSet>() {
-            let after = Tz::UTC
-                .from_utc_datetime(&(window_start - chrono::Duration::seconds(1)).naive_utc());
-            let before = Tz::UTC.from_utc_datetime(&window_end.naive_utc());
-            let limited = set.after(after).before(before);
-            for dt in limited.all(512).dates {
-                starts.push(Utc.from_utc_datetime(&dt.naive_utc()));
-            }
-        }
+        starts = match master.start_zone {
+            Some(zone) => zoned_rule_starts(master, zone, rrule, window_start, window_end),
+            None => utc_rule_starts(master.start, rrule, window_start, window_end),
+        };
     } else if master.start < window_end && master.end > window_start {
         starts.push(master.start);
     }
@@ -93,9 +86,151 @@ fn occurrence_starts(
     starts
 }
 
+/// Starts of a series without a zone, expanded in UTC.
+fn utc_rule_starts(
+    start: DateTime<Utc>,
+    rrule: &str,
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+) -> Vec<DateTime<Utc>> {
+    rule_dates(start, rrule, window_start, window_end, MAX_OCCURRENCES)
+}
+
+/// Most occurrences of one series in a window.
+const MAX_OCCURRENCES: u16 = 512;
+
+/// Up to `limit` dates of `DTSTART:start` + `rrule` in `[window_start, window_end)`, in UTC.
+fn rule_dates(
+    start: DateTime<Utc>,
+    rrule: &str,
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+    limit: u16,
+) -> Vec<DateTime<Utc>> {
+    let text = format!("DTSTART:{}\nRRULE:{rrule}", start.format("%Y%m%dT%H%M%SZ"));
+    let Ok(set) = text.parse::<RRuleSet>() else {
+        return Vec::new();
+    };
+    // rrule's bounds are inclusive and the window is half-open, so the upper bound is the last
+    // nanosecond before its end (a whole second earlier would drop a date in a fractional end).
+    let after = Tz::UTC.from_utc_datetime(&window_start.naive_utc());
+    let before = Tz::UTC.from_utc_datetime(&(window_end - Duration::nanoseconds(1)).naive_utc());
+    set.after(after)
+        .before(before)
+        .all(limit)
+        .dates
+        .into_iter()
+        .map(|date| Utc.from_utc_datetime(&date.naive_utc()))
+        .collect()
+}
+
+/// Starts of a series with a DTSTART zone, which repeats on that zone's wall clock across DST
+/// changes. rrule expands the local times as if they were UTC, so a time the clocks repeat or
+/// skip never drops an occurrence; each local time then becomes an instant in the zone.
+fn zoned_rule_starts(
+    master: &ParsedEvent,
+    zone: chrono_tz::Tz,
+    rrule: &str,
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+) -> Vec<DateTime<Utc>> {
+    let local_start = master.start.with_timezone(&zone).naive_local();
+    // UNTIL is an instant. Its wall-clock time is only a loose bound (the clocks may be turned
+    // back before it), so the expansion runs a day past it and the instant is checked below.
+    let mut until = None;
+    let rrule = rrule
+        .split(';')
+        .map(|part| match utc_until(part) {
+            Some((key, instant)) => {
+                until = Some(instant);
+                let loose = instant.with_timezone(&zone).naive_local() + Duration::days(1);
+                format!("{key}={}", loose.format("%Y%m%dT%H%M%SZ"))
+            }
+            None => part.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(";");
+    // The window is in instants and the expansion in local times. An occurrence at instant `t`
+    // sits at `t` plus the zone's offset there, or the offset of the day before when its time
+    // is skipped, so the local window spans the window shifted by the smallest and largest
+    // offsets in effect from a day before it to its end; that also covers a zone moving across
+    // the date line. Only the occurrences whose instant falls inside the window are kept, and
+    // only then is the cap applied, so the margin cannot use it up.
+    let (earliest, latest) = offset_range(zone, window_start - Duration::days(1), window_end);
+    let mut starts: Vec<_> = rule_dates(
+        Utc.from_utc_datetime(&local_start),
+        &rrule,
+        window_start + earliest,
+        window_end + latest + Duration::seconds(1),
+        MAX_OCCURRENCES * 4,
+    )
+    .into_iter()
+    .filter_map(|local| wall_clock_instant(zone, local.naive_utc()))
+    .filter(|start| *start >= window_start && *start < window_end)
+    .filter(|start| until.is_none_or(|until| *start <= until))
+    .collect();
+    // A skipped local time and a real one can land on the same instant.
+    starts.sort();
+    starts.dedup();
+    starts.truncate(usize::from(MAX_OCCURRENCES));
+    starts
+}
+
+/// Most offset samples taken across a window; a longer window is sampled more sparsely.
+const MAX_OFFSET_SAMPLES: i32 = 10_000;
+
+/// The smallest and largest offsets of `zone` from `from` to `to`, sampled hourly (more
+/// sparsely past `MAX_OFFSET_SAMPLES` hours) and at both ends, so any offset in effect for an
+/// hour or more is seen.
+fn offset_range(
+    zone: chrono_tz::Tz,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> (Duration, Duration) {
+    let offset = |instant: DateTime<Utc>| {
+        let offset = zone.offset_from_utc_datetime(&instant.naive_utc()).fix();
+        Duration::seconds(offset.local_minus_utc().into())
+    };
+    let step = ((to - from) / MAX_OFFSET_SAMPLES).max(Duration::hours(1));
+    let (mut earliest, mut latest) = (offset(to), offset(to));
+    let mut at = from;
+    while at < to {
+        let here = offset(at);
+        earliest = earliest.min(here);
+        latest = latest.max(here);
+        at += step;
+    }
+    (earliest, latest)
+}
+
+/// An `UNTIL=…Z` rule part as its key and instant; `None` for any other part.
+fn utc_until(part: &str) -> Option<(&str, DateTime<Utc>)> {
+    let (key, value) = part.split_once('=')?;
+    if !key.eq_ignore_ascii_case("UNTIL") {
+        return None;
+    }
+    let until = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%SZ").ok()?;
+    Some((key, Utc.from_utc_datetime(&until)))
+}
+
+/// A wall-clock time in `zone`: the earlier instant when the clocks repeat it, and the offset
+/// from before the gap when they skip it (RFC 5545 3.3.5).
+fn wall_clock_instant(zone: chrono_tz::Tz, local: NaiveDateTime) -> Option<DateTime<Utc>> {
+    if let Some(instant) = zone.from_local_datetime(&local).earliest() {
+        return Some(instant.with_timezone(&Utc));
+    }
+    let before_gap = zone
+        .from_local_datetime(&(local - Duration::days(1)))
+        .earliest()?
+        .offset()
+        .fix();
+    Some(Utc.from_utc_datetime(&(local - before_gap)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ical::parse_calendar;
 
     fn master_weekly() -> ParsedEvent {
         ParsedEvent {
@@ -103,6 +238,7 @@ mod tests {
             href_hint: None,
             summary: "Standup".into(),
             start: Utc.with_ymd_and_hms(2025, 12, 1, 9, 0, 0).unwrap(),
+            start_zone: None,
             end: Utc.with_ymd_and_hms(2025, 12, 1, 9, 30, 0).unwrap(),
             all_day: false,
             cancelled: false,
@@ -154,5 +290,179 @@ mod tests {
         assert!(!expanded.iter().any(|e| {
             e.summary == "Standup" && e.start == Utc.with_ymd_and_hms(2026, 1, 12, 9, 0, 0).unwrap()
         }));
+    }
+
+    #[test]
+    fn a_zoned_series_keeps_its_local_time_after_the_clocks_change() {
+        // 10:00 in Berlin every Monday: 08:00 UTC in summer, 09:00 UTC in winter.
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:weekly\r\nSUMMARY:Standup\r\nDTSTART;TZID=Europe/Berlin:20261019T100000\r\nDTEND;TZID=Europe/Berlin:20261019T103000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let window_start = Utc.with_ymd_and_hms(2026, 10, 19, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 11, 3, 0, 0, 0).unwrap();
+        let starts: Vec<_> = expand_events(parse_calendar(ics), window_start, window_end)
+            .iter()
+            .map(|event| event.start)
+            .collect();
+        assert_eq!(
+            starts,
+            vec![
+                Utc.with_ymd_and_hms(2026, 10, 19, 8, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 10, 26, 9, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 11, 2, 9, 0, 0).unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_zoned_series_repeats_on_its_local_weekday() {
+        // 00:30 on Mondays in Berlin is 23:30 UTC on Sundays.
+        let ics = "BEGIN:VEVENT\nUID:late\nSUMMARY:Night shift\nDTSTART;TZID=Europe/Berlin:20261207T003000\nDTEND;TZID=Europe/Berlin:20261207T013000\nRRULE:FREQ=WEEKLY;BYDAY=MO\nEND:VEVENT\n";
+        let window_start = Utc.with_ymd_and_hms(2026, 12, 6, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 12, 15, 0, 0, 0).unwrap();
+        let starts: Vec<_> = expand_events(parse_calendar(ics), window_start, window_end)
+            .iter()
+            .map(|event| event.start)
+            .collect();
+        assert_eq!(
+            starts,
+            vec![
+                Utc.with_ymd_and_hms(2026, 12, 6, 23, 30, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 12, 13, 23, 30, 0).unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_zoned_series_starting_in_the_repeated_hour_still_expands() {
+        // 02:30 happens twice in Berlin on 25 October 2026.
+        let ics = "BEGIN:VEVENT\nUID:daily\nSUMMARY:Backup\nDTSTART;TZID=Europe/Berlin:20261025T023000\nDTEND;TZID=Europe/Berlin:20261025T030000\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\n";
+        let window_start = Utc.with_ymd_and_hms(2026, 10, 24, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).unwrap();
+        let expanded = expand_events(parse_calendar(ics), window_start, window_end);
+        assert_eq!(expanded.len(), 3);
+    }
+
+    #[test]
+    fn a_zoned_series_keeps_a_day_whose_local_time_repeats() {
+        // In the Azores the clocks go back at local midnight on 25 October 2026, so 00:30
+        // happens twice that day; the daily series still has that occurrence, the first one.
+        let ics = "BEGIN:VEVENT\nUID:daily\nSUMMARY:Night\nDTSTART;TZID=Atlantic/Azores:20261024T003000\nDTEND;TZID=Atlantic/Azores:20261024T010000\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\n";
+        let window_start = Utc.with_ymd_and_hms(2026, 10, 23, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 10, 30, 0, 0, 0).unwrap();
+        let starts: Vec<_> = expand_events(parse_calendar(ics), window_start, window_end)
+            .iter()
+            .map(|event| event.start)
+            .collect();
+        assert_eq!(
+            starts,
+            vec![
+                Utc.with_ymd_and_hms(2026, 10, 24, 0, 30, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 10, 25, 0, 30, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 10, 26, 1, 30, 0).unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_zoned_series_ends_at_its_utc_until() {
+        // UNTIL is an instant: 09:00Z on 2 November is 10:00 in Berlin, the last start.
+        let ics = "BEGIN:VEVENT\nUID:weekly\nSUMMARY:Standup\nDTSTART;TZID=Europe/Berlin:20261019T100000\nDTEND;TZID=Europe/Berlin:20261019T103000\nRRULE:FREQ=WEEKLY;UNTIL=20261102T090000Z\nEND:VEVENT\n";
+        let window_start = Utc.with_ymd_and_hms(2026, 10, 19, 0, 0, 0).unwrap();
+        let window_end = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let expanded = expand_events(parse_calendar(ics), window_start, window_end);
+        assert_eq!(expanded.len(), 3);
+        assert_eq!(
+            expanded.last().unwrap().start,
+            Utc.with_ymd_and_hms(2026, 11, 2, 9, 0, 0).unwrap()
+        );
+    }
+
+    fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap()
+    }
+
+    #[test]
+    fn a_zoned_series_keeps_a_day_before_its_until_when_the_clocks_go_back() {
+        // 02:30 on 25 Oct is 00:30Z (CEST), before UNTIL 01:00Z, though 01:00Z is 02:00 CET.
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20261024T023000\nDTEND;TZID=Europe/Berlin:20261024T030000\nRRULE:FREQ=DAILY;UNTIL=20261025T010000Z\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        let starts = occurrence_starts(master, utc(2026, 10, 20, 0, 0), utc(2026, 11, 1, 0, 0));
+        assert_eq!(
+            starts,
+            vec![utc(2026, 10, 24, 0, 30), utc(2026, 10, 25, 0, 30)]
+        );
+    }
+
+    #[test]
+    fn a_frequent_zoned_series_fills_the_window() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20260101T000000\nDTEND;TZID=Europe/Berlin:20260101T000100\nRRULE:FREQ=MINUTELY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        let starts = occurrence_starts(master, utc(2026, 6, 10, 12, 0), utc(2026, 6, 10, 13, 0));
+        assert_eq!(starts.len(), 60);
+        assert_eq!(starts[0], utc(2026, 6, 10, 12, 0));
+    }
+
+    #[test]
+    fn a_frequent_zoned_series_counts_each_instant_once_across_the_skipped_hour() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20260101T000000\nDTEND;TZID=Europe/Berlin:20260101T000100\nRRULE:FREQ=MINUTELY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        // 00:00Z to 09:00Z on 29 March: 540 distinct minutes, more than the cap.
+        let starts = occurrence_starts(master, utc(2026, 3, 29, 0, 0), utc(2026, 3, 29, 9, 0));
+        assert_eq!(starts.len(), 512);
+        assert!(starts.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(starts[511], utc(2026, 3, 29, 8, 31));
+    }
+
+    #[test]
+    fn a_zoned_series_keeps_its_day_when_the_zone_skips_it_across_the_date_line() {
+        // Samoa skipped Friday 30 December 2011; its 10:00 is read with the offset from
+        // before the jump (-10:00), so it lands at 20:00Z inside the window.
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Pacific/Apia:20111223T100000\nDTEND;TZID=Pacific/Apia:20111223T110000\nRRULE:FREQ=WEEKLY;BYDAY=FR\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        let starts = occurrence_starts(master, utc(2011, 12, 30, 18, 0), utc(2011, 12, 31, 0, 0));
+        assert_eq!(starts, vec![utc(2011, 12, 30, 20, 0)]);
+    }
+
+    #[test]
+    fn a_series_without_a_zone_stays_inside_the_half_open_window() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\nDTEND:20260101T093000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        // The window ends exactly at the 6 January occurrence and starts a second after the
+        // 2 January one, so neither belongs to it.
+        let starts = occurrence_starts(
+            master,
+            utc(2026, 1, 2, 9, 0) + Duration::seconds(1),
+            utc(2026, 1, 6, 9, 0),
+        );
+        assert_eq!(
+            starts,
+            vec![
+                utc(2026, 1, 3, 9, 0),
+                utc(2026, 1, 4, 9, 0),
+                utc(2026, 1, 5, 9, 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_series_keeps_a_start_just_before_a_fractional_window_end() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\nDTEND:20260101T093000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        let end = utc(2026, 1, 6, 9, 0) + Duration::milliseconds(500);
+        let starts = occurrence_starts(master, utc(2026, 1, 5, 12, 0), end);
+        assert_eq!(starts, vec![utc(2026, 1, 6, 9, 0)]);
+    }
+
+    #[test]
+    fn a_zoned_series_follows_an_offset_that_starts_and_ends_inside_the_window() {
+        // Casablanca moves from +01 to +00 on 15 February 2026 and back on 22 March; the window
+        // starts and ends on +01, so the +00 weeks lie only inside it.
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Africa/Casablanca:20260201T120000\nDTEND;TZID=Africa/Casablanca:20260201T130000\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
+        let master = &parse_calendar(ics)[0];
+        let starts = occurrence_starts(master, utc(2026, 2, 14, 0, 0), utc(2026, 3, 25, 0, 0));
+        assert_eq!(starts.len(), 39);
+        assert_eq!(starts[0], utc(2026, 2, 14, 11, 0));
+        assert_eq!(starts[1], utc(2026, 2, 15, 12, 0));
+        assert_eq!(starts[35], utc(2026, 3, 21, 12, 0));
+        assert_eq!(starts[36], utc(2026, 3, 22, 11, 0));
     }
 }

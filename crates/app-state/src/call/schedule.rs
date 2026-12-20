@@ -415,6 +415,8 @@ impl AppState {
     }
 
     pub fn request_calendar_event_peek(&mut self, event: CalendarEvent, cx: &mut Context<Self>) {
+        // A card the user opens wins over one still waiting from Activity.
+        self.calendar_week.drop_peek_target();
         self.calendar_event_peek_request = Some(event);
         cx.emit(crate::app_state::AppEvent::CalendarEventPeek);
         cx.notify();

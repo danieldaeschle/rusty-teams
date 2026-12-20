@@ -331,6 +331,8 @@ fn open_meeting_form(
     window: &mut Window,
     cx: &mut App,
 ) {
+    // A card still waiting from Activity must not pop up over the new meeting.
+    state.update(cx, |state, _| state.drop_calendar_event_peek_target());
     let form = cx.new(|cx| MeetingForm::new(state, when, window, cx));
     if !people.is_empty() {
         let draft = form.read(cx).people.clone();

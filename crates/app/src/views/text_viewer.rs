@@ -196,7 +196,7 @@ pub(super) fn too_large_text(max_bytes: u64) -> String {
 
 /// Cuts `text` into lines, with the `highlights` that fall inside each, rebased to the line.
 /// Highlights must be in order, as the highlighter returns them.
-fn split_lines<T: Clone>(
+pub(super) fn split_lines<T: Clone>(
     text: &str,
     highlights: &[(Range<usize>, T)],
 ) -> Vec<(String, Vec<(Range<usize>, T)>)> {

@@ -309,6 +309,7 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         SetShareSound(on) => ("share", format!("sound {}", on_off(*on))),
         SetShareMotion(on) => ("share", format!("motion {}", on_off(*on))),
         SetShareStandout(on) => ("share", format!("standout {}", on_off(*on))),
+        HoldForSwitch => ("hold", "hold for meeting switch".to_owned()),
         Hold(on) => ("hold", (if *on { "hold" } else { "resume" }).to_owned()),
         Transfer { target, replaces } => {
             let way = if replaces.is_some() {

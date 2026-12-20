@@ -621,6 +621,18 @@ async fn drive(
             setup::DriveStep::Stay => {}
         }
         recovery.observe_leg(session.keep_alive_link.as_deref());
+        if session.meeting_hold.requested.is_some()
+            && session.remote_set
+            && session.same_peer.is_none()
+            && session.glare_resend.is_none()
+            && session.next.is_none()
+            && !session.restart_requested
+            && let setup::DriveStep::Stop =
+                commands::sync_meeting_hold(&mut session, options, live, control, timeline, state)
+                    .await
+        {
+            break;
+        }
         let next_peer_deadline = session.next.as_ref().and_then(|pending| pending.deadline);
         let glare_at = session.glare_resend.as_ref().map(|resend| resend.at);
         let remote_set = session.remote_set;
@@ -1806,6 +1818,30 @@ mod tests {
         assert!(!mic.enabled());
         assert_eq!(peers[1].0.signaling_state(), SignalingState::HaveLocalOffer);
         peers[1].0.close();
+    }
+
+    #[tokio::test]
+    async fn the_opus_send_quality_of_an_incoming_call_stays_out_of_our_answer() {
+        let offer =
+            from_teams_offer(include_str!("../../tests/fixtures/teams_p2p_offer.sdp")).unwrap();
+        let opus = offer
+            .browser_sdp
+            .lines()
+            .find(|line| line.starts_with("a=fmtp:102 "))
+            .unwrap();
+        assert!(opus.contains("maxaveragebitrate=48000") && opus.contains("useinbandfec=1"));
+        assert!(opus.contains("maxplaybackrate=16000"), "Teams' own limit");
+
+        let peer = devices::shared_factory()
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        peer.set_remote_description(parse_sdp(&offer.browser_sdp, SdpType::Offer).unwrap())
+            .await
+            .unwrap();
+        let answer = peer.create_answer(AnswerOptions::default()).await.unwrap();
+        peer.close();
+        assert!(answer.to_string().contains(" opus/48000/2"));
+        assert!(!answer.to_string().contains("maxaveragebitrate"));
     }
 
     #[tokio::test]

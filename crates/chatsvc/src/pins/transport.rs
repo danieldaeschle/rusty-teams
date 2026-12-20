@@ -31,6 +31,9 @@ impl SessionTransport {
 
 impl CsaTransport for SessionTransport {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
+        let request = crate::endpoints::resolve(&self.session)
+            .await
+            .rewrite_request(request);
         let mut answers = self.session.batch(&[request], &self.scope).await?;
         Ok(answers.remove(0))
     }
@@ -98,6 +101,9 @@ pub fn skype_fetch_answer(answer: Value) -> ApiResponse {
 
 impl CsaTransport for SkypeTokenTransport {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
+        let request = crate::endpoints::resolve(&self.session)
+            .await
+            .rewrite_request(request);
         if !may_carry_credentials(&request.url) {
             return Err(Error::UnexpectedAnswer(format!(
                 "refusing skype token request to {}",

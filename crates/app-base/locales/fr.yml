@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
+    color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
     theme: Thème
     theme_detail: Le thème de Teams
+    theme_detail_locked_light: Ce jeu de couleurs est toujours clair. Le contraste élevé s’applique toujours
+    theme_detail_locked_dark: Ce jeu de couleurs est toujours sombre. Le contraste élevé s’applique toujours
     theme_follow_os: "Suivre le thème du système d'exploitation"
     theme_light: Clair
     theme_dark: Sombre
     theme_high_contrast: Contraste élevé
+    font: Police
+    font_detail: Police de Rusty Teams
+    font_teams: Police Teams
+    font_system: Police système
     language:
       title: Langue
       detail: Langue de Rusty Teams et de l'interface
@@ -487,6 +494,7 @@ quit:
   always_ask: Toujours demander avant de quitter
   hang_up_and_quit: Raccrocher et quitter
 tray:
+  back_to_meeting: Revenir à la réunion
   open: Ouvrir
   quit: Quitter
   do_not_disturb: Ne pas déranger
@@ -639,6 +647,7 @@ calls:
     moving_main: "Retour à la réunion principale en cours…"
     moving_room: "Déplacement vers %{room} en cours…"
     service_unreachable: "Impossible de joindre le service d'appels Teams. Vérifiez votre connexion et réessayez."
+    sign_in_needed: "Microsoft vous demande de vous reconnecter avant de pouvoir utiliser les appels et les réunions."
     captions_no_chat: "Cet appel n'a pas de conversation pour les sous-titres et l'enregistrement"
     mic_default_fallback: "Le micro choisi n'a pas pu être capturé pendant le partage du son, le micro par défaut est utilisé"
     mic_unavailable_sharing: "Le micro n'a pas pu être capturé pendant le partage du son, les autres participants ne vous entendent pas"
@@ -1287,6 +1296,11 @@ status:
   clear_after: "Effacer le message d'état après"
   show_when_messaged: Afficher quand des personnes m'écrivent
   clear_message: Effacer le message
+downloads:
+  title: "Téléchargements"
+  empty: "Les fichiers des chats et des canaux que vous téléchargez apparaissent ici."
+  show_in_folder: "Afficher dans le dossier"
+  failed: "Échec de l’enregistrement : %{reason}"
 status_menu:
   guest_org: "%{name} (Invité)"
   org_sign_in: Un problème est survenu avec cette organisation. Changez de compte pour en savoir plus.
@@ -1632,6 +1646,8 @@ conversation:
     load_post_failed: "Impossible de charger la publication : %{error}"
     load_replies_failed: "Impossible de charger toutes les réponses : %{error}"
     message_not_found: "Message introuvable"
+    link_unreadable: "Ce lien n'ouvre pas un message Teams"
+    link_other_org: "Ce message est dans %{name}. Passez à %{name} et ouvrez à nouveau le lien"
     no_access: "Aucun accès à cette conversation"
     not_connected: "non connecté"
     posted_without_banner: "Publication envoyée, mais Teams n'a pas pris en compte la bannière."
@@ -1800,7 +1816,10 @@ composer:
     style_heading_2: "Titre 2"
     style_heading_3: "Titre 3"
   mention:
+    add_someone: "Ajouter quelqu'un à la conversation"
     channel: "Canal"
+    everyone: "Avertir tous les membres de la conversation"
+    suggestions: "Suggestions"
     tag: "Balise"
     team: "Équipe"
   plus:
@@ -2325,6 +2344,7 @@ attachments:
   limit_one: "%{max} pièces jointes maximum par message. 1 fichier n'a pas été ajouté."
   loading_image: "Chargement de l'image"
   not_shared: "Votre organisation n'autorise pas le partage avec cette conversation. Les personnes concernées devront peut-être demander l'accès."
+  files_external: Impossible d'envoyer des fichiers dans les conversations avec des personnes extérieures à votre organisation.
   read_failed: "Impossible de lire %{name}."
   reading: "Lecture…"
   sent_as_file: "%{size}, envoyé en tant que fichier"

@@ -26,6 +26,8 @@ from typing import Any
 
 COMMENT_MARKER = "<!-- triage -->"
 LABEL_NEEDS_INFO = "status: needs info"
+# Authors whose issues never get a needs-info request.
+MAINTAINER_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 DEFAULT_REPOSITORY = "danieldaeschle/rusty-teams"
 
 SCOPE_AREA = {
@@ -301,11 +303,6 @@ def linux_facts(environment: Environment) -> tuple[list[str], list[str], list[st
     return distros, desktops, sessions
 
 
-def pr_kind_label(title: str) -> str | None:
-    kind = re.split(r"[(:!]", title, maxsplit=1)[0].strip().lower()
-    return {"fix": "bug", "feat": "enhancement", "docs": "documentation"}.get(kind)
-
-
 def decide(
     title: str,
     body: str,
@@ -317,19 +314,19 @@ def decide(
     opened: bool = True,
     current_type: str | None = None,
     asked: bool = False,
+    maintainer: bool = False,
 ) -> Decision:
     """`known` is every label in the repository. `asked` is true when this script's
-    needs-info comment is already on the issue."""
+    needs-info comment is already on the issue. `maintainer` is true when the author owns
+    the repository or works on it: their issues describe a found problem, not a report
+    that needs the reporter's setup, so they get no needs-info request."""
     files = files or []
     environment = environment_of(title, body or "", title_only=is_pull_request)
     decision = Decision()
     add: list[str] = []
 
-    if is_pull_request:
-        kind_label = pr_kind_label(title)
-        if kind_label:
-            add.append(kind_label)
-    elif opened and not current_type:
+    # A pull request gets no kind label: its title type (fix, feat, docs) already says it.
+    if not is_pull_request and opened and not current_type:
         decision.issue_type = issue_kind(title)
         if decision.issue_type:
             decision.remove.extend(label for label in ("bug", "enhancement") if label in labels)
@@ -360,7 +357,7 @@ def decide(
     issue_type = current_type or issue_kind(title)
     is_bug = not is_pull_request and (issue_type == "Bug" or (not issue_type and "bug" in labels))
     # An edit never starts a new request: the issue may have been triaged without one.
-    if is_bug and (opened or asked):
+    if is_bug and not maintainer and (opened or asked):
         missing = []
         if not version:
             missing.append("app")
@@ -519,6 +516,7 @@ def load(github: GitHub, number: int, is_pull_request: bool, opened: bool) -> tu
         opened=opened,
         current_type=(raw.get("type") or {}).get("name"),
         asked=any(is_request(comment) for comment in comments),
+        maintainer=raw.get("author_association") in MAINTAINER_ASSOCIATIONS,
     )
     return raw, comments, decision
 

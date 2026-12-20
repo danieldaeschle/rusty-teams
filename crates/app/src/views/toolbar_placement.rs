@@ -62,6 +62,22 @@ fn toolbar_offset(anchor: Bounds<Pixels>, viewport: Option<Bounds<Pixels>>) -> P
     }
 }
 
+fn toolbar_horizontal_offset(
+    anchor: Bounds<Pixels>,
+    bar_width: Pixels,
+    viewport: Option<Bounds<Pixels>>,
+    right_inset: Pixels,
+) -> Pixels {
+    let default_left = anchor.right() - right_inset - bar_width;
+    let clamped_left = match viewport {
+        Some(viewport) => default_left
+            .max(viewport.left())
+            .min((viewport.right() - bar_width).max(viewport.left())),
+        None => default_left,
+    };
+    clamped_left - anchor.left()
+}
+
 pub fn placed_toolbar(
     toolbar: impl IntoElement,
     timeline: TimelineBounds,
@@ -69,29 +85,23 @@ pub fn placed_toolbar(
 ) -> impl IntoElement {
     PlacedToolbar {
         timeline,
-        overlay: div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-SLOT_HEIGHT))
-                    .right(px(right_inset))
-                    .child(deferred(toolbar).with_priority(1)),
-            )
+        right_inset,
+        bar: div()
+            .flex_none()
+            .top(px(-SLOT_HEIGHT))
+            .child(deferred(toolbar).with_priority(1))
             .into_any_element(),
     }
 }
 
 struct PlacedToolbar {
     timeline: TimelineBounds,
-    overlay: AnyElement,
+    right_inset: f32,
+    bar: AnyElement,
 }
 
 impl Element for PlacedToolbar {
-    type RequestLayoutState = ();
+    type RequestLayoutState = LayoutId;
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
@@ -108,8 +118,13 @@ impl Element for PlacedToolbar {
         _inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.overlay.request_layout(window, cx), ())
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let bar_layout = self.bar.request_layout(window, cx);
+        let mut style = Style::default();
+        style.position = Position::Absolute;
+        style.inset = Edges::all(px(0.).into());
+        style.align_items = Some(AlignItems::FlexStart);
+        (window.request_layout(style, [bar_layout], cx), bar_layout)
     }
 
     fn prepaint(
@@ -117,12 +132,15 @@ impl Element for PlacedToolbar {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
+        bar_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let offset = point(px(0.), toolbar_offset(bounds, self.timeline.get()));
-        window.with_element_offset(offset, |window| self.overlay.prepaint(window, cx));
+        let bar_width = window.layout_bounds(*bar_layout).size.width;
+        let viewport = self.timeline.get();
+        let dx = toolbar_horizontal_offset(bounds, bar_width, viewport, px(self.right_inset));
+        let dy = toolbar_offset(bounds, viewport);
+        window.with_element_offset(point(dx, dy), |window| self.bar.prepaint(window, cx));
     }
 
     fn paint(
@@ -130,12 +148,12 @@ impl Element for PlacedToolbar {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
+        _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.overlay.paint(window, cx);
+        self.bar.paint(window, cx);
     }
 }
 
@@ -149,7 +167,10 @@ impl IntoElement for PlacedToolbar {
 
 #[cfg(test)]
 mod tests {
-    use super::{SLOT_HEIGHT, TOOLBAR_GAP, ToolbarSide, toolbar_offset, toolbar_side};
+    use super::{
+        SLOT_HEIGHT, TOOLBAR_GAP, ToolbarSide, toolbar_horizontal_offset, toolbar_offset,
+        toolbar_side,
+    };
     use gpui_kit::{Bounds, point, px, size};
 
     fn span(top: f32, bottom: f32) -> Bounds<gpui_kit::Pixels> {
@@ -190,5 +211,22 @@ mod tests {
     #[test]
     fn stays_above_without_measured_viewport() {
         assert_eq!(toolbar_offset(span(0., 100.), None), px(0.));
+    }
+
+    #[test]
+    fn clamps_left_when_narrow_left_bubble_would_overflow_timeline() {
+        let viewport = Bounds::new(point(px(300.), px(100.)), size(px(800.), px(500.)));
+        let narrow_left_bubble = Bounds::new(point(px(356.), px(200.)), size(px(64.), px(36.)));
+        let bar_width = px(260.);
+        let dx = toolbar_horizontal_offset(narrow_left_bubble, bar_width, Some(viewport), px(0.));
+        assert_eq!(narrow_left_bubble.left() + dx, viewport.left());
+
+        let wide_left_bubble = Bounds::new(point(px(356.), px(200.)), size(px(500.), px(36.)));
+        let dx_wide =
+            toolbar_horizontal_offset(wide_left_bubble, bar_width, Some(viewport), px(0.));
+        assert_eq!(
+            wide_left_bubble.left() + dx_wide + bar_width,
+            wide_left_bubble.right()
+        );
     }
 }

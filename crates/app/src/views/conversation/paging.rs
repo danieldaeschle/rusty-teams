@@ -36,6 +36,7 @@ impl ConversationView {
             self.leave_detached(cx);
             return;
         }
+        let newest_on_top = self.feed_newest_first(cx);
         self.scroller.update(cx, |scroller, cx| match scroll {
             MessageScroll::PageUp => scroller.page_up(PAGE_OVERLAP, cx),
             MessageScroll::PageDown => scroller.page_down(PAGE_OVERLAP, cx),
@@ -43,7 +44,12 @@ impl ConversationView {
                 // An empty list has no row to go to; there is nothing else to do.
                 let _ = scroller.scroll_to_item(0, cx);
             }
-            MessageScroll::Bottom => scroller.scroll_to_end(cx),
+            MessageScroll::Bottom => {
+                scroller.scroll_to_end(cx);
+                if newest_on_top {
+                    scroller.stop_following();
+                }
+            }
         });
     }
 }

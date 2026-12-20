@@ -46,7 +46,7 @@ pub struct MockChrome {
     kill: Arc<Notify>,
     task: Mutex<Option<JoinHandle<()>>>,
     /// Counts starts, standing in for the listening process's PID.
-    starts: AtomicU32,
+    pub starts: AtomicU32,
 }
 
 impl MockChrome {
@@ -249,6 +249,7 @@ async fn handle_connection(
                 }
                 serde_json::json!({"frameId": "F"})
             }
+            ("Page.bringToFront", Some(_)) => serde_json::json!({}),
             _ => return,
         };
         let reply = serde_json::json!({"id": request["id"], "result": result});
@@ -376,6 +377,10 @@ impl Launcher for FakeLauncher {
                 Owner::Other
             }
         })
+    }
+
+    fn window_pid(&self, _port: u16) -> Option<u32> {
+        Some(self.mock.starts.load(Ordering::SeqCst))
     }
 
     fn alive(&self, pid: u32) -> bool {

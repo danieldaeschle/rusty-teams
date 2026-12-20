@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
+    color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"
     theme: Тема
     theme_detail: Тема для Teams
+    theme_detail_locked_light: Ця колірна схема завжди світла. Висока контрастність і далі діє
+    theme_detail_locked_dark: Ця колірна схема завжди темна. Висока контрастність і далі діє
     theme_follow_os: Як в операційній системі
     theme_light: Світла
     theme_dark: Темна
     theme_high_contrast: Висока контрастність
+    font: Шрифт
+    font_detail: Шрифт для Rusty Teams
+    font_teams: Шрифт Teams
+    font_system: Системний шрифт
     language:
       title: Мова
       detail: Мова Rusty Teams та елементів керування
@@ -487,6 +494,7 @@ quit:
   always_ask: Завжди питати перед виходом
   hang_up_and_quit: Завершити виклик і вийти
 tray:
+  back_to_meeting: Повернутися до наради
   open: Відкрити
   quit: Вийти
   do_not_disturb: Не турбувати
@@ -639,6 +647,7 @@ calls:
     moving_main: "Повернення до основної наради"
     moving_room: "Перехід до %{room}"
     service_unreachable: "Не вдалося зв’язатися зі службою викликів Teams. Перевірте з’єднання й спробуйте ще раз."
+    sign_in_needed: "Microsoft просить увійти знову, щоб користуватися викликами й нарадами."
     captions_no_chat: "У цьому виклику немає чату для субтитрів і запису"
     mic_default_fallback: "Не вдалося захопити вибраний мікрофон під час передавання звуку, використовується типовий"
     mic_unavailable_sharing: "Не вдалося захопити мікрофон під час передавання звуку, інші вас не чують"
@@ -1287,6 +1296,11 @@ status:
   clear_after: Очистити опис стану через
   show_when_messaged: Показувати, коли мені пишуть
   clear_message: Очистити повідомлення
+downloads:
+  title: "Завантаження"
+  empty: "Файли з чатів і каналів, які ви завантажуєте, з’являються тут."
+  show_in_folder: "Показати в папці"
+  failed: "Не вдалося зберегти: %{reason}"
 status_menu:
   guest_org: "%{name} (гість)"
   org_sign_in: З цією організацією виникла проблема. Перейдіть до неї, щоб дізнатися більше.
@@ -1632,6 +1646,8 @@ conversation:
     load_post_failed: "Не вдалося завантажити допис: %{error}"
     load_replies_failed: "Не вдалося завантажити всі відповіді: %{error}"
     message_not_found: "Не вдалося знайти повідомлення"
+    link_unreadable: "Це посилання не відкриває повідомлення Teams"
+    link_other_org: "Це повідомлення в %{name}. Перейдіть до %{name} і відкрийте посилання знову"
     no_access: "Немає доступу до цього чату"
     not_connected: "немає з’єднання"
     posted_without_banner: "Опубліковано, але Teams не прийняв банер."
@@ -1800,7 +1816,10 @@ composer:
     style_heading_2: "Заголовок 2"
     style_heading_3: "Заголовок 3"
   mention:
+    add_someone: "Додати когось до чату"
     channel: "Канал"
+    everyone: "Сповістити всіх у чаті"
+    suggestions: "Пропозиції"
     tag: "Тег"
     team: "Команда"
   plus:
@@ -2325,6 +2344,7 @@ attachments:
   limit_one: "Максимум вкладень у повідомленні: %{max}. 1 файл не додано."
   loading_image: "Завантаження зображення"
   not_shared: "Ваша організація не дозволяє надавати спільний доступ у цьому чаті. Можливо, людям доведеться запитати доступ."
+  files_external: Файли не можна надсилати в чатах із людьми поза вашою організацією.
   read_failed: "Не вдалося прочитати %{name}."
   reading: "Читання ..."
   sent_as_file: "%{size}, надіслано як файл"

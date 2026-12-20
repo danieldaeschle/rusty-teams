@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 
+use crate::app_state::AppState;
 use crate::avatar_image::{AvatarPhoto, TEXTURE_MARGIN, device_span};
 use crate::card_state::BotIdentity;
 use crate::data::{AvatarState, Directory, Presence, PresenceKind};
 use crate::format;
 use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme;
-use crate::views::profile_card::opens_profile;
+use crate::views::profile_card::opens_profile_on_avatar;
 use crate::views::widgets::{Corner, corner_badge, icon, symbol};
 
 const PAIR_RATIO: f32 = 24. / 36.;
@@ -53,27 +54,43 @@ fn initials_circle(name: &str, key: &str, size: f32, pending: bool, text_ratio: 
 }
 
 fn face_circle(directory: &Directory, face: &Face, size: f32, text_ratio: f32) -> AnyElement {
+    face_circle_sized(directory, face, size, px(size).into(), text_ratio)
+}
+
+/// `side` is the circle's box and `size` sets the initials' text. A photo gets `size` as its
+/// radius, more than half of any side it fills, and painting clamps that to a full circle.
+fn face_circle_sized(
+    directory: &Directory,
+    face: &Face,
+    size: f32,
+    side: Length,
+    text_ratio: f32,
+) -> AnyElement {
     let key = face.user_id.as_deref().unwrap_or(&face.name);
     let state = face
         .user_id
         .as_deref()
         .and_then(|user_id| directory.avatar(user_id));
     match state {
-        Some(AvatarState::Ready(photo)) => photo_disc(photo, size, size / 2.),
+        Some(AvatarState::Ready(photo)) => {
+            photo_disc(photo, size, size).size(side).into_any_element()
+        }
         Some(AvatarState::Icon(image)) => img(ImageSource::Image(image.clone()))
-            .size(px(size))
+            .size(side)
             .flex_none()
             .rounded_full()
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
-        Some(AvatarState::Pending) => {
-            initials_circle(&face.name, key, size, true, text_ratio).into_any_element()
-        }
-        _ => initials_circle(&face.name, key, size, false, text_ratio).into_any_element(),
+        Some(AvatarState::Pending) => initials_circle(&face.name, key, size, true, text_ratio)
+            .size(side)
+            .into_any_element(),
+        _ => initials_circle(&face.name, key, size, false, text_ratio)
+            .size(side)
+            .into_any_element(),
     }
 }
 
-fn photo_disc(photo: &Arc<AvatarPhoto>, size: f32, radius: f32) -> AnyElement {
+fn photo_disc(photo: &Arc<AvatarPhoto>, size: f32, radius: f32) -> Canvas<()> {
     let photo = photo.clone();
     canvas(
         |_, _, _| {},
@@ -104,12 +121,11 @@ fn photo_disc(photo: &Arc<AvatarPhoto>, size: f32, radius: f32) -> AnyElement {
     )
     .size(px(size))
     .flex_none()
-    .into_any_element()
 }
 
 /// A round picture that is not anyone's avatar yet, such as a group picture chosen but not saved.
 pub fn photo_avatar(photo: &Arc<AvatarPhoto>, size: f32) -> AnyElement {
-    photo_disc(photo, size, size / 2.)
+    photo_disc(photo, size, size / 2.).into_any_element()
 }
 
 pub fn person_avatar(
@@ -118,11 +134,33 @@ pub fn person_avatar(
     name: &str,
     size: f32,
 ) -> AnyElement {
+    person_avatar_sized(directory, user_id, name, size, px(size).into())
+}
+
+/// `person_avatar` that fills the box it sits in, so layout rounds it together with that box. A
+/// fixed size rounds to whole device pixels on its own and can sit a device pixel off centre in a
+/// ring. `size` only sets the initials' text.
+pub fn person_avatar_filling(
+    directory: &Directory,
+    user_id: Option<&str>,
+    name: &str,
+    size: f32,
+) -> AnyElement {
+    person_avatar_sized(directory, user_id, name, size, relative(1.).into())
+}
+
+fn person_avatar_sized(
+    directory: &Directory,
+    user_id: Option<&str>,
+    name: &str,
+    size: f32,
+    side: Length,
+) -> AnyElement {
     let face = Face {
         user_id: user_id.map(str::to_owned),
         name: name.to_owned(),
     };
-    face_circle(directory, &face, size, INITIALS_RATIO)
+    face_circle_sized(directory, &face, size, side, INITIALS_RATIO)
 }
 
 pub fn bot_avatar(identity: &BotIdentity, size: f32) -> AnyElement {
@@ -362,6 +400,7 @@ pub fn team_avatar(
 
 pub fn member_stack(
     directory: &Directory,
+    app: &Entity<AppState>,
     faces: &[Face],
     total: usize,
     opens_profiles: bool,
@@ -374,8 +413,9 @@ pub fn member_stack(
     let mut stack = div().flex().flex_none().w(px(width)).items_center();
     for (index, face) in faces.iter().take(LIMIT).enumerate() {
         stack = stack.child(
-            opens_profile(
+            opens_profile_on_avatar(
                 div().id(ElementId::Name(format!("member-face-{index}").into())),
+                app,
                 face.user_id.as_deref().filter(|_| opens_profiles),
             )
             .when(index > 0, |element| element.ml(px(-OVERLAP)))
