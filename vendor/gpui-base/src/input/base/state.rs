@@ -2433,6 +2433,46 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selected_word_range = None;
         self.column_select_start = None;
         self.auto_scroll.stop();
+        if event.button == MouseButton::Left {
+            self.publish_primary_selection(cx);
+        }
+    }
+
+    pub(super) fn publish_primary_selection(&self, cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if !self.disabled && self.is_copyable() {
+            cx.write_to_primary(ClipboardItem::new_string(self.selected_texts().join("\n")));
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let _ = cx;
+    }
+
+    fn paste_primary_at_mouse(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if !window.default_prevented() && self.is_editable() {
+            let Some(primary) = cx
+                .read_from_primary()
+                .filter(|item| item.text().is_some_and(|text| !text.is_empty()))
+            else {
+                return;
+            };
+            let (offset, affinity, _) = self.resolve_mouse_position(event.position);
+            self.dismiss_touch_selection(cx);
+            self.selected_word_range = None;
+            self.selecting = false;
+            self.focus(window, cx);
+            self.move_to_with_affinity(offset, None, affinity, cx);
+            self.insert_clipboard(primary, window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let _ = (event, window, cx);
     }
 
     pub(super) fn on_mouse_move(
@@ -3028,6 +3068,21 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// Whether the shaped text fits on one row if the editor gives up `reserved` pixels.
+    /// Uses the last layout, including the widths of decorated text and inline tokens.
+    pub fn fits_single_row_with_reserved_width(&self, reserved: Pixels) -> Option<bool> {
+        if self.text.len() == 0 {
+            return Some(true);
+        }
+        let layout = self.last_layout.as_ref()?;
+        let available = layout.wrap_width? - reserved;
+        Some(
+            self.text.lines_len() == 1
+                && matches!(layout.lines.as_slice(), [line] if line.wrapped_lines.len() == 1
+                && line.first_indent + line.longest_width <= available),
+        )
+    }
+
     /// Laid-out line height; `None` before first layout.
     pub fn line_height(&self) -> Option<gpui::Pixels> {
         self.last_layout.as_ref().map(|l| l.line_height)
@@ -3048,6 +3103,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.break_transaction_coalescing();
         self.selections.remove_all_but_active();
         self.set_selection(0, self.text.len());
+        self.publish_primary_selection(cx);
         cx.notify();
     }
 
@@ -3260,6 +3316,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         if self.active_selection().is_empty() {
             self.update_preferred_column();
         }
+        self.publish_primary_selection(cx);
         cx.notify()
     }
 
@@ -3317,6 +3374,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selections.merge_overlapping();
 
         self.scroll_to(self.cursor(), None, cx);
+        self.publish_primary_selection(cx);
         cx.notify()
     }
 
@@ -4581,6 +4639,15 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
                 MouseButton::Right,
                 window.listener_for(&entity, InputBaseState::on_mouse_down),
             )
+            .when(
+                cfg!(any(target_os = "linux", target_os = "freebsd")),
+                |this| {
+                    this.on_mouse_down(
+                        MouseButton::Middle,
+                        window.listener_for(&entity, InputBaseState::paste_primary_at_mouse),
+                    )
+                },
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 window.listener_for(&entity, InputBaseState::on_mouse_up),
@@ -4636,6 +4703,103 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn primary_selection_is_separate_and_passwords_are_not_published(cx: &mut TestAppContext) {
+        let view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("clipboard".into()));
+            view.input.update(cx, |state, cx| {
+                state.set_value("hello world", window, cx);
+                state.set_selected_range(0..5, cx);
+            });
+            assert_eq!(
+                cx.read_from_primary()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("hello")
+            );
+            view.input.update(cx, |state, cx| {
+                state.unselect(window, cx);
+                state.masked = true;
+                state.select_all(window, cx);
+            });
+            assert_eq!(
+                cx.read_from_primary()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("hello")
+            );
+            view.input.update(cx, |state, cx| {
+                state.masked = false;
+                state.readonly = true;
+                state.select_all(window, cx);
+            });
+            assert_eq!(
+                cx.read_from_primary()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("hello world")
+            );
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("clipboard")
+            );
+        });
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn middle_click_pastes_primary_at_the_pointer_as_one_undo_step(cx: &mut TestAppContext) {
+        let view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.set_value("abcd", window, cx);
+                state.set_selected_range(0..1, cx);
+            });
+            cx.write_to_clipboard(ClipboardItem::new_string("clipboard".into()));
+            cx.write_to_primary(ClipboardItem::new_string("P".into()));
+        });
+        let position = cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            view.input
+                .read(cx)
+                .range_to_bounds(&(2..2))
+                .unwrap()
+                .center()
+        });
+        cx.simulate_mouse_down(position, MouseButton::Middle, gpui::Modifiers::default());
+        cx.simulate_mouse_up(position, MouseButton::Middle, gpui::Modifiers::default());
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                assert_eq!(state.value(), "abPcd");
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "abcd");
+                state.readonly = true;
+                cx.notify();
+            });
+            assert_eq!(
+                cx.read_from_primary()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("P")
+            );
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("clipboard")
+            );
+        });
+        cx.simulate_mouse_down(position, MouseButton::Middle, gpui::Modifiers::default());
+        cx.simulate_mouse_up(position, MouseButton::Middle, gpui::Modifiers::default());
+        assert_eq!(view.input.read_with(&cx, |state, _| state.value()), "abcd");
+    }
 
     #[gpui::test]
     fn test_multicursor_unicode_completion_uses_post_edit_start(cx: &mut TestAppContext) {

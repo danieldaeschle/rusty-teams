@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 
 use crate::roster::CaptionBot;
@@ -15,7 +17,7 @@ const CLOSED_CAPTIONS: &str = "closedCaptions";
 const RECOGNITION_RESULTS: &str = "recognitionResults";
 const TEXT_TRACKS: &str = "textTracks";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CaptionEntry {
     pub id: String,
     pub user_id: String,
@@ -36,11 +38,15 @@ pub fn parse_caption_message(payload: &[u8]) -> Vec<CaptionEntry> {
     let Ok(message) = serde_json::from_slice::<Value>(payload) else {
         return Vec::new();
     };
+    let mut seen = HashSet::new();
     [RECOGNITION_RESULTS, TEXT_TRACKS]
         .into_iter()
         .filter_map(|key| message[key].as_array())
         .flatten()
         .filter_map(entry_from)
+        // A speaker ID is only a fallback. Repeated words without an utterance
+        // ID could be separate captions.
+        .filter(|entry| entry.id == entry.user_id || seen.insert(entry.clone()))
         .collect()
 }
 
@@ -305,6 +311,36 @@ mod tests {
         assert_eq!(entries[1].id, "u3");
         assert!(entries[1].is_final);
         assert_eq!(entries[1].display_name, "");
+    }
+
+    #[test]
+    fn repeated_caption_entries_in_one_message_are_emitted_once() {
+        let first = json!({"utteranceId": "first", "text": "Hello", "userId": "test-speaker"});
+        let final_result = json!({"utteranceId": "first", "text": "Hello there", "userId": "test-speaker", "isFinal": true});
+        let second = json!({"utteranceId": "second", "text": "Hello", "userId": "test-speaker"});
+        let message = json!({
+            "recognitionResults": [first, second],
+            "textTracks": [first, final_result],
+        });
+        let entries = parse_caption_message(message.to_string().as_bytes());
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second", "first"]
+        );
+        assert!(entries[2].is_final);
+    }
+
+    #[test]
+    fn repeated_words_without_an_utterance_id_are_preserved() {
+        let words = json!({"text": "Yes", "userId": "test-speaker"});
+        let message = json!({"recognitionResults": [words], "textTracks": [words]});
+        assert_eq!(
+            parse_caption_message(message.to_string().as_bytes()).len(),
+            2
+        );
     }
 
     #[test]

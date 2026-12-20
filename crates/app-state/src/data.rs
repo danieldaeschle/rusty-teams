@@ -141,6 +141,8 @@ pub struct Directory {
     pub images: HashMap<String, ImageEntry>,
     pub images_requested: HashSet<String>,
     pub(crate) image_prefetch: Option<String>,
+    /// Pictures fetched for a toast that nobody looks at yet, see [`Directory::start_quiet_image`].
+    pub(crate) quiet_images: HashSet<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
     /// People of other organizations, with their organization's name when known.
@@ -182,6 +184,31 @@ impl Directory {
     pub fn mark_image_failed(&mut self, key: &str) {
         self.images_failed.insert(key.to_owned(), Instant::now());
         self.images_requested.remove(key);
+    }
+
+    /// Whether a toast may fetch `key` on its own: only when nobody has it, fetches it or is waiting
+    /// out a failure, so the quiet fetch never joins, and never shares the outcome of, a chat's.
+    pub fn start_quiet_image(&mut self, key: &str) -> bool {
+        !self.images.contains_key(key)
+            && !self.image_in_cooldown(key)
+            && !self.images_requested.contains(key)
+            && self.image_prefetch.as_deref() != Some(key)
+            && self.quiet_images.insert(key.to_owned())
+    }
+
+    /// Ends a toast's fetch with the stored file, if any. A chat that asked meanwhile waited on it:
+    /// it gets the picture, or may ask again at once, with no cooldown. `true` when it changed.
+    pub fn finish_quiet_image(&mut self, key: &str, path: Option<&Path>) -> bool {
+        if !self.quiet_images.remove(key) {
+            return false;
+        }
+        match path {
+            Some(path) => {
+                self.set_image(key, path);
+                true
+            }
+            None => self.images_requested.remove(key),
+        }
     }
 
     pub fn set_image(&mut self, key: &str, path: &Path) {
@@ -453,6 +480,17 @@ impl Directory {
                 .conversation_ids
                 .insert(position, conversation_id.to_owned());
         }
+    }
+
+    /// The `move_targets` a conversation can go to: all but the folder that holds it now.
+    pub fn move_targets_for(&self, conversation_id: &str) -> Vec<(String, String)> {
+        let current = self
+            .folder_of(conversation_id)
+            .map(|folder| folder.id.clone());
+        self.move_targets()
+            .into_iter()
+            .filter(|(folder_id, _)| current.as_ref() != Some(folder_id))
+            .collect()
     }
 
     pub fn slot_of(&self, folder_id: &str, conversation_id: &str) -> Option<usize> {
@@ -903,6 +941,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_toast_fetch_never_puts_the_chat_on_cooldown() {
+        let mut directory = Directory::default();
+        directory.images_requested.insert("visible".to_owned());
+        assert!(!directory.start_quiet_image("visible"));
+        directory.image_prefetch = Some("prefetch".to_owned());
+        assert!(!directory.start_quiet_image("prefetch"));
+        assert!(!directory.images_requested.contains("prefetch"));
+
+        // The chat asks while the toast fetches: after a failure it may ask again at once.
+        assert!(directory.start_quiet_image("emoji"));
+        assert!(!directory.start_quiet_image("emoji"));
+        assert_eq!(directory.images_to_request(["emoji".to_owned()]), ["emoji"]);
+        assert!(directory.finish_quiet_image("emoji", None));
+        assert!(!directory.image_failed("emoji"));
+        assert_eq!(directory.images_to_request(["emoji".to_owned()]), ["emoji"]);
+
+        // A failure nobody waited for changes nothing; a stored file reaches the toast.
+        assert!(directory.start_quiet_image("unseen"));
+        assert!(!directory.finish_quiet_image("unseen", None));
+        assert!(directory.start_quiet_image("unseen"));
+        assert!(directory.finish_quiet_image("unseen", Some(Path::new("/missing.png"))));
+        assert!(directory.image("unseen").is_some());
+    }
+
+    #[test]
     fn public_https_card_images_are_requested_apart_from_account_ones() {
         let proxied = "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fbar.png&v=1";
         let card = teams_core::AdaptiveCard::parse(
@@ -1154,6 +1217,27 @@ mod tests {
                 ("work".to_owned(), "work".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn move_targets_for_skip_the_folder_that_holds_the_conversation() {
+        let directory = Directory {
+            folders: vec![
+                folder("fav", FolderKind::Favorites, &["channel"]),
+                folder("work", FolderKind::UserCreated, &[]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            directory.move_targets_for("channel"),
+            [("work".to_owned(), "work".to_owned())]
+        );
+        assert_eq!(directory.move_targets_for("other").len(), 2);
+        let only_favorites = Directory {
+            folders: vec![folder("fav", FolderKind::Favorites, &["channel"])],
+            ..Default::default()
+        };
+        assert!(only_favorites.move_targets_for("channel").is_empty());
     }
 
     #[test]

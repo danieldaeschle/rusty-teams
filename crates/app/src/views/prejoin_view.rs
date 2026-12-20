@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::list_cameras;
+use calling::camera::{CameraBinding, CameraSelection, list_cameras, preview_camera_key};
 use calling::devices::{AudioDevice, DeviceLists, list_devices, shared_factory};
-use calling::{DeviceChoice, DeviceEntry, camera_entries};
+use calling::{DeviceChoice, DeviceEntry, VideoKey, VideoQuality, camera_entries};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -15,7 +15,9 @@ use super::avatar::person_avatar;
 use super::call_extras::{CameraMenu, background_items, quality_items};
 use super::call_view::{device_items, round_control};
 use crate::app_state::AppState;
-use crate::call::{AudioChoice, CameraPreview, JoinOptions, PendingJoin};
+use crate::call::{
+    AudioChoice, BackgroundPick, CallModel, CameraPreview, JoinOptions, PendingJoin,
+};
 use crate::i18n::{tr, tr_args};
 use crate::theme;
 
@@ -32,9 +34,63 @@ const FPS_TICK: Duration = Duration::from_millis(500);
 const DEMO_MICROPHONES: [&str; 2] = ["Headset microphone", "Laptop microphone"];
 const DEMO_SPEAKERS: [&str; 2] = ["Headset earphones", "Laptop speakers"];
 
+#[derive(Debug, PartialEq)]
+enum PreviewSource {
+    Off,
+    LiveCall,
+    InUse,
+    Capture(CameraSelection, VideoQuality),
+}
+
+fn preview_source(
+    live: Option<(&CallModel, Option<String>)>,
+    camera: &DeviceChoice,
+    picker: &[DeviceEntry],
+    preferred: impl FnOnce() -> Vec<Option<String>>,
+    background: &BackgroundPick,
+    quality: VideoQuality,
+) -> PreviewSource {
+    if let Some((model, capture_key)) = live.filter(|(model, _)| model.camera_on) {
+        let shared = if model.background == *background {
+            PreviewSource::LiveCall
+        } else {
+            // The self-view already has the live background applied.
+            PreviewSource::InUse
+        };
+        let Some(running) = capture_key else {
+            // Until capture resolves, a later preference cannot identify it.
+            return if model.camera == *camera {
+                shared
+            } else {
+                PreviewSource::InUse
+            };
+        };
+        let is_running =
+            |key: &str| key == running || (cfg!(windows) && key.eq_ignore_ascii_case(&running));
+        let key = match camera {
+            DeviceChoice::Device(key) if is_running(key) => return shared,
+            // The picker may know a newly attached camera that wasn't present
+            // when the live capture started. Its entry already has a stable key.
+            DeviceChoice::Device(key) if picker.iter().any(|entry| entry.choice == *camera) => {
+                key.clone()
+            }
+            _ => match preview_camera_key(&model.cameras, camera, preferred) {
+                Some(key) => key,
+                None => return PreviewSource::InUse,
+            },
+        };
+        if is_running(&key) {
+            return shared;
+        }
+        return PreviewSource::Capture(CameraSelection::Exact(key), quality);
+    }
+    PreviewSource::Capture(camera.into(), quality)
+}
+
 pub struct PrejoinView {
     app: Entity<AppState>,
     pending_id: u64,
+    separate_window: bool,
     demo: bool,
     preview: CameraPreview,
     options: JoinOptions,
@@ -43,9 +99,11 @@ pub struct PrejoinView {
     camera: DeviceChoice,
     input: DeviceChoice,
     output: DeviceChoice,
-    applied_quality: calling::VideoQuality,
+    source: PreviewSource,
+    shared_binding: Option<CameraBinding>,
     tick: u32,
     _subscription: Subscription,
+    _media_subscription: Option<Subscription>,
     _release: Subscription,
 }
 
@@ -95,21 +153,33 @@ impl PrejoinView {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.observe(&app, |view, _, cx| {
-            view.sync_background(cx);
-            view.sync_quality(cx);
+            view.sync_preview(cx);
         });
+        let media_subscription = app
+            .read(cx)
+            .call_media
+            .clone()
+            .filter(|_| pending.separate_window)
+            .map(|media| {
+                cx.observe(&media, |view, _, cx| {
+                    if view.source == PreviewSource::LiveCall {
+                        cx.notify();
+                    }
+                })
+            });
         let release = cx.on_release(|view, cx| view.preview.stop(cx));
         let (preview, mut updates) = CameraPreview::new();
         let state = app.read(cx);
+        state.register_preview_camera(&preview);
         preview.set_effects(state.call_effects);
         let demo = state.mode.demo;
         let mut options = state.join_options.clone();
         options.camera_on = options.camera_on && !state.mode.read_only;
         let camera = state.call_camera.clone();
         let (input, output) = (state.call_input.clone(), state.call_output.clone());
-        let applied_quality = state.call_video_quality;
         let mut view = PrejoinView {
             pending_id: pending.id,
+            separate_window: pending.separate_window,
             demo,
             preview,
             options,
@@ -122,9 +192,11 @@ impl PrejoinView {
             camera,
             input,
             output,
-            applied_quality,
+            source: PreviewSource::Off,
+            shared_binding: None,
             tick: 0,
             _subscription: subscription,
+            _media_subscription: media_subscription,
             _release: release,
             app,
         };
@@ -142,6 +214,11 @@ impl PrejoinView {
                 if this
                     .update(cx, |view, cx| {
                         view.preview.tick(Instant::now());
+                        // A pick that keeps the live capture may finish without
+                        // a Camera update. Recheck a suspended preview then.
+                        if view.source == PreviewSource::InUse {
+                            view.sync_preview(cx);
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -164,10 +241,9 @@ impl PrejoinView {
         } else {
             view.load_devices(cx);
         }
-        view.sync_background(cx);
         let app = view.app.clone();
         cx.defer(move |cx| app.update(cx, |state, cx| state.prepare_preview_backgrounds(cx)));
-        view.restart_preview(cx);
+        view.sync_preview(cx);
         view
     }
 
@@ -181,7 +257,7 @@ impl PrejoinView {
     }
 
     fn demo_frame(&mut self, cx: &mut Context<Self>) {
-        if self.options.camera_on {
+        if matches!(self.source, PreviewSource::Capture(..)) {
             self.tick = self.tick.wrapping_add(1);
             self.preview.publish_demo_frame(self.tick);
             self.take_frames(cx);
@@ -195,14 +271,12 @@ impl PrejoinView {
                 .spawn(async { (list_cameras(), list_devices(&shared_factory())) })
                 .await;
             this.update(cx, |view, cx| {
-                if let Some(camera) = view
-                    .app
-                    .update(cx, |state, _| state.adopt_camera_list(&cameras))
-                {
-                    view.camera = camera;
-                }
+                view.camera = view.app.update(cx, |state, _| {
+                    state.adopt_preview_camera_list(&view.camera, &cameras)
+                });
                 view.cameras = camera_entries(&cameras);
                 view.devices = devices;
+                view.sync_preview(cx);
                 cx.notify();
             })
             .ok();
@@ -210,41 +284,71 @@ impl PrejoinView {
         .detach();
     }
 
-    fn restart_preview(&mut self, cx: &Context<Self>) {
-        if self.options.camera_on && !self.demo {
-            let quality = self.app.read(cx).call_video_quality;
-            self.preview.start(&self.camera, quality);
-        }
-    }
-
-    fn sync_background(&mut self, cx: &mut Context<Self>) {
+    fn sync_preview(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
+        let pending = state
+            .prejoin
+            .as_ref()
+            .filter(|join| join.id == self.pending_id);
+        let (background, quality) = match pending {
+            Some(join) if join.separate_window => (&join.background, join.quality),
+            _ => (&state.call_background, state.call_video_quality),
+        };
+        let (live_key, live_binding) = state
+            .call
+            .as_ref()
+            .map(|call| call.video.camera_identity())
+            .unwrap_or_default();
+        let source = if pending.is_none() || !self.options.camera_on {
+            PreviewSource::Off
+        } else if state.live_camera_starting() {
+            PreviewSource::InUse
+        } else {
+            preview_source(
+                state.call.as_ref().map(|call| (&call.model, live_key)),
+                &self.camera,
+                &self.cameras,
+                || {
+                    if self.demo {
+                        Vec::new()
+                    } else {
+                        calling::camera_default::preferred_ids()
+                    }
+                },
+                background,
+                quality,
+            )
+        };
+        self.shared_binding = live_binding;
         if self
             .preview
-            .sync_background(&state.call_backgrounds, &state.call_background)
+            .sync_background(&state.call_backgrounds, background)
         {
             cx.notify();
         }
-    }
-
-    fn sync_quality(&mut self, cx: &mut Context<Self>) {
-        let quality = self.app.read(cx).call_video_quality;
-        if quality == self.applied_quality {
+        // The live call can revoke capture between two view updates, even
+        // when the next source is the same (a failed start or another device).
+        let revoked = !self.demo
+            && matches!(source, PreviewSource::Capture(..))
+            && !self.preview.capturing()
+            && self.preview.failure().is_none();
+        if self.source == source && !revoked {
             return;
         }
-        self.applied_quality = quality;
-        self.restart_preview(cx);
+        match &source {
+            PreviewSource::Capture(camera, quality) if !self.demo => {
+                self.preview.stop(cx);
+                self.preview.start(camera.clone(), *quality)
+            }
+            _ => self.preview.stop(cx),
+        }
+        self.source = source;
         cx.notify();
     }
 
     fn toggle_camera(&mut self, cx: &mut Context<Self>) {
         self.options.camera_on = !self.options.camera_on;
-        if self.options.camera_on {
-            self.restart_preview(cx);
-        } else {
-            self.preview.stop(cx);
-        }
-        cx.notify();
+        self.sync_preview(cx);
     }
 
     fn toggle_mic(&mut self, cx: &mut Context<Self>) {
@@ -259,35 +363,67 @@ impl PrejoinView {
 
     fn pick_camera(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.camera = choice.clone();
-        self.app
-            .update(cx, |state, cx| state.select_call_camera(choice, cx));
-        self.restart_preview(cx);
+        if !self.separate_window {
+            self.app
+                .update(cx, |state, _| state.save_call_camera(choice));
+        }
+        self.sync_preview(cx);
         cx.notify();
     }
 
     fn pick_input(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.input = choice.clone();
-        self.app
-            .update(cx, |state, cx| state.select_call_input(choice, cx));
+        if !self.separate_window {
+            self.app
+                .update(cx, |state, _| state.save_call_input(choice));
+        }
         cx.notify();
     }
 
     fn pick_output(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.output = choice.clone();
-        self.app
-            .update(cx, |state, cx| state.select_call_output(choice, cx));
+        if !self.separate_window {
+            self.app
+                .update(cx, |state, _| state.save_call_output(choice));
+        }
         cx.notify();
     }
 
+    fn preview_binding(&self) -> Option<CameraBinding> {
+        match self.source {
+            PreviewSource::LiveCall => self.shared_binding.clone(),
+            PreviewSource::Capture(..) => self.preview.binding(),
+            PreviewSource::Off | PreviewSource::InUse => None,
+        }
+    }
+
+    fn needs_camera_binding(&self) -> bool {
+        self.separate_window && !self.demo && self.options.camera_on
+    }
+
     fn join(&mut self, cx: &mut Context<Self>) {
+        let binding = self.preview_binding();
+        if self.needs_camera_binding() && binding.is_none() {
+            return;
+        }
         self.preview.stop(cx);
         let options = self.options.clone();
-        self.app
-            .update(cx, |state, cx| state.confirm_prejoin(options, cx));
+        self.app.update(cx, |state, cx| {
+            state.set_preview_devices(
+                self.pending_id,
+                self.camera.clone(),
+                binding,
+                self.input.clone(),
+                self.output.clone(),
+            );
+            state.confirm_prejoin(self.pending_id, options, cx)
+        });
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.app.update(cx, |state, cx| state.cancel_prejoin(cx));
+        self.app.update(cx, |state, cx| {
+            state.cancel_pending_join(self.pending_id, cx)
+        });
     }
 
     fn preview_status(&self) -> String {
@@ -303,13 +439,19 @@ impl PrejoinView {
 
     fn preview_box(&self, cx: &mut Context<Self>) -> Div {
         let state = self.app.read(cx);
-        let image = self
-            .options
-            .camera_on
-            .then(|| self.preview.image(Instant::now()))
-            .flatten();
+        let image = match self.source {
+            PreviewSource::Off | PreviewSource::InUse => None,
+            PreviewSource::LiveCall => state
+                .call
+                .as_ref()
+                .and_then(|call| call.pictures.live(&VideoKey::LocalCamera, Instant::now())),
+            PreviewSource::Capture(..) => self.preview.image(Instant::now()),
+        };
         let me = state.directory.me.clone();
         let face = match (&image, self.options.camera_on) {
+            (_, true) if self.source == PreviewSource::InUse => {
+                centered_note(&tr("settings.devices.camera_in_use"))
+            }
             (_, true) if self.preview.background_failed() => {
                 centered_note(&tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE))
             }
@@ -317,6 +459,9 @@ impl PrejoinView {
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
+            (None, true) if self.source == PreviewSource::LiveCall => {
+                centered_note(&tr("calls.prejoin.starting_camera"))
+            }
             (None, true) => centered_note(&self.preview_status()),
             (None, false) => v_flex()
                 .items_center()
@@ -367,7 +512,17 @@ impl PrejoinView {
             (IconName::MicOff, theme::red(), theme::white())
         };
         let audio_on = self.options.audio == AudioChoice::Computer;
-        let backgrounds = CameraMenu::of(self.app.read(cx));
+        let state = self.app.read(cx);
+        let mut backgrounds = CameraMenu::of(state);
+        backgrounds.preview_id = self.separate_window.then_some(self.pending_id);
+        if let Some(pending) = state
+            .prejoin
+            .as_ref()
+            .filter(|pending| Some(pending.id) == backgrounds.preview_id)
+        {
+            backgrounds.pick = pending.background.clone();
+            backgrounds.quality = pending.quality;
+        }
         let background_app = self.app.clone();
         h_flex()
             .debug_selector(|| "shell/islands/main/prejoin/controls".into())
@@ -396,7 +551,7 @@ impl PrejoinView {
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu: PopupMenu, _, _| {
                         background_items(
-                            quality_items(menu, &background_app, backgrounds.quality),
+                            quality_items(menu, &background_app, &backgrounds),
                             &background_app,
                             &backgrounds,
                         )
@@ -568,6 +723,7 @@ impl Render for PrejoinView {
             .child(
                 Button::new("prejoin-join")
                     .primary()
+                    .disabled(self.needs_camera_binding() && self.preview_binding().is_none())
                     .label(tr("calls.prejoin.join_now"))
                     .on_click(move |_, _, cx| join_view.update(cx, |view, cx| view.join(cx))),
             );
@@ -614,5 +770,161 @@ impl Render for PrejoinView {
                     .child(audio_row)
                     .child(actions),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use calling::camera::CameraSelection;
+    use calling::{CameraDevice, DeviceChoice, VideoQuality};
+
+    use super::{PreviewSource, preview_source};
+    use crate::call::{BackgroundPick, CallModel};
+
+    #[test]
+    fn the_live_default_can_be_the_second_camera() {
+        let mut model = CallModel::meeting("Standup", false);
+        model.camera_on = true;
+        model.cameras = ["first", "preferred"]
+            .map(|key| CameraDevice {
+                key: key.into(),
+                name: key.into(),
+            })
+            .to_vec();
+        let ids = [Some("preferred".to_owned())];
+        let first = DeviceChoice::Device("first".into());
+        let preferred = DeviceChoice::Device("preferred".into());
+        let source =
+            |model: &CallModel, camera: &DeviceChoice, preferred: Option<&[Option<String>]>| {
+                preview_source(
+                    Some((model, Some("preferred".into()))),
+                    camera,
+                    &[],
+                    || preferred.unwrap_or_default().to_vec(),
+                    &BackgroundPick::Blur,
+                    VideoQuality::Auto,
+                )
+            };
+        assert_eq!(source(&model, &preferred, None), PreviewSource::InUse);
+        assert_eq!(source(&model, &preferred, Some(&ids)), PreviewSource::InUse);
+        assert_eq!(
+            source(&model, &first, Some(&ids)),
+            PreviewSource::Capture(CameraSelection::Exact("first".into()), VideoQuality::Auto)
+        );
+        model.camera = preferred;
+        assert_eq!(
+            source(&model, &DeviceChoice::SystemDefault, Some(&ids)),
+            PreviewSource::InUse
+        );
+    }
+
+    #[test]
+    fn a_new_camera_in_the_picker_does_not_open_the_old_default() {
+        let mut model = CallModel::meeting("Standup", false);
+        model.camera_on = true;
+        let device = |key: &str| CameraDevice {
+            key: key.into(),
+            name: key.into(),
+        };
+        model.cameras = vec![device("default"), device("live")];
+        let picker = calling::camera_entries(&[device("default"), device("new")]);
+        assert_eq!(
+            preview_source(
+                Some((&model, Some("live".into()))),
+                &DeviceChoice::Device("new".into()),
+                &picker,
+                || panic!("explicit picks do not need a default"),
+                &BackgroundPick::None,
+                VideoQuality::Auto,
+            ),
+            PreviewSource::Capture(CameraSelection::Exact("new".into()), VideoQuality::Auto)
+        );
+    }
+
+    #[test]
+    fn a_preference_change_does_not_move_the_running_default_camera() {
+        let mut model = CallModel::meeting("Standup", false);
+        model.camera_on = true;
+        model.cameras = ["a", "b"]
+            .map(|key| CameraDevice {
+                key: key.into(),
+                name: key.into(),
+            })
+            .to_vec();
+        let source = |camera: &DeviceChoice, background| {
+            preview_source(
+                Some((&model, Some("a".into()))),
+                camera,
+                &[],
+                || vec![Some("b".into())],
+                &background,
+                VideoQuality::Auto,
+            )
+        };
+        let a = DeviceChoice::Device("a".into());
+        assert_eq!(source(&a, BackgroundPick::None), PreviewSource::LiveCall);
+        assert_eq!(source(&a, BackgroundPick::Blur), PreviewSource::InUse);
+        assert_eq!(
+            source(&DeviceChoice::SystemDefault, BackgroundPick::None),
+            PreviewSource::Capture(CameraSelection::Exact("b".into()), VideoQuality::Auto)
+        );
+    }
+
+    #[test]
+    fn enabling_default_preview_checks_the_current_preference_and_pins_it() {
+        let mut model = CallModel::meeting("Standup", false);
+        model.camera_on = true;
+        model.cameras = ["a", "b"]
+            .map(|key| CameraDevice {
+                key: key.into(),
+                name: key.into(),
+            })
+            .to_vec();
+        let preferred = std::cell::Cell::new("b");
+        let source = || {
+            preview_source(
+                Some((&model, Some("a".into()))),
+                &DeviceChoice::SystemDefault,
+                &[],
+                || vec![Some(preferred.get().into())],
+                &BackgroundPick::None,
+                VideoQuality::Auto,
+            )
+        };
+        let approved = source();
+        preferred.set("a");
+        assert_eq!(source(), PreviewSource::LiveCall);
+        assert_eq!(
+            approved,
+            PreviewSource::Capture(CameraSelection::Exact("b".into()), VideoQuality::Auto)
+        );
+    }
+
+    #[test]
+    fn a_shared_camera_never_previews_a_different_mask_in_either_direction() {
+        let mut model = CallModel::meeting("Standup", false);
+        model.camera_on = true;
+        let source = |model: &CallModel, pick| {
+            preview_source(
+                Some((model, None)),
+                &model.camera,
+                &[],
+                Vec::new,
+                &pick,
+                VideoQuality::Auto,
+            )
+        };
+        assert_eq!(source(&model, BackgroundPick::Blur), PreviewSource::InUse);
+        model.background = BackgroundPick::Blur;
+        assert_eq!(source(&model, BackgroundPick::None), PreviewSource::InUse);
+        assert_eq!(
+            source(&model, BackgroundPick::Blur),
+            PreviewSource::LiveCall
+        );
+        model.camera_on = false;
+        assert!(matches!(
+            source(&model, BackgroundPick::None),
+            PreviewSource::Capture(..)
+        ));
     }
 }

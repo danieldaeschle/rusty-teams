@@ -313,12 +313,16 @@ impl ConversationView {
         }
     }
 
-    pub(super) fn render_new_post(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_new_post(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.in_feed() || self.pane != ChannelPane::Posts {
             return None;
         }
         let proposal_card = self
-            .render_proposal_card(cx)
+            .render_proposal_card(false, window, cx)
             .map(|card| div().w_full().pt(px(FEED_CARD_TOP)).child(card));
         if !self.new_post_open {
             let view = cx.entity().downgrade();

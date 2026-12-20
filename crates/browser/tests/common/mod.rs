@@ -7,7 +7,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use browser::{
-    Browser, BrowserError, Config, ConfigInputs, LaunchRequest, Launcher, Owner, Platform, Timeouts,
+    Browser, BrowserError, Config, ConfigInputs, LaunchRequest, Launcher, Owner, PipeConnection,
+    Platform, Timeouts,
 };
 use futures_util::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -45,7 +46,7 @@ pub struct MockChrome {
     kill: Arc<Notify>,
     task: Mutex<Option<JoinHandle<()>>>,
     /// Counts starts, standing in for the listening process's PID.
-    starts: AtomicU32,
+    pub starts: AtomicU32,
 }
 
 impl MockChrome {
@@ -248,6 +249,7 @@ async fn handle_connection(
                 }
                 serde_json::json!({"frameId": "F"})
             }
+            ("Page.bringToFront", Some(_)) => serde_json::json!({}),
             _ => return,
         };
         let reply = serde_json::json!({"id": request["id"], "result": result});
@@ -342,7 +344,7 @@ pub struct FakeLauncher {
 }
 
 impl Launcher for FakeLauncher {
-    fn spawn(&self, request: &LaunchRequest) -> Result<(), BrowserError> {
+    fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError> {
         self.requests.lock().unwrap().push(request.clone());
         if *self.fail.lock().unwrap() {
             return Err(BrowserError::ChromeNotFound("fake failure".into()));
@@ -356,7 +358,7 @@ impl Launcher for FakeLauncher {
             let refs: Vec<&str> = urls.iter().map(String::as_str).collect();
             mock.start(&refs).await;
         });
-        Ok(())
+        Ok(None)
     }
 
     fn kill_listener(&self, _port: u16) -> Result<(), BrowserError> {
@@ -375,6 +377,10 @@ impl Launcher for FakeLauncher {
                 Owner::Other
             }
         })
+    }
+
+    fn window_pid(&self, _port: u16) -> Option<u32> {
+        Some(self.mock.starts.load(Ordering::SeqCst))
     }
 
     fn alive(&self, pid: u32) -> bool {
@@ -404,7 +410,9 @@ pub async fn harness_with_profile_release(profile_release: Duration) -> Harness 
         home_dir: None,
         to_local: &to_local,
     };
-    let config = Config::resolve(Platform::Linux, mock.port, &inputs).unwrap();
+    let config = Config::resolve(Platform::Linux, mock.port, &inputs)
+        .unwrap()
+        .with_debug_port(mock.port);
     let mode_file = config.mode_file.clone();
     let launcher = Arc::new(FakeLauncher {
         mock: mock.clone(),

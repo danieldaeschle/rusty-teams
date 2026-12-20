@@ -1301,6 +1301,7 @@ async fn folder_chat_on_a_later_page_is_not_forgotten_after_the_first_page() {
     engine.fill_folder_chats().await.unwrap();
     assert!(engine.store().chat(id).unwrap().is_some());
     assert_eq!(*fake.single_chat_calls.lock().unwrap(), 2);
+    assert_eq!(engine.load_older_chats().await.unwrap(), 5);
     engine.fill_folder_chats().await.unwrap();
     assert_eq!(*fake.single_chat_calls.lock().unwrap(), 2);
 }
@@ -1348,6 +1349,7 @@ async fn folder_chat_waits_out_an_older_page_already_in_flight() {
     *fake.pause_older_pages.lock().unwrap() = None;
     gate.notify_one();
     loading.await.unwrap().unwrap();
+    engine.fill_folder_chats().await.unwrap();
     engine.fill_folder_chats().await.unwrap();
     assert!(
         engine.store().chat(id).unwrap().is_some(),

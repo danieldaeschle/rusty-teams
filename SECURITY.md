@@ -18,3 +18,23 @@ No real account data in the report: no tokens, chats, names or ids.
 ## Supported versions
 
 Only the latest release gets security fixes.
+
+## Verify a download
+
+Every release asset is built by `.github/workflows/build.yml` from the tagged commit. The release job signs a build provenance attestation for each asset and lists all assets in `SHA256SUMS`.
+
+Check that a file came from this repository's workflow, unchanged:
+
+```bash
+gh attestation verify rusty-teams-<version>-windows-amd64.exe --repo danieldaeschle/rusty-teams
+```
+
+The output names the workflow, the tag and the commit. The same works on an installed `teams.exe`, which is the release file as downloaded or as the self-update installed it. For the release packages (AppImage, deb, rpm, `.flatpak`, `.pkg.tar.zst`), verify the downloaded package file; files unpacked from it are not release assets. Builds from source, such as the Nix flake or a distribution repository, are not release assets and cannot be verified this way.
+
+Check against the checksum list, from the folder with the downloaded files:
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+Releases up to 0.10.1 have neither.

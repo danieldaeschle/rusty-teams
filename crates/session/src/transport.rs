@@ -29,6 +29,12 @@ pub trait Transport: Send + Sync {
 
     fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>>;
 
+    /// Whether the OS signed the work tab in with a personal account and Microsoft holds that
+    /// sign-in up on its terms of use. No token and no refusal ever comes from there.
+    fn os_sso_took_personal_account(&self) -> bool {
+        false
+    }
+
     /// Whether the transport accepts raw CDP methods. WebDriver BiDi does not, so session-level
     /// CDP work such as the MSAL cookie must stay off it.
     fn supports_cdp(&self) -> bool {

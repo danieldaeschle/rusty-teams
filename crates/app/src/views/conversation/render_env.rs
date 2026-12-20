@@ -50,9 +50,15 @@ fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
 }
 
 impl RenderEnv {
+    fn show_own_sender(&self, cx: &App) -> bool {
+        self.app.read(cx).account_chat_settings().message_density
+            == teams_core::MessageDensity::Compact
+    }
+
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
-        let senders: Vec<String> = (!message.own && !message.series.has_prev)
-            .then(|| message.sender_id.clone())
+        let show_own = self.show_own_sender(cx);
+        let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
+            .then(|| message.avatar_id())
             .flatten()
             .into_iter()
             .chain(
@@ -284,10 +290,14 @@ impl RenderEnv {
         let right_click_opens_actions = self.app.read(cx).actions_on_right_click;
         let open_context = (right_click_opens_actions && actionable).then(|| {
             let (view, key) = (view.clone(), message.key.clone());
-            Rc::new(move |position: Point<Pixels>, cx: &mut App| {
-                view.update(cx, |this, cx| this.open_context_menu(&key, position, cx))
-                    .ok();
-            }) as Rc<dyn Fn(Point<Pixels>, &mut App)>
+            Rc::new(move |position, window: &Window, cx: &mut App| {
+                let selection =
+                    gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
+                view.update(cx, |this, cx| {
+                    this.open_context_menu(&key, position, selection, cx)
+                })
+                .ok();
+            }) as crate::views::message_row::OpenMessageContext
         });
         let context_menu = view
             .upgrade()
@@ -341,9 +351,13 @@ impl RenderEnv {
             .then(|| view.upgrade())
             .flatten()
             .map(|entity| {
-                entity
-                    .read(cx)
-                    .file_actions(&message.key, &message.files, view.clone())
+                let state = self.app.read(cx);
+                entity.read(cx).file_actions(
+                    &state.downloads,
+                    &message.key,
+                    &message.files,
+                    view.clone(),
+                )
             });
         let open_image = (is_real
             && !message.deleted
@@ -428,8 +442,7 @@ impl RenderEnv {
             call: self.call_actions(message, cx),
             reaction_proposal,
             undo_delete: self.undo_delete_action(message, is_real, view, cx),
-            compact: self.app.read(cx).account_chat_settings().message_density
-                == teams_core::MessageDensity::Compact,
+            compact: self.show_own_sender(cx),
             appear: self.appearing.get(&message.key).copied(),
         }
     }
@@ -553,7 +566,12 @@ impl RenderEnv {
     }
 
     pub(super) fn request_author_presence(&self, message: &MessageRow, cx: &mut App) {
-        let Some(sender_id) = message.sender_id.clone().filter(|_| !message.own) else {
+        let show_own = self.show_own_sender(cx);
+        let Some(sender_id) = message
+            .sender_id
+            .clone()
+            .filter(|_| !message.own || show_own)
+        else {
             return;
         };
         let app = self.app.clone();

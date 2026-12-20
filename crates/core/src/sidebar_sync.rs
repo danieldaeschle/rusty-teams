@@ -109,7 +109,7 @@ impl<R: Remote> SyncEngine<R> {
             }
             page = self.remote.chats_at(&link).await?;
         }
-        crate::native::refresh_saved_profiles();
+        crate::native::refresh_saved_profiles(self.remote.guest_tenant());
         self.store.remove_chats(&hidden_ids)?;
         kept_ids.extend(
             self.refresh_notes_chat(states.as_deref(), &my_user_id)
@@ -120,6 +120,7 @@ impl<R: Remote> SyncEngine<R> {
         self.apply_muted_chats(states);
         if full {
             if complete {
+                kept_ids.extend(self.folder_chat_ids()?);
                 self.store.remove_chats_except(&kept_ids)?;
             }
             self.store.set_meta_time(META_CHATS_FULL_AT, Utc::now())?;
@@ -271,14 +272,16 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn remember_chat_continuation(&self, continuation: Option<String>) -> Result<()> {
+        self.folder_chat_paging
+            .lock()
+            .unwrap()
+            .adopt_continuation(continuation.clone());
         let mut paging = self.chat_paging.lock().unwrap();
         paging.adopt_continuation(continuation);
         store_chat_paging(&self.store, &paging)
     }
 
-    /// Folder membership is independent of the recent-chat paging cursor.
-    pub async fn fill_folder_chats(&self) -> Result<()> {
-        use futures_util::{StreamExt, stream};
+    fn folder_chat_ids(&self) -> Result<std::collections::BTreeSet<String>> {
         let mut candidates = std::collections::BTreeSet::new();
         for folder in self.store.folders()? {
             if !matches!(folder.kind.as_str(), "Favorites" | "UserCreated") {
@@ -290,6 +293,13 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
         }
+        Ok(candidates)
+    }
+
+    /// Folder membership is independent of the recent-chat paging cursor.
+    pub async fn fill_folder_chats(&self) -> Result<()> {
+        use futures_util::{StreamExt, stream};
+        let candidates = self.folder_chat_ids()?;
         if candidates.is_empty() {
             return Ok(());
         }
@@ -351,6 +361,8 @@ impl<R: Remote> SyncEngine<R> {
                 next_link: None,
             };
             if !page.items.is_empty() {
+                self.resolve_bot_partners(&page.items, &me).await;
+                self.store_external_people().await?;
                 self.store_older_page(&me, &page)?;
                 let _ = self.events.send(CoreEvent::SidebarChanged);
             }
@@ -358,17 +370,21 @@ impl<R: Remote> SyncEngine<R> {
         // A 404 may sit on a later history page. Read one page per pass, and remember
         // the id only once that walk is finished. A page already in flight has not
         // been checked, so those ids stay eligible.
+        let mut fallback_error = None;
         if !unresolved.is_empty() {
             let now_existing = self.store.existing_chat_ids(&unresolved)?;
             let mut still_missing: Vec<String> = unresolved
                 .into_iter()
                 .filter(|id| !now_existing.contains(id))
                 .collect();
-            if !still_missing.is_empty() && !self.is_loading_older_chats() && self.has_older_chats()
-            {
-                self.load_older_chats().await?;
-                let after_page = self.store.existing_chat_ids(&still_missing)?;
-                still_missing.retain(|id| !after_page.contains(id));
+            if !still_missing.is_empty() && !self.is_loading_older_chats() {
+                match self.load_folder_history_page().await {
+                    Ok(()) => {
+                        let after_page = self.store.existing_chat_ids(&still_missing)?;
+                        still_missing.retain(|id| !after_page.contains(id));
+                    }
+                    Err(error) => fallback_error = Some(error),
+                }
             }
             if self.history_search_finished() {
                 permanent_misses.extend(still_missing);
@@ -380,7 +396,7 @@ impl<R: Remote> SyncEngine<R> {
                 .unwrap()
                 .extend(permanent_misses);
         }
-        if let Some(error) = first_error {
+        if let Some(error) = first_error.or(fallback_error) {
             return Err(error);
         }
         Ok(())
@@ -394,10 +410,36 @@ impl<R: Remote> SyncEngine<R> {
         self.chat_paging.lock().unwrap().is_loading()
     }
 
-    /// The recent-chat cursor has walked every page, and none of them is in flight.
+    /// One of the history readers has walked every page.
     fn history_search_finished(&self) -> bool {
-        let paging = self.chat_paging.lock().unwrap();
-        paging.is_exhausted() && !paging.is_loading()
+        [&self.chat_paging, &self.folder_chat_paging]
+            .into_iter()
+            .any(|paging| {
+                let paging = paging.lock().unwrap();
+                paging.is_exhausted() && !paging.is_loading()
+            })
+    }
+
+    async fn load_folder_history_page(&self) -> Result<()> {
+        let Some((link, epoch)) = self.folder_chat_paging.lock().unwrap().begin() else {
+            return Ok(());
+        };
+        let fetched = self.fetch_older_chats(&link).await;
+        let mut paging = self.folder_chat_paging.lock().unwrap();
+        if !paging.is_current(epoch) {
+            paging.finish(epoch, None);
+            return Ok(());
+        }
+        let result = fetched.and_then(|(user_id, page)| {
+            self.store_older_page(&user_id, &page)?;
+            paging.finish(epoch, page.next_link);
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+            Ok(())
+        });
+        if result.is_err() {
+            paging.fail(epoch);
+        }
+        result
     }
 
     pub async fn load_older_chats(&self) -> Result<usize> {
@@ -470,7 +512,10 @@ impl<R: Remote> SyncEngine<R> {
     async fn store_external_people(&self) -> Result<()> {
         let home_tenant = self.my_tenant_id().await.ok();
         self.store
-            .upsert_external_people(&crate::native::external_people(home_tenant.as_deref()))?;
+            .upsert_external_people(&crate::native::external_people(
+                self.remote.guest_tenant(),
+                home_tenant.as_deref(),
+            ))?;
         Ok(())
     }
 
@@ -565,13 +610,36 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn refresh_teams_now(&self, refresh: &mut TeamsRefresh) -> Result<()> {
-        let teams = self.remote.joined_teams().await?;
+        let (teams, listed) = match self.remote.joined_teams().await {
+            Ok(teams) => (teams, None),
+            Err(error) if is_forbidden(&error) => {
+                let Some(source) = &self.folder_source else {
+                    return Err(error);
+                };
+                let listed = source.team_listing().await?;
+                let teams = listed
+                    .iter()
+                    .map(|team| graph::Team {
+                        id: team.id.clone(),
+                        display_name: team.name.clone(),
+                    })
+                    .collect();
+                (teams, Some(listed))
+            }
+            Err(error) => return Err(error),
+        };
         let records: Vec<_> = teams.iter().map(team_record).collect();
         self.store.upsert_teams(&records)?;
         let team_ids: Vec<String> = records.iter().map(|team| team.id.clone()).collect();
         self.store.remove_teams_except(&team_ids)?;
         refresh.teams = records.len();
-        let listings = self.remote.channels_for_teams(&team_ids).await?;
+        let listings = match listed {
+            Some(listed) => listed
+                .into_iter()
+                .map(|team| Ok(team.channels.into_iter().map(listed_channel).collect()))
+                .collect(),
+            None => self.remote.channels_for_teams(&team_ids).await?,
+        };
         let deleted = self.deleted_channel_ids();
         for (team_id, listing) in team_ids.iter().zip(listings) {
             match listing {
@@ -604,6 +672,26 @@ impl<R: Remote> SyncEngine<R> {
 /// Work 1:1 chats use `@unq.gbl.spaces`; group and meeting chats use `@thread.v2`.
 fn is_folder_chat(id: &str) -> bool {
     id.ends_with("@unq.gbl.spaces") || id.ends_with("@thread.v2")
+}
+
+/// Graph refuses `/me/joinedTeams` for a guest of an org that does not let guests read its groups
+/// (`GetUserGroupsRequest` … Forbidden), while Teams itself still lists the teams.
+fn is_forbidden(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Graph(graph::Error::Session(session::Error::Api {
+            status: 403,
+            ..
+        }))
+    )
+}
+
+fn listed_channel(channel: chatsvc::ListedChannel) -> graph::Channel {
+    graph::Channel {
+        id: channel.id,
+        display_name: channel.name,
+        membership_type: Some(channel.membership_type),
+    }
 }
 
 fn is_due(last: Option<DateTime<Utc>>, interval: Duration) -> bool {

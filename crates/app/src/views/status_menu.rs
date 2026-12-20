@@ -349,8 +349,11 @@ fn pause_item(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenuItem {
     let paused_until = app.read(cx).notifications_paused_until;
-    let paused = pause::is_paused(paused_until, Utc::now());
-    let label = pause::menu_label(paused_until, Local::now());
+    let now = Local::now();
+    let paused = pause::is_paused(paused_until, now.with_timezone(&Utc));
+    let weekly_pause = app.read(cx).weekly_pause;
+    let scheduled = weekly_pause.active(now.naive_local());
+    let label = pause::menu_label(paused_until, now, scheduled);
     let app = app.clone();
     let submenu = PopupMenu::build(window, cx, move |menu, _, _| {
         let resume_app = app.clone();
@@ -364,18 +367,33 @@ fn pause_item(
                 }),
             )
         });
+        let menu = menu.when(weekly_pause.enabled, |menu| {
+            menu.separator().item(
+                PopupMenuItem::new(tr("settings.notifications.weekly_pause"))
+                    .icon(menu_icon(IconName::Bell))
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| {
+                            state.open_settings(SettingsSection::Notifications, cx)
+                        });
+                    }),
+            )
+        });
         if !paused {
             return menu;
         }
         menu.separator().item(
-            PopupMenuItem::new(tr("status_menu.resume_notifications"))
-                .icon(menu_icon(IconName::BellRing))
-                .on_click(move |_, _, cx| {
-                    resume_app.update(cx, |state, cx| state.resume_notifications(cx));
-                }),
+            PopupMenuItem::new(if scheduled {
+                tr("settings.notifications.end_manual")
+            } else {
+                tr("status_menu.resume_notifications")
+            })
+            .icon(menu_icon(IconName::BellRing))
+            .on_click(move |_, _, cx| {
+                resume_app.update(cx, |state, cx| state.resume_notifications(cx));
+            }),
         )
     });
-    PopupMenuItem::submenu(label, submenu).icon(menu_icon(if paused {
+    PopupMenuItem::submenu(label, submenu).icon(menu_icon(if paused || scheduled {
         IconName::BellOff
     } else {
         IconName::Bell
