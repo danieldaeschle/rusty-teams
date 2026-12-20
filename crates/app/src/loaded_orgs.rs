@@ -268,7 +268,7 @@ impl LoadedOrgs {
         };
         for guest in self.guests.iter_mut().filter(|guest| guest.open.is_none()) {
             let store = guest.state.read(cx).store.clone();
-            let mut open = opener.open(&guest.org.id, store);
+            let mut open = opener.open(&guest.org, store);
             if let Some(events) = SessionEvents::new(
                 open.events.take(),
                 #[cfg(any(target_os = "linux", target_os = "macos"))]

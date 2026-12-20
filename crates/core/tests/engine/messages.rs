@@ -1748,3 +1748,22 @@ async fn a_notes_chat_with_stored_history_keeps_it_open_when_the_thread_is_not_l
     let after = engine.store().sync_state(NOTES_CHAT_ID).unwrap().unwrap();
     assert!(after.has_more);
 }
+
+#[tokio::test]
+async fn a_cached_sent_note_keeps_a_failed_first_history_read_retryable() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine
+        .store()
+        .upsert_messages(&[store::MessageRecord {
+            conversation_id: NOTES_CHAT_ID.to_owned(),
+            message_id: "sent-note".to_owned(),
+            body_html: "<p>Saved note</p>".to_owned(),
+            created_at: base(),
+            ..store::MessageRecord::default()
+        }])
+        .unwrap();
+    assert!(engine.store().sync_state(NOTES_CHAT_ID).unwrap().is_none());
+    *fake.chat_thread_missing.lock().unwrap() = true;
+    assert!(engine.load_older(NOTES_CHAT_ID).await.is_err());
+}

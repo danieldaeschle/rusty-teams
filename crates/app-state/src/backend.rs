@@ -46,7 +46,7 @@ const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const REQUEST_COUNT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const CALENDAR_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const CALENDAR_MIN_GAP: Duration = Duration::from_secs(30);
-const ORG_LIST_ATTEMPTS: usize = 5;
+const ORG_LIST_MAX_RETRY: Duration = Duration::from_secs(300);
 const REALTIME_RETRY: Duration = Duration::from_secs(15);
 /// Failed starts in a row double the wait up to this; each start looks up a token in the tab.
 const REALTIME_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
@@ -398,7 +398,7 @@ async fn supervise(
         events.clone(),
     ));
     tokio::spawn(msal_key_loop(home.session.clone()));
-    let org = OrgBackend::open(&home, None, store, &events);
+    let org = OrgBackend::open(&home, None, false, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
     let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
@@ -430,10 +430,16 @@ pub struct OrgOpener {
 }
 
 impl OrgOpener {
-    pub fn open(&self, tenant: &str, store: Arc<Store>) -> OpenOrg {
-        self.watches.opened(tenant);
+    pub fn open(&self, org: &app_base::orgs::Org, store: Arc<Store>) -> OpenOrg {
+        self.watches.opened(&org.id);
         let (events, receiver) = mpsc::unbounded_channel();
-        let org = OrgBackend::open(&self.home, Some(tenant.to_owned()), store, &events);
+        let org = OrgBackend::open(
+            &self.home,
+            Some(org.id.clone()),
+            !org.member,
+            store,
+            &events,
+        );
         let _ = events.send(BackendEvent::Calls(
             self.launcher.clone(),
             Arc::new(org.session.clone()),
@@ -559,12 +565,16 @@ impl OrgBackend {
     fn open(
         home: &Home,
         guest_tenant: Option<String>,
+        use_home_drive: bool,
         store: Arc<Store>,
         events: &EventSender,
     ) -> OrgBackend {
         // Chat files of a guest org go to the home OneDrive: the guest tenant has none.
         let (session, home_drive) = match &guest_tenant {
-            Some(tenant) => (home.session.in_tenant(tenant), Some(home.session.clone())),
+            Some(tenant) => (
+                home.session.in_tenant(tenant),
+                use_home_drive.then(|| home.session.clone()),
+            ),
             None => (home.session.clone(), None),
         };
         let build = || {
@@ -724,57 +734,54 @@ async fn msal_key_loop(session: Session) {
     }
 }
 
-/// Fetches the account's organizations once per start, retried a few times while sign-in settles,
-/// and keeps every guest org that has not been open live for notifications. An org left because
-/// its sign-in failed gets no watch either: its token searches would reload the shared Teams tab
-/// on every retry.
+/// Lists organizations after sign-in and keeps watches for the other organizations.
 async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
-    for _ in 0..ORG_LIST_ATTEMPTS {
+    let mut retry = CONNECT_RETRY;
+    loop {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
-                // A member of several tenants: the home one knows the account under its home id.
                 let ambiguous = chatsvc::home_is_ambiguous(&tenants);
                 let home_user_id = if ambiguous {
                     crate::org_watch::own_object_id(&home).await
                 } else {
                     None
                 };
-                // Not a guess: the wrong home org would be shown and saved as the home org.
-                if ambiguous && home_user_id.is_none() {
-                    tokio::time::sleep(CONNECT_RETRY).await;
-                    continue;
-                }
                 let tenants = chatsvc::settle_home(tenants, home_user_id.as_deref());
-                let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
-                let mut orgs = Vec::with_capacity(tenants.len());
-                for tenant in tenants {
-                    let org = app_base::orgs::Org {
-                        id: tenant.id,
-                        name: tenant.name,
-                        guest: !tenant.home,
-                        member: !tenant.home && !tenant.guest,
-                    };
-                    if org.guest {
-                        watches.start(
-                            &org.id,
-                            crate::org_watch::watch(
-                                home.in_tenant(&org.id),
-                                org.clone(),
-                                tenant.user_id,
-                                own_ids.clone(),
-                                events.clone(),
-                            ),
-                        );
+                if !ambiguous || tenants.iter().any(|tenant| tenant.home) {
+                    let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
+                    let mut orgs = Vec::with_capacity(tenants.len());
+                    for tenant in tenants {
+                        let org = app_base::orgs::Org {
+                            id: tenant.id,
+                            name: tenant.name,
+                            guest: !tenant.home,
+                            member: !tenant.home && !tenant.guest,
+                        };
+                        if org.guest {
+                            watches.start(
+                                &org.id,
+                                crate::org_watch::watch(
+                                    home.in_tenant(&org.id),
+                                    org.clone(),
+                                    tenant.user_id,
+                                    own_ids.clone(),
+                                    events.clone(),
+                                ),
+                            );
+                        }
+                        orgs.push(org);
                     }
-                    orgs.push(org);
+                    let _ = events.send(BackendEvent::Orgs(orgs));
+                    return;
                 }
-                let _ = events.send(BackendEvent::Orgs(orgs));
-                return;
             }
             Err(error) => {
                 crate::diagnostics::record(format!("orgs: tenant list not loaded: {error}"));
-                tokio::time::sleep(CONNECT_RETRY).await;
             }
+        }
+        tokio::select! {
+            _ = events.closed() => return,
+            _ = tokio::time::sleep(retry) => retry = (retry * 2).min(ORG_LIST_MAX_RETRY),
         }
     }
 }

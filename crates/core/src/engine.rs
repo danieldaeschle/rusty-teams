@@ -785,10 +785,11 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     fn nothing_stored(&self, conversation_id: &str) -> Result<bool> {
-        Ok(self
+        let unpaged = self
             .store
             .sync_state(conversation_id)?
-            .is_none_or(|state| state.newest_seen.is_none() && state.oldest_loaded.is_none()))
+            .is_none_or(|state| state.newest_seen.is_none() && state.oldest_loaded.is_none());
+        Ok(unpaged && self.store.message_count(conversation_id)? == 0)
     }
 
     /// The page behind the stored older-page link. State stored before chats kept the link has

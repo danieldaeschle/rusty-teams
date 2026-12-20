@@ -58,34 +58,38 @@ pub fn home_is_ambiguous(tenants: &[Tenant]) -> bool {
     tenants.iter().filter(|tenant| tenant.home).count() > 1
 }
 
-/// Leaves `home` on one tenant only, and lists it first. An account that is a member of several
-/// tenants (not a guest) has a `member` entry for each; its home tenant is the one that knows it
-/// under `home_user_id`, its user id in a session without a tenant. Without a match it is the
-/// only member tenant that names no user id, else the first one listed.
+/// Marks the unique home tenant when it can be identified, and lists it first.
 pub fn settle_home(mut tenants: Vec<Tenant>, home_user_id: Option<&str>) -> Vec<Tenant> {
     let candidates = || tenants.iter().enumerate().filter(|(_, tenant)| tenant.home);
-    let by_user_id = home_user_id.and_then(|home_user_id| {
-        candidates().find(|(_, tenant)| {
-            tenant
-                .user_id
-                .as_deref()
-                .is_some_and(|user_id| user_id.eq_ignore_ascii_case(home_user_id))
+    let home = if home_is_ambiguous(&tenants) {
+        home_user_id.and_then(|home_user_id| {
+            let mut matching = candidates().filter(|(_, tenant)| {
+                tenant
+                    .user_id
+                    .as_deref()
+                    .is_some_and(|user_id| user_id.eq_ignore_ascii_case(home_user_id))
+            });
+            match (matching.next(), matching.next()) {
+                (Some((index, _)), None) => Some(index),
+                (None, _) => {
+                    unique_index(candidates().filter(|(_, tenant)| tenant.user_id.is_none()))
+                }
+                _ => None,
+            }
         })
-    });
-    let mut unnamed = candidates().filter(|(_, tenant)| tenant.user_id.is_none());
-    let only_unnamed = match (unnamed.next(), unnamed.next()) {
-        (Some(only), None) => Some(only),
-        _ => None,
+    } else {
+        unique_index(candidates())
     };
-    let home = by_user_id
-        .or(only_unnamed)
-        .or_else(|| candidates().next())
-        .map(|(index, _)| index);
     for (index, tenant) in tenants.iter_mut().enumerate() {
         tenant.home = Some(index) == home;
     }
     tenants.sort_by_key(|tenant| !tenant.home);
     tenants
+}
+
+fn unique_index<T>(mut candidates: impl Iterator<Item = (usize, T)>) -> Option<usize> {
+    let (index, _) = candidates.next()?;
+    candidates.next().is_none().then_some(index)
 }
 
 #[cfg(test)]
@@ -154,8 +158,16 @@ mod tests {
         );
         // The other member tenant is still not a guest tenant.
         assert!(!settled[1].guest);
-        // No id to go by: the first one listed.
-        assert_eq!(homes(&settle_home(tenants, None))[0], ("aaaa-other", true));
+        assert!(
+            settle_home(tenants.clone(), None)
+                .iter()
+                .all(|tenant| !tenant.home)
+        );
+        assert!(
+            settle_home(tenants, Some("unmatched"))
+                .iter()
+                .all(|tenant| !tenant.home)
+        );
     }
 
     #[test]
