@@ -604,10 +604,7 @@ impl AgentHub {
     }
 
     pub fn needs_review(&self, conversation_id: &str, writer: Option<&str>) -> bool {
-        let granted = self.free_writing(conversation_id).is_some_and(|grant| {
-            grant.holder.is_none() || (writer.is_some() && grant.holder.as_deref() == writer)
-        });
-        self.policy().review && !granted
+        needs_review(&self.lock(), conversation_id, writer)
     }
 
     pub fn pending_proposal(&self, conversation_id: &str) -> Option<Proposal> {
@@ -889,6 +886,43 @@ impl AgentHub {
             .values()
             .any(|reaction| reaction.id == reaction_id)
             && state.executing_reactions.insert(reaction_id.to_owned())
+    }
+
+    pub fn begin_direct_reaction_execution(&self, reaction_id: &str) -> bool {
+        let mut state = self.lock();
+        let Some((key, reaction)) = state
+            .pending_reactions
+            .iter()
+            .find(|(_, reaction)| reaction.id == reaction_id && reaction.direct)
+        else {
+            return false;
+        };
+        if state.executing_reactions.contains(reaction_id) {
+            return false;
+        }
+        let can_write = crate::tools::conversation_kind(&self.store, &reaction.conversation_id)
+            .ok()
+            .flatten()
+            .is_some_and(|kind| {
+                effective_policy(&state).can_write(kind, &reaction.conversation_id)
+            });
+        if !can_write
+            || needs_review(
+                &state,
+                &reaction.conversation_id,
+                reaction.writer.as_deref(),
+            )
+        {
+            let key = key.clone();
+            if let Some(reaction) = state.pending_reactions.get_mut(&key) {
+                reaction.direct = false;
+                let _ = self
+                    .ui
+                    .send(UiEvent::ReactionProposalChanged(reaction.clone()));
+            }
+            return false;
+        }
+        state.executing_reactions.insert(reaction_id.to_owned())
     }
 
     pub fn release_reaction_execution(&self, reaction_id: &str) {
@@ -1264,6 +1298,17 @@ fn push_event(state: &mut HubState, kind: EventKind) {
     });
 }
 
+fn needs_review(state: &HubState, conversation_id: &str, writer: Option<&str>) -> bool {
+    let granted = state
+        .free_writing
+        .get(conversation_id)
+        .is_some_and(|grant| {
+            grant.until > Utc::now()
+                && (grant.holder.is_none() || grant.holder.as_deref() == writer)
+        });
+    state.policy.review && !granted
+}
+
 fn reaction_key(reaction: &ReactionProposal) -> (String, String) {
     (
         reaction.conversation_id.clone(),
@@ -1452,6 +1497,40 @@ mod tests {
             hub.add_reaction_proposal(change(MessageAction::Delete))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_queued_direct_delete_goes_to_review_if_the_window_closes() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        store
+            .upsert_chats(&[store::ChatRecord {
+                id: "c1".to_owned(),
+                ..store::ChatRecord::default()
+            }])
+            .unwrap();
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(1),
+            None,
+            None,
+            true,
+        );
+        let make_change = || NewReactionProposal {
+            conversation_id: "c1".to_owned(),
+            message_id: "m1".to_owned(),
+            action: MessageAction::Delete,
+            direct: true,
+            ..NewReactionProposal::default()
+        };
+        let direct = hub.add_reaction_proposal(make_change()).unwrap();
+        assert!(direct.direct);
+        assert!(hub.begin_direct_reaction_execution(&direct.id));
+        hub.release_reaction_execution(&direct.id);
+
+        hub.stop_free_writing("c1");
+        assert!(!hub.begin_direct_reaction_execution(&direct.id));
+        assert!(!hub.pending_reactions("c1")[0].direct);
+        assert!(hub.begin_reaction_execution(&direct.id));
     }
 
     #[test]

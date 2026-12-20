@@ -425,6 +425,14 @@ pub fn begin_reaction_execution(proposal_id: &str, cx: &App) -> bool {
     handle(cx).is_some_and(|api| api.read(cx).hub.begin_reaction_execution(proposal_id))
 }
 
+pub fn begin_direct_reaction_execution(proposal_id: &str, cx: &App) -> bool {
+    handle(cx).is_some_and(|api| {
+        api.read(cx)
+            .hub
+            .begin_direct_reaction_execution(proposal_id)
+    })
+}
+
 pub fn release_reaction_execution(proposal_id: &str, cx: &App) {
     if let Some(api) = handle(cx) {
         api.read(cx).hub.release_reaction_execution(proposal_id);

@@ -52,21 +52,24 @@ impl ConversationView {
         {
             return;
         }
-        self.remember_delete(&record, cx);
+        if !self.app.update(cx, |state, _| {
+            state
+                .restorable_deletes
+                .begin(&record.conversation_id, message_id)
+        }) {
+            if let Some(proposal_id) = &proposal_id {
+                crate::agent_api::release_reaction_execution(proposal_id, cx);
+            }
+            return;
+        }
         self.deleting_messages.insert(message_id.to_owned());
         let (conversation_id, message_id) = (record.conversation_id, record.message_id);
         let (failed_conversation, failed_message) = (conversation_id.clone(), message_id.clone());
-        let agent_delete = proposal_id.is_some();
+        let app = self.app.downgrade();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
-                if agent_delete {
-                    return engine
-                        .soft_delete_confirmed(&conversation_id, &message_id)
-                        .await
-                        .map_err(|error| short_error(&error));
-                }
                 engine
-                    .soft_delete_message(&conversation_id, &message_id)
+                    .soft_delete_confirmed(&conversation_id, &message_id)
                     .await
                     .map_err(|error| short_error(&error))
             } else {
@@ -83,6 +86,14 @@ impl ConversationView {
                 Ok(Err(error)) => Some(short_error(&error)),
                 Err(_) => Some("cancelled".to_owned()),
             };
+            app.update(cx, |state, _| {
+                state.restorable_deletes.finish(
+                    &failed_conversation,
+                    &failed_message,
+                    error.is_none(),
+                );
+            })
+            .ok();
             if let Some(proposal_id) = &proposal_id {
                 cx.update(|cx| {
                     if error.is_some() {
@@ -103,11 +114,6 @@ impl ConversationView {
                 let Some(error) = error else {
                     return;
                 };
-                this.app.update(cx, |state, _| {
-                    state
-                        .restorable_deletes
-                        .forget(&failed_conversation, &failed_message)
-                });
                 this.show_notice(
                     &crate::i18n::tr_with(
                         "conversation.notice.delete_failed",

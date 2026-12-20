@@ -729,7 +729,7 @@ impl ConversationView {
         Some(Outgoing {
             banner: None,
             draft: teams_core::Draft::from_markdown(text),
-            subject: record.subject.clone().filter(|_| post),
+            subject: None,
             mentions: mentions
                 .iter()
                 .map(|mention| teams_core::MentionInput::user(&mention.user_id, &mention.name))
@@ -781,8 +781,7 @@ impl ConversationView {
         };
         let state = self.app.read(cx);
         let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
-        let subject = edit
-            .post
+        let subject = (edit.post && proposal_id.is_none())
             .then(|| outgoing.subject.clone().unwrap_or_default());
         let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
         let engine = engine.filter(|_| !mode.read_only);
