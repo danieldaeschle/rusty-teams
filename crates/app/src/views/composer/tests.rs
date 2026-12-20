@@ -2498,6 +2498,28 @@ two https://c.d"
                 .as_deref(),
             Some("B\nD")
         );
+        visual.simulate_keystrokes("secondary-a");
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(
+            visual
+                .debug_bounds("composer/table-selected-cell-0-1")
+                .is_none()
+        );
+        visual.simulate_keystrokes("delete");
+        let cells = visual.update(|_, cx| composer.read(cx).draft.table(0).unwrap().rows.clone());
+        assert_eq!(cells, [["A", "B"], ["C", ""]]);
+
+        visual.update(|window, cx| {
+            let (id, cell) = composer.read(cx).focused_cell(window, cx).unwrap();
+            window.dispatch_action(
+                Box::new(SelectTableLine::new(
+                    id,
+                    cell,
+                    TableLine::Column(cell.column),
+                )),
+                cx,
+            );
+        });
         visual.simulate_keystrokes("delete");
         let cells = visual.update(|_, cx| composer.read(cx).draft.table(0).unwrap().rows.clone());
         assert_eq!(cells, [["A", ""], ["C", ""]]);

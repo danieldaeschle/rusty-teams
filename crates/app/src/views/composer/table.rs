@@ -317,6 +317,20 @@ impl Composer {
                                 this.on_cell_event(&id, cell, event, window, cx)
                             },
                         ));
+                        let id = token_id.to_owned();
+                        subscriptions.push(cx.observe(&input, move |this, input, cx| {
+                            if this.active_cell.as_ref().is_some_and(|(table_id, active)| {
+                                *table_id == id && *active == cell
+                            }) && this
+                                .table_selection
+                                .as_ref()
+                                .is_some_and(|(table_id, _)| *table_id == id)
+                                && !cell_caret_is_at_end(&input, cx)
+                            {
+                                this.table_selection = None;
+                                cx.notify();
+                            }
+                        }));
                         input
                     })
                     .collect()
@@ -970,7 +984,12 @@ impl Composer {
     fn selected_table_line(&self, window: &Window, cx: &App) -> Option<(String, Cell, TableLine)> {
         let (selected_id, line) = self.table_selection.as_ref()?;
         let (id, cell) = self.focused_cell(window, cx)?;
-        (*selected_id == id && line.includes(cell)).then_some((id, cell, *line))
+        (*selected_id == id
+            && line.includes(cell)
+            && self
+                .cell_input(&id, cell)
+                .is_some_and(|input| cell_caret_is_at_end(&input, cx)))
+        .then_some((id, cell, *line))
     }
 
     pub(super) fn copy_table_line(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
@@ -1149,6 +1168,12 @@ impl Composer {
                 .into_any_element(),
         )
     }
+}
+
+fn cell_caret_is_at_end(input: &Entity<TextareaState>, cx: &App) -> bool {
+    let state = input.read(cx);
+    let end = state.value().len();
+    state.selected_range() == (end..end)
 }
 
 fn edit_label(edit: TableEdit) -> String {
