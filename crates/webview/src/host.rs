@@ -72,6 +72,8 @@ pub(crate) struct Shared {
     requests: mpsc::Receiver<UiRequest>,
     restarting: Cell<bool>,
     sign_in: RefCell<HashMap<App, SignInGate>>,
+    /// `wake_views` is building views; a Retry drained meanwhile must wait for its outcome.
+    waking: Cell<bool>,
     sleep: RefCell<Sleep<TabCommand>>,
     sleep_blocker: Cell<Option<&'static str>>,
     calls: RefCell<CallTally>,
@@ -92,6 +94,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
     let (state_sender, state) = watch::channel(HostState::default());
     let (window_sender, window_receiver) = mpsc::channel::<isize>();
     let failure_state = state_sender.clone();
+    let os_sso = config.os_sso;
     let spawned = std::thread::Builder::new()
         .name("webview2".into())
         .spawn(move || run(config, requests, state_sender, window_sender));
@@ -107,7 +110,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
             }
         }
     });
-    Arc::new(WebViewTransport::new(requests_sender, waker, state))
+    Arc::new(WebViewTransport::new(requests_sender, waker, state, os_sso))
 }
 
 fn run(
@@ -144,6 +147,7 @@ fn run(
         requests,
         restarting: Cell::new(false),
         sign_in: RefCell::new(HashMap::new()),
+        waking: Cell::new(false),
         sleep: RefCell::new(Sleep::default()),
         sleep_blocker: Cell::new(None),
         calls: RefCell::new(CallTally::default()),
@@ -199,10 +203,12 @@ fn load(shared: &Rc<Shared>) {
         Ok(()) => shared.state.send_modify(|state| {
             state.ready = true;
             state.failure = None;
+            state.settled += 1;
         }),
         Err(reason) => shared.state.send_modify(|state| {
             state.ready = false;
             state.failure = Some(reason);
+            state.settled += 1;
         }),
     }
 }
@@ -351,12 +357,13 @@ fn is_running_app(app: App, url: &str) -> bool {
 }
 
 fn park(shared: &Shared, app: App) {
+    let url = current_url(shared, app);
     if let Some(webview) = webview_of(shared, app)
-        && is_running_app(app, &current_url(shared, app))
+        && is_running_app(app, &url)
     {
         set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
         unsafe {
-            let _ = webview.Navigate(&HSTRING::from(app.park_url(false)));
+            let _ = webview.Navigate(&HSTRING::from(app.park_url_like(&url)));
         }
     }
 }
@@ -509,7 +516,10 @@ fn drain(shared: &Rc<Shared>) {
             UiRequest::Wake { app } => wake(shared, app),
             UiRequest::Hold { app, held } => hold(shared, app, held),
             UiRequest::Retry => {
-                if !shared.state.borrow().ready && !shared.restarting.replace(true) {
+                if !shared.state.borrow().ready
+                    && !shared.waking.get()
+                    && !shared.restarting.replace(true)
+                {
                     restart(shared);
                 }
             }
@@ -531,7 +541,7 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
         call_label(&command.method, &command.params)
     ));
     wake_views(shared, None);
-    let Some(command) = shared.sleep.borrow_mut().admit(app, command) else {
+    let Some(mut command) = shared.sleep.borrow_mut().admit(app, command) else {
         return;
     };
     let Some(webview) = webview_of(shared, app) else {
@@ -541,6 +551,9 @@ fn call(shared: &Rc<Shared>, app: App, command: TabCommand) {
     let parameters_bytes = parameters_json.len();
     let method = HSTRING::from(command.method.as_str());
     let parameters = HSTRING::from(parameters_json);
+    if !command.begin_dispatch() {
+        return;
+    }
     let pending = Rc::new(RefCell::new(Some(command)));
     let answered = pending.clone();
     shared.park_gate.borrow_mut().command_started(app);
@@ -721,8 +734,11 @@ fn show(shared: &Shared, app: App) {
 }
 
 fn restart(shared: &Rc<Shared>) {
+    (shared.config.log)("webview: restarting");
+    // The old failure goes, so `check` waits for this restart's outcome.
     shared.state.send_modify(|state| {
         state.ready = false;
+        state.failure = None;
         state.urls.clear();
     });
     for &window in shared.windows.values() {
@@ -831,6 +847,8 @@ fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
         Some(app) => format!("webview: awake, {app} reloads"),
         None => "webview: awake".to_owned(),
     });
+    // Creating the views pumps messages; a Retry drained meanwhile must not restart them half built.
+    shared.waking.set(true);
     let outcome = create_views(shared, |app| {
         if Some(app) == full {
             app.start_url(false)
@@ -838,15 +856,27 @@ fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
             app.park_url(false)
         }
     });
-    if let Err(reason) = outcome {
-        let stranded = shared.sleep.borrow_mut().reset();
-        for command in stranded {
-            command.respond(Err(Error::Cdp(reason.clone())));
+    shared.waking.set(false);
+    match outcome {
+        // After a failed wake the views can fall asleep again (`maybe_sleep`); the next wake
+        // that works must mark them ready, or `open` keeps answering no tab until a restart.
+        Ok(()) => shared.state.send_modify(|state| {
+            state.ready = true;
+            state.failure = None;
+            state.settled += 1;
+        }),
+        Err(reason) => {
+            (shared.config.log)(&format!("webview: wake failed: {reason}"));
+            let stranded = shared.sleep.borrow_mut().reset();
+            for command in stranded {
+                command.respond(Err(Error::Cdp(reason.clone())));
+            }
+            shared.state.send_modify(|state| {
+                state.ready = false;
+                state.failure = Some(reason);
+                state.settled += 1;
+            });
         }
-        shared.state.send_modify(|state| {
-            state.ready = false;
-            state.failure = Some(reason);
-        });
     }
 }
 

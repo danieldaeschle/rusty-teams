@@ -533,7 +533,8 @@ impl<R: Remote> SyncEngine<R> {
                 .set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
                 .await?;
         }
-        self.store.mark_chat_read(conversation_id, now)?;
+        self.store
+            .mark_chat_read(conversation_id, last_message_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
@@ -860,6 +861,9 @@ impl<R: Remote> SyncEngine<R> {
             .remove(message_id)
         {
             let preserved = crate::stored::edit_preserved(&record);
+            if !preserved.quote_html.is_empty() {
+                html = format!("{}{html}", preserved.quote_html);
+            }
             html.push_str(&preserved.images_html);
             extras.files = preserved.files;
             extras.kept = preserved.kept;

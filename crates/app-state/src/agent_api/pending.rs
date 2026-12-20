@@ -9,7 +9,7 @@ use super::{ProposalEntry, ProposalStatus, agent_label};
 use crate::activity::preview_label;
 use crate::app_state::chat_title;
 use crate::notify::preview_of;
-use crate::rows::reaction_glyph;
+use crate::rows::{reaction_glyph, reaction_text};
 
 const EXCERPT_CHARACTERS: usize = 120;
 
@@ -63,9 +63,12 @@ impl PendingProposal {
                 ..
             } => tr_with(
                 "agent_api.reaction_to",
-                &[("glyph", glyph.as_str()), ("excerpt", excerpt.as_str())],
+                &[
+                    ("glyph", &reaction_text(glyph)),
+                    ("excerpt", excerpt.as_str()),
+                ],
             ),
-            PendingKind::Reaction { glyph, .. } => glyph.clone(),
+            PendingKind::Reaction { glyph, .. } => reaction_text(glyph),
         }
     }
 
@@ -190,6 +193,7 @@ mod tests {
                 images: Vec::new(),
                 free_writing_ask: None,
                 agent: Some("claude".into()),
+                writer: None,
                 session_id: None,
                 created_at: Utc.with_ymd_and_hms(2026, 10, 18, 9, minute, 0).unwrap(),
                 direct: false,
@@ -208,6 +212,7 @@ mod tests {
             message_id: "m7".into(),
             emoji: "like".into(),
             agent: Some("copilot".into()),
+            writer: None,
             session_id: None,
             created_at: Utc.with_ymd_and_hms(2026, 10, 18, 9, minute, 0).unwrap(),
             direct: false,

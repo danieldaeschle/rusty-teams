@@ -1,7 +1,16 @@
+use std::ops::Range;
+use std::path::PathBuf;
+
+use teams_core::PreviewEmoji;
+
 use super::rules::{ChatKind, Preview};
 use super::stack::ToastModel;
 use crate::format;
 use crate::importance::urgent_toast_title;
+
+/// Blank room a picture is painted into, about as wide as it. No-break spaces stay on one line
+/// and show nothing when the line limit cuts through them.
+pub const PICTURE_ROOM: &str = "\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastText {
@@ -9,9 +18,42 @@ pub struct ToastText {
     pub subtitle: String,
     pub preview: String,
     pub image_only: bool,
+    /// The org emoji in `preview`, by their place in it.
+    pub emoji: Vec<PreviewEmoji>,
+}
+
+/// The preview as the app's own card draws it: each picture is painted into its [`PICTURE_ROOM`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DrawnPreview {
+    pub text: String,
+    pub images: Vec<(Range<usize>, PathBuf)>,
 }
 
 impl ToastText {
+    /// `picture` gives the local file of an emoji's URL. Without one the emoji keeps its `:name:`.
+    pub fn drawn_preview(&self, mut picture: impl FnMut(&str) -> Option<PathBuf>) -> DrawnPreview {
+        let mut drawn = DrawnPreview::default();
+        let mut copied_to = 0;
+        for emoji in &self.emoji {
+            let Some(path) = picture(&emoji.url) else {
+                continue;
+            };
+            drawn
+                .text
+                .push_str(&self.preview[copied_to..emoji.range.start]);
+            // Rooms side by side would not wrap: give the line a place to break.
+            if drawn.text.ends_with(PICTURE_ROOM) {
+                drawn.text.push(' ');
+            }
+            let start = drawn.text.len();
+            drawn.text.push_str(PICTURE_ROOM);
+            drawn.images.push((start..drawn.text.len(), path));
+            copied_to = emoji.range.end;
+        }
+        drawn.text.push_str(&self.preview[copied_to..]);
+        drawn
+    }
+
     pub fn narration(&self) -> String {
         format!("{}, {}, {}", self.title, self.subtitle, self.preview)
     }
@@ -33,23 +75,35 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
         Some(org) => org.name.clone(),
         None => subtitle_of(&model.kind),
     };
-    let body = match (&model.preview, preview_on) {
-        (Preview::Text(text), false) if model.status_change => text.clone(),
-        (_, false) => app_base::ui_locale::tr("state.notify.new_message"),
-        (Preview::Text(text), true) => text.clone(),
-        (Preview::Image, true) => app_base::ui_locale::tr("state.notify.image"),
+    let body = match model.preview.text() {
+        Some(text) if preview_on || model.status_change => text.to_owned(),
+        None if preview_on => app_base::ui_locale::tr("state.notify.image"),
+        _ => app_base::ui_locale::tr("state.notify.new_message"),
     };
-    let prefixed = preview_on && model.kind != ChatKind::Direct;
-    let preview = if prefixed {
-        format!("{}: {body}", format::first_name(sender))
+    let prefix = if preview_on && model.kind != ChatKind::Direct {
+        format!("{}: ", format::first_name(sender))
     } else {
-        body
+        String::new()
+    };
+    let emoji = if preview_on {
+        model
+            .preview
+            .emoji()
+            .iter()
+            .map(|emoji| PreviewEmoji {
+                range: emoji.range.start + prefix.len()..emoji.range.end + prefix.len(),
+                url: emoji.url.clone(),
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
     ToastText {
         title,
         subtitle,
-        preview,
+        preview: format!("{prefix}{body}"),
         image_only: preview_on && model.preview == Preview::Image,
+        emoji,
     }
 }
 
@@ -175,6 +229,67 @@ mod tests {
         );
         assert_eq!(text.preview, "New message");
         assert!(!text.narration().contains("geheim"));
+    }
+
+    fn emoji_preview() -> Preview {
+        Preview::EmojiText(teams_core::TextPreview {
+            text: "ok :ship: :party:!".into(),
+            emoji: vec![
+                PreviewEmoji {
+                    range: 3..9,
+                    url: "ship".into(),
+                },
+                PreviewEmoji {
+                    range: 10..17,
+                    url: "party".into(),
+                },
+            ],
+        })
+    }
+
+    #[test]
+    fn org_emoji_give_way_to_their_picture_behind_the_sender_prefix() {
+        let text = describe(
+            &model(ChatKind::Group { member_count: 5 }, emoji_preview()),
+            true,
+        );
+        assert_eq!(text.preview, "Priya: ok :ship: :party:!");
+        let drawn = text.drawn_preview(|url| Some(PathBuf::from(url)));
+        assert_eq!(
+            drawn.text,
+            format!("Priya: ok {PICTURE_ROOM} {PICTURE_ROOM}!")
+        );
+        let pictures: Vec<_> = drawn
+            .images
+            .iter()
+            .map(|(range, path)| (&drawn.text[range.clone()], path.to_str().unwrap()))
+            .collect();
+        assert_eq!(pictures, [(PICTURE_ROOM, "ship"), (PICTURE_ROOM, "party")]);
+    }
+
+    #[test]
+    fn pictures_side_by_side_can_wrap() {
+        let mut text = describe(&model(ChatKind::Direct, emoji_preview()), true);
+        text.preview = "ok :ship::party:!".into();
+        text.emoji[1].range = 9..16;
+        let drawn = text.drawn_preview(|url| Some(PathBuf::from(url)));
+        assert_eq!(drawn.text, format!("ok {PICTURE_ROOM} {PICTURE_ROOM}!"));
+        assert_eq!(&drawn.text[drawn.images[1].0.clone()], PICTURE_ROOM);
+    }
+
+    #[test]
+    fn an_org_emoji_without_its_picture_keeps_its_name() {
+        let text = describe(&model(ChatKind::Direct, emoji_preview()), true);
+        let drawn = text.drawn_preview(|url| (url == "party").then(|| PathBuf::from(url)));
+        assert_eq!(drawn.text, format!("ok :ship: {PICTURE_ROOM}!"));
+        assert_eq!(drawn.images.len(), 1);
+    }
+
+    #[test]
+    fn preview_off_hides_org_emoji_too() {
+        let text = describe(&model(ChatKind::Direct, emoji_preview()), false);
+        assert_eq!(text.preview, "New message");
+        assert!(text.emoji.is_empty());
     }
 
     #[test]

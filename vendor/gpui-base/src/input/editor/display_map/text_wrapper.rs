@@ -1962,6 +1962,7 @@ mod tests {
                 range,
                 width: px(200.),
                 height: Some(px(120.)),
+                opens_row: false,
             };
             for (value, range, rows) in [
                 ("ab[img]cd", 2..7, vec![0..2, 2..7, 7..9]),

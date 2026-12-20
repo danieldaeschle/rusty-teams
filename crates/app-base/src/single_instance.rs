@@ -5,10 +5,15 @@ use std::time::{Duration, Instant};
 use crate::notify::wake::Waker;
 
 static ACTIVATION: AtomicBool = AtomicBool::new(false);
+static ACTIVATION_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The socket and its command queue belong to the process, so the waker of the center
 /// that reads the queue is kept beside them.
 static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+
+/// Starts the first line of a forwarded message that carries the launch's activation token.
+/// The command, if any, follows on the next line. A message without it is only the command.
+const ACTIVATION_TOKEN_LINE: &str = "activation-token ";
 
 const RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const RETRY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -21,6 +26,15 @@ pub enum Claim {
 
 pub fn take_activation() -> bool {
     ACTIVATION.swap(false, Ordering::AcqRel)
+}
+
+/// The xdg-activation token the desktop gave the second instance whose launch woke this one,
+/// for the window that launch shows.
+pub fn take_activation_token() -> Option<String> {
+    ACTIVATION_TOKEN
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .take()
 }
 
 pub fn queue_command(command: &str) {
@@ -40,8 +54,46 @@ pub fn wake_on_command(waker: Waker) {
     *WAKER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(waker);
 }
 
+fn encode(command: &str, activation_token: Option<&str>) -> String {
+    match activation_token {
+        Some(token) => format!("{ACTIVATION_TOKEN_LINE}{token}\n{command}"),
+        None => command.to_owned(),
+    }
+}
+
+fn decode(message: &str) -> (Option<&str>, &str) {
+    let Some(rest) = message.strip_prefix(ACTIVATION_TOKEN_LINE) else {
+        return (None, message);
+    };
+    let (token, command) = rest.split_once('\n').unwrap_or((rest, ""));
+    let token = token.trim();
+    ((!token.is_empty()).then_some(token), command)
+}
+
+/// The token the desktop gave this process for its launch. A process that forwards its launch
+/// hands it on, so the running instance can end the launch when it shows its window.
+///
+/// Only a launch without a command, such as a dock click, has one to hand on. A command run
+/// from a terminal may carry that terminal's own old token, and a running instance from
+/// before this message format would drop a command that comes with a token.
+fn launch_activation_token(command: &str) -> Option<String> {
+    if !cfg!(target_os = "linux") || !command.is_empty() {
+        return None;
+    }
+    std::env::var("XDG_ACTIVATION_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty() && !token.contains('\n'))
+}
+
 fn received(message: &[u8]) {
-    queue_command(String::from_utf8_lossy(message).trim());
+    let message = String::from_utf8_lossy(message);
+    let (token, command) = decode(&message);
+    if let Some(token) = token {
+        *ACTIVATION_TOKEN
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(token.to_owned());
+    }
+    queue_command(command.trim());
     ACTIVATION.store(true, Ordering::Release);
     if let Some(waker) = WAKER
         .lock()
@@ -61,7 +113,8 @@ pub fn claim(name: &str, wait_for_previous: bool, command: &str) -> Claim {
             return Claim::Primary;
         }
         if !wait_for_previous {
-            platform::notify_primary(name, command);
+            let token = launch_activation_token(command);
+            platform::notify_primary(name, &encode(command, token.as_deref()));
             return Claim::Forwarded;
         }
         if started.elapsed() >= RETRY_TIMEOUT {
@@ -272,11 +325,20 @@ mod tests {
         let stale_name = format!("{name}-stale");
         #[cfg(unix)]
         {
+            use socket2::{Domain, SockAddr, Socket, Type};
+
+            // Bind without listening. A child spawned by a parallel test can
+            // briefly inherit a listener and keep it reachable after drop.
             let path = platform::socket_path(&stale_name);
-            drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+            let socket = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+            socket.bind(&SockAddr::unix(&path).unwrap()).unwrap();
+            drop(socket);
             assert!(path.exists());
         }
         assert_eq!(claim(&stale_name, false, ""), Claim::Primary);
+        // An unavailable socket also returns Primary. Verify we rebound it.
+        #[cfg(unix)]
+        assert!(is_running(&stale_name));
         assert_eq!(
             claim("missing-directory/rusty-teams", false, ""),
             Claim::Primary
@@ -287,5 +349,17 @@ mod tests {
         for leftover in [&name, &stale_name] {
             let _ = std::fs::remove_file(platform::socket_path(leftover));
         }
+    }
+
+    #[test]
+    fn a_forwarded_launch_carries_its_activation_token() {
+        assert_eq!(encode("hang-up", None), "hang-up");
+        assert_eq!(decode("hang-up"), (None, "hang-up"));
+        assert_eq!(
+            decode(&encode("hang-up", Some("t0k"))),
+            (Some("t0k"), "hang-up")
+        );
+        assert_eq!(decode(&encode("", Some("t0k"))), (Some("t0k"), ""));
+        assert_eq!(decode("activation-token "), (None, ""));
     }
 }

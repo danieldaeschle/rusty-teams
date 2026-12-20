@@ -85,9 +85,14 @@ fn walk(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
 fn visit_element(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
     let value = element.value();
     let is_emoji_image = value.name() == "img"
-        && value
-            .attr("itemtype")
-            .is_some_and(|itemtype| itemtype.contains(EMOJI_ITEMTYPE));
+        && value.attr("itemtype").is_some_and(|itemtype| {
+            itemtype.contains(EMOJI_ITEMTYPE)
+                || (itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
+                    && value
+                        .attr("itemid")
+                        .and_then(chatsvc::custom_emoji)
+                        .is_some())
+        });
     match value.name() {
         "emoji" => {
             scan.content_follows();
@@ -103,7 +108,8 @@ fn visit_element(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
                 glyph: glyph(element),
             });
         }
-        "img" => scan.blocked = true,
+        // Graph customemoji uses a hosted image, not the itemid the jumbo row needs.
+        "img" | "customemoji" => scan.blocked = true,
         "br" => scan.break_pending = true,
         name if BLOCKING_ELEMENTS.contains(&name) => scan.blocked = true,
         _ => walk(element, scan, depth),
@@ -236,6 +242,16 @@ mod tests {
         assert_eq!(
             jumbo_emoji(html),
             Some(vec![emoticon("smile", "🙂"), emoticon("heart", "❤️")])
+        );
+    }
+
+    #[test]
+    fn graph_custom_emoji_keep_the_whole_message_inline() {
+        let custom = r#"<customemoji alt="cat" source="https://graph.microsoft.com/v1.0/chats/c/messages/m/hostedContents/aWQ9/$value"></customemoji>"#;
+        assert_eq!(jumbo_emoji(&format!("🙂{custom}")), None);
+        assert_eq!(
+            jumbo_emoji(&format!("{custom}<emoji alt=\"🙂\"></emoji>")),
+            None
         );
     }
 

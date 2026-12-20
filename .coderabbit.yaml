@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+knowledge_base:
+  code_guidelines:
+    # AGENTS.md and CLAUDE.md are read by default. GUARDRAILS.md decides where the app must
+    # behave like Teams, and it wins over everything else.
+    filePatterns:
+      - GUARDRAILS.md
+      - CONTRIBUTING.md
+reviews:
+  # Inline comments only for the findings that matter most. "chill" and "assertive" add
+  # smaller points that contributors chase push after push.
+  profile: quiet
+  path_filters:
+    # Throwaway experiments, not shipped.
+    - "!spikes/**"
+  path_instructions:
+    - path: "crates/**/*.rs"
+      instructions: |
+        - Code under cfg(windows) is not compiled by the Linux and macOS tests; check it by reading.
+        - Anything that other people see (messages, reactions, presence, call signaling) or that
+          is written to the Teams account must match the Teams web client (GUARDRAILS.md).
+          Flag new requests or payloads that Teams would not send.
+    - path: "crates/{calling,app-call-model}/**"
+      instructions: |
+        Calls run concurrent tasks. Look for races between hangup, hold, rejoin and network
+        changes, state left behind after a call ends, and anything that keeps a camera or
+        microphone open.
+    - path: "crates/store/src/migrations/**"
+      instructions: |
+        Never change a migration that is already on main; add a new one. Each migration number
+        must be unique, and migrations run per org store when it opens. Say what cached or user
+        data a migration deletes.
+    - path: "crates/app-base/locales/**"
+      instructions: |
+        Every key must keep the placeholders of en.yml. Texts that Teams also shows should use
+        Teams' wording in that language. Do not comment on style choices that are not wrong.
+    - path: "vendor/**"
+      instructions: |
+        Patched forks of upstream crates. A change belongs here only when the fix belongs in the
+        fork, and the commit or PR must say why. Keep the patch as small as possible.
+    - path: ".github/**"
+      instructions: |
+        Actions are pinned to a full commit SHA. Keep job permissions minimal. Workflows started
+        by fork pull requests must not get secrets or write tokens.
+    - path: "docs/decisions/**"
+      instructions: |
+        ADR numbers must be unique and the index in docs/decisions/README.md must list the new ADR.
+  tools:
+    # Never finishes in CodeRabbit's sandbox: a cold build of this workspace exceeds its
+    # 180 s budget, and webrtc-sys needs clang 21 plus the libwebrtc artifact (setup-linux).
+    clippy:
+      enabled: false

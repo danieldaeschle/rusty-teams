@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -17,9 +17,12 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::{ChannelTabRecord, MessageRecord, OutboxTarget, is_bot_id};
-use teams_core::{ExecuteAction, FileCard, FileKind, ImageRef, WindowDirection, without_islands};
+use teams_core::{
+    ExecuteAction, FileCard, FileKind, ImageRef, MessageDensity, WindowDirection, without_islands,
+};
 
 mod channel_details;
+#[cfg(test)]
 pub use channel_details::{
     CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
     CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,
@@ -37,6 +40,8 @@ pub use forward_select::{
 mod absence;
 mod appear_tracker;
 mod header;
+mod header_fit;
+pub(crate) use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod jump;
 mod notes_space;
 mod open;
@@ -66,6 +71,7 @@ use super::message_row::{
 use super::new_chat::NewChatDraft;
 use super::pin_banner::{pin_banner_inset, pin_banner_overlay};
 use super::post_card::render_post;
+use super::proposal_card;
 use super::reaction_picker::{PickHandler, ReactionPicker};
 use super::scroll_edge::edge_divider;
 use super::shortcuts::{
@@ -76,15 +82,17 @@ use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{AppEvent, AppState, Selection, selection_title};
-use crate::backend::Engine;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
 use crate::demo_library::DemoLibrary;
-use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
+use crate::downloads::{self, ClickAction, DownloadKey, Downloads, RevealTarget};
 use crate::emoji;
 use crate::i18n::{tr, tr_with};
-use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of, video_clip_request};
+use crate::image_view_gallery::{
+    GalleryItem, PictureFile, ViewerRequest, collect_gallery, position_of, video_clip_request,
+    viewer_time_label,
+};
 use crate::notice::short_error;
 use crate::read_state::ReadTrigger;
 use crate::rows::{
@@ -112,7 +120,6 @@ pub const TIMELINE_TAG: &str = "shell/islands/main/timeline";
 pub const FEED_EDGE_TAG: &str = "shell/islands/main/timeline/divider-feed";
 const SENT_PREVIEWS_KEPT: usize = 16;
 const HOVER_LEAVE_GRACE: Duration = Duration::from_millis(250);
-const POSTED_WITHOUT_BANNER: &str = "Posted, but Teams did not take the banner.";
 const QUIET_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -136,8 +143,6 @@ const OLDER_EMPTY_PAGE_GAP: Duration = Duration::from_secs(1);
 const MAX_EMPTY_OLDER_ROUNDS: usize = 3;
 const META_USER_ID: &str = "me_user_id";
 const PENDING_KEY_PREFIX: &str = "pending-";
-const DEMO_DOWNLOAD_STEPS: u8 = 10;
-const DEMO_DOWNLOAD_STEP: Duration = Duration::from_millis(100);
 const JUMP_SCAN_LIMIT: usize = 5000;
 const JUMP_CONTEXT_MESSAGES: usize = 12;
 const PROGRESS_DELAY: Duration = Duration::from_millis(400);
@@ -292,9 +297,11 @@ pub struct ConversationView {
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
     last_channel_post_order: ChannelPostOrder,
+    last_message_density: MessageDensity,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
     draft_active: bool,
+    feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
     draft_error: Option<String>,
     rows: Rc<RefCell<Vec<Row>>>,
@@ -305,7 +312,6 @@ pub struct ConversationView {
     pending_outgoing: HashMap<String, Outgoing>,
     sent_previews: VecDeque<(String, Vec<LocalImage>)>,
     pending_reactions: PendingReactions,
-    downloads: Downloads,
     hovered_message: Option<String>,
     hover_leave_serial: u64,
     pointer_on: PointerOn,
@@ -317,6 +323,7 @@ pub struct ConversationView {
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
+    header_fit: header_fit::HeaderFit,
     toolbar_pinned: Option<String>,
     toolbar_suppressed: Option<String>,
     recent: Entity<emoji::Recent>,
@@ -343,6 +350,7 @@ pub struct ConversationView {
     sync_generation: u64,
     rebuild_generation: u64,
     window_active: bool,
+    covered: bool,
     /// The conversation opened without an engine, like the one reopened at start. Personal
     /// accounts never get an engine, so there it stays set and nothing waits for it.
     opened_offline: bool,
@@ -487,28 +495,26 @@ enum DropTarget {
 
 fn drop_overlay_text(title: &str, target: DropTarget, count: usize) -> (String, String) {
     let files = if count == 1 {
-        "1 file".to_owned()
+        tr("conversation.drop.one_file")
     } else {
-        format!("{count} files")
+        tr_with("conversation.drop.files", &[("count", &count.to_string())])
     };
     match target {
         DropTarget::Chat => (
-            format!("Drop to attach to {title}"),
-            format!("{files}. Images go into the message, other files to your OneDrive."),
+            tr_with("conversation.drop.attach_to", &[("title", title)]),
+            tr_with("conversation.drop.chat_detail", &[("files", &files)]),
         ),
         DropTarget::Channel => (
-            format!("Drop to attach to {title}"),
-            format!("{files}. Images go into the message, other files to the channel's Files."),
+            tr_with("conversation.drop.attach_to", &[("title", title)]),
+            tr_with("conversation.drop.channel_detail", &[("files", &files)]),
         ),
         DropTarget::Library => (
-            format!("Drop to upload to {title}"),
-            format!("{files}. Files go into the folder you have open."),
+            tr_with("conversation.drop.upload_to", &[("title", title)]),
+            tr_with("conversation.drop.library_detail", &[("files", &files)]),
         ),
         DropTarget::NewChat => (
-            "Drop to attach to the new chat".to_owned(),
-            format!(
-                "{files}. Images go into the message. Files can be added once the chat exists."
-            ),
+            tr("conversation.drop.new_chat"),
+            tr_with("conversation.drop.new_chat_detail", &[("files", &files)]),
         ),
     }
 }
@@ -524,34 +530,10 @@ fn shown_in_view(mode: &ViewMode, record: &store::OutboxRecord) -> bool {
     }
 }
 
-enum DownloadEvent {
-    Progress(u8),
-    Finished(Result<PathBuf, String>),
-}
-
-async fn save_file(
-    engine: &Engine,
-    card: &FileCard,
-    target: &Path,
-    source: &DownloadSource,
-    events: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
-) -> Result<PathBuf, String> {
-    let mut part = PartFile::create_at(target).map_err(|error| short_error(&error))?;
-    let write = |bytes: &[u8]| part.write(bytes);
-    let progress = |percent| {
-        let _ = events.send(DownloadEvent::Progress(percent));
-    };
-    match source {
-        DownloadSource::Share => engine.download_file(&card.open_url, write, progress).await,
-        DownloadSource::Library(file) => engine.download_library_file(file, write, progress).await,
-    }
-    .map_err(|error| short_error(&error))?;
-    part.finish().map_err(|error| short_error(&error))
-}
-
 impl ConversationView {
     fn file_actions(
         &self,
+        downloads: &Downloads,
         message_key: &str,
         files: &[FileCard],
         view: WeakEntity<Self>,
@@ -561,9 +543,7 @@ impl ConversationView {
         let (preview_cards, preview_view, preview_key) = (cards.clone(), view.clone(), key.clone());
         let open_urls: Vec<&str> = files.iter().map(|card| card.open_url.as_str()).collect();
         FileActions {
-            states: self
-                .downloads
-                .states_for(&conversation_id, message_key, &open_urls),
+            states: downloads.states_for(&conversation_id, message_key, &open_urls),
             activate: Rc::new(move |index, cx| {
                 let Some(card) = cards.get(index).cloned() else {
                     return;
@@ -588,8 +568,9 @@ impl ConversationView {
         }
     }
 
-    /// Opens a file of kind `Other` in the viewer; false for any other file. `message_key` is the
-    /// key its download is tracked under, for the viewer's Download button.
+    /// Opens a picture in the image viewer (in the browser before the app is connected) and a file of
+    /// kind `Other` in the text viewer; false for any other file. `message_key` is the key its download is tracked under, for the viewer's
+    /// Download button.
     pub(super) fn preview_file(
         &mut self,
         card: FileCard,
@@ -598,8 +579,14 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if card.open_url.is_empty() || card.kind != FileKind::Other {
+        if card.open_url.is_empty() || !matches!(card.kind, FileKind::Image | FileKind::Other) {
             return false;
+        }
+        let state = self.app.read(cx);
+        if card.kind == FileKind::Image && state.engine.is_none() && !state.mode.demo {
+            // Nothing to download it with yet, but the browser can still show it.
+            app_base::open_link::open_url(cx, &card.open_url);
+            return true;
         }
         let (view, conversation_id, key) = (
             cx.weak_entity(),
@@ -614,7 +601,79 @@ impl ConversationView {
             })
             .ok();
         });
-        open_text_viewer(self.app.clone(), card, source, download, window, cx);
+        if card.kind == FileKind::Image {
+            let file = PictureFile {
+                card,
+                source,
+                download,
+            };
+            self.open_picture_file(file, message_key, cx)
+        } else {
+            open_text_viewer(self.app.clone(), card, source, download, window, cx);
+            true
+        }
+    }
+
+    /// Like Teams, the viewer shows this one file, not the pictures around it. False when no
+    /// conversation is open.
+    fn open_picture_file(
+        &mut self,
+        file: PictureFile,
+        message_key: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(current) = self.current.as_ref() else {
+            return false;
+        };
+        let conversation_id = current.selection.conversation_id().to_owned();
+        let app = self.app.read(cx);
+        let (message_key, sender_id, author, time) =
+            match app.message_record(&conversation_id, message_key) {
+                Some(record) => (
+                    record.message_id,
+                    record.sender_id,
+                    record.sender_name,
+                    Some(record.created_at),
+                ),
+                // A library file has no message, so the header names who changed it last.
+                None => {
+                    let entry = self.shared.entry_at(&file.card.open_url);
+                    (
+                        String::new(),
+                        None,
+                        entry.and_then(|entry| entry.modified_by.clone()),
+                        entry.and_then(|entry| entry.modified_at),
+                    )
+                }
+            };
+        let today = Local::now().date_naive();
+        let item = GalleryItem {
+            message_key,
+            image: file.card.preview().unwrap_or_else(|| ImageRef {
+                id: String::new(),
+                url: String::new(),
+                width: None,
+                height: None,
+                alt: None,
+            }),
+            sender_id,
+            author: author.unwrap_or_else(|| tr("state.message.unknown_author")),
+            time: time.map_or_else(String::new, |time| {
+                viewer_time_label(time, today, app_base::format::Zone::Local)
+            }),
+            caption: file.card.name.clone(),
+        };
+        let request = ViewerRequest {
+            conversation_title: selection_title(&app.sidebar, &current.selection),
+            conversation_id,
+            items: vec![item],
+            index: 0,
+            file: Some(file),
+        };
+        let window = self.window_id;
+        self.app.update(cx, |state, cx| {
+            state.request_image_viewer(window, request, cx)
+        });
         true
     }
 
@@ -636,6 +695,7 @@ impl ConversationView {
             conversation_title: selection_title(&self.app.read(cx).sidebar, &current.selection),
             items,
             index,
+            file: None,
         };
         let window = self.window_id;
         self.app.update(cx, |state, cx| {
@@ -734,19 +794,17 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
-        match downloads::click_action(self.downloads.state(&key)) {
+        let current = self.app.read(cx).downloads.state(&key).cloned();
+        match downloads::click_action(current.as_ref()) {
             ClickAction::Ignore => {}
-            ClickAction::Reveal(path) => {
-                let folder = path
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(downloads::downloads_directory);
-                match downloads::reveal_target(&path, path.exists(), folder) {
+            ClickAction::Reveal(path) if path.exists() => {
+                let folder = downloads::saved_folder(&path);
+                match downloads::reveal_target(&path, true, folder) {
                     RevealTarget::File(path) => downloads::reveal_in_file_manager(&path),
                     RevealTarget::Folder(folder) => cx.open_with_system(&folder),
                 }
             }
-            ClickAction::Start => {
+            ClickAction::Start | ClickAction::Reveal(_) => {
                 let (demo, ask) = {
                     let state = self.app.read(cx);
                     (state.mode.demo, downloads::load_ask_where(&state.store))
@@ -758,14 +816,15 @@ impl ConversationView {
                 };
                 let name = downloads::free_name(&directory, &card.name);
                 if !ask {
-                    self.start_download(key, card, source, directory.join(name), cx);
+                    self.start_download(key, card, source, directory.join(name), false, cx);
                     return;
                 }
                 let receiver = cx.prompt_for_new_path(&directory, Some(&name));
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(target))) = receiver.await {
                         this.update(cx, |this, cx| {
-                            this.start_download(key, card, source, target, cx)
+                            let replace = target.exists();
+                            this.start_download(key, card, source, target, replace, cx)
                         })
                         .ok();
                     }
@@ -781,64 +840,25 @@ impl ConversationView {
         card: FileCard,
         source: DownloadSource,
         target: PathBuf,
+        replace: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.downloads.begin(&key) {
-            return;
-        }
-        cx.notify();
-        let state = self.app.read(cx);
-        let (demo, engine) = (state.mode.demo, state.engine.clone());
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
-        if demo {
-            cx.spawn(async move |this, cx| {
-                for step in 1..=DEMO_DOWNLOAD_STEPS {
-                    cx.background_executor().timer(DEMO_DOWNLOAD_STEP).await;
-                    let percent = (u32::from(step) * 100 / u32::from(DEMO_DOWNLOAD_STEPS)) as u8;
-                    let progressed = this.update(cx, |this, cx| {
-                        this.downloads.set_progress(&key, percent);
-                        cx.notify();
-                    });
-                    if progressed.is_err() {
-                        return;
-                    }
-                }
-                let outcome =
-                    downloads::write_demo_file(&target).map_err(|error| short_error(&error));
-                this.update(cx, |this, cx| {
-                    this.downloads.finish(&key, outcome);
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-            return;
-        }
-        let Some(engine) = engine else {
-            self.downloads.finish(&key, Err("not connected".to_owned()));
+        self.app.update(cx, |state, cx| {
+            state.start_download(key, card, source, target, replace, cx);
+        });
+    }
+
+    pub fn retry_download(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
+        let Some(request) = self.app.read(cx).download_request(&key) else {
             return;
         };
-        drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &target, &source, &sender).await;
-            let _ = sender.send(DownloadEvent::Finished(outcome));
-        }));
-        cx.spawn(async move |this, cx| {
-            while let Some(event) = receiver.recv().await {
-                let updated = this.update(cx, |this, cx| {
-                    match event {
-                        DownloadEvent::Progress(percent) => {
-                            this.downloads.set_progress(&key, percent)
-                        }
-                        DownloadEvent::Finished(outcome) => this.downloads.finish(&key, outcome),
-                    }
-                    cx.notify();
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        self.activate_file(
+            &key.conversation_id,
+            &key.message_key,
+            request.card,
+            request.source,
+            cx,
+        );
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -912,6 +932,22 @@ impl ConversationView {
         if let Some(api) = crate::agent_api::handle(cx) {
             subscriptions.push(cx.observe(&api, |this, _, cx| this.sync_reaction_pills(cx)));
         }
+        if let Some(super::shell::UserActive(active)) = cx.try_global() {
+            let mut active = active.clone();
+            cx.spawn(async move |this, cx| {
+                while active.changed().await.is_ok() {
+                    let back = *active.borrow_and_update();
+                    if back
+                        && this
+                            .update(cx, |this, cx| this.mark_read(ReadTrigger::Activation, cx))
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let typing_measure = Rc::new(TypingMeasure::default());
         let typing_pulse = cx.new({
             let typing_measure = typing_measure.clone();
@@ -920,6 +956,7 @@ impl ConversationView {
             }
         });
         let last_channel_post_order = app.read(cx).channel_post_order;
+        let last_message_density = app.read(cx).account_chat_settings().message_density;
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
@@ -937,9 +974,11 @@ impl ConversationView {
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
             last_channel_post_order,
+            last_message_density,
             older_anchor: None,
             draft,
             draft_active: false,
+            feedback: None,
             draft_created: None,
             draft_error: None,
             rows: Rc::new(RefCell::new(Vec::new())),
@@ -950,7 +989,6 @@ impl ConversationView {
             pending_outgoing: HashMap::new(),
             sent_previews: VecDeque::new(),
             pending_reactions: HashMap::new(),
-            downloads: Downloads::default(),
             hovered_message: None,
             hover_leave_serial: 0,
             pointer_on: PointerOn::default(),
@@ -962,6 +1000,7 @@ impl ConversationView {
             typing_measure,
             typing_pulse,
             header_width: Rc::default(),
+            header_fit: header_fit::HeaderFit::default(),
             toolbar_pinned: None,
             toolbar_suppressed: None,
             recent,
@@ -987,6 +1026,7 @@ impl ConversationView {
             sync_generation: 0,
             rebuild_generation: 0,
             window_active: window.is_window_active(),
+            covered: false,
             opened_offline: false,
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
@@ -1042,6 +1082,21 @@ impl ConversationView {
     fn on_window_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
         self.mark_read(ReadTrigger::Activation, cx);
+    }
+
+    pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.covered == covered {
+            return;
+        }
+        self.covered = covered;
+        if !covered {
+            // Called from AppShell::render: marking read updates the app state, so not inside it.
+            let this = cx.weak_entity();
+            cx.defer(move |cx| {
+                this.update(cx, |this, cx| this.mark_read(ReadTrigger::Open, cx))
+                    .ok();
+            });
+        }
     }
 
     fn on_app_event(
@@ -1123,6 +1178,7 @@ impl ConversationView {
             | AppEvent::Settings(_)
             | AppEvent::Profile
             | AppEvent::CallHistory
+            | AppEvent::CustomEmoji
             | AppEvent::Ring
             | AppEvent::Activity
             | AppEvent::MissedCall(_)
@@ -1132,10 +1188,12 @@ impl ConversationView {
             | AppEvent::SoundSettings
             | AppEvent::FollowedStatus { .. }
             | AppEvent::OrgMessage(_)
+            | AppEvent::Spellcheck
             | AppEvent::Org(_)
             | AppEvent::Call => {}
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),
+            AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.rebuild(false, cx),
             AppEvent::ChatSettings => {
                 let order = self.channel_post_order(cx);
@@ -1145,6 +1203,13 @@ impl ConversationView {
                     self.feed_stash = None;
                 }
                 self.rebuild(order_changed && self.in_feed(), cx);
+                let density = self.app.read(cx).account_chat_settings().message_density;
+                if density != self.last_message_density {
+                    self.last_message_density = density;
+                    let len = self.rows.borrow().len();
+                    self.scroller
+                        .update(cx, |scroller, cx| scroller.remeasure_items(0..len, cx));
+                }
             }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
             AppEvent::Typing => cx.notify(),
@@ -1227,7 +1292,8 @@ impl ConversationView {
                 &face.name,
                 AVATAR_SIZE,
             ),
-            _ => member_stack(&app.directory, &faces, faces.len(), true).into_any_element(),
+            _ => member_stack(&app.directory, &self.app, &faces, faces.len(), true)
+                .into_any_element(),
         };
         Some(
             h_flex()
@@ -1411,9 +1477,20 @@ impl ConversationView {
         self.context_menu.clone().filter(|open| open.key == key)
     }
 
-    fn open_context_menu(&mut self, key: &str, position: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_context_menu(
+        &mut self,
+        key: &str,
+        position: Point<Pixels>,
+        selection: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.context_serial += 1;
-        self.context_menu = Some(OpenContextMenu::new(key, position, self.context_serial));
+        self.context_menu = Some(OpenContextMenu::new(
+            key,
+            position,
+            self.context_serial,
+            selection,
+        ));
         cx.notify();
     }
 
@@ -1693,6 +1770,7 @@ impl ConversationView {
             quick,
             mine,
             done: action(|this, key, _, cx| this.suppress_toolbar(key, cx)),
+            offer: self.reaction_offer(),
         }
     }
 
@@ -1858,6 +1936,18 @@ impl Render for ConversationView {
             self.feed_at_top = rows_seen == 0;
         }
         let forward_selection = self.active_forward_selection(cx);
+        let floating_free_writing = (!in_feed
+            && !self.recap_active()
+            && !self.shared_active()
+            && forward_selection.is_none())
+        .then(|| self.render_floating_free_writing_bar(cx))
+        .flatten();
+        let floating_bar_space = if floating_free_writing.is_some() {
+            proposal_card::SLIM_BAR_HEIGHT + proposal_card::CARD_MARGIN_BOTTOM
+        } else {
+            0.
+        };
+        let free_writing_floats = floating_free_writing.is_some();
         let rows = self.rows.clone();
         let rows_seen = self.feed_rows_seen.clone();
         let env = RenderEnv {
@@ -1909,15 +1999,14 @@ impl Render for ConversationView {
                         {
                             env.request_author_presence(message, cx);
                         }
-                        let state = env.app.read(cx);
-                        render_message_row(message, index, actions, &state.directory, cx)
+                        render_message_row(message, index, actions, &env.app, cx)
                     }
                     Some(Row::Post(post)) => {
                         let actions = env.post_actions(post, window, cx);
                         let state = env.app.read(cx);
                         render_post(post, index, actions, &state.directory, cx)
                     }
-                    Some(Row::Skeleton(skeleton)) => render_skeleton_row(skeleton, index),
+                    Some(Row::Skeleton(skeleton)) => render_skeleton_row(skeleton, index, !comfy),
                     Some(Row::LoadOlder) => {
                         let view = env.view.clone();
                         cx.defer(move |cx| {
@@ -2016,13 +2105,14 @@ impl Render for ConversationView {
                 view.update(cx, |this, cx| this.leave_detached(cx)).ok();
             })
         })
-        .with_list_style(StyleRefinement::default().pb(px(if typing_line.is_some() {
-            TYPING_TOP_GAP + TYPING_BUBBLE_HEIGHT + TYPING_BOTTOM_GAP
-        } else if in_feed {
-            0.
-        } else {
-            COMPOSER_TOP_GAP
-        })))
+        .with_list_style(StyleRefinement::default().pb(px(floating_bar_space
+            + if typing_line.is_some() {
+                TYPING_TOP_GAP + TYPING_BUBBLE_HEIGHT + TYPING_BOTTOM_GAP
+            } else if in_feed {
+                0.
+            } else {
+                COMPOSER_TOP_GAP
+            })))
         .with_top_inset(timeline_top_inset);
 
         root = match self.current.as_ref().filter(|_| !drafting) {
@@ -2036,7 +2126,7 @@ impl Render for ConversationView {
                     Some(tabs) if self.tabs_below_title(window, cx) => (None, Some(tabs)),
                     tabs => (tabs, None),
                 };
-                root.child(self.render_header(current, inline_tabs, cx))
+                root.child(self.render_header(current, inline_tabs, window, cx))
                     .children(tabs_row.map(|tabs| {
                         h_flex()
                             .w_full()
@@ -2077,7 +2167,7 @@ impl Render for ConversationView {
         }
         let recap_active = self.recap_active();
         let empty_channel = in_feed && self.rows.borrow().is_empty();
-        let new_post = self.render_new_post(cx);
+        let new_post = self.render_new_post(window, cx);
         let (top_new_post, bottom_new_post) = if newest_on_top {
             (new_post, None)
         } else {
@@ -2132,6 +2222,14 @@ impl Render for ConversationView {
                         this.resume_older(cx);
                     }))
                     .child(body)
+                    .children(floating_free_writing.map(|bar| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .child(runway(bar, comfy))
+                    }))
                     .children(typing_line.map(|line| {
                         div()
                             .absolute()
@@ -2162,18 +2260,14 @@ impl Render for ConversationView {
                     Some(snapshot) => {
                         column.child(runway(self.render_forward_footer(snapshot, cx), comfy))
                     }
-                    None => {
-                        column.child(runway(
-                            v_flex()
-                                .w_full()
-                                .children(self.render_absence_notice(cx))
-                                .children(self.render_proposal_card(cx).map(|card| {
-                                    div().w_full().pb(px(COMPOSER_TOP_GAP)).child(card)
-                                }))
-                                .child(self.composer.clone()),
-                            comfy,
-                        ))
-                    }
+                    None => column.child(runway(
+                        v_flex()
+                            .w_full()
+                            .children(self.render_absence_notice(cx))
+                            .children(self.render_proposal_card(free_writing_floats, window, cx))
+                            .child(self.composer.clone()),
+                        comfy,
+                    )),
                 },
             )
             .child(self.render_drop_overlay(cx));
@@ -2491,9 +2585,11 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
     use store::Store;
+    use teams_core::{FileCard, FileKind};
 
     use super::{CallChat, ConversationView};
     use crate::app_state::{AppState, Mode, Selection};
+    use crate::channel_files::DownloadSource;
     use crate::image_view_gallery::MediaViewerRequest;
     use crate::rows::Row;
 
@@ -2525,6 +2621,33 @@ mod tests {
             detail,
             "2 files. Images go into the message. Files can be added once the chat exists."
         );
+    }
+
+    #[test]
+    fn drop_overlay_is_localized_in_french() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        let (heading, detail) = drop_overlay_text("Demo", DropTarget::Chat, 1);
+        assert_eq!(heading, "Déposez les fichiers pour les joindre à Demo");
+        assert_eq!(
+            detail,
+            "1 fichier. Les images sont insérées dans le message et les autres fichiers sont chargés dans votre OneDrive."
+        );
+        let (_, detail) = drop_overlay_text("Demo", DropTarget::Channel, 2);
+        assert!(detail.starts_with("2 fichiers."));
+        assert!(detail.ends_with("fichiers du canal."));
+        let (heading, detail) = drop_overlay_text("Demo", DropTarget::Library, 3);
+        assert_eq!(heading, "Déposez les fichiers pour les charger dans Demo");
+        assert_eq!(
+            detail,
+            "3 fichiers. Les fichiers sont chargés dans le dossier ouvert."
+        );
+        let (heading, detail) = drop_overlay_text("", DropTarget::NewChat, 2);
+        assert_eq!(
+            heading,
+            "Déposez les fichiers pour les joindre à la nouvelle conversation"
+        );
+        assert!(detail.ends_with("une fois la conversation créée."));
     }
 
     #[test]
@@ -2738,13 +2861,115 @@ mod tests {
         let window = cx.update(|cx| view.read(cx).window_id);
         let request = app.update(cx, |state, _| state.take_media_viewer_request(window));
         let Some(MediaViewerRequest::Video(request)) = request else {
-            panic!("expected the in-app player, got {request:?}");
+            panic!("expected the in-app player");
         };
         assert_eq!(request.path, file);
         assert_eq!(request.declared_size, Some((720, 1280)));
         assert!(
             request.thumbnail_url.is_some(),
             "the poster shows while it loads"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn picture_files_open_in_the_image_viewer_and_documents_do_not(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = crate::demo::first_selection();
+        let record = store
+            .messages(chat.conversation_id(), None, 1)
+            .unwrap()
+            .remove(0);
+        let (handle, app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.selection = Some(chat);
+                state
+            });
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
+        });
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
+            this.shared = super::SharedState::listing(vec![teams_core::DriveEntry {
+                drive_id: "drive".into(),
+                id: "file".into(),
+                name: "library.jpg".into(),
+                web_url: "https://contoso.sharepoint.com/sites/demo/library.jpg".into(),
+                size: 1,
+                modified_at: Some(chrono::Utc::now()),
+                modified_by: Some("Mara Lindqvist".into()),
+                child_count: None,
+                download_url: None,
+            }]);
+        });
+        let open = |cx: &mut TestAppContext, name: &str, message_key: &str| {
+            let card = FileCard {
+                name: name.to_owned(),
+                kind: FileKind::from_name(name),
+                content_type: None,
+                size: None,
+                open_url: format!("https://contoso.sharepoint.com/sites/demo/{name}"),
+            };
+            cx.update_window(handle, |_, window, cx| {
+                let opened = view.update(cx, |this, cx| {
+                    this.preview_file(card, DownloadSource::Share, message_key, window, cx)
+                });
+                let here = window.window_handle().window_id();
+                let request = app.update(cx, |state, _| state.take_media_viewer_request(here));
+                (opened, request)
+            })
+            .unwrap()
+        };
+
+        let (opened, request) = open(cx, "beach.jpg", &record.message_id);
+        assert!(opened);
+        let Some(MediaViewerRequest::Image(request)) = request else {
+            panic!("expected the image viewer");
+        };
+        let [item] = request.items.as_slice() else {
+            panic!("expected only the clicked file");
+        };
+        assert_eq!(item.message_key, record.message_id);
+        assert_eq!(Some(&item.author), record.sender_name.as_ref());
+        assert_eq!(item.caption, "beach.jpg");
+        assert!(item.image.url.ends_with("/thumbnails/0/large/content"));
+        assert_eq!(request.file.unwrap().card.name, "beach.jpg");
+
+        let (opened, request) = open(cx, "library.jpg", "library");
+        assert!(opened);
+        let Some(MediaViewerRequest::Image(request)) = request else {
+            panic!("expected the image viewer");
+        };
+        let item = &request.items[0];
+        assert_eq!(item.message_key, "", "there is nothing to forward");
+        assert_eq!(item.author, "Mara Lindqvist");
+        assert!(!item.time.is_empty());
+
+        for name in ["plan.docx", "plan.pdf", "clip.mp4"] {
+            let (opened, request) = open(cx, name, &record.message_id);
+            assert!(!opened && request.is_none(), "{name}");
+        }
+
+        app.update(cx, |state, _| state.mode.demo = false);
+        let (opened, request) = open(cx, "beach.jpg", &record.message_id);
+        assert!(opened && request.is_none());
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://contoso.sharepoint.com/sites/demo/beach.jpg"),
+            "without a connection it goes to the browser"
         );
     }
 
@@ -2954,6 +3179,57 @@ mod tests {
 
     #[gpui_kit::test]
     fn channel_meeting_reply_keeps_user_mentions_on_edit_submit(cx: &mut TestAppContext) {
+        assert_channel_reply_edit_mentions(cx, true);
+    }
+
+    #[gpui_kit::test]
+    fn main_window_channel_reply_keeps_user_mentions_on_edit_submit(cx: &mut TestAppContext) {
+        assert_channel_reply_edit_mentions(cx, false);
+    }
+
+    fn assert_channel_reply_edit_mentions(cx: &mut TestAppContext, in_meeting: bool) {
+        let outgoing = edit_channel_reply(cx, in_meeting, |window, cx| {
+            window.press("home", cx);
+            window.input("@Ada ", cx);
+        });
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"@Ada @Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+        for (id, user) in ["U1", "U2"].into_iter().enumerate() {
+            assert_eq!(placed[id].id, id as u32);
+            assert_eq!(
+                placed[id].target,
+                graph::MentionTarget::User {
+                    user_id: user.into()
+                }
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn deleting_a_channel_reply_mention_leaves_the_literal_name_alone(cx: &mut TestAppContext) {
+        let outgoing = edit_channel_reply(cx, false, |window, cx| {
+            window.press("end", cx);
+            window.press("backspace", cx);
+        });
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"@Ada asked <at id="0">Ada</at> and @Bo asked"#);
+        assert_eq!(outgoing.mentions.len(), 1);
+        assert_eq!(placed.len(), 1);
+        assert_eq!(
+            placed[0].target,
+            teams_core::MentionInput::user("U1", "Ada").target
+        );
+    }
+
+    fn edit_channel_reply(
+        cx: &mut TestAppContext,
+        in_meeting: bool,
+        edit: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) -> Box<super::Outgoing> {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
@@ -2965,28 +3241,41 @@ mod tests {
             .unwrap();
         reply.message_id = "my-meeting-reply".into();
         reply.sender_id = Some(crate::demo::DEMO_USER_ID.into());
-        reply.body_html = r#"<p>Thanks <at id="0">Ada</at></p>"#.into();
-        reply.mentions_json = r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1"}]"#.into();
+        reply.body_html =
+            r#"<p>@Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at></p>"#.into();
+        reply.mentions_json = r#"[
+            {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+            {"user_id":"U2","name":"Bo","id":1,"target_id":"U2"}
+        ]"#
+        .into();
         store.upsert_messages(&[reply]).unwrap();
 
-        let submitted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
         let _subscription = cx.update(|cx| {
+            let chat = CallChat {
+                selection: Selection::Channel(channel.into()),
+                thread_root: Some("meet-1".into()),
+            };
             let app = cx.new(|_| {
-                AppState::new(
+                let mut state = AppState::new(
                     store,
                     Mode {
                         demo: true,
                         ..Default::default()
                     },
-                )
+                );
+                state.selection = Some(chat.selection.clone());
+                state
             });
-            let chat = CallChat {
-                selection: Selection::Channel(channel.into()),
-                thread_root: Some("meet-1".into()),
-            };
             let (handle, view) =
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+                    cx.new(|cx| {
+                        if in_meeting {
+                            ConversationView::for_call(app, &chat, window, cx)
+                        } else {
+                            ConversationView::new(app, window, cx)
+                        }
+                    })
                 })
                 .unwrap();
             let composer = view.read(cx).composer.clone();
@@ -2997,26 +3286,204 @@ mod tests {
                         outgoing.edit.as_ref().unwrap().message_id,
                         "my-meeting-reply"
                     );
-                    assert_eq!(
-                        outgoing.mentions,
-                        [teams_core::MentionInput::user("U1", "Ada")]
-                    );
-                    let (_, placed) =
-                        teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-                    assert_eq!(placed.len(), 1);
-                    saved.set(true);
+                    saved.set(Some(outgoing.clone()));
                 }
             });
             cx.update_window(handle, |_, window, cx| {
                 view.update(cx, |view, cx| {
+                    if !in_meeting {
+                        view.open_thread("meet-1".into(), window, cx);
+                    }
                     view.begin_edit("my-meeting-reply", window, cx)
                 });
+                window.render_frame(cx);
+                edit(window, cx);
                 composer.update(cx, |composer, cx| composer.submit_current(window, cx));
             })
             .unwrap();
             subscription
         });
-        assert!(submitted.get());
+        submitted.take().expect("channel reply edit submitted")
+    }
+
+    #[gpui_kit::test]
+    fn editing_a_channel_post_keeps_its_mentions(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let mut post = store
+            .messages_by_id(channel, &["t1".into()])
+            .unwrap()
+            .remove("t1")
+            .unwrap();
+        post.message_id = "my-channel-post".into();
+        post.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        post.reply_to_id = None;
+        post.subject = Some("Release plan".into());
+        post.body_html = r#"<p>Ask <at id="0">Ada</at> in <at id="1">General</at></p>"#.into();
+        post.mentions_json = r#"[
+            {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+            {"user_id":null,"name":"General","id":1,"target_id":"19:channel","group":true,"group_kind":"channel"}
+        ]"#
+        .into();
+        store.upsert_messages(&[post]).unwrap();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _subscription = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    assert_eq!(
+                        outgoing.edit.as_ref().unwrap().message_id,
+                        "my-channel-post"
+                    );
+                    saved.set(Some(outgoing.clone()));
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.begin_edit("my-channel-post", window, cx)
+                });
+                window.render_frame(cx);
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        let outgoing = submitted.take().expect("channel post edit submitted");
+        assert_eq!(outgoing.subject.as_deref(), Some("Release plan"));
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+        assert_eq!(
+            placed[0].target,
+            graph::MentionTarget::User {
+                user_id: "U1".into()
+            }
+        );
+        assert_eq!(
+            placed[1].target,
+            graph::MentionTarget::Channel {
+                channel_id: "19:channel".into()
+            }
+        );
+    }
+
+    #[gpui_kit::test]
+    fn editing_a_channel_meeting_post_keeps_its_mentions(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let mut post = store
+            .messages_by_id(channel, &["meet-1".into()])
+            .unwrap()
+            .remove("meet-1")
+            .unwrap();
+        post.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        post.reply_to_id = None;
+        post.subject = Some("Standup notes".into());
+        post.body_html = r#"<p>Ask <at id="0">Ada</at> in <at id="1">General</at></p>"#.into();
+        post.mentions_json = r#"[
+            {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+            {"user_id":null,"name":"General","id":1,"target_id":"19:channel","group":true,"group_kind":"channel"}
+        ]"#
+        .into();
+        store.upsert_messages(&[post]).unwrap();
+        let saved_store = store.clone();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _subscription = cx.update(|cx| {
+            let chat = CallChat {
+                selection: Selection::Channel(channel.into()),
+                thread_root: Some("meet-1".into()),
+            };
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.selection = Some(chat.selection.clone());
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    assert_eq!(outgoing.edit.as_ref().unwrap().message_id, "meet-1");
+                    saved.set(Some(outgoing.clone()));
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| view.begin_edit("meet-1", window, cx));
+                window.render_frame(cx);
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        let outgoing = submitted
+            .take()
+            .expect("channel meeting post edit submitted");
+        assert!(!outgoing.edit.as_ref().unwrap().post);
+        assert!(outgoing.subject.is_none());
+        assert_eq!(
+            saved_store
+                .messages_by_id(channel, &["meet-1".into()])
+                .unwrap()
+                .remove("meet-1")
+                .unwrap()
+                .subject
+                .as_deref(),
+            Some("Standup notes")
+        );
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+        assert_eq!(
+            placed[0].target,
+            graph::MentionTarget::User {
+                user_id: "U1".into()
+            }
+        );
+        assert_eq!(
+            placed[1].target,
+            graph::MentionTarget::Channel {
+                channel_id: "19:channel".into()
+            }
+        );
     }
 
     #[gpui_kit::test]
@@ -3070,6 +3537,70 @@ mod tests {
             assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
             assert_eq!(composer.reply_target_id(), None);
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_short_newest_first_feed_does_not_follow_older_pages(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let start = store.messages(channel, None, 1).unwrap()[0].created_at;
+        // One long meeting fills the first database page but only one post
+        // on screen. Further pages contain enough posts to fill the viewport.
+        let records: Vec<_> = (0..super::CHANNEL_OPEN_LIMIT + 200)
+            .map(|i| store::MessageRecord {
+                conversation_id: channel.into(),
+                message_id: format!("post-{i}"),
+                reply_to_id: (i > 200).then(|| "post-200".into()),
+                sender_id: Some("user-demo".into()),
+                sender_name: Some("Demo".into()),
+                created_at: start + chrono::Duration::seconds(i as i64 + 1),
+                body_html: "<p>Message</p>".into(),
+                links_json: "[]".into(),
+                attachments_json: "[]".into(),
+                reactions_json: "[]".into(),
+                mentions_json: "[]".into(),
+                ..Default::default()
+            })
+            .collect();
+        store.upsert_messages(&records).unwrap();
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let render_pages = |cx: &mut TestAppContext| {
+            for _ in 0..6 {
+                cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                    .unwrap();
+            }
+            cx.update(|cx| view.read(cx).current.as_ref().unwrap().loaded_count)
+        };
+        let loaded = render_pages(cx);
+        cx.update(|cx| {
+            assert_eq!(
+                loaded,
+                super::CHANNEL_OPEN_LIMIT + super::OLDER_CACHED_ROWS,
+                "one older page fills the short viewport"
+            );
+            assert_eq!(view.read(cx).scroller.read(cx).top_item(), 0);
+            view.update(cx, |this, cx| {
+                this.scroll_messages(super::MessageScroll::Bottom, cx);
+            });
+        });
+        let after_scroll = render_pages(cx);
+        assert_eq!(
+            after_scroll,
+            loaded + super::OLDER_CACHED_ROWS,
+            "End should fetch one page without chasing the loader"
+        );
     }
 
     #[gpui_kit::test]
@@ -3171,5 +3702,284 @@ mod tests {
             let rows = view.read(cx).rows.borrow();
             assert_eq!(rows.first().unwrap().key(), first_key_newest);
         });
+    }
+
+    #[gpui_kit::test]
+    fn personal_account_downloads_ams_file_instead_of_failing_not_connected(
+        cx: &mut TestAppContext,
+    ) {
+        use std::time::Duration;
+
+        use session::{
+            App as SessionApp, BoxFuture, Diagnosis, OpenedTab, Session, SessionConfig, TabChannel,
+            Transport,
+        };
+
+        use crate::downloads::DownloadKey;
+        use crate::i18n::tr;
+        use crate::runtime;
+
+        struct PersonalFileTab {
+            base64_payload: &'static str,
+        }
+
+        impl Transport for PersonalFileTab {
+            fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn open(
+                &self,
+                app: SessionApp,
+                events: bool,
+            ) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+                assert_eq!(app, SessionApp::Personal);
+                let mut tab = TabChannel::new(events);
+                let encoded = self.base64_payload;
+                Box::pin(async move {
+                    tokio::spawn(async move {
+                        while let Some(call) = tab.commands.recv().await {
+                            let expression = call.params["expression"].as_str().unwrap_or_default();
+                            let value = if expression.contains("missing-object") {
+                                serde_json::json!({
+                                    "status": 404,
+                                    "body": "not found",
+                                })
+                            } else {
+                                serde_json::json!({
+                                    "status": 200,
+                                    "body": {
+                                        "base64": encoded,
+                                        "contentType": "application/pdf",
+                                    }
+                                })
+                            };
+                            call.respond(Ok(serde_json::json!({ "result": { "value": value } })));
+                        }
+                    });
+                    Ok(Some((tab.control, tab.events)))
+                })
+            }
+
+            fn wake(&self, _: SessionApp) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn diagnose(&self) -> BoxFuture<'_, session::Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = runtime::spawn(async {
+            Session::with_transport(
+                Arc::new(PersonalFileTab {
+                    // "personal-attachment-bytes"
+                    base64_payload: "cGVyc29uYWwtYXR0YWNobWVudC1ieXRlcw==",
+                }),
+                SessionConfig::for_personal(),
+            )
+            .await
+            .unwrap()
+        })
+        .blocking_recv()
+        .unwrap();
+
+        let (view, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.personal_session = Some(session);
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (view, app)
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("report.pdf");
+        let ams_url = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/original";
+        let key = DownloadKey::new("19:personal@thread.v2", "m1", ams_url);
+        let card = FileCard {
+            name: "report.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: ams_url.into(),
+        };
+
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    key.clone(),
+                    card,
+                    DownloadSource::Share,
+                    target.clone(),
+                    false,
+                    cx,
+                );
+            });
+        });
+
+        let wait_settled = |cx: &mut TestAppContext, key: &DownloadKey| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                cx.run_until_parked();
+                let state = cx.update(|cx| app.read(cx).downloads.state(key).cloned());
+                if !matches!(state, Some(crate::downloads::DownloadState::Saving(_))) {
+                    return state;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            cx.update(|cx| app.read(cx).downloads.state(key).cloned())
+        };
+
+        assert_eq!(
+            wait_settled(cx, &key),
+            Some(crate::downloads::DownloadState::Saved(target.clone()))
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"personal-attachment-bytes"
+        );
+
+        // Non-AMS links on personal accounts report an unsupported-link reason, not "not connected".
+        let unsupported_url = "https://1drv.ms/b/s!example";
+        let unsupported_key = DownloadKey::new("19:personal@thread.v2", "m2", unsupported_url);
+        let unsupported_target = directory.path().join("other.pdf");
+        let unsupported_card = FileCard {
+            name: "other.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: None,
+            size: None,
+            open_url: unsupported_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    unsupported_key.clone(),
+                    unsupported_card,
+                    DownloadSource::Share,
+                    unsupported_target.clone(),
+                    false,
+                    cx,
+                );
+            });
+        });
+        match wait_settled(cx, &unsupported_key) {
+            Some(crate::downloads::DownloadState::Failed(reason)) => {
+                assert_ne!(reason, tr("conversation.notice.not_connected"));
+                assert_eq!(reason, tr("notice.personal_link_download_unavailable"));
+            }
+            other => panic!("expected Failed for non-AMS personal link, got {other:?}"),
+        }
+        assert!(!unsupported_target.exists());
+
+        // File library downloads fail cleanly without creating a target file on personal accounts.
+        let library_key = DownloadKey::new("19:personal@thread.v2", "m2-lib", ams_url);
+        let library_target = directory.path().join("library.pdf");
+        let library_card = FileCard {
+            name: "library.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: ams_url.into(),
+        };
+        let library_file = teams_core::LibraryFile {
+            drive_id: "drive-1".into(),
+            item_id: "item-1".into(),
+            name: "library.pdf".into(),
+            size: 12,
+            cached_url: None,
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    library_key.clone(),
+                    library_card,
+                    DownloadSource::Library(library_file),
+                    library_target.clone(),
+                    false,
+                    cx,
+                );
+            });
+        });
+        match wait_settled(cx, &library_key) {
+            Some(crate::downloads::DownloadState::Failed(reason)) => {
+                assert_eq!(reason, tr("notice.personal_library_download_unavailable"));
+            }
+            other => panic!("expected Failed for personal library download, got {other:?}"),
+        }
+        assert!(!library_target.exists());
+
+        // A 404 AMS response fails and cleans up its temporary .part file.
+        let missing_url = "https://eu-api.asm.skype.com/v1/objects/missing-object/views/original";
+        let missing_key = DownloadKey::new("19:personal@thread.v2", "m2-404", missing_url);
+        let missing_target = directory.path().join("missing.pdf");
+        let missing_card = FileCard {
+            name: "missing.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: Some("application/pdf".into()),
+            size: None,
+            open_url: missing_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    missing_key.clone(),
+                    missing_card,
+                    DownloadSource::Share,
+                    missing_target.clone(),
+                    false,
+                    cx,
+                );
+            });
+        });
+        assert!(matches!(
+            wait_settled(cx, &missing_key),
+            Some(crate::downloads::DownloadState::Failed(_))
+        ));
+        assert!(!missing_target.exists());
+        assert!(
+            std::fs::read_dir(directory.path())
+                .unwrap()
+                .filter_map(Result::ok)
+                .all(|entry| !entry.file_name().to_string_lossy().ends_with(".part")),
+            "failed personal download must not leave a .part file behind"
+        );
+
+        // When neither work engine nor personal session is connected, "not connected" stays.
+        cx.update(|cx| app.update(cx, |state, _| state.personal_session = None));
+        let disconnected_key = DownloadKey::new("19:personal@thread.v2", "m3", ams_url);
+        let disconnected_card = FileCard {
+            name: "offline.pdf".into(),
+            kind: FileKind::Pdf,
+            content_type: None,
+            size: None,
+            open_url: ams_url.into(),
+        };
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.start_download(
+                    disconnected_key.clone(),
+                    disconnected_card,
+                    DownloadSource::Share,
+                    directory.path().join("offline.pdf"),
+                    false,
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            cx.update(|cx| app.read(cx).downloads.state(&disconnected_key).cloned()),
+            Some(crate::downloads::DownloadState::Failed(tr(
+                "conversation.notice.not_connected"
+            )))
+        );
     }
 }

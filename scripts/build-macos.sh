@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a macOS binary from a crate, Apple Silicon (arm64) by default. Needs Xcode CLT only.
+# Build a macOS binary from a crate, Apple Silicon (arm64) by default. Needs Xcode CLT and rustup.
 # MACOS_TARGET=x86_64-apple-darwin builds for Intel Macs instead.
 # Wraps it in a .app bundle (icon, Info.plist) and zips that for distribution.
 # The published artifact is the `.app` zip. There is no in-app Mach-O swap.
@@ -38,9 +38,13 @@ case "$target" in
   *) echo "error: MACOS_TARGET=$target, expected aarch64-apple-darwin or x86_64-apple-darwin" >&2; exit 1 ;;
 esac
 
+if ! command -v rustup >/dev/null 2>&1; then
+  echo "error: rustup is required to add the Rust target for $target. Install it from https://rustup.rs/ and retry." >&2
+  exit 1
+fi
 rustup target add "$target" >/dev/null
 
-buildArguments=(build --release)
+buildArguments=(build --release --locked)
 slicePathInTarget="release"
 if [ -n "$binaryName" ] && [ -f "$crateDir/examples/$binaryName.rs" ]; then
   buildArguments+=(--example "$binaryName")
@@ -73,6 +77,10 @@ mkdir -p "$outputDirectory"
 # Wrap the binary in a .app so Finder and the Dock treat it as an application:
 # double-clickable, with the icon, and with the camera / microphone / screen
 # permission prompts (macOS keys those off the bundle, not a bare binary).
+# The Bluetooth key is for the sign-in browser: it runs as our child process
+# (detach() only sets a process group, which does not change that), so macOS
+# charges its privacy requests to this bundle. Without the key, a passkey
+# sign-in (phone over Bluetooth) makes TCC abort the browser.
 app="$outputDirectory/Rusty Teams.app"
 binary="$(basename "$output")"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repoRoot/Cargo.toml" | head -1)"
@@ -89,7 +97,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>
     <string>Rusty Teams</string>
     <key>CFBundleIdentifier</key>
-    <string>org.rusty-teams.teams</string>
+    <string>app.rusty-teams.teams</string>
     <key>CFBundleExecutable</key>
     <string>$binary</string>
     <key>CFBundleIconFile</key>
@@ -110,6 +118,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <string>Rusty Teams uses your camera for video calls.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Rusty Teams shares your screen in meetings.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Rusty Teams' sign-in browser uses Bluetooth to reach your phone when you sign in with a passkey.</string>
 </dict>
 </plist>
 PLIST

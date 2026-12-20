@@ -23,13 +23,17 @@ pub use error::{Error, Result};
 pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use native::ensure_crypto_provider;
 pub use page_script::token_acquirer_script;
-pub use personal_account::is_consumer_token_refused;
+pub use personal_account::{
+    OS_SSO_TOOK_PERSONAL_ACCOUNT, is_consumer_token_refused, is_personal_terms_page,
+};
 pub use request::{
     ApiResponse, AugloopExchange, AugloopStage, BodyToken, Method, Request, SignalrExchange,
 };
 pub use request_count::take_request_counts;
 pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
-pub use session::{DEFAULT_ENDPOINT, Session, SessionConfig, TabHold, UNSEAL_SCRIPT};
+pub use session::{
+    ASKS_FOR_SIGN_IN_SCRIPT, DEFAULT_ENDPOINT, Session, SessionConfig, TabHold, UNSEAL_SCRIPT,
+};
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
 pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, Transport};

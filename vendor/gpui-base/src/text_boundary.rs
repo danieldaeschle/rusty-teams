@@ -13,6 +13,7 @@ impl From<char> for CharacterKind {
         if character == '_'
             || character.is_ascii_alphanumeric()
             || matches!(character, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}' | '\u{1E00}'..='\u{1EFF}' | '\u{0300}'..='\u{036F}')
+            || is_right_to_left_word_character(character)
         {
             Self::Word
         } else if matches!(character, '\n' | '\r') {
@@ -23,6 +24,28 @@ impl From<char> for CharacterKind {
             Self::Other
         }
     }
+}
+
+fn is_right_to_left_word_character(character: char) -> bool {
+    let is_script = matches!(character, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}');
+    let is_mark = matches!(
+        character,
+        '\u{0591}'..='\u{05BD}'
+            | '\u{05BF}'
+            | '\u{05C1}'..='\u{05C2}'
+            | '\u{05C4}'..='\u{05C5}'
+            | '\u{05C7}'
+            | '\u{0610}'..='\u{061A}'
+            | '\u{200C}'
+            | '\u{0640}'
+            | '\u{064B}'..='\u{065F}'
+            | '\u{0670}'
+            | '\u{06D6}'..='\u{06DC}'
+            | '\u{06DF}'..='\u{06E8}'
+            | '\u{06EA}'..='\u{06ED}'
+            | '\u{08D3}'..='\u{08FF}'
+    );
+    is_mark || (is_script && character.is_alphanumeric())
 }
 
 pub(crate) fn word_range_from_chars(

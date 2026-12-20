@@ -87,10 +87,7 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
             detail: last_sync.map(|time| {
                 app_base::ui_locale::tr("auth.banner.last_synced").replace(
                     "%{time}",
-                    &time
-                        .with_timezone(&Local)
-                        .format(app_base::format::clock_format())
-                        .to_string(),
+                    &app_base::format::clock_label(&time.with_timezone(&Local)),
                 )
             }),
             ..text("auth.banner.offline")

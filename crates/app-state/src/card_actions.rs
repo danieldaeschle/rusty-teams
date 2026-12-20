@@ -414,21 +414,30 @@ impl AppState {
     }
 
     pub fn bot_identity(&self, conversation_id: &str, application_id: &str) -> Option<BotIdentity> {
-        let apps = self.bot_apps.get(conversation_id)?;
-        let matched = apps
+        let sender = |app: &&ChatApp| app.has_bot(application_id) || app.app_id == application_id;
+        let app = self
+            .bot_apps
+            .get(conversation_id)?
             .iter()
-            .find(|app| app.has_bot(application_id) || app.app_id == application_id);
-        let app = matched?;
+            .find(sender)
+            .or_else(|| self.user_apps.iter().flatten().find(sender))?;
         Some(BotIdentity {
             name: app.name.clone(),
-            icon_url: app.small_image_url.clone(),
+            // An AMS icon needs the account; without one the stored bot avatar, fetched with it, shows.
+            icon_url: app
+                .small_image_url
+                .clone()
+                .filter(|url| !chatsvc::is_ams_object_url(url)),
         })
     }
 
+    /// A call for a chat whose apps are in means the bot is not among them.
     pub fn request_chat_apps(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.bot_apps.contains_key(conversation_id)
-            || self.bot_apps_pending.contains(conversation_id)
-        {
+        if self.bot_apps.contains_key(conversation_id) {
+            self.request_user_apps(cx);
+            return;
+        }
+        if self.bot_apps_pending.contains(conversation_id) {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -448,6 +457,26 @@ impl AppState {
                 state.apply_bot_titles();
                 cx.emit(AppEvent::Sidebar);
                 cx.emit(AppEvent::Directory);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn request_user_apps(&mut self, cx: &mut Context<Self>) {
+        if self.user_apps.is_some() {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        self.user_apps = Some(Vec::new());
+        let receiver = runtime::spawn(async move { engine.user_apps().await.map(<[_]>::to_vec) });
+        cx.spawn(async move |this, cx| {
+            let apps = receiver.await.ok().and_then(Result::ok).unwrap_or_default();
+            this.update(cx, |state, cx| {
+                state.user_apps = Some(apps);
                 cx.notify();
             })
             .ok();
@@ -484,6 +513,48 @@ mod tests {
     use crate::app_state::{AppState, Mode};
     use crate::card_state::CardScope;
     use crate::task_dialog::UrlDialogNext;
+
+    fn app(id: &str, name: &str, bot_ids: &[&str]) -> teams_core::ChatApp {
+        teams_core::ChatApp {
+            app_id: id.into(),
+            name: name.into(),
+            bot_ids: bot_ids.iter().map(|bot| (*bot).into()).collect(),
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: None,
+            valid_domains: Vec::new(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_bot_missing_from_the_chat_apps_takes_its_name_from_the_user_apps(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app_state = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let chat = "19:me_bot@unq.gbl.spaces";
+        let cdn = "https://res.cdn.office.net/teamsappdata/polls.png";
+        let ams = "https://eu-api.asyncgw.teams.microsoft.com/v1/objects/0-x/views/imgpsh_fullsize";
+        let (before, notices, polls) = cx.update(|cx| {
+            app_state.update(cx, |state, _| {
+                let mut polls = app("app-polls", "Polls", &["bot-polls"]);
+                polls.small_image_url = Some(cdn.into());
+                state.bot_apps.insert(chat.into(), vec![polls]);
+                let before = state.bot_identity(chat, "28:bot-notices");
+                let mut notices = app("app-notices", "Notices", &["bot-notices"]);
+                notices.small_image_url = Some(ams.into());
+                state.user_apps = Some(vec![app("app-other", "Other", &["bot-polls"]), notices]);
+                (
+                    before,
+                    state.bot_identity(chat, "28:bot-notices").unwrap(),
+                    state.bot_identity(chat, "28:bot-polls").unwrap(),
+                )
+            })
+        });
+        assert!(before.is_none());
+        assert_eq!(notices.name, "Notices");
+        assert_eq!(notices.icon_url, None);
+        assert_eq!(polls.name, "Polls");
+        assert_eq!(polls.icon_url.as_deref(), Some(cdn));
+    }
 
     fn finish(cx: &mut TestAppContext, answer: CardAnswer) -> (UrlDialogNext, Option<String>) {
         let store = Arc::new(Store::open_in_memory().unwrap());

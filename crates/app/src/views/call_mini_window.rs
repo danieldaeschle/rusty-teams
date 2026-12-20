@@ -88,9 +88,7 @@ pub(super) fn tinted_chip(text: String, background: Hsla) -> Div {
 }
 
 fn cover(image: std::sync::Arc<RenderImage>) -> Img {
-    img(ImageSource::Render(image))
-        .size_full()
-        .object_fit(ObjectFit::Cover)
+    super::call_view::picture_filling(image).object_fit(ObjectFit::Cover)
 }
 
 fn speaker_video(
@@ -100,7 +98,7 @@ fn speaker_video(
     now: Instant,
 ) -> Option<std::sync::Arc<RenderImage>> {
     let call = state.call.as_ref()?;
-    (tile.has_video || model.is_one_to_one())
+    (!tile.on_hold && (tile.has_video || model.is_one_to_one()))
         .then(|| call.pictures.live(&VideoKey::Person(tile.mri.clone()), now))
         .flatten()
 }
@@ -151,6 +149,11 @@ pub(super) fn speaker_layer(state: &AppState, model: &CallModel, now: Instant) -
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tile.name.clone()),
+            )
+            .children(
+                model
+                    .tile_caption(tile)
+                    .map(|text| div().text_xs().child(text)),
             )
             .into_any_element(),
     }

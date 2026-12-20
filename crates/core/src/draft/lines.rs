@@ -1,6 +1,8 @@
 use super::*;
 
 use super::BULLETS;
+use super::html::table_line;
+use super::marks::range_within;
 use super::shortcuts::fence_language;
 
 use std::ops::Range;
@@ -548,11 +550,14 @@ impl Draft {
     }
     pub fn slice(&self, range: Range<usize>) -> Vec<DraftLine> {
         let mut lines = Vec::new();
+        // The part of each line taken, to give it the marks on it.
+        let mut parts: Vec<Range<usize>> = Vec::new();
         for (index, line) in self.line_ranges().into_iter().enumerate() {
             if line.end < range.start || line.start > range.end {
                 continue;
             }
-            let content = self.content_range(index);
+            let marker = marker_len(&self.lines[index], &self.text[line.clone()]);
+            let content = line.start + marker..line.end;
             let whole_start = range.start <= content.start;
             let start = range.start.max(content.start);
             let end = range.end.min(content.end).max(start);
@@ -567,23 +572,30 @@ impl Draft {
                 }
                 _ => None,
             };
-            let marks = self
-                .marks
-                .iter()
-                .filter_map(|mark| {
-                    let clipped = mark.range.start.max(start)..mark.range.end.min(end);
-                    (!clipped.is_empty()).then(|| Mark {
-                        range: clipped.start - start..clipped.end - start,
-                        kind: mark.kind.clone(),
-                    })
-                })
-                .collect();
+            parts.push(start..end);
             lines.push(DraftLine {
                 kind,
                 number,
                 content: self.text[start..end].to_owned(),
-                marks,
+                marks: Vec::new(),
             });
+        }
+        // The parts go forward through the text: each mark looks only at those it reaches,
+        // which keeps a slice of many lines linear. Marks keep their order on each line.
+        for mark in &self.marks {
+            let first = parts.partition_point(|part| part.end <= mark.range.start);
+            for (part, line) in parts[first..].iter().zip(&mut lines[first..]) {
+                if part.start >= mark.range.end {
+                    break;
+                }
+                let clipped = mark.range.start.max(part.start)..mark.range.end.min(part.end);
+                if !clipped.is_empty() {
+                    line.marks.push(Mark {
+                        range: clipped.start - part.start..clipped.end - part.start,
+                        kind: mark.kind.clone(),
+                    });
+                }
+            }
         }
         lines
     }
@@ -602,6 +614,8 @@ impl Draft {
     /// Puts `lines` in place of `range`. Returns the offset after the inserted content.
     pub fn insert_lines(&mut self, range: Range<usize>, lines: &[DraftLine]) -> usize {
         self.journal = Journal::default();
+        let fitted = fitted_lines(lines);
+        let lines = fitted.as_slice();
         let index = self.line_at(range.start);
         let content = self.content_range(index);
         let start = range.start.max(content.start);
@@ -623,27 +637,135 @@ impl Draft {
             .collect::<Vec<_>>()
             .join("\n");
         self.splice(range.clone(), &joined, &[]);
+        let mut marks = Vec::new();
         let mut offset = range.start;
         for line in lines {
-            for mark in &line.marks {
-                self.add_mark(
-                    offset + mark.range.start..offset + mark.range.end,
-                    mark.kind.clone(),
-                );
-            }
+            marks.extend(line.marks.iter().filter_map(|mark| {
+                let range = range_within(&line.content, &mark.range)?;
+                Some(Mark {
+                    range: offset + range.start..offset + range.end,
+                    kind: mark.kind.clone(),
+                })
+            }));
             offset += line.content.len() + 1;
         }
+        self.add_marks(marks);
         let length_before_markers = self.text.len();
-        for (position, line) in lines.iter().enumerate() {
-            let first_and_kept = position == 0 && !line_was_empty;
-            if first_and_kept || line.kind == self.lines[index + position] {
-                continue;
-            }
-            self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
-        }
+        self.set_pasted_kinds(index, lines, line_was_empty);
         let end =
             (range.start + joined.len() + self.text.len()).saturating_sub(length_before_markers);
         self.repair(end)
+    }
+    /// `set_line_kind` for each inserted line, in order, but the first when it keeps its kind.
+    /// The markers go into the text in one pass: a splice per line would make a paste of
+    /// many lines quadratic.
+    fn set_pasted_kinds(&mut self, index: usize, lines: &[DraftLine], line_was_empty: bool) {
+        let ranges = self.line_ranges();
+        // Line index and marker, by line.
+        let mut markers: Vec<(usize, String)> = Vec::new();
+        let mut rest = lines.len();
+        for (position, line) in lines.iter().enumerate() {
+            let line_index = index + position;
+            let first_and_kept = position == 0 && !line_was_empty;
+            if first_and_kept || line.kind == self.lines[line_index] {
+                continue;
+            }
+            let text = &self.text[ranges[line_index].clone()];
+            if marker_len(&self.lines[line_index], text) > 0 {
+                // A marker to replace, only when pasted text starts like one: the rest of the
+                // lines take the general way.
+                rest = position;
+                break;
+            }
+            self.lines[line_index] = line.kind.clone();
+            let expected = self.expected_marker_with(line_index, line.number, &|at| {
+                // A marker this paste adds is the start of its line.
+                let head = match markers.binary_search_by_key(&at, |(line, _)| *line) {
+                    Ok(found) => markers[found].1.as_str(),
+                    Err(_) => &self.text[ranges[at].clone()],
+                };
+                numbered_marker(head).map(|(_, number)| number)
+            });
+            if !expected.is_empty() {
+                markers.push((line_index, expected));
+            }
+        }
+        self.insert_line_markers(&ranges, &markers);
+        for (position, line) in lines.iter().enumerate().skip(rest) {
+            let first_and_kept = position == 0 && !line_was_empty;
+            if !first_and_kept && line.kind != self.lines[index + position] {
+                self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
+            }
+        }
+    }
+    /// Puts each marker at the start of its line, as one `splice` each would.
+    fn insert_line_markers(&mut self, ranges: &[Range<usize>], markers: &[(usize, String)]) {
+        if markers.is_empty() {
+            return;
+        }
+        // Where each marker goes in the text before and after the markers.
+        let starts: Vec<usize> = markers
+            .iter()
+            .map(|(line, _)| ranges[*line].start)
+            .collect();
+        let mut inserted_starts = Vec::with_capacity(markers.len());
+        let mut text = String::with_capacity(
+            self.text.len()
+                + markers
+                    .iter()
+                    .map(|(_, marker)| marker.len())
+                    .sum::<usize>(),
+        );
+        let mut copied = 0;
+        for (start, (_, marker)) in starts.iter().zip(markers) {
+            text.push_str(&self.text[copied..*start]);
+            inserted_starts.push(text.len());
+            text.push_str(marker);
+            copied = *start;
+        }
+        text.push_str(&self.text[copied..]);
+        let inserted = text.len() - self.text.len();
+        // `splice` moves a start at the insertion past it and leaves an end there.
+        let shift = |position: usize, moves: &dyn Fn(usize) -> bool| {
+            let count = starts.partition_point(|start| moves(*start));
+            position
+                + inserted_starts
+                    .get(count)
+                    .map_or(inserted, |at| at - starts[count])
+        };
+        let mut marks = Vec::with_capacity(self.marks.len());
+        for mark in std::mem::take(&mut self.marks) {
+            let start = shift(mark.range.start, &|at| at <= mark.range.start);
+            let end = shift(mark.range.end, &|at| at < mark.range.end);
+            // A mark across a marker leaves it out, as `splice` does.
+            let mut from = start;
+            let first = inserted_starts.partition_point(|at| *at < start);
+            for (at, (_, marker)) in inserted_starts[first..].iter().zip(&markers[first..]) {
+                if *at >= end {
+                    break;
+                }
+                if from < *at {
+                    marks.push(Mark {
+                        range: from..*at,
+                        kind: mark.kind.clone(),
+                    });
+                }
+                from = at + marker.len();
+            }
+            if from < end {
+                marks.push(Mark {
+                    range: from..end,
+                    kind: mark.kind,
+                });
+            }
+        }
+        self.text = text;
+        self.marks = marks;
+        self.normalize_marks();
+        // Every marker is inside or next to the inserted lines, so the journal merges them
+        // into the edit that inserted those lines, as it does one splice at a time.
+        self.journal
+            .record(starts[0]..starts[0], inserted, &self.text);
     }
     /// `insert_lines` for a paste. A table at its end keeps a line below it for the caret and
     /// the text that followed, as a table at its start gets a line above.
@@ -652,7 +774,7 @@ impl Draft {
         let line_end = self.line_ranges()[last].end;
         let line_follows =
             range.end >= line_end && self.lines.get(last + 1) == Some(&LineKind::Text);
-        let mut lines = lines.to_vec();
+        let mut lines = fitted_lines(lines);
         if !line_follows && lines.last().is_some_and(|line| line.kind.is_table()) {
             let mut below = DraftLine::text("");
             // The rest of the line moves below the table and stays what it was.
@@ -734,12 +856,22 @@ impl Draft {
         }
         None
     }
-    pub(super) fn previous_number(&self, index: usize, depth: u8, quoted: bool) -> Option<u32> {
+    /// `number_of` gives the number a line's text starts with.
+    fn previous_number_with(
+        &self,
+        index: usize,
+        depth: u8,
+        quoted: bool,
+        number_of: &dyn Fn(usize) -> Option<u32>,
+    ) -> Option<u32> {
         let previous = self.previous_list_item(index, depth, quoted)?;
         if self.lines[previous].list_ordered() != Some(true) {
             return None;
         }
-        let range = self.line_ranges()[previous].clone();
+        number_of(previous)
+    }
+    fn line_number(&self, index: usize) -> Option<u32> {
+        let range = self.line_ranges()[index].clone();
         numbered_marker(&self.text[range]).map(|(_, number)| number)
     }
     fn list_owner(&self, index: usize) -> Option<usize> {
@@ -777,20 +909,24 @@ impl Draft {
         first..=last
     }
     pub(super) fn expected_marker(&self, index: usize, own_number: Option<u32>) -> String {
+        self.expected_marker_with(index, own_number, &|line| self.line_number(line))
+    }
+    /// `expected_marker` with `number_of` giving the number a line's text starts with.
+    fn expected_marker_with(
+        &self,
+        index: usize,
+        own_number: Option<u32>,
+        number_of: &dyn Fn(usize) -> Option<u32>,
+    ) -> String {
         let kind = &self.lines[index];
         let number = match kind {
             LineKind::Numbered(depth)
             | LineKind::QuotedList {
                 ordered: true,
                 depth,
-            } => match self.previous_number(index, *depth, kind.is_quoted()) {
+            } => match self.previous_number_with(index, *depth, kind.is_quoted(), number_of) {
                 Some(previous) => previous + 1,
-                None => own_number
-                    .or_else(|| {
-                        let line = self.line_ranges()[index].clone();
-                        numbered_marker(&self.text[line]).map(|(_, number)| number)
-                    })
-                    .unwrap_or(1),
+                None => own_number.or_else(|| number_of(index)).unwrap_or(1),
             },
             LineKind::Code(_) if self.first_of_block(index) => {
                 return CODE_HEADER_MARK.to_string();
@@ -804,29 +940,41 @@ impl Draft {
     }
     /// Only the first line of a code block holds the header mark.
     pub(super) fn repair_code_headers(&mut self, mut cursor: usize) -> usize {
+        // Rebuilt only after a splice: once per line would make a paste of many lines quadratic.
+        let mut ranges = self.line_ranges();
         let stray: Vec<usize> = self
             .text
             .match_indices(CODE_HEADER_MARK)
             .map(|(at, _)| at)
             .filter(|at| {
-                let index = self.line_at(*at);
+                let index = ranges.partition_point(|line| line.end < *at);
                 !matches!(self.lines[index], LineKind::Code(_))
                     || !self.first_of_block(index)
-                    || self.line_ranges()[index].start != *at
+                    || ranges[index].start != *at
             })
             .collect();
-        for at in stray.into_iter().rev() {
-            let mark = at..at + CODE_HEADER_MARK.len_utf8();
-            self.splice(mark.clone(), "", &[]);
-            if cursor > at {
-                cursor -= (cursor - at).min(mark.len());
+        if !stray.is_empty() {
+            for at in stray.into_iter().rev() {
+                let mark = at..at + CODE_HEADER_MARK.len_utf8();
+                self.splice(mark.clone(), "", &[]);
+                if cursor > at {
+                    cursor -= (cursor - at).min(mark.len());
+                }
             }
+            ranges = self.line_ranges();
         }
         for index in 0..self.lines.len() {
             if matches!(self.lines[index], LineKind::Code(_)) {
-                let marker = self.marker_range(index);
-                let expected = self.expected_marker(index, None);
-                cursor = self.replace_marker(marker, &expected, cursor);
+                let line = ranges[index].clone();
+                let length = marker_len(&self.lines[index], &self.text[line.clone()]);
+                let marker = line.start..line.start + length;
+                let expected = self.expected_marker_with(index, None, &|at| {
+                    numbered_marker(&self.text[ranges[at].clone()]).map(|(_, number)| number)
+                });
+                if self.text[marker.clone()] != expected {
+                    cursor = self.replace_marker(marker, &expected, cursor);
+                    ranges = self.line_ranges();
+                }
             }
         }
         cursor
@@ -865,8 +1013,10 @@ impl Draft {
     /// line, a mark without its line kind is dropped and a line without its mark becomes text.
     pub(super) fn repair_objects(&mut self, mut cursor: usize) -> usize {
         let mut index = 0;
+        // Rebuilt only after a splice: once per line would make a paste of many lines quadratic.
+        let mut ranges = self.line_ranges();
         while index < self.lines.len() {
-            let line = self.line_ranges()[index].clone();
+            let line = ranges[index].clone();
             let kind = self.lines[index].clone();
             let expected = kind.object_mark();
             let stray = self.text[line.clone()]
@@ -878,6 +1028,7 @@ impl Draft {
                 let mark = line.start + at..line.start + at + character.len_utf8();
                 self.splice(mark.clone(), "", &[]);
                 cursor = map_offset(&[(mark, String::new())], cursor);
+                ranges = self.line_ranges();
                 continue;
             }
             let Some(object_mark) = expected else {
@@ -893,11 +1044,13 @@ impl Draft {
                     self.lines[index] = LineKind::Text;
                     self.lines[index + 1] = kind;
                     cursor += usize::from(cursor > split);
+                    ranges = self.line_ranges();
                 }
                 Some(_) if line.len() > mark_length => {
                     let split = line.start + mark_length;
                     self.splice(split..split, "\n", &[]);
                     cursor += usize::from(cursor > split);
+                    ranges = self.line_ranges();
                 }
                 Some(_) => {}
             }
@@ -908,6 +1061,8 @@ impl Draft {
     pub(super) fn repair(&mut self, cursor: usize) -> usize {
         let mut cursor = self.repair_objects(cursor);
         cursor = self.repair_code_headers(cursor);
+        // Rebuilt only after a splice: once per line would make a paste of many lines quadratic.
+        let mut ranges = self.line_ranges();
         for index in 0..self.lines.len() {
             let kind = self.lines[index].clone();
             if kind.is_list_continuation() {
@@ -920,8 +1075,10 @@ impl Draft {
             if !kind.is_list() {
                 continue;
             }
-            let line = self.line_ranges()[index].clone();
-            let expected = self.expected_marker(index, None);
+            let line = ranges[index].clone();
+            let expected = self.expected_marker_with(index, None, &|at| {
+                numbered_marker(&self.text[ranges[at].clone()]).map(|(_, number)| number)
+            });
             let current = &self.text[line.clone()];
             if current.starts_with(&expected) {
                 continue;
@@ -930,6 +1087,7 @@ impl Draft {
                 Some((length, _)) if kind.list_ordered() == Some(true) => {
                     cursor =
                         self.replace_marker(line.start..line.start + length, &expected, cursor);
+                    ranges = self.line_ranges();
                 }
                 _ => self.lines[index] = kind.exit_list(),
             }
@@ -947,4 +1105,103 @@ fn outdent_list(kind: &LineKind) -> LineKind {
         0 => kind.exit_list(),
         depth => kind.with_depth(depth - 1),
     }
+}
+
+/// Tables from outside the draft (clipboard metadata, a stored message) with equal rows and
+/// fitting cell formats, or as text lines when filling them would make them too large. Text
+/// around the table marker stays on lines of its own. Fitting twice gives the same lines.
+fn fitted_lines(lines: &[DraftLine]) -> Vec<DraftLine> {
+    let mut fitted = Vec::with_capacity(lines.len());
+    for line in lines {
+        let LineKind::Table(table) = &line.kind else {
+            fitted.push(line.clone());
+            continue;
+        };
+        // Without its marker the line holds no table, as when a copied selection ends where the
+        // table starts: it stays a text line, as repair would make it.
+        let Some(start) = line.content.find(TABLE_MARK) else {
+            fitted.push(DraftLine {
+                kind: LineKind::Text,
+                ..line.clone()
+            });
+            continue;
+        };
+        let before = 0..start;
+        let after = start + TABLE_MARK.len_utf8()..line.content.len();
+        fitted.extend(text_part(line, before));
+        let (rows, header_rows) = table.fitted_rows();
+        fitted.extend(table_lines(rows, header_rows));
+        fitted.extend(text_part(line, after));
+    }
+    fitted
+}
+
+/// A text line with the part of `line` in `range` and the formats on it, or `None` when that
+/// part is empty.
+fn text_part(line: &DraftLine, range: Range<usize>) -> Option<DraftLine> {
+    let content = line.content.get(range.clone())?;
+    if content.is_empty() {
+        return None;
+    }
+    let mut part = DraftLine::text(content);
+    part.marks = line
+        .marks
+        .iter()
+        .filter_map(|mark| {
+            let start = mark.range.start.max(range.start) - range.start;
+            let end = mark.range.end.min(range.end).saturating_sub(range.start);
+            Some(Mark {
+                range: range_within(content, &(start..end))?,
+                kind: mark.kind.clone(),
+            })
+        })
+        .collect();
+    Some(part)
+}
+
+/// One table line, or, when filling its short rows would make it too large
+/// (`Table::fills_within_budget`), one text line per row with the cells separated by tabs, as
+/// the table's plain text has them. Every cell's text stays; the formats of such a table do not,
+/// as one line with a format per cell would make every later edit of that line slow.
+fn table_lines(rows: Vec<Vec<(String, Vec<Mark>)>>, header_rows: usize) -> Vec<DraftLine> {
+    if Table::fills_within_budget(&rows) {
+        return vec![table_line(
+            Table::from_rich_rows(rows).with_header_rows(header_rows),
+        )];
+    }
+    rows.into_iter()
+        .filter(|row| !row.is_empty())
+        .map(|row| {
+            let cells: Vec<String> = row
+                .into_iter()
+                .map(|(text, marks)| {
+                    // One line first and object marks as rule marks, which `plain_text` keeps
+                    // (both the same length, so the marks keep their offsets). Then custom
+                    // emoji become their `:name:` as in the table's plain text. Any marker or
+                    // newline left, also one from an emoji name, becomes a space.
+                    let text = text
+                        .replace('\n', " ")
+                        .replace(OBJECT_MARK, &RULE_MARK.to_string());
+                    let text = if text.contains(CUSTOM_EMOJI_MARK) {
+                        Draft::inline(&text, &marks).plain_text()
+                    } else {
+                        text
+                    };
+                    text.replace(
+                        [
+                            '\n',
+                            TABLE_MARK,
+                            RULE_MARK,
+                            CODE_HEADER_MARK,
+                            OBJECT_MARK,
+                            IMAGE_SLOT,
+                            CUSTOM_EMOJI_MARK,
+                        ],
+                        " ",
+                    )
+                })
+                .collect();
+            DraftLine::text(&cells.join("\t"))
+        })
+        .collect()
 }
