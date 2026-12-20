@@ -32,6 +32,16 @@ impl AppShell {
             return None;
         }
         let tab = self.sidebar.read(cx).tab();
+        // Activity with nothing opened from it is passed over, as Teams does: Calendar, Activity,
+        // Calendar, then Back returns to the chat before.
+        if tab == SidebarTab::Activity
+            && self
+                .activity_entered_with
+                .as_ref()
+                .is_some_and(|entered| *entered == state.selection)
+        {
+            return None;
+        }
         if covers_conversation(tab) {
             return Some(Place {
                 tab,
@@ -51,6 +61,14 @@ impl AppShell {
             selection: Some(selection),
             thread_root_id,
         })
+    }
+
+    /// Remembers what was selected when Activity opened. A step back to Activity shows a place
+    /// that had an item opened, so it counts as it is.
+    pub(super) fn note_activity_entry(&mut self, cx: &App) {
+        let on_activity = self.sidebar.read(cx).tab() == SidebarTab::Activity;
+        self.activity_entered_with =
+            (on_activity && !self.stepping).then(|| self.state.read(cx).selection.clone());
     }
 
     /// Notes the place once the current changes have settled: opening a chat from the calendar

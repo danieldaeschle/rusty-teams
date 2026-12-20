@@ -324,6 +324,9 @@ pub struct AppShell {
     stepping: bool,
     /// A check for a new place waits until the current changes have settled.
     place_queued: bool,
+    /// The selection Activity was entered with: until an item there opens another conversation,
+    /// Activity is no place, as in the Teams web client.
+    activity_entered_with: Option<Option<Selection>>,
     /// This window is about to hide: the app was started into the tray.
     starting_hidden: bool,
     /// The restored tab is on screen, but the user has not seen it yet.
@@ -542,6 +545,7 @@ impl AppShell {
             |this, _, event: &SidebarEvent, window, cx| match event {
                 SidebarEvent::RestoreFocus => this.restore_focus(window, cx),
                 SidebarEvent::TabChanged => {
+                    this.note_activity_entry(cx);
                     this.close_rail_flyout(cx);
                     this.save_view_soon(cx);
                     this.note_place_soon(cx);
@@ -702,6 +706,7 @@ impl AppShell {
             history: NavHistory::default(),
             stepping: false,
             place_queued: false,
+            activity_entered_with: None,
             starting_hidden: false,
             restored_tab_unseen: false,
             update: UpdateStatus::UpToDate,
