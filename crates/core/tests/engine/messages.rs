@@ -9,7 +9,7 @@ use teams_core::{
     SyncConfig, SyncEngine, substrate_search,
 };
 
-use super::channels::channel_engine;
+use super::channels::{channel_engine, thread};
 use super::common::*;
 use super::receipts::read_event;
 
@@ -1199,7 +1199,42 @@ async fn channel_translation_groups_messages_by_thread_root() {
     assert_eq!(translations.len(), 1);
     assert_eq!(
         *fake.translate_calls.lock().unwrap(),
-        [format!("channel team-1 {CHANNEL} {root_id} fr 1")]
+        // The service names the team by its thread id, the General channel's id, not the group id.
+        [format!("channel {CHANNEL} {CHANNEL} {root_id} fr 1")]
+    );
+}
+#[tokio::test]
+async fn channel_translation_names_the_team_by_its_general_channel() {
+    const OTHER: &str = "19:other@thread.tacv2";
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: OTHER.to_owned(),
+            team_id: "team-1".to_owned(),
+            name: "Design".to_owned(),
+            membership_type: Some("standard".to_owned()),
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let message = teams_core::message_record(OTHER, &thread(30, 30, 1)).unwrap();
+    let message_id = message.message_id.clone();
+    engine.store().upsert_messages(&[message]).unwrap();
+
+    engine
+        .translate_messages(
+            OTHER,
+            std::slice::from_ref(&message_id),
+            "fr",
+            &teams_core::TranslationTrigger::OnDemand,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        *fake.translate_calls.lock().unwrap(),
+        [format!("channel {CHANNEL} {OTHER} {message_id} fr 1")]
     );
 }
 #[tokio::test]
