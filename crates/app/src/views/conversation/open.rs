@@ -166,6 +166,7 @@ impl ConversationView {
                         user_id: person.user_id?,
                         name: person.display_name,
                         mail: None,
+                        aliases: Vec::new(),
                         organization: None,
                     })
                 })
@@ -947,6 +948,9 @@ impl ConversationView {
             self.scroller.update(cx, |scroller, cx| {
                 scroller.reset(new_len, cx);
                 if newest_on_top {
+                    // A short feed fits the viewport. Tail mode would re-engage
+                    // on layout and chase the older-page loader down the list.
+                    scroller.stop_following();
                     scroller.scroll_to_item(0, cx);
                     return;
                 }
@@ -979,6 +983,9 @@ impl ConversationView {
                 && !scroller.splice(splice.range, splice.count, cx)
             {
                 scroller.reset(new_len, cx);
+                if newest_on_top {
+                    scroller.stop_following();
+                }
             }
             if keep_top {
                 scroller.scroll_to_item(0, cx);

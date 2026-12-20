@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "個人版 Teams Free 尚未支援：未傳送心情回應"
   personal_delete_unavailable: "個人版 Teams Free 尚未支援：未刪除訊息"
   personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
+  personal_library_download_unavailable: "個人版 Teams Free 尚未支援：不支援從檔案庫下載"
+  personal_link_download_unavailable: "個人版 Teams Free 尚未支援：無法下載此檔案連結"
 settings:
   search:
     no_results: 找不到設定
@@ -781,6 +783,8 @@ calls:
     err_other_outlook_rsvp: "唯讀的 Outlook 行事曆無法回覆邀請"
     err_cancelled: "要求已取消。"
     partial_create: "已建立會議連結，但無法寫入 %{calendars} 行事曆：%{url}"
+    caldav_save_only: "會議已儲存，但此 CalDAV 行事曆無法傳送邀請：%{url}"
+    invites_unsent: "會議已儲存，但邀請未傳送：%{url}"
     repeat_never: "不重複"
     repeat_daily: "每天"
     repeat_weekdays: "每個工作日"
@@ -1816,7 +1820,10 @@ composer:
     style_heading_2: "標題 2"
     style_heading_3: "標題 3"
   mention:
+    add_someone: "將某人新增至聊天"
     channel: "頻道"
+    everyone: "通知聊天中的所有人"
+    suggestions: "建議"
     tag: "標籤"
     team: "團隊"
   plus:
@@ -2475,6 +2482,7 @@ message_row:
   send_now: "立即傳送"
 new_chat:
   group_name_placeholder: "群組名稱（選填）"
+  invite_email: "邀請 %{email}"
   name: "名稱"
   new_group: "包含您與其他 %{count} 人的新群組聊天"
   no_messages: "尚無訊息，打聲招呼吧。"

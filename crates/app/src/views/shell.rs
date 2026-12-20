@@ -466,6 +466,13 @@ impl AppShell {
                     ActivityPanelEvent::OpenSettings => this.state.update(cx, |state, cx| {
                         state.open_settings(SettingsSection::Notifications, cx)
                     }),
+                    ActivityPanelEvent::OpenEvent { start, subjects } => {
+                        this.state.update(cx, |state, cx| {
+                            state.show_calendar_event(*start, subjects.clone(), cx)
+                        });
+                        this.sidebar
+                            .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
+                    }
                     ActivityPanelEvent::Open {
                         conversation_id,
                         message_id,

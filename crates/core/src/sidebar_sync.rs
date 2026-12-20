@@ -109,7 +109,7 @@ impl<R: Remote> SyncEngine<R> {
             }
             page = self.remote.chats_at(&link).await?;
         }
-        crate::native::refresh_saved_profiles();
+        crate::native::refresh_saved_profiles(self.remote.guest_tenant());
         self.store.remove_chats(&hidden_ids)?;
         kept_ids.extend(
             self.refresh_notes_chat(states.as_deref(), &my_user_id)
@@ -354,7 +354,10 @@ impl<R: Remote> SyncEngine<R> {
     async fn store_external_people(&self) -> Result<()> {
         let home_tenant = self.my_tenant_id().await.ok();
         self.store
-            .upsert_external_people(&crate::native::external_people(home_tenant.as_deref()))?;
+            .upsert_external_people(&crate::native::external_people(
+                self.remote.guest_tenant(),
+                home_tenant.as_deref(),
+            ))?;
         Ok(())
     }
 

@@ -17,7 +17,7 @@ impl PartialEq for Journal {
 impl Eq for Journal {}
 
 impl Journal {
-    fn record(&mut self, range: Range<usize>, inserted: usize, text: &str) {
+    pub(super) fn record(&mut self, range: Range<usize>, inserted: usize, text: &str) {
         if range.is_empty() && inserted == 0 {
             return;
         }

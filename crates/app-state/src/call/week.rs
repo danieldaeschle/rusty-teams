@@ -150,6 +150,59 @@ pub struct CalendarWeek {
     request: u64,
     range: Option<(DateTime<Utc>, DateTime<Utc>)>,
     pub(crate) from_cache: bool,
+    /// An event opened from Activity: its card opens once the grid has it.
+    peek_target: Option<PeekTarget>,
+    /// The span the user had before an event from Activity forced the full week; it comes back
+    /// when the user moves on.
+    span_before_peek: Option<CalendarSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PeekTarget {
+    start: DateTime<Utc>,
+    /// Texts of the Activity row that may hold the subject.
+    subjects: Vec<String>,
+    /// The last grid request when the target was set: events loaded before may be stale.
+    after_request: u64,
+}
+
+impl PeekTarget {
+    /// The one event starting then, or among several the one whose subject the row names.
+    /// `complete` is false for cached events: a sole event there may not be the one asked for,
+    /// so only a subject match counts until the server answers.
+    fn find<'a>(
+        &self,
+        events: &'a [CalendarEvent],
+        complete: impl Fn(&CalendarEvent) -> bool,
+    ) -> Option<&'a CalendarEvent> {
+        let starting: Vec<&CalendarEvent> = events
+            .iter()
+            // Activity carries milliseconds; a calendar time may be finer.
+            .filter(|event| {
+                event.start.timestamp_millis() == self.start.timestamp_millis() && !event.cancelled
+            })
+            .collect();
+        if let [only] = starting[..]
+            && complete(only)
+        {
+            return Some(only);
+        }
+        // Activity collapses the whitespace of its preview, so compare both sides the same way.
+        // Two events with the same subject at the same time are ambiguous: open neither.
+        let subjects: Vec<String> = self.subjects.iter().map(|s| subject_key(s)).collect();
+        let mut named = starting
+            .into_iter()
+            .filter(|event| subjects.contains(&subject_key(&event.subject)));
+        match (named.next(), named.next()) {
+            (Some(event), None) => Some(event),
+            _ => None,
+        }
+    }
+}
+
+/// A subject as Activity shows it: whitespace collapsed to single spaces.
+fn subject_key(subject: &str) -> String {
+    subject.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl CalendarWeek {
@@ -158,6 +211,10 @@ impl CalendarWeek {
             span,
             ..CalendarWeek::default()
         }
+    }
+
+    pub(crate) fn drop_peek_target(&mut self) {
+        self.peek_target = None;
     }
 
     /// True once when a skipped load should run now.
@@ -212,10 +269,26 @@ impl AppState {
     /// The user left the calendar section; stop refreshing its range.
     pub fn close_calendar(&mut self) {
         self.calendar_week.visible = false;
+        // A card asked for from Activity must not pop up later over another tab.
+        self.leave_peek();
+    }
+
+    /// The user moved on from the event opened from Activity: its card is no longer wanted and
+    /// a span forced to show it goes back to the user's own.
+    fn leave_peek(&mut self) {
+        self.calendar_week.peek_target = None;
+        if let Some(span) = self.calendar_week.span_before_peek.take() {
+            self.calendar_week.span = span;
+        }
     }
 
     /// Reload the visible range after an agenda poll while the calendar is on screen.
     pub(crate) fn refresh_visible_calendar(&mut self, cx: &mut Context<Self>) {
+        // After a failed load the card waits for the user's Retry, not for a background
+        // refresh that could open it minutes later.
+        if !self.calendar_week.failures.is_empty() && !self.calendar_week.loading {
+            self.calendar_week.peek_target = None;
+        }
         if self.calendar_week.visible && self.calendar_week.start.is_some() {
             self.load_calendar_week(cx);
         }
@@ -234,6 +307,7 @@ impl AppState {
     }
 
     pub fn shift_calendar_week(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.leave_peek();
         let span = self.calendar_week.span;
         let layout = self.calendar_layout();
         self.calendar_week.start = Some(span.shifted(self.calendar_start(), steps, &layout));
@@ -242,6 +316,7 @@ impl AppState {
     }
 
     pub fn calendar_to_today(&mut self, cx: &mut Context<Self>) {
+        self.leave_peek();
         self.calendar_week.start = None;
         self.open_calendar(cx);
     }
@@ -290,9 +365,71 @@ impl AppState {
         self.calendar_changed(cx);
     }
 
+    /// Shows the week of an event in the calendar and opens its card once the week has loaded,
+    /// as Teams does for a calendar item in Activity. Call before the calendar tab opens.
+    pub fn show_calendar_event(
+        &mut self,
+        start: DateTime<Utc>,
+        subjects: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave_peek();
+        let date = start.with_timezone(&Local).date_naive();
+        // A work week has no weekend: an event on one opens the full week instead.
+        if !visible_dates(
+            self.calendar_week.span,
+            self.calendar_span_start(date),
+            &self.calendar_layout(),
+        )
+        .contains(&date)
+        {
+            let previous = std::mem::replace(&mut self.calendar_week.span, CalendarSpan::Week);
+            self.calendar_week.span_before_peek.get_or_insert(previous);
+        }
+        self.calendar_week.start = Some(self.calendar_span_start(date));
+        self.calendar_week.peek_target = Some(PeekTarget {
+            start,
+            subjects,
+            after_request: self.calendar_week.request,
+        });
+        if self.calendar_week.visible {
+            self.load_calendar_week(cx);
+        }
+    }
+
+    /// Another dialog opens over the calendar: the card still waiting from Activity must not pop
+    /// up over it once the week loads.
+    pub fn drop_calendar_event_peek_target(&mut self) {
+        self.calendar_week.drop_peek_target();
+    }
+
+    fn open_peek_target(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = &self.calendar_week.peek_target else {
+            return;
+        };
+        // Cached events, events of an earlier visit, and the kept events of a source that failed
+        // may stand beside the event asked for without showing it; only the events of a source
+        // that answered after the click are complete. Demo weeks load at once.
+        let week = &self.calendar_week;
+        let answered_since = self.mode.demo
+            || (!week.from_cache && !week.loading && week.request > target.after_request);
+        let complete = |event: &CalendarEvent| {
+            answered_since
+                && !week
+                    .failures
+                    .iter()
+                    .any(|failure| failure.source == event.source)
+        };
+        if let Some(event) = target.find(&week.events, complete).cloned() {
+            self.calendar_week.peek_target = None;
+            self.request_calendar_event_peek(event, cx);
+        }
+    }
+
     /// The calendar view only redraws on events. A local change still has to emit one,
     /// or the grid, the mini month and the group list stay on the previous frame.
     fn calendar_changed(&mut self, cx: &mut Context<Self>) {
+        self.open_peek_target(cx);
         self.meeting_toasts.recheck();
         cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
@@ -307,6 +444,8 @@ impl AppState {
         } else {
             start
         };
+        self.calendar_week.peek_target = None;
+        self.calendar_week.span_before_peek = None;
         self.calendar_week.span = span;
         self.calendar_week.start = Some(self.calendar_span_start(anchor));
         self.calendar_mini_month = None;
@@ -321,12 +460,14 @@ impl AppState {
     }
 
     pub fn show_calendar_date(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+        self.leave_peek();
         self.calendar_week.start = Some(self.calendar_span_start(date));
         self.request_calendar_scroll_to_now(cx);
         self.load_calendar_week(cx);
     }
 
     pub fn show_calendar_day(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+        self.calendar_week.span_before_peek = None;
         self.calendar_week.span = CalendarSpan::Day;
         self.show_calendar_date(date, cx);
     }
@@ -356,6 +497,8 @@ impl AppState {
             events.sort_by_key(|event| (event.start, event.end));
             self.calendar_week.events = events;
             self.calendar_changed(cx);
+            // The week is complete: an event from Activity that is not in it stays closed.
+            self.calendar_week.peek_target = None;
             return;
         }
         if self.calendar_week.range != Some((from, to)) {
@@ -537,6 +680,11 @@ impl AppState {
                 state.save_calendar_cache();
                 // The header date changes even when the events do not.
                 state.calendar_changed(cx);
+                // The server answered: an event from Activity that is not there stays closed.
+                // After a failure the card waits for Retry.
+                if state.calendar_week.failures.is_empty() {
+                    state.calendar_week.peek_target = None;
+                }
             })
             .ok();
         })
@@ -1046,6 +1194,341 @@ mod tests {
             source,
             ..Default::default()
         }
+    }
+
+    /// The order of a click in Activity: the event is chosen while the calendar is closed,
+    /// then the calendar tab opens.
+    #[gpui_kit::test]
+    fn an_event_from_activity_opens_its_week_and_its_card(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.shift_calendar_week(3, cx);
+                let wanted = state
+                    .calendar_week
+                    .events
+                    .iter()
+                    .find(|event| !event.cancelled)
+                    .cloned()
+                    .expect("a demo event");
+                state.calendar_to_today(cx);
+                state.close_calendar();
+                assert!(state.take_calendar_event_peek_request().is_none());
+                state.show_calendar_event(wanted.start, vec![wanted.subject.clone()], cx);
+                state.open_calendar(cx);
+                assert_eq!(
+                    state.take_calendar_event_peek_request(),
+                    Some(wanted.clone())
+                );
+                let date = wanted.start.with_timezone(&chrono::Local).date_naive();
+                assert!(state.calendar_dates().contains(&date));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_event_from_activity_opens_from_the_cached_week_before_the_session(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let date = chrono::Local::now().date_naive() + chrono::Duration::days(21);
+                let offset = chrono::Local::now().offset().fix();
+                let start = state.calendar_span_start(date);
+                state.calendar_week.start = Some(start);
+                let (from, to) = dates_range(&state.calendar_dates(), offset);
+                state.calendar_week.start = None;
+                let mut cached = event("review", CalendarSource::Outlook, 9);
+                cached.start = from + chrono::Duration::hours(30);
+                cached.end = cached.start + chrono::Duration::minutes(30);
+                save_cached_events(&store, from, to, std::slice::from_ref(&cached));
+                state.show_calendar_event(cached.start, vec![cached.subject.clone()], cx);
+                state.open_calendar(cx);
+                assert!(state.calendar_week.from_cache);
+                assert_eq!(state.take_calendar_event_peek_request(), Some(cached));
+            })
+        });
+    }
+
+    #[test]
+    fn an_activity_time_in_milliseconds_finds_a_finer_calendar_time() {
+        let mut event = event("Review", CalendarSource::Outlook, 9);
+        event.start += chrono::Duration::nanoseconds(1_234_567);
+        let start =
+            chrono::DateTime::from_timestamp_millis(event.start.timestamp_millis()).unwrap();
+        let target = super::PeekTarget {
+            start,
+            subjects: Vec::new(),
+            after_request: 0,
+        };
+        assert_eq!(
+            target.find(std::slice::from_ref(&event), |_| true),
+            Some(&event)
+        );
+    }
+
+    #[test]
+    fn a_cached_week_opens_only_the_event_the_activity_names() {
+        let other = event("Standup", CalendarSource::Outlook, 9);
+        let target = super::PeekTarget {
+            start: other.start,
+            subjects: vec!["Review".into()],
+            after_request: 0,
+        };
+        // The cache may miss the new event: its lone neighbour is no match yet.
+        assert_eq!(target.find(std::slice::from_ref(&other), |_| false), None);
+        // The server's week is complete: the one event starting then is it.
+        assert_eq!(
+            target.find(std::slice::from_ref(&other), |_| true),
+            Some(&other)
+        );
+    }
+
+    #[test]
+    fn an_activity_subject_matches_the_event_whatever_its_spacing() {
+        let review = event("Design  review ", CalendarSource::Outlook, 9);
+        let standup = event("Standup", CalendarSource::Outlook, 9);
+        let events = [review.clone(), standup];
+        // Activity collapses the preview's whitespace; the calendar keeps the original.
+        let target = super::PeekTarget {
+            start: review.start,
+            subjects: vec!["Design review".into()],
+            after_request: 0,
+        };
+        assert_eq!(target.find(&events, |_| true), Some(&review));
+        // A cached week trusts only the subject.
+        assert_eq!(
+            target.find(std::slice::from_ref(&review), |_| false),
+            Some(&review)
+        );
+        // Two events with the same subject at the same time: neither is the one asked for.
+        let twin = event("Design review", CalendarSource::Google, 9);
+        let events = [review, twin];
+        assert_eq!(target.find(&events, |_| true), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_new_meeting_dialog_drops_the_card_waiting_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["Later".into()], cx);
+                state.open_calendar(cx);
+                state.drop_calendar_event_peek_target();
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                state.calendar_week.events = vec![late];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_weekend_event_from_activity_opens_a_week_that_shows_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.calendar_week.span = super::CalendarSpan::WorkWeek;
+                let mut date = chrono::Local::now().date_naive() + chrono::Duration::days(7);
+                while chrono::Datelike::weekday(&date) != chrono::Weekday::Sat {
+                    date += chrono::Duration::days(1);
+                }
+                let start = date
+                    .and_hms_opt(10, 0, 0)
+                    .unwrap()
+                    .and_local_timezone(chrono::Local)
+                    .unwrap()
+                    .with_timezone(&chrono::Utc);
+                state.show_calendar_event(start, vec!["Offsite".into()], cx);
+                assert!(state.calendar_dates().contains(&date));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_load_keeps_the_card_asked_for_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                // The Activity row's text is not the event subject: only the lone-event rule
+                // finds it.
+                state.show_calendar_event(start, vec!["Invited you".into()], cx);
+                state.open_calendar(cx);
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                // A week shown from an earlier visit is no answer to the click.
+                state.calendar_week.from_cache = false;
+                state.calendar_week.events = vec![late.clone()];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+                // The load fails.
+                state.calendar_week.request += 1;
+                state.calendar_week.failures = vec![CalendarLoadFailure {
+                    source: CalendarSource::Outlook,
+                    message: "offline".into(),
+                    sign_in: false,
+                }];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+                // Retry answers with the week: its card opens.
+                state.calendar_week.request += 1;
+                state.calendar_week.failures.clear();
+                state.calendar_changed(cx);
+                assert_eq!(state.take_calendar_event_peek_request(), Some(late));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_card_the_user_opens_wins_over_one_waiting_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["Later".into()], cx);
+                state.open_calendar(cx);
+                let own = event("Standup", CalendarSource::Outlook, 9);
+                state.request_calendar_event_peek(own.clone(), cx);
+                assert_eq!(state.take_calendar_event_peek_request(), Some(own));
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                state.calendar_week.events = vec![late];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_partly_failed_week_opens_only_the_event_the_activity_names(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["New review".into()], cx);
+                state.open_calendar(cx);
+                state.calendar_week.from_cache = false;
+                state.calendar_week.failures = vec![CalendarLoadFailure {
+                    source: CalendarSource::Outlook,
+                    message: "offline".into(),
+                    sign_in: false,
+                }];
+                // The failed source kept its older events: a lone one at that time is no match.
+                let mut kept = event("Standup", CalendarSource::Outlook, 9);
+                kept.start = start;
+                state.calendar_week.events = vec![kept];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+                // A background refresh while a load still runs keeps the card.
+                state.calendar_week.loading = true;
+                state.refresh_visible_calendar(cx);
+                assert!(state.calendar_week.peek_target.is_some());
+                // A background refresh after the failed load gives the card up.
+                state.calendar_week.loading = false;
+                state.refresh_visible_calendar(cx);
+                let mut wanted = event("New review", CalendarSource::Outlook, 9);
+                wanted.start = start;
+                state.calendar_week.failures.clear();
+                state.calendar_week.events = vec![wanted];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
+    }
+
+    #[test]
+    fn a_failed_source_leaves_the_lone_event_rule_to_the_sources_that_answered() {
+        let outlook = event("Standup", CalendarSource::Outlook, 9);
+        let target = super::PeekTarget {
+            start: outlook.start,
+            subjects: vec!["Review".into()],
+            after_request: 0,
+        };
+        let failed = [CalendarSource::Google];
+        let answered = |event: &CalendarEvent| !failed.contains(&event.source);
+        assert_eq!(
+            target.find(std::slice::from_ref(&outlook), answered),
+            Some(&outlook)
+        );
+        let mut google = outlook.clone();
+        google.source = CalendarSource::Google;
+        assert_eq!(target.find(std::slice::from_ref(&google), answered), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_work_week_comes_back_after_a_weekend_event_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.calendar_week.span = super::CalendarSpan::WorkWeek;
+                let mut date = chrono::Local::now().date_naive() + chrono::Duration::days(7);
+                while chrono::Datelike::weekday(&date) != chrono::Weekday::Sun {
+                    date += chrono::Duration::days(1);
+                }
+                let start = date
+                    .and_hms_opt(10, 0, 0)
+                    .unwrap()
+                    .and_local_timezone(chrono::Local)
+                    .unwrap()
+                    .with_timezone(&chrono::Utc);
+                state.show_calendar_event(start, vec!["Offsite".into()], cx);
+                assert_eq!(state.calendar_week.span, super::CalendarSpan::Week);
+                state.shift_calendar_week(1, cx);
+                assert_eq!(state.calendar_week.span, super::CalendarSpan::WorkWeek);
+                state.show_calendar_event(start, vec!["Offsite".into()], cx);
+                state.close_calendar();
+                assert_eq!(state.calendar_week.span, super::CalendarSpan::WorkWeek);
+                // A span the user picks meanwhile is theirs to keep.
+                state.show_calendar_event(start, vec!["Offsite".into()], cx);
+                state.set_calendar_span(super::CalendarSpan::Day, cx);
+                state.close_calendar();
+                assert_eq!(state.calendar_week.span, super::CalendarSpan::Day);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn leaving_the_calendar_drops_the_card_asked_for_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["Later".into()], cx);
+                state.open_calendar(cx);
+                state.close_calendar();
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                state.calendar_week.events = vec![late];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
     }
 
     #[gpui_kit::test]

@@ -225,8 +225,10 @@ pub(crate) mod frames {
         GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
         GROUP_PICTURE_UPLOAD,
     };
+    use crate::views::message_actions::MESSAGE_TOOLBAR_TAG;
     use crate::views::message_row::{
-        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, bubble_padding_y, select_box_selector,
+        BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, TOOLBAR_RIGHT_INSET, bubble_padding_y,
+        select_box_selector,
     };
     use crate::views::pin_banner::{BANNER_INSET, PIN_BANNER_TAG};
     use crate::views::post_card::{
@@ -4949,6 +4951,7 @@ pub(crate) mod frames {
             user_id: "demo-picked".to_owned(),
             name: name.to_owned(),
             mail: None,
+            aliases: Vec::new(),
             organization: None,
         };
         visual
@@ -6434,6 +6437,109 @@ pub(crate) mod frames {
         });
         assert_eq!(open_view, Some(QuickView::Saved));
         assert!(still_collapsed, "the shortcut must not expand Quick views");
+    }
+
+    #[gpui_kit::test]
+    fn compact_density_aligns_own_and_other_messages_left(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let window_size = size(px(1280.), px(800.));
+        visual.simulate_resize(window_size);
+        let window = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: window_size,
+        };
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-priya".to_owned()), cx);
+            });
+        });
+        let bubbles = |visual: &mut VisualTestContext| -> Vec<Bounds<Pixels>> {
+            let mut found: Vec<Bounds<Pixels>> = BUBBLE_TAGS
+                .iter()
+                .filter_map(|tag| visual.debug_bounds(tag))
+                .collect();
+            found.sort_by(|left, right| f32::from(left.top()).total_cmp(&f32::from(right.top())));
+            found
+        };
+
+        collect(&mut visual, Some(TIMELINE_TAG));
+        let comfy = bubbles(&mut visual);
+        assert!(comfy.len() >= 2, "expected own and other bubbles in comfy");
+        assert!(
+            comfy[0].left() > comfy[1].left(),
+            "comfy keeps own message right-aligned: own {:?} other {:?}",
+            comfy[0],
+            comfy[1]
+        );
+        visual.simulate_mouse_move(comfy[0].center(), None, Default::default());
+        collect(&mut visual, Some(TIMELINE_TAG));
+        let comfy_toolbar = visual
+            .debug_bounds(MESSAGE_TOOLBAR_TAG)
+            .expect("comfy own hover toolbar");
+        let comfy_timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            (f32::from(comfy_toolbar.right())
+                - (f32::from(comfy[0].right()) - TOOLBAR_RIGHT_INSET))
+                .abs()
+                <= TOLERANCE
+                && comfy_toolbar.left() >= comfy_timeline.left() - px(TOLERANCE)
+                && comfy_toolbar.right() <= comfy_timeline.right() + px(TOLERANCE),
+            "comfy own toolbar keeps its right edge flush inside timeline: toolbar {:?} bubble {:?} timeline {:?}",
+            comfy_toolbar,
+            comfy[0],
+            comfy_timeline
+        );
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.save_chat_setting(
+                    teams_core::ChatSettingChange::MessageDensity(
+                        teams_core::MessageDensity::Compact,
+                    ),
+                    cx,
+                );
+            });
+        });
+        collect(&mut visual, Some(TIMELINE_TAG));
+        let compact = bubbles(&mut visual);
+        assert!(
+            compact.len() >= 2,
+            "expected own and other bubbles in compact"
+        );
+        let left_delta = (f32::from(compact[0].left()) - f32::from(compact[1].left())).abs();
+        assert!(
+            left_delta <= TOLERANCE,
+            "compact aligns own and other messages on the same left edge: own {:?} other {:?}",
+            compact[0],
+            compact[1]
+        );
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            compact[0].right() < comfy[0].right()
+                && compact[0].right() < timeline.right() - px(100.),
+            "compact moves own bubble from the right edge to the left: comfy {:?} compact {:?} timeline {:?}",
+            comfy[0],
+            compact[0],
+            timeline
+        );
+        visual.simulate_mouse_move(compact[0].center(), None, Default::default());
+        let tags = collect(&mut visual, Some(TIMELINE_TAG));
+        let compact_toolbar = visual
+            .debug_bounds(MESSAGE_TOOLBAR_TAG)
+            .expect("compact own hover toolbar");
+        assert!(
+            compact_toolbar.left() >= timeline.left() - px(TOLERANCE)
+                && compact_toolbar.right() <= timeline.right() + px(TOLERANCE),
+            "compact own toolbar stays clamped inside timeline: toolbar {:?} timeline {:?}",
+            compact_toolbar,
+            timeline
+        );
+        let found: Vec<String> = violations(&tags, window, &GUARDED)
+            .into_iter()
+            .map(|(key, message)| format!("compact:{key}: {message}"))
+            .collect();
+        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 }
 

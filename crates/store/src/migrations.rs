@@ -161,6 +161,10 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0038_chat_line_never_known.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0039_external_people_per_org.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

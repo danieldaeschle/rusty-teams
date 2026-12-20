@@ -62,6 +62,7 @@ pub mod ui_locale;
 pub mod updater;
 pub mod user_activity;
 pub mod version;
+pub mod window_focus;
 pub mod zoom;
 
 pub const APP_NAME: &str = "Rusty Teams";
