@@ -2453,12 +2453,15 @@ impl TextSelection {
             };
             let participant_id = participant.entity_id();
             let participant = participant.read(cx);
-            let projection =
-                project_ranges(participant.snapshot, &participant.runs, Some(participant_id));
+            let ranges = project_ranges(
+                participant.snapshot,
+                &participant.runs,
+                Some(participant_id),
+            );
             participant
                 .runs
                 .iter()
-                .zip(projection.ranges())
+                .zip(ranges.ranges())
                 .any(|(run, range)| {
                     run.bounds.contains(&position)
                         && range.as_ref().is_some_and(|range| {
