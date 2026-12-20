@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Schemat kolorów
     color_scheme_detail: Kolory używane w Rusty Teams
+    color_scheme_detail_custom: "Kolory używane w Rusty Teams. Własne schematy dodasz jako pliki .toml w %{path}"
     theme: Motyw
     theme_detail: Motyw używany w Teams
+    theme_detail_locked_light: Ten schemat kolorów jest zawsze jasny. Duży kontrast nadal obowiązuje
+    theme_detail_locked_dark: Ten schemat kolorów jest zawsze ciemny. Duży kontrast nadal obowiązuje
     theme_follow_os: Zgodnie z motywem systemu
     theme_light: Jasny
     theme_dark: Ciemny
     theme_high_contrast: Duży kontrast
+    font: Czcionka
+    font_detail: Czcionka w Rusty Teams
+    font_teams: Czcionka Teams
+    font_system: Czcionka systemowa
     language:
       title: Język
       detail: Język Rusty Teams i kontrolek
@@ -487,6 +494,7 @@ quit:
   always_ask: Zawsze pytaj przed zakończeniem
   hang_up_and_quit: Rozłącz i zakończ
 tray:
+  back_to_meeting: Wróć do spotkania
   open: Otwórz
   quit: Zakończ
   do_not_disturb: Nie przeszkadzać
@@ -639,6 +647,7 @@ calls:
     moving_main: "Przenoszenie z powrotem do głównego spotkania"
     moving_room: "Przenoszenie do: %{room}"
     service_unreachable: "Nie udało się połączyć z usługą połączeń Teams. Sprawdź połączenie i spróbuj ponownie."
+    sign_in_needed: "Microsoft wymaga ponownego zalogowania, aby można było korzystać z połączeń i spotkań."
     captions_no_chat: "To połączenie nie ma czatu na napisy i nagranie"
     mic_default_fallback: "Nie udało się przechwycić wybranego mikrofonu podczas udostępniania dźwięku, używany jest domyślny"
     mic_unavailable_sharing: "Nie udało się przechwycić mikrofonu podczas udostępniania dźwięku, inni Cię nie słyszą"
@@ -683,6 +692,7 @@ calls:
     audio_off_meeting: Dźwięk jest wyłączony na tym spotkaniu
     no_camera: Nie znaleziono kamery
     sharing_when_connected: Udostępnianie rozpocznie się po nawiązaniu połączenia
+    no_share_sources: Brak ekranów lub okien do udostępnienia
     no_windows: Nie znaleziono okien
     lobby_waiting: Oczekiwanie w poczekalni...
     include_computer_sound: Uwzględnij dźwięk komputera
@@ -1286,6 +1296,11 @@ status:
   clear_after: Wyczyść komunikat o stanie po
   show_when_messaged: Pokazuj, gdy ktoś do mnie pisze
   clear_message: Wyczyść komunikat
+downloads:
+  title: "Pobrane"
+  empty: "Pliki z czatów i kanałów, które pobierzesz, pojawią się tutaj."
+  show_in_folder: "Pokaż w folderze"
+  failed: "Zapis nie powiódł się: %{reason}"
 status_menu:
   guest_org: "%{name} (gość)"
   org_sign_in: Wystąpił problem z tą organizacją. Przełącz się, aby dowiedzieć się więcej.
@@ -1631,6 +1646,8 @@ conversation:
     load_post_failed: "Nie udało się wczytać wpisu: %{error}"
     load_replies_failed: "Nie udało się wczytać wszystkich odpowiedzi: %{error}"
     message_not_found: "Nie znaleziono wiadomości"
+    link_unreadable: "Ten link nie otwiera wiadomości Teams"
+    link_other_org: "Ta wiadomość jest w %{name}. Przełącz na %{name} i otwórz link ponownie"
     no_access: "Brak dostępu do tego czatu"
     not_connected: "brak połączenia"
     posted_without_banner: "Opublikowano, ale Teams nie przyjął banera."
@@ -1900,6 +1917,16 @@ fun_picker:
   recent: Ostatnio używane
   custom: Niestandardowe
   all_emojis: Wszystkie emoji
+  category:
+    smileys: "Buźki i emocje"
+    people: "Ludzie i ciało"
+    animals: "Zwierzęta i natura"
+    food: "Jedzenie i picie"
+    travel: "Podróże i miejsca"
+    activities: "Aktywności"
+    objects: "Przedmioty"
+    symbols: "Symbole"
+    flags: "Flagi"
   search_emoji: Szukaj emoji
   search_gifs: Szukaj GIF-ów
   search_stickers: Szukaj naklejek
@@ -2314,6 +2341,7 @@ attachments:
   limit_one: "Najwyżej %{max} załączników na wiadomość. Nie dodano 1 pliku."
   loading_image: "Wczytywanie obrazu"
   not_shared: "Twoja organizacja nie pozwala udostępniać plików w tym czacie. Inne osoby mogą być zmuszone poprosić o dostęp."
+  files_external: "Nie można wysyłać plików na czatach z osobami spoza Twojej organizacji."
   read_failed: "Nie udało się odczytać: %{name}."
   reading: "Odczytywanie..."
   sent_as_file: "%{size}, wysłano jako plik"
@@ -2360,6 +2388,7 @@ chat_menu:
   manage_notifications: "Zarządzaj powiadomieniami"
   mark_read: "Oznacz jako przeczytane"
   mark_unread: "Oznacz jako nieprzeczytane"
+  move_failed: "Nie udało się zmienić sekcji."
   move_to_section: "Przenieś do sekcji"
   mute: "Wycisz"
   notification_mode: "Tryb powiadomień czatu"

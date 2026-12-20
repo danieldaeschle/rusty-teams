@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,9 @@ use super::desktop_payload::{
 use super::incoming::IncomingTracker;
 use super::layout::{self, MEETING_HEIGHT, Slot, ring_height};
 use super::meeting_view::MeetingToastView;
-use super::platform::{self, NativeHandle, Tray, TrayCommand, TrayPresence, WorkArea};
+use super::platform::{
+    self, NativeHandle, Tray, TrayCommand, TrayPresence, TrayPresenceKind, WorkArea,
+};
 #[cfg(target_os = "linux")]
 use super::platform::{
     BusNotification, DesktopNotifications, NotificationEvent, NotificationImage,
@@ -93,6 +96,7 @@ struct OpenWindow {
 
 /// Set once the compositor refused a layer-shell card (GNOME has no layer shell): every
 /// refused try leaves a surface behind, so later cards open as windows right away.
+#[cfg(target_os = "linux")]
 static LAYER_SHELL_REFUSED: AtomicBool = AtomicBool::new(false);
 
 impl OpenWindow {
@@ -162,6 +166,8 @@ pub struct NotificationCenter {
     launcher_badge: Option<platform::LauncherBadge>,
     #[cfg(target_os = "linux")]
     desktop: Option<DesktopNotifications>,
+    #[cfg(target_os = "linux")]
+    desktop_actions: bool,
     #[cfg(target_os = "linux")]
     desktop_close: Vec<String>,
     #[cfg(target_os = "linux")]
@@ -281,6 +287,8 @@ impl NotificationCenter {
             } else {
                 DesktopNotifications::start(waker.clone())
             },
+            #[cfg(target_os = "linux")]
+            desktop_actions: false,
             #[cfg(target_os = "linux")]
             desktop_close: Vec::new(),
             #[cfg(target_os = "linux")]
@@ -525,12 +533,12 @@ impl NotificationCenter {
 
     fn play_notification_sound(&self, cx: &App) {
         let file_name = self.settings.sounds.notification_sound_type.file_name();
-        sound_cache::play_or(file_name, platform::play_sound, cx);
+        sound_cache::play(file_name, cx);
     }
 
     fn play_urgent_sound(&self, cx: &App) {
         let file_name = self.settings.sounds.urgent_sound_type.file_name();
-        sound_cache::play_or(file_name, platform::play_sound, cx);
+        sound_cache::play(file_name, cx);
     }
 
     /// The window shows `state` now: selection, badge and tray follow it.
@@ -659,10 +667,11 @@ impl NotificationCenter {
 
     fn environment(&self, conversation_id: &str, cx: &mut Context<Self>) -> Environment {
         let state = self.app.read(cx);
-        let selected = state
-            .selection
-            .as_ref()
-            .is_some_and(|selection| selection.conversation_id() == conversation_id);
+        let selected = !state.conversation_covered
+            && state
+                .selection
+                .as_ref()
+                .is_some_and(|selection| selection.conversation_id() == conversation_id);
         let own_do_not_disturb = own_do_not_disturb(state);
         let own_busy = own_presence(state) == PresenceKind::Busy;
         let server_in_call = match (state.engine.as_ref(), state.directory.me.as_ref()) {
@@ -1014,6 +1023,37 @@ impl NotificationCenter {
 }
 
 #[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallCardMode {
+    /// Try only a Wayland layer-shell card (no plain toplevel fallback). When the compositor
+    /// supports layer-shell (KDE, Hyprland, sway), the anchored card is the sole alert; when it
+    /// refuses layer-shell (GNOME, Niri), the desktop notification with actions is the sole alert.
+    LayerShellOnly,
+    /// Do not open unanchored plain-window cards: the desktop notification daemon advertises
+    /// `actions` and the compositor cannot anchor cards on top (X11 or layer-shell refused).
+    DesktopOnly,
+    /// Open in-app call and meeting cards (with plain-window fallback) because no desktop
+    /// notification daemon with `actions` is available.
+    CardWithFallback,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn call_card_mode(
+    wayland: bool,
+    layer_shell_refused: bool,
+    desktop_supports_actions: bool,
+) -> CallCardMode {
+    if !desktop_supports_actions {
+        return CallCardMode::CardWithFallback;
+    }
+    if wayland && !layer_shell_refused {
+        CallCardMode::LayerShellOnly
+    } else {
+        CallCardMode::DesktopOnly
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
 fn call_cards_while_desktop_connected(toasts: &[(CallToast, f32)]) -> Vec<(CallToast, f32)> {
     toasts
         .iter()
@@ -1023,10 +1063,28 @@ fn call_cards_while_desktop_connected(toasts: &[(CallToast, f32)]) -> Vec<(CallT
 }
 
 impl NotificationCenter {
-    /// Ring and meeting cards stay on screen when a notification service is connected.
-    /// Chat toasts stay desktop notifications.
-    /// A card the compositor holds on the layer shell (KDE, wlroots) is the one alert. GNOME and
-    /// X11 may stack a card window below a focused or fullscreen window, so the banner stays.
+    #[cfg(target_os = "linux")]
+    fn desktop_supports_actions(&self) -> bool {
+        self.desktop
+            .as_ref()
+            .is_some_and(DesktopNotifications::supports_actions)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn call_card_mode(&self, cx: &App) -> CallCardMode {
+        call_card_mode(
+            cx.compositor_name() == "Wayland",
+            LAYER_SHELL_REFUSED.load(Ordering::Relaxed),
+            self.desktop_supports_actions(),
+        )
+    }
+
+    /// On Linux with a notification service connected, each call or meeting alerts once:
+    /// - On layer-shell compositors (KDE, Hyprland, sway), the anchored corner card is the alert
+    ///   and its desktop banner is suppressed.
+    /// - On GNOME, Niri, and X11 where a card would be an unanchored plain window, the desktop
+    ///   notification is the sole alert when the daemon advertises `actions`; the card remains
+    ///   the fallback when no daemon with `actions` is connected.
     #[cfg(target_os = "linux")]
     fn card_is_the_alert(&self, key: CallToast) -> bool {
         self.call_opening.contains(&key)
@@ -1038,6 +1096,13 @@ impl NotificationCenter {
 
     #[cfg(target_os = "linux")]
     fn sync_ring_cards(&mut self, cx: &mut Context<Self>) {
+        if self.call_card_mode(cx) == CallCardMode::DesktopOnly {
+            let stale: Vec<CallToast> = self.call_windows.keys().copied().collect();
+            for key in stale {
+                self.close_call_window(key, cx);
+            }
+            return;
+        }
         let rings = call_cards_while_desktop_connected(&self.call_toasts(cx));
         let stale: Vec<CallToast> = self
             .call_windows
@@ -1169,18 +1234,33 @@ impl NotificationCenter {
         }
         let options = ring_card_options(slot, area);
         // A Wayland client cannot place its own window, so the card goes on the layer shell
-        // where the compositor has one (KDE, wlroots); GNOME has none and keeps the window.
+        // where the compositor has one (KDE, wlroots). When the desktop notification daemon
+        // supports `actions`, do not fall back to an unanchored plain window that duplicates the
+        // banner on GNOME/Niri/X11.
         #[cfg(target_os = "linux")]
-        let (options, fallback) =
-            if cx.compositor_name() == "Wayland" && !LAYER_SHELL_REFUSED.load(Ordering::Relaxed) {
+        let (options, fallback, layered) = match self.call_card_mode(cx) {
+            CallCardMode::DesktopOnly => {
+                self.call_opening.remove(&key);
+                return;
+            }
+            CallCardMode::LayerShellOnly => {
                 let corner = self.settings.corner;
-                (corner_card_options(slot, area, corner), Some(options))
-            } else {
-                (options, None)
-            };
+                (corner_card_options(slot, area, corner), None, true)
+            }
+            CallCardMode::CardWithFallback => {
+                if cx.compositor_name() == "Wayland" && !LAYER_SHELL_REFUSED.load(Ordering::Relaxed)
+                {
+                    let corner = self.settings.corner;
+                    (corner_card_options(slot, area, corner), Some(options), true)
+                } else {
+                    (options, None, false)
+                }
+            }
+        };
         #[cfg(not(target_os = "linux"))]
-        let fallback = None;
-        let layered = fallback.is_some();
+        let (fallback, layered) = (None, false);
+        #[cfg(target_os = "linux")]
+        let has_fallback = fallback.is_some();
         open_popup_or(
             options,
             fallback,
@@ -1195,14 +1275,30 @@ impl NotificationCenter {
             },
             move |this, window, cx| {
                 this.call_opening.remove(&key);
+                #[cfg(target_os = "linux")]
+                if layered
+                    && window
+                        .as_ref()
+                        .map_or(!has_fallback, |opened| opened.fallback)
+                {
+                    LAYER_SHELL_REFUSED.store(true, Ordering::Relaxed);
+                }
                 if let Some(mut window) = window {
                     // A layer surface keeps the margins it opened with.
                     if layered && !window.fallback {
                         window.anchored = Some(slot);
                     }
-                    if window.fallback {
-                        LAYER_SHELL_REFUSED.store(true, Ordering::Relaxed);
+                    #[cfg(target_os = "linux")]
+                    if window.anchored.is_none()
+                        && this.call_card_mode(cx) == CallCardMode::DesktopOnly
+                    {
+                        let _ = window
+                            .handle
+                            .update(cx, |_, window, _| window.remove_window());
+                    } else {
+                        this.call_windows.insert(key, window);
                     }
+                    #[cfg(not(target_os = "linux"))]
                     this.call_windows.insert(key, window);
                 }
                 // Only an anchored card replaces the banner: publish it for a window or no card.
@@ -1453,6 +1549,17 @@ impl NotificationCenter {
         if !self.home.read(cx).rings.is_empty() {
             self.home.update(cx, |state, cx| state.tick_rings(cx));
         }
+        // Reminders belong to home, but the visible Teams list can be a guest org.
+        let utc = Utc::now();
+        for org in std::iter::once(&self.home).chain((self.app != self.home).then_some(&self.app)) {
+            if org
+                .read(cx)
+                .next_live_check()
+                .is_none_or(|next| utc >= next)
+            {
+                org.update(cx, |state, cx| state.tick_live_meetings(utc, cx));
+            }
+        }
         if self
             .home
             .read(cx)
@@ -1463,7 +1570,8 @@ impl NotificationCenter {
             self.home
                 .update(cx, |state, cx| state.tick_meeting_reminders(show, cx));
         }
-        let needs_sync = self.needs_sync(cx);
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut needs_sync = self.needs_sync(cx);
         #[cfg(target_os = "linux")]
         if self
             .desktop
@@ -1471,10 +1579,19 @@ impl NotificationCenter {
             .is_some_and(DesktopNotifications::failed)
         {
             self.desktop = None;
+            self.desktop_actions = false;
             self.desktop_published.clear();
+            self.desktop_close.clear();
             self.desktop_withdraw.clear();
             self.desktop_history = Default::default();
             self.desktop_targets = Default::default();
+            needs_sync = true;
+        } else {
+            let actions = self.desktop_supports_actions();
+            if actions != self.desktop_actions {
+                self.desktop_actions = actions;
+                needs_sync = true;
+            }
         }
         // Poll desktop actions before sync so dismiss/reply land in the same tick.
         #[cfg(target_os = "linux")]
@@ -1523,9 +1640,10 @@ impl NotificationCenter {
     /// the last one goes closes their desktop notifications and empties it.
     #[cfg(target_os = "linux")]
     fn desktop_pending(&self) -> bool {
-        !self.desktop_close.is_empty()
-            || !self.desktop_withdraw.is_empty()
-            || !self.desktop_published.is_empty()
+        self.desktop.is_some()
+            && (!self.desktop_close.is_empty()
+                || !self.desktop_withdraw.is_empty()
+                || !self.desktop_published.is_empty())
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -1549,7 +1667,13 @@ impl NotificationCenter {
             .next_check()
             .and_then(|next| (next - Utc::now()).to_std().ok())
             .unwrap_or_default();
-        until_reminder.clamp(TICK, IDLE_TICK)
+        let until_live = [&self.home, &self.app]
+            .into_iter()
+            .filter_map(|org| org.read(cx).next_live_check())
+            .min()
+            .map(|next| (next - Utc::now()).to_std().unwrap_or_default())
+            .unwrap_or(IDLE_TICK);
+        until_reminder.min(until_live).clamp(TICK, IDLE_TICK)
     }
 
     fn repeat_urgent(&mut self, cx: &mut Context<Self>) {
@@ -1572,8 +1696,11 @@ impl NotificationCenter {
                     .stop_conversation(&incoming.conversation_id);
                 continue;
             }
-            self.stack.remove_conversation(&incoming.conversation_id);
             let decision = decide(&self.settings, &incoming, environment);
+            // Only a repeat that shows replaces the chat's toasts; a held-back one leaves them.
+            if decision.toast {
+                self.stack.remove_conversation(&incoming.conversation_id);
+            }
             let source = self.org_of_conversation(&incoming.conversation_id, cx);
             self.present(&source, &incoming, decision, cx);
             if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
@@ -1588,7 +1715,7 @@ impl NotificationCenter {
     /// once.
     #[cfg(target_os = "linux")]
     fn withdraw_desktop(&mut self, withdraw: Vec<String>) {
-        if !withdraw.is_empty() {
+        if self.desktop.is_some() && !withdraw.is_empty() {
             self.desktop_withdraw.extend(withdraw);
             self.waker.wake();
         }
@@ -1596,6 +1723,9 @@ impl NotificationCenter {
 
     #[cfg(target_os = "linux")]
     fn queue_desktop_close(&mut self, key: DesktopKey) {
+        if self.desktop.is_none() {
+            return;
+        }
         self.desktop_close.push(key.replace_token());
         self.waker.wake();
     }
@@ -2530,14 +2660,30 @@ fn own_do_not_disturb(state: &AppState) -> bool {
     own_presence(state) == PresenceKind::DoNotDisturb
 }
 
+fn tray_presence_kind(kind: PresenceKind) -> TrayPresenceKind {
+    match kind {
+        PresenceKind::Available => TrayPresenceKind::Available,
+        PresenceKind::Busy => TrayPresenceKind::Busy,
+        PresenceKind::DoNotDisturb => TrayPresenceKind::DoNotDisturb,
+        PresenceKind::Away => TrayPresenceKind::Away,
+        PresenceKind::OutOfOffice => TrayPresenceKind::OutOfOffice,
+        PresenceKind::Offline => TrayPresenceKind::Offline,
+        PresenceKind::Unknown => TrayPresenceKind::Unknown,
+    }
+}
+
 fn tray_presence_from(state: &AppState, mention: bool) -> TrayPresence {
-    let summary = own_status::state_summary(&state.own_status, own_presence(state), &Local::now());
+    let live = own_presence(state);
+    let summary = own_status::state_summary(&state.own_status, live, &Local::now());
     let title = match &summary.until {
         Some(until) => format!("{} {until}", summary.label),
         None => summary.label.to_owned(),
     };
+    // `summary.presence` is the forced status where there is one, so the dot and the title agree.
+    let kind = tray_presence_kind(summary.presence);
     TrayPresence::new(
         title,
+        kind,
         state.own_status.forced.map(|forced| forced.kind),
         mention,
     )
@@ -2871,6 +3017,38 @@ mod tests {
         };
         assert_eq!(layer.anchor, Anchor::TOP | Anchor::LEFT);
         assert_eq!(layer.margin, Some((px(12.), px(0.), px(0.), px(16.))));
+    }
+
+    #[test]
+    fn call_card_mode_uses_desktop_only_when_unanchored_and_daemon_supports_actions() {
+        use super::{CallCardMode, call_card_mode};
+
+        // Wayland with layer-shell still possible and actions-capable daemon: try layer-shell only.
+        assert_eq!(
+            call_card_mode(true, false, true),
+            CallCardMode::LayerShellOnly
+        );
+        // GNOME / Niri after layer-shell refused, with actions-capable daemon: desktop banner only.
+        assert_eq!(call_card_mode(true, true, true), CallCardMode::DesktopOnly);
+        // X11 with actions-capable daemon: desktop banner only.
+        assert_eq!(
+            call_card_mode(false, false, true),
+            CallCardMode::DesktopOnly
+        );
+        assert_eq!(call_card_mode(false, true, true), CallCardMode::DesktopOnly);
+        // Daemon missing or lacking `actions`: keep in-app card with plain-window fallback.
+        assert_eq!(
+            call_card_mode(true, false, false),
+            CallCardMode::CardWithFallback
+        );
+        assert_eq!(
+            call_card_mode(true, true, false),
+            CallCardMode::CardWithFallback
+        );
+        assert_eq!(
+            call_card_mode(false, false, false),
+            CallCardMode::CardWithFallback
+        );
     }
 
     #[test]

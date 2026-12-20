@@ -1,6 +1,8 @@
 use super::*;
 
 use super::BULLETS;
+use super::html::table_line;
+use super::marks::range_within;
 use super::shortcuts::fence_language;
 
 use std::ops::Range;
@@ -602,6 +604,8 @@ impl Draft {
     /// Puts `lines` in place of `range`. Returns the offset after the inserted content.
     pub fn insert_lines(&mut self, range: Range<usize>, lines: &[DraftLine]) -> usize {
         self.journal = Journal::default();
+        let fitted = fitted_lines(lines);
+        let lines = fitted.as_slice();
         let index = self.line_at(range.start);
         let content = self.content_range(index);
         let start = range.start.max(content.start);
@@ -623,16 +627,19 @@ impl Draft {
             .collect::<Vec<_>>()
             .join("\n");
         self.splice(range.clone(), &joined, &[]);
+        let mut marks = Vec::new();
         let mut offset = range.start;
         for line in lines {
-            for mark in &line.marks {
-                self.add_mark(
-                    offset + mark.range.start..offset + mark.range.end,
-                    mark.kind.clone(),
-                );
-            }
+            marks.extend(line.marks.iter().filter_map(|mark| {
+                let range = range_within(&line.content, &mark.range)?;
+                Some(Mark {
+                    range: offset + range.start..offset + range.end,
+                    kind: mark.kind.clone(),
+                })
+            }));
             offset += line.content.len() + 1;
         }
+        self.add_marks(marks);
         let length_before_markers = self.text.len();
         for (position, line) in lines.iter().enumerate() {
             let first_and_kept = position == 0 && !line_was_empty;
@@ -652,7 +659,7 @@ impl Draft {
         let line_end = self.line_ranges()[last].end;
         let line_follows =
             range.end >= line_end && self.lines.get(last + 1) == Some(&LineKind::Text);
-        let mut lines = lines.to_vec();
+        let mut lines = fitted_lines(lines);
         if !line_follows && lines.last().is_some_and(|line| line.kind.is_table()) {
             let mut below = DraftLine::text("");
             // The rest of the line moves below the table and stays what it was.
@@ -865,8 +872,10 @@ impl Draft {
     /// line, a mark without its line kind is dropped and a line without its mark becomes text.
     pub(super) fn repair_objects(&mut self, mut cursor: usize) -> usize {
         let mut index = 0;
+        // Rebuilt only after a splice: once per line would make a paste of many lines quadratic.
+        let mut ranges = self.line_ranges();
         while index < self.lines.len() {
-            let line = self.line_ranges()[index].clone();
+            let line = ranges[index].clone();
             let kind = self.lines[index].clone();
             let expected = kind.object_mark();
             let stray = self.text[line.clone()]
@@ -878,6 +887,7 @@ impl Draft {
                 let mark = line.start + at..line.start + at + character.len_utf8();
                 self.splice(mark.clone(), "", &[]);
                 cursor = map_offset(&[(mark, String::new())], cursor);
+                ranges = self.line_ranges();
                 continue;
             }
             let Some(object_mark) = expected else {
@@ -893,11 +903,13 @@ impl Draft {
                     self.lines[index] = LineKind::Text;
                     self.lines[index + 1] = kind;
                     cursor += usize::from(cursor > split);
+                    ranges = self.line_ranges();
                 }
                 Some(_) if line.len() > mark_length => {
                     let split = line.start + mark_length;
                     self.splice(split..split, "\n", &[]);
                     cursor += usize::from(cursor > split);
+                    ranges = self.line_ranges();
                 }
                 Some(_) => {}
             }
@@ -947,4 +959,103 @@ fn outdent_list(kind: &LineKind) -> LineKind {
         0 => kind.exit_list(),
         depth => kind.with_depth(depth - 1),
     }
+}
+
+/// Tables from outside the draft (clipboard metadata, a stored message) with equal rows and
+/// fitting cell formats, or as text lines when filling them would make them too large. Text
+/// around the table marker stays on lines of its own. Fitting twice gives the same lines.
+fn fitted_lines(lines: &[DraftLine]) -> Vec<DraftLine> {
+    let mut fitted = Vec::with_capacity(lines.len());
+    for line in lines {
+        let LineKind::Table(table) = &line.kind else {
+            fitted.push(line.clone());
+            continue;
+        };
+        // Without its marker the line holds no table, as when a copied selection ends where the
+        // table starts: it stays a text line, as repair would make it.
+        let Some(start) = line.content.find(TABLE_MARK) else {
+            fitted.push(DraftLine {
+                kind: LineKind::Text,
+                ..line.clone()
+            });
+            continue;
+        };
+        let before = 0..start;
+        let after = start + TABLE_MARK.len_utf8()..line.content.len();
+        fitted.extend(text_part(line, before));
+        let (rows, header_rows) = table.fitted_rows();
+        fitted.extend(table_lines(rows, header_rows));
+        fitted.extend(text_part(line, after));
+    }
+    fitted
+}
+
+/// A text line with the part of `line` in `range` and the formats on it, or `None` when that
+/// part is empty.
+fn text_part(line: &DraftLine, range: Range<usize>) -> Option<DraftLine> {
+    let content = line.content.get(range.clone())?;
+    if content.is_empty() {
+        return None;
+    }
+    let mut part = DraftLine::text(content);
+    part.marks = line
+        .marks
+        .iter()
+        .filter_map(|mark| {
+            let start = mark.range.start.max(range.start) - range.start;
+            let end = mark.range.end.min(range.end).saturating_sub(range.start);
+            Some(Mark {
+                range: range_within(content, &(start..end))?,
+                kind: mark.kind.clone(),
+            })
+        })
+        .collect();
+    Some(part)
+}
+
+/// One table line, or, when filling its short rows would make it too large
+/// (`Table::fills_within_budget`), one text line per row with the cells separated by tabs, as
+/// the table's plain text has them. Every cell's text stays; the formats of such a table do not,
+/// as one line with a format per cell would make every later edit of that line slow.
+fn table_lines(rows: Vec<Vec<(String, Vec<Mark>)>>, header_rows: usize) -> Vec<DraftLine> {
+    if Table::fills_within_budget(&rows) {
+        return vec![table_line(
+            Table::from_rich_rows(rows).with_header_rows(header_rows),
+        )];
+    }
+    rows.into_iter()
+        .filter(|row| !row.is_empty())
+        .map(|row| {
+            let cells: Vec<String> = row
+                .into_iter()
+                .map(|(text, marks)| {
+                    // One line first and object marks as rule marks, which `plain_text` keeps
+                    // (both the same length, so the marks keep their offsets). Then custom
+                    // emoji become their `:name:` as in the table's plain text. Any marker or
+                    // newline left, also one from an emoji name, becomes a space.
+                    let text = text
+                        .replace('\n', " ")
+                        .replace(OBJECT_MARK, &RULE_MARK.to_string());
+                    let text = if text.contains(CUSTOM_EMOJI_MARK) {
+                        Draft::inline(&text, &marks).plain_text()
+                    } else {
+                        text
+                    };
+                    text.replace(
+                        [
+                            '\n',
+                            TABLE_MARK,
+                            RULE_MARK,
+                            CODE_HEADER_MARK,
+                            OBJECT_MARK,
+                            IMAGE_SLOT,
+                            CUSTOM_EMOJI_MARK,
+                        ],
+                        " ",
+                    )
+                })
+                .collect();
+            DraftLine::text(&cells.join("\t"))
+        })
+        .collect()
 }

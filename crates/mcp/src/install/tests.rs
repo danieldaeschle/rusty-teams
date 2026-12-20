@@ -236,6 +236,62 @@ fn backup_is_created_once_with_original_content() {
     assert_eq!(fs::read_to_string(backup_of(&path)).unwrap(), original);
 }
 
+#[cfg(unix)]
+fn sibling_of(path: &Path, prefix: &str, suffix: &str) -> PathBuf {
+    let name = format!(
+        "{prefix}{}{suffix}",
+        path.file_name().unwrap().to_str().unwrap()
+    );
+    path.with_file_name(name)
+}
+
+#[cfg(unix)]
+#[test]
+fn install_does_not_write_through_a_planted_link() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = seed(
+        Target::ClaudeCode,
+        directory.path(),
+        &fixture("claude_with_keys.json"),
+    );
+    let sentinel = directory.path().join("sentinel");
+    fs::write(&sentinel, "untouched").unwrap();
+    let elsewhere = directory.path().join("elsewhere");
+    std::os::unix::fs::symlink(&sentinel, sibling_of(&path, ".", ".rusty-teams.tmp")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, backup_of(&path)).unwrap();
+    install(
+        Target::ClaudeCode,
+        &endpoint("one"),
+        &homes_in(directory.path()),
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");
+    assert!(!elsewhere.exists());
+    assert!(fs::read_to_string(&path).unwrap().contains("one"));
+}
+
+#[cfg(unix)]
+#[test]
+fn install_makes_a_readable_config_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let path = seed(
+        Target::ClaudeCode,
+        directory.path(),
+        &fixture("claude_with_keys.json"),
+    );
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    install(
+        Target::ClaudeCode,
+        &endpoint("one"),
+        &homes_in(directory.path()),
+    )
+    .unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(&backup_of(&path)), 0o600);
+}
+
 #[test]
 fn vscode_install_returns_deeplink_that_round_trips() {
     let directory = tempfile::tempdir().unwrap();

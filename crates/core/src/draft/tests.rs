@@ -1052,3 +1052,347 @@ fn links_are_set_replaced_and_removed() {
     let end = draft.insert_link(7, " https://b.test", "https://b.test");
     assert_eq!(end, draft.text().len());
 }
+
+#[test]
+fn pasted_marks_outside_their_line_or_inside_a_character_are_fitted_to_the_text() {
+    let mark = |start, end| Mark {
+        range: start..end,
+        kind: MarkKind::Bold,
+    };
+    let lines = [
+        DraftLine {
+            marks: vec![mark(1, 3)],
+            ..DraftLine::text("éé")
+        },
+        DraftLine {
+            marks: vec![mark(usize::MAX - 1, usize::MAX), mark(1, 99)],
+            ..DraftLine::text("ab")
+        },
+    ];
+    let mut draft = Draft::plain("x");
+    draft.paste_lines(1..1, &lines);
+    assert_eq!(draft.text(), "xéé\nab");
+    assert_eq!(draft.to_html(), "x<b>éé</b><br>a<b>b</b>");
+    assert_eq!(Draft::from_lines(&lines).plain_text(), "éé\nab");
+}
+
+#[test]
+fn a_pasted_table_with_broken_cell_formats_or_ragged_rows_is_fitted() {
+    let lines: Vec<DraftLine> = serde_json::from_str(
+        r#"[{"kind":{"Table":{"rows":[["é","b"],["c"]],"marks":[[[{"range":{"start":1,"end":2},"kind":"Bold"}],[{"range":{"start":5,"end":1},"kind":"Italic"}]]],"header_rows":9}},"number":null,"content":"\uFFFB","marks":[]}]"#,
+    )
+    .unwrap();
+    let draft = Draft::from_lines(&lines);
+    let table = draft
+        .lines()
+        .iter()
+        .find_map(|kind| match kind {
+            LineKind::Table(table) => Some(table),
+            _ => None,
+        })
+        .expect("table line");
+    assert_eq!(table.rows, [["é", "b"], ["c", ""]]);
+    assert_eq!(table.header_rows(), 2);
+    assert_eq!(
+        table.cell_marks(crate::table::Cell::new(0, 0))[0].range,
+        0..2
+    );
+    assert!(table.cell_marks(crate::table::Cell::new(0, 1)).is_empty());
+    assert!(draft.to_html().contains("<b>é</b>"));
+}
+
+#[test]
+fn an_empty_or_reversed_mark_range_stays_empty_instead_of_growing_to_a_character() {
+    assert_eq!(range_within("é", &(1..1)), None);
+    assert_eq!(range_within("😀", &(2..1)), None);
+    assert_eq!(range_within("é", &(1..2)), Some(0..2));
+}
+
+#[test]
+fn a_pasted_table_too_large_to_fill_becomes_text_lines_with_every_cell() {
+    let mut long_row: Vec<String> = (0..100_000).map(|cell| cell.to_string()).collect();
+    long_row[1] = "bold".into();
+    let table = serde_json::json!({
+        "rows": [long_row, ["z"]],
+        "marks": [[[], [{"range": {"start": 0, "end": 4}, "kind": "Bold"}]]],
+    });
+    let line = serde_json::json!({
+        "kind": {"Table": table},
+        "number": null,
+        "content": "\u{FFFB}",
+        "marks": [],
+    });
+    let lines: Vec<DraftLine> = serde_json::from_value(serde_json::json!([line])).unwrap();
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &lines);
+    assert!(!draft.lines().iter().any(LineKind::is_table));
+    let rows: Vec<&str> = draft.text().split('\n').collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1], "z");
+    assert_eq!(rows[0].split('\t').count(), 100_000);
+    assert!(rows[0].starts_with("0\tbold\t2\t"));
+    assert!(rows[0].ends_with("\t99999"));
+    // The text stays; the formats of a table this large do not.
+    assert!(draft.marks().is_empty());
+
+    // Inside a line the text joins the rows like any text paste, with no empty line for a table.
+    let mut inside = Draft::plain("abcd");
+    inside.paste_lines(2..2, &lines);
+    assert!(inside.text().starts_with("ab0\t"));
+    assert!(inside.text().ends_with("\nzcd"));
+}
+
+#[test]
+fn text_around_a_pasted_table_marker_stays_on_lines_of_its_own() {
+    let lines: Vec<DraftLine> = serde_json::from_value(serde_json::json!([{
+        "kind": {"Table": {"rows": [["a", "b"]]}},
+        "number": null,
+        "content": "before\u{FFFB}after",
+        "marks": [
+            {"range": {"start": 0, "end": 6}, "kind": "Bold"},
+            {"range": {"start": 9, "end": 14}, "kind": "Italic"},
+        ],
+    }]))
+    .unwrap();
+    let draft = Draft::from_lines(&lines);
+    let texts: Vec<&str> = draft.text().split('\n').collect();
+    assert_eq!(texts.first(), Some(&"before"));
+    assert_eq!(texts.last(), Some(&"after"));
+    assert!(draft.lines().iter().any(LineKind::is_table));
+    let html = draft.to_html();
+    assert!(html.contains("<b>before</b>"), "{html}");
+    assert!(html.contains("<i>after</i>"), "{html}");
+}
+
+#[test]
+fn pasting_a_line_with_many_formats_normalizes_them_once() {
+    let mut line = DraftLine::text("");
+    for cell in 0..50_000 {
+        if cell > 0 {
+            line.content.push(' ');
+        }
+        let offset = line.content.len();
+        line.content.push('x');
+        line.marks.push(Mark {
+            range: offset..offset + 1,
+            kind: MarkKind::Bold,
+        });
+    }
+    let started = std::time::Instant::now();
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &[line]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(draft.marks().len(), 50_000);
+}
+
+fn table_line_json(rows: serde_json::Value, marks: serde_json::Value) -> Vec<DraftLine> {
+    serde_json::from_value(serde_json::json!([{
+        "kind": {"Table": {"rows": rows, "marks": marks}},
+        "number": null,
+        "content": "\u{FFFB}",
+        "marks": [],
+    }]))
+    .unwrap()
+}
+
+#[test]
+fn a_tall_pasted_table_too_large_to_fill_pastes_its_rows_in_linear_time() {
+    let mut rows = vec![serde_json::json!(["a", "b"])];
+    rows.extend((0..50_000).map(|row| serde_json::json!([row.to_string()])));
+    let lines = table_line_json(serde_json::json!(rows), serde_json::json!([]));
+    let started = std::time::Instant::now();
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &lines);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(draft.lines().len(), 50_001);
+    assert!(draft.text().starts_with("a\tb\n0\n1\n"));
+}
+
+#[test]
+fn oversized_table_text_keeps_markers_apart_and_custom_emoji_by_name() {
+    let mut long_row: Vec<String> = (0..100_000).map(|cell| cell.to_string()).collect();
+    long_row[1] = "a\u{FFF9}b".into();
+    long_row[2] = "\u{FFF7}".into();
+    let emoji = serde_json::json!([{"range": {"start": 0, "end": 3}, "kind": {"CustomEmoji": "team-party;demo-party"}}]);
+    let lines = table_line_json(
+        serde_json::json!([long_row, ["z"]]),
+        serde_json::json!([[[], [], emoji]]),
+    );
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &lines);
+    assert!(
+        draft.text().starts_with("0\ta b\t:team-party:\t3\t"),
+        "{}",
+        &draft.text()[..40]
+    );
+}
+
+#[test]
+fn a_copied_selection_that_ends_where_a_table_starts_pastes_no_table() {
+    let mut source = Draft::from_lines(&[DraftLine::text("ab")]);
+    let end = source.text().len();
+    source.insert_table(end, crate::table::Table::new(2, 2));
+    let table_index = source
+        .lines()
+        .iter()
+        .position(LineKind::is_table)
+        .expect("table line");
+    let table_start = source.line_ranges()[table_index].start;
+    let copied = source.slice(0..table_start);
+    assert!(copied.iter().any(|line| line.kind.is_table()));
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &copied);
+    assert!(!draft.lines().iter().any(LineKind::is_table));
+    assert!(draft.text().starts_with("ab"));
+}
+
+#[test]
+fn custom_emoji_marks_that_miss_their_placeholder_or_repeat_are_dropped() {
+    let emoji = |start, end| Mark {
+        range: start..end,
+        kind: MarkKind::CustomEmoji("team-party;demo-party".into()),
+    };
+    let line = DraftLine {
+        marks: vec![emoji(0, 13), emoji(0, 13), emoji(10, 13), emoji(10, 13)],
+        ..DraftLine::text("abcdefghij\u{FFF7}")
+    };
+    let draft = Draft::from_lines(&[line]);
+    assert_eq!(draft.marks().len(), 1);
+    assert_eq!(draft.plain_text(), "abcdefghij:team-party:");
+}
+
+#[test]
+fn oversized_table_cells_with_emoji_and_many_newlines_paste_quickly_and_without_markers() {
+    let mut long_row: Vec<String> = (0..100_000).map(|cell| cell.to_string()).collect();
+    long_row[1] = format!("\u{FFF7}{}x", "\n".repeat(50_000));
+    long_row[2] = "a\u{FFFC}b\u{FFF8}c\u{FFF7}d".into();
+    let emoji = serde_json::json!([
+        {"range": {"start": 0, "end": 3}, "kind": {"CustomEmoji": "team-party;demo-party"}},
+        {"range": {"start": 0, "end": 3}, "kind": {"CustomEmoji": "team-party;demo-party"}},
+    ]);
+    // An emoji whose name holds a newline, in a cell that also holds an object mark.
+    let named = serde_json::json!([
+        {"range": {"start": 9, "end": 12}, "kind": {"CustomEmoji": "team\nparty;demo-party"}},
+    ]);
+    let lines = table_line_json(
+        serde_json::json!([long_row, ["z"]]),
+        serde_json::json!([[[], emoji, named]]),
+    );
+    let started = std::time::Instant::now();
+    let mut draft = Draft::plain("");
+    draft.paste_lines(0..0, &lines);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    let first = draft.text().split('\n').next().unwrap();
+    let shown: String = first
+        .chars()
+        .take(20)
+        .chain(first.chars().skip(50_000).take(30))
+        .collect();
+    assert!(
+        first.starts_with(&format!(
+            "0\t:team-party:{}x\ta b c:team party:d\t3",
+            " ".repeat(50_000)
+        )),
+        "{shown:?}"
+    );
+}
+
+fn pasted_html(html: &str) -> String {
+    Draft::from_pasted_html(html)
+        .unwrap_or_else(|| panic!("no rich paste for {html}"))
+        .draft()
+        .to_html()
+}
+
+/// A work item link copied from a tracker page: the title's span carries the page's colours.
+/// Teams drops them; the cases match what its compose box kept for the same paste.
+#[test]
+fn a_pasted_page_background_is_not_a_highlight() {
+    let link = "<a href=\"https://dev.azure.com/contoso/Demo/_workitems/edit/123\">\
+                User Story 123</a>";
+    for style in [
+        "background-color: rgb(248, 248, 248)",
+        "background: #ffffff",
+        "color: #e6e6e6; background-color: #1f1f1f",
+        "color: #93a1a1; background-color: #002b36",
+        "color: white; background: rgba(0, 0, 0, 0)",
+        "color: white; background: transparent",
+        "background-color: rgba(255, 255, 0, 0)",
+        "color: #808080",
+        "background: gray; mso-highlight: gray",
+    ] {
+        assert_eq!(
+            pasted_html(&format!(
+                "{link}<span style=\"{style}\">: Example title</span>"
+            )),
+            format!("{link}: Example title"),
+            "{style}"
+        );
+    }
+}
+
+/// An inner colour that Teams keeps wins over the outer one; one it drops leaves the outer.
+#[test]
+fn a_pasted_inner_colour_wins_over_the_outer_one() {
+    let link = "<a href=\"https://example.com\">link</a> ";
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"color:#FDC030\">a<span style=\"color:#ff0000\">b</span>\
+             <span style=\"color:#000000\">c</span></span>"
+        )),
+        "<a href=\"https://example.com\">link</a> <span style=\"color:#FDC030;\">a</span>\
+         <span style=\"color:#CD5937;\">b</span><span style=\"color:#FDC030;\">c</span>"
+    );
+}
+
+#[test]
+fn pasted_table_cells_snap_their_colours_too() {
+    let html = pasted_html(
+        "<table><tr><td><span style=\"background-color:#f8f8f8\">a</span></td>\
+         <td><span style=\"background-color:#ffff00\">b</span></td></tr></table>",
+    );
+    assert!(!html.contains("#F8F8F8"), "{html}");
+    assert!(!html.contains("#FFFF00"), "{html}");
+    assert!(
+        html.contains("<span style=\"background-color:#E5F18F;\">b</span>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn pasted_colours_snap_to_the_teams_palettes() {
+    let link = "<a href=\"https://example.com\">link</a> ";
+    for (style, sent) in [
+        ("background-color:#FDD472", "background-color:#FDD472;"),
+        ("background-color:#ffff00", "background-color:#E5F18F;"),
+        (
+            "background:silver;mso-highlight:silver",
+            "background-color:#C7D4E8;",
+        ),
+        ("color:#ff0000", "color:#CD5937;"),
+        ("color:#B6424C", "color:#B6424C;"),
+    ] {
+        assert_eq!(
+            pasted_html(&format!("{link}<span style=\"{style}\">x</span>")),
+            format!("<a href=\"https://example.com\">link</a> <span style=\"{sent}\">x</span>"),
+            "{style}"
+        );
+    }
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"background-color:#ffff00\">a \
+             <span style=\"background-color:#ffffff\">b</span></span>"
+        )),
+        "<a href=\"https://example.com\">link</a> \
+         <span style=\"background-color:#E5F18F;\">a b</span>"
+    );
+    // Neighbours that snap to one colour become one span; a bare `<mark>` is plain text.
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"background:#ffff00\">a</span>\
+             <span style=\"background:#fefe00\">b</span><mark>c</mark>"
+        )),
+        "<a href=\"https://example.com\">link</a> \
+         <span style=\"background-color:#E5F18F;\">ab</span>c"
+    );
+}

@@ -16,22 +16,24 @@ use serde_json::Value;
 /// Page script. Returns `{opened, freshResources, asksForSignIn}`. `opened` counts sealed entries
 /// decrypted with the `msal.cache.encryption` cookie. `freshResources` lists the origins (never the
 /// tokens) of bearer access tokens whose `expiresOn` is still in the future, in the clear or opened.
-/// `asksForSignIn` is Teams web's own state after a failed renewal: an access token issued before
-/// it can still be valid for hours while the page already shows "We need you to sign in again".
-pub(crate) static PAGE_EXPRESSION: LazyLock<String> =
-    LazyLock::new(|| PAGE_TEMPLATE.replace("__UNSEAL__", session::UNSEAL_SCRIPT));
+/// `asksForSignIn` is Teams web's own state after a failed renewal of the active account: an access
+/// token issued before it can still be valid for hours while the page already shows "We need you to
+/// sign in again". The record of an org whose tenant login fails (a guest org that asks for MFA)
+/// does not count, else the sign-in window never closes for a user with such an org.
+pub(crate) static PAGE_EXPRESSION: LazyLock<String> = LazyLock::new(|| {
+    PAGE_TEMPLATE
+        .replace("__UNSEAL__", session::UNSEAL_SCRIPT)
+        .replace("__ASKS_FOR_SIGN_IN__", session::ASKS_FOR_SIGN_IN_SCRIPT)
+});
 
 const PAGE_TEMPLATE: &str = r#"(async () => {
   const sealed = [];
   const plain = [];
-  let asksForSignIn = false;
+  const asksForSignIn = (__ASKS_FOR_SIGN_IN__)();
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
-    const text = localStorage.getItem(key) || '';
-    if (/^tmp\.auth\.v1\..+\.UserAuthState\.UserAuthState$/.test(key)
-      && /"(LoginError|InteractionRequired)"/.test(text)) asksForSignIn = true;
     let entry;
-    try { entry = JSON.parse(text); } catch (error) { continue; }
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
     if (!entry || typeof entry !== 'object') continue;
     if (entry.id && entry.nonce && entry.data) sealed.push([key, entry]);
     else plain.push(entry);
@@ -257,6 +259,13 @@ mod tests {
             page_tokens(&json!({"opened": 3, "freshResources": []})),
             PageTokens::None
         );
+    }
+
+    #[test]
+    fn the_page_script_uses_the_shared_sign_in_check() {
+        assert!(PAGE_EXPRESSION.contains(session::ASKS_FOR_SIGN_IN_SCRIPT));
+        assert!(!PAGE_EXPRESSION.contains("__ASKS_FOR_SIGN_IN__"));
+        assert!(!PAGE_EXPRESSION.contains("__UNSEAL__"));
     }
 
     #[test]

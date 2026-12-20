@@ -41,6 +41,24 @@ pub struct TeamRights {
     pub delete_channel: bool,
 }
 
+/// A team with its channels as Teams lists them, for when Graph `/me/joinedTeams` is refused,
+/// as it is for a guest of an org that does not let guests read its groups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedTeam {
+    /// The group id, as Graph names the team.
+    pub id: String,
+    pub name: String,
+    pub channels: Vec<ListedChannel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedChannel {
+    pub id: String,
+    pub name: String,
+    /// As Graph's `membershipType`.
+    pub membership_type: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamLayout {
     pub team_id: String,
@@ -59,6 +77,68 @@ impl<T: CsaTransport> Pins<T> {
         ensure_success(&answer)?;
         parse_team_layout(&answer.body)
     }
+
+    pub async fn team_listing(&self) -> Result<Vec<ListedTeam>> {
+        let answer = self
+            .transport
+            .send(Request::get(format!("{}?{TEAMS_QUERY}", self.base_url)))
+            .await?;
+        ensure_success(&answer)?;
+        parse_team_listing(&answer.body)
+    }
+}
+
+pub fn parse_team_listing(body: &Value) -> Result<Vec<ListedTeam>> {
+    let teams = body
+        .get("teams")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Error::UnexpectedAnswer("teams missing".into()))?;
+    Ok(teams.iter().filter_map(listed_team).collect())
+}
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn listed_team(team: &Value) -> Option<ListedTeam> {
+    if flag(team, "isDeleted") == Some(true) {
+        return None;
+    }
+    // Graph and the rest of the app name a team by its group id; without one the team could not
+    // be opened.
+    let id = team
+        .get("teamSiteInformation")
+        .and_then(|site| text(site, "groupId"))?;
+    let channels = team
+        .get("channels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|channel| flag(channel, "isDeleted") != Some(true))
+        .filter_map(|channel| {
+            Some(ListedChannel {
+                id: text(channel, "id")?,
+                name: text(channel, "displayName")?,
+                membership_type: membership_type(channel)?,
+            })
+        })
+        .collect();
+    Some(ListedTeam {
+        id,
+        name: text(team, "displayName")?,
+        channels,
+    })
+}
+
+/// Only the values seen in a Teams answer: `channelType` 0 on standard channels, `isShared` on
+/// shared ones. A channel of any other kind is left out rather than guessed: the app treats an
+/// unknown kind as standard, and hiding a private channel the standard way would change the
+/// user's membership on the server.
+fn membership_type(channel: &Value) -> Option<String> {
+    if flag(channel, "isShared") == Some(true) {
+        return Some("shared".to_owned());
+    }
+    (channel.get("channelType").and_then(Value::as_i64) == Some(0)).then(|| "standard".to_owned())
 }
 
 pub fn parse_team_layout(body: &Value) -> Result<Vec<TeamLayout>> {
@@ -191,6 +271,51 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn the_listing_keeps_teams_with_a_group_id_and_channels_of_a_known_kind() {
+        let body = json!({"teams": [
+            {
+                "id": "19:a@thread.tacv2",
+                "displayName": "Design",
+                "teamSiteInformation": {"groupId": "group-a"},
+                "channels": [
+                    {"id": "19:a@thread.tacv2", "displayName": "General", "channelType": 0, "isShared": false},
+                    {"id": "19:b@thread.tacv2", "displayName": "Partners", "channelType": 2, "isShared": true},
+                    {"id": "19:c@thread.tacv2", "displayName": "Board", "channelType": 1, "isShared": false},
+                    {"id": "19:d@thread.tacv2", "displayName": "Gone", "channelType": 0, "isDeleted": true}
+                ]
+            },
+            {"id": "19:e@thread.tacv2", "displayName": "No site", "channels": []},
+            {
+                "id": "19:f@thread.tacv2",
+                "displayName": "Deleted",
+                "isDeleted": true,
+                "teamSiteInformation": {"groupId": "group-f"}
+            }
+        ]});
+        let teams = parse_team_listing(&body).unwrap();
+        assert_eq!(
+            teams,
+            [ListedTeam {
+                id: "group-a".into(),
+                name: "Design".into(),
+                channels: vec![
+                    ListedChannel {
+                        id: "19:a@thread.tacv2".into(),
+                        name: "General".into(),
+                        membership_type: "standard".into(),
+                    },
+                    ListedChannel {
+                        id: "19:b@thread.tacv2".into(),
+                        name: "Partners".into(),
+                        membership_type: "shared".into(),
+                    },
+                ],
+            }]
+        );
+        assert!(parse_team_listing(&json!({})).is_err());
+    }
 
     #[test]
     fn general_visibility_follows_the_team_flag_only() {

@@ -123,6 +123,13 @@ pub(crate) async fn watch(
                 }
             }
             Err(error) => {
+                if matches!(&error, chatsvc::Error::Session(inner) if inner.account_removed()) {
+                    crate::diagnostics::record(format!(
+                        "orgs: the account is no longer in another org, stopped watching it: {error}"
+                    ));
+                    let _ = events.send(BackendEvent::OrgGone(org.id.clone()));
+                    return;
+                }
                 if woke {
                     failures = Failures::default();
                 }

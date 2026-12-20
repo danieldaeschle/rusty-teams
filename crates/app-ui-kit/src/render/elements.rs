@@ -35,6 +35,8 @@ pub const CODE_LINE_TAG: &str = "message/code-line";
 pub const CODE_BLOCK_TAG: &str = "message/code-block";
 pub const CODE_BODY_TAG: &str = "message/code-block-body";
 pub const CODE_LINES_TAG: &str = "message/code-block-lines";
+pub const TABLE_TAG: &str = "message/table";
+pub const TABLE_SCROLL_TAG: &str = "message/table-scroll";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
     render_blocks_with_images(blocks, id, own, cx, &|_, _| None)
@@ -576,14 +578,18 @@ fn render_list(
             } else {
                 BULLETS[depth.min(BULLETS.len() - 1)].to_owned()
             };
+            let rtl = item.first().is_some_and(Block::starts_rtl);
             h_flex()
                 .w_full()
                 .items_start()
+                .when(rtl, |row| row.flex_row_reverse())
                 .child(
                     div()
                         .flex_none()
                         .w(px(marker_width))
-                        .when(ordered, |marker| marker.pr(px(4.)).text_right())
+                        .when(rtl && !ordered, |marker| marker.text_right())
+                        .when(rtl && ordered, |marker| marker.pl(px(4.)))
+                        .when(!rtl && ordered, |marker| marker.pr(px(4.)).text_right())
                         .text_color(marker_color)
                         .child(marker),
                 )
@@ -682,18 +688,46 @@ pub fn render_table(
                     }
                 }))
         }));
-    // Only a horizontal delta (shift and wheel, or a trackpad) moves the table: a plain wheel
-    // scrolls the chat.
-    let scroll_id = SharedString::from(format!("{id}-scroll"));
-    div()
-        .id(scroll_id.clone())
-        .max_w_full()
-        .min_w_0()
-        .restrict_scroll_to_axis()
-        .child(table)
-        .overflow_x_scrollbar()
-        .id(scroll_id)
-        .into_any_element()
+    TableScroll {
+        id: SharedString::from(format!("{id}-scroll")).into(),
+        table,
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct TableScroll {
+    id: ElementId,
+    table: Div,
+}
+
+impl RenderOnce for TableScroll {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+            .read(cx)
+            .clone();
+
+        // GPUI measures scroll extent from immediate children. Keep the table directly
+        // inside the viewport so the columns' minimum widths contribute to that extent.
+        div()
+            .id(self.id)
+            .relative()
+            .max_w_full()
+            .min_w_0()
+            .child(
+                div()
+                    .id("viewport")
+                    .flex()
+                    .max_w_full()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&handle)
+                    .debug_selector(|| TABLE_SCROLL_TAG.into())
+                    .child(self.table.flex_none().debug_selector(|| TABLE_TAG.into())),
+            )
+            .horizontal_scrollbar(&handle)
+    }
 }
 
 /// The width a table asks for: every column at its longest line, plus the borders.
@@ -894,6 +928,9 @@ fn is_word_char(c: char) -> bool {
         || matches!(c, '\u{1E00}'..='\u{1EFF}')
         || matches!(c, '\u{0300}'..='\u{036F}')
         || matches!(c, '\u{0980}'..='\u{09FF}')
+        || matches!(c, '\u{0590}'..='\u{08FF}')
+        || matches!(c, '\u{FB1D}'..='\u{FDFF}')
+        || matches!(c, '\u{FE70}'..='\u{FEFC}')
         || matches!(
             c,
             '-' | '_'
@@ -1023,6 +1060,38 @@ pub fn emoji_label(text: SharedString, weight: FontWeight, color: Hsla) -> Style
         Some(runs) => StyledText::new(text).with_runs(runs),
         None => StyledText::new(text),
     }
+}
+
+type TextStyles = Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>;
+type TextFamilies = Vec<(std::ops::Range<usize>, SharedString)>;
+
+/// Plain text, such as a message preview, whose emoji take the color emoji font. Everything else
+/// comes from the parent: weight, color, italics. Left to the system fallback, an installed font
+/// such as Segoe UI Emoji or DejaVu Sans can win and draw the emoji without color.
+pub fn emoji_text(text: impl Into<SharedString>) -> StyledText {
+    let text = text.into();
+    let (splits, families) = emoji_text_styles(&text);
+    let styled = StyledText::new(text);
+    if families.is_empty() {
+        return styled;
+    }
+    styled
+        .with_highlights(splits)
+        .with_font_family_overrides(families)
+}
+
+/// The font is set per run, so the empty highlights are needed: they give every emoji a run of
+/// its own.
+fn emoji_text_styles(text: &str) -> (TextStyles, TextFamilies) {
+    emoji_glyph_ranges(text)
+        .into_iter()
+        .map(|range| {
+            (
+                (range.clone(), gpui_kit::HighlightStyle::default()),
+                (range, SharedString::from(theme::EMOJI_FONT_FAMILY)),
+            )
+        })
+        .unzip()
 }
 
 fn emoji_label_runs(text: &str, weight: FontWeight, color: Hsla) -> Option<Vec<TextRun>> {
@@ -1274,6 +1343,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
                     theme::text(),
                 ),
             )
+            .right_to_left(inline.starts_rtl())
             .links(inline.links())
             .font_overrides(font_overrides)
             .pills(pills)
@@ -1449,8 +1519,8 @@ mod tests {
 
     use super::{
         ColumnWidth, IMAGE_CELL_MIN, MIN_CONTRAST, column_widths, contrast, emoji_glyph_ranges,
-        emoji_label_runs, hide_ranges, keycap_ranges, line_and_word_width, readable,
-        shrink_factors, split_highlights,
+        emoji_label_runs, emoji_text_styles, hide_ranges, keycap_ranges, line_and_word_width,
+        readable, shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
 
@@ -1617,6 +1687,36 @@ mod tests {
                 ("🤘".len(), emoji, FontWeight::BOLD),
                 (4, text, FontWeight::BOLD),
             ])
+        );
+    }
+
+    #[test]
+    fn every_emoji_of_a_preview_gets_a_run_in_the_emoji_font() {
+        let (splits, families) = emoji_text_styles("no emoji ✔");
+        assert!(splits.is_empty() && families.is_empty());
+
+        let text = "ok 😂👍 1\u{fe0f}\u{20e3}";
+        let (splits, families) = emoji_text_styles(text);
+        let emoji = ["😂", "👍", "1\u{fe0f}\u{20e3}"];
+        let split: Vec<_> = splits
+            .iter()
+            .map(|(range, _)| &text[range.clone()])
+            .collect();
+        let set: Vec<_> = families
+            .iter()
+            .map(|(range, _)| &text[range.clone()])
+            .collect();
+        assert_eq!(split, emoji);
+        assert_eq!(set, emoji);
+        assert!(
+            splits
+                .iter()
+                .all(|(_, style)| *style == HighlightStyle::default())
+        );
+        assert!(
+            families
+                .iter()
+                .all(|(_, family)| *family == theme::EMOJI_FONT_FAMILY)
         );
     }
     use gpui_kit::HighlightStyle;

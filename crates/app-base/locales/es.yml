@@ -333,6 +333,7 @@ quit:
   always_ask: Preguntar siempre antes de salir
   hang_up_and_quit: Colgar y salir
 tray:
+  back_to_meeting: Volver a la reunión
   open: Abrir
   quit: Salir
   do_not_disturb: No molestar
@@ -489,6 +490,7 @@ calls:
     audio_off_meeting: El audio está desactivado para esta reunión
     no_camera: No se ha encontrado ninguna cámara
     sharing_when_connected: El uso compartido empieza cuando la llamada está conectada
+    no_share_sources: No hay pantallas ni ventanas disponibles para compartir
     no_windows: No se han encontrado ventanas
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: Incluir el sonido del equipo
@@ -834,3 +836,5 @@ regional:
     us: Estados Unidos
 shared_tab:
   copy_links: "Copiar vínculos (%{count})"
+attachments:
+  files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.

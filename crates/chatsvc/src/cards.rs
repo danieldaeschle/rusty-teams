@@ -54,6 +54,9 @@ impl SessionCardTransport {
 
 impl CardTransport for SessionCardTransport {
     async fn send(&self, request: Request, scope: Scope) -> Result<ApiResponse> {
+        let request = crate::endpoints::resolve(&self.session)
+            .await
+            .rewrite_request(request);
         let mut answers = self.session.batch(&[request], &scope).await?;
         Ok(answers.remove(0))
     }
@@ -538,6 +541,22 @@ mod tests {
         assert_eq!(body["conversation"]["id"], "19:chat@unq.gbl.spaces");
         assert_eq!(body["userAadToken"], request.body_tokens[0].placeholder);
         assert!(body.get("clientMessageId").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_invoke_body_has_the_placeholder_once_unless_the_card_carries_it() {
+        let actions = canned(vec![(200, Value::Null), (200, Value::Null)]);
+        // A bot controls the card's data, so it can put the placeholder there.
+        let from_bot = InvokeRequest {
+            value: json!({"action": {"type": "Action.Execute", "data": {"x": TOKEN_PLACEHOLDER}}}),
+            ..sample_request()
+        };
+        actions.invoke(sample_request()).await.unwrap();
+        actions.invoke(from_bot).await.unwrap();
+        let sent = actions.transport.sent.lock().unwrap();
+        assert!(sent[0].0.token_placeholders_unambiguous());
+        // Session::batch refuses such a request before the page fills in any placeholder.
+        assert!(!sent[1].0.token_placeholders_unambiguous());
     }
 
     #[tokio::test]

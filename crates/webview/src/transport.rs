@@ -1,16 +1,17 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use session::{
     App, BoxFuture, Diagnosis, Error, OpenedTab, Result, TabChannel, TabCommand, TabEvent,
-    Transport, is_login_url,
+    Transport, is_login_url, is_personal_terms_page,
 };
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     watch,
 };
+use tokio::time::Instant;
 
 use crate::dialog::{DialogCommand, DialogEvent, DialogHandle, DialogSpec};
 
@@ -50,6 +51,8 @@ pub struct HostState {
     pub ready: bool,
     pub failure: Option<String>,
     pub urls: HashMap<App, String>,
+    /// Counts finished view loads and wakes, so a waiter tells an outcome from a url change.
+    pub settled: u64,
 }
 
 pub struct WebViewTransport {
@@ -57,7 +60,10 @@ pub struct WebViewTransport {
     waker: Arc<dyn Fn() + Send + Sync>,
     state: watch::Receiver<HostState>,
     ready_wait: Duration,
+    os_sso: bool,
     next_dialog: AtomicU64,
+    /// When the last Retry went out, and the `settled` count it was sent at.
+    last_retry: Mutex<Option<(Instant, u64)>>,
 }
 
 impl WebViewTransport {
@@ -65,13 +71,16 @@ impl WebViewTransport {
         requests: mpsc::Sender<UiRequest>,
         waker: Arc<dyn Fn() + Send + Sync>,
         state: watch::Receiver<HostState>,
+        os_sso: bool,
     ) -> Self {
         WebViewTransport {
             requests,
             waker,
             state,
             ready_wait: READY_WAIT,
+            os_sso,
             next_dialog: AtomicU64::new(1),
+            last_retry: Mutex::new(None),
         }
     }
 
@@ -85,6 +94,49 @@ impl WebViewTransport {
         };
         let _ = self.send(UiRequest::OpenDialog { id, spec, events });
         (handle, receiver)
+    }
+
+    /// Views that failed to come back (e.g. a failed wake after sleep) stay down until a
+    /// `Retry`, and only `check` sent one. Asks for one at most every `ready_wait`, so a
+    /// broken WebView2 is not restarted by every caller, and waits until that restart settles.
+    async fn wait_until_ready(&self) -> bool {
+        let mut state = self.state.clone();
+        if state.borrow_and_update().ready {
+            return true;
+        }
+        let before = state.borrow().settled;
+        let settled = if state.borrow().failure.is_some() {
+            let Some(sent_at) = self.retry_from(before) else {
+                return false;
+            };
+            // The restart's load, or a wake already building views, settles next.
+            tokio::time::timeout(
+                self.ready_wait,
+                state.wait_for(|state| state.settled > sent_at),
+            )
+            .await
+        } else {
+            tokio::time::timeout(
+                self.ready_wait,
+                state.wait_for(|state| state.ready || state.failure.is_some()),
+            )
+            .await
+        };
+        matches!(settled, Ok(Ok(state)) if state.ready)
+    }
+
+    /// The `settled` count to wait past: a Retry still on its way is joined, a new one is sent
+    /// when none went out within `ready_wait`. `None` when the last Retry already failed.
+    fn retry_from(&self, settled: u64) -> Option<u64> {
+        let mut last = self.last_retry.lock().unwrap();
+        if let Some((at, sent_at)) = *last
+            && at.elapsed() < self.ready_wait
+        {
+            return (settled == sent_at).then_some(sent_at);
+        }
+        self.send(UiRequest::Retry).ok()?;
+        *last = Some((Instant::now(), settled));
+        Some(settled)
     }
 
     fn send(&self, request: UiRequest) -> Result<()> {
@@ -125,7 +177,7 @@ impl Transport for WebViewTransport {
 
     fn open(&self, app: App, with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
         Box::pin(async move {
-            if !self.state.borrow().ready {
+            if !self.wait_until_ready().await {
                 return Ok(None);
             }
             let channel = TabChannel::new(with_events);
@@ -164,6 +216,16 @@ impl Transport for WebViewTransport {
             })
         })
     }
+
+    fn os_sso_took_personal_account(&self) -> bool {
+        self.os_sso
+            && self
+                .state
+                .borrow()
+                .urls
+                .get(&App::Teams)
+                .is_some_and(|url| is_personal_terms_page(url))
+    }
 }
 
 #[cfg(test)]
@@ -179,10 +241,14 @@ mod tests {
     }
 
     fn fake_ui() -> FakeUi {
+        fake_ui_with_os_sso(true)
+    }
+
+    fn fake_ui_with_os_sso(os_sso: bool) -> FakeUi {
         let (sender, requests) = mpsc::channel();
         let (state, receiver) = watch::channel(HostState::default());
         FakeUi {
-            transport: WebViewTransport::new(sender, Arc::new(|| {}), receiver),
+            transport: WebViewTransport::new(sender, Arc::new(|| {}), receiver, os_sso),
             state,
             requests,
         }
@@ -196,6 +262,7 @@ mod tests {
                 .iter()
                 .map(|&(app, url)| (app, url.to_owned()))
                 .collect(),
+            ..HostState::default()
         }
     }
 
@@ -222,8 +289,92 @@ mod tests {
         assert!(matches!(ui.requests.try_recv(), Ok(UiRequest::Retry)));
     }
 
-    #[tokio::test]
-    async fn open_before_ready_has_no_tab() {
+    #[tokio::test(start_paused = true)]
+    async fn open_after_a_failed_wake_asks_for_a_retry_and_waits_for_the_views() {
+        let ui = fake_ui();
+        ui.state.send_replace(HostState {
+            failure: Some("wake failed".into()),
+            ..HostState::default()
+        });
+        let state = ui.state.clone();
+        tokio::spawn(async move {
+            // A view navigating is no outcome; the load that follows is.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            state.send_modify(|state| {
+                state.urls.insert(App::Teams, "https://teams.cloud.microsoft/".into());
+            });
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            state.send_replace(HostState {
+                settled: 1,
+                ..ready(&[])
+            });
+        });
+        let opened = ui.transport.open(App::Teams, false).await.unwrap();
+        assert!(opened.is_some(), "the restarted views answer");
+        assert!(matches!(ui.requests.try_recv(), Ok(UiRequest::Retry)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_broken_webview_is_restarted_once_and_then_answers_at_once() {
+        let ui = fake_ui();
+        let broken = HostState {
+            failure: Some("WebView2 runtime missing".into()),
+            ..HostState::default()
+        };
+        ui.state.send_replace(broken.clone());
+        let state = ui.state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            state.send_replace(HostState {
+                settled: 1,
+                ..broken
+            });
+        });
+        let started = tokio::time::Instant::now();
+        assert!(ui.transport.open(App::Teams, false).await.unwrap().is_none());
+        assert!(
+            started.elapsed() < READY_WAIT,
+            "a failed restart ends the wait"
+        );
+        let again = tokio::time::Instant::now();
+        assert!(ui.transport.open(App::Teams, false).await.unwrap().is_none());
+        assert_eq!(again.elapsed(), Duration::ZERO, "no second wait");
+        assert!(matches!(ui.requests.try_recv(), Ok(UiRequest::Retry)));
+        assert!(ui.requests.try_recv().is_err(), "only one restart asked");
+        tokio::time::advance(READY_WAIT).await;
+        assert!(ui.transport.open(App::Teams, false).await.unwrap().is_none());
+        assert!(
+            matches!(ui.requests.try_recv(), Ok(UiRequest::Retry)),
+            "asked again once ready_wait passed"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_second_caller_joins_the_restart_already_on_its_way() {
+        let ui = fake_ui();
+        ui.state.send_replace(HostState {
+            failure: Some("wake failed".into()),
+            ..HostState::default()
+        });
+        let state = ui.state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            state.send_replace(HostState {
+                settled: 1,
+                ..ready(&[])
+            });
+        });
+        let (first, second) = tokio::join!(
+            ui.transport.open(App::Teams, false),
+            ui.transport.open(App::Teams, false)
+        );
+        assert!(first.unwrap().is_some() && second.unwrap().is_some());
+        assert!(matches!(ui.requests.try_recv(), Ok(UiRequest::Retry)));
+        assert!(ui.requests.try_recv().is_err(), "one restart for both");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn open_before_the_first_load_waits_then_has_no_tab() {
         let ui = fake_ui();
         assert!(
             ui.transport
@@ -282,5 +433,24 @@ mod tests {
         let diagnosis = ui.transport.diagnose().await.unwrap();
         assert!(diagnosis.login_pending);
         assert!(diagnosis.app_tab_open);
+    }
+
+    #[test]
+    fn only_os_sso_in_the_work_tab_can_take_a_personal_account() {
+        let took_personal = |os_sso: bool, app: App, url: &str| {
+            let ui = fake_ui_with_os_sso(os_sso);
+            ui.state.send_replace(ready(&[(app, url)]));
+            ui.transport.os_sso_took_personal_account()
+        };
+        let terms = "https://account.live.com/tou/accrue";
+        assert!(took_personal(true, App::Teams, terms));
+        // Without OS single sign-on the user chose the account.
+        assert!(!took_personal(false, App::Teams, terms));
+        assert!(!took_personal(true, App::Personal, terms));
+        assert!(!took_personal(
+            true,
+            App::Teams,
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+        ));
     }
 }

@@ -86,6 +86,21 @@ impl SharedState {
         }
     }
 
+    pub(super) fn entry_at(&self, web_url: &str) -> Option<&DriveEntry> {
+        match &self.listing {
+            Listing::Ready(entries) => entries.iter().find(|entry| entry.web_url == web_url),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn listing(entries: Vec<DriveEntry>) -> Self {
+        SharedState {
+            listing: Listing::Ready(entries),
+            ..Default::default()
+        }
+    }
+
     fn selected_links(&self) -> Option<String> {
         let Listing::Ready(entries) = &self.listing else {
             return None;
@@ -279,7 +294,10 @@ impl ConversationView {
         }
     }
 
-    fn library_download_states(&self) -> Vec<Option<crate::downloads::DownloadState>> {
+    fn library_download_states(
+        &self,
+        downloads: &crate::downloads::Downloads,
+    ) -> Vec<Option<crate::downloads::DownloadState>> {
         let conversation_id = self.conversation_id().unwrap_or_default();
         let Listing::Ready(entries) = &self.shared.listing else {
             return Vec::new();
@@ -288,12 +306,15 @@ impl ConversationView {
             .iter()
             .map(|entry| {
                 let key = DownloadKey::new(&conversation_id, LIBRARY_KEY, &entry.web_url);
-                self.downloads.state(&key).cloned()
+                downloads.state(&key).cloned()
             })
             .collect()
     }
 
-    pub(super) fn item_download_states(&self) -> Vec<Option<crate::downloads::DownloadState>> {
+    pub(super) fn item_download_states(
+        &self,
+        downloads: &crate::downloads::Downloads,
+    ) -> Vec<Option<crate::downloads::DownloadState>> {
         let conversation_id = self.conversation_id().unwrap_or_default();
         self.shared
             .items
@@ -301,7 +322,7 @@ impl ConversationView {
             .map(|item| match &item.content {
                 SharedContent::File(card) => {
                     let key = DownloadKey::new(&conversation_id, &item.message_id, &card.open_url);
-                    self.downloads.state(&key).cloned()
+                    downloads.state(&key).cloned()
                 }
                 SharedContent::Link(_) => None,
             })
@@ -314,6 +335,8 @@ impl ConversationView {
             view.update(cx, |this, cx| this.run_shared(command, window, cx))
                 .ok();
         });
+        let state = self.app.read(cx);
+        let downloads = &state.downloads;
         match self.shared.scope {
             SharedScope::Library => {
                 let status = (self.shared.uploads_running > 0).then(|| {
@@ -332,7 +355,7 @@ impl ConversationView {
                             .as_ref()
                             .filter(|_| self.shared.new_folder_open),
                         status: status.as_deref(),
-                        download_states: self.library_download_states(),
+                        download_states: self.library_download_states(downloads),
                     },
                     &run,
                 )
@@ -341,7 +364,7 @@ impl ConversationView {
                 MessagesView {
                     items: &self.shared.items,
                     filter: self.shared.filter,
-                    download_states: self.item_download_states(),
+                    download_states: self.item_download_states(downloads),
                     has_library: !self.in_chat(),
                 },
                 &run,

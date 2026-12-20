@@ -151,7 +151,7 @@ fn hover_styles_never_toggle_display() {
     );
 }
 
-mod frames {
+pub(crate) mod frames {
     use std::collections::HashSet;
     use std::sync::Arc;
     use std::time::Duration;
@@ -177,7 +177,9 @@ mod frames {
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::channel_files::DownloadSource;
     use crate::demo;
-    use crate::render::{CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG};
+    use crate::render::{
+        CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, TABLE_SCROLL_TAG, TABLE_TAG,
+    };
     use crate::reopen_view::{self, LastView};
     use crate::settings::select_selector;
     use crate::settings::{item_selector, label, label_selector, metrics};
@@ -210,6 +212,9 @@ mod frames {
     use crate::views::conversation::{
         FEED_EDGE_TAG, FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG,
         FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, TIMELINE_TAG, TYPING_TAG,
+    };
+    use crate::views::downloads_dialog::{
+        DOWNLOADS_DIALOG_TAG, DOWNLOADS_EMPTY_TAG, row_selector as downloads_row_selector,
     };
     use crate::views::find_panel::{
         FIND_DIVIDER_TAG, FIND_INPUT_TAG, FIND_PANEL_TAG, FIND_RESULTS_TAG,
@@ -420,7 +425,7 @@ mod frames {
     const KNOWN_VIOLATIONS: &[&str] = &[];
     const ZOOM_STEP: f32 = 1.25;
 
-    type Tag = (&'static str, Bounds<Pixels>);
+    pub(crate) type Tag = (&'static str, Bounds<Pixels>);
 
     #[derive(Clone, Copy, Debug)]
     enum Edge {
@@ -654,7 +659,10 @@ mod frames {
     const SETTLE_LIMIT: usize = 60;
     const SETTLE_STEP: Duration = Duration::from_millis(50);
 
-    fn collect(visual: &mut VisualTestContext, awaited: Option<&'static str>) -> Vec<Tag> {
+    pub(crate) fn collect(
+        visual: &mut VisualTestContext,
+        awaited: Option<&'static str>,
+    ) -> Vec<Tag> {
         let mut frames = 0;
         // The shell paints its controls underneath the startup splash. Their bounds
         // exist before the splash has finished fading and stopped intercepting input.
@@ -784,7 +792,7 @@ mod frames {
         panic!("the call window never opened");
     }
 
-    fn mount(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
+    pub(crate) fn mount(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
         mount_with(cx, false)
     }
 
@@ -1489,6 +1497,69 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_chat_header_keeps_its_title_and_buttons_at_every_width(cx: &mut TestAppContext) {
+        use crate::views::conversation::HEADER_TITLE_MIN_WIDTH;
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        // From where the chat list still shows to wide enough for every button.
+        const WIDTHS: [f32; 14] = [
+            900., 950., 1000., 1050., 1100., 1150., 1200., 1250., 1300., 1350., 1400., 1600.,
+            1920., 1000.,
+        ];
+        const FULL_FROM: f32 = 1600.;
+        const HEADER_PADDING: f32 = 20.;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for chat in [MEMBERS_CHAT, REACTION_CHAT] {
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.select(Selection::Chat(chat.to_owned()), cx)
+                })
+            });
+            for width in WIDTHS {
+                visual.simulate_resize(size(px(width), px(800.)));
+                collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+                let at = format!("{chat} at {width} px");
+                let main = visual
+                    .debug_bounds("shell/islands/main")
+                    .expect("main island");
+                let title = visual
+                    .debug_bounds(CHAT_HEADER_TITLE_TAG)
+                    .expect("chat header title");
+                let more = visual
+                    .debug_bounds(CHAT_HEADER_MORE_TAG)
+                    .expect("chat header More button");
+                assert!(
+                    f32::from(title.size.width) >= HEADER_TITLE_MIN_WIDTH,
+                    "{at}: the title is squeezed to {}",
+                    describe(title)
+                );
+                assert!(
+                    (f32::from(main.right() - more.right()) - HEADER_PADDING).abs() < TOLERANCE,
+                    "{at}: More {} is not {HEADER_PADDING} px inside the conversation {}",
+                    describe(more),
+                    describe(main)
+                );
+                if let Some(rename) = visual.debug_bounds(GROUP_NAME_BUTTON) {
+                    assert!(
+                        contains(title, rename),
+                        "{at}: the rename button {} is cut by the title {}",
+                        describe(rename),
+                        describe(title)
+                    );
+                }
+                if width >= FULL_FROM {
+                    assert!(
+                        visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some(),
+                        "{at}: the header folded although every button fits"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
     fn a_narrow_composer_puts_its_actions_below_a_full_width_input(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -1527,6 +1598,64 @@ mod frames {
         assert!(
             visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_none(),
             "wide composer stacked"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn wrapped_draft_uses_full_width_then_returns_to_inline(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_INPUT_TAG));
+        for _ in 0..SETTLE_LIMIT {
+            if visual.debug_bounds("shell/splash").is_none() {
+                break;
+            }
+            collect(&mut visual, None);
+        }
+        assert!(
+            visual.debug_bounds("shell/splash").is_none(),
+            "startup splash still blocks the composer"
+        );
+        let compact = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        visual.simulate_click(compact.center(), Default::default());
+        // Stop at the first soft wrap. The draft still fits on one line in the
+        // wider input, which is the boundary at which using its height would flap.
+        for _ in 0..100 {
+            visual.simulate_input("sample ");
+            visual.update(|window, cx| window.render_frame(cx));
+            visual.run_until_parked();
+            if visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_some() {
+                break;
+            }
+        }
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+        let expanded = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        let actions = visual.debug_bounds(COMPOSER_ACTIONS_TAG).unwrap();
+        assert!(expanded.size.width > compact.size.width);
+        assert!(expanded.bottom() <= actions.top());
+        assert_eq!(expanded.size.height, compact.size.height);
+        for _ in 0..4 {
+            visual.update(|window, cx| window.render_frame(cx));
+            assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_some());
+        }
+        visual.simulate_resize(size(px(1560.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_none());
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+
+        visual.simulate_input(&"More release notes. ".repeat(12));
+        collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
+        assert!(visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap().size.height > compact.size.height);
+
+        visual.simulate_keystrokes("secondary-a backspace");
+        visual.simulate_input("Thanks");
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        assert!(visual.debug_bounds(COMPOSER_STACKED_ACTIONS_TAG).is_none());
+        assert_eq!(
+            visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap().size.width,
+            compact.size.width
         );
     }
 
@@ -3187,6 +3316,72 @@ mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
+    /// A table message with `columns` columns of long words, in a window `window` wide.
+    fn open_table_chat(cx: &mut TestAppContext, columns: usize, window: f32) -> VisualTestContext {
+        const CHAT: &str = "demo-chat-priya";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(window), px(800.)));
+        let cell = |tag: &str, n: usize| {
+            format!("<{tag}>{tag}{n} words that keep going for a while</{tag}>")
+        };
+        let head: String = (0..columns).map(|n| cell("th", n)).collect();
+        let body: String = (0..columns).map(|n| cell("td", n)).collect();
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let record = store::MessageRecord {
+                    conversation_id: CHAT.to_owned(),
+                    message_id: "wide-table".to_owned(),
+                    sender_id: Some("someone-else".to_owned()),
+                    sender_name: Some("Priya".to_owned()),
+                    created_at: chrono::Utc::now().max(demo::at(0, 10, 48)),
+                    body_html: format!("<table><thead><tr>{head}</tr></thead><tbody><tr>{body}</tr></tbody></table>"),
+                    links_json: "[]".to_owned(),
+                    attachments_json: "[]".to_owned(),
+                    reactions_json: "[]".to_owned(),
+                    mentions_json: "[]".to_owned(),
+                    ..Default::default()
+                };
+                state.store.upsert_messages(&[record]).expect("store message");
+                state.select(Selection::Chat(CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(TABLE_TAG));
+        visual
+    }
+
+    #[gpui_kit::test]
+    fn a_wide_table_scrolls_sideways(cx: &mut TestAppContext) {
+        let mut visual = open_table_chat(cx, 40, 900.);
+        let viewport = visual.debug_bounds(TABLE_SCROLL_TAG).expect("scroll area");
+        let table = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert!(viewport.right() <= px(900.));
+        assert!(table.right() > viewport.right());
+
+        visual.simulate_event(ScrollWheelEvent {
+            position: viewport.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-80.))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        let viewport = visual.debug_bounds(TABLE_SCROLL_TAG).expect("scroll area");
+        let after_vertical = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert_eq!(after_vertical.left(), table.left());
+
+        visual.simulate_event(ScrollWheelEvent {
+            position: viewport.center(),
+            delta: ScrollDelta::Pixels(point(viewport.right() - table.right(), px(0.))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        let scrolled = visual.debug_bounds(TABLE_TAG).expect("table");
+        assert!(
+            scrolled.left() < table.left(),
+            "the table must scroll sideways"
+        );
+        assert!((scrolled.right() - viewport.right()).abs() <= px(1.));
+    }
+
     #[gpui_kit::test]
     fn a_long_code_line_scrolls_sideways(cx: &mut TestAppContext) {
         let mut visual = open_code_chat(cx, &format!("{}\nshort", "x".repeat(300)));
@@ -3529,6 +3724,111 @@ mod frames {
                 );
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn downloads_dialog_shows_progress_saved_and_failed_rows(cx: &mut TestAppContext) {
+        use crate::downloads::DownloadKey;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        open_downloads_popover(&mut visual);
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_some());
+        let empty = visual
+            .debug_bounds(DOWNLOADS_EMPTY_TAG)
+            .expect("empty downloads hint");
+        assert!(f32::from(empty.bottom() - empty.top()) > 0.);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                let saving = DownloadKey::new("chat-1", "m1", "https://example.invalid/a.pdf");
+                state.begin_download(saving.clone(), "a.pdf", "Design", cx);
+                state.set_download_progress(&saving, 42, cx);
+                let saved = DownloadKey::new("chat-2", "m2", "https://example.invalid/b.pdf");
+                state.begin_download(saved.clone(), "b.pdf", "Weekly sync", cx);
+                state.finish_download(&saved, Ok(std::path::PathBuf::from("/tmp/b.pdf")), cx);
+                let failed = DownloadKey::new("chat-3", "m3", "https://example.invalid/c.pdf");
+                state.begin_download(failed.clone(), "c.pdf", "Design", cx);
+                state.finish_download(&failed, Err("HTTP 500".to_owned()), cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("downloads dialog");
+        assert!(f32::from(dialog.right() - dialog.left()) > 0.);
+        assert!(visual.debug_bounds(DOWNLOADS_EMPTY_TAG).is_none());
+        for index in 0..3 {
+            let row = downloads_row_selector(index);
+            let bounds = visual
+                .debug_bounds(Box::leak(row.into_boxed_str()))
+                .unwrap_or_else(|| panic!("download row {index} did not render"));
+            assert!(
+                f32::from(bounds.bottom() - bounds.top()) > 0.,
+                "download row {index} has no height"
+            );
+        }
+        assert!(visual.debug_bounds("downloads-close").is_some());
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn downloads_dialog_fits_minimum_window_with_long_history(cx: &mut TestAppContext) {
+        use crate::downloads::DownloadKey;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(640.), px(480.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                for index in 0..15 {
+                    let key = DownloadKey::new(
+                        "chat-1",
+                        &format!("m{index}"),
+                        &format!("https://example.invalid/{index}.pdf"),
+                    );
+                    state.begin_download(key.clone(), &format!("{index}.pdf"), "Design", cx);
+                    state.finish_download(
+                        &key,
+                        Ok(std::path::PathBuf::from(format!("/tmp/{index}.pdf"))),
+                        cx,
+                    );
+                }
+            });
+        });
+        open_downloads_popover(&mut visual);
+        visual.update(|window, cx| window.render_frame(cx));
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("downloads dialog");
+        assert!(f32::from(dialog.top()) >= 0., "dialog top is off-screen");
+        assert!(
+            f32::from(dialog.bottom()) <= 480.,
+            "dialog bottom is off-screen"
+        );
+        let close = visual
+            .debug_bounds("downloads-close")
+            .expect("downloads close button");
+        assert!(f32::from(close.top()) >= 0.);
+        assert!(f32::from(close.bottom()) <= 480.);
+    }
+
+    fn open_downloads_popover(visual: &mut VisualTestContext) {
+        collect(
+            visual,
+            Some(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG),
+        );
+        let trigger = visual
+            .debug_bounds(crate::views::downloads_dialog::DOWNLOADS_BUTTON_TAG)
+            .expect("downloads button rendered");
+        visual.simulate_mouse_down(trigger.center(), MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(trigger.center(), MouseButton::Left, Default::default());
+        visual.run_until_parked();
     }
 
     const NAV_LABEL_SIZES: [(f32, f32); 3] = [(960., 640.), (1280., 800.), (1920., 1080.)];
@@ -4088,14 +4388,14 @@ mod frames {
     const THEME_SELECT: &str = "settings-theme";
     const CALENDAR_DEFAULT_VIEW_SELECT: &str = "settings-calendar-default-view";
 
-    struct MenuRow {
-        index: usize,
+    pub(crate) struct MenuRow {
+        pub(crate) index: usize,
         item: Bounds<Pixels>,
         icon: Option<Bounds<Pixels>>,
         label: Option<Bounds<Pixels>>,
     }
 
-    fn menu_rows(visual: &mut VisualTestContext) -> Vec<MenuRow> {
+    pub(crate) fn menu_rows(visual: &mut VisualTestContext) -> Vec<MenuRow> {
         (0..MENU_ITEMS_SCANNED)
             .filter_map(|index| {
                 let item =
@@ -4855,6 +5155,35 @@ mod frames {
         });
         collect(&mut visual, Some(awaited));
         visual
+    }
+
+    #[gpui_kit::test]
+    fn channel_composer_follows_the_selected_post_order(cx: &mut TestAppContext) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel(PINNED_CHANNEL.to_owned()), cx);
+            });
+        });
+        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.bottom() <= timeline.top());
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);
+            });
+        });
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.top() >= timeline.bottom());
     }
 
     #[gpui_kit::test]

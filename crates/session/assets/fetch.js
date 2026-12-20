@@ -6,16 +6,8 @@
   const sealed = [];
   let activeHome = null;
   let opened = 0;
-  // Teams web's own sign-in state, one record per signed-in user. A failed renewal records
-  // LoginError or InteractionRequired, and the page shows "We need you to sign in again".
-  const teamsAsksForSignIn = () => {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index) || '';
-      if (/^tmp\.auth\.v1\..+\.UserAuthState\.UserAuthState$/.test(key)
-        && /"(LoginError|InteractionRequired)"/.test(localStorage.getItem(key) || '')) return true;
-    }
-    return false;
-  };
+  // Teams web asks the active account to sign in again ("We need you to sign in again").
+  const teamsAsksForSignIn = __ASKS_FOR_SIGN_IN__;
   const take = (key, entry) => {
     if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
     if (typeof entry.secret === 'string') entries.push(entry);
@@ -153,8 +145,19 @@
     socket.onerror = () => finish(0);
     socket.onclose = () => finish(received.length ? 200 : 0);
   });
+  // Every copy of a token placeholder gets the token, so each must occur exactly once: a second
+  // copy came with data from elsewhere, such as a bot's card or a draft (the session checks this too).
+  // Keep in step with AMBIGUOUS_PLACEHOLDER in src/session.rs.
+  const ambiguousPlaceholder = 'refused: a token placeholder must occur exactly once';
+  const placeholderCount = (texts, placeholder) => placeholder
+    ? texts.reduce((total, text) => total + String(text).split(placeholder).length - 1, 0)
+    : 0;
   const converse = (request) => new Promise((resolve) => {
     const {stages, placeholder, doneMarker, timeoutMs, keepaliveMs} = request.augloop;
+    if (placeholderCount(stages.flatMap((each) => each.send), placeholder) !== 1) {
+      resolve({status: 0, body: ambiguousPlaceholder});
+      return;
+    }
     const received = [];
     let socket = null, settled = false, stage = 0, keepalive = null;
     const finish = (status) => {
@@ -205,6 +208,7 @@
     try {
       let requestBody = request.body;
       for (const extra of request.bodyTokens || []) {
+        if (placeholderCount([requestBody || ''], extra.placeholder) !== 1) return {status: 0, body: ambiguousPlaceholder};
         const granted = await acquire(extra.resource, extra.scope);
         if (!granted.token) return {status: 0, body: `no token for ${extra.resource}`};
         requestBody = requestBody.split(extra.placeholder).join(granted.token);
