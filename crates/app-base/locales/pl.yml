@@ -782,6 +782,7 @@ calls:
     err_cancelled: "Żądanie zostało anulowane."
     partial_create: "Link do spotkania jest gotowy, ale zapis w kalendarzu nie powiódł się dla: %{calendars}: %{url}"
     caldav_save_only: "Spotkanie zapisane, ale ten kalendarz CalDAV nie może wysłać zaproszeń: %{url}"
+    invites_unsent: "Spotkanie zapisane, ale zaproszenia nie zostały wysłane: %{url}"
     repeat_never: "Nie powtarza się"
     repeat_daily: "Codziennie"
     repeat_weekdays: "W dni powszednie"

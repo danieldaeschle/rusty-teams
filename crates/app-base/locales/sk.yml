@@ -782,6 +782,7 @@ calls:
     err_cancelled: "Požiadavka bola zrušená."
     partial_create: "Odkaz na schôdzku je pripravený, ale zápis do kalendára zlyhal pre %{calendars}: %{url}"
     caldav_save_only: "Schôdzka uložená, ale tento kalendár CalDAV nemôže posielať pozvánky: %{url}"
+    invites_unsent: "Schôdzka uložená, ale pozvánky neboli odoslané: %{url}"
     repeat_never: "Neopakuje sa"
     repeat_daily: "Denne"
     repeat_weekdays: "V pracovné dni"

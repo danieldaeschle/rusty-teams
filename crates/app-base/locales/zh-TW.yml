@@ -782,6 +782,7 @@ calls:
     err_cancelled: "要求已取消。"
     partial_create: "已建立會議連結，但無法寫入 %{calendars} 行事曆：%{url}"
     caldav_save_only: "會議已儲存，但此 CalDAV 行事曆無法傳送邀請：%{url}"
+    invites_unsent: "會議已儲存，但邀請尚未傳送：%{url}"
     repeat_never: "不重複"
     repeat_daily: "每天"
     repeat_weekdays: "每個工作日"

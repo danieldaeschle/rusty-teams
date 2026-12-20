@@ -782,6 +782,7 @@ calls:
     err_cancelled: "Запит скасовано."
     partial_create: "Посилання на нараду готове, але не вдалося записати в календар (%{calendars}): %{url}"
     caldav_save_only: "Нараду збережено, але цей календар CalDAV не може надсилати запрошення: %{url}"
+    invites_unsent: "Нараду збережено, але запрошення не надіслано: %{url}"
     repeat_never: "Не повторюється"
     repeat_daily: "Щодня"
     repeat_weekdays: "У робочі дні"

@@ -782,6 +782,7 @@ calls:
     err_cancelled: La richiesta è stata annullata.
     partial_create: "Link della riunione pronto, ma scrittura nel calendario non riuscita per %{calendars}: %{url}"
     caldav_save_only: "Riunione salvata, ma questo calendario CalDAV non può inviare inviti: %{url}"
+    invites_unsent: "Riunione salvata, ma gli inviti non sono stati inviati: %{url}"
     repeat_never: Non si ripete
     repeat_daily: Ogni giorno
     repeat_weekdays: Giorni lavorativi

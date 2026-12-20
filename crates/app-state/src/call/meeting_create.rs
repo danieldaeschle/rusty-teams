@@ -47,8 +47,32 @@ pub fn invitations_unsent(attendee_count: usize, invited: bool, caldav_save_only
     attendee_count > 0 && !invited && caldav_save_only
 }
 
+/// After a successful save, invitations are missing when nobody who can invite wrote.
+pub fn invitations_missing(attendee_count: usize, invited: bool) -> bool {
+    attendee_count > 0 && !invited
+}
+
 pub fn caldav_save_only_notice(join_url: &str) -> String {
     app_base::ui_locale::tr_with("calls.meeting.caldav_save_only", &[("url", join_url)])
+}
+
+pub fn invites_unsent_notice(join_url: &str) -> String {
+    app_base::ui_locale::tr_with("calls.meeting.invites_unsent", &[("url", join_url)])
+}
+
+pub fn create_warning(
+    join_url: &str,
+    attendee_count: usize,
+    invited: bool,
+    caldav_save_only: bool,
+) -> Option<String> {
+    if invitations_unsent(attendee_count, invited, caldav_save_only) {
+        Some(caldav_save_only_notice(join_url))
+    } else if invitations_missing(attendee_count, invited) {
+        Some(invites_unsent_notice(join_url))
+    } else {
+        None
+    }
 }
 
 pub struct CreatedAcrossTargets {
@@ -112,8 +136,7 @@ pub async fn create_across_targets(
             return Err(partial_create_notice(&join_url, &failed));
         }
     }
-    let warning = invitations_unsent(event.attendees.len(), invited, caldav_save_only)
-        .then(|| caldav_save_only_notice(&join_url));
+    let warning = create_warning(&join_url, event.attendees.len(), invited, caldav_save_only);
     if let Some(warning) = &warning {
         crate::diagnostics::record(warning);
     }
@@ -298,11 +321,25 @@ mod tests {
         assert!(!invitations_unsent(1, true, true));
         assert!(!invitations_unsent(0, false, true));
         assert!(!invitations_unsent(1, false, false));
+        assert!(invitations_missing(1, false));
+        assert!(!invitations_missing(1, true));
+        assert!(!invitations_missing(0, false));
     }
 
     #[test]
     fn save_only_notice_keeps_join_url() {
         let notice = caldav_save_only_notice("https://teams.microsoft.com/l/meetup-join/x");
         assert!(notice.contains("teams.microsoft.com"));
+    }
+
+    #[test]
+    fn failed_outlook_write_warns_that_invites_were_not_sent() {
+        let url = "https://teams.microsoft.com/l/meetup-join/x";
+        let warning = create_warning(url, 1, false, false).expect("warning");
+        assert!(warning.contains("teams.microsoft.com"));
+        assert!(create_warning(url, 1, true, false).is_none());
+        let save_only = create_warning(url, 1, false, true).expect("save-only");
+        assert!(save_only.contains("teams.microsoft.com"));
+        assert_ne!(warning, save_only);
     }
 }
