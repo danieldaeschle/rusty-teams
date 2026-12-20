@@ -55,7 +55,11 @@ impl MeetingForm {
             InputState::new(window, cx).placeholder(tr("calls.meeting.title_placeholder"))
         });
         let people_state = state.clone();
-        let people = cx.new(|cx| NewChatDraft::new(people_state, window, cx).compact());
+        let people = cx.new(|cx| {
+            NewChatDraft::new(people_state, window, cx)
+                .compact()
+                .invite_by_email()
+        });
         let date = cx.new(|cx| {
             let mut picker = DatePickerState::new(window, cx).date_format(DATE_FORMAT);
             picker.set_date(start_moment.date(), window, cx);

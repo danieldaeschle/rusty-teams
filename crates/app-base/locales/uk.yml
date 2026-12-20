@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Поки недоступно в особистому Teams Free: реакцію не надіслано"
   personal_delete_unavailable: "Поки недоступно в особистому Teams Free: повідомлення не видалено"
   personal_reply_unavailable: "Поки недоступно в особистому Teams Free: можна надсилати лише звичайні повідомлення в чаті"
+  personal_library_download_unavailable: "Поки недоступно в особистому Teams Free: завантаження з бібліотеки файлів не підтримується"
+  personal_link_download_unavailable: "Поки недоступно в особистому Teams Free: це посилання на файл неможливо завантажити"
 settings:
   search:
     no_results: Параметрів не знайдено
@@ -781,6 +783,8 @@ calls:
     err_other_outlook_rsvp: "Календарі Outlook лише для читання не можуть відповідати на запрошення"
     err_cancelled: "Запит скасовано."
     partial_create: "Посилання на нараду готове, але не вдалося записати в календар (%{calendars}): %{url}"
+    caldav_save_only: "Нараду збережено, але цей календар CalDAV не може надсилати запрошення: %{url}"
+    invites_unsent: "Нараду збережено, але запрошення не надіслано: %{url}"
     repeat_never: "Не повторюється"
     repeat_daily: "Щодня"
     repeat_weekdays: "У робочі дні"
@@ -2478,6 +2482,7 @@ message_row:
   send_now: "Надіслати зараз"
 new_chat:
   group_name_placeholder: "Назва групи (необов’язково)"
+  invite_email: "Запросити %{email}"
   name: "Ім’я"
   new_group: "Новий груповий чат: ви та інші люди (%{count})"
   no_messages: "Повідомлень ще немає. Привітайтеся."

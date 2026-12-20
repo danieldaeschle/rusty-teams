@@ -2365,6 +2365,7 @@ message_row:
   send_now: "今すぐ送信"
 new_chat:
   group_name_placeholder: "グループ名 (省略可能)"
+  invite_email: "%{email} を招待"
   name: "名前"
   new_group: "あなたと %{count} 人の新しいグループ チャット"
   no_messages: "まだメッセージはありません。あいさつしましょう。"

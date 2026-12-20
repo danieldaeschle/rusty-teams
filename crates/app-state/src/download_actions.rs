@@ -29,6 +29,11 @@ enum DownloadEvent {
     Finished(Result<PathBuf, String>),
 }
 
+enum DownloadBackend {
+    Work(std::sync::Arc<Engine>),
+    Personal(session::Session),
+}
+
 async fn save_file(
     engine: &Engine,
     card: &FileCard,
@@ -48,6 +53,31 @@ async fn save_file(
     }
     .map_err(|error| short_error(&error))?;
     part.finish().map_err(|error| short_error(&error))
+}
+
+async fn save_personal_file(
+    session: &session::Session,
+    card: &FileCard,
+    target: &Path,
+    source: &DownloadSource,
+    replacement: Option<Replacement>,
+    events: &UnboundedSender<DownloadEvent>,
+) -> Result<PathBuf, String> {
+    if !matches!(source, DownloadSource::Share) {
+        return Err(tr("notice.personal_library_download_unavailable"));
+    }
+    if chatsvc::personal::personal_file_url(&card.open_url).is_none() {
+        return Err(tr("notice.personal_link_download_unavailable"));
+    }
+    let mut part = PartFile::create_at(target, replacement).map_err(|error| short_error(&error))?;
+    let _ = events.send(DownloadEvent::Progress(0));
+    let bytes = chatsvc::personal::download_file(session, &card.open_url)
+        .await
+        .map_err(|error| short_error(&error))?;
+    part.write(&bytes).map_err(|error| short_error(&error))?;
+    let saved = part.finish().map_err(|error| short_error(&error))?;
+    let _ = events.send(DownloadEvent::Progress(100));
+    Ok(saved)
 }
 
 /// Loads saved downloads and reports whether the stored history could be read safely. When the
@@ -115,6 +145,7 @@ impl AppState {
         self.notify_downloads(cx);
         let demo = self.mode.demo;
         let engine = self.engine.clone();
+        let personal_session = self.personal_session.clone();
         if demo {
             cx.spawn(async move |this, cx| {
                 for step in 1..=DEMO_DOWNLOAD_STEPS {
@@ -137,13 +168,25 @@ impl AppState {
             .detach();
             return true;
         }
-        let Some(engine) = engine else {
-            self.finish_download(&key, Err(tr("conversation.notice.not_connected")), cx);
-            return true;
+        let backend = match (engine, personal_session) {
+            (Some(engine), _) => DownloadBackend::Work(engine),
+            (None, Some(session)) => DownloadBackend::Personal(session),
+            (None, None) => {
+                self.finish_download(&key, Err(tr("conversation.notice.not_connected")), cx);
+                return true;
+            }
         };
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
         drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &target, &source, replacement, &sender).await;
+            let outcome = match backend {
+                DownloadBackend::Work(engine) => {
+                    save_file(&engine, &card, &target, &source, replacement, &sender).await
+                }
+                DownloadBackend::Personal(session) => {
+                    save_personal_file(&session, &card, &target, &source, replacement, &sender)
+                        .await
+                }
+            };
             let _ = sender.send(DownloadEvent::Finished(outcome));
         }));
         cx.spawn(async move |this, cx| {
