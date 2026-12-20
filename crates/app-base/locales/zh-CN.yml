@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Teams 免费版个人帐户暂不支持此操作，未发送表情回应。"
   personal_delete_unavailable: "Teams 免费版个人帐户暂不支持此操作，未删除消息。"
   personal_reply_unavailable: "Teams 免费版个人帐户目前只能发送普通聊天消息。"
+  personal_library_download_unavailable: "Teams 免费版个人帐户暂不支持从文件库下载。"
+  personal_link_download_unavailable: "Teams 免费版个人帐户暂不支持下载此文件链接。"
 settings:
   search:
     no_results: 未找到相关设置

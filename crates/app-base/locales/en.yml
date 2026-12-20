@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Not available on personal Teams Free yet: reaction not sent"
   personal_delete_unavailable: "Not available on personal Teams Free yet: message not deleted"
   personal_reply_unavailable: "Not available on personal Teams Free yet: only plain chat messages can be sent"
+  personal_library_download_unavailable: "Not available on personal Teams Free yet: file library downloads are not supported"
+  personal_link_download_unavailable: "Not available on personal Teams Free yet: this file link cannot be downloaded"
 settings:
   search:
     no_results: No settings found

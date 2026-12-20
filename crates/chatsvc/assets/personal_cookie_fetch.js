@@ -272,6 +272,7 @@ try {
     if (args.maxBytes) {
       const length = Number(response.headers.get("Content-Length"));
       if (Number.isFinite(length) && length > args.maxBytes) {
+        if (response.body) await response.body.cancel();
         return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
       }
       if (response.body && typeof response.body.getReader === "function") {

@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Поки недоступно в особистому Teams Free: реакцію не надіслано"
   personal_delete_unavailable: "Поки недоступно в особистому Teams Free: повідомлення не видалено"
   personal_reply_unavailable: "Поки недоступно в особистому Teams Free: можна надсилати лише звичайні повідомлення в чаті"
+  personal_library_download_unavailable: "Поки недоступно в особистому Teams Free: завантаження з бібліотеки файлів не підтримується"
+  personal_link_download_unavailable: "Поки недоступно в особистому Teams Free: це посилання на файл неможливо завантажити"
 settings:
   search:
     no_results: Параметрів не знайдено

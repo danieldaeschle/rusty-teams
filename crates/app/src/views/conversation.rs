@@ -3607,8 +3607,7 @@ mod tests {
         match wait_settled(cx, &unsupported_key) {
             Some(crate::downloads::DownloadState::Failed(reason)) => {
                 assert_ne!(reason, tr("conversation.notice.not_connected"));
-                assert!(reason.contains("personal accounts"), "{reason}");
-                assert!(!reason.contains("unexpected service answer"), "{reason}");
+                assert_eq!(reason, tr("notice.personal_link_download_unavailable"));
             }
             other => panic!("expected Failed for non-AMS personal link, got {other:?}"),
         }
@@ -3645,7 +3644,7 @@ mod tests {
         });
         match wait_settled(cx, &library_key) {
             Some(crate::downloads::DownloadState::Failed(reason)) => {
-                assert!(reason.contains("file library downloads"), "{reason}");
+                assert_eq!(reason, tr("notice.personal_library_download_unavailable"));
             }
             other => panic!("expected Failed for personal library download, got {other:?}"),
         }

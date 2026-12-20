@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: tepki gönderilmedi"
   personal_delete_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: ileti silinmedi"
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
+  personal_library_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: dosya kitaplığı indirmeleri desteklenmiyor"
+  personal_link_download_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: bu dosya bağlantısı indirilemiyor"
 settings:
   search:
     no_results: Ayar bulunamadı

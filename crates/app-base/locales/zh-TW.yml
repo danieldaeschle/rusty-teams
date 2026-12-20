@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "個人版 Teams Free 尚未支援：未傳送心情回應"
   personal_delete_unavailable: "個人版 Teams Free 尚未支援：未刪除訊息"
   personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
+  personal_library_download_unavailable: "個人版 Teams Free 尚未支援：不支援從檔案庫下載"
+  personal_link_download_unavailable: "個人版 Teams Free 尚未支援：無法下載此檔案連結"
 settings:
   search:
     no_results: 找不到設定

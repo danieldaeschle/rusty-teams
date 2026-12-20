@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Jeszcze niedostępne w osobistym Teams Free: reakcja nie została wysłana"
   personal_delete_unavailable: "Jeszcze niedostępne w osobistym Teams Free: wiadomość nie została usunięta"
   personal_reply_unavailable: "Jeszcze niedostępne w osobistym Teams Free: można wysyłać tylko zwykłe wiadomości czatu"
+  personal_library_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: pobieranie z biblioteki plików nie jest obsługiwane"
+  personal_link_download_unavailable: "Jeszcze niedostępne w osobistym Teams Free: tego linku do pliku nie można pobrać"
 settings:
   search:
     no_results: Nie znaleziono ustawień

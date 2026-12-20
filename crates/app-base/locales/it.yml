@@ -43,6 +43,8 @@ notice:
   personal_reaction_unavailable: "Non ancora disponibile in Teams Free personale: reazione non inviata"
   personal_delete_unavailable: "Non ancora disponibile in Teams Free personale: messaggio non eliminato"
   personal_reply_unavailable: "Non ancora disponibile in Teams Free personale: è possibile inviare solo semplici messaggi di chat"
+  personal_library_download_unavailable: "Non ancora disponibile in Teams Free personale: i download dalla raccolta file non sono supportati"
+  personal_link_download_unavailable: "Non ancora disponibile in Teams Free personale: questo collegamento al file non può essere scaricato"
 settings:
   search:
     no_results: Nessuna impostazione trovata

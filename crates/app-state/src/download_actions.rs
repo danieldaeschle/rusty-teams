@@ -64,14 +64,10 @@ async fn save_personal_file(
     events: &UnboundedSender<DownloadEvent>,
 ) -> Result<PathBuf, String> {
     if !matches!(source, DownloadSource::Share) {
-        return Err(short_error(&teams_core::Error::Unsupported(
-            "file library downloads on personal accounts",
-        )));
+        return Err(tr("notice.personal_library_download_unavailable"));
     }
     if chatsvc::personal::personal_file_url(&card.open_url).is_none() {
-        return Err(short_error(&teams_core::Error::Unsupported(
-            "non-AMS file links on personal accounts",
-        )));
+        return Err(tr("notice.personal_link_download_unavailable"));
     }
     let mut part = PartFile::create_at(target, replacement).map_err(|error| short_error(&error))?;
     let _ = events.send(DownloadEvent::Progress(0));
