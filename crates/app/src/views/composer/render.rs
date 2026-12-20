@@ -44,7 +44,7 @@ use gpui_kit::component::{
     h_flex,
     input::{
         Backspace, Copy, Cut, Delete, Enter, Escape, IndentInline, MoveDown, MoveEnd, MoveHome,
-        MovePageDown, MovePageUp, MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
+        MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
     },
     popover::Popover,
     tooltip::Tooltip,
@@ -777,20 +777,15 @@ impl Render for Composer {
                 } else if this.popup_is_open() {
                     this.move_highlight(1, cx);
                     cx.stop_propagation();
-                } else if this.leave_quote(window, cx) {
+                } else if this.leave_quote(this.selection(cx).start, window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
-                if this.side_input_focused(window, cx) {
-                    return;
-                }
-                if this.link_editor.is_none()
-                    && !this.cell_has_focus(window, cx)
-                    && this.leave_quote(window, cx)
-                {
-                    cx.stop_propagation();
-                }
+                this.step_out_of_quote(false, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, window, cx| {
+                this.step_out_of_quote(true, window, cx);
             }))
             .capture_action(cx.listener(|this, action: &Enter, window, cx| {
                 if this.side_input_focused(window, cx) {

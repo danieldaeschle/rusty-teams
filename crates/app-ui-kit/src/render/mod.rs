@@ -7,6 +7,8 @@ mod link_tooltip;
 #[cfg(all(test, target_os = "linux"))]
 mod mark_tests;
 #[cfg(test)]
+mod rtl_input_tests;
+#[cfg(test)]
 mod rtl_tests;
 mod selectable;
 pub(crate) mod syntax;

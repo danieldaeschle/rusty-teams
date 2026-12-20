@@ -12,6 +12,7 @@ use gpui_kit::{
     WrappedLine, canvas, div, font, hsla, point, px, size,
 };
 use gpui_wgpu::CosmicTextSystem;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 const FAMILY: &str = "Google Sans Flex";
 const FONT_SIZE: f32 = 100.;
@@ -126,6 +127,33 @@ fn the_caret_stands_beside_a_persian_letter_and_not_on_its_dot() {
     let letter = yeh.last().expect("the letter after its dots");
     assert_eq!(letter.position.y, px(0.));
     assert_eq!(layout.x_for_index(before_yeh), letter.position.x);
+}
+
+#[test]
+fn the_caret_of_a_text_box_stands_between_persian_letters_and_not_on_their_dots() {
+    let system = WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(shaper()))));
+    for text in ["این", "نش", "ناً"] {
+        let runs = [TextRun {
+            len: text.len(),
+            font: font(FAMILY),
+            ..Default::default()
+        }];
+        let line = system.shape_line(text.into(), px(FONT_SIZE), &runs, None);
+        let carets = line.reordered().expect("right-to-left text");
+        assert!(
+            (carets.caret_x(0) - line.width()).abs() < px(0.01),
+            "{text}"
+        );
+        for (index, letter) in text.grapheme_indices(true) {
+            let end = index + letter.len();
+            let left = line.x_for_index(index);
+            let caret = carets.caret_x(end);
+            assert!(
+                (caret - left).abs() < px(0.01),
+                "{text}: {caret:?}, {left:?}"
+            );
+        }
+    }
 }
 
 #[test]
