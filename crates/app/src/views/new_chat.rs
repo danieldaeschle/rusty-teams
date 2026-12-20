@@ -424,6 +424,8 @@ pub struct NewChatDraft {
     popup_open: bool,
     searching: bool,
     search_failed: bool,
+    /// True after a directory lookup that can match mail or UPN. Suggestions alone do not count.
+    directory_ok: bool,
     search_session: SearchSession,
     generation: u64,
     search: Option<Task<()>>,
@@ -457,6 +459,7 @@ impl NewChatDraft {
             popup_open: true,
             searching: false,
             search_failed: false,
+            directory_ok: false,
             search_session: SearchSession::new(),
             generation: 0,
             search: None,
@@ -575,7 +578,7 @@ impl NewChatDraft {
             found.insert(0, exact.clone());
             found.truncate(RESULT_LIMIT);
         }
-        if self.allow_email_invite && !self.searching && !self.search_failed {
+        if self.allow_email_invite && !self.searching && self.directory_ok && !self.search_failed {
             let mut directory = known;
             directory.extend(remote);
             if let Some(invite) = email_invite_pick(&query, &found, &self.chips, &directory, demo) {
@@ -632,6 +635,7 @@ impl NewChatDraft {
         self.search = None;
         self.searching = false;
         self.search_failed = false;
+        self.directory_ok = false;
         self.remote.clear();
         let query = self.query_text(cx);
         let (demo, engine) = {
@@ -640,6 +644,7 @@ impl NewChatDraft {
         };
         if !query.is_empty() {
             if demo {
+                self.directory_ok = true;
                 self.remote = crate::demo::mention_candidates("", &query)
                     .into_iter()
                     .filter_map(pick_from_candidate)
@@ -706,6 +711,7 @@ impl NewChatDraft {
         match result {
             Ok((Ok(users), suggestions)) => {
                 self.search_failed = false;
+                self.directory_ok = true;
                 self.remote = merge_remote(
                     suggestions
                         .iter()
@@ -716,12 +722,16 @@ impl NewChatDraft {
             }
             Ok((Err(_), suggestions)) if !suggestions.is_empty() => {
                 self.search_failed = false;
+                self.directory_ok = false;
                 self.remote = suggestions
                     .iter()
                     .filter_map(pick_from_search_person)
                     .collect();
             }
-            _ => self.search_failed = true,
+            _ => {
+                self.search_failed = true;
+                self.directory_ok = false;
+            }
         }
         self.highlighted = held
             .and_then(|user_id| {
@@ -754,9 +764,13 @@ impl NewChatDraft {
         match result {
             Ok(Ok(people)) => {
                 self.search_failed = false;
+                self.directory_ok = true;
                 self.remote = people.into_iter().map(pick_from_personal).collect();
             }
-            _ => self.search_failed = true,
+            _ => {
+                self.search_failed = true;
+                self.directory_ok = false;
+            }
         }
         self.highlighted = held
             .and_then(|user_id| {
@@ -786,12 +800,23 @@ impl NewChatDraft {
         if pick.mail.is_none() {
             pick.mail = known_mail(&pick, demo);
         }
+        let demo_hit = demo
+            .then(|| {
+                pick.mail
+                    .as_deref()
+                    .or(Some(pick.name.as_str()))
+                    .and_then(demo_pick_for_address)
+            })
+            .flatten();
         let taken = self.chips.iter().any(|chip| {
             chip.user_id == pick.user_id
                 || picks_share_address(chip, &pick, demo)
                 || self.remote.iter().any(|found| {
                     found.user_id == chip.user_id && picks_share_address(found, &pick, demo)
                 })
+                || demo_hit
+                    .as_ref()
+                    .is_some_and(|found| found.user_id == chip.user_id)
         });
         if !taken {
             self.chips.push(pick);
@@ -1531,6 +1556,7 @@ mod tests {
                     draft.update(cx, |draft, cx| draft.focus_query(window, cx));
                     window.render_frame(cx);
                     window.input("guest@example.com", cx);
+                    draft.update(cx, |draft, cx| draft.on_query_changed(cx));
                     window.render_frame(cx);
                     window.press("enter", cx);
                     window.render_frame(cx);
@@ -1556,6 +1582,7 @@ mod tests {
                     draft.update(cx, |draft, cx| draft.focus_query(window, cx));
                     window.render_frame(cx);
                     window.input("mara.lindqvist@example.com", cx);
+                    draft.update(cx, |draft, cx| draft.on_query_changed(cx));
                     window.render_frame(cx);
                     window.press("enter", cx);
                     window.render_frame(cx);
@@ -1571,6 +1598,37 @@ mod tests {
         }
 
         #[gpui_kit::test]
+        fn a_meeting_field_hides_invite_when_directory_lookup_failed(cx: &mut TestAppContext) {
+            let _guard = crate::i18n::locale_test_lock();
+            app_base::ui_locale::apply_locale("en");
+            let (handle, draft) = open_with(cx, true);
+            let titles = cx
+                .update_window(handle, |_, window, cx| {
+                    draft.update(cx, |draft, cx| draft.focus_query(window, cx));
+                    window.render_frame(cx);
+                    window.input("guest@example.com", cx);
+                    draft.update(cx, |draft, cx| {
+                        draft.on_query_changed(cx);
+                        draft.directory_ok = false;
+                        draft.search_failed = false;
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                    draft
+                        .read(cx)
+                        .results(cx)
+                        .iter()
+                        .map(super::super::result_title)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            assert!(
+                titles.iter().all(|title| !title.starts_with("Invite ")),
+                "{titles:?}"
+            );
+        }
+
+        #[gpui_kit::test]
         fn a_meeting_field_hides_invite_when_search_failed(cx: &mut TestAppContext) {
             let _guard = crate::i18n::locale_test_lock();
             app_base::ui_locale::apply_locale("en");
@@ -1580,8 +1638,8 @@ mod tests {
                     draft.update(cx, |draft, cx| draft.focus_query(window, cx));
                     window.render_frame(cx);
                     window.input("guest@example.com", cx);
-                    window.render_frame(cx);
                     draft.update(cx, |draft, cx| {
+                        draft.on_query_changed(cx);
                         draft.search_failed = true;
                         cx.notify();
                     });
@@ -1610,8 +1668,8 @@ mod tests {
                     draft.update(cx, |draft, cx| draft.focus_query(window, cx));
                     window.render_frame(cx);
                     window.input("guest@example.com", cx);
-                    window.render_frame(cx);
                     draft.update(cx, |draft, cx| {
+                        draft.on_query_changed(cx);
                         draft.searching = true;
                         cx.notify();
                     });

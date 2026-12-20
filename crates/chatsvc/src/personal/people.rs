@@ -96,6 +96,13 @@ fn person_from_profile(profile: &Value) -> Option<PersonalPerson> {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|email| !email.is_empty())
+        })
+        .or_else(|| {
+            profile
+                .get("userPrincipalName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|upn| !upn.is_empty())
         })?
         .to_owned();
     let email = profile
@@ -156,5 +163,23 @@ mod tests {
         assert_eq!(people[0].display_name, "Peer One");
         assert_eq!(people[0].email.as_deref(), Some("jm@example.test"));
         assert_eq!(people[0].organization.as_deref(), Some("Example GmbH"));
+    }
+
+    #[test]
+    fn search_body_keeps_a_upn_that_differs_from_mail() {
+        let body = json!({
+            "ada@upn.example": {
+                "status": "Success",
+                "userProfiles": [{
+                    "mri": "8:orgid:ada-1",
+                    "displayName": "Ada",
+                    "email": "ada@mail.example",
+                    "userPrincipalName": "ada@upn.example"
+                }]
+            }
+        });
+        let people = people_from_search_body(&body);
+        assert_eq!(people[0].email.as_deref(), Some("ada@mail.example"));
+        assert_eq!(people[0].aliases, ["ada@upn.example"]);
     }
 }
