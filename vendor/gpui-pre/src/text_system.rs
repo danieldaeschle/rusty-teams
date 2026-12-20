@@ -442,6 +442,13 @@ impl TextSystem {
         Ok(result * font_size)
     }
 
+    /// Whether the glyph takes no room of its own, like an accent or the dots of an Arabic letter.
+    pub(crate) fn is_mark(&self, font_id: FontId, glyph_id: GlyphId) -> bool {
+        self.platform_text_system
+            .advance(font_id, glyph_id)
+            .is_ok_and(|advance| advance.width == 0.)
+    }
+
     // Consider removing this?
     /// Returns the shaped layout width of for the given character, in the given font and size.
     pub fn layout_width(&self, font_id: FontId, font_size: Pixels, ch: char) -> Pixels {

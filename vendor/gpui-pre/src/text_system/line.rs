@@ -1,6 +1,6 @@
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
-    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
+    SharedString, StrikethroughStyle, TextAlign, TextSystem, UnderlineStyle, Window, WrapBoundary,
     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
@@ -594,7 +594,7 @@ fn paint_line(
         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
         let mut current_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
         let text_system = cx.text_system().clone();
-        let segment_left_edges = segment_left_edges(layout, wrap_boundaries);
+        let segment_left_edges = segment_left_edges(layout, wrap_boundaries, &text_system);
         let mut segment = 0;
         let mut glyph_origin = point(
             aligned_origin_x(
@@ -786,7 +786,7 @@ fn paint_line(
         }
 
         let last_line_end_x =
-            glyph_origin.x + layout.left_edge() + layout.width - prev_glyph_position.x;
+            glyph_origin.x + segment_left_edges[0] + layout.width - prev_glyph_position.x;
 
         if let Some((mut underline_start, underline_style, underline_range)) =
             current_underline.take()
@@ -842,7 +842,7 @@ fn paint_line_background(
         let mut wraps = wrap_boundaries.iter().peekable();
         let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
         let text_system = cx.text_system().clone();
-        let segment_left_edges = segment_left_edges(layout, wrap_boundaries);
+        let segment_left_edges = segment_left_edges(layout, wrap_boundaries, &text_system);
         let mut segment = 0;
         let mut glyph_origin = point(
             aligned_origin_x(
@@ -937,7 +937,7 @@ fn paint_line_background(
         }
 
         let last_line_end_x =
-            glyph_origin.x + layout.left_edge() + layout.width - prev_glyph_position.x;
+            glyph_origin.x + segment_left_edges[0] + layout.width - prev_glyph_position.x;
 
         if let Some((mut background_origin, background_color)) = current_background.take() {
             if last_line_end_x == background_origin.x {
@@ -1003,16 +1003,32 @@ fn line_paint_bounds(
 
 /// The leftmost glyph position of each wrapped line. Right-to-left runs are laid out
 /// unwrapped in visual order, so a wrapped line's first glyph is not its left edge.
-fn segment_left_edges(layout: &LineLayout, wrap_boundaries: &[WrapBoundary]) -> Vec<Pixels> {
+/// A mark that hangs out to the left of its letter does not move the edge.
+fn segment_left_edges(
+    layout: &LineLayout,
+    wrap_boundaries: &[WrapBoundary],
+    text_system: &TextSystem,
+) -> Vec<Pixels> {
     let mut edges = vec![px(0.); wrap_boundaries.len() + 1];
     let mut started = vec![false; wrap_boundaries.len() + 1];
     let mut segment = 0;
+    let mut previous_index = None;
     for (run_ix, run) in layout.runs.iter().enumerate() {
         for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
             if wrap_boundaries.get(segment) == Some(&WrapBoundary { run_ix, glyph_ix }) {
                 segment += 1;
             }
-            if !started[segment] || glyph.position.x < edges[segment] {
+            let follows_its_letter = previous_index.replace(glyph.index) == Some(glyph.index);
+            // A line laid out from the right has the marks of a letter before it.
+            let precedes_its_letter = run
+                .glyphs
+                .get(glyph_ix + 1)
+                .is_some_and(|next| next.index == glyph.index);
+            if !started[segment]
+                || glyph.position.x < edges[segment]
+                    && !((follows_its_letter || precedes_its_letter)
+                        && text_system.is_mark(run.font_id, glyph.id))
+            {
                 edges[segment] = glyph.position.x;
                 started[segment] = true;
             }
