@@ -75,20 +75,28 @@ impl<'a> Transcripts<'a> {
         self.for_recording(thread_id, recording).await
     }
 
-    /// The transcript of a recording the caller picked from its cache, once Teams still lets the
-    /// user read the meeting chat: the same check `for_meeting_chat` makes by reading it.
+    /// The transcript of the recording announced by the "Recording is ready" event `message_id`
+    /// of the meeting chat, for a recording the caller picked from its cache. The event is read
+    /// from the chat in Teams and the recording link taken from it, never from the caller: only a
+    /// recording of a chat the user can still read is fetched, as with `for_meeting_chat`.
     pub async fn for_chat_recording(
         &self,
         thread_id: &str,
-        recording: Recording,
+        message_id: &str,
     ) -> Result<MeetingTranscript, TranscriptError> {
-        self.visit_message_pages(thread_id, |_| true).await?;
+        let message = ChatListing::new(self.session)
+            .message(thread_id, message_id)
+            .await
+            .map_err(chatsvc_failure)?;
+        let page = graph_event_page(thread_id, &json!({ "messages": [message] }));
+        let recording = recording_with_id(&page, message_id).ok_or(TranscriptError::NoRecording)?;
         self.for_recording(thread_id, recording).await
     }
 
-    /// The transcript of one recording of the meeting chat. Access and transport errors stay
-    /// errors; only a missing transcript is `NoTranscript`.
-    pub async fn for_recording(
+    /// The transcript of one recording read from the meeting chat. Access and transport errors
+    /// stay errors; only a missing transcript is `NoTranscript`. Private: the link must come from
+    /// the chat, never from a caller.
+    async fn for_recording(
         &self,
         thread_id: &str,
         recording: Recording,
@@ -225,29 +233,36 @@ pub(crate) fn chatsvc_failure(error: Error) -> TranscriptError {
 }
 
 pub fn find_recording(messages_json: &Value) -> Option<Recording> {
-    messages_json
-        .get("value")?
-        .as_array()?
-        .iter()
-        .find_map(|message| {
-            let detail = message.get("eventDetail")?;
-            let matches = detail.get("@odata.type").and_then(Value::as_str)
-                == Some(RECORDING_EVENT)
-                && detail.get("callRecordingStatus").and_then(Value::as_str)
-                    == Some(RECORDING_SUCCESS);
-            let url = detail.get("callRecordingUrl").and_then(Value::as_str)?;
-            if !matches || !url.starts_with("https://") {
-                return None;
-            }
-            Some(Recording {
-                url: url.to_owned(),
-                name: detail
-                    .get("callRecordingDisplayName")
-                    .and_then(Value::as_str)
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned),
-            })
-        })
+    event_messages(messages_json)?.find_map(finished_recording)
+}
+
+/// The finished recording announced by the event `message_id`, if it is one.
+fn recording_with_id(messages_json: &Value, message_id: &str) -> Option<Recording> {
+    event_messages(messages_json)?
+        .find(|message| message.get("id").and_then(Value::as_str) == Some(message_id))
+        .and_then(finished_recording)
+}
+
+fn event_messages(messages_json: &Value) -> Option<impl Iterator<Item = &Value>> {
+    Some(messages_json.get("value")?.as_array()?.iter())
+}
+
+fn finished_recording(message: &Value) -> Option<Recording> {
+    let detail = message.get("eventDetail")?;
+    let matches = detail.get("@odata.type").and_then(Value::as_str) == Some(RECORDING_EVENT)
+        && detail.get("callRecordingStatus").and_then(Value::as_str) == Some(RECORDING_SUCCESS);
+    let url = detail.get("callRecordingUrl").and_then(Value::as_str)?;
+    if !matches || !url.starts_with("https://") {
+        return None;
+    }
+    Some(Recording {
+        url: url.to_owned(),
+        name: detail
+            .get("callRecordingDisplayName")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned),
+    })
 }
 
 pub fn find_recording_url(messages_json: &Value) -> Option<String> {
@@ -361,6 +376,17 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn finds_a_recording_by_its_event_in_the_chat_only() {
+        let messages = fixture("messages.json");
+        let recording = recording_with_id(&messages, "1003").unwrap();
+        assert_eq!(Some(recording), find_recording(&messages));
+        // A recording still in chunks, an event that is not a recording, one not in the chat.
+        assert_eq!(recording_with_id(&messages, "1002"), None);
+        assert_eq!(recording_with_id(&messages, "1001"), None);
+        assert_eq!(recording_with_id(&messages, "999"), None);
     }
 
     #[test]

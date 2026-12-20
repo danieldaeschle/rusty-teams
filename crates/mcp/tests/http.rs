@@ -223,6 +223,9 @@ impl TeamsSource for FakeSource {
             // A long occurrence that began more than the reach before the next one.
             meeting_between(15, "Sprint review marathon", (0, 0), (9, 25)),
             meeting_between(15, "Sprint review", (9, 30), (10, 30)),
+            // The next occurrence starts exactly the reach (6 h 30) after this one ends.
+            meeting_on(16, "Sprint review", 9, MEETING_CHAT),
+            meeting_between(16, "Sprint review late", (16, 30), (17, 30)),
         ];
         let too_wide = self.calendar_limit.is_some_and(|limit| end - start > limit);
         Box::pin(async move {
@@ -1361,6 +1364,51 @@ async fn list_meetings_sees_a_neighbour_that_began_before_the_read() {
     assert_eq!(body["meetings"].as_array().unwrap().len(), 1);
     assert_eq!(body["meetings"][0]["title"], "Sprint review");
     assert_eq!(body["meetings"][0]["has_transcript"], false);
+}
+
+#[tokio::test]
+async fn list_meetings_sees_a_neighbour_that_starts_exactly_at_the_reach() {
+    let harness = Harness::start_with(true, true, true).await;
+    store_recordings(
+        &harness.store,
+        // Began at 16:00: six hours after the first occurrence ended, thirty minutes before the
+        // next one starts. Both bounds count, and the occurrence about to start wins.
+        &[recording_event_lasting(
+            MEETING_CHAT,
+            "b0",
+            Utc.with_ymd_and_hms(2026, 10, 16, 16, 10, 0).unwrap(),
+            600,
+        )],
+    );
+    let client = harness.client().await;
+    let owner = |body: &str| {
+        let body: Value = serde_json::from_str(body).unwrap();
+        body["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|meeting| meeting["recording_id"] == "b0")
+            .map(|meeting| meeting["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // The window ends with the first occurrence: the next one starts right after the reach.
+    let (is_error, narrow) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-16T09:00:00Z", "end": "2026-10-16T10:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{narrow}");
+    assert!(owner(&narrow).is_empty(), "{narrow}");
+    // A window with both gives the recording to the same occurrence.
+    let (is_error, wide) = call(
+        &client,
+        "list_meetings",
+        json!({"start": "2026-10-16T00:00:00Z", "end": "2026-10-17T00:00:00Z"}),
+    )
+    .await;
+    assert!(!is_error, "{wide}");
+    assert_eq!(owner(&wide), ["Sprint review late"], "{wide}");
 }
 
 #[tokio::test]

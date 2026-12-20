@@ -1087,8 +1087,12 @@ impl TeamsTools {
         // Neighbouring occurrences of the same chat compete for a recording: an earlier one can
         // own a recording that began before a returned meeting, a later one a recording that
         // began up to the grace period after it ends. The calendar is read that far each way.
+        // One second more: a neighbour at exactly the reach still competes (the matcher's bounds
+        // are inclusive), but the calendar only returns meetings that overlap the read, so one
+        // starting right at its end would be missed and its recording given to this meeting.
         let reach = chrono::Duration::hours(RECORDING_GRACE_HOURS)
-            + chrono::Duration::minutes(RECORDING_EARLY_MINUTES);
+            + chrono::Duration::minutes(RECORDING_EARLY_MINUTES)
+            + chrono::Duration::seconds(1);
         let in_window = |meeting: &Meeting| meeting.start < end && meeting.end > start;
         // The requested window stays the fallback: if the wider read fails, the meetings are
         // still listed, unchecked (null).

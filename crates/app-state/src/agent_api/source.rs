@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use chatsvc::{Attendee, Calendar, NewEvent, Recording, Repeat, ShowAs, Transcripts};
+use chatsvc::{Attendee, Calendar, NewEvent, Repeat, ShowAs, Transcripts};
 use chrono::{DateTime, Utc};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingDraft, MessageExtras,
@@ -254,13 +254,7 @@ impl TeamsSource for AppSource {
         Box::pin(async move {
             let engine = self.engine()?;
             let transcript = Transcripts::new(engine.remote().session())
-                .for_chat_recording(
-                    meeting_chat_id,
-                    Recording {
-                        url: recording.url,
-                        name: recording.name,
-                    },
-                )
+                .for_chat_recording(meeting_chat_id, &recording.message_id)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
             Ok(meeting_transcript(transcript))
