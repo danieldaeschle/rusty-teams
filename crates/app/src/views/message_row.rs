@@ -16,7 +16,7 @@ use super::jumbo_emoji::jumbo_row;
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{AppearKind, appear};
-use super::profile_card::opens_profile;
+use super::profile_card::{opens_profile, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
@@ -25,6 +25,7 @@ use super::toolbar_placement::{HoverChange, TimelineBounds, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
+use crate::app_state::AppState;
 use crate::card_state::BotIdentity;
 use crate::data::Directory;
 use crate::i18n::tr;
@@ -890,12 +891,13 @@ fn display_author(row: &MessageRow, directory: &Directory) -> String {
 fn left_row(
     row: &MessageRow,
     index: usize,
-    directory: &Directory,
+    app: &Entity<AppState>,
     bot: Option<&BotIdentity>,
     delivery: DeliveryActions,
     mut extras: BubbleExtras,
     cx: &App,
 ) -> Div {
+    let directory = &app.read(cx).directory;
     let own = row.own;
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
@@ -959,8 +961,9 @@ fn left_row(
         .gap(px(AVATAR_GAP))
         .items_start()
         .child(
-            opens_profile(
+            opens_profile_on_avatar(
                 div().id(ElementId::Name(format!("author-avatar-{index}").into())),
+                app,
                 profile_user.filter(|_| first),
             )
             .w(px(AVATAR_SIZE))
@@ -1010,9 +1013,10 @@ pub fn render_message_row(
     row: &MessageRow,
     index: usize,
     actions: RowActions,
-    directory: &Directory,
+    app: &Entity<AppState>,
     cx: &App,
 ) -> AnyElement {
+    let directory = &app.read(cx).directory;
     if let Some(call) = &row.call {
         let selecting = actions.select.is_some();
         let card = call_card_row(row, call, index, directory, actions.call);
@@ -1083,7 +1087,7 @@ pub fn render_message_row(
     let body = if right_aligned {
         own_row(row, index, directory, delivery, extras, cx)
     } else {
-        left_row(row, index, directory, bot.as_ref(), delivery, extras, cx)
+        left_row(row, index, app, bot.as_ref(), delivery, extras, cx)
     };
     let body = match appear_kind.filter(|_| !cx.reduce_motion()) {
         Some(kind) => appear(body, &row.key, kind).into_any_element(),

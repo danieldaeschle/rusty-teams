@@ -10,7 +10,7 @@ use super::super::group_name::group_name_button;
 use super::super::group_picture::{
     BUTTON_TOOLTIP as PICTURE_TOOLTIP, GROUP_PICTURE_BUTTON, open_group_picture_dialog,
 };
-use super::super::profile_card::opens_profile;
+use super::super::profile_card::opens_profile_on_avatar;
 use super::super::widgets::icon;
 use super::header_fit::{HeaderFit, TITLE_EXTRAS_GAP};
 use crate::app_state::Selection;
@@ -142,9 +142,13 @@ impl ConversationView {
                             None => avatar,
                         };
                         lead = Some(
-                            opens_profile(div().id("header-avatar").flex_none(), user_id)
-                                .child(avatar)
-                                .into_any_element(),
+                            opens_profile_on_avatar(
+                                div().id("header-avatar").flex_none(),
+                                &self.app,
+                                user_id,
+                            )
+                            .child(avatar)
+                            .into_any_element(),
                         );
                         subline = match (user_id, presence) {
                             (Some(id), Some(presence)) => {

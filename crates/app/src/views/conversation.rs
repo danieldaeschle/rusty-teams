@@ -1292,7 +1292,8 @@ impl ConversationView {
                 &face.name,
                 AVATAR_SIZE,
             ),
-            _ => member_stack(&app.directory, &faces, faces.len(), true).into_any_element(),
+            _ => member_stack(&app.directory, &self.app, &faces, faces.len(), true)
+                .into_any_element(),
         };
         Some(
             h_flex()
@@ -1998,8 +1999,7 @@ impl Render for ConversationView {
                         {
                             env.request_author_presence(message, cx);
                         }
-                        let state = env.app.read(cx);
-                        render_message_row(message, index, actions, &state.directory, cx)
+                        render_message_row(message, index, actions, &env.app, cx)
                     }
                     Some(Row::Post(post)) => {
                         let actions = env.post_actions(post, window, cx);

@@ -19,6 +19,7 @@ use teams_core::substrate_search::{
 use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 
 use super::avatar::{person_avatar, spec_avatar, team_avatar};
+use super::profile_card::previews_profile;
 use super::switcher_server::{
     PersonResult, merge_messages, people_results, server_message_results,
 };
@@ -725,12 +726,21 @@ impl Render for Switcher {
                     .cursor_pointer()
                     .when(index == highlighted, |row| row.bg(theme::popup_hover()))
                     .hover(|row| row.bg(theme::popup_hover()))
-                    .child(person_avatar(
-                        directory,
-                        Some(&person.user_id),
-                        &person.name,
-                        28.,
-                    ))
+                    .child(
+                        previews_profile(
+                            div()
+                                .id(format!("switch-person-avatar-{}", person.user_id))
+                                .flex_none(),
+                            &self.app,
+                            &person.user_id,
+                        )
+                        .child(person_avatar(
+                            directory,
+                            Some(&person.user_id),
+                            &person.name,
+                            28.,
+                        )),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
