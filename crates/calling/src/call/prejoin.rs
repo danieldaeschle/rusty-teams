@@ -60,7 +60,7 @@ impl PreviewRoster {
             if sequence.is_none() {
                 self.roster = Roster::default();
             }
-            self.roster.apply_snapshot(body);
+            self.roster.apply_preview_snapshot(body);
             self.snapshot_sequence = sequence.or(self.snapshot_sequence);
             // A delayed full list can fill gaps between member deltas, but
             // cannot replace a newer headcount that had no complete list.

@@ -10,17 +10,7 @@ const MEETING_PROPERTY: &str = "meeting";
 const ACTIVE_STATUS: &str = "Active";
 const MILLISECOND_EPOCH_FLOOR: i64 = 1_000_000_000_000;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LiveAttendance {
-    pub count: usize,
-    pub people: Vec<LiveAttendee>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LiveAttendee {
-    pub user_id: Option<String>,
-    pub name: String,
-}
+pub use crate::call::prejoin::{Attendance as LiveAttendance, Attendee as LiveAttendee};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveMeeting {

@@ -16,10 +16,11 @@ use super::avatar::person_avatar;
 use super::call_extras::{CameraMenu, background_items, quality_items};
 use super::call_view::{device_items, round_control};
 use crate::app_state::AppState;
+use crate::call::prejoin::PrejoinMic;
 use crate::call::{
     AudioChoice, BackgroundPick, CallModel, CameraPreview, JoinOptions, PendingJoin,
 };
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_with};
 use crate::theme;
 
 const CONTENT_WIDTH: f32 = 560.;
@@ -419,14 +420,13 @@ impl PrejoinView {
                 self.input.clone(),
                 self.output.clone(),
             );
-            state.confirm_prejoin(self.pending_id, options, cx)
+            state.confirm_prejoin(self.pending_id, options, self.mic, cx)
         });
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.app.update(cx, |state, cx| {
-            state.cancel_pending_join(self.pending_id, cx)
-        });
+        self.app
+            .update(cx, |state, cx| state.cancel_prejoin(self.pending_id, cx));
     }
 
     fn preview_status(&self) -> String {

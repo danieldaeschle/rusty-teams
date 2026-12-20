@@ -151,10 +151,10 @@ impl Roster {
         if body["type"] == "MultiPartyEndpoint" {
             return self.apply_snapshot(body);
         }
-        self.apply_update(body)
+        self.apply_update(body, false)
     }
 
-    fn apply_update(&mut self, body: &Value) -> bool {
+    fn apply_update(&mut self, body: &Value, infer_active: bool) -> bool {
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
         if let Some(count) = body["participantCounts"]["lobbyParticipants"].as_u64() {
@@ -166,6 +166,9 @@ impl Roster {
         for (mri, participant) in participants {
             let state = participant["state"].as_str().or_else(|| {
                 let endpoints = participant["endpoints"].as_object()?;
+                if infer_active {
+                    return Some(ACTIVE);
+                }
                 // Full endpoint rosters need not carry the Delta membership
                 // state. Do not turn preview subscribers into live tiles.
                 if body["type"] != "MultiPartyEndpoint" {
@@ -234,17 +237,14 @@ impl Roster {
         self.members != before || self.lobby_count != old_lobby_count
     }
 
-    pub(crate) fn stale_snapshot(&self, snapshot: &Value) -> bool {
-        snapshot["sequenceNumber"]
-            .as_u64()
-            .zip(self.snapshot_sequence)
-            .is_some_and(|(seq, floor)| seq < floor)
+    /// A conversation answer lists everyone present; deltas only ever name who changed.
+    pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
+        self.apply_full(snapshot, false)
     }
 
-    pub(crate) fn advances_snapshot(&self, snapshot: &Value) -> bool {
-        snapshot["sequenceNumber"]
-            .as_u64()
-            .is_some_and(|seq| self.snapshot_sequence.is_none_or(|floor| seq > floor))
+    pub(crate) fn apply_preview_snapshot(&mut self, snapshot: &Value) {
+        // The preview also tracks subscribers for headcount exclusions.
+        self.apply_full(snapshot, snapshot["type"] == "MultiPartyEndpoint");
     }
 
     pub(crate) fn retain_preview_members(&mut self, keep: impl Fn(&Member) -> bool) {
@@ -261,14 +261,26 @@ impl Roster {
         });
     }
 
-    /// A conversation answer lists everyone present; deltas only ever name who changed.
-    pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
+    pub(crate) fn stale_snapshot(&self, snapshot: &Value) -> bool {
+        snapshot["sequenceNumber"]
+            .as_u64()
+            .zip(self.snapshot_sequence)
+            .is_some_and(|(seq, floor)| seq < floor)
+    }
+
+    pub(crate) fn advances_snapshot(&self, snapshot: &Value) -> bool {
+        snapshot["sequenceNumber"]
+            .as_u64()
+            .is_some_and(|seq| self.snapshot_sequence.is_none_or(|floor| seq > floor))
+    }
+
+    fn apply_full(&mut self, snapshot: &Value, infer_active: bool) -> bool {
         if self.stale_snapshot(snapshot) {
             return false;
         }
         let before = self.members.clone();
         let old_lobby_count = self.lobby_count;
-        self.apply_update(snapshot);
+        self.apply_update(snapshot, infer_active);
         if let (Some(sequence), Some(listed)) = (
             snapshot["sequenceNumber"].as_u64(),
             snapshot["participants"].as_object(),
@@ -506,17 +518,17 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         && endpoints
             .iter()
             .any(|endpoint| endpoint.get("lobby").is_some());
+    // A roster-only subscriber can have an endpoint without a call. A reduced
+    // roster can also omit endpoint information altogether.
+    let joined = if participant.get("endpoints").is_none() {
+        previous.is_none_or(|member| member.joined)
+    } else {
+        in_call.iter().any(|endpoint| live_endpoint(endpoint))
+    };
     let muted = if participant.get("endpoints").is_none() {
         previous.is_some_and(|member| member.muted)
     } else {
         !in_call.is_empty() && in_call.iter().all(|endpoint| endpoint_muted(endpoint))
-    };
-    let server_muted = if participant.get("endpoints").is_none() {
-        previous.is_some_and(|member| member.server_muted)
-    } else {
-        in_call
-            .iter()
-            .any(|endpoint| endpoint_server_muted(endpoint))
     };
     // Teams checks the first unmapped endpoint, not the mute flag or the
     // participant's membership state. Reduced updates can omit endpoints.
@@ -539,6 +551,13 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
                             .iter()
                             .all(|stream| stream["direction"] == "inactive")
                 })
+    };
+    let server_muted = if participant.get("endpoints").is_none() {
+        previous.is_some_and(|member| member.server_muted)
+    } else {
+        in_call
+            .iter()
+            .any(|endpoint| endpoint_server_muted(endpoint))
     };
     let audio_sources = in_call
         .iter()
@@ -806,6 +825,7 @@ mod tests {
         assert!(roster.entries()[0].on_hold);
         assert!(!roster.entries()[0].has_video);
         assert_eq!(roster.members()[0].mri, "ana");
+        assert!(roster.members()[0].joined);
         roster.apply(&delta(json!({"ana": {"version": 3, "state": "active"}})));
         assert!(roster.entries()[0].on_hold);
 
