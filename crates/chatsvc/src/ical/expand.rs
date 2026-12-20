@@ -443,7 +443,8 @@ mod tests {
         // 02:30 on 25 Oct is 00:30Z (CEST), before UNTIL 01:00Z, though 01:00Z is 02:00 CET.
         let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20261024T023000\nDTEND;TZID=Europe/Berlin:20261024T030000\nRRULE:FREQ=DAILY;UNTIL=20261025T010000Z\nEND:VEVENT\n";
         let master = &parse_calendar(ics)[0];
-        let starts = occurrence_starts(master, utc(2026, 10, 20, 0, 0), utc(2026, 11, 1, 0, 0));
+        let starts =
+            occurrence_starts(master, &[], utc(2026, 10, 20, 0, 0), utc(2026, 11, 1, 0, 0));
         assert_eq!(
             starts,
             vec![utc(2026, 10, 24, 0, 30), utc(2026, 10, 25, 0, 30)]
@@ -454,7 +455,12 @@ mod tests {
     fn a_frequent_zoned_series_fills_the_window() {
         let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20260101T000000\nDTEND;TZID=Europe/Berlin:20260101T000100\nRRULE:FREQ=MINUTELY\nEND:VEVENT\n";
         let master = &parse_calendar(ics)[0];
-        let starts = occurrence_starts(master, utc(2026, 6, 10, 12, 0), utc(2026, 6, 10, 13, 0));
+        let starts = occurrence_starts(
+            master,
+            &[],
+            utc(2026, 6, 10, 12, 0),
+            utc(2026, 6, 10, 13, 0),
+        );
         assert_eq!(starts.len(), 60);
         assert_eq!(starts[0], utc(2026, 6, 10, 12, 0));
     }
@@ -464,7 +470,7 @@ mod tests {
         let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20260101T000000\nDTEND;TZID=Europe/Berlin:20260101T000100\nRRULE:FREQ=MINUTELY\nEND:VEVENT\n";
         let master = &parse_calendar(ics)[0];
         // 00:00Z to 09:00Z on 29 March: 540 distinct minutes, more than the cap.
-        let starts = occurrence_starts(master, utc(2026, 3, 29, 0, 0), utc(2026, 3, 29, 9, 0));
+        let starts = occurrence_starts(master, &[], utc(2026, 3, 29, 0, 0), utc(2026, 3, 29, 9, 0));
         assert_eq!(starts.len(), 512);
         assert!(starts.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(starts[511], utc(2026, 3, 29, 8, 31));
@@ -476,7 +482,12 @@ mod tests {
         // before the jump (-10:00), so it lands at 20:00Z inside the window.
         let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Pacific/Apia:20111223T100000\nDTEND;TZID=Pacific/Apia:20111223T110000\nRRULE:FREQ=WEEKLY;BYDAY=FR\nEND:VEVENT\n";
         let master = &parse_calendar(ics)[0];
-        let starts = occurrence_starts(master, utc(2011, 12, 30, 18, 0), utc(2011, 12, 31, 0, 0));
+        let starts = occurrence_starts(
+            master,
+            &[],
+            utc(2011, 12, 30, 18, 0),
+            utc(2011, 12, 31, 0, 0),
+        );
         assert_eq!(starts, vec![utc(2011, 12, 30, 20, 0)]);
     }
 
@@ -488,6 +499,7 @@ mod tests {
         // 2 January one, so neither belongs to it.
         let starts = occurrence_starts(
             master,
+            &[],
             utc(2026, 1, 2, 9, 0) + Duration::seconds(1),
             utc(2026, 1, 6, 9, 0),
         );
@@ -506,7 +518,7 @@ mod tests {
         let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\nDTEND:20260101T093000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
         let master = &parse_calendar(ics)[0];
         let end = utc(2026, 1, 6, 9, 0) + Duration::milliseconds(500);
-        let starts = occurrence_starts(master, utc(2026, 1, 5, 12, 0), end);
+        let starts = occurrence_starts(master, &[], utc(2026, 1, 5, 12, 0), end);
         assert_eq!(starts, vec![utc(2026, 1, 6, 9, 0)]);
     }
 
@@ -516,7 +528,7 @@ mod tests {
         // starts and ends on +01, so the +00 weeks lie only inside it.
         let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Africa/Casablanca:20260201T120000\nDTEND;TZID=Africa/Casablanca:20260201T130000\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
         let master = &parse_calendar(ics)[0];
-        let starts = occurrence_starts(master, utc(2026, 2, 14, 0, 0), utc(2026, 3, 25, 0, 0));
+        let starts = occurrence_starts(master, &[], utc(2026, 2, 14, 0, 0), utc(2026, 3, 25, 0, 0));
         assert_eq!(starts.len(), 39);
         assert_eq!(starts[0], utc(2026, 2, 14, 11, 0));
         assert_eq!(starts[1], utc(2026, 2, 15, 12, 0));
