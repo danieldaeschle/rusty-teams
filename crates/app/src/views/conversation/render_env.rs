@@ -50,8 +50,14 @@ fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
 }
 
 impl RenderEnv {
+    fn show_own_sender(&self, cx: &App) -> bool {
+        self.app.read(cx).account_chat_settings().message_density
+            == teams_core::MessageDensity::Compact
+    }
+
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
-        let senders: Vec<String> = (!message.own && !message.series.has_prev)
+        let show_own = self.show_own_sender(cx);
+        let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
             .then(|| message.avatar_id())
             .flatten()
             .into_iter()
@@ -436,8 +442,7 @@ impl RenderEnv {
             call: self.call_actions(message, cx),
             reaction_proposal,
             undo_delete: self.undo_delete_action(message, is_real, view, cx),
-            compact: self.app.read(cx).account_chat_settings().message_density
-                == teams_core::MessageDensity::Compact,
+            compact: self.show_own_sender(cx),
             appear: self.appearing.get(&message.key).copied(),
         }
     }
@@ -561,7 +566,12 @@ impl RenderEnv {
     }
 
     pub(super) fn request_author_presence(&self, message: &MessageRow, cx: &mut App) {
-        let Some(sender_id) = message.sender_id.clone().filter(|_| !message.own) else {
+        let show_own = self.show_own_sender(cx);
+        let Some(sender_id) = message
+            .sender_id
+            .clone()
+            .filter(|_| !message.own || show_own)
+        else {
             return;
         };
         let app = self.app.clone();
