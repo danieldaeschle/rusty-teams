@@ -36,10 +36,7 @@ pub fn pending_row(
         application_id: None,
         created_at,
         series: Series::default(),
-        time: created_at
-            .with_timezone(&Local)
-            .format(app_base::format::clock_format())
-            .to_string(),
+        time: app_base::format::clock_label(&created_at.with_timezone(&Local)),
         day_header: None,
         blocks: pending_blocks(outgoing),
         jumbo: (outgoing.reply.is_none()

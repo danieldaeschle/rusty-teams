@@ -115,7 +115,18 @@ fn match_os_locale(os_tag: &str, locales: &[&'static str]) -> &'static str {
             break;
         }
     }
-    let language = tag.split('-').next().unwrap_or(tag.as_str());
+    let mut parts = tag.split('-');
+    let language = parts.next().unwrap_or_default();
+    // The first regional catalog is zh-CN, even for a Traditional Chinese OS.
+    if language == "zh" {
+        let preferred = match parts.next() {
+            Some("hant" | "hk" | "mo" | "tw") => "zh-TW",
+            _ => "zh-CN",
+        };
+        if locales.contains(&preferred) {
+            return preferred;
+        }
+    }
     let regional = format!("{language}-");
     if let Some(code) = locales
         .iter()
@@ -495,10 +506,18 @@ mod tests {
         assert!(missing.is_empty(), "keys missing from en.yml: {missing:#?}");
     }
 
+    /// Languages that still lack keys, which then show in English. Every other language has
+    /// every key of `en.yml`, so a change that adds a key translates it into each of them. Once
+    /// a language here is complete, the test below asks to take it off, and it stays complete.
+    const PARTIAL_LOCALES: [&str; 4] = ["es", "ja", "nl", "pt-BR"];
+
     #[test]
-    fn locale_files_share_placeholders_and_german_and_french_are_complete() {
+    fn locale_files_share_placeholders_and_complete_languages_stay_complete() {
         let catalogs = catalogs();
         let english = &catalogs["en"];
+        for code in PARTIAL_LOCALES {
+            assert!(catalogs.contains_key(code), "no locale file for {code}");
+        }
         for (code, keys) in &catalogs {
             if code == "en" {
                 continue;
@@ -508,12 +527,20 @@ mod tests {
                 .filter(|key| !english.contains_key(*key))
                 .collect();
             assert!(extra.is_empty(), "{code} has unknown keys: {extra:?}");
-            if code == "de" || code == "fr" {
-                let missing: Vec<_> = english
-                    .keys()
-                    .filter(|key| !keys.contains_key(*key))
-                    .collect();
-                assert!(missing.is_empty(), "{code} is missing keys: {missing:?}");
+            let missing: Vec<_> = english
+                .keys()
+                .filter(|key| !keys.contains_key(*key))
+                .collect();
+            if PARTIAL_LOCALES.contains(&code.as_str()) {
+                assert!(
+                    !missing.is_empty(),
+                    "{code} has every key now: take it off PARTIAL_LOCALES so it stays complete"
+                );
+            } else {
+                assert!(
+                    missing.is_empty(),
+                    "{code} is missing keys, add them to locales/{code}.yml: {missing:#?}"
+                );
             }
             if code == "de" || code.starts_with("de-") {
                 let sharp_s: Vec<_> = keys
@@ -629,6 +656,17 @@ mod tests {
             effective_locale_for(LocalePreference::Auto, "zh-Hans-CN", &chinese),
             "zh-Hans"
         );
+    }
+
+    #[test]
+    fn auto_keeps_the_chinese_script_with_regional_catalogs() {
+        let locales = ["en", "zh-CN", "zh-TW"];
+        for tag in ["zh-CN", "zh-Hans", "zh-Hans-TW", "zh-SG", "zh"] {
+            assert_eq!(match_os_locale(tag, &locales), "zh-CN", "{tag}");
+        }
+        for tag in ["zh-TW", "zh-Hant", "zh_Hant_TW", "zh-HK", "zh-MO"] {
+            assert_eq!(match_os_locale(tag, &locales), "zh-TW", "{tag}");
+        }
     }
 
     #[test]

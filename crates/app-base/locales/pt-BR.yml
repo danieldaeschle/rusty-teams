@@ -346,6 +346,7 @@ quit:
   always_ask: Sempre perguntar antes de sair
   hang_up_and_quit: Desligar e sair
 tray:
+  back_to_meeting: Voltar à reunião
   open: Abrir
   quit: Sair
   do_not_disturb: Não perturbe
@@ -502,6 +503,7 @@ calls:
     audio_off_meeting: O áudio está desativado para esta reunião
     no_camera: Nenhuma câmera encontrada
     sharing_when_connected: O compartilhamento começa quando a chamada estiver conectada
+    no_share_sources: Não há telas ou janelas disponíveis para compartilhar
     no_windows: Nenhuma janela encontrada
     lobby_waiting: Aguardando na sala de espera...
     include_computer_sound: Incluir som do computador
@@ -865,3 +867,5 @@ text_viewer:
   failed: "Não foi possível carregar o arquivo: %{detail}"
 shared_tab:
   copy_links: "Copiar links (%{count})"
+attachments:
+  files_external: Não é possível enviar arquivos em chats com pessoas de fora da sua organização.

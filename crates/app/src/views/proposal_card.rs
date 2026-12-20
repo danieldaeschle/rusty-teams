@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
@@ -186,14 +187,12 @@ fn slim_bar(selector: &'static str, text: String) -> Div {
 }
 
 pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> Div {
-    let until = until
-        .with_timezone(&chrono::Local)
-        .format(crate::format::clock_format());
+    let until = crate::format::clock_label(&until.with_timezone(&chrono::Local));
     slim_bar(
         FREE_WRITING_BAR,
         tr_with(
             "proposal.free_writing",
-            &[("agent", agent), ("time", &until.to_string())],
+            &[("agent", agent), ("time", &until)],
         ),
     )
     .child(card_button(
@@ -459,12 +458,7 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
                 "proposal.outdated",
                 &[
                     ("agent", &agent),
-                    (
-                        "time",
-                        &answered_at
-                            .format(crate::format::clock_format())
-                            .to_string(),
-                    ),
+                    ("time", &crate::format::clock_label(answered_at)),
                 ],
             ),
             theme::text_muted(),
@@ -535,7 +529,7 @@ pub fn render(
             .border_color(theme::border_strong())
             .text_size(px(12.))
             .text_color(theme::text_muted())
-            .child(quote)
+            .child(emoji_text(quote))
     });
     let subject = entry.proposal.subject.clone().map(|subject| {
         div()

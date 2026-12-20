@@ -23,11 +23,7 @@ pub struct HeldRevision {
 
 impl PendingWakeup {
     fn step(&self) -> String {
-        let time = self
-            .due_at
-            .with_timezone(&Local)
-            .format(app_base::format::clock_format())
-            .to_string();
+        let time = app_base::format::clock_label(&self.due_at.with_timezone(&Local));
         tr_with(
             "agent_run.wakes_up",
             &[("time", time.as_str()), ("reason", self.reason.as_str())],

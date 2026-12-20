@@ -12,6 +12,7 @@ const ROUNDS: usize = 8;
 
 pub async fn run_chat(
     profile: agents::AgentProfile,
+    session_id: String,
     prompt: String,
     endpoint: Option<McpEndpoint>,
     events: mpsc::UnboundedSender<RunUpdate>,
@@ -59,7 +60,7 @@ pub async fn run_chat(
                 stop_armed = false;
                 continue;
             }
-            turn = next_turn(&profile, SYSTEM, &messages, &specs) => turn,
+            turn = next_turn(&profile, SYSTEM, &messages, &specs, Some(&session_id)) => turn,
         };
         match turn {
             Err(message) => return failed(message),

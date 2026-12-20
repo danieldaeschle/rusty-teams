@@ -8,7 +8,7 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 209] = symbols![
+const SYMBOLS: [(&str, &[u8]); 210] = symbols![
     "account_circle",
     "add",
     "alarm",
@@ -128,6 +128,7 @@ const SYMBOLS: [(&str, &[u8]); 209] = symbols![
     "logout",
     "mail",
     "match_case",
+    "meeting_live",
     "menu_book",
     "mic",
     "mic_off",

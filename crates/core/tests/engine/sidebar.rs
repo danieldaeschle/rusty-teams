@@ -1125,6 +1125,33 @@ async fn a_read_chat_has_no_first_unread_message() {
     engine.fetch_newer(CHAT).await.unwrap();
     assert!(engine.first_unread_message_id(CHAT).is_none());
 }
+
+#[tokio::test]
+async fn reading_a_chat_stores_the_time_its_receipt_sends() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(vec![
+        message(1, 5, "<p>old</p>"),
+        message(2, 7, "<p>new</p>"),
+    ]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine.refresh_sidebar().await.unwrap();
+
+    engine.mark_read(CHAT).await.unwrap();
+
+    let newest = base() + Duration::minutes(7);
+    let calls = fake.calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with(&format!(
+            "read horizon {CHAT} {};",
+            newest.timestamp_millis()
+        ))),
+        "{calls:?}"
+    );
+    let chat = engine.store().chat(CHAT).unwrap().unwrap();
+    assert_eq!(chat.last_read_at, Some(newest));
+}
+
 #[tokio::test]
 async fn mark_unread_from_a_message_backs_up_one_millisecond() {
     let fake = Arc::new(Fake::default());
@@ -1135,4 +1162,63 @@ async fn mark_unread_from_a_message_backs_up_one_millisecond() {
         "read bookmark {CHAT} {};",
         created_at.timestamp_millis() - 1
     )));
+}
+
+fn guest_listing() -> Vec<chatsvc::ListedTeam> {
+    vec![chatsvc::ListedTeam {
+        id: "group-1".to_owned(),
+        name: "Host team".to_owned(),
+        channels: vec![
+            chatsvc::ListedChannel {
+                id: "19:general@thread.tacv2".to_owned(),
+                name: "General".to_owned(),
+                membership_type: "standard".to_owned(),
+            },
+            chatsvc::ListedChannel {
+                id: "19:design@thread.tacv2".to_owned(),
+                name: "Design".to_owned(),
+                membership_type: "shared".to_owned(),
+            },
+        ],
+    }]
+}
+
+fn folders_with_listing() -> Arc<FakeFolders> {
+    let mut folders = Arc::into_inner(FakeFolders::new()).unwrap();
+    folders.listing = guest_listing();
+    Arc::new(folders)
+}
+
+#[tokio::test]
+async fn a_guest_refused_by_graph_gets_the_teams_teams_lists() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams_status.lock().unwrap() = Some(403);
+    let engine =
+        engine_with(&fake, SyncConfig::default()).with_folder_source(folders_with_listing());
+
+    let summary = engine.refresh_sidebar().await.unwrap();
+    assert_eq!(
+        (summary.teams, summary.channels, summary.failed_teams),
+        (1, 2, 0)
+    );
+    let sidebar = engine.sidebar().unwrap();
+    assert_eq!(sidebar.teams[0].team.name, "Host team");
+    let channels: Vec<&str> = sidebar.teams[0]
+        .channels
+        .iter()
+        .map(|channel| channel.name.as_str())
+        .collect();
+    assert_eq!(channels, ["General", "Design"]);
+}
+
+#[tokio::test]
+async fn other_team_failures_do_not_switch_to_the_teams_listing() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams_status.lock().unwrap() = Some(500);
+    let engine =
+        engine_with(&fake, SyncConfig::default()).with_folder_source(folders_with_listing());
+
+    let summary = engine.refresh_sidebar().await.unwrap();
+    assert_eq!((summary.teams, summary.channels), (0, 0));
+    assert!(engine.sidebar().unwrap().teams.is_empty());
 }

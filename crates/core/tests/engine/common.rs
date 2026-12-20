@@ -84,6 +84,8 @@ pub(crate) struct Fake {
     pub(crate) lagging_message: Mutex<Option<(usize, Message)>>,
     pub(crate) channel_pages: Mutex<Vec<Vec<Message>>>,
     pub(crate) teams: Mutex<Vec<Team>>,
+    /// `/me/joinedTeams` answers with this HTTP status, as Graph does for some guests (403).
+    pub(crate) teams_status: Mutex<Option<u16>>,
     pub(crate) failing_team: Mutex<Option<String>>,
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
@@ -129,6 +131,8 @@ pub(crate) struct Fake {
     pub(crate) thread_activities: Mutex<Vec<chatsvc::ThreadActivity>>,
     pub(crate) apps: Mutex<Vec<chatsvc::ChatApp>>,
     pub(crate) app_calls: Mutex<usize>,
+    pub(crate) user_apps: Mutex<Vec<chatsvc::ChatApp>>,
+    pub(crate) user_app_calls: Mutex<usize>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
     pub(crate) invokes: Mutex<Vec<chatsvc::InvokeRequest>>,
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
@@ -307,6 +311,14 @@ impl Remote for Handle {
 
     async fn joined_teams(&self) -> Result<Vec<Team>> {
         *self.team_calls.lock().unwrap() += 1;
+        if let Some(status) = *self.teams_status.lock().unwrap() {
+            return Err(graph::Error::Session(session::Error::api(
+                status,
+                "https://graph.microsoft.com/v1.0/me/joinedTeams",
+                json!({"error": {"message": "Forbidden"}}),
+            ))
+            .into());
+        }
         Ok(self.teams.lock().unwrap().clone())
     }
 
@@ -1139,6 +1151,11 @@ impl Remote for Handle {
     async fn chat_apps(&self, _chat_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
         *self.app_calls.lock().unwrap() += 1;
         Ok(self.apps.lock().unwrap().clone())
+    }
+
+    async fn user_apps(&self) -> Result<Vec<chatsvc::ChatApp>> {
+        *self.user_app_calls.lock().unwrap() += 1;
+        Ok(self.user_apps.lock().unwrap().clone())
     }
 
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<chatsvc::BotProfile>> {

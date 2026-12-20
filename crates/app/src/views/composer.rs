@@ -243,6 +243,7 @@ pub struct Composer {
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
     composer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    extra_input_width: Rc<Cell<Pixels>>,
     tray: AttachmentTray,
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
@@ -404,6 +405,7 @@ impl Composer {
             mouse_selecting: false,
             link_editor: None,
             composer_bounds: Rc::new(Cell::new(None)),
+            extra_input_width: Rc::new(Cell::new(px(0.))),
             tray: AttachmentTray::default(),
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
@@ -1339,6 +1341,10 @@ impl Composer {
 
     pub fn submit_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.scheduling.is_some() && self.scheduling_for == self.conversation_id {
+            return;
+        }
+        if self.files_refused(cx) && self.drop_refused_files(cx) {
+            cx.notify();
             return;
         }
         let was_editing = self.editing.is_some();

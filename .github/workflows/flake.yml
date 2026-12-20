@@ -117,4 +117,4 @@ jobs:
           commit-message: "build(nix): move libwebrtc to ${{ steps.tag.outputs.tag }}"
           title: "build(nix): move libwebrtc to ${{ steps.tag.outputs.tag }}"
           body: |
-            vendor/webrtc-sys now downloads libwebrtc `${{ steps.tag.outputs.tag }}` (WEBRTC_TAG of the webrtc-sys-build version in Cargo.lock). This moves the flake's libwebrtc inputs to the same release and relocks them.
+            vendor/webrtc-sys now downloads libwebrtc `${{ steps.tag.outputs.tag }}` (WEBRTC_TAG in vendor/webrtc-sys-build). This moves the flake's libwebrtc inputs to the same release and relocks them.

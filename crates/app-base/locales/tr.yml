@@ -121,6 +121,7 @@ settings:
     theme: TEMA
     appearance_and_sound: GÖRÜNÜM VE SES
     sound: SES
+    spellcheck: "YAZIM DENETİMİ"
     access: ERİŞİM
     audio_devices: SES CİHAZLARI
     camera: KAMERA
@@ -239,6 +240,7 @@ settings:
     ask_where_to_save_detail: İndirdiğiniz her dosya için bir kaydetme penceresi gösterir. Kapalıyken İndirilenler klasörünüze kaydeder
     sign_in_browser: Teams oturum tarayıcısı
     sign_in_browser_detail: Teams bu tarayıcının kendi profilinde çalışır ve oturum açtıktan sonra gizlenir. Otomatik, varsayılan tarayıcınız Chromium veya Firefox tabanlıysa onu kullanır. Değiştirmek uygulamayı yeniden başlatır.
+    sign_in_browser_port_note: "Bu tarayıcı yerel bir hata ayıklama bağlantı noktasını açık tutar. Bu bilgisayardaki diğer programlar bu bağlantı noktasını kullanarak Teams oturumunuzu denetleyebilir. Chromium tabanlı bir tarayıcı kullanarak bunu önleyebilirsiniz."
     sign_in_browser_automatic: Otomatik
     external_browser: Bağlantıları ve Google oturum açmayı şununla aç
     external_browser_detail: Teams oturum tarayıcısını değiştirmez.
@@ -253,7 +255,22 @@ settings:
     behavior_auto: Tüm iletileri otomatik çevir
     behavior_never: Hiçbir zaman çevirme
     never_translate: Bu dillerdeki iletileri hiçbir zaman çevirme
+    spellcheck: "Yazım denetimi"
+    spellcheck_detail: "Yazma kutusunda yanlış yazılan sözcüklerin altını çiz"
+    spellcheck_languages: "Diller"
+    spellcheck_languages_detail: "Sistemde bulunmayan sözlükler GitHub'dan (wooorm/dictionaries) indirilir."
+    spellcheck_download_failed: "İndirilemeyen diller: %{languages}"
+    spellcheck_downloading: "%{language} (indiriliyor...)"
   notifications:
+    weekly_pause: "Haftalık duraklatma"
+    pause_detail: "Bu cihazdaki bildirimleri seçtiğiniz yerel saatlerde duraklatın."
+    pause_days: "Duraklatmanın başlayacağı günler"
+    pause_start: "Başlangıç saati"
+    pause_end: "Bitiş saati"
+    next_day: "Ertesi gün sona erer"
+    scheduled_now: "Zamanlamaya göre duraklatıldı"
+    end_manual: "Elle başlatılan duraklatmayı bitir"
+    schedule_error: "Haftalık duraklatma kaydedilemedi."
     flash_taskbar: Bildirim geldiğinde görev çubuğunu yanıp söndür
     flash_taskbar_detail: Yeni iletilerde, pencereyi açana kadar
     play_sounds: Bildirimlerle birlikte ses çal
@@ -282,12 +299,19 @@ settings:
   appearance:
     color_scheme: Renk şeması
     color_scheme_detail: Rusty Teams için kullanılacak renkler
+    color_scheme_detail_custom: "Rusty Teams için kullanılacak renkler. Kendi şemalarınızı %{path} içine .toml dosyaları olarak ekleyin"
     theme: Tema
     theme_detail: Teams için kullanılacak tema
+    theme_detail_locked_light: Bu renk şeması her zaman açıktır. Yüksek karşıtlık yine geçerlidir
+    theme_detail_locked_dark: Bu renk şeması her zaman koyudur. Yüksek karşıtlık yine geçerlidir
     theme_follow_os: İşletim sistemi temasını izle
     theme_light: Açık
     theme_dark: Koyu
     theme_high_contrast: Yüksek karşıtlık
+    font: Yazı tipi
+    font_detail: Rusty Teams yazı tipi
+    font_teams: Teams yazı tipi
+    font_system: Sistem yazı tipi
     language:
       title: Dil
       detail: Rusty Teams ve denetimler için dil
@@ -412,8 +436,10 @@ settings:
 rail:
   activity: Etkinlik
   chat: Sohbet
+  chat_short: "Sohbet"
   teams: Ekipler
   calendar: Takvim
+  calendar_short: "Takvim"
   calls: Aramalar
   agents: Agent'lar
   shortcut_activity: Etkinlik'i aç
@@ -468,6 +494,7 @@ quit:
   always_ask: Çıkmadan önce her zaman sor
   hang_up_and_quit: Aramayı bitir ve çık
 tray:
+  back_to_meeting: Toplantıya geri dön
   open: Aç
   quit: Çık
   do_not_disturb: Rahatsız etmeyin
@@ -483,6 +510,7 @@ notify:
   join: Katıl
   snooze: Ertele
   reply_placeholder: Yanıtla ...
+  test_message: "Bu bir test bildirimidir."
   mention: Bahset
   new_count: "%{count} yeni"
   hint_send: gönder
@@ -565,6 +593,9 @@ calls:
     no_calls: Henüz arama yok
     video_starts_once_connected: Görüntü, arama bağlandığında başlar
     call_transferred: Arama aktarıldı
+    call_transferred_to: "Arama %{name} kişisine aktarıldı"
+    hand_raised: "Eliniz kaldırıldı"
+    pick_background_picture: "JPG veya PNG biçiminde bir resim seçin"
     transfer_failed: Aktarma gerçekleşmedi
     recording_join_failed: Kayıt hizmeti katılamadı
     echo_test_failed: Test araması başlatılamadı
@@ -616,6 +647,7 @@ calls:
     moving_main: Ana toplantıya geri taşınıyorsunuz
     moving_room: "Şu odaya taşınıyorsunuz: %{room}"
     service_unreachable: Teams arama hizmetine ulaşılamadı. Bağlantınızı kontrol edip yeniden deneyin.
+    sign_in_needed: "Aramaları ve toplantıları kullanabilmeniz için Microsoft yeniden oturum açmanızı istiyor."
     captions_no_chat: Bu aramada altyazılar ve kayıt için sohbet yok
     mic_default_fallback: Seçilen mikrofon ses paylaşılırken yakalanamadı, varsayılan mikrofon kullanılıyor
     mic_unavailable_sharing: Ses paylaşılırken mikrofon yakalanamadı, diğerleri sizi duyamıyor
@@ -660,6 +692,7 @@ calls:
     audio_off_meeting: Bu toplantı için ses kapalı
     no_camera: Kamera bulunamadı
     sharing_when_connected: Paylaşım, arama bağlandığında başlar
+    no_share_sources: Paylaşılabilecek ekran veya pencere yok
     no_windows: Pencere bulunamadı
     lobby_waiting: Lobide bekleniyor...
     include_computer_sound: Bilgisayar sesini dahil et
@@ -831,6 +864,7 @@ calls:
     call_ended: Arama sona erdi
     call_cancelled: Arama iptal edildi
     call_failed: "Arama başarısız oldu: %{message}"
+    unexpected_stop: "Arama beklenmedik bir şekilde sona erdi"
     peer_declined: "%{name} reddetti"
     no_answer: Yanıt yok
     peer_unavailable: "%{name} kullanılamıyor"
@@ -1033,6 +1067,9 @@ calendar:
     email_guests: Konuklara e-posta gönder
     canceled_prefix: "İptal edildi: "
     no_title: (Başlık yok)
+    forward: "İlet"
+    forward_occurrence: "Yalnızca bu toplantıyı ilet"
+    forward_series: "Seriyi ilet"
   view:
     title: Takvim
     today: Bugün
@@ -1095,6 +1132,12 @@ calendar:
     m12: Aralık
   dialog:
     request_cancelled: İstek iptal edildi.
+  forward:
+    title: "Toplantıyı ilet"
+    series_title: "Seriyi ilet"
+    note_placeholder: "Not ekleyin (isteğe bağlı)"
+    err_no_people: "En az bir kişi ekleyin."
+    err_read_only: "Salt okunur mod: toplantı iletilmedi"
 agents:
   start:
     new_session: Yeni oturum
@@ -1224,6 +1267,7 @@ auth:
     checking: Kontrol ediliyor…
 shell:
   settings_and_more: Ayarlar ve daha fazlası
+  show_apps: Uygulamaları göster
   search_hint: Sohbet, kişi ve kanallarda ara
   restart_to_update: Güncellemek için yeniden başlat
   restarting: Yeniden başlatılıyor...
@@ -1252,6 +1296,11 @@ status:
   clear_after: Durum iletisini şu süreden sonra temizle
   show_when_messaged: Kişiler bana ileti gönderdiğinde göster
   clear_message: İletiyi temizle
+downloads:
+  title: "İndirilenler"
+  empty: "Sohbetlerden ve kanallardan indirdiğiniz dosyalar burada görünür."
+  show_in_folder: "Klasörde göster"
+  failed: "Kaydetme başarısız: %{reason}"
 status_menu:
   guest_org: "%{name} (Konuk)"
   org_sign_in: "Bu kuruluşla ilgili bir sorun oluştu. Ayrıntılar için bu kuruluşa geçin."
@@ -1354,6 +1403,19 @@ shortcuts:
   search: Eylem veya tuşlarla ara
   empty: Eşleşen kısayol yok
   title: Klavye kısayolları
+  key:
+    shift: "Shift"
+    up: "Yukarı Ok"
+    down: "Aşağı Ok"
+    enter: "Enter"
+    space: "Boşluk"
+    page_up: "Page Up"
+    page_down: "Page Down"
+    home: "Home"
+    end: "End"
+    plus: "Artı"
+    minus: "Eksi"
+    escape: "Esc"
   group:
     general: Genel
     navigation: Gezinme
@@ -1413,6 +1475,10 @@ shortcuts:
     reset_zoom_on_shared_content: Paylaşılan içerikte yakınlaştırmayı sıfırla
     schedule_send: Gönderimi zamanla
     search_and_switch_chats: Sohbetlerde ara ve geçiş yap
+    scroll_messages_up_one_page: "İletileri bir sayfa yukarı kaydır"
+    scroll_messages_down_one_page: "İletileri bir sayfa aşağı kaydır"
+    scroll_messages_to_the_top: "İletilerin başına git"
+    scroll_messages_to_the_bottom: "İletilerin sonuna git"
     send_expanded_compose_box: Gönder (genişletilmiş yazma kutusu)
     set_presence_status_to_available: Durumu Uygun olarak ayarla
     set_presence_status_to_away: Durumu Uzakta olarak ayarla
@@ -1556,6 +1622,16 @@ conversation:
   notes:
     text: Bu sohbet yalnızca sizin için...sizinle. Taslaklar için kullanın, kendinize dosya gönderin veya sohbet özelliklerini biraz daha yakından tanıyın.
     title: Burası sizin alanınız
+  drop:
+    one_file: "1 dosya"
+    files: "%{count} dosya"
+    attach_to: "Eklemek için buraya bırakın: %{title}"
+    chat_detail: "%{files}. Resimler iletiye eklenir, diğer dosyalar OneDrive'ınıza yüklenir."
+    channel_detail: "%{files}. Resimler iletiye eklenir, diğer dosyalar kanalın Dosyalar bölümüne yüklenir."
+    upload_to: "Yüklemek için buraya bırakın: %{title}"
+    library_detail: "%{files}. Dosyalar açık olan klasöre yüklenir."
+    new_chat: "Yeni sohbete eklemek için buraya bırakın"
+    new_chat_detail: "%{files}. Resimler iletiye eklenir. Dosyaları sohbet oluşturulduktan sonra ekleyebilirsiniz."
   notice:
     add_person: Önce en az bir kişi ekleyin
     create_failed: Sohbet oluşturulamadı.
@@ -1570,8 +1646,11 @@ conversation:
     load_post_failed: "Gönderi yüklenemedi: %{error}"
     load_replies_failed: "Tüm yanıtlar yüklenemedi: %{error}"
     message_not_found: İleti bulunamadı
+    link_unreadable: Bu bağlantı bir Teams iletisi açmaz
+    link_other_org: "Bu ileti %{name} içinde. %{name} kuruluşuna geçin ve bağlantıyı yeniden açın"
     no_access: Bu sohbete erişim yok
     not_connected: bağlı değil
+    posted_without_banner: "Gönderi yayımlandı ancak Teams başlık resmini kabul etmedi."
     not_connected_nothing_sent: "Henüz bağlı değil: hiçbir şey gönderilmedi"
     not_sent: "Gönderilmedi: %{error}"
     reaction_failed: "Tepki başarısız oldu: %{error}"
@@ -1594,6 +1673,7 @@ conversation:
     search_transcript: Dökümde ara
   shared:
     folder_name: Klasör adı
+    not_uploaded: "Yüklenemedi: %{name}"
   jump_to_newest: En yeniye git
   select_chat: Bir sohbet veya kanal seçin
   loading_older: Eski iletiler yükleniyor
@@ -1602,7 +1682,12 @@ conversation:
   no_posts: Bu kanalda henüz gönderi yok
 proposal:
   send_and_allow: Gönder ve şu süre izin ver
+  duration_minutes: "%{minutes} dk"
+  duration_hours: "%{hours} sa"
+  duration_hours_minutes: "%{hours} sa %{minutes} dk"
   free_writing: "%{agent}, %{time} saatine kadar inceleme olmadan buraya yazar"
+  free_writing_request: "%{agent}, %{duration} boyunca burada inceleme olmadan yazmaya devam etmek için izin istiyor"
+  free_writing_request_reason: "%{agent}, %{duration} boyunca burada inceleme olmadan yazmaya devam etmek için izin istiyor: %{reason}"
   just_now: az önce
   minutes_ago: "%{count} dk önce"
   hours_ago: "%{count} sa önce"
@@ -1611,14 +1696,29 @@ proposal:
   proposes_reply: "%{agent} bir yanıt öneriyor"
   outdated: "%{agent} yanıtı eskidi - %{time} saatinde siz yanıtladınız"
   could_not_send: Gönderilemedi - %{reason}
+  read_only: "salt okunur mod"
+  not_connected: "henüz bağlı değil"
   mentions: "Bahsetmeler: %{names}"
   edit: Düzenle
   discard: At
+  request_changes: "Değişiklik iste"
+  request_changes_placeholder: "%{agent} neyi değiştirmeli?"
+  send_feedback: "Gönder: %{agent}"
+  revision_waiting: "%{agent} metni yeniden yazana kadar bekleniyor: %{feedback}"
 composer:
   emoji_gifs_stickers: Emoji, GIF'ler ve Çıkartmalar
   placeholder: Bir ileti yazın
   message_to: "%{name} için ileti"
   reply_in_thread: Konuda yanıtla
+  spelling:
+    finding_suggestions: "Öneriler aranıyor..."
+    no_suggestions: "Öneri yok"
+    add_to_dictionary: "Sözlüğe ekle"
+  menu:
+    cut: "Kes"
+    copy: "Kopyala"
+    paste: "Yapıştır"
+    select_all: "Tümünü seç"
   attach:
     attach_failed: "%{name} eklenemedi."
     button: Dosya ekle
@@ -1758,6 +1858,7 @@ composer:
     switch_hint: Ayarlar > Agent'lar, Şununla yaz altından başka bir model seçin.
     text_only: "%{name} yalnızca metni yeniden yazar. Önce resimleri ve tabloları iletiden çıkarın."
     with: "%{name} ile yeniden yaz"
+    writing: "%{name} yazıyor..."
   schedule:
     bad_time: 14:30 gibi bir saat girin.
     blocked_blank: Henüz zamanlanacak bir şey yok
@@ -1816,6 +1917,16 @@ fun_picker:
   recent: Son kullanılanlar
   custom: Özel
   all_emojis: Tüm emojiler
+  category:
+    smileys: İfadeler ve duygular
+    people: İnsanlar ve vücut
+    animals: Hayvanlar ve doğa
+    food: Yiyecek ve içecek
+    travel: Seyahat ve yerler
+    activities: Etkinlikler
+    objects: Nesneler
+    symbols: Semboller
+    flags: Bayraklar
   search_emoji: Emoji ara
   search_gifs: GIF ara
   search_stickers: Çıkartma ara
@@ -2230,6 +2341,7 @@ attachments:
   limit_one: İleti başına en fazla %{max} ek. 1 dosya eklenmedi.
   loading_image: Resim yükleniyor
   not_shared: Kuruluşunuz bu sohbetle paylaşıma izin vermiyor. Kişilerin erişim istemesi gerekebilir.
+  files_external: Kuruluşunuzun dışındaki kişilerle yapılan sohbetlerde dosya gönderilemez.
   read_failed: "%{name} okunamadı."
   reading: Okunuyor ...
   sent_as_file: "%{size}, dosya olarak gönderildi"
@@ -2269,9 +2381,14 @@ chat_menu:
   leave_n: Diğer %{count} üye ayrıldığınızı görür. Yalnızca biri sizi eklerse geri dönebilirsiniz.
   leave_one: Diğer üye ayrıldığınızı görür. Yalnızca biri sizi eklerse geri dönebilirsiniz.
   leave_title: "\"%{title}\" sohbetinden ayrılınsın mı?"
+  let_agents_write: "Bir agent'ın burada yazmasına izin ver"
+  let_agents_write_hint: "İnceleme olmadan yazma süresi"
+  until_end_of_day: "Gün sonuna kadar"
+  stop_agents_writing: "İzni şimdi kaldır (bitiş: %{time})"
   manage_notifications: Bildirimleri yönet
   mark_read: Okundu olarak işaretle
   mark_unread: Okunmadı olarak işaretle
+  move_failed: "Bölüm değiştirilemedi."
   move_to_section: Bölüme taşı
   mute: Sessize al
   notification_mode: Sohbet bildirim modu
@@ -2289,6 +2406,7 @@ emoji_popup:
   select: seç
 forward:
   action: İlet
+  sent_to: "İletildi: %{title}"
   attachment: Ek
   message_placeholder: Bir ileti ekleyin (isteğe bağlı)
   not_connected: Bağlı değil
@@ -2432,6 +2550,7 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  copy_links: "Bağlantıları kopyala (%{count})"
   create_hint: Oluşturmak için Enter, iptal için Esc
   empty_library: Henüz dosya yok. Dosyaları buraya yükleyin veya bırakın.
   empty_messages: Bu kanalda henüz dosya veya bağlantı paylaşılmadı.
@@ -2450,6 +2569,7 @@ shared_tab:
   saved: Kaydedildi
   size: Boyut
 switcher:
+  message_in_conversation: "%{conversation} içinde"
   group_channels: Kanallar
   group_chat_subtitle: Grup sohbeti, %{count} katılımcı
   group_chats: Sohbetler
@@ -2492,6 +2612,12 @@ window_zoom:
 agent_run:
   queued: Sırada
   starting: Başlatılıyor
+  api_retry_message: "API yanıt vermiyor, yeniden deneniyor (%{message})"
+  api_retry_minutes: "API yanıt vermiyor, %{count} dk sonra yeniden denenecek"
+  api_retry_seconds: "API yanıt vermiyor, %{count} sn sonra yeniden denenecek"
+  mcp_unavailable: "MCP sunucusu çalışmıyor, agent yanıt veremiyor"
+  mcp_tools_unavailable: "MCP araçları kullanılamıyor: %{error}"
+  mcp_off: "MCP sunucusu kapalı, yanıt önerilemiyor"
   stopping: Durduruluyor
   done: Bitti
   done_line: Bitti - %{line}
@@ -2513,6 +2639,7 @@ agent_run:
   not_from_app: Bu oturum bu uygulamadan başlatılmadı, terminalinizde açın
   wsl_distro: WSL - %{distro}
   wakes_up: "%{time} saatinde uyanır - %{reason}"
+  revision_requested: "Değişiklik istendi: %{feedback}"
   woke_up: Uyandı - %{reason}
   age_now: şimdi
   age_minutes: "%{n} dk"
@@ -2604,6 +2731,7 @@ errors:
   agent:
     no_pipes: işlem kanallarına bağlanılamıyor
     no_result: sonuç olmadan çıktı
+    too_many_tool_calls: "çok fazla araç çağrısı yapıldığı için durduruldu"
     no_answer: 10 saniye içinde yanıt yok
     not_chat_api: bu agent bir komut, sohbet API'si değil
     is_command: bu agent bir komut
@@ -2627,6 +2755,7 @@ errors:
     port_busy: "%{port} numaralı bağlantı noktasını zaten bir şey dinliyor"
     port_taken: "%{port} numaralı bağlantı noktası başka bir program veya kullanıcı tarafından tutuluyor"
     start_timeout: chrome %{seconds} sn içinde %{port} numaralı hata ayıklama bağlantı noktasını açmadı
+    pipe_timeout: "tarayıcı özel hata ayıklama kanalı üzerinden %{seconds} saniye içinde yanıt vermedi"
     stop_timeout: "%{port} numaralı bağlantı noktasındaki chrome %{seconds} sn içinde kapanmadı"
     session_taken: "%{port} numaralı bağlantı noktasındaki tarayıcı başka bir işlemin WebDriver oturumunu tutuyor"
     http: "http: %{error}"

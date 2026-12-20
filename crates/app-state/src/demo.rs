@@ -38,6 +38,8 @@ const DEMO_PHOTO_SIDE: usize = 240;
 const RELEASE_PICTURE_URL: &str =
     "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-release/views/avatar_fullsize";
 const STAGING_IMAGE_KEY: &str = "demo://staging-dashboard";
+const DEMO_PICTURE_FILE_URL: &str =
+    "https://contoso.sharepoint.com/sites/demo/Staging-dashboard.png";
 const PENDING_IMAGE_KEY: &str = "demo://pending-screenshot";
 const STAGING_SIZE: (usize, usize) = (960, 540);
 const LINK_IMAGE_KEY: &str =
@@ -479,7 +481,11 @@ fn demo_chats() -> Vec<DemoChat> {
             members: group(&[(MARA_ID, "Mara Lindqvist"), (LEA_ID, "Lea Schneider")]),
             time: at(2, 10, 0),
             unread: false,
-            preview: Some((MARA_ID, "Mara Lindqvist", "Thanks for the release!")),
+            preview: Some((
+                MARA_ID,
+                "Mara Lindqvist",
+                "Thanks for the release! \u{1F602}",
+            )),
             deleted: false,
         },
         DemoChat {
@@ -1313,6 +1319,16 @@ pub fn seed_directory(state: &mut AppState) {
         if std::fs::write(&path, png).is_ok() {
             state.directory.set_image(STAGING_IMAGE_KEY, &path);
             state.directory.set_image(LINK_IMAGE_KEY, &path);
+            let picture = teams_core::FileCard {
+                name: String::new(),
+                kind: teams_core::FileKind::Image,
+                content_type: None,
+                size: None,
+                open_url: DEMO_PICTURE_FILE_URL.to_owned(),
+            };
+            if let Some(thumbnail) = picture.preview() {
+                state.directory.set_image(&thumbnail.url, &path);
+            }
         }
         if let Some((clip, poster)) = demo_clip::write(&directory_path) {
             state.directory.set_image(DEMO_CLIP_URL, &clip);
@@ -2822,6 +2838,22 @@ fn shared_channel_messages(
                 reference("tool.exe", 5_242_880)
             ),
         ),
+        with_attachments(
+            message(
+                channel,
+                "t10",
+                None,
+                priya,
+                at(22, 9, 0),
+                "<p>The staging dashboard after the fix, and a photo of the whiteboard.</p>",
+                "[]",
+                false,
+            ),
+            &format!(
+                r#"[{{"content_type":"reference","name":"Staging-dashboard.png","url":"{DEMO_PICTURE_FILE_URL}","text":null,"size":48200}},{}]"#,
+                reference("Whiteboard.heic", 1_804_000)
+            ),
+        ),
     ]
 }
 
@@ -2864,6 +2896,15 @@ flowchart LR
 /// The picture `README.md` shows; the demo has no SharePoint to fetch it from.
 pub fn demo_markdown_image() -> Vec<u8> {
     encode_rgb(STAGING_SIZE.0, STAGING_SIZE.1, staging_pixel)
+}
+
+/// The bytes of a demo picture file. Like a real HEIC file, `Whiteboard.heic` can't be decoded.
+pub fn demo_picture_file(name: &str) -> Vec<u8> {
+    if name.ends_with(".png") {
+        demo_markdown_image()
+    } else {
+        Vec::new()
+    }
 }
 
 /// The text the viewer shows for the demo file `parser.rs`.

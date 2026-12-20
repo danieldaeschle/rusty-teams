@@ -144,6 +144,7 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) receipts: ReceiptCache,
     pub(crate) channel_folders: Mutex<HashMap<String, DriveFolder>>,
     pub(crate) chat_apps: Mutex<HashMap<String, Vec<ChatApp>>>,
+    pub(crate) user_apps: OnceCell<Vec<ChatApp>>,
     pub(crate) link_previews: Mutex<HashMap<String, Option<LinkPreview>>>,
     pub(crate) links_backfilled: Mutex<HashSet<String>>,
     pub(crate) forwards_healed: Mutex<HashSet<String>>,
@@ -197,6 +198,7 @@ impl<R: Remote> SyncEngine<R> {
             receipts: ReceiptCache::default(),
             channel_folders: Mutex::new(HashMap::new()),
             chat_apps: Mutex::new(HashMap::new()),
+            user_apps: OnceCell::new(),
             link_previews: Mutex::new(HashMap::new()),
             links_backfilled: Mutex::new(HashSet::new()),
             forwards_healed: Mutex::new(HashSet::new()),
@@ -478,12 +480,10 @@ impl<R: Remote> SyncEngine<R> {
         Ok(tenant.clone())
     }
 
-    pub async fn meeting_join_url(&self, chat_id: &str) -> Result<Option<String>> {
-        let chat = self.remote.chat(chat_id).await?;
-        Ok(chat
-            .online_meeting_info
-            .and_then(|info| info.join_web_url)
-            .filter(|url| !url.is_empty()))
+    pub async fn meeting_join(&self, chat_id: &str) -> Result<Option<crate::ChatMeeting>> {
+        Ok(crate::ChatMeeting::from_chat(
+            self.remote.chat(chat_id).await?,
+        ))
     }
 
     pub(crate) async fn resolve(&self, conversation_id: &str) -> Result<Conversation> {

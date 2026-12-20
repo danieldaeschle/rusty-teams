@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,8 +8,13 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ProgressNotificationParam, RequestMetaObject};
-use rmcp::service::Peer;
+use rmcp::model::{
+    CallToolResult, ContentBlock, CustomRequest, CustomResult, ErrorData, Implementation,
+    ListResourcesResult, PaginatedRequestParams, ProgressNotificationParam,
+    ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject, ServerCapabilities,
+    ServerConfig,
+};
+use rmcp::service::{Peer, RequestContext};
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -1227,10 +1232,13 @@ fn post_subject(
     Ok(Some(subject.to_owned()))
 }
 
-#[tool_handler(
-    router = self.tool_router,
-    name = "rusty-teams",
-    instructions = "Read access to the user's Teams chats and channels from their local rusty-teams app; writing goes through write_message and add_reaction. \
+fn supports_cache_hints(context: &RequestContext<RoleServer>) -> bool {
+    context
+        .protocol_version()
+        .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28)
+}
+
+const INSTRUCTIONS: &str = "Read access to the user's Teams chats and channels from their local rusty-teams app; writing goes through write_message and add_reaction. \
 Only conversations the user allowed in rusty-teams Settings > MCP are visible; anything else looks like it does not exist. \
 Start with list_chats or list_channels, then read_messages or search_messages; use recent_messages to catch up on what is new across all allowed conversations (cached messages only). \
 Messages list their images, reactions, files, quote, forwarded content, cards and links; call get_image with an image_id to see an image. \
@@ -1239,9 +1247,55 @@ To write, call write_message (text, optional mentions and up to 4 images) or add
 list_meetings and get_transcript only work when the user turned on calendar or transcripts access. \
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
-In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting."
-)]
-impl ServerHandler for TeamsTools {}
+In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting.";
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for TeamsTools {
+    fn get_info(&self) -> ServerConfig {
+        let mut extensions = BTreeMap::new();
+        extensions.insert(
+            crate::skills::SKILLS_EXTENSION.to_owned(),
+            crate::skills::extension_capability(),
+        );
+        let mut capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .build();
+        capabilities.extensions = Some(extensions);
+        ServerConfig::new(capabilities)
+            .with_server_info(Implementation::new(
+                "rusty-teams",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        crate::skills::handle_custom(&request, supports_cache_hints(&context))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(crate::skills::list_resources_result(supports_cache_hints(
+            &context,
+        )))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        crate::skills::read_resource(&request.uri, supports_cache_hints(&context))
+    }
+}
 
 fn write_state(direct: bool) -> &'static str {
     if direct { "sending" } else { "pending" }

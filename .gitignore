@@ -11,6 +11,10 @@ docs/design/islands/*
 !docs/decisions/**
 !docs/agent-actions.md
 !docs/build-windows.md
+!docs/macos-smoke.md
+!docs/screenshots/
+docs/screenshots/*
+!docs/screenshots/*.png
 !docs/research/
 docs/research/*
 !docs/research/internal-endpoints.md

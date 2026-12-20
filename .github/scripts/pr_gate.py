@@ -3,7 +3,7 @@
 Run by .github/workflows/pr-gate.yml under pull_request_target: it reads the PR as data
 through the API and never checks out or runs code from the PR.
 
-Locally, before a PR leaves draft: `python3 .github/scripts/pr_gate.py --dry-run <number>`.
+Locally, after opening a PR or before marking it ready again: `python3 .github/scripts/pr_gate.py --dry-run <number>`.
 It prints what is missing and changes nothing on GitHub.
 """
 
@@ -20,8 +20,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(\([a-z0-9-]+\))?!?: \S")
-UI_DIRECTORIES = ("views", "settings", "components", "widgets")
-UI_PATH_PATTERN = re.compile(rf"^crates/app/src/({'|'.join(UI_DIRECTORIES)})/|^crates/app/src/[^/]+_view\.rs$|/locales/")
+UI_DIRECTORIES = ("views", "settings", "agents")
+# notify/ holds both: these draw toasts and call cards, center.rs and the rest are logic only.
+UI_NOTIFY_FILES = ("toast", "agent_toast", "ring_view", "meeting_view")
+UI_PATH_PATTERN = re.compile(
+    rf"^crates/app/src/({'|'.join(UI_DIRECTORIES)})/"
+    rf"|^crates/app/src/notify/({'|'.join(UI_NOTIFY_FILES)})\.rs$"
+    r"|^crates/app/src/[^/]+_view\.rs$|^crates/app-ui-kit/src/|/locales/"
+)
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
 ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
@@ -31,8 +37,31 @@ WINDOWS_CODE_PATTERN = re.compile(r"^\+.*(cfg\((all\()?windows|target_os\s*=\s*\
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
+# The three families, and the distributions the `distro:` issue labels use, because a Linux report
+# usually names its distribution rather than "Linux". Spelled "arch linux" rather than "arch": on
+# its own that word also means the CPU architecture, and "on arch arm64 only" would then pass.
+TESTED_SYSTEMS = (
+    "mac os",
+    "macos",
+    "linux",
+    "windows",
+    "arch linux",
+    "archlinux",
+    "cachyos",
+    "debian",
+    "fedora",
+    "manjaro",
+    "mint",
+    "nixos",
+    "omarchy",
+    "opensuse",
+    "ubuntu",
+    "zorin",
+)
+# Spaced names are matched across any run of whitespace, so "mac  os" counts.
+TESTED_NAMES = "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in TESTED_SYSTEMS)
 TESTED_ON_PATTERN = re.compile(
-    r"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:mac os|macos|linux|windows)\b"
+    rf"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:{TESTED_NAMES})\b"
 )
 # Open pull requests from before this instant keep the old Tests rule.
 TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)
@@ -183,7 +212,8 @@ def check(pull_request: PullRequest) -> list[str]:
     tests = find_section(sections, "Tests") or ""
     if tests and needs_tested_line(pull_request) and not TESTED_ON_PATTERN.search(tests):
         missing.append(
-            f"**Tests**: name the app version and the OS where you tested, for example `{TESTED_EXAMPLE}`."
+            f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
+            "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
         )
     touches_windows = any(WINDOWS_CODE_PATTERN.search(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
@@ -203,7 +233,10 @@ def check(pull_request: PullRequest) -> list[str]:
     return missing
 
 
-def render_comment(missing: list[str]) -> str:
+def render_comment(missing: list[str], is_draft: bool = False) -> str:
+    if not missing and is_draft:
+        # A draft is never reviewed: say so, or the author waits for nothing.
+        return f"{COMMENT_MARKER}\n**PR gate: ready for review.** Everything is there: mark the PR ready for review so a maintainer sees it."
     if not missing:
         return f"{COMMENT_MARKER}\n**PR gate: ready for review.** Thanks, a maintainer will take a look."
     items = "\n".join(f"- [ ] {item}" for item in missing)
@@ -271,12 +304,13 @@ def load_pull_request(github: GitHub, number: int) -> tuple[dict, PullRequest]:
 
 
 def is_exempt(raw: dict, labels: list[str]) -> bool:
-    return LABEL_SKIP in labels or raw["user"]["type"] == "Bot" or raw.get("author_association") in EXEMPT_ASSOCIATIONS
+    # Read through a default, as in upsert_comment: an author is not always sent.
+    return LABEL_SKIP in labels or (raw.get("user") or {}).get("type") == "Bot" or raw.get("author_association") in EXEMPT_ASSOCIATIONS
 
 
 def upsert_comment(github: GitHub, number: int, text: str) -> None:
     for comment in github.paged(f"/issues/{number}/comments"):
-        if COMMENT_MARKER in (comment.get("body") or "") and comment["user"]["type"] == "Bot":
+        if COMMENT_MARKER in (comment.get("body") or "") and (comment.get("user") or {}).get("type") == "Bot":
             if comment["body"] != text:
                 github.request("PATCH", f"/issues/comments/{comment['id']}", {"body": text})
             return
@@ -329,7 +363,7 @@ def run_gate(github: GitHub, number: int, enforce: bool) -> bool:
         print(f"#{number}: draft, gate runs when it is marked ready for review")
         return True
     missing = check(pull_request)
-    upsert_comment(github, number, render_comment(missing))
+    upsert_comment(github, number, render_comment(missing, is_draft))
     update_labels(github, number, pull_request.labels, ready=not missing)
     if missing and enforce and not is_draft:
         convert_to_draft(github, raw["node_id"])
@@ -361,15 +395,29 @@ def dry_run(github: GitHub, number: int) -> int:
     return 1
 
 
+def dry_run_number(value: str, repository: str) -> int | None:
+    """Read the PR number from the path, never from a review or comment fragment."""
+    if re.fullmatch(r"#?[0-9]+", value):
+        return int(value.removeprefix("#"))
+    try:
+        url = urllib.parse.urlsplit(value)
+    except ValueError:
+        return None
+    if url.scheme != "https" or url.netloc.lower() != "github.com":
+        return None
+    match = re.fullmatch(rf"/{re.escape(repository)}/pull/([0-9]+)(?:/.*)?", url.path, re.IGNORECASE)
+    return int(match[1]) if match else None
+
+
 def main() -> int:
     repository = os.environ.get("GITHUB_REPOSITORY") or DEFAULT_REPOSITORY
     github = GitHub(repository, os.environ.get("GITHUB_TOKEN", ""))
     if len(sys.argv) > 1:
-        number_argument = re.search(r"(\d+)$", sys.argv[2]) if len(sys.argv) == 3 and sys.argv[1] == "--dry-run" else None
-        if not number_argument:
+        number = dry_run_number(sys.argv[2], repository) if len(sys.argv) == 3 and sys.argv[1] == "--dry-run" else None
+        if not number:
             print("usage: python3 .github/scripts/pr_gate.py --dry-run <PR number or URL>", file=sys.stderr)
             return 2
-        return dry_run(github, int(number_argument.group(1)))
+        return dry_run(github, number)
     if os.environ.get("GITHUB_ACTIONS") != "true":
         print("Writes to GitHub only run in CI. Locally use --dry-run <PR number>.", file=sys.stderr)
         return 2

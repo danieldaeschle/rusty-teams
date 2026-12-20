@@ -506,7 +506,7 @@ fn call_end(body: &Value) -> CallEnd {
 }
 
 /// Callback URLs the client invents under its Trouter `surl`; Trouter routes them to the socket without registration.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallbackLinks {
     base: String,
     call_id: String,

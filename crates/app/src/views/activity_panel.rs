@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -586,7 +587,7 @@ fn marker_frame(row_group: SharedString) -> Div {
 }
 
 fn detail_text(text: String) -> Div {
-    div().truncate().child(text)
+    div().truncate().child(emoji_text(text))
 }
 
 struct ReactionImages<'a> {
@@ -744,16 +745,15 @@ where
     Zone::Offset: std::fmt::Display,
 {
     let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
-    let clock = crate::format::clock_format();
     let dated = |time: &DateTime<Zone>| {
         format!(
             "{}, {}",
             crate::format::day_month_label(time.date_naive()),
-            time.format(clock)
+            crate::format::clock_label(time)
         )
     };
     let end_text = if end.date_naive() == start.date_naive() {
-        end.format(clock).to_string()
+        crate::format::clock_label(&end)
     } else {
         dated(&end)
     };

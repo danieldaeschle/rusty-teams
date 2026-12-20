@@ -201,6 +201,10 @@ pub struct Chat {
 #[serde(rename_all = "camelCase")]
 pub struct OnlineMeetingInfo {
     pub join_web_url: Option<String>,
+    #[serde(default)]
+    pub tenant_id: Option<String>,
+    #[serde(default)]
+    pub organizer_id: Option<String>,
 }
 
 impl Chat {

@@ -20,7 +20,7 @@ use crate::views::call_mini_window::MiniWindowView;
 use crate::views::call_pop_out::{POP_OUT_SIZE, SharePopOutView, pop_out_title};
 use crate::views::call_share_gallery::ShareGalleryView;
 use crate::views::call_window::{
-    CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE, CallWindowView, call_window_title,
+    CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE, CallWindowView, MeetingPreviewWindow, call_window_title,
 };
 use crate::views::share_bar::{ShareBarView, ShareBorderView};
 
@@ -119,10 +119,26 @@ struct ShareSession {
     minimize_checked: bool,
 }
 
+struct PreviewOwner {
+    app: Entity<AppState>,
+    id: u64,
+}
+
+impl PreviewOwner {
+    fn pending(&self, cx: &App) -> bool {
+        self.app
+            .read(cx)
+            .prejoin
+            .as_ref()
+            .is_some_and(|join| join.separate_window && join.id == self.id)
+    }
+}
+
 pub struct CallWindows {
     app: Entity<AppState>,
     main_native: Option<NativeHandle>,
     stage: Option<AnyWindowHandle>,
+    preview: Option<(PreviewOwner, AnyWindowHandle)>,
     stage_native: Option<NativeHandle>,
     stage_opening: bool,
     stage_closed_by_user: bool,
@@ -149,8 +165,13 @@ pub struct CallWindows {
     ticks: u32,
 }
 
+/// The main display, or on Wayland, which names none, the top-left one: without a work
+/// area the share bar never opens. The compositor places it there, so only the size counts.
 fn display_work_area(cx: &App) -> Option<WorkArea> {
-    let bounds = cx.primary_display()?.bounds();
+    let bounds = match cx.primary_display() {
+        Some(display) => display.bounds(),
+        None => top_left(cx.displays().iter().map(|display| display.bounds()))?,
+    };
     let left = f32::from(bounds.origin.x) as i32;
     let top = f32::from(bounds.origin.y) as i32;
     Some(WorkArea {
@@ -159,6 +180,15 @@ fn display_work_area(cx: &App) -> Option<WorkArea> {
         right: left + f32::from(bounds.size.width) as i32,
         bottom: top + f32::from(bounds.size.height) as i32,
         scale: 1.,
+    })
+}
+
+/// The display nearest the top-left corner, so the choice does not depend on list order.
+fn top_left(displays: impl Iterator<Item = Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
+    displays.min_by(|a, b| {
+        (f32::from(a.origin.y), f32::from(a.origin.x))
+            .partial_cmp(&(f32::from(b.origin.y), f32::from(b.origin.x)))
+            .unwrap_or(std::cmp::Ordering::Equal)
     })
 }
 
@@ -211,6 +241,7 @@ impl CallWindows {
             app,
             main_native: platform::native_handle(window),
             stage: None,
+            preview: None,
             stage_native: None,
             stage_opening: false,
             stage_closed_by_user: false,
@@ -326,7 +357,12 @@ impl CallWindows {
 
     fn stage_wanted(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
-        state.call.is_some() || state.call_end.is_some() || state.prejoin.is_some()
+        state.call.is_some()
+            || state.call_end.is_some()
+            || state
+                .prejoin
+                .as_ref()
+                .is_some_and(|pending| !pending.separate_window)
     }
 
     fn sync_stage(&mut self, cx: &mut Context<Self>) {
@@ -367,13 +403,7 @@ impl CallWindows {
         self.seen_viewing = None;
     }
 
-    fn open_stage(&mut self, cx: &mut Context<Self>) {
-        if self.stage_opening {
-            return;
-        }
-        self.stage_opening = true;
-        let controller = cx.entity();
-        let app = self.app.clone();
+    fn stage_options(title: String, cx: &App) -> WindowOptions {
         let mut options = crate::views::title_bar::window_options();
         options.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -383,8 +413,67 @@ impl CallWindows {
         options.window_min_size =
             Some(size(px(CALL_WINDOW_MIN_SIZE.0), px(CALL_WINDOW_MIN_SIZE.1)));
         if let Some(titlebar) = options.titlebar.as_mut() {
-            titlebar.title = Some(call_window_title(self.app.read(cx)).into());
+            titlebar.title = Some(title.into());
         }
+        options
+    }
+
+    fn sync_preview(&mut self, cx: &mut Context<Self>) {
+        // The stage follows the home org again when a guest call ends.
+        // Its preview still belongs to the guest until Join or Cancel.
+        if self.stage_opening
+            || self
+                .preview
+                .as_ref()
+                .is_some_and(|(owner, _)| owner.pending(cx))
+        {
+            return;
+        }
+        if let Some((_, handle)) = self.preview.take() {
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
+        let Some(pending) = self
+            .app
+            .read(cx)
+            .prejoin
+            .as_ref()
+            .filter(|pending| pending.separate_window)
+            .cloned()
+        else {
+            return;
+        };
+        let options = Self::stage_options(pending.join.title.clone(), cx);
+        let app = self.app.clone();
+        let id = pending.id;
+        match gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| MeetingPreviewWindow::new(app, &pending, window, cx))
+        }) {
+            Ok((handle, _)) => {
+                self.preview = Some((
+                    PreviewOwner {
+                        app: self.app.clone(),
+                        id,
+                    },
+                    handle,
+                ))
+            }
+            Err(_) => {
+                self.app
+                    .update(cx, |state, cx| state.cancel_pending_join(id, cx));
+            }
+        }
+    }
+
+    fn open_stage(&mut self, cx: &mut Context<Self>) {
+        if self.stage_opening {
+            return;
+        }
+        self.stage_opening = true;
+        let controller = cx.entity();
+        let app = self.app.clone();
+        let options = Self::stage_options(call_window_title(self.app.read(cx)), cx);
         // open_window draws right away, and the view reads the app entity while rendering.
         cx.defer(move |cx| {
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -435,6 +524,8 @@ impl CallWindows {
 
     fn idle(&self, cx: &App) -> bool {
         !self.stage_wanted(cx)
+            && self.preview.is_none()
+            && self.app.read(cx).prejoin.is_none()
             && self.stage.is_none()
             && !self.stage_opening
             && !self.stage_closed_by_user
@@ -450,6 +541,7 @@ impl CallWindows {
         self.ticks = self.ticks.wrapping_add(1);
         let slow = self.ticks % SLOW_TICK_EVERY == 0;
         self.sync_stage(cx);
+        self.sync_preview(cx);
         self.refresh_stage_window();
         self.sync_viewing(cx);
         self.sync_share(slow, cx);
@@ -812,6 +904,14 @@ impl CallWindows {
         follow: bool,
         cx: &mut Context<Self>,
     ) {
+        // Wayland makes the bar an ordinary window the user can close; open it again.
+        if self
+            .windows
+            .get(&role)
+            .is_some_and(|placed| placed.handle.update(cx, |_, _, _| ()).is_err())
+        {
+            self.windows.remove(&role);
+        }
         match self.windows.get_mut(&role) {
             Some(placed) => {
                 if placed.rect.is_none() || follow && placed.rect != Some(rect) {
@@ -891,5 +991,70 @@ impl CallWindows {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppState, PreviewOwner, top_left};
+    use gpui_kit::{App, AppContext as _, Bounds, Pixels, TestAppContext, point, px, size};
+
+    #[gpui_kit::test]
+    fn preview_lifetime_follows_the_guest_even_with_matching_home_join_id(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            let org = |cx: &mut App| {
+                let app = cx.new(|_| {
+                    AppState::new(
+                        std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
+                        crate::app_state::Mode {
+                            demo: true,
+                            ..Default::default()
+                        },
+                    )
+                });
+                app.update(cx, |state, cx| {
+                    state.demo_live_meetings();
+                    state.join_meeting_call("demo-chat-meeting-standup", cx);
+                    state.prejoin.as_mut().unwrap().separate_window = true;
+                });
+                app
+            };
+            let guest = org(cx);
+            let home = org(cx);
+            let id = guest.read(cx).prejoin.as_ref().unwrap().id;
+            let owner = PreviewOwner {
+                app: guest.clone(),
+                id,
+            };
+            home.update(cx, |state, cx| assert!(state.cancel_pending_join(id, cx)));
+            assert!(owner.pending(cx));
+            guest.update(cx, |state, cx| assert!(state.cancel_pending_join(id, cx)));
+            assert!(!owner.pending(cx));
+        });
+    }
+
+    fn display(x: f32, y: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(1920.), px(1080.)))
+    }
+
+    #[test]
+    fn top_left_picks_the_display_at_the_origin_whatever_the_order() {
+        let right = display(1920., 0.);
+        let left = display(0., 0.);
+        assert_eq!(top_left([right, left].into_iter()), Some(left));
+        assert_eq!(top_left([left, right].into_iter()), Some(left));
+    }
+
+    #[test]
+    fn top_left_prefers_the_upper_display() {
+        let lower = display(0., 1080.);
+        let upper = display(1920., 0.);
+        assert_eq!(top_left([lower, upper].into_iter()), Some(upper));
+    }
+
+    #[test]
+    fn top_left_without_displays_is_none() {
+        assert_eq!(top_left(std::iter::empty()), None);
     }
 }

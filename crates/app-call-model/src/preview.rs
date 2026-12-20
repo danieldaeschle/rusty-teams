@@ -1,14 +1,16 @@
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use calling::background::BackgroundPicture;
 use calling::blur::BlurSettings;
-use calling::camera::{CameraCaptureStats, start_camera};
+use calling::camera::{CameraBinding, CameraCaptureStats, CameraSelection, start_camera};
 use calling::capture::Capture;
 use calling::video_frame::picture_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
-use calling::{BackgroundChoice, CallUpdate, CameraEffects, DeviceChoice, VideoHub, VideoKey};
+use calling::{BackgroundChoice, CallUpdate, CameraEffects, VideoHub, VideoKey};
 use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -36,12 +38,26 @@ struct BackgroundRequest {
     status: BackgroundStatus,
 }
 
+/// The live call can stop the preview before queuing a camera command,
+/// without keeping the preview or its capture alive after the window closes.
+#[derive(Clone, Debug, Default)]
+pub struct PreviewCapture(Weak<RefCell<Option<Capture>>>);
+
+impl PreviewCapture {
+    pub fn release(&self) {
+        if let Some(capture) = self.0.upgrade() {
+            capture.take();
+        }
+    }
+}
+
 pub struct CameraPreview {
     hub: Arc<VideoHub>,
     pictures: CallPictures,
     blur: Arc<BlurSettings>,
     background_request: Arc<Mutex<BackgroundRequest>>,
-    capture: Option<Capture>,
+    capture: Rc<RefCell<Option<Capture>>>,
+    binding: Arc<OnceLock<CameraBinding>>,
     frames: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<String>>>,
     counted: (Instant, u64),
@@ -56,7 +72,8 @@ impl CameraPreview {
             pictures: CallPictures::default(),
             blur: Arc::new(BlurSettings::default()),
             background_request: Arc::new(Mutex::new(BackgroundRequest::default())),
-            capture: None,
+            capture: Rc::default(),
+            binding: Arc::default(),
             frames: Arc::new(AtomicU64::new(0)),
             failure: Arc::new(Mutex::new(None)),
             counted: (Instant::now(), 0),
@@ -65,14 +82,32 @@ impl CameraPreview {
         (preview, receiver)
     }
 
-    pub fn start(&mut self, choice: &DeviceChoice, quality: calling::VideoQuality) {
-        self.release_capture();
-        *self.failure.lock().expect("preview failure lock") = None;
-        self.frames.store(0, Ordering::Relaxed);
+    pub fn capture_handle(&self) -> PreviewCapture {
+        PreviewCapture(Rc::downgrade(&self.capture))
+    }
+
+    pub fn capturing(&self) -> bool {
+        self.capture.borrow().is_some()
+    }
+
+    pub fn binding(&self) -> Option<CameraBinding> {
+        if !self.capturing() || self.failure().is_some() || self.frames.load(Ordering::Relaxed) == 0
+        {
+            return None;
+        }
+        self.binding.get().cloned()
+    }
+
+    pub fn start(&mut self, choice: impl Into<CameraSelection>, quality: calling::VideoQuality) {
+        self.capture.take();
+        self.binding = Arc::default();
+        let binding = self.binding.clone();
+        self.failure = Arc::default();
+        self.frames = Arc::default();
         self.counted = (Instant::now(), 0);
         self.fps = None;
         let hub = self.hub.clone();
-        let frames = self.frames.clone();
+        let frames = Arc::downgrade(&self.frames);
         let failure = self.failure.clone();
         let mirror = self.blur.clone();
         let started = start_camera(
@@ -82,19 +117,28 @@ impl CameraPreview {
             CameraCaptureStats::new(),
             |_label| {},
             move |buffer| {
-                frames.fetch_add(1, Ordering::Relaxed);
                 if let Some(mut picture) = picture_from_i420(buffer, PREVIEW_MAX_WIDTH) {
                     if mirror.effects().mirror {
                         picture.flip_horizontally();
                     }
-                    hub.publish(VideoKey::LocalCamera, picture);
+                    hub.publish_if(VideoKey::LocalCamera, picture, || {
+                        let Some(current) = frames.upgrade() else {
+                            return false;
+                        };
+                        current.fetch_add(1, Ordering::Relaxed);
+                        true
+                    });
                 }
             },
             move |reason| *failure.lock().expect("preview failure lock") = Some(reason),
-            |_| {},
+            move |check| {
+                if let Some(device) = check.capture_key.and_then(CameraBinding::for_capture) {
+                    let _ = binding.set(device);
+                }
+            },
         );
         match started {
-            Ok(capture) => self.capture = Some(capture),
+            Ok(capture) => *self.capture.borrow_mut() = Some(capture),
             Err(error) => {
                 *self.failure.lock().expect("preview failure lock") = Some(error.to_string())
             }
@@ -207,22 +251,19 @@ impl CameraPreview {
             return;
         }
         self.fps = self
-            .capture
-            .is_some()
+            .capturing()
             .then(|| frames_per_second(total.saturating_sub(previous), elapsed));
         self.counted = (now, total);
     }
 
     pub fn stop(&mut self, cx: &mut App) {
-        self.release_capture();
+        // Drop registers the stopping thread before the next capture starts.
+        // The new capture thread waits for it, not the UI thread.
+        self.capture.take();
+        self.frames = Arc::default();
+        self.hub.forget(&VideoKey::LocalCamera);
         self.pictures.clear(cx);
         self.fps = None;
-    }
-
-    fn release_capture(&mut self) {
-        if let Some(capture) = self.capture.take() {
-            std::thread::spawn(move || drop(capture));
-        }
     }
 }
 
@@ -239,6 +280,20 @@ mod tests {
 
     use super::{BackgroundStatus, CameraPreview, frames_per_second};
     use crate::background::{BackgroundLibrary, BackgroundPick};
+
+    #[test]
+    fn live_camera_handoff_stops_capture_before_returning() {
+        let (preview, _updates) = CameraPreview::new();
+        let handle = preview.capture_handle();
+        let (stopped, signal) = std::sync::mpsc::channel();
+        let capture = calling::capture::Capture::spawn_thread("preview-test", |_| {})
+            .unwrap()
+            .on_stop(move || stopped.send(()).unwrap());
+        *preview.capture.borrow_mut() = Some(capture);
+        handle.release();
+        assert_eq!(signal.try_recv(), Ok(()));
+        assert!(!preview.capturing());
+    }
 
     fn wait_for_decode(preview: &CameraPreview) {
         let deadline = Instant::now() + Duration::from_secs(5);

@@ -11,6 +11,8 @@ pub enum ChannelMenuItem {
     Notifications,
     Pin,
     Unpin,
+    /// Into a chat folder (Favorites or the user's own): a submenu of the folders.
+    MoveTo,
     /// Out of the chat folder (Favorites or the user's own) that keeps the channel.
     RemoveFromSection,
     Show,
@@ -44,6 +46,7 @@ impl ChannelMenuItem {
             }
             ChannelMenuItem::Pin => app_base::ui_locale::tr("state.channel.pin"),
             ChannelMenuItem::Unpin => app_base::ui_locale::tr("state.channel.unpin"),
+            ChannelMenuItem::MoveTo => app_base::ui_locale::tr("chat_menu.move_to_section"),
             ChannelMenuItem::RemoveFromSection => {
                 app_base::ui_locale::tr("chat_menu.remove_from_section")
             }
@@ -93,6 +96,8 @@ pub struct ChannelMenuState {
     pub pinned: bool,
     /// The channel sits in a chat folder, so the chat list shows it.
     pub in_folder: bool,
+    /// There is a chat folder to move the channel to, other than the one it sits in.
+    pub can_move: bool,
     pub shown: bool,
     pub admin: ChannelAdmin,
 }
@@ -112,6 +117,9 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
             ChannelMenuItem::Pin
         }),
     ];
+    if state.can_move {
+        entries.push(MenuEntry::Item(ChannelMenuItem::MoveTo));
+    }
     if state.in_folder {
         entries.push(MenuEntry::Item(ChannelMenuItem::RemoveFromSection));
     }
@@ -229,6 +237,7 @@ pub fn post_pin_failure(pin: bool) -> String {
 impl AppState {
     pub fn channel_menu_state(&self, channel_id: &str) -> ChannelMenuState {
         ChannelMenuState {
+            can_move: !self.channel_move_targets(channel_id).is_empty(),
             pinned: self.channel_pinned(channel_id),
             in_folder: self.directory.folder_of(channel_id).is_some_and(|folder| {
                 matches!(
@@ -244,6 +253,11 @@ impl AppState {
                 .is_none_or(|team| channel_shown(team, channel_id)),
             admin: self.channel_admin(channel_id),
         }
+    }
+
+    /// `(folder id, name)` of the sections a channel can move to, minus its current one.
+    pub fn channel_move_targets(&self, channel_id: &str) -> Vec<(String, String)> {
+        self.directory.move_targets_for(channel_id)
     }
 
     pub fn channel_pinned(&self, channel_id: &str) -> bool {
@@ -548,6 +562,35 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_can_move_to_a_chat_folder() {
+        let movable = channel_menu_entries(ChannelMenuState {
+            shown: true,
+            can_move: true,
+            ..ChannelMenuState::default()
+        });
+        assert_eq!(
+            labels(&movable, ChannelMenuItem::label)[..4],
+            ["Channel notifications", "Pin", "Move to section", "Hide"]
+        );
+        let in_folder = channel_menu_entries(ChannelMenuState {
+            shown: true,
+            in_folder: true,
+            can_move: true,
+            ..ChannelMenuState::default()
+        });
+        assert_eq!(
+            labels(&in_folder, ChannelMenuItem::label)[..5],
+            [
+                "Channel notifications",
+                "Pin",
+                "Move to section",
+                "Remove from section",
+                "Hide"
+            ]
+        );
+    }
+
+    #[test]
     fn a_channel_in_a_chat_folder_can_leave_it() {
         let favorite = channel_menu_entries(ChannelMenuState {
             shown: true,
@@ -587,6 +630,7 @@ mod tests {
         let admin = ChannelMenuState {
             pinned: false,
             in_folder: false,
+            can_move: false,
             shown: true,
             admin: ChannelAdmin {
                 can_edit: true,

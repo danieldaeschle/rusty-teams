@@ -40,7 +40,7 @@ fn sent_label(sent_at: DateTime<Utc>) -> String {
     format!(
         "{} {}",
         crate::format::date_label(local.date_naive()),
-        local.format(crate::format::clock_format())
+        crate::format::clock_label(&local)
     )
 }
 
