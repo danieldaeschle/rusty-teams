@@ -2,6 +2,8 @@
 // Acquires a SkypeToken via consumer authz inside the page (never returned to Rust),
 // then calls chatsvc/CSA with X-Skypetoken (or AMS with skype_token). Cookies alone are not enough.
 try {
+  // Both attempts share the download deadline. The authz request has its own timeout.
+  const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
   const findBearer = (pattern, now) => {
     let bearer = null;
@@ -244,12 +246,12 @@ try {
     const primed = await ensureImageAuthCookie(acquired.token, false);
     if (primed.error) return primed.error;
   }
-  const fetchInit = (init) =>
-    args.timeoutMs ? { ...init, signal: AbortSignal.timeout(args.timeoutMs) } : init;
+  const fetchInit = (init) => (signal ? { ...init, signal } : init);
   let built = buildInit(acquired.token);
   if (built.error) return built.error;
   let response = await fetch(args.url, fetchInit(built.init));
   if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
+    signal?.throwIfAborted();
     // Another request may have renewed it already.
     const renewed = cache.token && cache.token !== acquired.token;
     if (!renewed) {

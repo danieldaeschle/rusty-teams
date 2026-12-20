@@ -1094,6 +1094,10 @@ struct ParticipantRegistration {
     participant: WeakEntity<SelectableTextState>,
     registration: Rc<TextSelectionRegistration>,
     generation: u64,
+    /// Counts up with every registration in the window, so it orders the
+    /// participants drawn in the same redraw as they were laid out. A cached
+    /// view that is replayed keeps its old numbers.
+    sequence: u64,
 }
 
 #[derive(Clone)]
@@ -1197,6 +1201,7 @@ struct WindowSelectionState {
     is_selecting: bool,
     did_hit_text: bool,
     frame_generation: u64,
+    last_sequence: u64,
     finish_frame_scheduled: bool,
     refresh_held_cursor: bool,
     mouse_down_prepared: bool,
@@ -1403,12 +1408,14 @@ impl WindowSelectionState {
                 .is_none_or(|previous| {
                     previous.registration.selection_edges != registration.selection_edges
                 });
+        self.last_sequence = self.last_sequence.wrapping_add(1);
         self.participants.insert(
             selection.entity_id(),
             ParticipantRegistration {
                 participant: selection.downgrade(),
                 registration: Rc::new(registration),
                 generation: self.frame_generation,
+                sequence: self.last_sequence,
             },
         );
         let id = selection.entity_id();
@@ -1513,16 +1520,22 @@ impl WindowSelectionState {
         });
     }
 
+    /// The selected participants' texts in the order they registered, which
+    /// the stable sort by document order keeps for participants that set none.
     fn copy_items(&self, cx: &App) -> Vec<CopyItem> {
-        self.participants
+        let mut items = self
+            .participants
             .values()
             .filter_map(|registration| {
                 let participant = registration.participant.upgrade()?;
-                participant
+                let item = participant
                     .read(cx)
-                    .copy_item(registration.registration.document_order)
+                    .copy_item(registration.registration.document_order)?;
+                Some((registration.sequence, item))
             })
-            .collect()
+            .collect::<Vec<_>>();
+        items.sort_by_key(|(sequence, _)| *sequence);
+        items.into_iter().map(|(_, item)| item).collect()
     }
 
     #[cfg(test)]
@@ -2433,6 +2446,50 @@ impl TextSelection {
         };
         let items = state.read(cx).copy_items(cx);
         resolve_copy_items(items, cx)
+    }
+
+    /// Returns the selected text when the pointer is over a selected character.
+    pub fn selected_text_at(
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<String> {
+        let state = live_text_selection_state(window, cx)?;
+        let state = state.read(cx);
+        let hit = state.participants.values().any(|registration| {
+            let geometry = &registration.registration;
+            if geometry.scope != state.active_scope || !geometry.hitbox.is_hovered(window) {
+                return false;
+            }
+            let Some(participant) = registration.participant.upgrade() else {
+                return false;
+            };
+            let participant_id = participant.entity_id();
+            let participant = participant.read(cx);
+            let ranges = project_ranges(
+                participant.snapshot,
+                &participant.runs,
+                Some(participant_id),
+            );
+            participant
+                .runs
+                .iter()
+                .zip(ranges.ranges())
+                .any(|(run, range)| {
+                    run.bounds.contains(&position)
+                        && range.as_ref().is_some_and(|range| {
+                            run.layout
+                                .index_for_position(position)
+                                .is_ok_and(|index| range.contains(&index))
+                        })
+                })
+        });
+        if !hit {
+            return None;
+        }
+        let items = state.copy_items(cx);
+        let text = resolve_copy_items(items, cx);
+        (!text.is_empty()).then_some(text)
     }
 
     /// Returns whether the window has a geometry selection or any participant

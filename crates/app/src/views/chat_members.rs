@@ -13,7 +13,7 @@ use gpui_kit::*;
 use super::add_people_dialog::open_add_people;
 use super::avatar::{person_avatar, with_presence};
 use super::chat_menu::confirm_leave;
-use super::profile_card::opens_profile;
+use super::profile_card::opens_profile_on_avatar;
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::chat_actions::TITLE_LIMIT;
@@ -189,8 +189,12 @@ fn member_row(
         .items_center()
         .hover(|element| element.bg(theme::popup_hover()))
         .child(
-            opens_profile(div().id(("chat-member-avatar", index)).flex_none(), user_id)
-                .child(avatar),
+            opens_profile_on_avatar(
+                div().id(("chat-member-avatar", index)).flex_none(),
+                app,
+                user_id,
+            )
+            .child(avatar),
         )
         .child(
             v_flex()

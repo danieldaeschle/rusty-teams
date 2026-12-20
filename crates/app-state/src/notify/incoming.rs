@@ -341,8 +341,12 @@ fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
 }
 
 pub fn preview_of(record: &MessageRecord) -> Preview {
-    if let Some(text) = teams_core::preview_text(&record.body_html) {
-        return Preview::Text(text);
+    if let Some(preview) = teams_core::preview_with_emoji(&record.body_html) {
+        return if preview.emoji.is_empty() {
+            Preview::Text(preview.text)
+        } else {
+            Preview::EmojiText(preview)
+        };
     }
     if !teams_core::images(record).is_empty() {
         return Preview::Image;
@@ -843,6 +847,15 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn org_emoji_reach_the_toast_with_their_picture() {
+        let body = r#"<p>ok <customemoji id="MC13" alt="ship" source="https://example.com/ship.png"></customemoji></p>"#;
+        let preview = preview_of(&record("direct", "u1", Utc::now(), body));
+        assert_eq!(preview.text(), Some("ok :ship:"));
+        assert_eq!(preview.emoji().len(), 1);
+        assert_eq!(preview.emoji()[0].url, "https://example.com/ship.png");
     }
 
     #[test]

@@ -339,8 +339,24 @@ impl AppState {
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
-                Ok(Ok(translations)) => Ok(translations),
-                Ok(Err(error)) => Err(short_error(&error)),
+                Ok(Ok(translations)) => {
+                    for translation in &translations {
+                        if !matches!(
+                            translation.status,
+                            TranslationStatus::Done | TranslationStatus::NotNeeded
+                        ) {
+                            app_base::diagnostics::record(format!(
+                                "translation: message not translated: {:?}",
+                                translation.status
+                            ));
+                        }
+                    }
+                    Ok(translations)
+                }
+                Ok(Err(error)) => {
+                    app_base::diagnostics::record(format!("translation: request failed: {error}"));
+                    Err(short_error(&error))
+                }
                 Err(_) => Err(app_base::ui_locale::tr("state.cancelled")),
             };
             this.update(cx, |state, cx| {

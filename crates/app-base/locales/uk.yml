@@ -1818,7 +1818,10 @@ composer:
     style_heading_2: "Заголовок 2"
     style_heading_3: "Заголовок 3"
   mention:
+    add_someone: "Додати когось до чату"
     channel: "Канал"
+    everyone: "Сповістити всіх у чаті"
+    suggestions: "Пропозиції"
     tag: "Тег"
     team: "Команда"
   plus:
