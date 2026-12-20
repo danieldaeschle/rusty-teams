@@ -33,7 +33,31 @@ ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rus
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
-WINDOWS_CODE_PATTERN = re.compile(r"^\+.*(cfg\((all\()?windows|target_os\s*=\s*\"windows\")", re.MULTILINE)
+WINDOWS_PREDICATE = r'(?:windows|target_os\s*=\s*"windows")'
+TARGET_OS_PREDICATE = r'target_os\s*=\s*"[a-zA-Z0-9_-]+"'
+# Skip complete sibling predicates in all(), without looking inside e.g. not(windows).
+ALL_SIBLING = r'\w+(?:\s*=\s*"[^"\n]*"|\s*\([^()\n]*\))?'
+# Only platform pairs count for any(): a test or feature arm can enable the code elsewhere.
+WINDOWS_CODE_PATTERN = re.compile(
+    rf"""
+    (?:
+        ^\+.*\bcfg(?:!|_attr)?\s*\(\s*
+      | ^[+ ].*\bcfg(?:!|_attr)?\s*\([ \t]*\r?\n\+[ \t]*
+    )
+    (?:
+        {WINDOWS_PREDICATE}\s*[,)]
+      | all\s*\(\s*
+        (?:{ALL_SIBLING}\s*,\s*)*
+        {WINDOWS_PREDICATE}\s*[,)]
+      | any\s*\(\s*
+        (?:
+            {WINDOWS_PREDICATE}\s*,\s*{TARGET_OS_PREDICATE}
+          | {TARGET_OS_PREDICATE}\s*,\s*{WINDOWS_PREDICATE}
+        )\s*(?:,\s*)?\)
+    )
+    """,
+    re.MULTILINE | re.VERBOSE,
+)
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
