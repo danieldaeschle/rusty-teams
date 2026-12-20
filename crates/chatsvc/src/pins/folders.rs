@@ -279,6 +279,17 @@ fn keeps_folders(before: &Folders, after: &Folders) -> bool {
     })
 }
 
+fn new_user_folders<'a>(before: &Folders, state: &'a Folders) -> Vec<&'a Folder> {
+    state
+        .folders
+        .iter()
+        .filter(|folder| {
+            folder.kind == FolderKind::UserCreated
+                && !before.folders.iter().any(|old| old.id == folder.id)
+        })
+        .collect()
+}
+
 fn normalized_emoji(emoji: Option<&str>) -> Option<&str> {
     emoji.filter(|id| !id.is_empty())
 }
@@ -350,8 +361,8 @@ impl<T: CsaTransport> Pins<T> {
         } else {
             None
         };
-        let folders = self
-            .write(|_| {
+        let (folders, answer) = self
+            .write_answer(|_| {
                 Ok(Some(FolderWrite::reread(
                     Method::Post,
                     None,
@@ -360,12 +371,25 @@ impl<T: CsaTransport> Pins<T> {
             })
             .await?;
         if let Some(emoji) = emoji {
-            let created = folders.folders.iter().find(|folder| {
-                folder.name == name
-                    && !before
-                        .as_ref()
-                        .is_some_and(|before| before.folders.iter().any(|old| old.id == folder.id))
+            let before = before.as_ref().expect("read before creating with an icon");
+            // Tie confirmation to the folder created by the POST when its answer identifies one;
+            // a later replacement with the same name and icon must not count as success.
+            let written_id = answer.as_ref().and_then(|state| {
+                let created = new_user_folders(before, state);
+                (created.len() == 1 && created[0].name == name).then(|| created[0].id.clone())
             });
+            let created = match written_id {
+                Some(id) => folders.folders.iter().find(|folder| folder.id == id),
+                None => {
+                    let new = new_user_folders(before, &folders);
+                    if new.len() != 1 {
+                        return Err(Error::UnexpectedAnswer(format!(
+                            "new folder {name} could not be identified unambiguously"
+                        )));
+                    }
+                    Some(new[0])
+                }
+            };
             if created.and_then(|folder| folder.emoji.as_deref()) != Some(emoji) {
                 return Err(Error::UnexpectedAnswer(format!(
                     "new folder {name} was not created with the selected icon"
@@ -517,10 +541,20 @@ impl<T: CsaTransport> Pins<T> {
         &self,
         plan: impl Fn(&Folders) -> Result<Option<FolderWrite>>,
     ) -> Result<Folders> {
+        Ok(self.write_answer(plan).await?.0)
+    }
+
+    /// Applies a write and also returns the full folder state carried by its 2xx answer, when
+    /// there was one. The state may still be followed by a reread when the answer is not trusted
+    /// as the final state.
+    async fn write_answer(
+        &self,
+        plan: impl Fn(&Folders) -> Result<Option<FolderWrite>>,
+    ) -> Result<(Folders, Option<Folders>)> {
         let mut state = self.folders().await?;
         for attempt in 0..2 {
             let Some(write) = plan(&state)? else {
-                return Ok(state);
+                return Ok((state, None));
             };
             let path = match &write.folder_id {
                 Some(folder_id) => format!("conversationFolders/{}", encode(folder_id)),
@@ -532,16 +566,18 @@ impl<T: CsaTransport> Pins<T> {
             let answer = self.transport.send(request).await?;
             match answer.status {
                 200..=299 => {
-                    return match parse_folders(&answer.body) {
-                        Ok(current)
-                            if write.answer_is_state
-                                && is_full_state(&answer.body)
-                                && keeps_folders(&state, &current) =>
-                        {
-                            Ok(current)
-                        }
-                        _ => self.folders().await,
-                    };
+                    let parsed = parse_folders(&answer.body)
+                        .ok()
+                        .filter(|_| is_full_state(&answer.body));
+                    if write.answer_is_state
+                        && parsed
+                            .as_ref()
+                            .is_some_and(|current| keeps_folders(&state, current))
+                    {
+                        return Ok((parsed.expect("checked"), None));
+                    }
+                    let folders = self.folders().await?;
+                    return Ok((folders, parsed));
                 }
                 412 if attempt == 0 => {
                     // The conflict answer is trusted on the same terms as a success answer, and
@@ -559,7 +595,7 @@ impl<T: CsaTransport> Pins<T> {
                 }
                 412 => return Err(Error::VersionConflict),
                 400 if error_code(&answer.body).is_some_and(|code| NO_OP_CODES.contains(&code)) => {
-                    return self.folders().await;
+                    return Ok((self.folders().await?, None));
                 }
                 _ => return Err(api_error(&answer)),
             }

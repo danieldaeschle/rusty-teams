@@ -17,6 +17,7 @@ pub(crate) struct FakeFolders {
     pub(crate) settings: ChatSectionSettings,
     pub(crate) folders_fail: bool,
     pub(crate) layout_fail: bool,
+    pub(crate) change_fail_after_apply: std::sync::atomic::AtomicBool,
     pub(crate) team_order: Mutex<Option<Vec<(String, i64)>>>,
     pub(crate) calls: Mutex<Vec<String>>,
     /// Held by a folder read from its snapshot until the test releases it, so the answer is
@@ -57,6 +58,7 @@ impl FakeFolders {
             settings: ChatSectionSettings::default(),
             folders_fail: false,
             layout_fail: false,
+            change_fail_after_apply: std::sync::atomic::AtomicBool::new(false),
             team_order: Mutex::new(Some(Vec::new())),
             calls: Mutex::new(Vec::new()),
             slow_read: Mutex::new(None),
@@ -278,6 +280,12 @@ impl FolderSource for FakeFolders {
                         .unwrap()
                         .sort_type = Some(sort.server_value().to_owned());
                 }
+            }
+            if self
+                .change_fail_after_apply
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(Error::Folders("write failed after apply".to_owned()));
             }
             Ok(state.clone())
         })
@@ -954,6 +962,44 @@ async fn a_section_collapsed_during_a_slow_folder_read_stays_collapsed() {
     let work = folders.iter().find(|folder| folder.id == "work").unwrap();
     assert!(!work.expanded);
 }
+#[tokio::test]
+async fn a_partial_write_recovery_is_not_overwritten_by_an_older_refresh() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_folders().await.unwrap();
+    let names = |engine: &SyncEngine<_>| -> Vec<String> {
+        engine
+            .chat_folders()
+            .unwrap()
+            .into_iter()
+            .map(|folder| folder.name)
+            .collect()
+    };
+
+    source
+        .change_fail_after_apply
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (release, held) = tokio::sync::oneshot::channel();
+    *source.slow_read.lock().unwrap() = Some(held);
+    let stale_refresh = engine.refresh_folders();
+    let change = async {
+        let error = engine
+            .change_folders(FolderChange::Rename {
+                folder_id: "work".into(),
+                name: Some("Renamed".into()),
+                emoji: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Folders(_)), "{error}");
+        release.send(()).unwrap();
+    };
+    let (refreshed, ()) = tokio::join!(stale_refresh, change);
+    refreshed.unwrap();
+    assert_eq!(names(&engine), ["fav", "Renamed"]);
+}
+
 #[tokio::test]
 async fn folders_refresh_move_and_remove_go_through_the_source_and_cache() {
     let fake = Arc::new(Fake::default());
