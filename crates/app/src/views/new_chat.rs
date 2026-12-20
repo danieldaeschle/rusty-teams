@@ -270,6 +270,15 @@ fn is_invite_address(query: &str) -> bool {
     {
         return false;
     }
+    if !local.chars().all(|c| c.is_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c))
+        || !domain.split('.').all(|label| {
+            !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+        })
+    {
+        return false;
+    }
     domain.rsplit_once('.').is_some_and(|(host, tld)| {
         !host.is_empty()
             && tld.len() >= 2
@@ -368,31 +377,10 @@ pub fn email_invite_pick(
     if !is_invite_address(email) {
         return None;
     }
-    if address_taken(email, results, demo) || chosen_covers_email(email, chosen, directory, demo) {
-        return None;
-    }
-    Some(Pick {
-        user_id: format!("{EMAIL_INVITE_PREFIX}{email}"),
-        name: email.to_owned(),
-        mail: Some(email.to_owned()),
-        aliases: Vec::new(),
-        organization: None,
-    })
-}
-
-fn extra_addresses(primary: Option<&str>, others: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut aliases = Vec::new();
-    for address in others {
-        if address.is_empty() {
-            continue;
-        }
-        if primary.is_some_and(|mail| mail.eq_ignore_ascii_case(&address)) {
-            continue;
-        }
-        if aliases
-            .iter()
-            .any(|known: &String| known.eq_ignore_ascii_case(&address))
-        {
+    if results.iter().any(|pick| {
+        known_mail(pick, demo).is_some_and(|mail| mail.eq_ignore_ascii_case(email))
+    }) || chosen_covers_email(email, chosen, directory, demo)
+    {
             continue;
         }
         aliases.push(address);
@@ -695,9 +683,13 @@ impl NewChatDraft {
                 self.seen.values().cloned().collect(),
                 &self.excluded,
             ));
-            if let Some(invite) = email_invite_pick(&query, &remote, &self.chips, &directory, demo)
-            {
-                found.push(invite);
+            let deliverable: Vec<_> = found.iter().cloned().map(|mut pick| {
+                fill_pick_from_lookup(&mut pick, &remote, demo);
+                pick
+            }).collect();
+            if let Some(invite) = email_invite_pick(&query, &deliverable, &self.chips, &directory, demo) {
+                found.insert(0, invite);
+                found.truncate(RESULT_LIMIT);
             }
         }
         found
@@ -1525,7 +1517,7 @@ mod tests {
         directory.aliases = vec!["ada@upn.example".into()];
         let merged = merge_remote(suggestions, vec![directory]);
         assert_eq!(merged.len(), 1);
-        assert!(email_invite_pick("ada@upn.example", &merged, &[], &merged, false).is_none());
+        assert!(email_invite_pick("ada@upn.example", &merged, &[], &merged, false).is_some());
     }
 
     #[test]
@@ -1557,6 +1549,8 @@ mod tests {
         assert!(email_invite_pick("guest@.com", &[], &[], &[], false).is_none());
         assert!(email_invite_pick("a@.", &[], &[], &[], false).is_none());
         assert!(email_invite_pick(".guest@example.com", &[], &[], &[], false).is_none());
+        assert!(email_invite_pick("bad<name@example.com", &[], &[], &[], false).is_none());
+        assert!(email_invite_pick("guest@-example.com", &[], &[], &[], false).is_none());
         assert!(email_invite_pick("guest@example.com", &[], &[], &[], false).is_some());
         assert!(email_invite_pick("guest@example.xn--p1ai", &[], &[], &[], false).is_some());
         let mara = [pick("demo-mara", "Mara Lindqvist", None)];
@@ -1569,7 +1563,8 @@ mod tests {
         );
         let mut upn = pick("ann", "Ann", Some("ann@corp.example"));
         upn.aliases = vec!["ann@upn.example".into()];
-        assert!(email_invite_pick("ann@upn.example", &[upn.clone()], &[], &[upn], false).is_none());
+        let invite = email_invite_pick("ann@upn.example", &[upn.clone()], &[], &[upn], false);
+        assert_eq!(invite.unwrap().mail.as_deref(), Some("ann@upn.example"));
     }
 
     fn remembered_source() -> Pick {
