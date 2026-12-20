@@ -50,7 +50,9 @@ pub(super) async fn promote_escalation(
 ) -> Result<DriveStep> {
     let possible = video_possible(s.remote_set, s.layout, s.negotiator.path());
     // A successful escalation clears deferred changes. On failure the direct peer still needs the stop.
-    if take_share_stop_retry(&mut s.deferred_changes, s.next.is_some())
+    let another_offer_pending =
+        s.next.is_some() || s.same_peer.is_some() || s.glare_resend.is_some();
+    if take_share_stop_retry(&mut s.deferred_changes, another_offer_pending)
         && s.negotiator.path() == MediaPath::Direct
         && !s.local_video.sharing()
     {

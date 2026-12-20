@@ -746,7 +746,7 @@ pub(super) fn defer_to_new_peer(
             control.send(CallUpdate::Camera(true));
             deferred.push(change);
         }
-        Change::Share(true) => deferred.push(change),
+        Change::Share(_) => deferred.push(change),
         change => undo_change(change, local_video, control),
     }
 }

@@ -942,8 +942,11 @@ pub(super) fn retire_rejected_share_stop(
     Ok(true)
 }
 
-pub(super) fn take_share_stop_retry(deferred: &mut Vec<Change>, upgrading: bool) -> bool {
-    if !upgrading
+pub(super) fn take_share_stop_retry(
+    deferred: &mut Vec<Change>,
+    another_offer_pending: bool,
+) -> bool {
+    if !another_offer_pending
         && let Some(index) = deferred
             .iter()
             .position(|change| *change == Change::Share(false))
@@ -1015,8 +1018,8 @@ mod reply_tag_tests {
         }
     }
 
-    #[test]
-    fn a_failed_server_escalation_preserves_the_direct_share_stop_retry() {
+    #[tokio::test]
+    async fn a_failed_server_escalation_preserves_the_direct_share_stop_retry() {
         let (_, control) = crate::control::call_channel();
         let factory = crate::devices::shared_factory();
         let mut video = LocalVideo::new(
@@ -1031,11 +1034,14 @@ mod reply_tag_tests {
             negotiator.on_renegotiation(true, true),
             MediaAction::AnswerOnNewPeer
         );
-        let mut deferred = vec![
-            Change::Camera(true),
+        let mut deferred = vec![Change::Camera(true), Change::Share(true)];
+        defer_to_new_peer(
             Change::Share(false),
-            Change::Share(true),
-        ];
+            None,
+            &mut deferred,
+            &mut video,
+            &control,
+        );
 
         settle_failed_escalation(
             true,
