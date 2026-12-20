@@ -2451,23 +2451,25 @@ impl TextSelection {
             let Some(participant) = registration.participant.upgrade() else {
                 return false;
             };
+            let participant_id = participant.entity_id();
             let participant = participant.read(cx);
-            let Some(points) = participant
-                .snapshot
-                .and_then(|snapshot| snapshot.window_points())
-            else {
-                return false;
-            };
-            participant.runs.iter().any(|run| {
-                run.bounds.contains(&position)
-                    && selection_range_for_run(run, points.anchor, points.cursor).is_some_and(
-                        |range| {
+            let ranges = project_ranges(
+                participant.snapshot,
+                &participant.runs,
+                Some(participant_id),
+            );
+            participant
+                .runs
+                .iter()
+                .zip(ranges.ranges())
+                .any(|(run, range)| {
+                    run.bounds.contains(&position)
+                        && range.as_ref().is_some_and(|range| {
                             run.layout
                                 .index_for_position(position)
                                 .is_ok_and(|index| range.contains(&index))
-                        },
-                    )
-            })
+                        })
+                })
         });
         if !hit {
             return None;
