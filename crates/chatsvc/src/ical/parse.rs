@@ -4,6 +4,35 @@ use chrono_tz::Tz;
 use super::join::teams_join_url;
 use super::timezone::resolve_tzid;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OccurrenceSlot {
+    pub(super) instant: DateTime<Utc>,
+    pub(super) wall_time: Option<(Tz, NaiveDateTime)>,
+}
+
+impl OccurrenceSlot {
+    pub(super) fn absolute(instant: DateTime<Utc>) -> Self {
+        Self {
+            instant,
+            wall_time: None,
+        }
+    }
+
+    pub(super) fn is_targeted_by(self, exception: Self) -> bool {
+        if let Some((zone, local)) = exception.wall_time {
+            let at = self
+                .wall_time
+                .filter(|(candidate_zone, _)| *candidate_zone == zone)
+                .map_or_else(
+                    || self.instant.with_timezone(&zone).naive_local(),
+                    |(_, local)| local,
+                );
+            return (at - local).num_seconds().abs() < 60;
+        }
+        (self.instant - exception.instant).num_seconds().abs() < 60
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedEvent {
     pub uid: String,
@@ -25,9 +54,9 @@ pub struct ParsedEvent {
     pub attendees: Vec<ParsedAttendee>,
     pub reminders_minutes: Vec<u32>,
     pub rrule: Option<String>,
-    pub rdates: Vec<DateTime<Utc>>,
-    pub exdates: Vec<DateTime<Utc>>,
-    pub recurrence_id: Option<DateTime<Utc>>,
+    pub rdates: Vec<OccurrenceSlot>,
+    pub exdates: Vec<OccurrenceSlot>,
+    pub recurrence_id: Option<OccurrenceSlot>,
     pub sequence: u32,
     pub status: Option<String>,
 }
@@ -161,8 +190,8 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
             "RDATE" => rdates.extend(parse_multi_dates(&params, &value)),
             "EXDATE" => exdates.extend(parse_multi_dates(&params, &value)),
             "RECURRENCE-ID" => {
-                if let Some((dt, _)) = parse_date_value(&params, &value) {
-                    recurrence_id = Some(dt);
+                if let Some(slot) = parse_slot(&params, &value) {
+                    recurrence_id = Some(slot);
                 }
             }
             "SEQUENCE" => sequence = value.parse().unwrap_or(0),
@@ -329,10 +358,22 @@ pub(super) fn zoned_instant(tz: chrono_tz::Tz, naive: NaiveDateTime) -> Option<D
     Some(Utc.from_utc_datetime(&utc))
 }
 
-fn parse_multi_dates(params: &[(String, String)], value: &str) -> Vec<DateTime<Utc>> {
+fn parse_slot(params: &[(String, String)], value: &str) -> Option<OccurrenceSlot> {
+    let (instant, all_day) = parse_date_value(params, value)?;
+    let wall_time = if all_day || value.ends_with('Z') {
+        None
+    } else {
+        param(params, "TZID")
+            .and_then(resolve_tzid)
+            .zip(parse_local_datetime(value))
+    };
+    Some(OccurrenceSlot { instant, wall_time })
+}
+
+fn parse_multi_dates(params: &[(String, String)], value: &str) -> Vec<OccurrenceSlot> {
     value
         .split(',')
-        .filter_map(|part| parse_date_value(params, part.trim()).map(|(dt, _)| dt))
+        .filter_map(|part| parse_slot(params, part.trim()))
         .collect()
 }
 

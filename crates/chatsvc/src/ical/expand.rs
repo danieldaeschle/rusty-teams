@@ -1,7 +1,7 @@
 use chrono::{DateTime, Duration, NaiveDateTime, Offset, TimeZone, Utc};
 use rrule::{RRuleSet, Tz};
 
-use super::parse::{ParsedEvent, zoned_instant};
+use super::parse::{OccurrenceSlot, ParsedEvent, zoned_instant};
 
 /// Expand masters with RRULE into the window; apply EXDATE and RECURRENCE-ID overrides.
 pub fn expand_events(
@@ -28,16 +28,8 @@ pub fn expand_events(
             continue;
         }
         let duration = master.end - master.start;
-        let occurrences = occurrence_starts(&master, window_start, window_end);
+        let occurrences = occurrence_starts(&master, &overrides, window_start, window_end);
         for start in occurrences {
-            if overrides.iter().any(|over| {
-                over.uid == master.uid
-                    && over
-                        .recurrence_id
-                        .is_some_and(|id| (id - start).num_seconds().abs() < 60)
-            }) {
-                continue;
-            }
             let mut occurrence = master.clone();
             occurrence.start = start;
             occurrence.end = start + duration;
@@ -58,30 +50,54 @@ pub fn expand_events(
 
 fn occurrence_starts(
     master: &ParsedEvent,
+    overrides: &[ParsedEvent],
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
 ) -> Vec<DateTime<Utc>> {
-    let mut starts = Vec::new();
-    if let Some(rrule) = &master.rrule {
-        starts = match master.start_zone {
+    let included = |slot: &OccurrenceSlot| {
+        !master.exdates.iter().any(|ex| slot.is_targeted_by(*ex))
+            && !overrides.iter().any(|over| {
+                over.uid == master.uid
+                    && over.recurrence_id.is_some_and(|id| slot.is_targeted_by(id))
+            })
+    };
+
+    let mut starts = if let Some(rrule) = &master.rrule {
+        let slots = match master.start_zone {
             Some(zone) => zoned_rule_starts(master, zone, rrule, window_start, window_end),
-            None => utc_rule_starts(master.start, rrule, window_start, window_end),
+            None => utc_rule_starts(master.start, rrule, window_start, window_end)
+                .into_iter()
+                .map(OccurrenceSlot::absolute)
+                .collect(),
         };
-    } else if master.start < window_end && master.end > window_start {
-        starts.push(master.start);
-    }
-    for rdate in &master.rdates {
-        if *rdate >= window_start && *rdate < window_end {
-            starts.push(*rdate);
-        }
-    }
-    starts.retain(|start| {
-        !master
-            .exdates
+        let mut starts: Vec<_> = slots
+            .into_iter()
+            .filter(included)
+            .map(|slot| slot.instant)
+            .collect();
+        starts.sort_unstable();
+        starts.dedup();
+        starts.truncate(usize::from(MAX_OCCURRENCES));
+        starts
+    } else {
+        let slot = OccurrenceSlot {
+            instant: master.start,
+            wall_time: master.start_zone.zip(master.start_wall_time),
+        };
+        (master.start < window_end && master.end > window_start && included(&slot))
+            .then_some(slot.instant)
+            .into_iter()
+            .collect()
+    };
+    starts.extend(
+        master
+            .rdates
             .iter()
-            .any(|ex| (*ex - *start).num_seconds().abs() < 60)
-    });
-    starts.sort();
+            .filter(|slot| slot.instant >= window_start && slot.instant < window_end)
+            .filter(|slot| included(slot))
+            .map(|slot| slot.instant),
+    );
+    starts.sort_unstable();
     starts.dedup();
     starts
 }
@@ -133,7 +149,7 @@ fn zoned_rule_starts(
     rrule: &str,
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
-) -> Vec<DateTime<Utc>> {
+) -> Vec<OccurrenceSlot> {
     let local_start = master
         .start_wall_time
         .unwrap_or_else(|| master.start.with_timezone(&zone).naive_local());
@@ -159,7 +175,7 @@ fn zoned_rule_starts(
     // the date line. Only the occurrences whose instant falls inside the window are kept, and
     // only then is the cap applied, so the margin cannot use it up.
     let (earliest, latest) = offset_range(zone, window_start - Duration::days(1), window_end);
-    let mut starts: Vec<_> = rule_dates(
+    rule_dates(
         Utc.from_utc_datetime(&local_start),
         &rrule,
         window_start + earliest,
@@ -167,15 +183,16 @@ fn zoned_rule_starts(
         MAX_OCCURRENCES * 4,
     )
     .into_iter()
-    .filter_map(|local| zoned_instant(zone, local.naive_utc()))
-    .filter(|start| *start >= window_start && *start < window_end)
-    .filter(|start| until.is_none_or(|until| *start <= until))
-    .collect();
-    // A skipped local time and a real one can land on the same instant.
-    starts.sort();
-    starts.dedup();
-    starts.truncate(usize::from(MAX_OCCURRENCES));
-    starts
+    .filter_map(|local| {
+        let local = local.naive_utc();
+        Some(OccurrenceSlot {
+            instant: zoned_instant(zone, local)?,
+            wall_time: Some((zone, local)),
+        })
+    })
+    .filter(|slot| slot.instant >= window_start && slot.instant < window_end)
+    .filter(|slot| until.is_none_or(|until| slot.instant <= until))
+    .collect()
 }
 
 /// Most offset samples taken across a window; a longer window is sampled more sparsely.
@@ -242,6 +259,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn skipping_a_gap_occurrence_does_not_remove_the_real_occurrence_at_the_same_instant() {
+        let series = concat!(
+            "BEGIN:VEVENT\nUID:hourly\n",
+            "DTSTART;TZID=Europe/Berlin:20260329T013000\n",
+            "DTEND;TZID=Europe/Berlin:20260329T014500\n",
+            "RRULE:FREQ=HOURLY;COUNT=4\n",
+        );
+        let exdate = format!("{series}EXDATE;TZID=Europe/Berlin:20260329T023000\nEND:VEVENT\n");
+        let override_cancelled = format!(
+            "{series}END:VEVENT\nBEGIN:VEVENT\nUID:hourly\nRECURRENCE-ID;TZID=Europe/Berlin:20260329T023000\nDTSTART:20260329T013000Z\nSTATUS:CANCELLED\nEND:VEVENT\n",
+        );
+        for ics in [exdate, override_cancelled] {
+            let events = expand_events(
+                parse_calendar(&ics),
+                Utc.with_ymd_and_hms(2026, 3, 29, 0, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 3, 29, 4, 0, 0).unwrap(),
+            );
+            assert_eq!(events.len(), 3);
+            assert_eq!(
+                events[1].start,
+                Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap()
+            );
+        }
+    }
+
     fn master_weekly() -> ParsedEvent {
         ParsedEvent {
             uid: "series".into(),
@@ -262,7 +305,9 @@ mod tests {
             reminders_minutes: Vec::new(),
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".into()),
             rdates: Vec::new(),
-            exdates: vec![Utc.with_ymd_and_hms(2026, 1, 12, 9, 0, 0).unwrap()],
+            exdates: vec![OccurrenceSlot::absolute(
+                Utc.with_ymd_and_hms(2026, 1, 12, 9, 0, 0).unwrap(),
+            )],
             recurrence_id: None,
             sequence: 0,
             status: None,
@@ -290,7 +335,9 @@ mod tests {
             summary: "Moved".into(),
             start: Utc.with_ymd_and_hms(2026, 1, 12, 10, 0, 0).unwrap(),
             end: Utc.with_ymd_and_hms(2026, 1, 12, 10, 30, 0).unwrap(),
-            recurrence_id: Some(Utc.with_ymd_and_hms(2026, 1, 12, 9, 0, 0).unwrap()),
+            recurrence_id: Some(OccurrenceSlot::absolute(
+                Utc.with_ymd_and_hms(2026, 1, 12, 9, 0, 0).unwrap(),
+            )),
             rrule: None,
             ..master.clone()
         };
