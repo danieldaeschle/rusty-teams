@@ -183,7 +183,17 @@ fn apply_change(
         reacting.borrow_mut().remove(&reaction.id);
         return;
     };
-    let Some(record) = message(state, &conversation_id, &message_id, cx) else {
+    let store = state.read(cx).store.clone();
+    let Ok(mut records) = store.messages_by_id(&conversation_id, std::slice::from_ref(&message_id))
+    else {
+        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    };
+    let record = records.remove(&message_id);
+    let Some(record) =
+        record.filter(|record| !record.deleted || matches!(reaction.action, MessageAction::Delete))
+    else {
         agent_api::resolve_reaction_proposal(
             &conversation_id,
             &message_id,
@@ -194,7 +204,17 @@ fn apply_change(
         reacting.borrow_mut().remove(&reaction.id);
         return;
     };
-    let store = state.read(cx).store.clone();
+    if record.deleted {
+        agent_api::resolve_reaction_proposal(
+            &conversation_id,
+            &message_id,
+            &reaction.id,
+            ReactionOutcome::Accepted,
+            cx,
+        );
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
+    }
     let removal = if let MessageAction::Unreact { emoji } = &reaction.action {
         let Some(me) = crate::data::me(&store) else {
             agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
@@ -205,17 +225,22 @@ fn apply_change(
     } else {
         None
     };
-    let edited = match &reaction.action {
-        MessageAction::Edit { text, mentions } => Some(direct_edit(&record, text, mentions)),
-        _ => None,
-    };
-    if let Some(edit) = &edited {
-        let _ = store.upsert_messages(std::slice::from_ref(&edit.local));
+    if !agent_api::begin_reaction_execution(&reaction.id, cx) {
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
     }
+    let is_delete = matches!(reaction.action, MessageAction::Delete);
+    if is_delete {
+        state.update(cx, |state, _| {
+            state
+                .restorable_deletes
+                .remember(&conversation_id, &message_id)
+        });
+    }
+    let subject = record.subject.clone();
     let receiver = runtime::spawn({
         let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
         let action = reaction.action.clone();
-        let edit = edited.clone();
         async move {
             match action {
                 MessageAction::React { emoji } => {
@@ -237,24 +262,25 @@ fn apply_change(
                 },
                 MessageAction::Delete => {
                     engine
-                        .soft_delete_message(&conversation_id, &message_id)
+                        .soft_delete_confirmed(&conversation_id, &message_id)
                         .await
                 }
-                MessageAction::Edit { .. } => {
-                    let edit = edit.expect("edit prepared");
+                MessageAction::Edit { text, mentions } => {
+                    let (html, mentions) = direct_edit(&text, &mentions);
                     engine
-                        .edit_post_html(
+                        .edit_post_confirmed(
                             &conversation_id,
                             &message_id,
-                            &edit.html,
-                            &edit.mentions,
-                            edit.local.subject.as_deref(),
+                            &html,
+                            &mentions,
+                            subject.as_deref(),
                         )
                         .await
                 }
             }
         }
     });
+    let state = state.downgrade();
     cx.spawn(async move |cx| {
         let done = matches!(receiver.await, Ok(Ok(())));
         cx.update(|cx| {
@@ -267,9 +293,16 @@ fn apply_change(
                     cx,
                 );
             } else {
-                if edited.is_some() {
-                    let _ = store.upsert_messages(std::slice::from_ref(&record));
+                if is_delete {
+                    state
+                        .update(cx, |state, _| {
+                            state
+                                .restorable_deletes
+                                .forget(&conversation_id, &message_id)
+                        })
+                        .ok();
                 }
+                agent_api::release_reaction_execution(&reaction.id, cx);
                 agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
             }
             reacting.borrow_mut().remove(&reaction.id);
@@ -278,15 +311,10 @@ fn apply_change(
     .detach();
 }
 
-#[derive(Clone)]
-struct DirectEdit {
-    html: String,
-    mentions: Vec<teams_core::MentionInput>,
-    /// The message as it shows until the server confirms the edit.
-    local: MessageRecord,
-}
-
-fn direct_edit(record: &MessageRecord, text: &str, mentions: &[ProposalMention]) -> DirectEdit {
+fn direct_edit(
+    text: &str,
+    mentions: &[ProposalMention],
+) -> (String, Vec<teams_core::MentionInput>) {
     let mentions: Vec<teams_core::MentionInput> = mentions
         .iter()
         .map(|mention| teams_core::MentionInput::user(&mention.user_id, &mention.name))
@@ -304,14 +332,7 @@ fn direct_edit(record: &MessageRecord, text: &str, mentions: &[ProposalMention])
         importance: Default::default(),
     }
     .html();
-    let mut local = record.clone();
-    local.body_html = teams_core::edit_preserved(record).wrap_body_html(&html);
-    local.edited_at = Some(Utc::now());
-    DirectEdit {
-        html,
-        mentions,
-        local,
-    }
+    (html, mentions)
 }
 
 #[cfg(test)]

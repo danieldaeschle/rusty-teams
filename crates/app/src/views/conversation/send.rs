@@ -805,7 +805,9 @@ impl ConversationView {
             .map(teams_core::edit_preserved)
             .unwrap_or_default();
         let text_html = outgoing.html();
-        if let Some(mut record) = original.clone() {
+        if (proposal_id.is_none() || mode.demo)
+            && let Some(mut record) = original.clone()
+        {
             record.body_html = preserved.wrap_body_html(&text_html);
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
@@ -827,13 +829,32 @@ impl ConversationView {
             }
             return;
         }
+        if proposal_id
+            .as_ref()
+            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(id, cx))
+        {
+            return;
+        }
         let message_id = edit.message_id.clone();
         self.saving_edits.insert(message_id.clone());
         self.rebuild(false, cx);
         let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
+        let agent_edit = proposal_id.is_some();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
+                if agent_edit {
+                    return engine
+                        .edit_post_confirmed(
+                            &conversation_id,
+                            &edit.message_id,
+                            &text_html,
+                            &mentions,
+                            subject.as_deref(),
+                        )
+                        .await
+                        .map_err(|error| short_error(&error));
+                }
                 engine
                     .edit_post_html(
                         &conversation_id,
@@ -862,14 +883,21 @@ impl ConversationView {
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let failed = !matches!(receiver.await, Ok(Ok(())));
-            if failed && let Some(record) = &original {
+            if failed
+                && !agent_edit
+                && let Some(record) = &original
+            {
                 let _ = store.upsert_messages(std::slice::from_ref(record));
                 if record.subject.is_none() {
                     let _ = store.clear_message_subject(&edited_conversation, &record.message_id);
                 }
             }
-            if !failed && let Some(proposal_id) = &proposal_id {
+            if let Some(proposal_id) = &proposal_id {
                 cx.update(|cx| {
+                    if failed {
+                        crate::agent_api::release_reaction_execution(proposal_id, cx);
+                        return;
+                    }
                     crate::agent_api::resolve_reaction_proposal(
                         &edited_conversation,
                         &message_id,

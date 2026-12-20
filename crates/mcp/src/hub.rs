@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -391,6 +391,7 @@ struct HubState {
     policy: AgentPolicy,
     pending: HashMap<String, Proposal>,
     pending_reactions: HashMap<(String, String), ReactionProposal>,
+    executing_reactions: HashSet<String>,
     events: VecDeque<Event>,
     last_seq: u64,
     captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
@@ -990,7 +991,7 @@ impl AgentHub {
     pub fn add_reaction_proposal(
         &self,
         new: NewReactionProposal,
-    ) -> store::Result<ReactionProposal> {
+    ) -> Result<ReactionProposal, String> {
         let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
@@ -1003,38 +1004,48 @@ impl AgentHub {
             created_at: now_millis(),
             direct,
         };
-        self.store.insert_agent_reaction(&AgentReactionRecord {
-            id: reaction.id.clone(),
-            conversation_id: reaction.conversation_id.clone(),
-            message_id: reaction.message_id.clone(),
-            emoji: reaction.action.emoji().to_owned(),
-            agent: reaction.agent.clone(),
-            session_id: reaction.session_id.clone(),
-            writer: reaction.writer.clone(),
-            created_at: reaction.created_at,
-            state: PENDING_STATE.to_owned(),
-            resolved_at: None,
-            action: reaction.action.name().to_owned(),
-            text: match &reaction.action {
-                MessageAction::Edit { text, .. } => Some(text.clone()),
-                _ => None,
-            },
-            mentions: match &reaction.action {
-                MessageAction::Edit { mentions, .. } => mentions
-                    .iter()
-                    .map(|mention| AgentProposalMention {
-                        user_id: mention.user_id.clone(),
-                        name: mention.name.clone(),
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            },
-        })?;
         let mut state = self.lock();
-        if let Some(previous) = state
+        let key = reaction_key(&reaction);
+        let replaced = state
             .pending_reactions
-            .insert(reaction_key(&reaction), reaction.clone())
-        {
+            .get(&key)
+            .map(|previous| previous.id.as_str());
+        if replaced.is_some_and(|id| state.executing_reactions.contains(id)) {
+            return Err("a message change is already in progress; wait for its result".to_owned());
+        }
+        self.store
+            .replace_agent_reaction(
+                &AgentReactionRecord {
+                    id: reaction.id.clone(),
+                    conversation_id: reaction.conversation_id.clone(),
+                    message_id: reaction.message_id.clone(),
+                    emoji: reaction.action.emoji().to_owned(),
+                    agent: reaction.agent.clone(),
+                    session_id: reaction.session_id.clone(),
+                    writer: reaction.writer.clone(),
+                    created_at: reaction.created_at,
+                    state: PENDING_STATE.to_owned(),
+                    resolved_at: None,
+                    action: reaction.action.name().to_owned(),
+                    text: match &reaction.action {
+                        MessageAction::Edit { text, .. } => Some(text.clone()),
+                        _ => None,
+                    },
+                    mentions: match &reaction.action {
+                        MessageAction::Edit { mentions, .. } => mentions
+                            .iter()
+                            .map(|mention| AgentProposalMention {
+                                user_id: mention.user_id.clone(),
+                                name: mention.name.clone(),
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    },
+                },
+                replaced,
+            )
+            .map_err(|error| error.to_string())?;
+        if let Some(previous) = state.pending_reactions.insert(key, reaction.clone()) {
             let same_writer = previous.writer == reaction.writer;
             self.finish_reaction(
                 &mut state,
@@ -1051,6 +1062,23 @@ impl AgentHub {
         Ok(reaction)
     }
 
+    pub fn begin_reaction_execution(&self, reaction_id: &str) -> bool {
+        let mut state = self.lock();
+        state
+            .pending_reactions
+            .values()
+            .any(|reaction| reaction.id == reaction_id)
+            && state.executing_reactions.insert(reaction_id.to_owned())
+    }
+
+    pub fn release_reaction_execution(&self, reaction_id: &str) {
+        self.lock().executing_reactions.remove(reaction_id);
+    }
+
+    pub fn reaction_is_executing(&self, reaction_id: &str) -> bool {
+        self.lock().executing_reactions.contains(reaction_id)
+    }
+
     pub fn resolve_reaction(&self, reaction_id: &str, outcome: ReactionOutcome) -> bool {
         let mut state = self.lock();
         let Some(key) = state
@@ -1061,9 +1089,27 @@ impl AgentHub {
         else {
             return false;
         };
-        let Some(reaction) = state.pending_reactions.remove(&key) else {
+        if state.executing_reactions.contains(reaction_id) && outcome != ReactionOutcome::Accepted {
             return false;
-        };
+        }
+        let stored =
+            self.store
+                .set_agent_reaction_state(reaction_id, outcome.state(), Some(now_millis()));
+        if !matches!(stored, Ok(true)) {
+            state.executing_reactions.remove(reaction_id);
+            if let Some(reaction) = state.pending_reactions.get_mut(&key) {
+                reaction.direct = false;
+                let _ = self
+                    .ui
+                    .send(UiEvent::ReactionProposalChanged(reaction.clone()));
+            }
+            return false;
+        }
+        state.executing_reactions.remove(reaction_id);
+        let reaction = state
+            .pending_reactions
+            .remove(&key)
+            .expect("proposal exists while locked");
         self.finish_reaction(&mut state, &reaction, outcome, false);
         let _ = self.ui.send(UiEvent::ReactionProposalRemoved {
             conversation_id: reaction.conversation_id,
@@ -1341,12 +1387,6 @@ impl AgentHub {
         outcome: ReactionOutcome,
         suppress_outcome: bool,
     ) {
-        if let Err(error) =
-            self.store
-                .set_agent_reaction_state(&reaction.id, outcome.state(), Some(now_millis()))
-        {
-            eprintln!("mcp: could not store reaction proposal state: {error}");
-        }
         let (proposal_id, conversation_id, message_id) = (
             reaction.id.clone(),
             reaction.conversation_id.clone(),
@@ -1646,6 +1686,31 @@ mod tests {
             ..NewReactionProposal::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_dispatched_change_cannot_be_replaced_or_discarded() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let change = |action| NewReactionProposal {
+            conversation_id: "c1".to_owned(),
+            message_id: "m1".to_owned(),
+            action,
+            ..NewReactionProposal::default()
+        };
+        let first = hub
+            .add_reaction_proposal(change(MessageAction::Delete))
+            .unwrap();
+        assert!(hub.begin_reaction_execution(&first.id));
+        assert!(
+            hub.add_reaction_proposal(change(MessageAction::Delete))
+                .is_err()
+        );
+        assert!(!hub.resolve_reaction(&first.id, ReactionOutcome::Discarded));
+        assert!(hub.resolve_reaction(&first.id, ReactionOutcome::Accepted));
+        assert!(
+            hub.add_reaction_proposal(change(MessageAction::Delete))
+                .is_ok()
+        );
     }
 
     #[test]

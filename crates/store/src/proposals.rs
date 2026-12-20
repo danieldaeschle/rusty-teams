@@ -108,8 +108,23 @@ impl Store {
     }
 
     pub fn insert_agent_reaction(&self, reaction: &AgentReactionRecord) -> Result<()> {
-        let connection = self.lock()?;
-        connection.execute(
+        self.replace_agent_reaction(reaction, None)
+    }
+
+    pub fn replace_agent_reaction(
+        &self,
+        reaction: &AgentReactionRecord,
+        replaced: Option<&str>,
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        if let Some(replaced) = replaced {
+            transaction.execute(
+                "UPDATE agent_reaction_proposals SET state = 'superseded', resolved_at = ?2 WHERE id = ?1",
+                params![replaced, to_millis(reaction.created_at)],
+            )?;
+        }
+        transaction.execute(
             &format!(
                 "INSERT INTO agent_reaction_proposals ({REACTION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
             ),
@@ -129,7 +144,7 @@ impl Store {
                 reaction.writer,
             ],
         )?;
-        Ok(())
+        Ok(transaction.commit()?)
     }
 
     pub fn set_agent_reaction_state(

@@ -46,12 +46,25 @@ impl ConversationView {
             self.show_notice(&message, cx);
             return;
         }
+        if proposal_id
+            .as_ref()
+            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(id, cx))
+        {
+            return;
+        }
         self.remember_delete(&record, cx);
         self.deleting_messages.insert(message_id.to_owned());
         let (conversation_id, message_id) = (record.conversation_id, record.message_id);
         let (failed_conversation, failed_message) = (conversation_id.clone(), message_id.clone());
+        let agent_delete = proposal_id.is_some();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
+                if agent_delete {
+                    return engine
+                        .soft_delete_confirmed(&conversation_id, &message_id)
+                        .await
+                        .map_err(|error| short_error(&error));
+                }
                 engine
                     .soft_delete_message(&conversation_id, &message_id)
                     .await
@@ -70,10 +83,12 @@ impl ConversationView {
                 Ok(Err(error)) => Some(short_error(&error)),
                 Err(_) => Some("cancelled".to_owned()),
             };
-            if error.is_none()
-                && let Some(proposal_id) = &proposal_id
-            {
+            if let Some(proposal_id) = &proposal_id {
                 cx.update(|cx| {
+                    if error.is_some() {
+                        crate::agent_api::release_reaction_execution(proposal_id, cx);
+                        return;
+                    }
                     crate::agent_api::resolve_reaction_proposal(
                         &failed_conversation,
                         &failed_message,

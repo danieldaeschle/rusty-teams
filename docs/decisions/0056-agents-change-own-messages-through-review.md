@@ -8,7 +8,7 @@ superseded-by:
 
 ## Context
 
-ADR 0007 lets agents write messages and add reactions through the MCP server, each behind review unless review is off or a write window is open (ADR 0043). Issue #872 adds editing and deleting the user's own messages and taking back the user's own reactions. These change something that is already out, so they need the same review. The options were a separate proposal kind with its own table, events and card, or to widen the per-message reaction proposal that already has a note under the message, a saved state and expiry.
+ADR 0007 lets agents write messages and add reactions through the MCP server, each behind review unless review is off or a write window is open ([Write windows belong to whoever they were granted to](0043-write-windows-belong-to-who-asked.md)). Issue #872 adds editing and deleting the user's own messages and taking back the user's own reactions. These change something that is already out, so they need the same review. The options were a separate proposal kind with its own table, events and card, or to widen the per-message reaction proposal that already has a note under the message, a saved state and expiry.
 
 ## Decision
 

@@ -399,6 +399,9 @@ pub fn expire_reaction_proposals(
     my_user_id: Option<&str>,
 ) {
     for reaction in hub.pending_reactions(conversation_id) {
+        if hub.reaction_is_executing(&reaction.id) {
+            continue;
+        }
         let Ok(mut messages) =
             store.messages_by_id(conversation_id, std::slice::from_ref(&reaction.message_id))
         else {
