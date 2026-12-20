@@ -1250,6 +1250,9 @@ agents:
     session_folder_hint: "Konfiguračný priečinok agenta, napríklad ~/.claude-work pre profil Claude spustený s CLAUDE_CONFIG_DIR. ~ a relatívne cesty začínajú v domovskom priečinku agenta."
     write_with: Písať pomocou
     rewrite_hint: Prepísať v editore správy a v paneli asistenta chatu. Microsoft Copilot vyžaduje licenciu.
+    rewrite_hint_composer: Prepísať iba v editore správy. Microsoft Copilot vyžaduje licenciu.
+    show_agents: Zobraziť agentov namiesto Copilota v chatoch
+    show_agents_detail: "Otvoriť panel agentov v hlavičke chatu. Písať pomocou potom mení iba tlačidlo editora."
     answer_with: "Odpovedať pomocou %{name}"
     new_action: Nová akcia
     custom_agent: Vlastný agent
@@ -1711,6 +1714,23 @@ conversation:
     suggest_open: "Ktoré úlohy zostávajú otvorené?"
     suggest_summary: "Zhrnúť tento chat"
     unavailable: "Používateľ %{name} potrebuje prihlásený účet."
+  agents:
+    close: "Zavrieť agentov"
+    choose_agent: "Vyberte agenta"
+    failed: "Agent %{name} nedokázal odpovedať:"
+    greeting: "Opýtajte sa agenta na tento chat"
+    mcp_unavailable: "Nástroje Teams nie sú dostupné, preto táto odpoveď používa iba správy chatu: %{error}"
+    message_to: "Opýtať sa %{name} na tento chat"
+    no_agents: "Zatiaľ nie sú nastavení žiadni agenti. Pridajte ich v Nastavenia > Agenti."
+    note: "Odpovede zostávajú v tomto paneli. Do chatu sa nič neodošle."
+    open: "Otvoriť agentov"
+    reading: "Agent %{name} číta chat ..."
+    stopped: "Agent sa zastavil."
+    suggest_decisions: "Aké rozhodnutia boli prijaté?"
+    suggest_open: "Ktoré položky zostávajú otvorené?"
+    suggest_summary: "Zhrnúť tento chat"
+    timed_out: "Agentovi to trvalo príliš dlho, bol zastavený."
+    title: "Agenti"
   notes:
     text: "Tento chat je len pre vás... s vami. Používajte ho na koncepty, posielanie súborov sebe alebo na lepšie spoznanie funkcií chatu."
     title: "Toto je váš priestor"
