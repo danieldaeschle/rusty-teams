@@ -5,7 +5,11 @@ use url::Url;
 
 use crate::error::BrowserError;
 
-const LOGIN_HOSTS: [&str; 2] = ["login.microsoftonline.com", "login.live.com"];
+const LOGIN_HOSTS: [&str; 3] = [
+    "login.microsoftonline.com",
+    "login.microsoftonline.us",
+    "login.live.com",
+];
 /// Outlook tabs earlier versions opened next to Teams; nothing uses them any more.
 const RETIRED_HOSTS: [&str; 2] = ["outlook.office.com", "outlook.cloud.microsoft"];
 /// The real app host, also when a MCAS session proxy sits in front of it
@@ -56,7 +60,12 @@ impl App {
 
     fn hosts(self) -> &'static [&'static str] {
         match self {
-            App::Teams => &["teams.cloud.microsoft", "teams.microsoft.com"],
+            App::Teams => &[
+                "teams.cloud.microsoft",
+                "teams.microsoft.com",
+                "gov.teams.microsoft.us",
+                "dod.teams.microsoft.us",
+            ],
             App::Personal => &["teams.live.com"],
         }
     }

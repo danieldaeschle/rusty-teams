@@ -21,6 +21,8 @@ use crate::views::sidebar::channel_menu;
 use crate::views::widgets::{icon, menu_icon, symbol};
 
 pub const CHAT_HEADER_MORE_TAG: &str = "chat-header-more";
+pub const CHAT_HEADER_TITLE_TAG: &str = "chat-header/title";
+pub const CHAT_HEADER_FIND_TAG: &str = "chat-header/find";
 pub const CHANNEL_HEADER_MORE_TAG: &str = "channel-header-more";
 const SCHEDULE_MEETING_LABEL: &str = "conversation.header.schedule_meeting";
 const BUTTON_SIZE: f32 = 32.;
@@ -39,6 +41,7 @@ impl ConversationView {
         self.header_chat_id().filter(|_| !self.pinned)?;
         Some(
             Button::new("chat-find")
+                .debug_selector(|| CHAT_HEADER_FIND_TAG.into())
                 .icon(IconName::Search)
                 .ghost()
                 .size(px(BUTTON_SIZE))
@@ -85,13 +88,27 @@ impl ConversationView {
         )
     }
 
+    /// The chat whose header can fold its buttons into the More menu.
+    pub(super) fn foldable_chat_id(&self) -> Option<&str> {
+        self.header_chat_id()
+            .filter(|_| !self.popped_out && !self.pinned)
+    }
+
     pub(super) fn header_overflows(&self) -> bool {
         let width = self.header_width.get();
+        let Some(chat_id) = self.foldable_chat_id() else {
+            return false;
+        };
+        let title = self
+            .current
+            .as_ref()
+            .map_or("", |current| current.title.as_str());
         width > 0.
-            && width < HEADER_COMPACT_WIDTH
-            && !self.popped_out
-            && !self.pinned
-            && self.header_chat_id().is_some()
+            && (width < HEADER_COMPACT_WIDTH
+                || self
+                    .header_fit
+                    .needed_width(chat_id, title)
+                    .is_some_and(|needed| width < needed))
     }
 
     pub(super) fn chat_more_button(

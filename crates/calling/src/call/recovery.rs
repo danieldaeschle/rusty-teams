@@ -245,11 +245,9 @@ impl Recovery {
                 );
             }
         }
-        if result
-            .snapshot
-            .as_ref()
-            .is_some_and(|body| body["participants"].is_object())
-        {
+        if result.snapshot.as_ref().is_some_and(|body| {
+            body["participants"].is_object() && !crate::roster::snapshot_is_partial(body)
+        }) {
             self.want_snapshot = false;
             self.roster_due = None;
             self.report_delta = false;

@@ -84,6 +84,8 @@ pub(crate) struct Fake {
     pub(crate) lagging_message: Mutex<Option<(usize, Message)>>,
     pub(crate) channel_pages: Mutex<Vec<Vec<Message>>>,
     pub(crate) teams: Mutex<Vec<Team>>,
+    /// `/me/joinedTeams` answers with this HTTP status, as Graph does for some guests (403).
+    pub(crate) teams_status: Mutex<Option<u16>>,
     pub(crate) failing_team: Mutex<Option<String>>,
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
@@ -309,6 +311,14 @@ impl Remote for Handle {
 
     async fn joined_teams(&self) -> Result<Vec<Team>> {
         *self.team_calls.lock().unwrap() += 1;
+        if let Some(status) = *self.teams_status.lock().unwrap() {
+            return Err(graph::Error::Session(session::Error::api(
+                status,
+                "https://graph.microsoft.com/v1.0/me/joinedTeams",
+                json!({"error": {"message": "Forbidden"}}),
+            ))
+            .into());
+        }
         Ok(self.teams.lock().unwrap().clone())
     }
 

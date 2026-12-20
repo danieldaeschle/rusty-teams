@@ -325,11 +325,20 @@ mod tests {
         let stale_name = format!("{name}-stale");
         #[cfg(unix)]
         {
+            use socket2::{Domain, SockAddr, Socket, Type};
+
+            // Bind without listening. A child spawned by a parallel test can
+            // briefly inherit a listener and keep it reachable after drop.
             let path = platform::socket_path(&stale_name);
-            drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+            let socket = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+            socket.bind(&SockAddr::unix(&path).unwrap()).unwrap();
+            drop(socket);
             assert!(path.exists());
         }
         assert_eq!(claim(&stale_name, false, ""), Claim::Primary);
+        // An unavailable socket also returns Primary. Verify we rebound it.
+        #[cfg(unix)]
+        assert!(is_running(&stale_name));
         assert_eq!(
             claim("missing-directory/rusty-teams", false, ""),
             Claim::Primary

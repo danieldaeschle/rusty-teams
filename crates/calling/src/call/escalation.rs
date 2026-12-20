@@ -214,6 +214,7 @@ pub(super) async fn answer_on_new_peer(
     options: &CallOptions,
     track: &RtcAudioTrack,
     teams_offer: &str,
+    hold: bool,
     camera_on: bool,
     camera: Option<&RtcVideoTrack>,
     share: Option<&RtcVideoTrack>,
@@ -238,10 +239,56 @@ pub(super) async fn answer_on_new_peer(
         None,
         true,
         true,
-        false,
+        hold,
     )
     .await?;
     Ok((session, answered))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn first_replacement_answer_preserves_meeting_hold_only_on_the_wire() {
+    use libwebrtc::audio_source::native::NativeAudioSource;
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+    let factory = devices::shared_factory();
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+    let microphone = factory.create_audio_track("microphone", source);
+    let options = CallOptions {
+        relay_host: "127.0.0.1".into(),
+        ..Default::default()
+    };
+    let grant = RelayGrant {
+        credentials: crate::relay::RelayCredentials {
+            realm: String::new(),
+            username: "test".into(),
+            password: "test".into(),
+        },
+        expires_in_seconds: 60,
+    };
+    for held in [true, false] {
+        let (session, answered) = answer_on_new_peer(
+            &factory,
+            &grant,
+            &options,
+            &microphone,
+            include_str!("../../tests/fixtures/teams_p2p_offer.sdp"),
+            held,
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let local = session
+            .peer
+            .current_local_description()
+            .unwrap()
+            .to_string();
+        session.peer.close();
+        assert_eq!(is_hold(&answered.answer_sdp).unwrap(), held);
+        assert!(!is_hold(&local).unwrap());
+    }
 }
 
 pub(super) fn video_lines_from_answer(
@@ -261,6 +308,7 @@ pub(super) async fn send_media_answer(
     reply_links: &BTreeMap<String, String>,
     answered: &AnsweredMedia,
     media_leg_id: &str,
+    sharing: bool,
 ) -> Result<(BTreeMap<String, String>, String)> {
     let url = reply_links
         .get("mediaAnswer")
@@ -270,6 +318,7 @@ pub(super) async fn send_media_answer(
         links,
         &answered.answer_sdp,
         media_leg_id,
+        sharing,
     );
     let tag = body["mediaAnswer"]["links"]["mediaAcknowledgement"]
         .as_str()
@@ -684,10 +733,14 @@ pub(super) fn start_camera_line(
 
 pub(super) fn defer_to_new_peer(
     change: Change,
+    meeting_hold: Option<&mut super::setup::MeetingHold>,
     deferred: &mut Vec<Change>,
     local_video: &mut LocalVideo,
     control: &CallControl,
 ) {
+    if meeting_hold.is_some_and(|hold| hold.superseded(&change)) {
+        return;
+    }
     match change {
         Change::Camera(true) => {
             control.send(CallUpdate::Camera(true));

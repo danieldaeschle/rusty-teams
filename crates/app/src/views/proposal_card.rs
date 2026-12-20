@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
@@ -528,7 +529,7 @@ pub fn render(
             .border_color(theme::border_strong())
             .text_size(px(12.))
             .text_color(theme::text_muted())
-            .child(quote)
+            .child(emoji_text(quote))
     });
     let subject = entry.proposal.subject.clone().map(|subject| {
         div()

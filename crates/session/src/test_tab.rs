@@ -76,7 +76,10 @@ impl Transport for ScriptedTab {
                             continue;
                         }
                     };
-                    let Some(command) = command else { break };
+                    let Some(mut command) = command else { break };
+                    if !command.begin_dispatch() {
+                        continue;
+                    }
                     if command.method != "Runtime.evaluate" {
                         command.respond(Ok(json!({})));
                         continue;

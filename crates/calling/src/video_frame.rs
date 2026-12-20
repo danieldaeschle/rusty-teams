@@ -74,7 +74,16 @@ impl VideoPicture {
     }
 }
 
+#[derive(Default)]
+struct CameraIdentity {
+    binding: Option<crate::camera::CameraBinding>,
+    generation: u64,
+    key: Option<String>,
+    queued_picks: usize,
+}
+
 pub struct VideoHub {
+    camera: Mutex<CameraIdentity>,
     frames: Mutex<HashMap<VideoKey, Arc<VideoPicture>>>,
     pending: AtomicBool,
     notify: UnboundedSender<CallUpdate>,
@@ -83,10 +92,75 @@ pub struct VideoHub {
 impl VideoHub {
     pub fn new(notify: UnboundedSender<CallUpdate>) -> Arc<Self> {
         Arc::new(VideoHub {
+            camera: Mutex::default(),
             frames: Mutex::default(),
             pending: AtomicBool::new(false),
             notify,
         })
+    }
+
+    /// The device behind the self-view, independent of later default changes.
+    pub fn camera_key(&self) -> Option<String> {
+        self.camera.lock().expect("camera key lock").key.clone()
+    }
+
+    pub fn camera_identity(&self) -> (Option<String>, Option<crate::camera::CameraBinding>) {
+        let camera = self.camera.lock().expect("camera key lock");
+        (camera.key.clone(), camera.binding.clone())
+    }
+
+    /// Keep the separate preview suspended until the media loop processes
+    /// every pick, including a pick that keeps the existing capture.
+    pub fn queue_camera_pick(&self) {
+        self.camera.lock().expect("camera key lock").queued_picks += 1;
+    }
+
+    pub fn finish_camera_pick(&self) {
+        let mut camera = self.camera.lock().expect("camera key lock");
+        camera.queued_picks = camera.queued_picks.saturating_sub(1);
+    }
+
+    pub fn camera_pick_pending(&self) -> bool {
+        self.camera.lock().expect("camera key lock").queued_picks != 0
+    }
+
+    /// Invalidate outstanding checks even if a stopped capture is still in its callback.
+    pub(crate) fn reset_camera_key(&self) {
+        let mut camera = self.camera.lock().expect("camera key lock");
+        camera.generation = camera.generation.wrapping_add(1);
+        camera.key = None;
+        camera.binding = None;
+        drop(camera);
+        self.forget(&VideoKey::LocalCamera);
+        // CallPictures retains a second copy after draining the hub.
+        let _ = self
+            .notify
+            .send(CallUpdate::VideoStopped(VideoKey::LocalCamera));
+    }
+
+    pub(crate) fn camera_generation(&self) -> u64 {
+        self.camera.lock().expect("camera key lock").generation
+    }
+
+    /// Publish the identity and menu together, before any replacement can report.
+    pub(crate) fn publish_camera_check(
+        &self,
+        generation: u64,
+        key: Option<String>,
+        report: impl FnOnce(),
+    ) {
+        let mut camera = self.camera.lock().expect("camera key lock");
+        if camera.generation != generation {
+            return;
+        }
+        // A menu pick that keeps the capture reports a list but no new open.
+        if key.is_some() {
+            camera.binding = key
+                .clone()
+                .and_then(crate::camera::CameraBinding::for_capture);
+            camera.key = key;
+        }
+        report();
     }
 
     pub fn publish(&self, key: VideoKey, picture: VideoPicture) {
@@ -247,6 +321,28 @@ fn bgra_from_buffer(buffer: &impl VideoBuffer) -> VideoPicture {
 mod tests {
     use super::*;
     use libwebrtc::video_frame::NV12Buffer;
+
+    #[test]
+    fn camera_replacement_invalidates_queued_and_displayed_frames() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(tx);
+        let frame = || VideoPicture {
+            width: 1,
+            height: 1,
+            bgra: vec![0; 4],
+        };
+        hub.publish(VideoKey::LocalCamera, frame());
+        hub.publish(VideoKey::LocalScreen, frame());
+        assert!(matches!(rx.try_recv(), Ok(CallUpdate::VideoReady)));
+        hub.reset_camera_key();
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(CallUpdate::VideoStopped(VideoKey::LocalCamera))
+        ));
+        let frames = hub.drain();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].0, VideoKey::LocalScreen);
+    }
 
     #[test]
     fn flipping_mirrors_every_row() {

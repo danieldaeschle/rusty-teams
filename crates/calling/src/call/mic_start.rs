@@ -442,7 +442,7 @@ pub(super) fn settle_microphone(
 
 /// Brings the sent audio in line with mute and hold, and says whether it is silent. Commands that
 /// still wait and a hold the other side has not answered yet count too.
-fn silence_sent_audio(s: &DriveState, live: &Live, control: &mut CallControl) -> bool {
+pub(super) fn silence_sent_audio(s: &DriveState, live: &Live, control: &mut CallControl) -> bool {
     let silent = s.muted || s.local_hold || s.hold_asked() || control.silence_waits(s.muted);
     silence_for_hold(
         silent,
@@ -500,7 +500,6 @@ fn go_live(
         software,
         false,
         &mut s.software_audio,
-        s.mic_settings,
         control,
         timeline,
     );
