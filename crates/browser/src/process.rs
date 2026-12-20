@@ -133,6 +133,53 @@ fn profile_lock_pid(profile: &str) -> Option<u32> {
     target.to_str()?.rsplit('-').next()?.parse().ok()
 }
 
+/// The PID of a running Chromium that holds `profile`: its profile lock names it, it runs as
+/// this user, and its command line runs that profile, so a PID reused by another program never
+/// counts. `None` when no browser holds the profile. Inside a Flatpak the lock names a host
+/// PID, which is checked on the host.
+pub(crate) fn profile_holder(platform: Platform, profile: &str) -> Option<String> {
+    let pid = profile_lock_pid(profile)?;
+    let running = if crate::host::in_flatpak() {
+        host_alive(&pid.to_string())
+    } else {
+        alive(pid)
+    };
+    if running && chromium_runs_profile(platform, pid, profile) {
+        return Some(pid.to_string());
+    }
+    profile_browser_by_command_line(platform, profile)
+}
+
+/// The main process of a Chromium of this user started with `--user-data-dir=<profile>`, found
+/// in the host's process list. A Flatpak browser writes its sandbox PID into the profile lock,
+/// which the host cannot use, so this is how such a browser is found.
+fn profile_browser_by_command_line(platform: Platform, profile: &str) -> Option<String> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
+        return None;
+    }
+    let listing = run("ps", &["-x", "-ww", "-o", "pid=,command="]).ok()?;
+    main_browser_of_profile(&listing, profile)
+}
+
+fn main_browser_of_profile(listing: &str, profile: &str) -> Option<String> {
+    listing.lines().find_map(|line| {
+        let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
+        let main = command_runs_chromium_profile(command, profile)
+            && !command
+                .split(' ')
+                .any(|argument| argument.starts_with("--type="));
+        (main && pid.parse::<u32>().is_ok()).then(|| pid.to_owned())
+    })
+}
+
+/// `kill -0` on the host: whether `pid` there runs as this user.
+fn host_alive(pid: &str) -> bool {
+    crate::host::command("kill")
+        .args(["-0", pid])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
 /// Whether the browser listening on `port` runs `profile`. `None` when nothing listens or that
 /// cannot be told: Windows, WSL, `ss`/`lsof` failed or saw no socket (another network
 /// namespace), or a Firefox whose command line cannot be read. Chromium is told by the pid in
@@ -337,7 +384,7 @@ fn browser_listener_pid(platform: Platform, port: u16) -> Result<String, Browser
     Ok(pid)
 }
 
-fn kill_pid(platform: Platform, pid: &str) -> Result<(), BrowserError> {
+pub(crate) fn kill_pid(platform: Platform, pid: &str) -> Result<(), BrowserError> {
     let (program, arguments): (&str, Vec<&str>) = match platform {
         Platform::Linux | Platform::Macos => ("kill", vec!["-KILL", pid]),
         Platform::Windows => ("taskkill", vec!["/PID", pid, "/T", "/F"]),
@@ -357,6 +404,20 @@ fn kill_pid(platform: Platform, pid: &str) -> Result<(), BrowserError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_main_browser_of_a_profile_in_the_process_list() {
+        let listing = "\
+  101 /app/chromium/chrome --type=renderer --user-data-dir=/p/teams
+  102 /app/chromium/chrome --user-data-dir=/p/teams-other --headless
+  103 /app/chromium/chrome --remote-debugging-port=9222 --user-data-dir=/p/teams --headless
+";
+        assert_eq!(
+            main_browser_of_profile(listing, "/p/teams"),
+            Some("103".into())
+        );
+        assert_eq!(main_browser_of_profile(listing, "/p/none"), None);
+    }
 
     #[test]
     fn reads_pid_from_ss() {

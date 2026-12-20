@@ -20,16 +20,21 @@ impl HostRule {
     }
 }
 
-pub const MICROSOFT_HOSTS: [HostRule; 12] = [
+pub const MICROSOFT_HOSTS: [HostRule; 17] = [
     HostRule::Domain("microsoft.com"),
+    HostRule::Domain("microsoft.us"),
     HostRule::Domain("cloud.microsoft"),
     HostRule::Domain("microsoft365.com"),
     HostRule::Domain("microsoftonline.com"),
+    HostRule::Domain("microsoftonline.us"),
     HostRule::Domain("office.com"),
     HostRule::Domain("office.net"),
     HostRule::Domain("office365.com"),
+    HostRule::Domain("office365.us"),
     HostRule::Domain("skype.com"),
+    HostRule::Domain("skype.us"),
     HostRule::Domain("sharepoint.com"),
+    HostRule::Domain("sharepoint.us"),
     HostRule::Domain("onedrive.com"),
     HostRule::Domain("live.com"),
     HostRule::Domain("mcas.ms"),
@@ -53,6 +58,26 @@ pub fn is_trusted_https_url(raw: &str, rules: &[HostRule]) -> bool {
 
 pub fn may_carry_credentials(raw: &str) -> bool {
     is_trusted_https_url(raw, &MICROSOFT_HOSTS) || is_websocket_to(raw, &MICROSOFT_HOSTS)
+}
+
+/// Hosts that serve chatsvc and its regional redirects. Tenant-controlled Microsoft domains
+/// (sharepoint.com, live.com, onedrive.com) are not in this family.
+const CHATSVC_HOSTS: [HostRule; 9] = [
+    HostRule::Exact("teams.cloud.microsoft"),
+    HostRule::Exact("teams.cloud.microsoft.mcas.ms"),
+    HostRule::Exact("teams.microsoft.com"),
+    HostRule::Exact("teams.microsoft.com.mcas.ms"),
+    HostRule::Exact("gov.teams.microsoft.us"),
+    HostRule::Exact("dod.teams.microsoft.us"),
+    HostRule::Exact("teams.live.com"),
+    HostRule::Domain("ng.msg.teams.microsoft.com"),
+    HostRule::Domain("ng.msg.teams.microsoft.us"),
+];
+
+/// A redirect may keep the bearer token and credential headers only on the same origin or
+/// when it stays in the chatsvc host family.
+pub fn redirect_may_carry_credentials(raw: &str) -> bool {
+    is_trusted_https_url(raw, &CHATSVC_HOSTS)
 }
 
 fn is_websocket_to(raw: &str, rules: &[HostRule]) -> bool {
@@ -124,6 +149,34 @@ mod tests {
     }
 
     #[test]
+    fn redirects_keep_credentials_only_on_the_chatsvc_host_family() {
+        for allowed in [
+            "https://teams.cloud.microsoft/api/chatsvc/amer/v1/x",
+            "https://teams.microsoft.com/api/chatsvc/x",
+            "https://emea.ng.msg.teams.microsoft.com/v1/x",
+            "https://teams.live.com/api/chatsvc/consumer/v1/x",
+            "https://teams.cloud.microsoft.mcas.ms/api/chatsvc/x",
+            "https://teams.microsoft.com.mcas.ms/api/chatsvc/x",
+            "https://gov.teams.microsoft.us/api/chatsvc/usgov/v1/x",
+            "https://dod.teams.microsoft.us/api/chatsvc/dod/v1/x",
+            "https://gcc.ng.msg.teams.microsoft.com/v1/x",
+            "https://amer.ng.msg.teams.microsoft.us/v1/x",
+        ] {
+            assert!(redirect_may_carry_credentials(allowed), "{allowed}");
+        }
+        for refused in [
+            "https://contoso.sharepoint.com/x",
+            "https://evil.live.com/x",
+            "https://contoso.onedrive.com/x",
+            "https://teams.cloud.microsoft.evil.example/x",
+            "http://teams.cloud.microsoft/x",
+            "https://graph.microsoft.com/v1.0/me",
+        ] {
+            assert!(!redirect_may_carry_credentials(refused), "{refused}");
+        }
+    }
+
+    #[test]
     fn credentials_go_only_to_microsoft_hosts() {
         assert!(may_carry_credentials("https://graph.microsoft.com/v1.0/me"));
         assert!(may_carry_credentials(
@@ -135,6 +188,15 @@ mod tests {
         ));
         assert!(may_carry_credentials(
             "https://teams.cloud.microsoft.mcas.ms/api/mt/emea/beta/users"
+        ));
+        assert!(may_carry_credentials(
+            "https://gov.teams.microsoft.us/api/mt/usgov/beta/users"
+        ));
+        assert!(may_carry_credentials(
+            "https://presence.teams.microsoft.us/v1/me/endpoints/"
+        ));
+        assert!(may_carry_credentials(
+            "wss://go.trouter.teams.microsoft.us/v4"
         ));
         assert!(!may_carry_credentials("https://evil.com\\.microsoft.com/"));
         assert!(!may_carry_credentials("https://microsoft.com.evil.com/"));

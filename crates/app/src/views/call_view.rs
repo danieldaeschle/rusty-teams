@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, ShareSource, VideoKey};
+use calling::{DeviceEntry, MicSettings, MicStatus, Reaction, ShareKind, ShareSource, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -21,8 +21,8 @@ use super::call_control_fold::{
     leave_width,
 };
 use super::call_extras::{
-    CameraMenu, consent_overlay, consult_banner, hold_panel, recording_chip, return_button,
-    room_chip, whiteboard_stage,
+    CameraMenu, consent_overlay, consult_banner, held_meeting_banner, hold_panel, recording_chip,
+    return_button, room_chip, whiteboard_stage,
 };
 use super::call_health::{health_banner, health_indicator};
 use super::call_layouts::stage_region;
@@ -38,6 +38,7 @@ use super::call_toolbar::{
     tool_face, tool_trigger,
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
+use super::title_bar::TITLE_BAR_HEIGHT;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
@@ -68,7 +69,12 @@ const NAME_PLATE_BACKGROUND: f32 = 0.6;
 const COMPACT_PLATE_BELOW: f32 = 200.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
-const SHARE_MENU_MAX_HEIGHT: f32 = 460.;
+/// The share menu keeps at least this much height for the list in a very short window.
+const SHARE_MENU_FLOOR_HEIGHT: f32 = 200.;
+/// Space the share menu leaves free: the call header above it and a margin below.
+const SHARE_MENU_RESERVED_HEIGHT: f32 = HEADER_HEIGHT + 24.;
+/// Outside full screen the title bar and the island padding sit around the header too.
+const SHARE_MENU_WINDOW_CHROME: f32 = TITLE_BAR_HEIGHT + 2. * ISLAND_GAP;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
@@ -232,12 +238,15 @@ fn speaking_ring(avatar: AnyElement, speaking: bool) -> Div {
         .child(avatar)
 }
 
+pub(super) const MUTE_BADGE_INSET: f32 = 8.;
+pub(super) const MUTE_BADGE_SIZE: f32 = 24.;
+
 fn mute_badge() -> Div {
     div()
         .absolute()
-        .top(px(8.))
-        .right(px(8.))
-        .size(px(24.))
+        .top(px(MUTE_BADGE_INSET))
+        .right(px(MUTE_BADGE_INSET))
+        .size(px(MUTE_BADGE_SIZE))
         .flex()
         .items_center()
         .justify_center()
@@ -297,6 +306,18 @@ fn name_plate(size: TileSize, name: &str) -> Div {
         .child(name.to_owned())
 }
 
+/// Wider than any tile.
+const PICTURE_SHAPE: f32 = 100.;
+
+/// An image element takes the shape of its picture, also against a given size: a tall picture then
+/// runs out of the bottom of a wide tile, and only its top shows. Only a shape narrower than the
+/// tile makes it grow, so a wide one keeps it at the tile's size.
+pub(super) fn picture_filling(image: Arc<RenderImage>) -> Img {
+    img(ImageSource::Render(image))
+        .size_full()
+        .aspect_ratio(PICTURE_SHAPE)
+}
+
 fn video_tile(
     size: TileSize,
     image: Arc<RenderImage>,
@@ -320,8 +341,8 @@ fn video_tile(
             transparent_black()
         })
         .child(
-            img(ImageSource::Render(image))
-                .size_full()
+            picture_filling(image)
+                .debug_selector(|| "call-tile-picture".into())
                 .object_fit(if extras.fitted {
                     ObjectFit::Contain
                 } else {
@@ -439,6 +460,16 @@ fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) 
             .cursor_default()
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
     }
+    let hint = model.unheard().map(|status| match status {
+        MicStatus::Failed => tr("calls.notice.mic_start_failed"),
+        MicStatus::FailedWhileSharing => tr("calls.notice.mic_unavailable_sharing"),
+        _ => tr("calls.notice.mic_starting"),
+    });
+    let button = button.when_some(hint, |button, hint| {
+        button
+            .opacity(DISABLED_OPACITY)
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+    });
     let app = app.clone();
     button.on_click(move |_, _, cx| {
         cx.stop_propagation();
@@ -709,13 +740,30 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
     })
 }
 
-fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+/// The share menu fills the call window below the header, so the window list shows as many
+/// windows as fit and scrolls only for the rest.
+fn share_menu_max_height(window_height: f32, fullscreen: bool) -> f32 {
+    let chrome = if fullscreen {
+        0.
+    } else {
+        SHARE_MENU_WINDOW_CHROME
+    };
+    (window_height - chrome - SHARE_MENU_RESERVED_HEIGHT).max(SHARE_MENU_FLOOR_HEIGHT)
+}
+
+fn share_items(
+    popup: PopupMenu,
+    app: &Entity<AppState>,
+    model: &CallModel,
+    window_height: f32,
+    fullscreen: bool,
+) -> PopupMenu {
     let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
     for item in share_switch_items(app) {
         popup = popup.item(item);
     }
     popup = popup
-        .max_h(px(SHARE_MENU_MAX_HEIGHT))
+        .max_h(px(share_menu_max_height(window_height, fullscreen)))
         .scrollable(true)
         .separator();
     if model.uses_portal_picker() {
@@ -826,7 +874,12 @@ fn share_source_item(
     })
 }
 
-fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> AnyElement {
+fn share_button(
+    app: &Entity<AppState>,
+    model: &CallModel,
+    menu_open: bool,
+    fullscreen: bool,
+) -> AnyElement {
     if model.local_share_source.is_some() {
         let app = app.clone();
         return tool_face(
@@ -849,20 +902,24 @@ fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> A
         false,
     );
     if !model.can_share() {
+        let tooltip_key = if model.is_live() {
+            "calls.chrome.no_share_sources"
+        } else {
+            "calls.chrome.sharing_when_connected"
+        };
         return face
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| {
-                Tooltip::new(tr("calls.chrome.sharing_when_connected")).build(window, cx)
-            })
+            .tooltip(move |window, cx| Tooltip::new(tr(tooltip_key)).build(window, cx))
             .into_any_element();
     }
     let app = app.clone();
     let open_app = app.clone();
     let model = model.clone();
     tool_trigger("call-share", face)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            share_items(popup, &app, &model)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, _| {
+            let window_height = f32::from(window.viewport_size().height);
+            share_items(popup, &app, &model, window_height, fullscreen)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -1218,7 +1275,15 @@ pub(super) fn person_tile(
     now: Instant,
 ) -> AnyElement {
     let element = plain_person_tile(state, model, remote, size, now);
-    with_tile_menu(app, model, &remote.mri, &remote.name, false, element)
+    with_tile_menu(
+        app,
+        model,
+        &remote.mri,
+        &remote.name,
+        false,
+        remote.muted,
+        element,
+    )
 }
 
 pub(super) fn plain_person_tile(
@@ -1252,7 +1317,7 @@ fn person_tile_body(
     let video = state
         .call
         .as_ref()
-        .filter(|_| remote.has_video || model.is_one_to_one())
+        .filter(|_| !remote.on_hold && (remote.has_video || model.is_one_to_one()))
         .and_then(|call| {
             call.pictures
                 .live(&VideoKey::Person(remote.mri.clone()), now)
@@ -1310,7 +1375,15 @@ pub(super) fn own_tile(
     if own_mri.is_empty() {
         return element;
     }
-    with_tile_menu(app, model, &own_mri, &tr("common.you"), true, element)
+    with_tile_menu(
+        app,
+        model,
+        &own_mri,
+        &tr("common.you"),
+        true,
+        model.muted,
+        element,
+    )
 }
 
 pub(super) fn plain_own_tile(
@@ -1422,7 +1495,7 @@ fn folded_controls(
     if model.kind != CallKind::Test {
         present.push(Foldable::People);
     }
-    if call.chat_thread().is_some() {
+    if state.call_chat_target().is_some() {
         present.push(Foldable::Chat);
     }
     let leave_menu = has_leave_menu(model);
@@ -1519,7 +1592,7 @@ pub fn render_call_view(
     let region = stage_region(app, state, call, now, hold, share_stage);
 
     let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);
-    let shows_chat = call.chat_thread().is_some() && !folded.folds(Foldable::Chat);
+    let shows_chat = state.call_chat_target().is_some() && !folded.folds(Foldable::Chat);
     let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
@@ -1557,7 +1630,7 @@ pub fn render_call_view(
                 .child(toolbar_camera(app, model))
                 .children(camera_menu_button(app, model, CameraMenu::of(state))),
         )
-        .child(share_button(app, model, call.share_menu_open));
+        .child(share_button(app, model, call.share_menu_open, fullscreen));
     let controls = h_flex()
         .debug_selector(|| "shell/islands/main/call-header/controls".into())
         .flex_none()
@@ -1581,7 +1654,27 @@ pub fn render_call_view(
         .children(lobby_banner(app, model, call.lobby_list_open))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
+        .when(
+            model.camera_on && state.call_backgrounds.selection_missing(),
+            |banners| {
+                banners.child(
+                    h_flex()
+                        .id("call-background-banner")
+                        .w_full()
+                        .h(px(BANNER_HEIGHT))
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme::surface_raised())
+                        .text_color(theme::text())
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)),
+                )
+            },
+        )
         .children(sharing_banner(app, model, state.call_share_sound))
+        .children(held_meeting_banner(app, state))
         .children(consult_banner(app, state));
     let (stage_banners, chrome_banners) = if fullscreen {
         (None, Some(banners))
@@ -1868,9 +1961,62 @@ mod tests {
     use store::Store;
 
     use super::{
-        TileSize, mic_processing_items, music_mode_item, name_plate_metrics, share_switch_items,
+        SHARE_MENU_RESERVED_HEIGHT, SHARE_MENU_WINDOW_CHROME, TileSize, mic_processing_items,
+        music_mode_item, name_plate_metrics, share_menu_max_height, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
+    use crate::views::call_window::{CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE};
+    use crate::views::title_bar::TITLE_BAR_HEIGHT;
+
+    /// The old fixed 460 px showed about four windows. The menu now grows with the call window
+    /// and, from the smallest call window up, ends above the window's bottom edge.
+    #[test]
+    fn the_share_menu_fills_the_call_window_and_stays_inside_it() {
+        let menu_top = TITLE_BAR_HEIGHT + super::HEADER_HEIGHT;
+        for height in [CALL_WINDOW_MIN_SIZE.1, CALL_WINDOW_SIZE.1, 1400.] {
+            let menu = share_menu_max_height(height, false);
+            assert!(menu_top + menu < height, "{height}: {menu}");
+            assert_eq!(
+                menu,
+                height - SHARE_MENU_WINDOW_CHROME - SHARE_MENU_RESERVED_HEIGHT
+            );
+        }
+        assert!(share_menu_max_height(CALL_WINDOW_SIZE.1, false) > 460.);
+    }
+
+    /// Full screen has no title bar, so the menu takes that height for more windows too.
+    #[test]
+    fn the_share_menu_takes_the_title_bar_height_in_full_screen() {
+        let height = 1080.;
+        let menu = share_menu_max_height(height, true);
+        assert!(super::HEADER_HEIGHT + menu < height, "{menu}");
+        assert_eq!(menu, height - SHARE_MENU_RESERVED_HEIGHT);
+        assert!(menu > share_menu_max_height(height, false));
+    }
+
+    /// The element took the picture's shape before, so a tall one ran out of the tile.
+    #[gpui_kit::test]
+    fn a_picture_of_any_shape_stays_inside_its_tile(cx: &mut TestAppContext) {
+        use gpui_kit::{IntoElement as _, point, px, size};
+        let window = cx.add_empty_window();
+        for (width, height) in [(36, 64), (64, 36), (48, 48)] {
+            for tile in [480., 160.] {
+                let picture = image::RgbaImage::new(width, height);
+                let image = Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(picture)]));
+                let tile = TileSize::sixteen_by_nine(tile);
+                window.draw(point(px(0.), px(0.)), size(px(800.), px(600.)), |_, _| {
+                    super::video_tile(tile, image, "", false, false, &Default::default())
+                        .into_any_element()
+                });
+                let bounds = window.debug_bounds("call-tile-picture").unwrap();
+                assert_eq!(
+                    bounds.size,
+                    size(px(tile.width - 4.), px(tile.height - 4.)),
+                    "{width}x{height}"
+                );
+            }
+        }
+    }
 
     /// The share menu's switches toggle in place: the menu stays open so the
     /// user can set several options before picking what to share.

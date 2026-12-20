@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -68,13 +68,94 @@ pub fn compose_image(
     });
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum BackgroundMode {
+    #[default]
+    Off,
+    Pending,
+    Enabled,
+}
+
+#[derive(Default)]
+struct Background {
+    mode: BackgroundMode,
+    picture: Option<Arc<BackgroundPicture>>,
+    request: u64,
+}
+
+impl Background {
+    fn set_enabled(&mut self, enabled: bool) {
+        self.mode = if enabled {
+            BackgroundMode::Enabled
+        } else {
+            BackgroundMode::Off
+        };
+    }
+
+    fn wait(&mut self) {
+        self.request += 1;
+        self.mode = BackgroundMode::Pending;
+        self.picture = None;
+    }
+}
+
+pub(crate) struct PictureLoad {
+    settings: Weak<BlurSettings>,
+    request: u64,
+}
+
+impl PictureLoad {
+    /// Ignore obsolete failures as well as pictures. Check and install under
+    /// one lock so a newer choice can't slip between the two.
+    pub(crate) fn finish(self, picture: Result<BackgroundPicture>) -> Result<()> {
+        let Some(settings) = self.settings.upgrade() else {
+            return Ok(());
+        };
+        let mut background = settings.background.lock().expect("background lock");
+        if background.mode == BackgroundMode::Pending && background.request == self.request {
+            background.picture = Some(Arc::new(picture?));
+            background.mode = BackgroundMode::Enabled;
+        }
+        Ok(())
+    }
+}
+
+/// Time the background spent per step, summed over `frames`.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct EffectSteps {
+    pub frames: u32,
+    /// Taking the newest mask and moving it to the current frame.
+    pub mask: Duration,
+    /// Snapping the mask to the edges of the picture.
+    pub matte: Duration,
+    /// Blurring or replacing the background.
+    pub background: Duration,
+}
+
+impl EffectSteps {
+    fn summary(&self, inference: Duration) -> Option<String> {
+        if self.frames == 0 {
+            return None;
+        }
+        let each = |total: Duration| total.as_secs_f64() * 1000. / f64::from(self.frames);
+        Some(format!(
+            " effects mask={:.1}ms matte={:.1}ms background={:.1}ms inference={:.1}ms",
+            each(self.mask),
+            each(self.matte),
+            each(self.background),
+            inference.as_secs_f64() * 1000.
+        ))
+    }
+}
+
 /// Shared between the UI command and the camera thread.
 #[derive(Default)]
 pub struct BlurSettings {
-    enabled: AtomicBool,
+    background: Mutex<Background>,
     standout: AtomicBool,
     average_micros: AtomicU32,
-    picture: Mutex<Option<Arc<BackgroundPicture>>>,
+    steps: Mutex<EffectSteps>,
+    inference_micros: AtomicU64,
     effects: Mutex<CameraEffects>,
     cutout: Mutex<Option<Arc<Cutout>>>,
     model: Mutex<&'static str>,
@@ -92,11 +173,37 @@ impl BlurSettings {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Relaxed);
+        self.background
+            .lock()
+            .expect("background lock")
+            .set_enabled(enabled);
+    }
+
+    pub(crate) fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
+        let mut background = self.background.lock().expect("background lock");
+        background.picture = picture;
+        background.set_enabled(enabled);
+    }
+
+    pub fn wait_for_background(&self) {
+        self.background.lock().expect("background lock").wait();
+    }
+
+    pub(crate) fn begin_picture_load(self: &Arc<Self>) -> PictureLoad {
+        let mut background = self.background.lock().expect("background lock");
+        background.wait();
+        PictureLoad {
+            settings: Arc::downgrade(self),
+            request: background.request,
+        }
+    }
+
+    pub(crate) fn background(&self) -> BackgroundMode {
+        self.background.lock().expect("background lock").mode
     }
 
     pub fn enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
+        self.background() != BackgroundMode::Off
     }
 
     pub fn set_standout(&self, standout: bool) {
@@ -119,11 +226,15 @@ impl BlurSettings {
     }
 
     pub fn set_picture(&self, picture: Option<Arc<BackgroundPicture>>) {
-        *self.picture.lock().expect("picture lock") = picture;
+        self.background.lock().expect("background lock").picture = picture;
     }
 
     fn picture(&self) -> Option<Arc<BackgroundPicture>> {
-        self.picture.lock().expect("picture lock").clone()
+        self.background
+            .lock()
+            .expect("background lock")
+            .picture
+            .clone()
     }
 
     pub fn set_effects(&self, effects: CameraEffects) {
@@ -157,6 +268,26 @@ impl BlurSettings {
     /// Whether the last background was composed by `gpu_effects`.
     pub fn composed_on_gpu(&self) -> bool {
         self.composed_on_gpu.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn note_steps(&self, mask: Duration, matte: Duration, background: Duration) {
+        let mut steps = self.steps.lock().expect("steps lock");
+        steps.frames += 1;
+        steps.mask += mask;
+        steps.matte += matte;
+        steps.background += background;
+    }
+
+    pub(crate) fn set_inference(&self, inference: Duration) {
+        self.inference_micros
+            .store(inference.as_micros() as u64, Ordering::Relaxed);
+    }
+
+    /// The steps since the last call, for the stats line of the call report.
+    pub(crate) fn take_steps_summary(&self) -> Option<String> {
+        let steps = std::mem::take(&mut *self.steps.lock().expect("steps lock"));
+        let inference = Duration::from_micros(self.inference_micros.load(Ordering::Relaxed));
+        steps.summary(inference)
     }
 
     pub fn set_average_ms(&self, average_ms: f64) {
@@ -204,6 +335,22 @@ impl BlurStage {
         self.covered.as_ref().map(|covered| &covered.planes)
     }
 
+    /// Use the same crop as the compositor, without sampling any camera pixels.
+    pub(crate) fn background_only(&mut self, buffer: &mut I420Buffer) {
+        let (width, height) = (buffer.width() as usize, buffer.height() as usize);
+        let (y, u, v) = buffer.data_mut();
+        if let Some(picture) = self.picture_planes(width, height) {
+            y.copy_from_slice(&picture.planes[0]);
+            u.copy_from_slice(&picture.planes[1]);
+            v.copy_from_slice(&picture.planes[2]);
+        } else {
+            // Limited-range I420 black.
+            y.fill(16);
+            u.fill(128);
+            v.fill(128);
+        }
+    }
+
     pub fn compose(&mut self, buffer: &mut I420Buffer, matte: &Matte) {
         let backdrop = self
             .picture_planes(buffer.width() as usize, buffer.height() as usize)
@@ -236,9 +383,10 @@ struct Outbox {
 }
 
 struct WorkerShared {
-    inbox: Latest<(u64, Frame)>,
+    inbox: Latest<(u64, u64, Frame)>,
     outbox: Mutex<Outbox>,
     stride: AtomicU64,
+    inference_micros: AtomicU64,
     model: Mutex<&'static str>,
     failed: AtomicBool,
 }
@@ -310,16 +458,36 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
     let mut smoothed = Mask::default();
     let mut smoothed_reference = LumaGrid::default();
     let mut previous_fresh = Mask::default();
-    while let Some((source_frame, frame)) = shared.inbox.take() {
+    let mut history_start = 0;
+    while let Some((source_frame, resume_at, frame)) = shared.inbox.take() {
         let reference = LumaGrid::of(&frame);
         let started = Instant::now();
-        let Ok(fresh) = inference.infer(frame) else {
+        let result = inference.infer(frame);
+        if result.is_err() || history_start != resume_at {
+            history_start = resume_at;
+            smoothed = Mask::default();
+            smoothed_reference = LumaGrid::default();
+            previous_fresh = Mask::default();
+        }
+        let Ok(fresh) = result else {
+            // Publish the loss of the mask just like a new result. Keep trying,
+            // but never propagate or smooth in a person from before the error.
+            let mut outbox = shared.outbox.lock().expect("outbox lock");
+            *outbox = Outbox {
+                source_frame,
+                version: outbox.version + 1,
+                ..Outbox::default()
+            };
             continue;
         };
+        let inferred = started.elapsed();
+        shared
+            .inference_micros
+            .store(inferred.as_micros() as u64, Ordering::Relaxed);
         let stride = if inference.accelerated() {
             1
         } else {
-            stride_for(started.elapsed())
+            stride_for(inferred)
         };
         shared.stride.store(stride, Ordering::Relaxed);
         *shared.model.lock().expect("model lock") = inference.model();
@@ -345,10 +513,11 @@ pub struct MaskSource {
     source_frame: u64,
     seen_version: u64,
     frames: u64,
+    resume_at: u64,
 }
 
 impl MaskSource {
-    /// The models load on the worker, so the first frames pass unchanged instead of the camera thread waiting on them.
+    /// The models load on the worker; the mask stays empty until the first result.
     pub fn new() -> Result<Self> {
         Ok(Self::spawn(|| LadderSegmenter::new().ok()))
     }
@@ -364,6 +533,7 @@ impl MaskSource {
             inbox: Latest::default(),
             outbox: Mutex::default(),
             stride: AtomicU64::new(1),
+            inference_micros: AtomicU64::new(0),
             model: Mutex::new(""),
             failed: AtomicBool::new(false),
         });
@@ -383,6 +553,7 @@ impl MaskSource {
             source_frame: 0,
             seen_version: 0,
             frames: 0,
+            resume_at: 0,
         }
     }
 
@@ -405,6 +576,11 @@ impl MaskSource {
         *self.shared.model.lock().expect("model lock")
     }
 
+    /// How long the model took for the newest mask.
+    pub(crate) fn inference(&self) -> Duration {
+        Duration::from_micros(self.shared.inference_micros.load(Ordering::Relaxed))
+    }
+
     /// The luma grid of the frame the mask was made from.
     pub fn reference(&self) -> &LumaGrid {
         &self.reference
@@ -415,14 +591,25 @@ impl MaskSource {
         self.frames.saturating_sub(self.source_frame + 1)
     }
 
-    /// Call once per frame; `frame` is only read when `due`. Answers whether a newer mask arrived.
+    /// Keep the model warm but discard the mask and any in-flight result
+    /// from before the pause. The person may have moved in the meantime.
+    pub(crate) fn pause(&mut self) {
+        self.resume_at = self.frames;
+        self.mask = Mask::default();
+        self.reference = LumaGrid::default();
+    }
+
+    /// Call once per frame; `frame` is only read when `due`. A newer result
+    /// can also be an empty mask if inference failed.
     pub fn refresh(&mut self, frame: impl FnOnce() -> Frame) -> bool {
         if self.due() {
-            self.shared.inbox.put((self.frames, frame()));
+            self.shared
+                .inbox
+                .put((self.frames, self.resume_at, frame()));
         }
         self.frames += 1;
         let outbox = self.shared.outbox.lock().expect("outbox lock");
-        if outbox.version == self.seen_version {
+        if outbox.version == self.seen_version || outbox.source_frame < self.resume_at {
             return false;
         }
         self.seen_version = outbox.version;
@@ -451,6 +638,33 @@ mod tests {
     const MASK_HEIGHT: usize = 144;
     const WIDTH: usize = 160;
     const HEIGHT: usize = 90;
+
+    #[test]
+    fn only_the_current_picture_load_can_uncover_the_camera_or_report_an_error() {
+        let settings = Arc::new(BlurSettings::default());
+        let picture = || BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
+        let failure = || crate::error::Error::Webrtc("unreadable image".into());
+        let first = settings.begin_picture_load();
+        let second = settings.begin_picture_load();
+        let current = settings.begin_picture_load();
+        first.finish(Ok(picture())).unwrap();
+        second.finish(Err(failure())).unwrap();
+        assert!(settings.background() == BackgroundMode::Pending);
+        assert!(settings.picture().is_none());
+        current.finish(Ok(picture())).unwrap();
+        assert!(settings.background() == BackgroundMode::Enabled);
+        assert!(settings.picture().is_some());
+
+        let failed = settings.begin_picture_load();
+        assert!(failed.finish(Err(failure())).is_err());
+        assert!(settings.background() == BackgroundMode::Pending);
+        assert!(settings.picture().is_none());
+        let cancelled = settings.begin_picture_load();
+        settings.set_background(false, None);
+        cancelled.finish(Ok(picture())).unwrap();
+        assert!(!settings.enabled());
+        assert!(settings.picture().is_none());
+    }
 
     fn checkerboard() -> Vec<u8> {
         let mut rgba = vec![255u8; WIDTH * HEIGHT * CHANNELS];

@@ -100,3 +100,19 @@ fn markdown_links_keep_balanced_parentheses_in_the_destination() {
     let incomplete = "[docs](https://example.com/a_(b)/next";
     assert_eq!(markdown_to_html(incomplete), incomplete);
 }
+
+#[test]
+fn adjacent_links_are_found_after_brackets_inside_a_destination() {
+    let markdown = "[one](https://one.example/[x)[two](https://two.example)";
+    let expected =
+        r#"<a href="https://one.example/[x">one</a><a href="https://two.example">two</a>"#;
+    assert_eq!(markdown_to_html(markdown), expected);
+    assert_eq!(card_markdown_to_html(markdown), expected);
+}
+
+#[test]
+fn repeated_incomplete_destinations_stay_literal() {
+    let unfinished = "[link](https://example.com/a_(b)".repeat(4_000);
+    assert_eq!(markdown_to_html(&unfinished), unfinished);
+    assert_eq!(card_markdown_to_html(&unfinished), unfinished);
+}

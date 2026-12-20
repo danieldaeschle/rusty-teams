@@ -1,7 +1,7 @@
 use chatsvc::{CalendarEvent, ResponseType};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 
-use crate::week_grid::is_effective_all_day;
+use crate::week_grid::{all_day_dates, is_effective_all_day};
 
 const JOIN_LEAD_MINUTES: i64 = 5;
 const AGENDA_DAYS: i64 = 7;
@@ -79,14 +79,8 @@ fn time_label(event: &CalendarEvent, offset: FixedOffset) -> String {
     }
     format!(
         "{} - {}",
-        event
-            .start
-            .with_timezone(&offset)
-            .format(app_base::format::clock_format()),
-        event
-            .end
-            .with_timezone(&offset)
-            .format(app_base::format::clock_format())
+        app_base::format::clock_label(&event.start.with_timezone(&offset)),
+        app_base::format::clock_label(&event.end.with_timezone(&offset))
     )
 }
 
@@ -94,7 +88,7 @@ fn agenda_day(event: &CalendarEvent, today: NaiveDate, offset: FixedOffset) -> N
     // Flagged all-day (`date`) uses the UTC calendar date; midnight-span
     // dateTime events use the local calendar day.
     let start_day = if event.all_day {
-        event.start.date_naive()
+        all_day_dates(event, offset).0
     } else {
         event.start.with_timezone(&offset).date_naive()
     };
@@ -106,7 +100,7 @@ fn agenda_row(event: &CalendarEvent, offset: FixedOffset) -> AgendaRow {
         key: event.object_id.clone(),
         time_label: time_label(event, offset),
         subject: if event.subject.is_empty() {
-            "(No title)".to_owned()
+            app_base::ui_locale::tr("calendar.peek.no_title")
         } else {
             event.subject.clone()
         },

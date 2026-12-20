@@ -6,6 +6,8 @@ use chatsvc::substrate_search::{MessageFilter, SearchMessage, split_highlights};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
 
+use crate::app_state::Selection;
+
 pub fn find_in_chat() -> String {
     app_base::ui_locale::tr("state.find.find_in_chat")
 }
@@ -54,6 +56,7 @@ pub fn no_results_with_filters(search_term: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindHit {
     pub message_id: String,
+    pub root_message_id: Option<String>,
     pub sent_at: DateTime<Utc>,
     pub sender_name: String,
     pub sender_id: Option<String>,
@@ -136,9 +139,14 @@ impl FindFilters {
             && (!self.mentions_me || hit.mentions_me)
     }
 
-    pub fn server_filters(&self, thread_id: &str) -> Vec<MessageFilter> {
-        let mut filters = vec![MessageFilter::InChat {
-            thread_id: thread_id.to_owned(),
+    pub fn server_filters(&self, selection: &Selection) -> Vec<MessageFilter> {
+        let mut filters = vec![match selection {
+            Selection::Chat(thread_id) => MessageFilter::InChat {
+                thread_id: thread_id.clone(),
+            },
+            Selection::Channel(thread_id) => MessageFilter::InChannel {
+                thread_id: thread_id.clone(),
+            },
         }];
         if let Some(sender) = &self.from {
             filters.push(MessageFilter::FromSender {
@@ -196,6 +204,7 @@ pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option
     let (text, highlights) = parse_local_snippet(&hit.snippet);
     FindHit {
         message_id: hit.message_id.clone(),
+        root_message_id: record.and_then(|record| record.reply_to_id.clone()),
         sent_at: hit.created_at,
         sender_name: hit.sender_name.clone().unwrap_or_default(),
         sender_id: record.and_then(|record| record.sender_id.clone()),
@@ -209,6 +218,7 @@ pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option
 pub fn from_record(record: &MessageRecord, my_id: Option<&str>) -> FindHit {
     FindHit {
         message_id: record.message_id.clone(),
+        root_message_id: record.reply_to_id.clone(),
         sent_at: record.created_at,
         sender_name: record.sender_name.clone().unwrap_or_default(),
         sender_id: record.sender_id.clone(),
@@ -229,6 +239,7 @@ pub fn from_server(message: &SearchMessage) -> Option<FindHit> {
     );
     Some(FindHit {
         message_id: message.message_id.clone(),
+        root_message_id: message.root_message_id.clone(),
         sent_at,
         sender_name: message.sender_name.clone().unwrap_or_default(),
         sender_id: message.sender_mri.clone(),
@@ -332,6 +343,7 @@ mod tests {
     fn hit(message_id: &str, day: u32, month: u32) -> FindHit {
         FindHit {
             message_id: message_id.into(),
+            root_message_id: None,
             sent_at: Utc.with_ymd_and_hms(2026, month, day, 10, 0, 0).unwrap(),
             sender_name: "Lea".into(),
             sender_id: Some("8:orgid:ABC".into()),
@@ -440,7 +452,7 @@ mod tests {
             mentions_me: true,
         };
         assert_eq!(
-            filters.server_filters("19:chat@thread.v2"),
+            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into())),
             [
                 MessageFilter::InChat {
                     thread_id: "19:chat@thread.v2".into()
@@ -450,6 +462,24 @@ mod tests {
                 },
                 MessageFilter::HasAttachment,
                 MessageFilter::MentionsMe,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_channel_search_keeps_posts_and_scopes_the_filter_chips() {
+        let selection = Selection::Channel("19:reviews@thread.tacv2".into());
+        let filters = FindFilters {
+            has_attachment: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            filters.server_filters(&selection),
+            [
+                MessageFilter::InChannel {
+                    thread_id: "19:reviews@thread.tacv2".into()
+                },
+                MessageFilter::HasAttachment,
             ]
         );
     }

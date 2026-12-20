@@ -124,7 +124,8 @@ impl Prompt {
 }
 
 fn app_state(cx: &App) -> Option<Entity<AppState>> {
-    cx.try_global::<AppHandle>().map(|handle| handle.0.clone())
+    crate::loaded_orgs::call_or_shown(cx)
+        .or_else(|| cx.try_global::<AppHandle>().map(|handle| handle.0.clone()))
 }
 
 fn phase(cx: &App) -> Phase {

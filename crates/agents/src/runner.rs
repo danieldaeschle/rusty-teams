@@ -55,6 +55,13 @@ fn command_for(invocation: &Invocation) -> Command {
         command.current_dir(cwd);
     }
     prepend_user_bin(&mut command);
+    // The graphics drivers the app leaves out for itself (`app_base::linux_gpu`).
+    #[cfg(target_os = "linux")]
+    if std::env::var("VK_LOADER_DRIVERS_DISABLE")
+        .is_ok_and(|value| value.ends_with("rusty-teams-sleeping-gpu"))
+    {
+        command.env_remove("VK_LOADER_DRIVERS_DISABLE");
+    }
     command.kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);

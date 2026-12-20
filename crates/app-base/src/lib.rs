@@ -31,6 +31,8 @@ pub mod linux_desktop;
 #[cfg(target_os = "linux")]
 pub mod linux_fonts;
 #[cfg(target_os = "linux")]
+pub mod linux_gpu;
+#[cfg(target_os = "linux")]
 mod linux_idle;
 #[cfg(target_os = "linux")]
 pub mod linux_mic_mute;
@@ -52,6 +54,7 @@ pub mod start_flags;
 pub mod status_choice;
 pub mod stickers;
 pub mod support;
+pub mod system_font;
 pub mod task_dialog;
 pub mod theme;
 pub mod translation;

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -21,6 +21,8 @@ const PROPOSAL_PERMITS: usize = 4;
 const MAX_PENDING_MEETINGS: usize = 5;
 pub const MIN_WAKEUP_DELAY: Duration = Duration::from_secs(60);
 pub const MAX_WAKEUP_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
+const FREE_WRITING_KEY: &str = "mcp.free_writing";
+const REVISIONS_KEY: &str = "mcp.revisions";
 const NOT_AN_APP_SESSION: &str = "schedule_wakeup only works in a session rusty-teams started (Answer, Build this or a send to a session); in your own session use your client's scheduling";
 
 /// A run started by rusty-teams that asks to be resumed later with `prompt`.
@@ -51,10 +53,29 @@ pub struct FreeWritingAsk {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The user asked the agent to change a draft; shown until the next draft arrives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Revision {
+    pub proposal_id: String,
+    pub conversation_id: String,
+    pub original_text: String,
+    pub feedback: String,
+    pub agent: Option<String>,
+    pub session_id: Option<String>,
+    pub asked_at: DateTime<Utc>,
+    /// The feedback reached a session rusty-teams started; not sent again after a restart.
+    #[serde(default)]
+    pub delivered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct FreeWriting {
     pub until: DateTime<Utc>,
     pub agent: Option<String>,
+    #[serde(default)]
+    pub holder: Option<String>,
+    #[serde(default)]
+    pub from_user: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +89,8 @@ pub struct Proposal {
     pub images: Vec<ProposalImage>,
     pub free_writing_ask: Option<FreeWritingAsk>,
     pub agent: Option<String>,
+    /// Who may write on in a granted window: the verified app session or the MCP connection.
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub direct: bool,
@@ -83,6 +106,7 @@ pub struct NewProposal {
     pub images: Vec<ProposalImage>,
     pub free_writing_ask: Option<FreeWritingAsk>,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub direct: bool,
 }
@@ -94,6 +118,7 @@ pub struct ReactionProposal {
     pub message_id: String,
     pub emoji: String,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub direct: bool,
@@ -105,6 +130,7 @@ pub struct NewReactionProposal {
     pub message_id: String,
     pub emoji: String,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub direct: bool,
 }
@@ -143,6 +169,7 @@ pub enum Outcome {
     Discarded,
     Stale,
     Superseded,
+    RevisionRequested,
 }
 
 impl Outcome {
@@ -153,6 +180,7 @@ impl Outcome {
             Outcome::Discarded => "discarded",
             Outcome::Stale => "stale",
             Outcome::Superseded => "superseded",
+            Outcome::RevisionRequested => "revision_requested",
         }
     }
 }
@@ -196,6 +224,8 @@ pub enum EventKind {
         proposal_id: String,
         conversation_id: String,
         outcome: Outcome,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        feedback: Option<String>,
     },
     ReactionResolved {
         proposal_id: String,
@@ -211,6 +241,8 @@ pub enum EventKind {
     FreeWritingChanged {
         conversation_id: String,
         until: Option<DateTime<Utc>>,
+        #[serde(skip)]
+        closes_access: bool,
     },
     MeetingResolved {
         proposal_id: String,
@@ -224,6 +256,10 @@ impl EventKind {
     fn visible(&self, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
+            EventKind::FreeWritingChanged {
+                closes_access: true,
+                ..
+            } => policy.enabled,
             other => policy.can_read_any_kind(other.conversation_id()),
         }
     }
@@ -273,6 +309,7 @@ pub enum UiEvent {
     },
     MeetingProposalsChanged,
     WakeupScheduled(Wakeup),
+    RevisionRequested(Revision),
 }
 
 #[derive(Default)]
@@ -282,10 +319,11 @@ struct HubState {
     pending_reactions: HashMap<(String, String), ReactionProposal>,
     events: VecDeque<Event>,
     last_seq: u64,
-    captions: HashMap<String, VecDeque<CaptionLine>>,
+    captions: HashMap<String, VecDeque<(u64, CaptionLine)>>,
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
-    app_sessions: HashSet<String>,
+    app_sessions: HashMap<String, Option<String>>,
+    revisions: HashMap<String, Revision>,
 }
 
 pub struct AgentHub {
@@ -314,8 +352,32 @@ impl AgentHub {
         self.proposal_permits.clone()
     }
 
-    pub fn set_app_sessions(&self, session_ids: HashSet<String>) {
-        self.lock().app_sessions = session_ids;
+    /// The identity a granted window is bound to: a session rusty-teams started, else this connection.
+    pub fn writer_identity(&self, session_id: Option<&str>, connection_id: &str) -> String {
+        match session_id.filter(|session_id| self.lock().app_sessions.contains_key(*session_id)) {
+            Some(session_id) => format!("session:{session_id}"),
+            None => format!("connection:{connection_id}"),
+        }
+    }
+
+    /// Session id to the agent rusty-teams launched in it (claude, codex, copilot), if known.
+    pub fn set_app_sessions(&self, sessions: HashMap<String, Option<String>>) {
+        self.lock().app_sessions = sessions;
+    }
+
+    /// Who a window granted on this draft belongs to; a draft restored after a restart keeps only its app session.
+    pub fn grant_holder(&self, proposal: &Proposal) -> Option<String> {
+        proposal.writer.clone().or_else(|| {
+            let session_id = proposal.session_id.as_deref()?;
+            self.lock()
+                .app_sessions
+                .contains_key(session_id)
+                .then(|| format!("session:{session_id}"))
+        })
+    }
+
+    pub fn app_session_agent(&self, session_id: &str) -> Option<String> {
+        self.lock().app_sessions.get(session_id).cloned().flatten()
     }
 
     pub fn schedule_wakeup(
@@ -325,7 +387,7 @@ impl AgentHub {
         prompt: &str,
         reason: &str,
     ) -> Result<Wakeup, String> {
-        if !self.lock().app_sessions.contains(session_id) {
+        if !self.lock().app_sessions.contains_key(session_id) {
             return Err(NOT_AN_APP_SESSION.to_owned());
         }
         let delay = delay.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
@@ -339,12 +401,95 @@ impl AgentHub {
         Ok(wakeup)
     }
 
-    pub fn set_policy(&self, policy: AgentPolicy) {
+    pub fn set_policy(&self, mut policy: AgentPolicy) {
+        policy.granted.clear();
         self.lock().policy = policy;
     }
 
-    pub fn policy(&self) -> AgentPolicy {
+    /// The saved policy plus the conversations with a running write window.
+    /// What the user set in Settings > MCP, without write windows; the one to show and to save.
+    pub fn saved_policy(&self) -> AgentPolicy {
         self.lock().policy.clone()
+    }
+
+    pub fn policy(&self) -> AgentPolicy {
+        effective_policy(&self.lock())
+    }
+
+    pub fn free_writing_grants(&self) -> Vec<(String, FreeWriting)> {
+        let now = Utc::now();
+        self.lock()
+            .free_writing
+            .iter()
+            .filter(|(_, grant)| grant.until > now)
+            .map(|(conversation_id, grant)| (conversation_id.clone(), grant.clone()))
+            .collect()
+    }
+
+    fn save_free_writing(&self, state: &HubState) {
+        let Ok(json) = serde_json::to_string(&state.free_writing) else {
+            return;
+        };
+        if let Err(error) = self.store.set_meta(FREE_WRITING_KEY, &json) {
+            eprintln!("mcp: could not store write windows: {error}");
+        }
+    }
+
+    fn save_revisions(&self, state: &HubState) {
+        let Ok(json) = serde_json::to_string(&state.revisions) else {
+            return;
+        };
+        if let Err(error) = self.store.set_meta(REVISIONS_KEY, &json) {
+            eprintln!("mcp: could not store requested changes: {error}");
+        }
+    }
+
+    fn restore_revisions(&self, state: &mut HubState) {
+        state.revisions = self
+            .store
+            .meta(REVISIONS_KEY)
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        for revision in state
+            .revisions
+            .values()
+            .filter(|revision| !revision.delivered)
+        {
+            let _ = self.ui.send(UiEvent::RevisionRequested(revision.clone()));
+        }
+    }
+
+    fn restore_free_writing(&self, state: &mut HubState) {
+        let now = Utc::now();
+        let saved: HashMap<String, FreeWriting> = self
+            .store
+            .meta(FREE_WRITING_KEY)
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        state.free_writing = saved
+            .into_iter()
+            .filter(|(_, grant)| grant.until > now && restorable(grant))
+            .collect();
+    }
+
+    /// Until when one of these writers may write in the conversation without review.
+    pub fn free_until_for(
+        &self,
+        conversation_id: &str,
+        writers: &[String],
+    ) -> Option<DateTime<Utc>> {
+        self.free_writing(conversation_id)
+            .filter(|grant| {
+                grant
+                    .holder
+                    .as_ref()
+                    .is_none_or(|holder| writers.contains(holder))
+            })
+            .map(|grant| grant.until)
     }
 
     pub fn free_writing(&self, conversation_id: &str) -> Option<FreeWriting> {
@@ -359,17 +504,27 @@ impl AgentHub {
         &self,
         conversation_id: &str,
         until: DateTime<Utc>,
+        holder: Option<String>,
         agent: Option<String>,
+        from_user: bool,
     ) {
         let mut state = self.lock();
-        state
-            .free_writing
-            .insert(conversation_id.to_owned(), FreeWriting { until, agent });
+        state.free_writing.insert(
+            conversation_id.to_owned(),
+            FreeWriting {
+                until,
+                agent,
+                holder,
+                from_user,
+            },
+        );
+        self.save_free_writing(&state);
         push_event(
             &mut state,
             EventKind::FreeWritingChanged {
                 conversation_id: conversation_id.to_owned(),
                 until: Some(until),
+                closes_access: false,
             },
         );
         drop(state);
@@ -378,24 +533,27 @@ impl AgentHub {
 
     pub fn stop_free_writing(&self, conversation_id: &str) {
         let mut state = self.lock();
-        if state.free_writing.remove(conversation_id).is_none() {
+        let Some(removed) = state.free_writing.remove(conversation_id) else {
             return;
-        }
+        };
+        self.save_free_writing(&state);
+        let closes_access = removed.from_user && !state.policy.can_read_any_kind(conversation_id);
         push_event(
             &mut state,
             EventKind::FreeWritingChanged {
                 conversation_id: conversation_id.to_owned(),
                 until: None,
+                closes_access,
             },
         );
         drop(state);
         self.wake.notify_waiters();
     }
 
-    pub fn needs_review(&self, conversation_id: &str, agent: Option<&str>) -> bool {
-        let granted = self
-            .free_writing(conversation_id)
-            .is_some_and(|grant| grant.agent.is_none() || grant.agent.as_deref() == agent);
+    pub fn needs_review(&self, conversation_id: &str, writer: Option<&str>) -> bool {
+        let granted = self.free_writing(conversation_id).is_some_and(|grant| {
+            grant.holder.is_none() || (writer.is_some() && grant.holder.as_deref() == writer)
+        });
         self.policy().review && !granted
     }
 
@@ -430,6 +588,8 @@ impl AgentHub {
         let reactions = self.store.pending_agent_reactions()?;
         let meetings = self.store.agent_meetings()?;
         let mut state = self.lock();
+        self.restore_free_writing(&mut state);
+        self.restore_revisions(&mut state);
         state.pending_meetings = meetings.into_iter().map(meeting_from_record).collect();
         if !state.pending_meetings.is_empty() {
             let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
@@ -454,6 +614,7 @@ impl AgentHub {
     }
 
     pub fn add_proposal(&self, new: NewProposal) -> store::Result<Proposal> {
+        let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -464,9 +625,10 @@ impl AgentHub {
             images: new.images,
             free_writing_ask: new.free_writing_ask,
             agent: new.agent,
+            writer: new.writer,
             session_id: new.session_id,
             created_at: now_millis(),
-            direct: new.direct,
+            direct,
         };
         self.store.insert_agent_proposal(&AgentProposalRecord {
             id: proposal.id.clone(),
@@ -500,11 +662,14 @@ impl AgentHub {
             resolved_at: None,
         })?;
         let mut state = self.lock();
+        if state.revisions.remove(&proposal.conversation_id).is_some() {
+            self.save_revisions(&state);
+        }
         if let Some(previous) = state
             .pending
             .insert(proposal.conversation_id.clone(), proposal.clone())
         {
-            self.finish(&mut state, &previous, Outcome::Superseded);
+            self.finish(&mut state, &previous, Outcome::Superseded, None);
         }
         let _ = self.ui.send(UiEvent::ProposalChanged(proposal.clone()));
         drop(state);
@@ -525,26 +690,93 @@ impl AgentHub {
         let Some(proposal) = state.pending.remove(&conversation_id) else {
             return false;
         };
-        self.finish(&mut state, &proposal, outcome);
+        self.finish(&mut state, &proposal, outcome, None);
         let _ = self.ui.send(UiEvent::ProposalRemoved { conversation_id });
         drop(state);
         self.wake.notify_waiters();
         true
     }
 
+    /// Ends the pending draft and hands `feedback` to the agent that wrote it.
+    pub fn request_revision(&self, proposal_id: &str, feedback: &str) -> Option<Revision> {
+        let feedback = feedback.trim();
+        if feedback.is_empty() {
+            return None;
+        }
+        let mut state = self.lock();
+        let conversation_id = state
+            .pending
+            .values()
+            .find(|proposal| proposal.id == proposal_id)
+            .map(|proposal| proposal.conversation_id.clone())?;
+        let proposal = state.pending.remove(&conversation_id)?;
+        self.finish(
+            &mut state,
+            &proposal,
+            Outcome::RevisionRequested,
+            Some(feedback.to_owned()),
+        );
+        let revision = Revision {
+            proposal_id: proposal.id.clone(),
+            conversation_id: conversation_id.clone(),
+            original_text: proposal.text.clone(),
+            feedback: feedback.to_owned(),
+            agent: proposal.agent.clone(),
+            session_id: proposal.session_id.clone(),
+            asked_at: now_millis(),
+            delivered: false,
+        };
+        state
+            .revisions
+            .insert(conversation_id.clone(), revision.clone());
+        self.save_revisions(&state);
+        let _ = self.ui.send(UiEvent::ProposalRemoved { conversation_id });
+        let _ = self.ui.send(UiEvent::RevisionRequested(revision.clone()));
+        drop(state);
+        self.wake.notify_waiters();
+        Some(revision)
+    }
+
+    pub fn revision(&self, conversation_id: &str) -> Option<Revision> {
+        self.lock().revisions.get(conversation_id).cloned()
+    }
+
+    /// The user discards the old draft while waiting; held feedback is then not sent either.
+    pub fn dismiss_revision(&self, conversation_id: &str) {
+        let mut state = self.lock();
+        if state.revisions.remove(conversation_id).is_some() {
+            self.save_revisions(&state);
+        }
+    }
+
+    pub fn mark_revision_delivered(&self, conversation_id: &str, proposal_id: &str) {
+        let mut state = self.lock();
+        let Some(revision) = state
+            .revisions
+            .get_mut(conversation_id)
+            .filter(|revision| revision.proposal_id == proposal_id)
+        else {
+            return;
+        };
+        revision.delivered = true;
+        self.save_revisions(&state);
+    }
+
     pub fn add_reaction_proposal(
         &self,
         new: NewReactionProposal,
     ) -> store::Result<ReactionProposal> {
+        let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             message_id: new.message_id,
             emoji: new.emoji,
             agent: new.agent,
+            writer: new.writer,
             session_id: new.session_id,
             created_at: now_millis(),
-            direct: new.direct,
+            direct,
         };
         self.store.insert_agent_reaction(&AgentReactionRecord {
             id: reaction.id.clone(),
@@ -609,6 +841,17 @@ impl AgentHub {
     }
 
     pub fn push_caption(&self, conversation_id: &str, caption_id: &str, speaker: &str, text: &str) {
+        self.push_call_caption(conversation_id, 0, caption_id, speaker, text);
+    }
+
+    pub fn push_call_caption(
+        &self,
+        conversation_id: &str,
+        call_id: u64,
+        caption_id: &str,
+        speaker: &str,
+        text: &str,
+    ) {
         let mut state = self.lock();
         let lines = state
             .captions
@@ -621,8 +864,10 @@ impl AgentHub {
             at: now_millis(),
         };
         match lines.back_mut() {
-            Some(last) if last.caption_id == caption_id => *last = line,
-            _ => lines.push_back(line),
+            Some((owner, last)) if *owner == call_id && last.caption_id == caption_id => {
+                *last = line
+            }
+            _ => lines.push_back((call_id, line)),
         }
         if lines.len() > CAPTION_CAPACITY {
             lines.pop_front();
@@ -633,8 +878,18 @@ impl AgentHub {
         self.lock()
             .captions
             .get(conversation_id)
-            .map(|lines| lines.iter().cloned().collect())
+            .map(|lines| lines.iter().map(|(_, line)| line.clone()).collect())
             .unwrap_or_default()
+    }
+
+    pub fn clear_call_captions(&self, conversation_id: &str, call_id: u64) {
+        let mut state = self.lock();
+        if let Some(lines) = state.captions.get_mut(conversation_id) {
+            lines.retain(|(owner, _)| *owner != call_id);
+            if lines.is_empty() {
+                state.captions.remove(conversation_id);
+            }
+        }
     }
 
     pub fn clear_captions(&self, conversation_id: &str) {
@@ -771,11 +1026,12 @@ impl AgentHub {
 
     fn events_after(&self, cursor: u64) -> (Vec<Event>, u64) {
         let state = self.lock();
+        let policy = effective_policy(&state);
         let events = state
             .events
             .iter()
             .filter(|event| event.seq > cursor)
-            .filter(|event| event.kind.visible(&state.policy))
+            .filter(|event| event.kind.visible(&policy))
             .cloned()
             .collect();
         (events, state.last_seq.max(cursor))
@@ -786,7 +1042,7 @@ impl AgentHub {
         let Some(proposal) = state.pending.remove(conversation_id) else {
             return;
         };
-        self.finish(&mut state, &proposal, Outcome::Stale);
+        self.finish(&mut state, &proposal, Outcome::Stale, None);
         let _ = self.ui.send(UiEvent::ProposalStale(proposal));
         drop(state);
         self.wake.notify_waiters();
@@ -815,7 +1071,13 @@ impl AgentHub {
         );
     }
 
-    fn finish(&self, state: &mut HubState, proposal: &Proposal, outcome: Outcome) {
+    fn finish(
+        &self,
+        state: &mut HubState,
+        proposal: &Proposal,
+        outcome: Outcome,
+        feedback: Option<String>,
+    ) {
         if let Err(error) =
             self.store
                 .set_agent_proposal_state(&proposal.id, outcome.state(), Some(now_millis()))
@@ -828,6 +1090,7 @@ impl AgentHub {
                 proposal_id: proposal.id.clone(),
                 conversation_id: proposal.conversation_id.clone(),
                 outcome,
+                feedback,
             },
         );
     }
@@ -841,6 +1104,29 @@ impl AgentHub {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn effective_policy(state: &HubState) -> AgentPolicy {
+    let now = Utc::now();
+    let granted: BTreeSet<String> = state
+        .free_writing
+        .iter()
+        .filter(|(_, grant)| grant.from_user && grant.until > now)
+        .map(|(conversation_id, _)| conversation_id.clone())
+        .collect();
+    if !state.policy.enabled && !granted.is_empty() {
+        return AgentPolicy {
+            enabled: true,
+            port: state.policy.port,
+            review: state.policy.review,
+            granted,
+            ..AgentPolicy::default()
+        };
+    }
+    AgentPolicy {
+        granted,
+        ..state.policy.clone()
     }
 }
 
@@ -866,6 +1152,14 @@ fn reaction_key(reaction: &ReactionProposal) -> (String, String) {
     )
 }
 
+/// Connection ids die with the app, and a window an agent asked for always has a holder.
+fn restorable(grant: &FreeWriting) -> bool {
+    match &grant.holder {
+        Some(holder) => !holder.starts_with("connection:"),
+        None => grant.from_user,
+    }
+}
+
 fn reaction_from_record(record: AgentReactionRecord) -> ReactionProposal {
     ReactionProposal {
         id: record.id,
@@ -873,6 +1167,7 @@ fn reaction_from_record(record: AgentReactionRecord) -> ReactionProposal {
         message_id: record.message_id,
         emoji: record.emoji,
         agent: record.agent,
+        writer: None,
         session_id: record.session_id,
         created_at: record.created_at,
         direct: false,
@@ -935,6 +1230,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
             .collect(),
         free_writing_ask: None,
         agent: record.agent,
+        writer: None,
         session_id: record.session_id,
         created_at: record.created_at,
         direct: false,
@@ -946,7 +1242,7 @@ mod tests {
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
     use super::*;
-    use crate::policy::Access;
+    use crate::policy::{Access, ConversationKind};
 
     const SHORT: Duration = Duration::from_millis(50);
 
@@ -1039,22 +1335,71 @@ mod tests {
     }
 
     #[test]
+    fn only_a_session_rusty_teams_started_outlives_its_connection() {
+        let (hub, _receiver, _store) = hub_with(open_policy());
+        hub.set_app_sessions(HashMap::from([(
+            "app-run".to_owned(),
+            Some("claude".to_owned()),
+        )]));
+        assert_eq!(
+            hub.writer_identity(Some("app-run"), "c-1"),
+            "session:app-run"
+        );
+        assert_eq!(
+            hub.writer_identity(Some("app-run"), "c-2"),
+            "session:app-run"
+        );
+        assert_eq!(
+            hub.writer_identity(Some("made-up"), "c-1"),
+            "connection:c-1"
+        );
+        assert_eq!(hub.writer_identity(None, "c-2"), "connection:c-2");
+        assert_eq!(hub.app_session_agent("app-run").as_deref(), Some("claude"));
+        assert_eq!(hub.app_session_agent("made-up"), None);
+        let restored = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".to_owned(),
+                text: "hi".to_owned(),
+                session_id: Some("app-run".to_owned()),
+                ..NewProposal::default()
+            })
+            .unwrap();
+        assert_eq!(
+            hub.grant_holder(&restored).as_deref(),
+            Some("session:app-run")
+        );
+        let outside = Proposal {
+            session_id: Some("made-up".to_owned()),
+            ..restored.clone()
+        };
+        assert_eq!(hub.grant_holder(&outside), None);
+    }
+
+    #[test]
     fn a_free_writing_window_skips_review_until_it_ends_or_stops() {
         let (hub, _receiver, _store) = hub_with(open_policy());
-        let claude = Some("claude");
+        let claude = Some("connection:one");
         assert!(hub.needs_review("c1", claude));
         hub.grant_free_writing(
             "c1",
             Utc::now() + chrono::Duration::minutes(15),
+            Some("connection:one".to_owned()),
             Some("claude".to_owned()),
+            false,
         );
         assert!(!hub.needs_review("c1", claude));
-        assert!(hub.needs_review("c1", Some("codex")));
+        assert!(hub.needs_review("c1", Some("connection:two")));
         assert!(hub.needs_review("c1", None));
         assert!(hub.needs_review("c2", claude));
         hub.stop_free_writing("c1");
         assert!(hub.needs_review("c1", claude));
-        hub.grant_free_writing("c1", Utc::now() - chrono::Duration::seconds(1), None);
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() - chrono::Duration::seconds(1),
+            None,
+            None,
+            false,
+        );
         assert!(hub.needs_review("c1", claude));
         let kinds: Vec<Option<DateTime<Utc>>> = hub
             .events_after(0)
@@ -1091,6 +1436,153 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_write_window_opens_the_conversation_and_survives_a_restart() {
+        let (hub, _ui, store) = hub_with(AgentPolicy {
+            enabled: true,
+            ..AgentPolicy::default()
+        });
+        let until = Utc::now() + chrono::Duration::minutes(15);
+        hub.grant_free_writing("c1", until, None, None, true);
+        hub.grant_free_writing("c2", until, Some("session:run".into()), None, false);
+        hub.grant_free_writing("c3", until, Some("connection:gone".into()), None, false);
+        hub.grant_free_writing("c4", until, None, None, false);
+        assert_eq!(hub.free_until_for("c2", &["connection:other".into()]), None);
+        assert_eq!(
+            hub.free_until_for("c2", &["session:run".into()]),
+            Some(until)
+        );
+        assert!(hub.policy().can_write(ConversationKind::Chat, "c1"));
+        hub.set_policy(hub.policy());
+        assert!(hub.policy().granted.contains("c1"));
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let restarted = AgentHub::new(
+            store,
+            AgentPolicy {
+                enabled: true,
+                ..AgentPolicy::default()
+            },
+            sender,
+        );
+        restarted.restore_pending().unwrap();
+        assert_eq!(
+            restarted.free_writing("c1").map(|grant| grant.until),
+            Some(until)
+        );
+        assert!(restarted.free_writing("c2").is_some());
+        assert!(restarted.free_writing("c3").is_none());
+        assert!(restarted.free_writing("c4").is_none());
+        restarted.stop_free_writing("c1");
+        assert!(!restarted.policy().can_read(ConversationKind::Chat, "c1"));
+    }
+
+    #[test]
+    fn a_window_with_mcp_off_opens_only_that_chat() {
+        let (hub, _ui, _store) = hub_with(AgentPolicy {
+            enabled: false,
+            calendar: true,
+            ..open_policy()
+        });
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(15),
+            None,
+            None,
+            true,
+        );
+        let policy = hub.policy();
+        assert!(policy.can_write(ConversationKind::Chat, "c1"));
+        assert!(!policy.can_read(ConversationKind::Chat, "c2"));
+        assert!(!policy.calendar);
+        let saved = hub.saved_policy();
+        assert!(!saved.enabled && saved.calendar && saved.granted.is_empty());
+        let cursor = hub.events_after(0).1;
+        hub.stop_free_writing("c1");
+        assert!(!hub.policy().enabled);
+        let (events, _) = hub.events_after(cursor);
+        assert!(events.is_empty());
+        hub.set_policy(AgentPolicy {
+            enabled: true,
+            chats: Access::None,
+            ..open_policy()
+        });
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(15),
+            None,
+            None,
+            true,
+        );
+        let cursor = hub.events_after(0).1;
+        hub.stop_free_writing("c1");
+        let (events, _) = hub.events_after(cursor);
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn a_window_the_agent_asked_for_does_not_lift_the_write_switch() {
+        let (hub, _ui, _store) = hub_with(AgentPolicy {
+            write: false,
+            ..open_policy()
+        });
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(15),
+            None,
+            None,
+            false,
+        );
+        assert!(!hub.policy().can_write(ConversationKind::Chat, "c1"));
+    }
+
+    #[test]
+    fn a_revision_request_hands_the_feedback_to_the_agent() {
+        let (hub, mut ui, store) = hub_with(open_policy());
+        let proposal = propose(&hub, "c1", "hi");
+        ui.try_recv().unwrap();
+        assert!(hub.request_revision(&proposal.id, "  ").is_none());
+        let revision = hub.request_revision(&proposal.id, " shorter ").unwrap();
+        assert_eq!(revision.feedback, "shorter");
+        assert!(hub.pending_proposal("c1").is_none());
+        assert!(store.pending_agent_proposals().unwrap().is_empty());
+        assert_eq!(hub.revision("c1"), Some(revision.clone()));
+        assert_eq!(
+            ui.try_recv().unwrap(),
+            UiEvent::ProposalRemoved {
+                conversation_id: "c1".to_owned()
+            }
+        );
+        assert_eq!(ui.try_recv().unwrap(), UiEvent::RevisionRequested(revision));
+        let event = serde_json::to_value(&hub.lock().events[0]).unwrap();
+        assert_eq!(event["outcome"], "revision_requested");
+        assert_eq!(event["feedback"], "shorter");
+        propose(&hub, "c1", "hi again");
+        assert!(hub.revision("c1").is_none());
+    }
+
+    #[test]
+    fn requested_changes_wait_across_a_restart_until_delivered() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let proposal = propose(&hub, "c1", "hi");
+        let revision = hub.request_revision(&proposal.id, "shorter").unwrap();
+        let restart = |store: Arc<Store>| {
+            let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+            let hub = AgentHub::new(store, open_policy(), sender);
+            hub.restore_pending().unwrap();
+            (hub, receiver)
+        };
+        let (restarted, mut ui) = restart(store.clone());
+        assert_eq!(restarted.revision("c1"), Some(revision.clone()));
+        assert_eq!(
+            ui.try_recv().unwrap(),
+            UiEvent::RevisionRequested(revision.clone())
+        );
+        restarted.mark_revision_delivered("c1", &revision.proposal_id);
+        let (again, mut ui) = restart(store);
+        assert!(again.revision("c1").unwrap().delivered);
+        assert!(ui.try_recv().is_err());
     }
 
     #[test]
@@ -1137,6 +1629,20 @@ mod tests {
             receiver.try_recv().unwrap(),
             UiEvent::ProposalChanged(proposal)
         );
+    }
+
+    #[test]
+    fn ending_a_meeting_removes_only_its_captions_from_a_shared_thread() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        hub.push_call_caption("channel", 1, "1", "Ana", "First");
+        hub.push_call_caption("channel", 2, "1", "Bo", "Second");
+        assert_eq!(hub.live_captions("channel").len(), 2);
+        hub.clear_call_captions("channel", 1);
+        let remaining = hub.live_captions("channel");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].text, "Second");
+        hub.clear_call_captions("channel", 2);
+        assert!(hub.live_captions("channel").is_empty());
     }
 
     #[test]
@@ -1377,7 +1883,10 @@ mod tests {
             hub.schedule_wakeup("desktop", Duration::from_secs(600), "check", "PR")
                 .is_err()
         );
-        hub.set_app_sessions(HashSet::from(["app-run".to_owned()]));
+        hub.set_app_sessions(HashMap::from([(
+            "app-run".to_owned(),
+            Some("claude".to_owned()),
+        )]));
         let before = Utc::now();
         let wakeup = hub
             .schedule_wakeup("app-run", Duration::from_secs(5), "check CI", "PR 7")

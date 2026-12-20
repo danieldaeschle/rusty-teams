@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Nederlands
 common:
+  copied: Gekopieerd
   cancel: Annuleren
   save: Opslaan
   close: Sluiten
@@ -209,6 +210,15 @@ settings:
     behavior_never: Nooit vertalen
     never_translate: Berichten in deze talen nooit vertalen
   notifications:
+    weekly_pause: "Wekelijkse pauze"
+    pause_detail: "Pauzeer meldingen op dit apparaat op de gekozen lokale tijden."
+    pause_days: "Dagen waarop de pauze begint"
+    pause_start: "Begintijd"
+    pause_end: "Eindtijd"
+    next_day: "Eindigt de volgende dag"
+    scheduled_now: "Geplande pauze actief"
+    end_manual: "Handmatige pauze beëindigen"
+    schedule_error: "Kan de wekelijkse pauze niet opslaan."
     flash_taskbar: Taakbalk laten knipperen bij meldingen
     flash_taskbar_detail: Bij nieuwe berichten, tot je het venster opent
     play_sounds: Geluiden afspelen bij meldingen
@@ -269,8 +279,10 @@ settings:
 rail:
   activity: Activiteit
   chat: Chat
+  chat_short: Chat
   teams: Teams
   calendar: Agenda
+  calendar_short: Agenda
   calls: Gesprekken
   agents: Agents
   shortcut_activity: Activiteit openen
@@ -321,6 +333,7 @@ quit:
   always_ask: Altijd vragen voordat je afsluit
   hang_up_and_quit: Ophangen en afsluiten
 tray:
+  back_to_meeting: Terug naar vergadering
   open: Openen
   quit: Afsluiten
   do_not_disturb: Niet storen
@@ -374,6 +387,7 @@ install:
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
+    call_elsewhere: "Je bent al in een gesprek in een andere organisatie"
     read_only: Gesprekken staan uit in de alleen-lezenmodus
     not_callable: Dit chatgesprek kan niet worden gebeld
     meeting_unavailable: Aan deze vergadering kan niet worden deelgenomen
@@ -428,8 +442,10 @@ calls:
     hold_change_failed: De wachtstand is niet doorgekomen
     recording_stop_failed: De opname kon niet worden gestopt
     background_image_failed: Die achtergrondafbeelding kon niet worden gebruikt
+    camera_effects_failed: De camera-effecten konden niet worden gestart. Je video blijft verborgen zolang er een achtergrond is geselecteerd.
     camera_stopped: "Camera gestopt: %{detail}"
     screen_share_stopped: "Scherm delen gestopt: %{detail}"
+    share_stopped_group_call: "Scherm delen is gestopt toen het gesprek een groepsgesprek werd"
     admit_failed: Die persoon kon niet worden toegelaten
     admit_all_failed: Niet iedereen kon worden toegelaten
     deny_failed: Die persoon kon niet worden geweigerd
@@ -474,6 +490,7 @@ calls:
     audio_off_meeting: Audio staat uit voor deze vergadering
     no_camera: Geen camera gevonden
     sharing_when_connected: Delen begint zodra het gesprek is verbonden
+    no_share_sources: Geen schermen of vensters beschikbaar om te delen
     no_windows: Geen vensters gevonden
     lobby_waiting: Wachten in de lobby...
     include_computer_sound: Computergeluid opnemen
@@ -597,6 +614,8 @@ calendar:
     next_month_short: Volgende maand
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
+    outlook_groups: Groepen
+    outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen
     series: Reeks
@@ -698,6 +717,7 @@ auth:
     sign_in_page: "Aanmeldpagina: %{host}"
 shell:
   settings_and_more: Instellingen en meer
+  show_apps: Apps weergeven
 status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Account bekijken
@@ -775,6 +795,8 @@ sidebar:
     drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
     saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
 shortcuts:
+  search: "Zoeken op actie of toetsen"
+  empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
   group:
     general: Algemeen
@@ -812,3 +834,7 @@ regional:
     pl: Polen
     se: Zweden
     us: Verenigde Staten
+shared_tab:
+  copy_links: "Koppelingen kopiëren (%{count})"
+attachments:
+  files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.

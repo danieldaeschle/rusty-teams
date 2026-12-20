@@ -7,6 +7,9 @@ use crate::error::BrowserError;
 pub const PROFILE_NAME: &str = "rusty-teams-chrome";
 pub const FIREFOX_PROFILE_NAME: &str = "rusty-teams-firefox";
 pub const DEFAULT_PORT: u16 = 9222;
+/// Brings back the loopback debugging port of a Chromium sign-in browser for developer tools:
+/// `1` for [`DEFAULT_PORT`], or a port number.
+pub const DEBUG_PORT_ENV: &str = "TEAMS_DEBUG_PORT";
 const CHROME_RELATIVE: &str = r"Google\Chrome\Application\chrome.exe";
 const WINDOWS_VARIABLES: [&str; 4] = ["LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "TEMP"];
 pub(crate) const LINUX_CHROME_NAMES: &[&str] = &[
@@ -27,6 +30,7 @@ pub(crate) const LINUX_CHROME_NAMES: &[&str] = &[
     "brave-origin",
     "brave-origin-stable",
     "helium",
+    "helium-browser",
     "vivaldi",
     "vivaldi-stable",
     "vivaldi-snapshot",
@@ -52,7 +56,8 @@ pub(crate) const MACOS_FIREFOX_APP_PATHS: [&str; 4] = [
 pub(crate) const LINUX_FIREFOX_NAMES: [&str; 5] =
     ["firefox", "zen-browser", "zen", "librewolf", "floorp"];
 /// Flathub browsers by app ID. Their export in `exports/bin` is a script that runs
-/// `flatpak run <app ID> "$@"`, so it starts like any other browser executable.
+/// `flatpak run <app ID> "$@"`, so outside the app's own Flatpak it starts like any other
+/// browser executable.
 pub(crate) const FLATPAK_BROWSERS: [(&str, Engine); 9] = [
     ("org.chromium.Chromium", Engine::Chromium),
     ("com.google.Chrome", Engine::Chromium),
@@ -67,13 +72,9 @@ pub(crate) const FLATPAK_BROWSERS: [(&str, Engine); 9] = [
 const FLATPAK_EXPORTS: &str = "flatpak/exports/bin";
 const SYSTEM_FLATPAK_EXPORTS: &str = "/var/lib/flatpak/exports/bin";
 
-/// Folders with Flatpak exports: the user installation in `data_dir` (`$XDG_DATA_HOME`), then
-/// the system one. None while the app itself runs in a Flatpak: its sandbox cannot see the
-/// browsers' `~/.var/app` folders, where their profiles live.
+/// Folders with Flatpak exports: the user installation in the host's `data_dir`
+/// (`$XDG_DATA_HOME`), then the system one.
 pub(crate) fn flatpak_export_dirs(data_dir: Option<&Path>) -> Vec<PathBuf> {
-    if crate::host::in_flatpak() {
-        return Vec::new();
-    }
     data_dir
         .map(|data| data.join(FLATPAK_EXPORTS))
         .into_iter()
@@ -178,6 +179,9 @@ pub struct Config {
     profile_parent: String,
     mode_parent: PathBuf,
     pub(crate) search: BrowserSearch,
+    /// Set by [`Config::with_debug_port`]: a Chromium browser listens on `port` instead of the
+    /// private debugging pipe, for developer tools that attach to it.
+    debug_port_forced: bool,
 }
 
 pub struct ConfigInputs<'a> {
@@ -185,6 +189,16 @@ pub struct ConfigInputs<'a> {
     pub linux_data_dir: Option<PathBuf>,
     pub home_dir: Option<PathBuf>,
     pub to_local: &'a dyn Fn(&str) -> String,
+}
+
+/// The port [`DEBUG_PORT_ENV`] asks for: `1` (or `true`, `yes`, `on`) is [`DEFAULT_PORT`], a
+/// number from 1024 on is that port; anything else, or nothing, asks for none.
+pub fn requested_debug_port(value: Option<&str>) -> Option<u16> {
+    let value = value?.trim();
+    if ["1", "true", "yes", "on"].contains(&value.to_ascii_lowercase().as_str()) {
+        return Some(DEFAULT_PORT);
+    }
+    value.parse::<u16>().ok().filter(|port| *port >= 1024)
 }
 
 impl Config {
@@ -223,12 +237,18 @@ impl Config {
         )?;
         let path_variable = crate::host::path_variable();
         let chosen = crate::sign_in_choice::chosen_executable(platform, home_dir.as_deref());
-        Ok(config.select_browser(
+        let config = config.select_browser(
             chosen,
             home_dir.as_deref(),
+            crate::host::in_flatpak(),
             &path_variable,
             &crate::host::is_file,
-        ))
+        );
+        let requested = std::env::var(DEBUG_PORT_ENV).ok();
+        Ok(match requested_debug_port(requested.as_deref()) {
+            Some(port) => config.with_debug_port(port),
+            None => config,
+        })
     }
 
     /// Same as [`detect`], then overrides the Chromium or Firefox profile folder name.
@@ -245,11 +265,14 @@ impl Config {
 
     /// Uses `chosen` as the sign-in browser, else the first Chromium browser, else the first
     /// Firefox-based one on Linux and macOS. A Firefox browser gets its own profile, and a
-    /// Flatpak browser keeps its profiles in its own data folder.
+    /// Flatpak browser keeps its profiles in its own data folder. When the app runs in a Flatpak
+    /// too, its sandbox cannot see that folder: the profile stays in the app's data folder and
+    /// the browser is given that one folder when it starts.
     pub(crate) fn select_browser(
         mut self,
         chosen: Option<PathBuf>,
         home_dir: Option<&Path>,
+        app_in_flatpak: bool,
         path_variable: &std::ffi::OsStr,
         exists: &dyn Fn(&Path) -> bool,
     ) -> Config {
@@ -257,7 +280,8 @@ impl Config {
         let chosen = chosen.filter(|path| flatpak_browser(path).is_none() || home_dir.is_some());
         if let Some(path) = chosen {
             self.engine = Engine::of_executable(&path);
-            if let Some(home) = home_dir
+            if !app_in_flatpak
+                && let Some(home) = home_dir
                 && let Some((app_id, _)) = flatpak_browser(&path)
             {
                 self.profile_parent = path_text(&flatpak_data_dir(home, app_id));
@@ -294,6 +318,7 @@ impl Config {
                     platform,
                     engine: Engine::Chromium,
                     port,
+                    debug_port_forced: false,
                     // Built with the platform's '/' like with_profile_name, not the
                     // host's separator: the string is a Linux path whoever builds it.
                     profile: format!("{}/{}", path_text(&data_dir), PROFILE_NAME),
@@ -319,6 +344,7 @@ impl Config {
                     platform,
                     engine: Engine::Chromium,
                     port,
+                    debug_port_forced: false,
                     profile: format!("{}/{}", path_text(&data_dir), PROFILE_NAME),
                     mode_file: data_dir.join(format!("{PROFILE_NAME}.mode")),
                     profile_parent: path_text(&data_dir),
@@ -346,6 +372,7 @@ impl Config {
                     platform,
                     engine: Engine::Chromium,
                     port,
+                    debug_port_forced: false,
                     profile: format!("{local}\\{PROFILE_NAME}"),
                     mode_file: PathBuf::from(to_local(&format!("{local}\\{PROFILE_NAME}.mode"))),
                     profile_parent: local.clone(),
@@ -360,6 +387,35 @@ impl Config {
     pub fn with_port(mut self, port: u16) -> Config {
         self.port = port;
         self
+    }
+
+    /// A Chromium browser listens on the loopback `port` instead of the private debugging pipe.
+    /// Any program on the computer can drive a browser through that port, so only a developer
+    /// asks for it ([`DEBUG_PORT_ENV`]).
+    pub fn with_debug_port(mut self, port: u16) -> Config {
+        self.port = port;
+        self.debug_port_forced = true;
+        self
+    }
+
+    /// Whether DevTools runs over `--remote-debugging-pipe`: Chromium on Linux and macOS, unless
+    /// a debug port was asked for. Firefox speaks WebDriver BiDi only over a port, and a Windows
+    /// browser started from WSL cannot inherit the pipe's descriptors.
+    pub fn uses_pipe(&self) -> bool {
+        self.engine == Engine::Chromium
+            && matches!(self.platform, Platform::Linux | Platform::Macos)
+            && !self.debug_port_forced
+    }
+
+    /// Whether a developer asked for the debugging port ([`Config::with_debug_port`]): its number
+    /// is then theirs to choose, not the account's.
+    pub fn debug_port_requested(&self) -> bool {
+        self.debug_port_forced
+    }
+
+    /// Whether the sign-in browser listens on a loopback port that other programs can use.
+    pub fn listens_on_port(&self) -> bool {
+        !self.uses_pipe()
     }
 
     pub fn with_profile_name(mut self, name: &str) -> Config {
@@ -785,6 +841,7 @@ mod tests {
         macos_config().select_browser(
             chosen.map(PathBuf::from),
             Some(Path::new("/Users/joe")),
+            false,
             &OsString::new(),
             &|path| {
                 installed
@@ -835,6 +892,10 @@ mod tests {
     }
 
     fn select_on_linux(chosen: &str) -> Config {
+        select_on_linux_from(chosen, false)
+    }
+
+    fn select_on_linux_from(chosen: &str, app_in_flatpak: bool) -> Config {
         let to_local = |path: &str| path.to_owned();
         let inputs = ConfigInputs {
             windows_variables: HashMap::new(),
@@ -847,9 +908,40 @@ mod tests {
             .select_browser(
                 Some(PathBuf::from(chosen)),
                 Some(Path::new("/home/joe")),
+                app_in_flatpak,
                 &OsString::new(),
                 &|_| true,
             )
+    }
+
+    #[test]
+    fn a_flatpak_browser_of_the_flatpak_app_keeps_its_profile_in_the_app_data_folder() {
+        let chromium =
+            select_on_linux_from("/var/lib/flatpak/exports/bin/org.chromium.Chromium", true);
+        assert_eq!(chromium.engine, Engine::Chromium);
+        assert_eq!(
+            Path::new(&chromium.profile),
+            Path::new("/home/joe/.local/share/rusty-teams-chrome")
+        );
+        let BrowserSearch::Files(files) = &chromium.search else {
+            panic!("expected the chosen path")
+        };
+        assert_eq!(
+            files,
+            &[PathBuf::from(
+                "/var/lib/flatpak/exports/bin/org.chromium.Chromium"
+            )]
+        );
+
+        let firefox = select_on_linux_from(
+            "/home/joe/.local/share/flatpak/exports/bin/org.mozilla.firefox",
+            true,
+        );
+        assert_eq!(firefox.engine, Engine::Firefox);
+        assert_eq!(
+            Path::new(&firefox.profile),
+            Path::new("/home/joe/.local/share/rusty-teams-firefox")
+        );
     }
 
     #[test]
@@ -895,6 +987,7 @@ mod tests {
                     "/var/lib/flatpak/exports/bin/org.mozilla.firefox",
                 )),
                 None,
+                false,
                 &OsString::new(),
                 &|_| false,
             );
@@ -911,5 +1004,59 @@ mod tests {
             flatpak_browser(Path::new("/var/lib/flatpak/exports/bin/org.gnome.Epiphany")),
             None
         );
+    }
+
+    fn resolved(platform: Platform) -> Config {
+        let to_local = |path: &str| path.to_owned();
+        let inputs = ConfigInputs {
+            windows_variables: [("LOCALAPPDATA".to_owned(), r"C:\L".to_owned())].into(),
+            linux_data_dir: Some(PathBuf::from("/home/u/.local/share")),
+            home_dir: Some(PathBuf::from("/home/u")),
+            to_local: &to_local,
+        };
+        Config::resolve(platform, DEFAULT_PORT, &inputs).unwrap()
+    }
+
+    #[test]
+    fn chromium_on_linux_and_macos_uses_the_pipe() {
+        for platform in [Platform::Linux, Platform::Macos] {
+            let config = resolved(platform);
+            assert!(config.uses_pipe(), "{platform:?}");
+            assert!(!config.listens_on_port(), "{platform:?}");
+        }
+    }
+
+    #[test]
+    fn firefox_wsl_windows_and_a_requested_port_listen_on_the_port() {
+        let mut firefox = resolved(Platform::Linux);
+        firefox.engine = Engine::Firefox;
+        assert!(!firefox.uses_pipe());
+        assert!(!resolved(Platform::Wsl).uses_pipe());
+        assert!(!resolved(Platform::Windows).uses_pipe());
+        let forced = resolved(Platform::Linux).with_debug_port(9333);
+        assert!(!forced.uses_pipe());
+        assert_eq!(forced.port, 9333);
+        // A later account port keeps the developer's request for a port.
+        assert!(!forced.clone().with_port(9444).uses_pipe());
+        assert!(forced.debug_port_requested());
+        assert!(!resolved(Platform::Linux).debug_port_requested());
+    }
+
+    #[test]
+    fn the_debug_port_variable_asks_for_a_port_only_when_meant() {
+        assert_eq!(requested_debug_port(Some("1")), Some(DEFAULT_PORT));
+        assert_eq!(requested_debug_port(Some(" yes ")), Some(DEFAULT_PORT));
+        assert_eq!(requested_debug_port(Some("9333")), Some(9333));
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("no"),
+            Some("80"),
+            Some("70000"),
+            Some("x"),
+        ] {
+            assert_eq!(requested_debug_port(value), None, "{value:?}");
+        }
     }
 }

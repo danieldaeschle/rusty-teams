@@ -14,8 +14,10 @@ pub mod chat_settings;
 pub mod compose_copilot;
 pub mod conversations;
 pub mod copilot;
+pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
+pub mod endpoints;
 mod error;
 pub mod forward;
 pub mod gifs;
@@ -30,6 +32,7 @@ mod mask;
 pub mod members;
 pub mod messages;
 pub mod messaging_policy;
+pub mod outlook_cloud_settings;
 pub mod personal;
 pub mod pins;
 pub mod post_follow;
@@ -54,6 +57,8 @@ pub mod translate;
 pub mod user_profiles;
 pub mod window;
 
+const CLIENT_VERSION: &str = "1415/26091712213";
+
 pub use activity_feed::{
     ACTIVITY_FEED_ID, ActivityFeed, ActivityHorizons, ActivityItem, ActivitySnapshot,
 };
@@ -65,10 +70,11 @@ pub use caldav::{
 };
 pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
-    CreatedEvent, DialIn, EventAttendee, HomeCalendar, NewEvent, PersonSchedule, Reminder, Repeat,
-    Reply, ResponseType, ShowAs, apply_event_details, join_info_text, meet_now_join_url,
-    merge_calendar_events, new_event_body, new_event_body_with_join, normalize_join_url,
-    parse_calendar_events, parse_created_event, strip_html, truncate_preview,
+    CreatedEvent, DialIn, EventAttendee, HomeCalendar, NewEvent, OtherCalendar, PersonSchedule,
+    Reminder, Repeat, Reply, ResponseType, ShowAs, apply_event_details, join_info_text,
+    meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
+    new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
+    parse_graph_events, strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
@@ -115,8 +121,8 @@ pub use members::{
 };
 pub use messages::{ConversationRef, Messages};
 pub use pins::{
-    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, PinnedChannels, PinnedChats,
-    PinnedMessage, Pins, TeamLayout, TeamRights,
+    ChannelLayout, ChannelTab, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
+    PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};
 pub use presence::{

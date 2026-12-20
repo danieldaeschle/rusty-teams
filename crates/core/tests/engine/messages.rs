@@ -14,6 +14,52 @@ use super::common::*;
 use super::receipts::read_event;
 
 #[tokio::test]
+async fn messages_are_published_while_link_previews_are_pending() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.link_page_gate.lock().unwrap() = Some(gate.clone());
+    let preview =
+        r#"[{"url":"https://example.com/","preview":{"title":"Example"},"previewenabled":true}]"#;
+    *fake.link_pages.lock().unwrap() = vec![chatsvc::MessageLinks {
+        message_id: "m0001".into(),
+        links_json: preview.into(),
+    }];
+    fake.set_chat_messages(vec![message(
+        1,
+        1,
+        r#"<p><a href="https://example.com/">a link</a></p>"#,
+    )]);
+    let mut events = engine.subscribe();
+    let fetch = engine.fetch_newer(CHAT);
+    tokio::pin!(fetch);
+
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(fake.link_page_calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::MessagesChanged {
+            conversation_id: CHAT.to_owned(),
+        }
+    );
+    assert_eq!(
+        engine.open_conversation(CHAT).unwrap()[0].message_id,
+        "m0001"
+    );
+
+    gate.notify_one();
+    let delta = fetch.await.unwrap();
+    assert_eq!(delta.added[0].links_json, preview);
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            CoreEvent::MessagesChanged { conversation_id } if conversation_id == CHAT
+        ))
+    );
+}
+
+#[tokio::test]
 async fn system_messages_are_not_cached() {
     let fake = Arc::new(Fake::default());
     let system: Message = serde_json::from_value(json!({
@@ -193,7 +239,6 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
     let calls = fake.calls();
     for expected in [
         "chatsvc post 48:notes",
-        "edit 1727203440000 edited",
         "set_reaction 1727203440000 \u{1f44d}",
         "unset_reaction 1727203440000 \u{1f44d}",
         "upload chat-files plan.txt 4",
@@ -204,6 +249,12 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
             "{expected} in {calls:?}"
         );
     }
+    let edit = calls
+        .iter()
+        .find(|call| call.starts_with("edit 1727203440000 "))
+        .unwrap_or_else(|| panic!("edit call in {calls:?}"));
+    assert!(edit.contains("<blockquote"), "{edit}");
+    assert!(edit.ends_with("edited"), "{edit}");
     assert!(
         calls
             .iter()
@@ -416,6 +467,42 @@ async fn local_search_finds_cached_messages_and_titles() {
         CHAT
     );
 }
+#[tokio::test]
+async fn editing_a_reply_keeps_its_reference_before_and_after_sync() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(2));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let sent = engine.reply_to(CHAT, "m0001", "answer").await.unwrap();
+    let mut synced = message(2, 2, r#"<attachment id="m0001"></attachment>answer"#);
+    synced.attachments = serde_json::from_value(json!([{
+        "id":"m0001", "contentType":"messageReference",
+        "content":json!({"messageId":"m0001","messagePreview":"n1","messageSender":{"user":{"id":"user-ada","displayName":"Ada Example"}}}).to_string()
+    }])).unwrap();
+    let mut fresh = message(3, 3, &sent.body_html);
+    fresh.id = sent.message_id.clone();
+    fake.set_chat_messages(vec![synced, fresh]);
+    engine.refresh_message(CHAT, "m0002").await.unwrap();
+    for id in [&sent.message_id[..], "m0002"] {
+        engine.edit_message(CHAT, id, "changed").await.unwrap();
+        let edits = fake.extras_sent.lock().unwrap();
+        let kept = &edits.last().unwrap().kept;
+        let calls = fake.calls();
+        let body = calls
+            .iter()
+            .find_map(|call| call.strip_prefix(&format!("edit {id} ")))
+            .unwrap();
+        let (html, quoted) = teams_core::chatsvc_kept_html(kept, body, "8:orgid:");
+        assert_eq!(html.matches("<blockquote").count(), 1);
+        assert!(html.contains(r#"itemprop="preview">n1</p>"#));
+        assert!(!html.contains("<attachment"));
+        assert!(html.ends_with("changed"));
+        let quoted: serde_json::Value = serde_json::from_str(&quoted.unwrap()).unwrap();
+        assert_eq!(quoted[0]["messageId"], "m0001");
+        assert_eq!(quoted[0]["sender"], "8:orgid:user-ada");
+    }
+}
+
 #[tokio::test]
 async fn chat_reply_quotes_and_channel_reply_uses_the_thread_root() {
     let fake = Arc::new(Fake::default());

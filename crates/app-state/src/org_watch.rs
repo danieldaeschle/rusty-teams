@@ -15,9 +15,11 @@ const RETRY: Duration = Duration::from_secs(30);
 /// When the org refuses to renew the session (multi-factor sign-in, revoked consent), asking
 /// again every 30 s only fills the log: the wait doubles up to this.
 const REFUSED_RETRY_MAX: Duration = Duration::from_secs(30 * 60);
-/// Other failures still retry every 30 s; the log gets the first one and then every 20th
-/// (about every 10 minutes), so a change of cause still shows.
-const LOG_EVERY: u32 = 20;
+/// Other failures double the wait too, but only up to this: each start looks up a token in the tab.
+const OTHER_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// The log gets the first other failure and then every 2nd (about every 10 minutes once the
+/// wait is at its cap), so a change of cause still shows.
+const LOG_EVERY: u32 = 2;
 const PREVIEW_CHARS: usize = 200;
 /// Chats only, like the default Teams settings for other orgs; channel posts and system threads stay quiet.
 const CHANNEL_SUFFIX: &str = "@thread.tacv2";
@@ -39,12 +41,18 @@ pub(crate) async fn watch(
     session: Session,
     org: Org,
     me: Option<String>,
+    own_elsewhere: Vec<String>,
     events: mpsc::UnboundedSender<BackendEvent>,
 ) {
     let me = match me {
         Some(me) => Some(me),
         None => own_object_id(&session).await,
     };
+    let own_ids: Vec<String> = me
+        .into_iter()
+        .chain(own_elsewhere)
+        .filter(|user_id| !user_id.is_empty())
+        .collect();
     let listing = ChatListing::new(&session);
     let conversations = Conversations::new(&session);
     let mut muted: HashMap<String, bool> = HashMap::new();
@@ -53,7 +61,12 @@ pub(crate) async fn watch(
     // must not leave the sign on.
     let mut told_sign_in = false;
     loop {
-        match Realtime::start_with(&session, RealtimeConfig::default()).await {
+        let (start, woke) = crate::live_backoff::noticing_resume(Realtime::start_with(
+            &session,
+            RealtimeConfig::default(),
+        ))
+        .await;
+        match start {
             Ok(mut realtime) => {
                 if std::mem::take(&mut told_sign_in)
                     && events
@@ -96,7 +109,7 @@ pub(crate) async fn watch(
                     let conversation = listing.conversation(&conversation_id).await.ok();
                     let parsed = org_message(
                         &org,
-                        me.as_deref(),
+                        &own_ids,
                         &conversation_id,
                         &message_id,
                         &message,
@@ -110,6 +123,16 @@ pub(crate) async fn watch(
                 }
             }
             Err(error) => {
+                if matches!(&error, chatsvc::Error::Session(inner) if inner.account_removed()) {
+                    crate::diagnostics::record(format!(
+                        "orgs: the account is no longer in another org, stopped watching it: {error}"
+                    ));
+                    let _ = events.send(BackendEvent::OrgGone(org.id.clone()));
+                    return;
+                }
+                if woke {
+                    failures = Failures::default();
+                }
                 let refused = crate::backend::live_start_refused(&error);
                 if refused
                     && !std::mem::replace(&mut told_sign_in, true)
@@ -130,7 +153,13 @@ pub(crate) async fn watch(
                 }
             }
         }
-        tokio::time::sleep(failures.wait()).await;
+        if crate::live_backoff::sleep_noticing_resume(crate::live_backoff::jittered(
+            failures.wait(),
+        ))
+        .await
+        {
+            failures.resumed();
+        }
     }
 }
 
@@ -156,6 +185,13 @@ impl Failures {
         }
     }
 
+    /// After a resume from system sleep the wait starts over. One failure stays counted, so a start
+    /// that works now is still logged as a recovery; another failure waits twice the base.
+    fn resumed(&mut self) {
+        self.other = self.other.min(1);
+        self.refused = self.refused.min(1);
+    }
+
     /// The failed tries before a start that works, if there were any.
     fn recovered(&mut self) -> Option<u32> {
         let tries = self.refused + self.other;
@@ -165,11 +201,26 @@ impl Failures {
 
     fn wait(&self) -> Duration {
         if self.refused == 0 {
-            return RETRY;
+            return crate::live_backoff::doubling(RETRY, OTHER_RETRY_MAX, self.other);
         }
-        let doublings = (self.refused - 1).min(8);
-        (RETRY * 2u32.pow(doublings)).min(REFUSED_RETRY_MAX)
+        crate::live_backoff::doubling(RETRY, REFUSED_RETRY_MAX, self.refused)
     }
+}
+
+/// My user id in every org of the account. A chat that a guest org lists can carry what I wrote
+/// under my home id, so a watch needs more than my id in its own org.
+pub(crate) async fn own_ids(home: &Session, tenants: &[chatsvc::Tenant]) -> Vec<String> {
+    let mut user_ids: Vec<String> = tenants
+        .iter()
+        .filter_map(|tenant| tenant.user_id.clone())
+        .collect();
+    let home_is_known = tenants
+        .iter()
+        .any(|tenant| !tenant.guest && tenant.user_id.is_some());
+    if !home_is_known && let Some(home_id) = own_object_id(home).await {
+        user_ids.push(home_id);
+    }
+    user_ids
 }
 
 async fn own_object_id(session: &Session) -> Option<String> {
@@ -188,7 +239,7 @@ fn is_chat(conversation_id: &str) -> bool {
 
 fn org_message(
     org: &Org,
-    me: Option<&str>,
+    own_ids: &[String],
     conversation_id: &str,
     message_id: &str,
     message: &Value,
@@ -202,7 +253,7 @@ fn org_message(
         .as_str()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if me.is_some_and(|me| from.ends_with(me)) {
+    if own_ids.iter().any(|mine| from.ends_with(mine.as_str())) {
         return None;
     }
     let sender_name = message["imdisplayname"]
@@ -259,13 +310,32 @@ mod tests {
     }
 
     #[test]
-    fn other_failures_retry_every_30_seconds_and_are_logged_now_and_then() {
+    fn other_failures_back_off_to_five_minutes_and_are_logged_now_and_then() {
         let mut failures = Failures::default();
         assert_eq!(failures.recovered(), None);
-        let logged: Vec<u32> = (0..45).filter_map(|_| failures.failed(false)).collect();
-        assert_eq!(logged, [1, 20, 40]);
         assert_eq!(failures.wait(), RETRY);
-        assert_eq!(failures.recovered(), Some(45));
+        failures.failed(false);
+        assert_eq!(failures.wait(), RETRY);
+        failures.failed(false);
+        assert_eq!(failures.wait(), RETRY * 2);
+        let logged: Vec<u32> = (3..=9).filter_map(|_| failures.failed(false)).collect();
+        assert_eq!(logged, [4, 6, 8]);
+        assert_eq!(failures.wait(), OTHER_RETRY_MAX);
+        assert_eq!(failures.recovered(), Some(9));
+        assert_eq!(failures.wait(), RETRY, "a start that works starts over");
+    }
+
+    #[test]
+    fn a_resume_from_sleep_starts_the_wait_over() {
+        let mut failures = Failures::default();
+        for _ in 0..6 {
+            failures.failed(false);
+        }
+        assert_eq!(failures.wait(), OTHER_RETRY_MAX);
+        failures.resumed();
+        assert_eq!(failures.wait(), RETRY);
+        failures.failed(false);
+        assert_eq!(failures.wait(), RETRY * 2);
     }
 
     #[test]
@@ -274,7 +344,7 @@ mod tests {
         for _ in 0..5 {
             failures.failed(true);
         }
-        assert!(failures.wait() > RETRY);
+        assert!(failures.wait() > RETRY * 2);
         assert_eq!(failures.failed(false), Some(1));
         assert_eq!(failures.wait(), RETRY);
         assert_eq!(failures.failed(true), Some(1));
@@ -288,6 +358,10 @@ mod tests {
         }
     }
 
+    fn own_ids() -> Vec<String> {
+        vec!["me-1".to_owned(), "me-at-home".to_owned()]
+    }
+
     fn message(from: &str, kind: &str, content: &str) -> Value {
         json!({"messagetype": kind, "from": format!("https://x/v1/users/ME/contacts/8:orgid:{from}"), "imdisplayname": "Ann Example", "content": content})
     }
@@ -296,7 +370,7 @@ mod tests {
     fn a_chat_message_from_someone_else_becomes_a_toast_with_the_topic() {
         let parsed = org_message(
             &org(),
-            Some("me-1"),
+            &own_ids(),
             "19:abc@thread.v2",
             "1",
             &message("ann-2", "RichText/Html", "<p>Hello <b>there</b></p>"),
@@ -313,12 +387,36 @@ mod tests {
     fn own_messages_control_messages_and_channels_stay_quiet() {
         let own = message("ME-1", "RichText/Html", "hi");
         assert_eq!(
-            org_message(&org(), Some("me-1"), "19:a@thread.v2", "1", &own, None),
+            org_message(&org(), &own_ids(), "19:a@thread.v2", "1", &own, None),
             None
+        );
+        let own_under_my_home_id = message("me-at-home", "RichText/Html", "hi");
+        assert_eq!(
+            org_message(
+                &org(),
+                &own_ids(),
+                "19:a@thread.v2",
+                "1",
+                &own_under_my_home_id,
+                None
+            ),
+            None
+        );
+        assert!(
+            org_message(
+                &org(),
+                &["me-1".to_owned()],
+                "19:a@thread.v2",
+                "1",
+                &own_under_my_home_id,
+                None
+            )
+            .is_some(),
+            "the id in the watched org alone does not cover it"
         );
         let control = message("ann-2", "ThreadActivity/AddMember", "x");
         assert_eq!(
-            org_message(&org(), Some("me-1"), "19:a@thread.v2", "1", &control, None),
+            org_message(&org(), &own_ids(), "19:a@thread.v2", "1", &control, None),
             None
         );
         assert!(!is_chat("19:general@thread.tacv2"));

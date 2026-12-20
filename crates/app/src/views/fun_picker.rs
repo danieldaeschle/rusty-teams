@@ -14,6 +14,7 @@ use gpui_kit::*;
 use teams_core::Gif;
 
 use super::skin_tone_choices::{tone_badge, tone_choices};
+use crate::active_locale::ActiveLocale;
 use crate::app_state::AppState;
 use crate::emoji;
 use crate::emoticons;
@@ -123,7 +124,7 @@ pub struct FunPicker {
     chip: StickerChip,
     sticker_rows: Vec<Vec<&'static Sticker>>,
     sticker_scroll: UniformListScrollHandle,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<FunPickerEvent> for FunPicker {}
@@ -199,7 +200,17 @@ fn sticker_tile_size() -> f32 {
 impl FunPicker {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(Tab::Emoji.placeholder()));
-        let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
+        let subscriptions = [
+            cx.subscribe_in(&input, window, Self::on_input_event),
+            cx.observe_global_in::<ActiveLocale>(window, |this, window, cx| {
+                this.input.update(cx, |input, cx| {
+                    input.set_placeholder(this.tab.placeholder(), window, cx);
+                });
+                if this.tab == Tab::Emoji && !this.query.is_empty() {
+                    this.refresh(false, cx);
+                }
+            }),
+        ];
         let recent = emoji::Recent::load(&app.read(cx).store);
         let skin_tone = teams_core::skin_tone(&app.read(cx).store);
         FunPicker {
@@ -219,7 +230,7 @@ impl FunPicker {
             chip: StickerChip::Popular,
             sticker_rows: sticker_rows("", StickerChip::Popular),
             sticker_scroll: UniformListScrollHandle::new(),
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -231,7 +242,6 @@ impl FunPicker {
         let store = self.app.read(cx).store.clone();
         self.recent.reload(&store);
         self.skin_tone = teams_core::skin_tone(&store);
-        self.tone_menu = None;
         self.tab = store
             .meta(TAB_KEY)
             .ok()
@@ -262,6 +272,7 @@ impl FunPicker {
     }
 
     fn refresh(&mut self, debounce: bool, cx: &mut Context<Self>) {
+        self.tone_menu = None;
         match self.tab {
             Tab::Emoji => {
                 self.emoji_rows = emoji_rows(&self.query, &self.recent.glyphs());
@@ -336,7 +347,6 @@ impl FunPicker {
     }
 
     fn pick_emoji(&mut self, glyph: &str, cx: &mut Context<Self>) {
-        self.tone_menu = None;
         self.recent.push(&emoticons::without_tone(glyph));
         self.refresh(false, cx);
         cx.emit(FunPickerEvent::Emoji(glyph.to_owned()));
@@ -808,6 +818,41 @@ mod tests {
         assert_eq!(Tab::Emoji.placeholder(), "Search emoji");
         assert_eq!(Tab::Gif.placeholder(), "Search GIFs");
         assert_eq!(Tab::Sticker.placeholder(), "Search stickers");
+    }
+
+    #[gpui_kit::test]
+    fn open_picker_follows_language_changes_without_retyping(cx: &mut gpui_kit::TestAppContext) {
+        use super::{AppState, FunPicker};
+        use crate::app_state::Mode;
+        use app_base::ui_locale::LocalePreference;
+        use gpui_kit::{AppContext as _, test::TestWindowExt as _};
+        use std::sync::Arc;
+        use store::Store;
+
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            FunPicker::new(app, window, cx)
+        });
+        cx.update(|window, cx| {
+            crate::active_locale::set_preference(LocalePreference::Fixed("de"), &store, cx);
+            picker.update(cx, |picker, cx| picker.reset(window, cx));
+            window.input("daumen", cx);
+        });
+        cx.update(|_, cx| {
+            assert_eq!(picker.read(cx).query, "daumen");
+            assert!(!picker.read(cx).emoji_rows.is_empty());
+            crate::active_locale::set_preference(LocalePreference::Fixed("en"), &store, cx);
+        });
+        cx.update(|_, cx| {
+            let picker = picker.read(cx);
+            let input = picker.input.read(cx);
+            assert_eq!(input.value(), "daumen");
+            assert!(picker.emoji_rows.is_empty());
+            assert_eq!(input.presentation().placeholder().as_ref(), "Search emoji");
+        });
     }
 
     #[test]

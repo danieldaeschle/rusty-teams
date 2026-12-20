@@ -1,0 +1,188 @@
+//! An expired Teams session is not a sign-in yet. When every refresh token in Teams web has
+//! expired, Teams flags a sign-in but keeps renewing in a hidden frame through the sign-in cookie
+//! of login.microsoftonline.com, and that can work minutes later (after a suspend, the first try
+//! may fail on the network). So the app shows "Connecting" for a while and asks to sign in only
+//! when Teams did not renew the session by then. A refusal by Microsoft itself (e.g. MFA) does
+//! not wait: Teams cannot heal it.
+//!
+//! The diagnostics log gets one line when the wait starts, one when it runs out, and one when the
+//! session comes back, with how long that took.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::backend::ConnectionState;
+
+/// How long Teams web gets to renew an expired session before the app asks to sign in.
+pub const WAIT: Duration = Duration::from_secs(2 * 60);
+
+#[derive(Debug, Default)]
+struct Expiry {
+    since: Option<Instant>,
+    asked: bool,
+}
+
+impl Expiry {
+    /// The state to show for an expired session at `now`, and a line for the log.
+    fn expired(&mut self, now: Instant) -> (ConnectionState, Option<String>) {
+        let mut line = None;
+        let since = *self.since.get_or_insert_with(|| {
+            line = Some(format!(
+                "session: Teams web asks to sign in again; waiting up to {} min for Teams to renew the session",
+                WAIT.as_secs() / 60
+            ));
+            now
+        });
+        if now.duration_since(since) < WAIT {
+            return (ConnectionState::Connecting, line);
+        }
+        if !std::mem::replace(&mut self.asked, true) {
+            line = Some(format!(
+                "session: Teams did not renew the session within {} min: asking to sign in",
+                WAIT.as_secs() / 60
+            ));
+        }
+        (ConnectionState::LoginRequired, line)
+    }
+
+    /// The session works again; a line for the log when it had expired.
+    fn renewed(&mut self, now: Instant) -> Option<String> {
+        let since = self.since.take()?;
+        let asked = std::mem::replace(&mut self.asked, false);
+        let seconds = now.duration_since(since).as_secs();
+        Some(format!(
+            "session: renewed {}m {:02}s after it expired, {}",
+            seconds / 60,
+            seconds % 60,
+            if asked {
+                "after the app asked to sign in"
+            } else {
+                "without a sign-in"
+            }
+        ))
+    }
+}
+
+/// Shared by the sync and live-update loops of one session.
+#[derive(Debug, Default)]
+pub struct RenewalWait {
+    expiry: Mutex<Expiry>,
+}
+
+impl RenewalWait {
+    /// `Connecting` while Teams may still renew the session, then `LoginRequired`.
+    pub fn expired(&self) -> ConnectionState {
+        let Ok(mut expiry) = self.expiry.lock() else {
+            return ConnectionState::LoginRequired;
+        };
+        let (state, line) = expiry.expired(Instant::now());
+        if let Some(line) = line {
+            crate::diagnostics::record(line);
+        }
+        state
+    }
+
+    /// Live updates stay refused while a sync works: the wait goes on if the session expired,
+    /// any other refusal asks to sign in.
+    pub fn refused(&self) -> ConnectionState {
+        let Ok(mut expiry) = self.expiry.lock() else {
+            return ConnectionState::LoginRequired;
+        };
+        if expiry.since.is_none() {
+            return ConnectionState::LoginRequired;
+        }
+        let (state, line) = expiry.expired(Instant::now());
+        drop(expiry);
+        if let Some(line) = line {
+            crate::diagnostics::record(line);
+        }
+        state
+    }
+
+    /// A real refusal by Microsoft (e.g. MFA) cancels any pending renewal wait so later syncs
+    /// cannot overwrite `LoginRequired` with `Connecting`.
+    pub fn abort(&self) {
+        if let Ok(mut expiry) = self.expiry.lock() {
+            expiry.since = None;
+            expiry.asked = false;
+        }
+    }
+
+    /// A live connection started: the session is valid again.
+    pub fn renewed(&self) {
+        let line = self
+            .expiry
+            .lock()
+            .ok()
+            .and_then(|mut expiry| expiry.renewed(Instant::now()));
+        if let Some(line) = line {
+            crate::diagnostics::record(line);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_expired_session_asks_to_sign_in_only_after_the_wait() {
+        let start = Instant::now();
+        let mut expiry = Expiry::default();
+        let (state, line) = expiry.expired(start);
+        assert_eq!(state, ConnectionState::Connecting);
+        assert!(line.is_some_and(|line| line.contains("waiting up to 2 min")));
+        let (state, line) = expiry.expired(start + WAIT - Duration::from_secs(1));
+        assert_eq!(state, ConnectionState::Connecting);
+        assert_eq!(line, None);
+        let (state, line) = expiry.expired(start + WAIT);
+        assert_eq!(state, ConnectionState::LoginRequired);
+        assert!(line.is_some_and(|line| line.contains("asking to sign in")));
+        let (state, line) = expiry.expired(start + WAIT * 2);
+        assert_eq!(state, ConnectionState::LoginRequired);
+        assert_eq!(line, None);
+    }
+
+    #[test]
+    fn a_renewal_is_logged_with_how_long_it_took() {
+        let start = Instant::now();
+        let mut expiry = Expiry::default();
+        assert_eq!(expiry.renewed(start), None);
+        expiry.expired(start);
+        assert_eq!(
+            expiry
+                .renewed(start + Duration::from_secs(13 * 60 + 30))
+                .as_deref(),
+            Some("session: renewed 13m 30s after it expired, without a sign-in")
+        );
+        assert_eq!(expiry.renewed(start + WAIT), None);
+        expiry.expired(start);
+        expiry.expired(start + WAIT);
+        assert!(
+            expiry
+                .renewed(start + WAIT + Duration::from_secs(5))
+                .is_some_and(|line| line.ends_with("after the app asked to sign in"))
+        );
+    }
+
+    #[test]
+    fn a_new_expiry_waits_again() {
+        let start = Instant::now();
+        let mut expiry = Expiry::default();
+        expiry.expired(start);
+        expiry.expired(start + WAIT);
+        expiry.renewed(start + WAIT);
+        let later = start + WAIT * 3;
+        assert_eq!(expiry.expired(later).0, ConnectionState::Connecting);
+    }
+
+    #[test]
+    fn refused_continues_only_while_waiting_and_abort_stops_the_wait() {
+        let renewal = RenewalWait::default();
+        assert_eq!(renewal.refused(), ConnectionState::LoginRequired);
+        assert_eq!(renewal.expired(), ConnectionState::Connecting);
+        assert_eq!(renewal.refused(), ConnectionState::Connecting);
+        renewal.abort();
+        assert_eq!(renewal.refused(), ConnectionState::LoginRequired);
+    }
+}

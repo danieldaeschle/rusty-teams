@@ -7,6 +7,7 @@ const THREAD_TYPE_FIELD: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageFilter {
     InChat { thread_id: String },
+    InChannel { thread_id: String },
     MentionsMe,
     HasAttachment,
     FromSender { mri: String },
@@ -18,6 +19,7 @@ impl MessageFilter {
             MessageFilter::InChat { thread_id } => {
                 format!("clientthreadid:{thread_id} AND NOT ({THREAD_TYPE_FIELD}:(topic OR space))")
             }
+            MessageFilter::InChannel { thread_id } => format!("clientthreadid:{thread_id}"),
             MessageFilter::MentionsMe => format!("mentions:{}", user_id.replace('-', "")),
             MessageFilter::HasAttachment => "hasattachment:yes".to_owned(),
             MessageFilter::FromSender { mri } => format!("({SENDER_MRI_FIELD}:{mri})"),

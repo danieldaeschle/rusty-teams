@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chatsvc::BotProfile;
 use chrono::Utc;
-use graph::Chat;
+use graph::{Chat, Photo};
 use store::{AvatarRecord, BOT_MRI_PREFIX, ChatRecord, MemberRecord, UNKNOWN_USER_NAME};
 
 use crate::engine::SyncEngine;
@@ -174,7 +174,7 @@ impl<R: Remote> SyncEngine<R> {
                 .profile(&bot_id)
                 .and_then(|profile| profile.image_url.clone());
             let photo = match image_url {
-                Some(url) => match self.remote.external_image(&url).await {
+                Some(url) => match self.bot_icon(&url).await {
                     Ok(photo) => Some(photo),
                     Err(error) => {
                         self.report(format!("cannot load a bot icon: {error}"));
@@ -198,6 +198,15 @@ impl<R: Remote> SyncEngine<R> {
             })?;
         }
         Ok(changed)
+    }
+
+    /// An organization's own app keeps its icon on the chat service, which answers 401 without the account.
+    async fn bot_icon(&self, url: &str) -> Result<Photo> {
+        if chatsvc::is_ams_object_url(url) {
+            self.remote.hosted_content(url).await
+        } else {
+            self.remote.external_image(url).await
+        }
     }
 }
 

@@ -1,4 +1,6 @@
-use crate::markdown::link_destination_end;
+use std::collections::HashMap;
+
+use crate::markdown::link_closes;
 
 const MARKERS: [char; 2] = ['*', '_'];
 const CODE_OPEN: &str = "<code>";
@@ -10,9 +12,10 @@ const URL_SCHEMES: [&str; 2] = ["https://", "http://"];
 pub(crate) fn italicize(escaped: &str) -> String {
     let characters: Vec<char> = escaped.chars().collect();
     let mut output = String::with_capacity(escaped.len());
+    let closes = link_closes(characters.iter().copied().enumerate());
     let mut index = 0;
     while index < characters.len() {
-        if let Some(end) = protected_end(&characters, index) {
+        if let Some(end) = protected_end(&characters, &closes, index) {
             output.extend(&characters[index..end]);
             index = end;
             continue;
@@ -37,16 +40,20 @@ fn starts_with(characters: &[char], index: usize, text: &str) -> bool {
         .all(|(offset, expected)| characters.get(index + offset) == Some(&expected))
 }
 
-fn protected_end(characters: &[char], index: usize) -> Option<usize> {
+fn protected_end(
+    characters: &[char],
+    closes: &HashMap<usize, usize>,
+    index: usize,
+) -> Option<usize> {
     if starts_with(characters, index, CODE_OPEN) {
         let close =
             (index..characters.len()).find(|&at| starts_with(characters, at, CODE_CLOSE))?;
         return Some(close + CODE_CLOSE.chars().count());
     }
     if characters[index] == ']' && starts_with(characters, index, LINK_TARGET_OPEN) {
-        let start = index + LINK_TARGET_OPEN.len();
-        let close = link_destination_end(characters[start..].iter().copied().enumerate())?;
-        return Some(start + close + 1);
+        let open = index + LINK_TARGET_OPEN.len() - 1;
+        let close = *closes.get(&open)?;
+        return (close > open + 1).then_some(close + 1);
     }
     let boundary = index == 0 || !characters[index - 1].is_alphanumeric();
     if boundary

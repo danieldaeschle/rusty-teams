@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use calling::{
     AttendeeLimits, CallCommand, CallState, CallUpdate, CameraDevice, CaptionEntry, CaptionState,
     ContentShare, DeviceChoice, DeviceLists, EndKind, EndReason, HoldState, MeetingCapability,
-    MeetingRole, MeetingTarget, Progress, Reaction, Replacement, RosterEntry, ShareKind,
+    MeetingRole, MeetingTarget, MicStatus, Progress, Reaction, Replacement, RosterEntry, ShareKind,
     SharePicker, ShareSource, SpeakingDetector, StatsSample, VideoHub, VideoWant,
 };
 use teams_core::RecordingPolicy;
@@ -63,6 +63,7 @@ pub struct ActiveCall {
     pub options_dialog: Option<OptionsDialog>,
     pub meeting_target: Option<MeetingTarget>,
     pub pending_move: Option<PendingMove>,
+    pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
     pub push_to_talk: PushToTalk,
     pub report: Option<SharedRecorder>,
@@ -154,6 +155,7 @@ impl ActiveCall {
             options_dialog: None,
             meeting_target: None,
             pending_move: None,
+            pending_leave: false,
             consult: None,
             push_to_talk: PushToTalk::default(),
             report: None,
@@ -202,6 +204,7 @@ pub struct Tile {
     pub user_id: Option<String>,
     pub name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub state: TileState,
     pub invited: bool,
     pub has_video: bool,
@@ -218,6 +221,7 @@ impl Tile {
             user_id: mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
             name: name.to_owned(),
             muted: false,
+            on_hold: false,
             state: TileState::Invited,
             invited: true,
             has_video: false,
@@ -287,6 +291,7 @@ pub struct CallModel {
     pub progress: Option<Progress>,
     pub muted: bool,
     pub listen_only: bool,
+    pub mic_status: MicStatus,
     pub audio_off: bool,
     pub lobby: bool,
     pub can_end_meeting: bool,
@@ -325,6 +330,7 @@ pub struct CallModel {
     pub caption_language: Option<String>,
     language_pending: bool,
     pub background: BackgroundPick,
+    pub video_quality: calling::VideoQuality,
     pub recording: bool,
     pub recording_audio_only: bool,
     pub transcribing: bool,
@@ -360,6 +366,7 @@ impl CallModel {
             progress: None,
             muted: false,
             listen_only: false,
+            mic_status: MicStatus::Ready,
             audio_off: false,
             lobby: false,
             can_end_meeting: false,
@@ -397,6 +404,7 @@ impl CallModel {
             caption_language: None,
             language_pending: false,
             background: BackgroundPick::None,
+            video_quality: calling::VideoQuality::default(),
             recording: false,
             recording_audio_only: false,
             transcribing: false,
@@ -508,6 +516,7 @@ impl CallModel {
                 self.output = output;
             }
             CallUpdate::ListenOnly(listen_only) => self.listen_only = listen_only,
+            CallUpdate::Microphone(status) => self.mic_status = status,
             CallUpdate::Stats { .. } => {}
             CallUpdate::Progress(progress) => self.progress = Some(progress),
             CallUpdate::Roster(entries) => {
@@ -576,6 +585,7 @@ impl CallModel {
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
             CallUpdate::BlurTiming(_)
+            | CallUpdate::HeldForSwitch
             | CallUpdate::Diagnostics(_)
             | CallUpdate::Organizer { .. }
             | CallUpdate::MeetingOptions(_)
@@ -881,6 +891,7 @@ impl CallModel {
                 Some(tile) => {
                     tile.state = state;
                     tile.muted = entry.muted;
+                    tile.on_hold = entry.on_hold;
                     tile.has_video = entry.has_video;
                     tile.hand = entry.hand.as_ref().map(|hand| hand.rank);
                     tile.spotlight = entry.spotlight.as_ref().map(|spotlight| spotlight.rank);
@@ -896,6 +907,7 @@ impl CallModel {
                     user_id: entry.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
                     name: entry.display_name.clone(),
                     muted: entry.muted,
+                    on_hold: entry.on_hold,
                     state,
                     invited: false,
                     has_video: entry.has_video,
@@ -1176,6 +1188,9 @@ impl CallModel {
     }
 
     pub fn tile_speaking(&self, tile: &Tile) -> bool {
+        if tile.on_hold {
+            return false;
+        }
         if self.speaking_mris.contains(&tile.mri) {
             return true;
         }
@@ -1191,6 +1206,7 @@ impl CallModel {
                 _ => tr_static("calls.model.calling"),
             }),
             TileState::Left => Some(tr_static("calls.model.left")),
+            TileState::Present if tile.on_hold => Some(tr_static("calls.chrome.on_hold")),
             TileState::Present | TileState::InLobby => None,
         }
     }
@@ -1303,6 +1319,16 @@ impl CallModel {
             .collect()
     }
 
+    /// The user is not muted, but the others cannot hear them: the microphone still starts or
+    /// did not start.
+    pub fn unheard(&self) -> Option<MicStatus> {
+        (!self.muted
+            && self.hold == HoldState::Active
+            && self.can_unmute()
+            && self.mic_status != MicStatus::Ready)
+            .then_some(self.mic_status)
+    }
+
     pub fn can_unmute(&self) -> bool {
         !self.listen_only && !self.audio_off
     }
@@ -1331,7 +1357,12 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
         EndReason::Cancelled => tr("calls.model.call_cancelled"),
         EndReason::Dropped => tr("calls.model.end_dropped"),
         EndReason::Failed(message) => {
-            tr_with("calls.model.call_failed", &[("message", message.as_str())])
+            let text = if message == "The call stopped unexpectedly" {
+                tr("calls.model.unexpected_stop")
+            } else {
+                message.clone()
+            };
+            tr_with("calls.model.call_failed", &[("message", &text)])
         }
         EndReason::LocalHangup => ended(),
         EndReason::Remote(EndKind::Declined) => {
@@ -1422,6 +1453,7 @@ mod tests {
             mri: mri.into(),
             display_name: name.into(),
             muted,
+            on_hold: false,
             in_lobby,
             has_video: false,
             sharing: false,
@@ -1635,6 +1667,23 @@ mod tests {
             "Connecting..."
         );
         assert_eq!(CallModel::test().connecting_text(), "Calling...");
+    }
+
+    #[test]
+    fn an_unmuted_user_is_unheard_until_the_microphone_records() {
+        let mut model = CallModel::incoming("Ada", "8:ada", "Ada");
+        assert_eq!(model.unheard(), None);
+        model.apply(CallUpdate::Microphone(MicStatus::Starting));
+        assert_eq!(model.unheard(), Some(MicStatus::Starting));
+        assert!(
+            model.can_unmute(),
+            "the user can still mute while it starts"
+        );
+        model.apply(CallUpdate::Muted(true));
+        assert_eq!(model.unheard(), None);
+        model.apply(CallUpdate::Muted(false));
+        model.apply(CallUpdate::Microphone(MicStatus::Ready));
+        assert_eq!(model.unheard(), None);
     }
 
     #[test]

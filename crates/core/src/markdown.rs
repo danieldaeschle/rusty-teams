@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -32,6 +33,27 @@ pub(crate) fn link_destination_end(
         }
     }
     None
+}
+
+/// Match parentheses within each non-whitespace run once, even when destinations are incomplete.
+pub(crate) fn link_closes(
+    characters: impl DoubleEndedIterator<Item = (usize, char)>,
+) -> HashMap<usize, usize> {
+    let mut closes = HashMap::new();
+    let mut stack = Vec::new();
+    for (index, character) in characters.rev() {
+        match character {
+            ')' => stack.push(index),
+            '(' => {
+                if let Some(close) = stack.pop() {
+                    closes.insert(index, close);
+                }
+            }
+            character if character.is_whitespace() => stack.clear(),
+            _ => {}
+        }
+    }
+    closes
 }
 
 pub fn escape_html(text: &str) -> String {
@@ -177,17 +199,18 @@ fn inline_markdown(text: &str, dialect: Dialect) -> String {
     };
     let mut html = String::new();
     let mut position = 0;
-    for captures in LINK_START.captures_iter(&styled) {
+    let mut search_from = 0;
+    let closes = link_closes(styled.char_indices());
+    while let Some(captures) = LINK_START.captures_at(&styled, search_from) {
         let start = captures.get(0).expect("group 0 always exists");
-        if start.start() < position {
-            continue;
-        }
-        let rest = &styled[start.end()..];
-        let Some(end) = link_destination_end(rest.char_indices()) else {
+        let destination_start = start.end() - captures[2].len();
+        search_from = start.end();
+        let Some(&destination_end) = closes.get(&(destination_start - 1)) else {
             continue;
         };
-        let destination_start = start.end() - captures[2].len();
-        let destination_end = start.end() + end;
+        if destination_end <= start.end() {
+            continue;
+        }
         html.push_str(&styled[position..start.start()]);
         html.push_str(r#"<a href=""#);
         html.push_str(&styled[destination_start..destination_end]);
@@ -195,6 +218,7 @@ fn inline_markdown(text: &str, dialect: Dialect) -> String {
         html.push_str(&captures[1]);
         html.push_str("</a>");
         position = destination_end + 1;
+        search_from = position;
     }
     html.push_str(&styled[position..]);
     html

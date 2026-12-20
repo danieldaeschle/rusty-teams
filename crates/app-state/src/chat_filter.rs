@@ -202,8 +202,10 @@ pub fn filtered_sections(
         .map(|folder| folder.id.clone())
         .chain([MUTED_ID.to_owned(), OTHERS_ID.to_owned()])
         .collect();
+    // A filter matches chats only, so favorite channels leave the filtered list.
     let unpaged = SectionInput {
         chats: &chats,
+        teams: &[],
         expanded_lists: &every_list,
         ..*input
     };
@@ -368,6 +370,7 @@ mod tests {
         let expanded = HashSet::new();
         let input = SectionInput {
             chats: &chats,
+            teams: &[],
             directory: &directory,
             collapsed: &collapsed,
             expanded_lists: &expanded,

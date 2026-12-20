@@ -8,7 +8,7 @@ use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::avatar::person_avatar;
+use super::avatar::{person_avatar, person_avatar_filling};
 use super::reaction_picker::PickHandler;
 use crate::data::Directory;
 use crate::emoticons::emoji_presentation;
@@ -25,6 +25,9 @@ const TAB_EMOJI_SIZE: f32 = 12.5;
 const ENTRY_EMOJI_SIZE: f32 = 17.;
 const PILL_TEXT_SIZE: f32 = 12.;
 const PILL_GAP: f32 = 3.;
+const MINE_TINT: f32 = 0.35;
+const MINE_RING: f32 = 1.5;
+const MINE_RING_ALPHA: f32 = 0.7;
 // Emoji fonts draw their glyphs below the centre of the line box: measured 0.5-1 px (Noto Color
 // Emoji) and 1-2 px (Segoe UI Emoji) at 14 px. A line box shorter by twice the lift raises the
 // baseline by the lift.
@@ -66,10 +69,10 @@ fn face(position: usize, reactor: &Reactor, ring: Hsla, directory: &Directory) -
         .p(px(FACE_RING))
         .rounded_full()
         .bg(ring)
-        .child(person_avatar(
+        .child(person_avatar_filling(
             directory,
             reactor.user_id.as_deref(),
-            &reactor.name,
+            &reactor.display_name(),
             FACE_SIZE,
         ))
 }
@@ -139,12 +142,21 @@ fn pill(
     controls: Option<&ReactionControls>,
 ) -> Stateful<Div> {
     let (background, foreground) = if chip.mine {
-        (theme::accent(), theme::white())
+        let surface = if own {
+            theme::bubble_own()
+        } else {
+            theme::bubble_other()
+        };
+        (
+            surface.blend(theme::accent().opacity(MINE_TINT)),
+            theme::text(),
+        )
     } else if own {
         (theme::reaction_on_own(), theme::text_soft())
     } else {
         (theme::border_strong(), theme::text_soft())
     };
+    let ring = if chip.mine { MINE_RING } else { 0. };
     let glyph = chip.click_glyph.clone();
     let tooltip_text = chip_tooltip(chip);
     let toggle = controls.map(|controls| {
@@ -165,15 +177,19 @@ fn pill(
         ))
         .h(px(PILL_HEIGHT))
         .flex_none()
-        .pl(px(5.))
+        .pl(px(5. - ring))
         .pr(px(if shows_faces(chip.reactors.len()) {
-            2.
+            2. - ring
         } else {
-            8.
+            8. - ring
         }))
         .items_center()
         .rounded(px(PILL_HEIGHT / 2.))
         .bg(background)
+        .when(chip.mine, |pill| {
+            pill.border(px(MINE_RING))
+                .border_color(theme::accent().opacity(MINE_RING_ALPHA))
+        })
         .text_size(px(PILL_TEXT_SIZE))
         .line_height(px(PILL_HEIGHT))
         .text_color(foreground)
@@ -247,7 +263,7 @@ fn entry_row(entry: &ReactionEntry, directory: &Directory) -> Div {
         .child(person_avatar(
             directory,
             entry.reactor.user_id.as_deref(),
-            &entry.reactor.name,
+            &entry.reactor.display_name(),
             ENTRY_AVATAR_SIZE,
         ))
         .child(
@@ -259,7 +275,7 @@ fn entry_row(entry: &ReactionEntry, directory: &Directory) -> Div {
                         .text_size(px(13.5))
                         .text_color(theme::text())
                         .truncate()
-                        .child(entry.reactor.name.clone()),
+                        .child(entry.reactor.display_name()),
                 )
                 .children(
                     entry

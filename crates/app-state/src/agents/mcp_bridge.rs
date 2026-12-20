@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use gpui_kit::*;
 
@@ -17,6 +17,6 @@ pub fn allow_chat(conversation_id: &str, cx: &mut App) {
     crate::agent_api::allow_chat(conversation_id, cx);
 }
 
-pub fn set_app_sessions(session_ids: HashSet<String>, cx: &App) {
-    crate::agent_api::set_app_sessions(session_ids, cx);
+pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
+    crate::agent_api::set_app_sessions(sessions, cx);
 }

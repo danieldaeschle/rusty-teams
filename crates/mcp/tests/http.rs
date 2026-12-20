@@ -10,11 +10,14 @@ use mcp::{
     MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo, ServerHandle, SourceError,
     SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
-use rmcp::ServiceExt;
-use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, ClientConfig, ClientRequest, CustomRequest, ErrorCode,
+    ProtocolVersion, ReadResourceRequestParams, ServerResult,
+};
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{Value, json};
 use store::{
     ChannelReadState, ChannelRecord, ChatRecord, MemberRecord, MessageRecord, Store, TeamRecord,
@@ -294,10 +297,27 @@ impl Harness {
     }
 
     async fn client(&self) -> RunningService<rmcp::RoleClient, ClientConfig> {
-        let transport = StreamableHttpClientTransport::from_config(
-            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(TOKEN),
-        );
+        let transport = self.transport();
         ClientConfig::default().serve(transport).await.unwrap()
+    }
+
+    async fn discovery_client(&self) -> RunningService<rmcp::RoleClient, ClientConfig> {
+        let transport = self.transport();
+        ClientConfig::default()
+            .serve_with_lifecycle(
+                transport,
+                ClientLifecycleMode::Discover {
+                    preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    fn transport(&self) -> StreamableHttpClientTransport<reqwest::Client> {
+        StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(TOKEN),
+        )
     }
 }
 
@@ -483,6 +503,212 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
 }
 
 #[tokio::test]
+async fn serves_skills_over_the_skills_extension_and_resources() {
+    let harness = Harness::start(false).await;
+    let client = harness.client().await;
+
+    let info = client.peer_info().unwrap();
+    assert!(info.capabilities.tools.is_some());
+    assert!(info.capabilities.resources.is_some());
+    let extensions = info.capabilities.extensions.as_ref().unwrap();
+    assert_eq!(
+        extensions.get("io.modelcontextprotocol/skills"),
+        Some(&serde_json::Map::new())
+    );
+
+    let listed = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/list",
+            Some(json!({})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(listed) = listed else {
+        panic!("expected custom result");
+    };
+    assert!(listed.0.get("resultType").is_none());
+    assert!(listed.0.get("ttlMs").is_none());
+    assert!(listed.0.get("cacheScope").is_none());
+    let skills = listed.0["skills"].as_array().unwrap();
+    let names: Vec<&str> = skills
+        .iter()
+        .map(|skill| skill["frontmatter"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["teams-catch-up", "teams-writing-with-review"]);
+    let first = &skills[0];
+    let uri = first["uri"].as_str().unwrap();
+    assert_eq!(uri, "skill://teams-catch-up/SKILL.md");
+    assert_eq!(first["resources"][0]["uri"], uri);
+    let digest = first["resources"][0]["digest"].as_str().unwrap();
+    let size = first["resources"][0]["size"].as_u64().unwrap();
+
+    let got = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/get",
+            Some(json!({"uri": uri})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(got) = got else {
+        panic!("expected custom result");
+    };
+    assert!(got.0.get("resultType").is_none());
+    assert!(got.0.get("ttlMs").is_none());
+    assert!(got.0.get("cacheScope").is_none());
+    assert_eq!(got.0["skill"]["uri"], uri);
+
+    let unknown = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/get",
+            Some(json!({"uri": "skill://missing/SKILL.md"})),
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = unknown else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+
+    let listed_resources = client.list_resources(None).await.unwrap();
+    assert_eq!(listed_resources.ttl_ms, None);
+    assert_eq!(listed_resources.cache_scope, None);
+    assert_eq!(listed_resources.resources[0].name, "teams-catch-up");
+    let resources = client.list_all_resources().await.unwrap();
+    let uris: Vec<&str> = resources
+        .iter()
+        .map(|resource| resource.uri.as_str())
+        .collect();
+    assert_eq!(
+        uris,
+        [
+            "skill://teams-catch-up/SKILL.md",
+            "skill://teams-writing-with-review/SKILL.md"
+        ]
+    );
+    assert_eq!(resources[0].mime_type.as_deref(), Some("text/markdown"));
+
+    let read = client
+        .read_resource(ReadResourceRequestParams::new(uri))
+        .await
+        .unwrap();
+    assert_eq!(read.ttl_ms, None);
+    assert_eq!(read.cache_scope, None);
+    assert_eq!(read.contents.len(), 1);
+    let rmcp::model::ResourceContents::TextResourceContents {
+        uri: got_uri,
+        mime_type,
+        text,
+        ..
+    } = &read.contents[0]
+    else {
+        panic!("expected text resource");
+    };
+    assert_eq!(got_uri, uri);
+    assert_eq!(mime_type.as_deref(), Some("text/markdown"));
+    assert!(text.starts_with("---\nname: teams-catch-up\n"));
+    assert_eq!(text.len() as u64, size);
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(text.as_bytes());
+    assert_eq!(digest, format!("sha256:{:x}", hasher.finalize()));
+
+    for params in [None, Some(json!({})), Some(json!({"uri": ""}))] {
+        let error = client
+            .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+                "skills/get",
+                params,
+            )))
+            .await
+            .unwrap_err();
+        let rmcp::ServiceError::McpError(error) = error else {
+            panic!("expected MCP error");
+        };
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+    }
+    let unknown_method = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/unknown",
+            None,
+        )))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = unknown_method else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::METHOD_NOT_FOUND);
+
+    let missing = client
+        .read_resource(ReadResourceRequestParams::new("skill://missing/SKILL.md"))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = missing else {
+        panic!("expected MCP error");
+    };
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn skills_extension_is_declared_in_discover_with_cacheable_results() {
+    let harness = Harness::start(false).await;
+    let client = harness.discovery_client().await;
+
+    let info = client.peer_info().unwrap();
+    assert_eq!(info.protocol_version, ProtocolVersion::V_2026_07_28);
+    assert!(info.capabilities.resources.is_some());
+    assert_eq!(
+        info.capabilities
+            .extensions
+            .as_ref()
+            .unwrap()
+            .get("io.modelcontextprotocol/skills"),
+        Some(&serde_json::Map::new())
+    );
+
+    let listed = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/list",
+            Some(json!({})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(listed) = listed else {
+        panic!("expected custom result");
+    };
+    assert_eq!(listed.0["resultType"], "complete");
+    assert_eq!(listed.0["ttlMs"], 300_000);
+    assert_eq!(listed.0["cacheScope"], "public");
+
+    let got = client
+        .send_request(ClientRequest::CustomRequest(CustomRequest::new(
+            "skills/get",
+            Some(json!({"uri": "skill://teams-catch-up/SKILL.md"})),
+        )))
+        .await
+        .unwrap();
+    let ServerResult::CustomResult(got) = got else {
+        panic!("expected custom result");
+    };
+    assert_eq!(got.0["resultType"], "complete");
+    assert_eq!(got.0["ttlMs"], 300_000);
+    assert_eq!(got.0["cacheScope"], "public");
+
+    let resources = client.list_resources(None).await.unwrap();
+    assert_eq!(resources.ttl_ms, Some(300_000));
+    assert_eq!(resources.cache_scope, Some(rmcp::model::CacheScope::Public));
+    assert_eq!(resources.resources[0].name, "teams-catch-up");
+
+    let read = client
+        .read_resource(ReadResourceRequestParams::new(
+            "skill://teams-catch-up/SKILL.md",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(read.ttl_ms, Some(300_000));
+    assert_eq!(read.cache_scope, Some(rmcp::model::CacheScope::Public));
+    assert_eq!(read.contents.len(), 1);
+}
+
+#[tokio::test]
 async fn rejects_missing_token_bad_host_and_serves_healthz() {
     let harness = Harness::start(true).await;
     let addr = harness.server.addr;
@@ -607,7 +833,7 @@ async fn proposal_resolution_reaches_wait_for_event() {
     let (is_error, body) = call(
         &client,
         "write_message",
-        json!({"conversation_id": ALLOWED_CHAT, "text": "Sounds good", "agent": "test"}),
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Sounds good"}),
     )
     .await;
     assert!(!is_error, "{body}");
@@ -657,12 +883,14 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["state"], "pending");
     let pending = harness.hub.pending_proposal(ALLOWED_CHAT).unwrap();
-    assert_eq!(pending.free_writing_ask.unwrap().minutes, 480);
+    assert_eq!(pending.free_writing_ask.as_ref().unwrap().minutes, 480);
 
     harness.hub.grant_free_writing(
         ALLOWED_CHAT,
         chrono::Utc::now() + chrono::Duration::minutes(30),
+        pending.writer.clone(),
         None,
+        false,
     );
     let (_, body) = call(
         &client,
@@ -673,6 +901,44 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["state"], "sending");
     assert!(body["free_until"].is_string());
+
+    let other = harness.client().await;
+    let (_, body) = call(
+        &other,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Me too", "session_id": "made-up"}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["state"], "pending");
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "app-run".to_owned(),
+            None,
+        )]));
+    harness.hub.grant_free_writing(
+        ALLOWED_CHAT,
+        chrono::Utc::now() + chrono::Duration::minutes(30),
+        Some("session:app-run".to_owned()),
+        None,
+        false,
+    );
+    let reconnected = harness.client().await;
+    let free_until = |body: String| {
+        let body: Value = serde_json::from_str(&body).unwrap();
+        body["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|chat| chat["id"] == ALLOWED_CHAT)
+            .unwrap()["free_until"]
+            .clone()
+    };
+    let (_, body) = call(&reconnected, "list_chats", json!({})).await;
+    assert!(free_until(body).is_null());
+    let (_, body) = call(&reconnected, "list_chats", json!({"session_id": "app-run"})).await;
+    assert!(free_until(body).is_string());
 }
 
 #[tokio::test]
@@ -1395,7 +1661,7 @@ async fn reaction_proposal_resolution_reaches_wait_for_event() {
     let (is_error, body) = call(
         &client,
         "add_reaction",
-        json!({"conversation_id": ALLOWED_CHAT, "message_id": "m2", "emoji": "\u{1F44D}", "agent": "claude"}),
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": "m2", "emoji": "\u{1F44D}"}),
     )
     .await;
     assert!(!is_error, "{body}");

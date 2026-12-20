@@ -12,11 +12,12 @@ use super::super::group_picture::{
 };
 use super::super::profile_card::opens_profile;
 use super::super::widgets::icon;
+use super::header_fit::{HeaderFit, TITLE_EXTRAS_GAP};
 use crate::app_state::Selection;
 use crate::data::{is_one_on_one, one_on_one_bot, others};
 use crate::sidebar_model::{AvatarSpec, Face, group_picture};
 use crate::theme;
-use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH};
+use app_ui_kit::layout::{ISLAND_GAP, rail_space};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
 use teams_core::is_notes_chat;
@@ -40,17 +41,15 @@ impl ConversationView {
             return;
         }
         let app = self.app.clone();
-        let panel = cx.new(|cx| FindPanel::new(app, selection.clone(), window, cx));
+        let panel = cx.new(|cx| FindPanel::new(app, selection, window, cx));
         let subscription = cx.subscribe_in(
             &panel,
             window,
             move |this, _, event: &FindPanelEvent, window, cx| match event {
                 FindPanelEvent::Close => this.close_find(window, cx),
-                FindPanelEvent::Jump(message_id) => {
-                    let (selection, message_id) = (selection.clone(), message_id.clone());
-                    this.app.update(cx, |state, cx| {
-                        state.jump_to_message(selection, message_id, cx)
-                    });
+                FindPanelEvent::Jump(jump) => {
+                    this.app
+                        .update(cx, |state, cx| state.jump_to(jump.clone(), cx));
                 }
             },
         );
@@ -72,7 +71,7 @@ impl ConversationView {
             _ => {
                 let window_width = f32::from(window.viewport_size().width);
                 let list_width = self.app.read(cx).chat_list_width.shown(window_width);
-                window_width - RAIL_WIDTH - list_width - 2. * ISLAND_GAP
+                window_width - rail_space(window_width) - list_width - 2. * ISLAND_GAP
             }
         }
     }
@@ -106,6 +105,7 @@ impl ConversationView {
         &self,
         current: &Current,
         tabs: Option<AnyElement>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.request_group_picture(current, cx);
@@ -296,14 +296,58 @@ impl ConversationView {
                 tr("conversation.header.loading_messages")
             };
         }
-        let inline_tabs = tabs.map(|tabs| h_flex().h_full().flex_1().child(tabs));
+        let draggable = self.popped_out && cfg!(target_os = "linux");
         let overflow = self.header_overflows();
+        // Measured only while every button shows, see `HeaderFit`.
+        let fit = self
+            .foldable_chat_id()
+            .filter(|_| !overflow)
+            .map(|chat_id| {
+                if self.header_fit.measure(chat_id) {
+                    window.request_animation_frame();
+                }
+                &self.header_fit
+            });
+        let has_title_extras = external.is_some() || rename.is_some();
+        if let Some(fit) = fit {
+            fit.drawing(tabs.is_some(), has_title_extras);
+        }
+        let title_extras = has_title_extras.then(|| {
+            h_flex()
+                .relative()
+                .flex_none()
+                .gap(px(TITLE_EXTRAS_GAP))
+                .items_center()
+                .children(external)
+                .children(rename)
+                .children(fit.map(HeaderFit::record_title_extras))
+        });
+        let inline_tabs = tabs.map(|tabs| {
+            let tabs = match fit {
+                Some(fit) => h_flex()
+                    .relative()
+                    .h_full()
+                    .flex_none()
+                    .child(tabs)
+                    .child(fit.record_tabs())
+                    .into_any_element(),
+                None => tabs,
+            };
+            h_flex()
+                .relative()
+                .h_full()
+                .flex_1()
+                .child(tabs)
+                .when(draggable, |row| row.child(drag_area(div().flex_1())))
+                .children(fit.map(HeaderFit::record_tabs_slot))
+        });
         let divided = !overflow
             && matches!(current.selection, Selection::Chat(_))
             && (!call_controls.is_empty() || stack.is_some());
         header
             .relative()
             .child(record_width(&self.header_width))
+            .children(fit.map(HeaderFit::record_header))
             .when(sync.shown_at.is_some() || loading_window, |header| {
                 header.child(progress_bar())
             })
@@ -315,13 +359,17 @@ impl ConversationView {
                         Some(_) => column.flex_shrink(1.).max_w(px(HEADER_TITLE_MAX_WIDTH)),
                         None => column.flex_1(),
                     })
+                    .when(draggable, |column| drag_area(column.justify_center()))
+                    .relative()
+                    .debug_selector(|| chat_header_actions::CHAT_HEADER_TITLE_TAG.into())
                     .min_w_0()
                     .overflow_hidden()
                     .gap(px(1.))
+                    .children(fit.map(HeaderFit::record_title))
                     .child(
                         h_flex()
                             .min_w_0()
-                            .gap(px(2.))
+                            .gap(px(TITLE_EXTRAS_GAP))
                             .items_center()
                             .child(
                                 div()
@@ -334,8 +382,7 @@ impl ConversationView {
                                         None => title.child(header_title),
                                     }),
                             )
-                            .children(external)
-                            .children(rename),
+                            .children(title_extras),
                     )
                     .when(!subline.is_empty(), |column| {
                         column.child(
@@ -362,6 +409,7 @@ impl ConversationView {
             .children(self.channel_more_button(cx))
             .children(self.chat_more_button(overflow, cx))
             .children(self.pop_in_button(current))
+            .children(fit.map(HeaderFit::content_end_marker))
     }
     pub(super) fn pop_in_button(&self, current: &Current) -> Option<AnyElement> {
         let Selection::Chat(chat_id) = &current.selection else {
@@ -384,6 +432,16 @@ impl ConversationView {
                 .into_any_element(),
         )
     }
+}
+
+fn drag_area(area: Div) -> Div {
+    area.h_full()
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            // The group rename button inside the title claims its own mouse press.
+            if !window.default_prevented() {
+                window.start_window_move();
+            }
+        })
 }
 
 fn header_divider() -> Div {
