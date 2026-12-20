@@ -62,14 +62,15 @@ fn command_for(invocation: &Invocation) -> Command {
     {
         command.env_remove("VK_LOADER_DRIVERS_DISABLE");
     }
-    // The font list the app writes for itself (`app_base::linux_fonts`) has no system aliases.
+    // Match the exact font list set by app_base::linux_fonts.
     #[cfg(target_os = "linux")]
-    if std::env::var_os("FONTCONFIG_FILE").is_some_and(|value| {
-        std::path::Path::new(&value)
-            .components()
-            .any(|component| component.as_os_str() == "fontconfig-emoji")
-    }) {
-        command.env_remove("FONTCONFIG_FILE");
+    const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
+    #[cfg(target_os = "linux")]
+    if let Some(installed) = std::env::var_os(OWN_FONT_FILE) {
+        if std::env::var_os("FONTCONFIG_FILE").as_ref() == Some(&installed) {
+            command.env_remove("FONTCONFIG_FILE");
+        }
+        command.env_remove(OWN_FONT_FILE);
     }
     command.kill_on_drop(true);
     #[cfg(windows)]

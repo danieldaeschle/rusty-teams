@@ -28,6 +28,8 @@ use fontconfig_parser::FontConfig;
 
 const FONT_EXTENSIONS: &[&str] = &["ttf", "ttc", "otf", "otc"];
 const OWN_DIR: &str = "fontconfig-emoji";
+// The browser, agent runner and vendored GPUI use this exact value when spawning children.
+const OWN_FILE_ENV: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
 
 /// A system color-emoji file that would win the "Noto Color Emoji" lookup.
 pub fn is_system_color_emoji_file(name: &str) -> bool {
@@ -67,21 +69,26 @@ pub fn hide_system_color_emoji() {
     if write_config(&config, &dirs).is_err() {
         return;
     }
-    unsafe { std::env::set_var("FONTCONFIG_FILE", &config) };
+    unsafe {
+        std::env::set_var("FONTCONFIG_FILE", &config);
+        std::env::set_var(OWN_FILE_ENV, &config);
+    }
     log::info!("emoji fontconfig {}", config.display());
 }
 
 /// Takes the app's own font list out of a program it starts. A value the user set stays.
 pub fn keep_from(command: &mut std::process::Command) {
-    if std::env::var_os("FONTCONFIG_FILE").is_some_and(|value| is_own(&value)) {
+    if is_own(
+        std::env::var_os("FONTCONFIG_FILE").as_deref(),
+        std::env::var_os(OWN_FILE_ENV).as_deref(),
+    ) {
         command.env_remove("FONTCONFIG_FILE");
     }
+    command.env_remove(OWN_FILE_ENV);
 }
 
-fn is_own(value: &OsStr) -> bool {
-    Path::new(value)
-        .components()
-        .any(|component| component.as_os_str() == OWN_DIR)
+fn is_own(value: Option<&OsStr>, installed: Option<&OsStr>) -> bool {
+    installed.is_some() && value == installed
 }
 
 /// The system fontconfig as fontdb loads it without `FONTCONFIG_FILE`
@@ -241,13 +248,15 @@ mod tests {
 
     #[test]
     fn only_the_apps_own_font_list_is_taken_from_programs_it_starts() {
-        assert!(is_own(OsStr::new(
-            "/home/a/.cache/rustyteams/fontconfig-emoji/fonts.conf"
-        )));
-        assert!(!is_own(OsStr::new("/home/a/.config/fontconfig/fonts.conf")));
-        assert!(!is_own(OsStr::new(
-            "/home/a/fontconfig-emoji-backup/fonts.conf"
-        )));
+        let installed = Some(OsStr::new(
+            "/home/a/.cache/rustyteams/fontconfig-emoji/fonts.conf",
+        ));
+        assert!(is_own(installed, installed));
+        assert!(!is_own(installed, None));
+        assert!(!is_own(
+            Some(OsStr::new("/home/a/.config/fontconfig-emoji/fonts.conf")),
+            installed,
+        ));
     }
 
     #[test]

@@ -300,14 +300,13 @@ impl GraphicalEnvironment {
         }) {
             command.env_remove(DRIVERS_LEFT_OUT);
         }
-        // The font list the app writes for itself (`app_base::linux_fonts`) has no system aliases.
-        const FONTS_LEFT_OUT: &str = "FONTCONFIG_FILE";
-        if std::env::var_os(FONTS_LEFT_OUT).is_some_and(|value| {
-            std::path::Path::new(&value)
-                .components()
-                .any(|component| component.as_os_str() == "fontconfig-emoji")
-        }) {
-            command.env_remove(FONTS_LEFT_OUT);
+        // Match the exact font list set by app_base::linux_fonts.
+        const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
+        if let Some(installed) = std::env::var_os(OWN_FONT_FILE) {
+            if std::env::var_os("FONTCONFIG_FILE").as_ref() == Some(&installed) {
+                command.env_remove("FONTCONFIG_FILE");
+            }
+            command.env_remove(OWN_FONT_FILE);
         }
     }
 
