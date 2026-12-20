@@ -223,12 +223,6 @@ fn pick_covers_email(pick: &Pick, email: &str, demo: bool) -> bool {
         || (demo && crate::demo::user_id_for_address(email) == Some(pick.user_id.as_str()))
 }
 
-fn address_taken(email: &str, picks: &[Pick], demo: bool) -> bool {
-    picks
-        .iter()
-        .any(|pick| pick_covers_email(pick, email, demo))
-}
-
 fn pick_addresses(pick: &Pick) -> impl Iterator<Item = &str> {
     pick.mail
         .as_deref()
@@ -242,12 +236,16 @@ fn picks_share_address(left: &Pick, right: &Pick, demo: bool) -> bool {
 }
 
 fn chosen_covers_email(email: &str, chosen: &[Pick], directory: &[Pick], demo: bool) -> bool {
-    address_taken(email, chosen, demo)
-        || chosen.iter().any(|chip| {
-            directory
-                .iter()
-                .any(|hit| hit.user_id == chip.user_id && pick_covers_email(hit, email, demo))
-        })
+    chosen.iter().any(|chip| {
+        known_mail(chip, demo)
+            .or_else(|| {
+                directory
+                    .iter()
+                    .find(|hit| hit.user_id == chip.user_id)
+                    .and_then(|hit| known_mail(hit, demo))
+            })
+            .is_some_and(|mail| mail.eq_ignore_ascii_case(email))
+    })
 }
 
 /// Invite rows need a complete mailbox, not the looser lookup heuristic.
@@ -325,6 +323,12 @@ fn chip_already_chosen(
     demo: bool,
     invite_by_email: bool,
 ) -> bool {
+    if invite_by_email
+        && is_email_invite(pick)
+        && let Some(email) = pick.mail.as_deref()
+    {
+        return chosen_covers_email(email, chips, remote, demo);
+    }
     let demo_hit = demo
         .then(|| {
             pick.mail
@@ -704,12 +708,6 @@ impl NewChatDraft {
             }
         }
         if fresh_invite_lookup {
-            let mut directory = known;
-            directory.extend(remote.iter().cloned());
-            directory.extend(without_excluded(
-                self.seen.values().cloned().collect(),
-                &self.excluded,
-            ));
             let deliverable: Vec<_> = found
                 .iter()
                 .cloned()
@@ -719,7 +717,7 @@ impl NewChatDraft {
                 })
                 .collect();
             if let Some(invite) =
-                email_invite_pick(&query, &deliverable, &self.chips, &directory, demo)
+                email_invite_pick(&query, &deliverable, &self.chips, &remote, demo)
             {
                 found.insert(0, invite);
                 found.truncate(RESULT_LIMIT);
@@ -1602,6 +1600,32 @@ mod tests {
 
     fn remembered_source() -> Pick {
         pick("live-ann", "Ann", Some("old@corp.example"))
+    }
+
+    #[test]
+    fn a_chosen_contact_alias_does_not_hide_an_explicit_mailbox() {
+        let mut contact = pick("ann", "Ann", Some("ann@corp.example"));
+        contact.aliases.push("ann@external.example".into());
+        let chips = [contact.clone()];
+        let invite =
+            email_invite_pick("ann@external.example", &[], &chips, &[contact], false).unwrap();
+        assert!(!chip_already_chosen(
+            &chips,
+            &invite,
+            &[],
+            &HashMap::new(),
+            false,
+            true,
+        ));
+        let duplicate = email_invite_pick("ANN@CORP.EXAMPLE", &[], &[], &[], false).unwrap();
+        assert!(chip_already_chosen(
+            &chips,
+            &duplicate,
+            &[],
+            &HashMap::new(),
+            false,
+            true,
+        ));
     }
 
     #[test]
