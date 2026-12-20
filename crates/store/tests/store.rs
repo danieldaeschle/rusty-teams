@@ -2377,7 +2377,14 @@ fn migration_to_v39_forgets_outsiders_and_the_caches_that_would_skip_relearning_
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 38")
+            .execute_batch(
+                "ALTER TABLE agent_proposals DROP COLUMN writer;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN writer;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN action;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN text;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN mentions;
+                 PRAGMA user_version = 38;",
+            )
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
