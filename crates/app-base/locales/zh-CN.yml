@@ -1911,6 +1911,8 @@ composer:
   upload:
     paste_failed: "无法粘贴 %{name}。"
   table_edit:
+    select_row: "选择行"
+    select_column: "选择列"
     insert_row_above: "在上方插入行"
     insert_row_below: "在下方插入行"
     insert_column_left: "在左侧插入列"

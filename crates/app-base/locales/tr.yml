@@ -1911,6 +1911,8 @@ composer:
   upload:
     paste_failed: "%{name} yapıştırılamadı."
   table_edit:
+    select_row: "Satırı seç"
+    select_column: "Sütunu seç"
     insert_row_above: Üste satır ekle
     insert_row_below: Alta satır ekle
     insert_column_left: Sola sütun ekle

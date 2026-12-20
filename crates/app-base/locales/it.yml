@@ -1911,6 +1911,8 @@ composer:
   upload:
     paste_failed: "Impossibile incollare %{name}."
   table_edit:
+    select_row: "Seleziona riga"
+    select_column: "Seleziona colonna"
     insert_row_above: Inserisci riga sopra
     insert_row_below: Inserisci riga sotto
     insert_column_left: Inserisci colonna a sinistra

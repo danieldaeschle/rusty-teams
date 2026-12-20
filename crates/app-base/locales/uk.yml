@@ -1911,6 +1911,8 @@ composer:
   upload:
     paste_failed: "Не вдалося вставити %{name}."
   table_edit:
+    select_row: "Вибрати рядок"
+    select_column: "Вибрати стовпець"
     insert_row_above: "Вставити рядок вище"
     insert_row_below: "Вставити рядок нижче"
     insert_column_left: "Вставити стовпець ліворуч"

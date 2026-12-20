@@ -1911,6 +1911,8 @@ composer:
   upload:
     paste_failed: "Nie udało się wkleić: %{name}."
   table_edit:
+    select_row: "Zaznacz wiersz"
+    select_column: "Zaznacz kolumnę"
     insert_row_above: "Wstaw wiersz powyżej"
     insert_row_below: "Wstaw wiersz poniżej"
     insert_column_left: "Wstaw kolumnę z lewej"
