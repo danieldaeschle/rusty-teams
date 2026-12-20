@@ -506,7 +506,6 @@ mod tests {
             SettingsSection::Calendar => &super::CALENDAR_VIEW_TERMS,
             SettingsSection::CalendarAccounts => &super::CALENDAR_ACCOUNTS_TERMS,
             SettingsSection::Mcp => &[
-                "settings.mcp.conversation_access",
                 "settings.mcp.server",
                 "settings.mcp.port",
                 "settings.mcp.token",
