@@ -843,7 +843,8 @@ impl Composer {
     /// The arrow key that goes on in the text leaves a quote where it can go no further: the
     /// left one in right-to-left text.
     fn step_out_of_quote(&mut self, to_left: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side_input_focused(window, cx)
+        if !self.input.focus_handle(cx).is_focused(window)
+            || self.side_input_focused(window, cx)
             || self.link_editor.is_some()
             || self.cell_has_focus(window, cx)
             || !self.input.read(cx).arrow_key_ends_the_text(to_left)

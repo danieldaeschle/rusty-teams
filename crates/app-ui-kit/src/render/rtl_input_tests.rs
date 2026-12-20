@@ -23,6 +23,18 @@ const TEXT_LEFT: f32 = 10.;
 const ORDERS: [GlyphOrder; 2] = [GlyphOrder::LeftToRight, GlyphOrder::FromParagraphStart];
 const PERSIAN: &str = "سلام دنیا";
 
+#[test]
+fn a_replaced_value_does_not_use_the_previous_caret_layout() {
+    let mut typed = Typed::new("אב", 300., GlyphOrder::LeftToRight);
+    let state = typed.state.clone();
+    typed.with_window(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.set_value("abcd", window, cx);
+            assert!(!state.arrow_key_ends_the_text(false));
+        });
+    });
+}
+
 /// The key with the modifier that makes it go by word.
 fn by_word(key: &str) -> String {
     let modifier = if cfg!(target_os = "macos") {

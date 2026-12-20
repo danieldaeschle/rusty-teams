@@ -762,7 +762,11 @@ impl TextWrapper {
                         width + shape(offset..range.end)
                     },
                 );
-                if header_ends_line && boundaries.last().is_none_or(|last| last.ix < line_str.len()) {
+                if header_ends_line
+                    && boundaries
+                        .last()
+                        .is_none_or(|last| last.ix < line_str.len())
+                {
                     boundaries.push(gpui::Boundary {
                         ix: line_str.len(),
                         next_indent: 0,
@@ -2540,6 +2544,7 @@ mod tests {
     /// A layout context whose only load-bearing field is the line height.
     fn test_last_layout(line_height: Pixels) -> LastLayout {
         LastLayout {
+            document_revision: 0,
             visible_range: 0..1,
             visible_buffer_lines: vec![0],
             visible_line_byte_offsets: vec![0],
@@ -2865,6 +2870,7 @@ mod tests {
         line_layout = line_layout.wrap_indent(px(20.0));
 
         let last_layout = LastLayout {
+            document_revision: 0,
             visible_range: 0..1,
             visible_buffer_lines: vec![0],
             visible_line_byte_offsets: vec![0],

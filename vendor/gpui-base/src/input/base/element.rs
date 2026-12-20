@@ -2953,6 +2953,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
         };
 
         let mut last_layout = LastLayout {
+            document_revision: state.document_revision,
             visible_range,
             visible_buffer_lines,
             visible_line_byte_offsets,

@@ -63,7 +63,11 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// An empty input lays out its placeholder, whose places are not in the text.
     fn reordered_line_at(&self, offset: usize) -> Option<&LineLayout> {
         let row = self.text.offset_to_point(offset).row;
-        let line = self.last_layout.as_ref()?.line(row)?;
+        let layout = self.last_layout.as_ref()?;
+        if layout.document_revision != self.document_revision {
+            return None;
+        }
+        let line = layout.line(row)?;
         let shows_text = line.len() == self.text.slice_line(row).len();
         (shows_text && (line.is_reordered() || self.reads_from_right_at(offset))).then_some(line)
     }
