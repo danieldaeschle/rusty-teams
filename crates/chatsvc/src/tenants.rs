@@ -58,7 +58,8 @@ pub fn home_is_ambiguous(tenants: &[Tenant]) -> bool {
     tenants.iter().filter(|tenant| tenant.home).count() > 1
 }
 
-/// Marks the unique home tenant when it can be identified, and lists it first.
+/// Lists the home tenant first. A successful account lookup with no matching member
+/// keeps the tenant list's fallback order. A failed lookup leaves an ambiguous list unresolved.
 pub fn settle_home(mut tenants: Vec<Tenant>, home_user_id: Option<&str>) -> Vec<Tenant> {
     let candidates = || tenants.iter().enumerate().filter(|(_, tenant)| tenant.home);
     let home = if home_is_ambiguous(&tenants) {
@@ -73,6 +74,7 @@ pub fn settle_home(mut tenants: Vec<Tenant>, home_user_id: Option<&str>) -> Vec<
                 (Some((index, _)), None) => Some(index),
                 (None, _) => {
                     unique_index(candidates().filter(|(_, tenant)| tenant.user_id.is_none()))
+                        .or_else(|| candidates().next().map(|(index, _)| index))
                 }
                 _ => None,
             }
@@ -163,10 +165,9 @@ mod tests {
                 .iter()
                 .all(|tenant| !tenant.home)
         );
-        assert!(
-            settle_home(tenants, Some("unmatched"))
-                .iter()
-                .all(|tenant| !tenant.home)
+        assert_eq!(
+            homes(&settle_home(tenants, Some("unmatched")))[0],
+            ("aaaa-other", true)
         );
     }
 
