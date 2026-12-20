@@ -124,8 +124,12 @@ pub enum BackendEvent {
         org_id: String,
         needed: bool,
     },
-    /// Work path refused a personal MSA; the UI should relaunch into the personal profile.
-    SwitchToPersonal,
+    /// Work path refused a personal MSA; the UI should persist the personal context and
+    /// relaunch into the personal profile. `account` is the consumer account name when the
+    /// work sign-in window resolved it.
+    SwitchToPersonal {
+        account: Option<String>,
+    },
     /// Work path refused a consumer token once; the UI should relaunch the work window with
     /// OS single sign-on off, so the account picker shows (issue #350).
     RetryWithoutOsSso,
@@ -161,7 +165,7 @@ impl BackendEvent {
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
             BackendEvent::OrgSignIn { .. } => "OrgSignIn".into(),
             BackendEvent::OrgGone(_) => "OrgGone".into(),
-            BackendEvent::SwitchToPersonal => "SwitchToPersonal".into(),
+            BackendEvent::SwitchToPersonal { .. } => "SwitchToPersonal".into(),
             BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),
         }
@@ -233,8 +237,7 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     if refusal.handled.set(()).is_ok() {
         match consumer_refusal(app_base::account_context::os_sso_refused(account)) {
             ConsumerRefusal::FollowPersonal => {
-                app_base::account_context::adopt_personal(account, "");
-                let _ = events.send(BackendEvent::SwitchToPersonal);
+                let _ = events.send(BackendEvent::SwitchToPersonal { account: None });
             }
             ConsumerRefusal::RetryWithoutOsSso
                 if app_base::account_context::mark_os_sso_refused(account) =>
@@ -243,8 +246,7 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
             }
             // No marker on disk: a retry would repeat on every start, so follow the account.
             ConsumerRefusal::RetryWithoutOsSso => {
-                app_base::account_context::adopt_personal(account, "");
-                let _ = events.send(BackendEvent::SwitchToPersonal);
+                let _ = events.send(BackendEvent::SwitchToPersonal { account: None });
             }
         }
     }

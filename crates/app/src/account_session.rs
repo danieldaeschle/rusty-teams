@@ -71,6 +71,7 @@ impl AccountSession {
                     TeamsContext::Work
                 },
                 account_key: String::new(),
+                personal_account: None,
             }
         } else if arguments.personal {
             app_base::account_context::adopt_personal(&account, "")

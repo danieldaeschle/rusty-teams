@@ -51,6 +51,36 @@ pub fn current_restart_arguments() -> Vec<OsString> {
     restart_arguments(std::env::args_os().skip(1))
 }
 
+/// Arguments for a relaunch that reads its Teams context from the persisted account context.
+///
+/// `--personal` is dropped because it would override that context. One-shot flags go through
+/// [`restart_arguments`]. `--endpoint` is kept only when the switch continues an automatic
+/// account handoff on the browser the user pointed the app at; an explicit "switch account"
+/// drops it so the cold-start email prompt is not bypassed.
+pub fn context_switch_arguments(
+    current: impl IntoIterator<Item = OsString>,
+    keep_endpoint: bool,
+) -> Vec<OsString> {
+    let mut arguments = Vec::new();
+    let mut current = current.into_iter();
+    while let Some(argument) = current.next() {
+        if argument == "--personal" {
+            continue;
+        }
+        if !keep_endpoint && argument == "--endpoint" {
+            current.next();
+            continue;
+        }
+        arguments.push(argument);
+    }
+    restart_arguments(arguments)
+}
+
+/// [`context_switch_arguments`] for this process.
+pub fn current_context_switch_arguments(keep_endpoint: bool) -> Vec<OsString> {
+    context_switch_arguments(std::env::args_os().skip(1), keep_endpoint)
+}
+
 /// Restart arguments, plus a message link still waiting for its chat.
 pub fn restart_arguments_with_link(open_link: Option<&str>) -> Vec<OsString> {
     let mut arguments = current_restart_arguments();
@@ -90,6 +120,44 @@ mod tests {
         assert_eq!(
             restart_arguments(current),
             arguments(&["--demo", "--database", "cache.sqlite3", "--autostart"])
+        );
+    }
+
+    #[test]
+    fn a_context_switch_keeps_process_flags_and_drops_the_context_override() {
+        let current = arguments(&[
+            "--account",
+            "work",
+            "--personal",
+            "--read-only",
+            "--database",
+            "/tmp/cache.sqlite3",
+            "--endpoint",
+            "http://127.0.0.1:9222",
+            "--query",
+            "standup",
+        ]);
+        assert_eq!(
+            context_switch_arguments(current.clone(), true),
+            arguments(&[
+                "--account",
+                "work",
+                "--read-only",
+                "--database",
+                "/tmp/cache.sqlite3",
+                "--endpoint",
+                "http://127.0.0.1:9222",
+            ])
+        );
+        assert_eq!(
+            context_switch_arguments(current, false),
+            arguments(&[
+                "--account",
+                "work",
+                "--read-only",
+                "--database",
+                "/tmp/cache.sqlite3",
+            ])
         );
     }
 

@@ -24,7 +24,7 @@ pub use bidi::{Bidi, Context, remote_value_to_json};
 pub use bidi_transport::{BidiTransport, session_transport};
 #[cfg(target_os = "linux")]
 pub use broker_sso::broker_sso;
-pub use browser::{Browser, RendererState, Status, Timeouts, tenant_start_url};
+pub use browser::{Browser, PersonalSignIn, RendererState, Status, Timeouts, tenant_start_url};
 pub use config::{
     Config, ConfigInputs, DEBUG_PORT_ENV, DEFAULT_PORT, Engine, FIREFOX_PROFILE_NAME, PROFILE_NAME,
     Platform, flatpak_profile_folders, requested_debug_port, windows_path_to_wsl,

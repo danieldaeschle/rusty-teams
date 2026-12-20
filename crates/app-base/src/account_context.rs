@@ -109,6 +109,10 @@ pub struct AccountContext {
     /// and again once a work sign-in in the app's own browser (Linux, macOS) has finished.
     #[serde(default)]
     pub account_key: String,
+    /// The consumer account name the work window signed in with when it handed off to the
+    /// personal path. The personal startup checks it against the profile before syncing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal_account: Option<String>,
 }
 
 impl AccountContext {
@@ -169,11 +173,43 @@ pub fn adopt_personal(account: &Account, account_key: impl Into<String>) -> Acco
     let adopted = AccountContext {
         context: TeamsContext::Personal,
         account_key: account_key.into(),
+        personal_account: None,
     };
     if let Some(path) = AccountContext::path(account) {
         let _ = adopted.save(&path);
     }
     adopted
+}
+
+/// Persist the personal path and propagate a failed write, so an automatic switch does not
+/// relaunch into the unchanged work context when the state folder is unwritable.
+pub fn try_adopt_personal(
+    account: &Account,
+    account_key: impl Into<String>,
+) -> std::io::Result<AccountContext> {
+    save_adopted(
+        AccountContext::path(account).as_deref(),
+        AccountContext {
+            context: TeamsContext::Personal,
+            account_key: account_key.into(),
+            personal_account: None,
+        },
+    )
+}
+
+/// Persist the personal path with the consumer account name the work window just signed in with.
+pub fn try_adopt_personal_handoff(
+    account: &Account,
+    personal_account: Option<String>,
+) -> std::io::Result<AccountContext> {
+    save_adopted(
+        AccountContext::path(account).as_deref(),
+        AccountContext {
+            context: TeamsContext::Personal,
+            account_key: String::new(),
+            personal_account,
+        },
+    )
 }
 
 /// Force the next cold start onto the work path (explicit "switch account" choice, or a
@@ -182,11 +218,37 @@ pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountC
     let adopted = AccountContext {
         context: TeamsContext::Work,
         account_key: account_key.into(),
+        personal_account: None,
     };
     if let Some(path) = AccountContext::path(account) {
         let _ = adopted.save(&path);
     }
     adopted
+}
+
+/// Like [`adopt_work`], but reports a failed write to the caller.
+pub fn try_adopt_work(
+    account: &Account,
+    account_key: impl Into<String>,
+) -> std::io::Result<AccountContext> {
+    save_adopted(
+        AccountContext::path(account).as_deref(),
+        AccountContext {
+            context: TeamsContext::Work,
+            account_key: account_key.into(),
+            personal_account: None,
+        },
+    )
+}
+
+fn save_adopted(
+    context_path: Option<&Path>,
+    adopted: AccountContext,
+) -> std::io::Result<AccountContext> {
+    if let Some(path) = context_path {
+        adopted.save(path)?;
+    }
+    Ok(adopted)
 }
 
 /// Deletes the persisted context, so the next cold start asks for an email again
@@ -349,6 +411,7 @@ fn load_or_detect_existing_in(
     let account = AccountContext {
         context: TeamsContext::Work,
         account_key: String::new(),
+        personal_account: None,
     };
     let _ = account.save(context_path);
     Some(account)
@@ -386,6 +449,7 @@ mod tests {
             Some(AccountContext {
                 context: TeamsContext::Work,
                 account_key: String::new(),
+                personal_account: None,
             })
         );
     }
@@ -425,6 +489,7 @@ mod tests {
         let keyed = |account_key: &str| AccountContext {
             context: TeamsContext::Work,
             account_key: account_key.to_owned(),
+            personal_account: None,
         };
         assert_eq!(
             keyed(" ada@contoso.example ").typed_email(),
@@ -445,6 +510,7 @@ mod tests {
         let typed = AccountContext {
             context: TeamsContext::Personal,
             account_key: "ada@contoso.example".to_owned(),
+            personal_account: None,
         };
         typed.save(&context_path).unwrap();
         AccountContext::forget_typed_email(&context_path).unwrap();
@@ -453,6 +519,7 @@ mod tests {
             AccountContext {
                 context: TeamsContext::Personal,
                 account_key: String::new(),
+                personal_account: None,
             }
         );
     }
@@ -474,6 +541,7 @@ mod tests {
         let account = AccountContext {
             context: TeamsContext::Personal,
             account_key: "abc".to_owned(),
+            personal_account: None,
         };
         account.save(&context_path).unwrap();
 
@@ -529,6 +597,7 @@ mod tests {
         let account = AccountContext {
             context: TeamsContext::Personal,
             account_key: "abc".to_owned(),
+            personal_account: None,
         };
         account.save(&context_path).unwrap();
         assert_eq!(
@@ -550,6 +619,7 @@ mod tests {
             Some(AccountContext {
                 context: TeamsContext::Work,
                 account_key: String::new(),
+                personal_account: None,
             })
         );
         // Migrating an existing browser profile also persists the choice for next time.
@@ -581,12 +651,55 @@ mod tests {
         let account = AccountContext {
             context: TeamsContext::Work,
             account_key: "signed-in@example.invalid".to_owned(),
+            personal_account: None,
         };
         account.save(&context_path).unwrap();
         assert!(!skip_marker.is_file());
         assert_eq!(
             load_or_detect_existing_in(&context_path, Some(&profile_root), None),
             Some(account)
+        );
+    }
+
+    #[test]
+    fn a_failed_adoption_reports_the_error_and_keeps_the_old_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let previous = AccountContext {
+            context: TeamsContext::Work,
+            account_key: "ada@contoso.example".to_owned(),
+            personal_account: None,
+        };
+        previous.save(&context_path).unwrap();
+        // A directory where the file should go makes the write fail without changing the old file.
+        let failing = temp.path().join("blocked").join(CONTEXT_FILE);
+        std::fs::create_dir_all(&failing).unwrap();
+
+        let error = save_adopted(
+            Some(&failing),
+            AccountContext {
+                context: TeamsContext::Personal,
+                account_key: String::new(),
+                personal_account: Some("ada@contoso.example".to_owned()),
+            },
+        )
+        .unwrap_err();
+        assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(AccountContext::load(&context_path), previous);
+
+        let saved = save_adopted(
+            Some(&context_path),
+            AccountContext {
+                context: TeamsContext::Personal,
+                account_key: String::new(),
+                personal_account: Some("ada@contoso.example".to_owned()),
+            },
+        )
+        .unwrap();
+        assert_eq!(AccountContext::load(&context_path), saved);
+        assert_eq!(
+            saved.personal_account.as_deref(),
+            Some("ada@contoso.example")
         );
     }
 }

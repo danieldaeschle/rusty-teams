@@ -318,6 +318,13 @@ pub(crate) fn app_tab(tabs: &[Tab], app: App) -> Option<&Tab> {
     tabs.iter().find(|tab| tab.app == Some(app))
 }
 
+pub(crate) fn app_tab_ids(tabs: &[Tab], app: App) -> Vec<String> {
+    tabs.iter()
+        .filter(|tab| tab.app == Some(app))
+        .map(|tab| tab.id.clone())
+        .collect()
+}
+
 /// The Teams Free tab when the window has no usable work Teams tab: the sign-in ended on a
 /// personal Microsoft account (ADR 0031). A parked Teams tab sleeps at robots.txt, so it is not
 /// a signed-in work session.
@@ -604,6 +611,17 @@ mod tests {
         let tabs = parse_tabs(list.as_bytes()).unwrap();
         assert!(tabs.iter().all(|tab| !tab.login && tab.app.is_none()));
         assert_eq!(tabs[2].host, None);
+    }
+
+    #[test]
+    fn app_tab_ids_lists_every_tab_of_that_app_even_parked() {
+        let personal = tab_from_url("P".into(), "https://teams.live.com/v2/");
+        let parked = tab_from_url("Q".into(), "https://teams.live.com/robots.txt");
+        let teams = tab_from_url("T".into(), "https://teams.cloud.microsoft/");
+        assert_eq!(
+            app_tab_ids(&[personal, parked, teams], App::Personal),
+            ["P", "Q"]
+        );
     }
 
     #[test]
