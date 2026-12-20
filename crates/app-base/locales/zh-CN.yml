@@ -1818,7 +1818,10 @@ composer:
     style_heading_2: "标题 2"
     style_heading_3: "标题 3"
   mention:
+    add_someone: "将某人添加到聊天"
     channel: "频道"
+    everyone: "通知聊天中的所有人"
+    suggestions: "建议"
     tag: "标记"
     team: "团队"
   plus:

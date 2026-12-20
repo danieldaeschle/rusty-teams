@@ -28,20 +28,6 @@ pub fn partial_create_notice(join_url: &str, failed: &[String]) -> String {
     )
 }
 
-/// RFC 6638: a calendar without a schedule-outbox stores the event and sends nothing.
-pub fn caldav_can_send_invites(schedule_outbox: Option<&str>) -> bool {
-    schedule_outbox.is_some_and(|url| !url.is_empty())
-}
-
-/// CalDAV owns invitations only when Outlook is not among the write targets.
-pub fn caldav_invite_blocked(
-    outlook_invites: bool,
-    attendee_count: usize,
-    schedule_outbox: Option<&str>,
-) -> bool {
-    !outlook_invites && attendee_count > 0 && !caldav_can_send_invites(schedule_outbox)
-}
-
 /// Warn only when nobody who can invite actually wrote the event.
 pub fn invitations_unsent(attendee_count: usize, invited: bool, caldav_save_only: bool) -> bool {
     attendee_count > 0 && !invited && caldav_save_only
@@ -131,14 +117,14 @@ pub async fn create_across_targets(
     }
     let _ = store::save_calendar_accounts(&store, &accounts);
     if !failed.is_empty() {
-        crate::diagnostics::record(partial_create_notice(&join_url, &failed));
+        crate::diagnostics::record("meeting creation: one or more calendar targets failed");
         if first_id.is_empty() {
             return Err(partial_create_notice(&join_url, &failed));
         }
     }
     let warning = create_warning(&join_url, event.attendees.len(), invited, caldav_save_only);
-    if let Some(warning) = &warning {
-        crate::diagnostics::record(warning);
+    if warning.is_some() {
+        crate::diagnostics::record("meeting created without sending invitations");
     }
     Ok(CreatedAcrossTargets {
         event: CreatedEvent {
@@ -208,14 +194,8 @@ async fn write_target(
                 .iter()
                 .map(|attendee| attendee.address.clone())
                 .collect();
-            let schedule_outbox = accounts
-                .caldav_account(&target.account_id)
-                .and_then(|account| account.schedule_outbox.as_deref());
-            let caldav_save_only =
-                caldav_invite_blocked(outlook_invites, attendees.len(), schedule_outbox);
-            let invited = !outlook_invites
-                && !attendees.is_empty()
-                && caldav_can_send_invites(schedule_outbox);
+            // The CalDAV writer has no ORGANIZER property. Its PUT only stores the event.
+            let caldav_save_only = !outlook_invites && !attendees.is_empty();
             let mut draft = crate::caldav_sync::draft_from_meeting(
                 &event.subject,
                 event.start,
@@ -235,7 +215,7 @@ async fn write_target(
             .await?;
             Ok(WrittenTarget {
                 id: format!("caldav:{}:{}", target.account_id, target.calendar_id),
-                invited,
+                invited: false,
                 caldav_save_only,
             })
         }
@@ -309,14 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn caldav_without_an_outbox_cannot_invite() {
-        assert!(!caldav_can_send_invites(None));
-        assert!(!caldav_can_send_invites(Some("")));
-        assert!(caldav_can_send_invites(Some("/dav/outbox/")));
-        assert!(caldav_invite_blocked(false, 1, None));
-        assert!(!caldav_invite_blocked(false, 1, Some("/dav/outbox/")));
-        assert!(!caldav_invite_blocked(false, 0, None));
-        assert!(!caldav_invite_blocked(true, 1, None));
+    fn saved_meetings_without_a_scheduling_write_report_unsent_invitations() {
         assert!(invitations_unsent(1, false, true));
         assert!(!invitations_unsent(1, true, true));
         assert!(!invitations_unsent(0, false, true));

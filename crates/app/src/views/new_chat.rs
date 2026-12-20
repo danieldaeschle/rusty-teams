@@ -368,10 +368,7 @@ pub fn email_invite_pick(
     if !is_invite_address(email) {
         return None;
     }
-    if address_taken(email, results, demo)
-        || chosen_covers_email(email, chosen, directory, demo)
-        || address_taken(email, directory, demo)
-    {
+    if address_taken(email, results, demo) || chosen_covers_email(email, chosen, directory, demo) {
         return None;
     }
     Some(Pick {
@@ -663,7 +660,19 @@ impl NewChatDraft {
             &self.chips,
             RESULT_LIMIT,
         );
-        if teams_core::native::is_email_address(&query) {
+        let email_query = teams_core::native::is_email_address(&query);
+        let fresh_invite_lookup =
+            self.allow_email_invite && !self.searching && self.directory_ok && !self.search_failed;
+        if email_query && fresh_invite_lookup {
+            let exact = |pick: &Pick| pick_covers_email(pick, &query, demo);
+            found.retain(|pick| {
+                !exact(pick)
+                    || remote
+                        .iter()
+                        .any(|hit| hit.user_id == pick.user_id && exact(hit))
+            });
+        }
+        if email_query && !fresh_invite_lookup {
             let remembered =
                 without_excluded(self.seen.values().cloned().collect(), &self.excluded);
             if let Some(exact) = known
@@ -679,14 +688,15 @@ impl NewChatDraft {
                 found.truncate(RESULT_LIMIT);
             }
         }
-        if self.allow_email_invite && !self.searching && self.directory_ok && !self.search_failed {
+        if fresh_invite_lookup {
             let mut directory = known;
-            directory.extend(remote);
+            directory.extend(remote.iter().cloned());
             directory.extend(without_excluded(
                 self.seen.values().cloned().collect(),
                 &self.excluded,
             ));
-            if let Some(invite) = email_invite_pick(&query, &found, &self.chips, &directory, demo) {
+            if let Some(invite) = email_invite_pick(&query, &remote, &self.chips, &directory, demo)
+            {
                 found.push(invite);
             }
         }
