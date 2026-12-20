@@ -270,7 +270,9 @@ fn is_invite_address(query: &str) -> bool {
     {
         return false;
     }
-    if !local.chars().all(|c| c.is_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c))
+    if !local
+        .chars()
+        .all(|c| c.is_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c))
         || !domain.split('.').all(|label| {
             !label.starts_with('-')
                 && !label.ends_with('-')
@@ -377,10 +379,35 @@ pub fn email_invite_pick(
     if !is_invite_address(email) {
         return None;
     }
-    if results.iter().any(|pick| {
-        known_mail(pick, demo).is_some_and(|mail| mail.eq_ignore_ascii_case(email))
-    }) || chosen_covers_email(email, chosen, directory, demo)
+    if results
+        .iter()
+        .any(|pick| known_mail(pick, demo).is_some_and(|mail| mail.eq_ignore_ascii_case(email)))
+        || chosen_covers_email(email, chosen, directory, demo)
     {
+        return None;
+    }
+    Some(Pick {
+        user_id: format!("{EMAIL_INVITE_PREFIX}{email}"),
+        name: email.to_owned(),
+        mail: Some(email.to_owned()),
+        aliases: Vec::new(),
+        organization: None,
+    })
+}
+
+fn extra_addresses(primary: Option<&str>, others: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut aliases = Vec::new();
+    for address in others {
+        if address.is_empty() {
+            continue;
+        }
+        if primary.is_some_and(|mail| mail.eq_ignore_ascii_case(&address)) {
+            continue;
+        }
+        if aliases
+            .iter()
+            .any(|known: &String| known.eq_ignore_ascii_case(&address))
+        {
             continue;
         }
         aliases.push(address);
@@ -683,11 +710,17 @@ impl NewChatDraft {
                 self.seen.values().cloned().collect(),
                 &self.excluded,
             ));
-            let deliverable: Vec<_> = found.iter().cloned().map(|mut pick| {
-                fill_pick_from_lookup(&mut pick, &remote, demo);
-                pick
-            }).collect();
-            if let Some(invite) = email_invite_pick(&query, &deliverable, &self.chips, &directory, demo) {
+            let deliverable: Vec<_> = found
+                .iter()
+                .cloned()
+                .map(|mut pick| {
+                    fill_pick_from_lookup(&mut pick, &remote, demo);
+                    pick
+                })
+                .collect();
+            if let Some(invite) =
+                email_invite_pick(&query, &deliverable, &self.chips, &directory, demo)
+            {
                 found.insert(0, invite);
                 found.truncate(RESULT_LIMIT);
             }
