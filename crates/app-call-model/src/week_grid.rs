@@ -365,6 +365,13 @@ pub fn is_effective_all_day(event: &CalendarEvent, offset: FixedOffset) -> bool 
         && end.time() >= NaiveTime::from_hms_opt(23, 59, 0).unwrap()
 }
 
+/// A timed event of 24 hours or more. The week and month grids draw it as one bar across its
+/// days in the all-day row, as Outlook does, instead of a block per day. It keeps its times:
+/// unlike [`is_effective_all_day`], the event dialog and the agenda still show them.
+fn lasts_a_day_or_longer(event: &CalendarEvent) -> bool {
+    !event.all_day && event.end - event.start >= Duration::hours(24)
+}
+
 pub fn all_day_dates(event: &CalendarEvent, offset: FixedOffset) -> (NaiveDate, NaiveDate) {
     let (start, end) = if event.all_day {
         let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
@@ -409,7 +416,7 @@ pub fn week_days(
                 if event.end <= day_start || event.start >= day_end {
                     continue;
                 }
-                if is_effective_all_day(event, offset) {
+                if is_effective_all_day(event, offset) || lasts_a_day_or_longer(event) {
                     all_day.push(index);
                     continue;
                 }
@@ -849,6 +856,42 @@ mod tests {
         assert!(days.iter().all(|day| day.blocks.is_empty()));
         assert_eq!(days[0].all_day, [0]);
         assert_eq!(days[3].all_day, [0]);
+    }
+
+    #[test]
+    fn a_timed_event_of_a_day_or_longer_is_one_bar_across_its_days() {
+        // Monday 14:00 → Wednesday 10:00, not all-day.
+        let trip = event(14, 0, 44 * 60);
+        let days = week_days(std::slice::from_ref(&trip), &run(nov(9), 5), utc());
+        let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+        assert_eq!(covered, [1, 1, 1, 0, 0]);
+        assert!(days.iter().all(|day| day.blocks.is_empty()));
+        let bars = all_day_bars(&days);
+        let spans: Vec<_> = bars.iter().map(|bar| (bar.first, bar.last)).collect();
+        assert_eq!(spans, [(0, 2)]);
+        // It keeps its times: only its place in the grid changes.
+        assert!(!is_effective_all_day(&trip, utc()));
+    }
+
+    #[test]
+    fn a_timed_event_shorter_than_a_day_keeps_a_block_per_day() {
+        let overnight = event(22, 0, 4 * 60);
+        let almost_a_day = event(9, 0, 24 * 60 - 1);
+        let days = week_days(&[overnight, almost_a_day], &run(nov(9), 2), utc());
+        assert!(days.iter().all(|day| day.all_day.is_empty()));
+        let blocks: Vec<Vec<_>> = days
+            .iter()
+            .map(|day| day.blocks.iter().map(|block| block.event_index).collect())
+            .collect();
+        assert_eq!(blocks, [vec![1, 0], vec![1, 0]]);
+    }
+
+    #[test]
+    fn a_timed_event_of_exactly_a_day_is_a_bar() {
+        let day_long = event(9, 0, 24 * 60);
+        let days = week_days(std::slice::from_ref(&day_long), &run(nov(9), 3), utc());
+        let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+        assert_eq!(covered, [1, 1, 0]);
     }
 
     #[test]
