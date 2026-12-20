@@ -578,14 +578,18 @@ fn render_list(
             } else {
                 BULLETS[depth.min(BULLETS.len() - 1)].to_owned()
             };
+            let rtl = item.first().is_some_and(Block::starts_rtl);
             h_flex()
                 .w_full()
                 .items_start()
+                .when(rtl, |row| row.flex_row_reverse())
                 .child(
                     div()
                         .flex_none()
                         .w(px(marker_width))
-                        .when(ordered, |marker| marker.pr(px(4.)).text_right())
+                        .when(rtl && !ordered, |marker| marker.text_right())
+                        .when(rtl && ordered, |marker| marker.pl(px(4.)))
+                        .when(!rtl && ordered, |marker| marker.pr(px(4.)).text_right())
                         .text_color(marker_color)
                         .child(marker),
                 )
@@ -924,6 +928,9 @@ fn is_word_char(c: char) -> bool {
         || matches!(c, '\u{1E00}'..='\u{1EFF}')
         || matches!(c, '\u{0300}'..='\u{036F}')
         || matches!(c, '\u{0980}'..='\u{09FF}')
+        || matches!(c, '\u{0590}'..='\u{08FF}')
+        || matches!(c, '\u{FB1D}'..='\u{FDFF}')
+        || matches!(c, '\u{FE70}'..='\u{FEFC}')
         || matches!(
             c,
             '-' | '_'
@@ -1336,6 +1343,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
                     theme::text(),
                 ),
             )
+            .right_to_left(inline.starts_rtl())
             .links(inline.links())
             .font_overrides(font_overrides)
             .pills(pills)

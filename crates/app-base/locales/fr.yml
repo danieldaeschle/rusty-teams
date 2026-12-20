@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Jeu de couleurs
     color_scheme_detail: Les couleurs de Rusty Teams
+    color_scheme_detail_custom: "Les couleurs de Rusty Teams. Ajoutez vos propres schémas sous forme de fichiers .toml dans %{path}"
     theme: Thème
     theme_detail: Le thème de Teams
+    theme_detail_locked_light: Ce jeu de couleurs est toujours clair. Le contraste élevé s’applique toujours
+    theme_detail_locked_dark: Ce jeu de couleurs est toujours sombre. Le contraste élevé s’applique toujours
     theme_follow_os: "Suivre le thème du système d'exploitation"
     theme_light: Clair
     theme_dark: Sombre
     theme_high_contrast: Contraste élevé
+    font: Police
+    font_detail: Police de Rusty Teams
+    font_teams: Police Teams
+    font_system: Police système
     language:
       title: Langue
       detail: Langue de Rusty Teams et de l'interface
@@ -1289,6 +1296,11 @@ status:
   clear_after: "Effacer le message d'état après"
   show_when_messaged: Afficher quand des personnes m'écrivent
   clear_message: Effacer le message
+downloads:
+  title: "Téléchargements"
+  empty: "Les fichiers des chats et des canaux que vous téléchargez apparaissent ici."
+  show_in_folder: "Afficher dans le dossier"
+  failed: "Échec de l’enregistrement : %{reason}"
 status_menu:
   guest_org: "%{name} (Invité)"
   org_sign_in: Un problème est survenu avec cette organisation. Changez de compte pour en savoir plus.
@@ -1804,7 +1816,10 @@ composer:
     style_heading_2: "Titre 2"
     style_heading_3: "Titre 3"
   mention:
+    add_someone: "Ajouter quelqu'un à la conversation"
     channel: "Canal"
+    everyone: "Avertir tous les membres de la conversation"
+    suggestions: "Suggestions"
     tag: "Balise"
     team: "Équipe"
   plus:
@@ -2329,6 +2344,7 @@ attachments:
   limit_one: "%{max} pièces jointes maximum par message. 1 fichier n'a pas été ajouté."
   loading_image: "Chargement de l'image"
   not_shared: "Votre organisation n'autorise pas le partage avec cette conversation. Les personnes concernées devront peut-être demander l'accès."
+  files_external: Impossible d'envoyer des fichiers dans les conversations avec des personnes extérieures à votre organisation.
   read_failed: "Impossible de lire %{name}."
   reading: "Lecture…"
   sent_as_file: "%{size}, envoyé en tant que fichier"

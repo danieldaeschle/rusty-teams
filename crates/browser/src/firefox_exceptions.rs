@@ -43,8 +43,19 @@ fn app_origins(start_urls: &[String]) -> Vec<String> {
             continue;
         }
         for origin in app.origins() {
+            if origin.ends_with(".microsoft.us")
+                && !start_urls.iter().any(|url| {
+                    url::Url::parse(url).ok().is_some_and(|parsed| {
+                        parsed.scheme() == "https"
+                            && parsed.port().is_none()
+                            && parsed.host_str() == origin.strip_prefix("https://")
+                    })
+                })
+            {
+                continue;
+            }
             origins.push((*origin).to_owned());
-            if app == App::Teams {
+            if app == App::Teams && !origin.ends_with(".microsoft.us") {
                 origins.push(format!("{origin}{MCAS_SUFFIX}"));
             }
         }

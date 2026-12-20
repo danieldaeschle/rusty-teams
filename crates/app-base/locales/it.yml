@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Combinazione di colori
     color_scheme_detail: I colori da usare per Rusty Teams
+    color_scheme_detail_custom: "I colori da usare per Rusty Teams. Aggiungi i tuoi come file .toml in %{path}"
     theme: Tema
     theme_detail: Il tema da usare per Teams
+    theme_detail_locked_light: Questa combinazione di colori è sempre chiara. Il contrasto elevato resta attivo
+    theme_detail_locked_dark: Questa combinazione di colori è sempre scura. Il contrasto elevato resta attivo
     theme_follow_os: Segui il tema del sistema operativo
     theme_light: Chiaro
     theme_dark: Scuro
     theme_high_contrast: Contrasto elevato
+    font: Carattere
+    font_detail: Carattere di Rusty Teams
+    font_teams: Carattere Teams
+    font_system: Carattere di sistema
     language:
       title: Lingua
       detail: Lingua di Rusty Teams e dei controlli
@@ -1289,6 +1296,11 @@ status:
   clear_after: Cancella messaggio di stato dopo
   show_when_messaged: Mostra quando le persone mi inviano messaggi
   clear_message: Cancella messaggio
+downloads:
+  title: "Download"
+  empty: "I file delle chat e dei canali che scarichi vengono visualizzati qui."
+  show_in_folder: "Mostra nella cartella"
+  failed: "Salvataggio non riuscito: %{reason}"
 status_menu:
   guest_org: "%{name} (Ospite)"
   org_sign_in: Si è verificato un problema con questa organizzazione. Passa a questo account per saperne di più.
@@ -1804,7 +1816,10 @@ composer:
     style_heading_2: Titolo 2
     style_heading_3: Titolo 3
   mention:
+    add_someone: Aggiungi qualcuno alla chat
     channel: Canale
+    everyone: Notifica tutti nella chat
+    suggestions: Suggerimenti
     tag: Tag
     team: Team
   plus:
@@ -2329,6 +2344,7 @@ attachments:
   limit_one: "Fino a %{max} allegati per messaggio. 1 file non è stato aggiunto."
   loading_image: "Caricamento dell'immagine"
   not_shared: "La tua organizzazione non consente la condivisione con questa chat. Gli altri partecipanti potrebbero dover richiedere l'accesso."
+  files_external: "Non è possibile inviare file nelle chat con persone esterne alla tua organizzazione."
   read_failed: "Impossibile leggere %{name}."
   reading: Lettura in corso...
   sent_as_file: "%{size}, inviato come file"

@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
+    color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
     theme: Design
     theme_detail: Das Design für Teams
+    theme_detail_locked_light: Dieses Farbschema ist immer hell. Hoher Kontrast gilt weiterhin
+    theme_detail_locked_dark: Dieses Farbschema ist immer dunkel. Hoher Kontrast gilt weiterhin
     theme_follow_os: Systemdesign folgen
     theme_light: Hell
     theme_dark: Dunkel
     theme_high_contrast: Hoher Kontrast
+    font: Schriftart
+    font_detail: Schriftart für Rusty Teams
+    font_teams: Teams-Schrift
+    font_system: Systemschrift
     language:
       title: Sprache
       detail: Sprache für Rusty Teams und Steuerelemente
@@ -1289,6 +1296,11 @@ status:
   clear_after: Statusnachricht löschen nach
   show_when_messaged: Anzeigen, wenn mir jemand schreibt
   clear_message: Nachricht löschen
+downloads:
+  title: "Downloads"
+  empty: "Dateien aus Chats und Kanälen, die Sie herunterladen, werden hier angezeigt."
+  show_in_folder: "Im Ordner anzeigen"
+  failed: "Speichern fehlgeschlagen: %{reason}"
 status_menu:
   guest_org: "%{name} (Gast)"
   org_sign_in: Bei dieser Organisation ist ein Problem aufgetreten. Wechseln Sie zu dieser Organisation, um weitere Informationen zu erhalten.
@@ -1804,7 +1816,10 @@ composer:
     style_heading_2: "Überschrift 2"
     style_heading_3: "Überschrift 3"
   mention:
+    add_someone: "Jemanden zum Chat hinzufügen"
     channel: "Kanal"
+    everyone: "Alle im Chat benachrichtigen"
+    suggestions: "Vorschläge"
     tag: "Tag"
     team: "Team"
   plus:
@@ -2329,6 +2344,7 @@ attachments:
   limit_one: "Maximal %{max} Anhänge pro Nachricht. 1 Datei wurde nicht hinzugefügt."
   loading_image: "Bild wird geladen"
   not_shared: "Ihre Organisation erlaubt das Teilen mit diesem Chat nicht. Möglicherweise müssen die Personen Zugriff anfordern."
+  files_external: "Dateien können nicht in Chats mit Personen ausserhalb Ihrer Organisation gesendet werden."
   read_failed: "%{name} konnte nicht gelesen werden."
   reading: "Wird gelesen ..."
   sent_as_file: "%{size}, als Datei gesendet"

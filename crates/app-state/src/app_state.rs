@@ -96,6 +96,8 @@ pub enum AppEvent {
     Scheduled,
     Pins(String),
     Saved,
+    /// Download entries or their progress changed.
+    Downloads,
     CallHistory,
     Translation,
     Spellcheck,
@@ -245,6 +247,11 @@ pub struct AppState {
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub saved: SavedSet,
+    pub downloads: app_base::downloads::Downloads,
+    /// Whether the saved history snapshot was read successfully and may be overwritten.
+    pub(crate) downloads_history_loaded: bool,
+    pub(crate) download_requests:
+        HashMap<crate::downloads::DownloadKey, crate::download_actions::DownloadRequest>,
     pub call_history: Vec<teams_core::CallLogEntry>,
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
     pub calendar_event_peek_request: Option<chatsvc::CalendarEvent>,
@@ -273,12 +280,15 @@ pub struct AppState {
     pub profile_request: Option<ProfileRequest>,
     pub call: Option<ActiveCall>,
     pub held_call: Option<ActiveCall>,
+    pub(crate) meeting_switch: Option<crate::call::meeting_switch::MeetingSwitch>,
     pub call_end: Option<crate::call::end_screen::CallEndScreen>,
     pub call_media: Option<Entity<CallMedia>>,
     /// Told only when the lit segments of the mic level row change; only that
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    #[cfg(test)]
+    pub(crate) next_demo_call: Option<calling::CallHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -308,6 +318,8 @@ pub struct AppState {
     pub call_effects: calling::CameraEffects,
     pub meet_now_pending: bool,
     pub prejoin: Option<crate::call::PendingJoin>,
+    pub(crate) preview_capture: std::cell::RefCell<crate::call::preview::PreviewCapture>,
+    pub(crate) camera_starting: std::cell::Cell<Option<u64>>,
     pub prejoin_count: u64,
     pub join_options: crate::call::JoinOptions,
     pub rsvp_send_response: bool,
@@ -322,6 +334,8 @@ pub struct AppState {
     pub calendar_expanded_groups: Vec<String>,
     /// Mailbox time zone name, written back unchanged with the work hours.
     pub mailbox_time_zone: Option<String>,
+    /// Outlook's "Shorten duration for all events", applied to meetings made from the grid.
+    pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
@@ -522,6 +536,9 @@ impl AppState {
             scheduled: Vec::new(),
             scheduled_polling: false,
             saved: SavedSet::default(),
+            downloads: Default::default(),
+            downloads_history_loaded: false,
+            download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
             calendar_event_peek_request: None,
@@ -548,9 +565,12 @@ impl AppState {
             call: None,
             call_end: None,
             held_call: None,
+            meeting_switch: None,
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            #[cfg(test)]
+            next_demo_call: None,
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
@@ -578,6 +598,8 @@ impl AppState {
             call_effects: calling::CameraEffects::default(),
             meet_now_pending: false,
             prejoin: None,
+            preview_capture: Default::default(),
+            camera_starting: Default::default(),
             prejoin_count: 0,
             join_options: crate::call::JoinOptions::default(),
             rsvp_send_response: true,
@@ -591,6 +613,7 @@ impl AppState {
             calendar_mini_month: None,
             calendar_expanded_groups: Vec::new(),
             mailbox_time_zone: None,
+            shorten_events: Default::default(),
             category_presets: if mode.demo {
                 crate::call::week::demo_category_presets()
             } else {
@@ -614,6 +637,10 @@ impl AppState {
             section_changes: crate::section_actions::SectionChanges::default(),
         };
         state.local_previews = load_local_previews(&state.store);
+        let (downloads, downloads_history_loaded) =
+            crate::download_actions::load_saved_downloads(&state.store);
+        state.downloads = downloads;
+        state.downloads_history_loaded = downloads_history_loaded;
         state.followed_presence = crate::presence_follow::load_followed(&state.store);
         state.collapsed = state.load_collapsed();
         state.call_share_sound = crate::call::load_share_sound(&state.store);
@@ -2081,6 +2108,7 @@ impl AppState {
                 }
                 self.run_pending_calendar_load(cx);
                 self.load_work_hours(cx);
+                self.load_shorten_events(cx);
                 self.load_categories(cx);
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);

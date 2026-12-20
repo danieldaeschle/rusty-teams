@@ -99,6 +99,10 @@ pub(super) async fn promote_escalation(
         );
         s.deferred_changes.clear();
         s.negotiator.server_escalation_done();
+        if s.is_meeting && s.local_hold {
+            // Confirm the latest request on the replacement leg.
+            s.meeting_hold.on_new_peer();
+        }
         // New mixer leg starts sequence numbers from 1 and has not heard our send capabilities yet.
         s.send_requests = RequestFilter::default();
         s.send_capabilities = SendCapabilityReporter::default();
@@ -144,6 +148,7 @@ pub(super) async fn promote_escalation(
             remember_call_leg(live, Some(&url));
         }
         if let Some(track) = pending.remote_audio {
+            track.set_enabled(s.playout_enabled());
             s.remote_audio = Some(track.clone());
             if options.record_remote {
                 tokio::spawn(record_track(track, recording.clone(), options.tone_hz));
@@ -165,7 +170,7 @@ pub(super) async fn promote_escalation(
         }
         // A microphone that is not live yet starts in `settle_microphone`, with this new peer.
         if s.remote_audio.is_some()
-            && !s.audio_disabled
+            && s.playout_enabled()
             && (s.software_audio.is_some() || !s.mic.pending())
         {
             sync_software_audio(
@@ -551,7 +556,7 @@ pub(super) async fn on_callback(
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
                 let applied = if matches!(pending.change, Change::Hold { .. } | Change::Resume)
-                    || (pending.change == Change::IceRestart && s.local_hold)
+                    || (pending.change == Change::IceRestart && s.signaling_hold())
                 {
                     apply_hold_answer(
                         &s.current.peer,
@@ -593,6 +598,14 @@ pub(super) async fn on_callback(
                                 .await;
                         }
                         match pending.change {
+                            Change::Hold { .. } | Change::Resume if s.is_meeting => {
+                                let held = matches!(pending.change, Change::Hold { .. });
+                                if s.meeting_hold.answered(held) && !control.switch_hold_waits() {
+                                    commands::set_meeting_media_hold(
+                                        s, false, options, live, control, timeline,
+                                    );
+                                }
+                            }
                             Change::Hold { .. } | Change::Resume => {
                                 s.local_hold = matches!(pending.change, Change::Hold { .. });
                                 // A mute that came while the answer was on its way counts.
@@ -651,7 +664,9 @@ pub(super) async fn on_callback(
                     Err(error) => {
                         timeline.record("same-peer answer rejected", error.to_string());
                         rollback_offer(&s.current.peer).await;
-                        undo_change(pending.change, &mut s.local_video, control);
+                        if !s.is_meeting || !s.meeting_hold.answer_missing(&pending.change) {
+                            undo_change(pending.change, &mut s.local_video, control);
+                        }
                     }
                 }
             }
@@ -753,6 +768,11 @@ pub(super) async fn on_callback(
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
                 s.negotiator.same_peer_offer_failed();
+                if s.is_meeting {
+                    // A late answer can arrive even after the resend timer fires.
+                    // Rejecting the resend says nothing about the original offer.
+                    s.meeting_hold.rolled_back_for_glare(&pending.change);
+                }
                 s.glare_resend = Some(
                     pending
                         .rollback_for_glare(
@@ -780,6 +800,7 @@ pub(super) async fn on_callback(
                         rollback_offer(&s.current.peer).await;
                         defer_to_new_peer(
                             pending.change,
+                            s.is_meeting.then_some(&mut s.meeting_hold),
                             &mut s.deferred_changes,
                             &mut s.local_video,
                             control,
@@ -788,6 +809,7 @@ pub(super) async fn on_callback(
                     if let Some(resend) = s.glare_resend.take() {
                         defer_to_new_peer(
                             resend.change,
+                            s.is_meeting.then_some(&mut s.meeting_hold),
                             &mut s.deferred_changes,
                             &mut s.local_video,
                             control,
@@ -801,6 +823,7 @@ pub(super) async fn on_callback(
                         options,
                         outgoing_track(s.software_audio.as_ref(), &s.track),
                         &renegotiation.sdp,
+                        s.is_meeting && s.signaling_hold(),
                         s.local_video.camera_on(),
                         s.local_video.camera_on().then_some(&camera_track),
                         s.local_video.share_live().then_some(&share_track),
@@ -817,6 +840,7 @@ pub(super) async fn on_callback(
                                 &renegotiation.links,
                                 &answered,
                                 &s.media_leg_id,
+                                s.local_video.share_live() && !s.local_hold,
                             )
                             .await;
                             if let Some(replaced) = s.next.take() {
@@ -902,7 +926,7 @@ pub(super) async fn on_callback(
                         gathered,
                         keep_slots,
                         keep_slots,
-                        s.local_hold,
+                        s.signaling_hold(),
                     )
                     .await
                     {
@@ -922,6 +946,7 @@ pub(super) async fn on_callback(
                                 &renegotiation.links,
                                 &answered,
                                 &s.media_leg_id,
+                                s.local_video.share_live() && !s.local_hold,
                             )
                             .await;
                             if let Ok((extra, keys)) = &sent {
@@ -1015,7 +1040,7 @@ pub(super) async fn on_callback(
                                 }
                             }
                             let held = is_hold(&renegotiation.sdp).unwrap_or(false);
-                            if held != s.remote_hold {
+                            if !s.is_meeting && held != s.remote_hold {
                                 s.remote_hold = held;
                                 control.send(CallUpdate::Hold(HoldState::from_flags(
                                     s.local_hold,
@@ -1075,6 +1100,11 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
+            let server_muted_before = s.muted
+                && s.roster
+                    .members()
+                    .iter()
+                    .any(|member| member.mri == s.own_mri && member.server_muted);
             if !snapshot && let Some(detail) = recovery.roster_push(&s.roster, &body) {
                 timeline.record("callback recovery", detail);
                 inner.record_recovery(detail);
@@ -1102,6 +1132,10 @@ pub(super) async fn on_callback(
                 {
                     silence_for_server_mute(audio, s.software_audio.as_ref(), control);
                     s.muted = true;
+                } else if s.muted && own_server_muted && !server_muted_before {
+                    // An organizer mute supersedes the system switch even if
+                    // the microphone is already silent in a parked meeting.
+                    control.send(CallUpdate::Muted(true));
                 }
                 if s.is_echo
                     && s.echo_watch
@@ -1670,8 +1704,9 @@ pub(super) async fn on_peer_event(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving");
+            remote_track.set_enabled(s.playout_enabled());
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
-            if !had_far_end && s.software_audio.is_some() {
+            if !had_far_end && s.software_audio.is_some() && s.playout_enabled() {
                 sync_software_audio(
                     &s.factory,
                     options,
@@ -1919,6 +1954,7 @@ pub(super) async fn on_next_peer(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving (new peer)");
+            remote_track.set_enabled(s.playout_enabled());
             if let Some(pending) = s.next.as_mut() {
                 pending.remote_audio = Some(remote_track);
             }

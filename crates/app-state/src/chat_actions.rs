@@ -464,6 +464,22 @@ impl AppState {
         self.start_new_chat(cx);
     }
 
+    /// Teams offers no file attachments in a chat with people from another organization.
+    pub fn chat_has_external_member(&self, chat_id: &str) -> bool {
+        self.sidebar
+            .chats
+            .iter()
+            .find(|chat| chat.id == chat_id)
+            .is_some_and(|chat| {
+                chat.members.iter().any(|member| {
+                    member
+                        .user_id
+                        .as_deref()
+                        .is_some_and(|user_id| self.directory.is_external(user_id))
+                })
+            })
+    }
+
     pub(crate) fn chat_record(&self, chat_id: &str) -> Option<ChatRecord> {
         self.sidebar
             .chats
@@ -626,6 +642,33 @@ mod tests {
             )
             .unwrap();
         teams_core::prepare_group_picture(&bytes).unwrap()
+    }
+
+    #[test]
+    fn a_chat_with_someone_from_another_organization_is_external() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        let member = |user_id: &str| store::MemberRecord {
+            user_id: Some(user_id.into()),
+            display_name: user_id.into(),
+        };
+        state.sidebar.chats = vec![
+            ChatRecord {
+                members: vec![member("me"), member("ann")],
+                ..chat("mixed", "meeting")
+            },
+            ChatRecord {
+                members: vec![member("me"), member("bob")],
+                ..chat("own", "group")
+            },
+        ];
+        state
+            .directory
+            .external
+            .insert("ann".into(), Some("Other Corp".into()));
+        assert!(state.chat_has_external_member("mixed"));
+        assert!(!state.chat_has_external_member("own"));
+        assert!(!state.chat_has_external_member("unknown"));
     }
 
     #[gpui_kit::test]

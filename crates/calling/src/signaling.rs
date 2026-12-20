@@ -27,7 +27,10 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const TEAMS_HOSTS: [HostRule; 1] = [HostRule::Domain("teams.microsoft.com")];
+const TEAMS_HOSTS: [HostRule; 2] = [
+    HostRule::Domain("teams.microsoft.com"),
+    HostRule::Domain("teams.microsoft.us"),
+];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";
@@ -62,7 +65,6 @@ const CALL_LINK_NAMES: [&str; 5] = [
     "redirection",
     "end",
 ];
-const AUDIO_MODALITIES: [&str; 1] = ["Audio"];
 pub(crate) const MEETING_MESSAGE_ID: &str = "0";
 const RAISE_HANDS: &str = "raiseHands";
 const CANCEL_CODE: i64 = 487;
@@ -218,6 +220,15 @@ fn success_line(status: u16, traced: bool) -> Option<String> {
     (!traced).then(|| format!("HTTP {status}"))
 }
 
+fn delivery_uncertain(response: &Result<ApiResponse>) -> bool {
+    match response {
+        // Native HTTP reports a transport failure as status zero.
+        Ok(response) => matches!(response.status, 0 | 408 | 500..=599),
+        Err(Error::Session(session::Error::WriteInterrupted(_))) => true,
+        Err(_) => false,
+    }
+}
+
 /// Status plus a short body excerpt for the timeline and `Error::Signaling`.
 pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
     let reason: String = body.chars().take(FAILURE_BODY_CHARS).collect();
@@ -340,18 +351,36 @@ impl Signaling {
         &self,
         session: &Session,
         label: &str,
+        request: Request,
+        trace: Option<&RequestTrace>,
+    ) -> Result<ApiResponse> {
+        let response = self.exchange_raw(session, request, trace).await?;
+        self.check_response(label, response, trace.is_some())
+    }
+
+    async fn exchange_raw(
+        &self,
+        session: &Session,
         mut request: Request,
         trace: Option<&RequestTrace>,
     ) -> Result<ApiResponse> {
         request.url = routed_url(&request.url)?;
         let requests = [request];
-        let response = match trace {
+        Ok(match trace {
             Some(trace) => session.batch_traced(&requests, &ic3_scope(), trace).await?,
             None => session.batch(&requests, &ic3_scope()).await?,
         }
-        .remove(0);
+        .remove(0))
+    }
+
+    fn check_response(
+        &self,
+        label: &str,
+        response: ApiResponse,
+        traced: bool,
+    ) -> Result<ApiResponse> {
         if response.is_success() {
-            if let Some(line) = success_line(response.status, trace.is_some()) {
+            if let Some(line) = success_line(response.status, traced) {
                 self.timeline.record(label, line);
             }
             return Ok(response);
@@ -359,6 +388,20 @@ impl Signaling {
         let detail = signaling_failure_detail(response.status, &response.body.to_string());
         self.timeline.record(label, detail.clone());
         Err(Error::Signaling(format!("{label} answered {detail}")))
+    }
+
+    /// A lost HTTP response does not cancel the offer. Its tagged answer
+    /// or rejection can still arrive through the callback channel.
+    pub(crate) async fn post_meeting_offer(&self, url: &str, body: Value) -> Result<()> {
+        let label = "POST mediaRenegotiation (same peer)";
+        let request = self.request(Method::Post, url, Some(body));
+        let response = self.exchange_raw(&self.session, request, None).await;
+        if delivery_uncertain(&response) {
+            self.timeline
+                .record(label, "delivery uncertain, awaiting callback");
+            return Ok(());
+        }
+        self.check_response(label, response?, false).map(|_| ())
     }
 
     async fn send(
@@ -1405,10 +1448,21 @@ pub fn escalation_answer_body(
     callbacks: &CallbackLinks,
     answer_sdp: &str,
     media_leg_id: &str,
+    sharing: bool,
 ) -> Value {
+    // A mixer re-offer during hold must not advertise Audio alongside an
+    // answer with every media direction inactive. Otherwise, like the Teams web
+    // client, a media answer says we view screen shares, or that we share while
+    // our own share runs. Without `ScreenViewer` the mixer accepts a screen
+    // source request but forwards no screen video.
+    let modalities = if crate::hold::is_hold(answer_sdp).unwrap_or(false) {
+        Vec::new()
+    } else {
+        crate::hold::offer_modalities(false, sharing)
+    };
     json!({
         "mediaAnswer": {
-            "callModalities": AUDIO_MODALITIES,
+            "callModalities": modalities,
             "sender": from.wire(),
             "links": {"mediaAcknowledgement": callbacks.call("mediaAcknowledgement")},
             "clientContentForMediaController": media_controller_links(callbacks),
@@ -1666,7 +1720,9 @@ pub async fn find_echo_bot_thread(
         format!("19:{self_object_id}_{bot_id}@unq.gbl.spaces"),
         format!("19:{bot_id}_{self_object_id}@unq.gbl.spaces"),
     ] {
-        let url = chatsvc::conversations::thread_url(CHATSVC_REGION, &thread_id);
+        let url = chatsvc::endpoints::resolve(session).await.rewrite_url(
+            &chatsvc::conversations::thread_url(CHATSVC_REGION, &thread_id),
+        );
         let response = session
             .batch(&[Request::get(url)], &ic3_scope())
             .await?
@@ -1704,6 +1760,30 @@ pub async fn ensure_echo_bot_thread(session: &Session, self_object_id: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_meeting_offers_wait_for_a_callback_but_rejections_do_not() {
+        let response = |status| {
+            Ok(ApiResponse {
+                status,
+                body: Value::Null,
+                retry_after: None,
+            })
+        };
+        for status in [0, 408, 502, 504] {
+            assert!(delivery_uncertain(&response(status)));
+        }
+        let interrupted = session::Error::WriteInterrupted("connection lost".into());
+        assert!(delivery_uncertain(&Err(Error::Session(interrupted))));
+        let before_dispatch = session::Error::Cdp("websocket connect failed".into());
+        assert!(!delivery_uncertain(&Err(Error::Session(before_dispatch))));
+        for status in [200, 400, 403, 409] {
+            assert!(!delivery_uncertain(&response(status)));
+        }
+        assert!(!delivery_uncertain(&Err(Error::Session(
+            session::Error::NoAppTab
+        ))));
+    }
 
     #[test]
     fn only_an_untraced_success_writes_a_plain_status_line() {
@@ -2335,12 +2415,43 @@ mod tests {
                 .unwrap()
                 .ends_with("/call/rejection/")
         );
-        let answer = escalation_answer_body(&from, &callbacks, "v=0\r\n", "AB");
+        let active = "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\n";
+        let answer = escalation_answer_body(&from, &callbacks, active, "AB", false);
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenViewer"])
+        );
+        let held = escalation_answer_body(
+            &from,
+            &callbacks,
+            &crate::hold::all_inactive(active),
+            "AB",
+            false,
+        );
+        assert_eq!(held["mediaAnswer"]["callModalities"], json!([]));
         assert!(
             answer["mediaAnswer"]["links"]["mediaAcknowledgement"]
                 .as_str()
                 .unwrap()
                 .ends_with("/call/mediaAcknowledgement/")
+        );
+    }
+
+    #[test]
+    fn an_escalation_answer_says_it_views_screen_shares() {
+        let answer = escalation_answer_body(&from(), &callbacks(), "v=0\r\n", "AB", false);
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenViewer"])
+        );
+    }
+
+    #[test]
+    fn an_escalation_answer_while_we_share_says_it_shares() {
+        let answer = escalation_answer_body(&from(), &callbacks(), "v=0\r\n", "AB", true);
+        assert_eq!(
+            answer["mediaAnswer"]["callModalities"],
+            json!(["Audio", "ScreenSharer"])
         );
     }
 

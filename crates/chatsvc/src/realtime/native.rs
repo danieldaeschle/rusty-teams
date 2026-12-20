@@ -19,7 +19,6 @@ use super::host::ic3_scope;
 use super::liveness::Liveness;
 use super::runner::CallbackPipes;
 
-const REGISTRAR: &str = "https://teams.cloud.microsoft/registrar/prod/V2/registrations";
 const UI_VERSION: &str = "1415/26091712213";
 const CLIENT_VERSION: &str = "2026.36.01.1";
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -330,6 +329,7 @@ pub(super) struct NativeTrouter {
     pub session: Session,
     pub config: RealtimeConfig,
     pub host: String,
+    registrar: String,
     pub output: mpsc::UnboundedSender<RealtimeEvent>,
     pub callbacks: CallbackPipes,
     pub activity: watch::Receiver<bool>,
@@ -366,6 +366,7 @@ impl NativeTrouter {
         session: Session,
         config: RealtimeConfig,
         host: String,
+        registrar: String,
         output: mpsc::UnboundedSender<RealtimeEvent>,
         callbacks: CallbackPipes,
         activity: watch::Receiver<bool>,
@@ -377,6 +378,7 @@ impl NativeTrouter {
             session,
             config,
             host,
+            registrar,
             output,
             callbacks,
             activity,
@@ -463,6 +465,18 @@ impl NativeTrouter {
     }
 
     async fn connect(&mut self) -> Result<Connection, ConnectStop> {
+        if self.registered_at.is_none()
+            && self.retry > 0
+            && self.config.discover_host
+            && let Ok((host, registrar)) = timeout(
+                CONNECT_TIMEOUT,
+                super::host::resolve(&self.session, &self.config),
+            )
+            .await
+        {
+            self.host = host;
+            self.registrar = registrar;
+        }
         let token = match self.token().await {
             Ok(token) => token,
             Err(error) => {
@@ -791,7 +805,7 @@ impl NativeTrouter {
         }
         let mut request = Request::with_body(
             Method::Post,
-            REGISTRAR,
+            self.registrar.clone(),
             registration_body(self.config.ringable, &self.endpoint_id, &self.surl),
         );
         request.headers.extend([
@@ -820,7 +834,7 @@ impl NativeTrouter {
         if self.registered_at.is_none() {
             return;
         }
-        let mut request = Request::get(format!("{REGISTRAR}/{}", self.endpoint_id));
+        let mut request = Request::get(format!("{}/{}", self.registrar, self.endpoint_id));
         request.method = Method::Delete;
         request
             .headers
@@ -953,6 +967,7 @@ mod tests {
                 session,
                 RealtimeConfig::default(),
                 address.to_string(),
+                crate::endpoints::ServiceEndpoints::default().registrar,
                 output,
                 CallbackPipes {
                     output: callback_output,

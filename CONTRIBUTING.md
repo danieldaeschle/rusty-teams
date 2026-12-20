@@ -11,6 +11,10 @@ Most of this code is written with AI agents, and that is welcome here. Just say 
 | 3 | Search open pull requests and issues for the same topic. For a feature, open an issue first and wait for the `status: accepted` label. |
 | 4 | Read the notes under [docs/decisions/](docs/decisions/README.md) for the area you touch. |
 
+### Linux: X11
+
+Wayland is the supported Linux session. X11 is a best-effort fallback, not a fully supported target. Before implementing an X11-only fix, ask in the existing issue (or open one) whether the change is in scope. Maintainers may accept targeted fixes for serious problems, such as crashes, on a case-by-case basis. A `wm: x11` label records the affected session; it does not mean an X11-only fix has been accepted.
+
 ## AI use
 
 | Rule | Detail |
@@ -66,7 +70,9 @@ Labels say only what GitHub does not show on its own. Review state (approved, ch
 | `deviation` | The app behaves differently from Teams where [GUARDRAILS.md](GUARDRAILS.md) says it must match | Maintainers |
 | `good first issue`, `help wanted` | A good start for new contributors, or a change we would like someone to pick up | Maintainers |
 | `gate: no visual`, `gate: skip` | PR gate overrides | Maintainers only |
-| `stale` | A PR stayed `status: needs info` for 10 days; it is closed 4 days later | Stale bot |
+| `stale` | A PR has waited on its author for 14 days (merge conflict, failing check or requested changes, and no push or comment from the author). It is closed 14 days later unless the author acts | Stale PR bot |
+| `closed: stale` | A PR the stale PR bot closed. Its code stays: a maintainer can pick it up and finish it | Stale PR bot |
+| `keep open` | The stale PR bot leaves this PR alone | Maintainers |
 | `dependencies` | A dependency update | Dependabot |
 
 Every open issue that a maintainer has triaged has exactly one priority. An issue without one has not been triaged yet. Pull requests carry no priority; they follow their issue. Only maintainers set priorities.

@@ -7,6 +7,7 @@ const COLOR_SCHEME_KEY: &str = "color_scheme";
 const APP_ICON_KEY: &str = "app_icon";
 const THEME_KEY: &str = "theme";
 const ZOOM_KEY: &str = "zoom";
+const FONT_KEY: &str = "font";
 pub const ZOOM_STEPS: [f32; 14] = [
     0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3., 4.,
 ];
@@ -35,6 +36,50 @@ impl AppIcon {
     pub fn png(self) -> &'static [u8] {
         match self {
             AppIcon::RustyTeams => RUSTY_TEAMS_ICON_PNG,
+        }
+    }
+}
+
+/// Which font the UI uses. Linux follows the desktop by default; Windows and macOS
+/// keep the bundled font.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontChoice {
+    /// The bundled Google Sans Flex.
+    Teams,
+    /// The desktop's UI and monospace fonts (Linux).
+    System,
+}
+
+impl Default for FontChoice {
+    fn default() -> Self {
+        if cfg!(target_os = "linux") {
+            FontChoice::System
+        } else {
+            FontChoice::Teams
+        }
+    }
+}
+
+impl FontChoice {
+    pub const ALL: [FontChoice; 2] = [FontChoice::Teams, FontChoice::System];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            FontChoice::Teams => "teams",
+            FontChoice::System => "system",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<FontChoice> {
+        FontChoice::ALL
+            .into_iter()
+            .find(|choice| choice.key() == key)
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            FontChoice::Teams => crate::ui_locale::tr("settings.appearance.font_teams"),
+            FontChoice::System => crate::ui_locale::tr("settings.appearance.font_system"),
         }
     }
 }
@@ -105,18 +150,24 @@ pub struct SystemTheme {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AppearanceSettings {
     pub color_scheme: &'static ColorScheme,
+    /// The saved scheme from a theme file that is not there (yet). It is written back as it was,
+    /// so a file that is late or has a typo does not cost the user the choice.
+    pub pending_scheme: Option<&'static str>,
     pub app_icon: AppIcon,
     pub theme: ThemeChoice,
     pub zoom: f32,
+    pub font: FontChoice,
 }
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
         AppearanceSettings {
             color_scheme: theme::default_scheme(),
+            pending_scheme: None,
             app_icon: AppIcon::default(),
             theme: ThemeChoice::default(),
             zoom: DEFAULT_ZOOM,
+            font: FontChoice::default(),
         }
     }
 }
@@ -188,11 +239,12 @@ pub fn save(store: &Store, settings: &AppearanceSettings) {
 
 fn serialize(settings: &AppearanceSettings) -> String {
     format!(
-        "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}",
-        settings.color_scheme.id,
+        "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{FONT_KEY}={}",
+        settings.pending_scheme.unwrap_or(settings.color_scheme.id),
         settings.app_icon.key(),
         settings.theme.key(),
-        settings.zoom
+        settings.zoom,
+        settings.font.key()
     )
 }
 
@@ -203,6 +255,8 @@ fn parse(text: &str) -> AppearanceSettings {
             Some((COLOR_SCHEME_KEY, value)) => {
                 if let Some(scheme) = theme::scheme_by_id(value) {
                     settings.color_scheme = scheme;
+                } else if theme::custom::is_custom_id(value) {
+                    settings.pending_scheme = Some(Box::leak(value.to_owned().into_boxed_str()));
                 }
             }
             Some((APP_ICON_KEY, value)) => {
@@ -218,6 +272,11 @@ fn parse(text: &str) -> AppearanceSettings {
             Some((ZOOM_KEY, value)) => {
                 if let Ok(zoom) = value.parse::<f32>() {
                     settings.zoom = nearest_zoom_step(zoom);
+                }
+            }
+            Some((FONT_KEY, value)) => {
+                if let Some(choice) = FontChoice::from_key(value) {
+                    settings.font = choice;
                 }
             }
             _ => {}
@@ -243,11 +302,21 @@ mod tests {
     fn round_trips_every_field() {
         let settings = AppearanceSettings {
             color_scheme: theme::SCHEMES[1],
+            pending_scheme: None,
             app_icon: AppIcon::RustyTeams,
             theme: ThemeChoice::FollowOperatingSystem,
             zoom: 1.25,
+            font: FontChoice::System,
         };
         assert_eq!(parse(&serialize(&settings)), settings);
+    }
+
+    #[test]
+    fn a_saved_theme_file_scheme_that_is_not_there_is_kept_for_later() {
+        let settings = parse("color_scheme=custom-not-there-yet");
+        assert_eq!(settings.color_scheme.id, "rusty-teams");
+        assert_eq!(settings.pending_scheme, Some("custom-not-there-yet"));
+        assert!(serialize(&settings).starts_with("color_scheme=custom-not-there-yet\n"));
     }
 
     #[test]
@@ -264,14 +333,30 @@ mod tests {
     }
 
     #[test]
+    fn font_follows_the_desktop_on_linux_only_and_ignores_unknown_values() {
+        let expected = if cfg!(target_os = "linux") {
+            FontChoice::System
+        } else {
+            FontChoice::Teams
+        };
+        assert_eq!(FontChoice::default(), expected);
+        assert_eq!(parse("").font, expected);
+        assert_eq!(parse("font=comic").font, expected);
+        assert_eq!(parse("font=system").font, FontChoice::System);
+        assert_eq!(parse("font=teams").font, FontChoice::Teams);
+    }
+
+    #[test]
     fn persists_in_store() {
         let store = Store::open_in_memory().unwrap();
         assert_eq!(load(&store), AppearanceSettings::default());
         let changed = AppearanceSettings {
             color_scheme: theme::scheme_by_id("teams").unwrap(),
+            pending_scheme: None,
             app_icon: AppIcon::RustyTeams,
             theme: ThemeChoice::Light,
             zoom: 0.9,
+            font: FontChoice::System,
         };
         save(&store, &changed);
         assert_eq!(load(&store), changed);

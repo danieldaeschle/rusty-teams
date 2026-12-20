@@ -8,10 +8,11 @@ use super::LINK_AT;
 use super::MARKDOWN_INDENT;
 use super::PASTED_BULLETS;
 use super::PLAIN_LANGUAGE;
+use super::paste_colors;
 
 use std::ops::Range;
 
-use crate::markdown::escape_html;
+use crate::markdown::{escape_html, link_destination_end};
 use crate::mentions::MentionInput;
 use crate::spans::{FontSize, Span, pasted_html_to_spans};
 use crate::stored::MentionInfo;
@@ -465,10 +466,12 @@ pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usi
     if rest.starts_with('[') {
         let captures = LINK_AT.captures(rest)?;
         let label = captures.get(1)?;
+        let start = captures.get(0)?.end();
+        let end = start + link_destination_end(rest[start..].char_indices())?;
         return Some((
             label.as_str(),
-            captures.get(0)?.end(),
-            MarkKind::Link(link_url(&captures[2])?),
+            end + 1,
+            MarkKind::Link(link_url(&rest[start..end])?),
         ));
     }
     for (marker, kind) in [("**", MarkKind::Bold), ("~~", MarkKind::Strike)] {
@@ -526,8 +529,11 @@ fn custom_emoji_key(name: &str, source: &str) -> Option<String> {
     Some(key)
 }
 
-fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
-    let mut builder = SpanLines::default();
+fn cell_content(spans: &[Span], pasted: bool) -> (String, Vec<Mark>) {
+    let mut builder = SpanLines {
+        pasted,
+        ..SpanLines::default()
+    };
     builder.walk(spans, &LineKind::Text, &[]);
     let mut text = String::new();
     let mut marks = Vec::new();
@@ -554,6 +560,9 @@ struct SpanLines<'a> {
     mentions: Vec<(usize, usize, MentionInput)>,
     /// The sources of the images kept as an `IMAGE_SLOT` each, `None` when images are dropped.
     images: Option<Vec<String>>,
+    /// Clipboard HTML: colours snap to the Teams palettes or go, as the Teams compose box
+    /// pastes them.
+    pasted: bool,
 }
 
 impl SpanLines<'_> {
@@ -635,9 +644,32 @@ impl SpanLines<'_> {
                     background,
                     children,
                 } => {
+                    // Teams snaps each element's colour before nesting applies: a colour
+                    // that goes leaves the outer one, one that stays replaces it.
+                    let pasted = self.pasted;
+                    let color = color.and_then(|color| {
+                        if pasted {
+                            paste_colors::text_color(color)
+                        } else {
+                            Some(color)
+                        }
+                    });
+                    let background = background.and_then(|background| {
+                        if pasted {
+                            paste_colors::highlight(background)
+                        } else {
+                            Some(background)
+                        }
+                    });
                     let mut colored = marks.to_vec();
-                    colored.extend(color.map(MarkKind::Color));
-                    colored.extend(background.map(MarkKind::Highlight));
+                    if let Some(color) = color {
+                        colored.retain(|mark| !matches!(mark, MarkKind::Color(_)));
+                        colored.push(MarkKind::Color(color));
+                    }
+                    if let Some(background) = background {
+                        colored.retain(|mark| !matches!(mark, MarkKind::Highlight(_)));
+                        colored.push(MarkKind::Highlight(background));
+                    }
                     self.walk(children, kind, &colored)
                 }
                 Span::Code(text) => self.append(text, kind, &with(MarkKind::Code)),
@@ -748,7 +780,11 @@ impl SpanLines<'_> {
                 } => {
                     let rows = rows
                         .iter()
-                        .map(|row| row.iter().map(|cell| cell_content(cell)).collect())
+                        .map(|row| {
+                            row.iter()
+                                .map(|cell| cell_content(cell, self.pasted))
+                                .collect()
+                        })
                         .collect();
                     self.lines.push(table_line(
                         Table::from_rich_rows(rows).with_header_rows(*header_rows),
@@ -856,6 +892,7 @@ impl Draft {
     pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
         let mut builder = SpanLines {
             images: Some(Vec::new()),
+            pasted: true,
             ..SpanLines::default()
         };
         builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
