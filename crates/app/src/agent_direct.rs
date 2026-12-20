@@ -225,19 +225,23 @@ fn apply_change(
     } else {
         None
     };
-    if !agent_api::begin_reaction_execution(&reaction.id, cx) {
+    if !agent_api::begin_direct_reaction_execution(&reaction.id, cx) {
         reacting.borrow_mut().remove(&reaction.id);
         return;
     }
     let is_delete = matches!(reaction.action, MessageAction::Delete);
-    if is_delete {
-        state.update(cx, |state, _| {
+    if is_delete
+        && !state.update(cx, |state, _| {
             state
                 .restorable_deletes
-                .remember(&conversation_id, &message_id)
-        });
+                .begin(&conversation_id, &message_id)
+        })
+    {
+        agent_api::release_reaction_execution(&reaction.id, cx);
+        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        reacting.borrow_mut().remove(&reaction.id);
+        return;
     }
-    let subject = record.subject.clone();
     let receiver = runtime::spawn({
         let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
         let action = reaction.action.clone();
@@ -268,13 +272,7 @@ fn apply_change(
                 MessageAction::Edit { text, mentions } => {
                     let (html, mentions) = direct_edit(&text, &mentions);
                     engine
-                        .edit_post_confirmed(
-                            &conversation_id,
-                            &message_id,
-                            &html,
-                            &mentions,
-                            subject.as_deref(),
-                        )
+                        .edit_post_confirmed(&conversation_id, &message_id, &html, &mentions, None)
                         .await
                 }
             }
@@ -284,6 +282,15 @@ fn apply_change(
     cx.spawn(async move |cx| {
         let done = matches!(receiver.await, Ok(Ok(())));
         cx.update(|cx| {
+            if is_delete {
+                state
+                    .update(cx, |state, _| {
+                        state
+                            .restorable_deletes
+                            .finish(&conversation_id, &message_id, done);
+                    })
+                    .ok();
+            }
             if done {
                 agent_api::resolve_reaction_proposal(
                     &conversation_id,
@@ -293,15 +300,6 @@ fn apply_change(
                     cx,
                 );
             } else {
-                if is_delete {
-                    state
-                        .update(cx, |state, _| {
-                            state
-                                .restorable_deletes
-                                .forget(&conversation_id, &message_id)
-                        })
-                        .ok();
-                }
                 agent_api::release_reaction_execution(&reaction.id, cx);
                 agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
             }

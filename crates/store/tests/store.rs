@@ -2358,6 +2358,41 @@ fn a_chat_keeps_the_older_page_link_of_the_chat_service() {
 }
 
 #[test]
+fn migration_to_v39_forgets_outsiders_and_the_caches_that_would_skip_relearning_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .upsert_external_people(&[("ann".to_owned(), Some("Other Corp".to_owned()))])
+            .unwrap();
+        for key in [
+            "chats_full_refreshed_at",
+            "native_profiles",
+            "native_rosters",
+            "kept",
+        ] {
+            store.set_meta(key, "{}").unwrap();
+        }
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 38")
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert!(store.external_people().unwrap().is_empty());
+    for key in [
+        "chats_full_refreshed_at",
+        "native_profiles",
+        "native_rosters",
+    ] {
+        assert_eq!(store.meta(key).unwrap(), None, "{key}");
+    }
+    assert_eq!(store.meta("kept").unwrap().as_deref(), Some("{}"));
+}
+
+#[test]
 fn migration_to_v38_forgets_the_time_of_lines_older_code_could_not_read() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("old.sqlite3");

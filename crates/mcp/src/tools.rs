@@ -2000,7 +2000,7 @@ fn start_of_today() -> DateTime<Utc> {
         .and_utc()
 }
 
-fn conversation_kind(
+pub(crate) fn conversation_kind(
     store: &Store,
     conversation_id: &str,
 ) -> Result<Option<ConversationKind>, String> {
