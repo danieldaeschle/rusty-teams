@@ -162,7 +162,7 @@ fn paint_inline_images(
 
 /// Paints the picture into a text line, centred below `top_center`. `false` until it has loaded.
 /// An animated picture (an org's GIF emoji) shows the frame its clock is at, and the view is
-/// woken for the next one. As GPUI's `img` (and so the reaction pills beside the text), it holds
+/// woken for the next one. As GPUI's animated `img` (a GIF attachment beside the text), it holds
 /// still with reduced motion or while the window is not active; activation refreshes the window.
 pub fn paint_inline_image(
     resource: &Resource,
