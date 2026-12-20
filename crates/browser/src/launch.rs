@@ -38,6 +38,11 @@ pub trait Launcher: Send + Sync {
         None
     }
 
+    /// The PID of the running browser, to bring its window forward.
+    fn window_pid(&self, _port: u16) -> Option<u32> {
+        None
+    }
+
     /// Gives `pid` until `term_at` to quit by itself, then SIGTERM, and waits until `give_up`.
     fn stop_pid(
         &self,
@@ -254,28 +259,19 @@ pub(crate) fn major_from_version_output(output: &str) -> Option<u32> {
 
 const FALLBACK_MAJOR: u32 = 150;
 
-/// Marker directory used by `app_base::linux_fonts::hide_system_color_emoji`.
-/// Only that app-generated conf must be cleared for Chrome; a user-provided
-/// `FONTCONFIG_FILE` / `FONTCONFIG_PATH` stays inherited.
-const APP_EMOJI_FONTCONFIG_MARKER: &str = "fontconfig-emoji";
-
-fn is_app_emoji_fontconfig(value: &std::ffi::OsStr) -> bool {
-    std::path::Path::new(value)
-        .components()
-        .any(|component| component.as_os_str() == APP_EMOJI_FONTCONFIG_MARKER)
-}
+/// Only strip the exact file set by app_base::linux_fonts.
+const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
 
 fn strip_app_fontconfig(command: &mut Command) {
-    for key in app_fontconfig_keys(|key| std::env::var_os(key)) {
-        command.env_remove(key);
+    if app_fontconfig_is_set(|key| std::env::var_os(key)) {
+        command.env_remove("FONTCONFIG_FILE");
     }
+    command.env_remove(OWN_FONT_FILE);
 }
 
-fn app_fontconfig_keys(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<&'static str> {
-    ["FONTCONFIG_FILE", "FONTCONFIG_PATH"]
-        .into_iter()
-        .filter(|key| lookup(key).is_some_and(|value| is_app_emoji_fontconfig(&value)))
-        .collect()
+fn app_fontconfig_is_set(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    let installed = lookup(OWN_FONT_FILE);
+    installed.is_some() && installed == lookup("FONTCONFIG_FILE")
 }
 
 fn chrome_major(platform: Platform, executable: &Path) -> u32 {
@@ -619,6 +615,16 @@ impl Launcher for SystemLauncher {
             return None;
         }
         crate::process::browser_pid(self.config.platform, port)
+    }
+
+    fn window_pid(&self, port: u16) -> Option<u32> {
+        if self.config.uses_pipe() {
+            return self
+                .pipe_child()
+                .filter(|child| child.alive())
+                .map(|child| child.pid());
+        }
+        self.browser_pid(port)?.parse().ok()
     }
 
     fn stop_pid(
@@ -988,13 +994,17 @@ mod tests {
 
     #[test]
     fn chrome_drops_only_app_emoji_fontconfig() {
-        let keys = app_fontconfig_keys(|key| match key {
-            "FONTCONFIG_FILE" => Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
-            "FONTCONFIG_PATH" => Some("/etc/fonts".into()),
+        assert!(app_fontconfig_is_set(|key| match key {
+            OWN_FONT_FILE | "FONTCONFIG_FILE" =>
+                Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
             _ => None,
-        });
-        assert_eq!(keys, vec!["FONTCONFIG_FILE"]);
-        assert!(app_fontconfig_keys(|_| None).is_empty());
+        }));
+        assert!(!app_fontconfig_is_set(|key| match key {
+            "FONTCONFIG_FILE" => Some("/custom/fontconfig-emoji/fonts.conf".into()),
+            OWN_FONT_FILE => Some("/tmp/cache/fontconfig-emoji/fonts.conf".into()),
+            _ => None,
+        }));
+        assert!(!app_fontconfig_is_set(|_| None));
     }
 
     #[test]

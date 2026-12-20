@@ -640,6 +640,11 @@ pub trait Remote {
         Err(Error::Unsupported("tenant lookup"))
     }
 
+    /// The guest tenant this session is scoped to; `None` is the home tenant.
+    fn guest_tenant(&self) -> Option<&str> {
+        None
+    }
+
     async fn server_search_init(
         &self,
         _identity: &SearchIdentity,
@@ -1125,7 +1130,7 @@ impl Remote for Graph {
                 .await
             {
                 Ok(external) => {
-                    let found = crate::native::remember_external(external);
+                    let found = crate::native::remember_external(self.session().tenant(), external);
                     if let Some(error) = directory_error {
                         let matched: Vec<User> = found
                             .into_iter()
@@ -1686,6 +1691,10 @@ impl Remote for Graph {
 
     async fn search_gifs(&self, query: &str) -> Result<Vec<Gif>> {
         Ok(Gifs::new(self.session()).search(query).await?)
+    }
+
+    fn guest_tenant(&self) -> Option<&str> {
+        self.session().tenant()
     }
 
     async fn my_tenant_id(&self) -> Result<String> {

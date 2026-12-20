@@ -67,6 +67,17 @@ pub(super) const DISABLED_OPACITY: f32 = 0.4;
 const TILE_RADIUS: f32 = 12.;
 const NAME_PLATE_BACKGROUND: f32 = 0.6;
 const COMPACT_PLATE_BELOW: f32 = 200.;
+/// The badge row (8 + 24 px) above a compact name plate (22 + 4 px), 4 px apart, rounded up for
+/// the plate's text. A shorter tile carries its badges inside the name plate.
+const BADGES_ABOVE_PLATE_MIN: f32 = 64.;
+const NAME_PLATE_NAME: &str = "call/name-plate/name";
+const NAME_PLATE_CAPTION: &str = "call/name-plate/caption";
+/// Gap between an avatar and the name below it.
+const AVATAR_NAME_GAP: f32 = 12.;
+/// One line of the 14 px name below an avatar, and of the 12 px caption with its 2 px gap, at
+/// GPUI's default line height of 1.618.
+const NAME_LINE: f32 = 23.;
+const CAPTION_LINE: f32 = 22.;
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
 /// The share menu keeps at least this much height for the list in a very short window.
@@ -120,6 +131,7 @@ struct TileExtras {
 
 fn hand_badge(position: usize, own: bool) -> Div {
     h_flex()
+        .flex_none()
         .h(px(24.))
         .px(px(8.))
         .gap(px(4.))
@@ -137,6 +149,37 @@ fn hand_badge(position: usize, own: bool) -> Div {
                 &[("position", &position.to_string())],
             )
         })
+}
+
+/// As in the People panel: the hand icon and the position, without the word.
+fn compact_hand_badge(position: usize, own: bool) -> Div {
+    let text = hsla(0., 0., 0.08, 1.);
+    h_flex()
+        .flex_none()
+        .h(px(16.))
+        .px(px(5.))
+        .gap(px(3.))
+        .items_center()
+        .rounded_full()
+        .bg(theme::amber())
+        .text_color(text)
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icon(IconName::Hand, 11., text))
+        .when(!own, |badge| badge.child(position.to_string()))
+}
+
+/// Spotlight or pin inside a name plate: the chip's icon without its label.
+fn compact_focus_chip(glyph: IconName, background: Hsla, foreground: Hsla) -> Div {
+    div()
+        .flex_none()
+        .size(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(background)
+        .child(icon(glyph, 11., foreground))
 }
 
 fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
@@ -168,18 +211,46 @@ fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
         .into_any_element()
 }
 
-fn tile_overlays(extras: &TileExtras) -> Vec<AnyElement> {
-    let badges = (extras.hand.is_some() || extras.spotlight || extras.pinned).then(|| {
+fn badges_above_plate(size: TileSize) -> bool {
+    size.height >= BADGES_ABOVE_PLATE_MIN
+}
+
+/// Raised hand, spotlight and pin, in that order. `compact` sizes them for a name plate.
+fn badges(extras: &TileExtras, compact: bool) -> Option<Div> {
+    let dark = hsla(0., 0., 0.08, 1.);
+    (extras.hand.is_some() || extras.spotlight || extras.pinned).then(|| {
         h_flex()
-            .absolute()
-            .top(px(8.))
-            .left(px(8.))
-            .gap(px(6.))
-            .children(extras.hand.map(|position| hand_badge(position, extras.own)))
-            .when(extras.spotlight, |row| row.child(spotlight_chip()))
-            .when(extras.pinned, |row| row.child(pin_chip()))
-            .into_any_element()
-    });
+            .flex_none()
+            .gap(px(if compact { 4. } else { 6. }))
+            .items_center()
+            .children(extras.hand.map(|position| {
+                if compact {
+                    compact_hand_badge(position, extras.own)
+                } else {
+                    hand_badge(position, extras.own)
+                }
+            }))
+            .when(extras.spotlight, |row| {
+                row.child(if compact {
+                    compact_focus_chip(IconName::Star, theme::amber(), dark)
+                } else {
+                    spotlight_chip()
+                })
+            })
+            .when(extras.pinned, |row| {
+                row.child(if compact {
+                    compact_focus_chip(IconName::Frame, hsla(0., 0., 0., 0.6), theme::white())
+                } else {
+                    pin_chip()
+                })
+            })
+    })
+}
+
+fn tile_overlays(size: TileSize, extras: &TileExtras) -> Vec<AnyElement> {
+    let badges = badges(extras, false)
+        .filter(|_| badges_above_plate(size))
+        .map(|row| row.absolute().top(px(8.)).left(px(8.)).into_any_element());
     let reaction = extras
         .reaction
         .clone()
@@ -286,16 +357,35 @@ fn name_plate_metrics(size: TileSize) -> NamePlate {
     }
 }
 
-fn name_plate(size: TileSize, name: &str) -> Div {
+fn name_plate(
+    size: TileSize,
+    name: &str,
+    caption: Option<AnyElement>,
+    muted: bool,
+    extras: &TileExtras,
+) -> Div {
     let plate = name_plate_metrics(size);
-    div()
+    let short = !badges_above_plate(size);
+    let badges = badges(extras, true).filter(|_| short);
+    let width_share = if badges.is_some() || caption.is_some() {
+        1.
+    } else {
+        plate.max_width_share
+    };
+    let mut max_width = (size.width - 3. * plate.inset) * width_share;
+    // On a short tile the plate reaches the height of the mute badge in the top right corner.
+    if muted && short {
+        max_width =
+            max_width.min(size.width - plate.inset - MUTE_BADGE_INSET - MUTE_BADGE_SIZE - 4.);
+    }
+    h_flex()
         .absolute()
+        .overflow_hidden()
         .left(px(plate.inset))
         .bottom(px(plate.inset))
-        .max_w(px(((size.width - 3. * plate.inset)
-            * plate.max_width_share)
-            .max(0.)))
-        .truncate()
+        .max_w(px(max_width.max(0.)))
+        .gap(px(4.))
+        .items_center()
         .px(px(plate.padding_x))
         .py(px(plate.padding_y))
         .rounded(px(plate.radius))
@@ -303,7 +393,39 @@ fn name_plate(size: TileSize, name: &str) -> Div {
         .text_size(px(plate.text_size))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::white())
-        .child(name.to_owned())
+        .children(badges)
+        .child(
+            // The name never shrinks below its text while the row has room for it, so the caption
+            // gives up all of its width first. Past that the name is held to the row and truncates.
+            h_flex()
+                .min_w_0()
+                .gap(px(4.))
+                .items_center()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(relative(1.))
+                        .truncate()
+                        .debug_selector(|| NAME_PLATE_NAME.into())
+                        .child(name.to_owned()),
+                )
+                .children(caption.map(|caption| {
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .debug_selector(|| NAME_PLATE_CAPTION.into())
+                        .child(caption)
+                })),
+        )
+}
+
+/// Whether the avatar, its ring, the name and the caption fit stacked in the tile.
+fn name_fits_below_avatar(size: TileSize, caption: bool) -> bool {
+    let ring = 2. * (RING_GAP + RING_WIDTH);
+    let caption = if caption { CAPTION_LINE } else { 0. };
+    size.height >= size.avatar + ring + AVATAR_NAME_GAP + NAME_LINE + caption
 }
 
 /// Wider than any tile.
@@ -350,9 +472,9 @@ fn video_tile(
                 })
                 .rounded(px(TILE_RADIUS)),
         )
-        .child(name_plate(size, name))
+        .child(name_plate(size, name, None, muted, extras))
         .when(muted, |tile| tile.child(mute_badge()))
-        .children(tile_overlays(extras))
+        .children(tile_overlays(size, extras))
 }
 
 fn tile(
@@ -365,33 +487,38 @@ fn tile(
     extras: &TileExtras,
 ) -> Div {
     let badge = mute_badge();
+    let (below, plate) = if name_fits_below_avatar(size, caption.is_some()) {
+        let below = v_flex()
+            .items_center()
+            .gap(px(2.))
+            .max_w(px(size.width - 16.))
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name.to_owned()),
+            )
+            .children(caption);
+        (Some(below), None)
+    } else {
+        (None, Some(name_plate(size, name, caption, muted, extras)))
+    };
     v_flex()
         .relative()
         .w(px(size.width))
         .h(px(size.height))
         .items_center()
         .justify_center()
-        .gap(px(12.))
+        .gap(px(AVATAR_NAME_GAP))
         .rounded(px(12.))
         .bg(theme::row_hover())
         .child(speaking_ring(avatar, speaking))
-        .child(
-            v_flex()
-                .items_center()
-                .gap(px(2.))
-                .max_w(px(size.width - 16.))
-                .child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name.to_owned()),
-                )
-                .children(caption),
-        )
+        .children(below)
+        .children(plate)
         .when(muted, |tile| tile.child(badge))
-        .children(tile_overlays(extras))
+        .children(tile_overlays(size, extras))
 }
 
 fn control_shell(id: &'static str, background: Hsla) -> Stateful<Div> {
@@ -1961,8 +2088,9 @@ mod tests {
     use store::Store;
 
     use super::{
-        SHARE_MENU_RESERVED_HEIGHT, SHARE_MENU_WINDOW_CHROME, TileSize, mic_processing_items,
-        music_mode_item, name_plate_metrics, share_menu_max_height, share_switch_items,
+        BADGES_ABOVE_PLATE_MIN, SHARE_MENU_RESERVED_HEIGHT, SHARE_MENU_WINDOW_CHROME, TileSize,
+        badges_above_plate, mic_processing_items, music_mode_item, name_fits_below_avatar,
+        name_plate_metrics, share_menu_max_height, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
     use crate::views::call_window::{CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE};
@@ -2075,6 +2203,40 @@ mod tests {
     }
 
     #[test]
+    fn a_short_tile_moves_its_badges_into_the_name_plate() {
+        let gallery = |height: f32| TileSize {
+            width: height * 16. / 9.,
+            height,
+            avatar: 32.,
+        };
+        assert!(!badges_above_plate(gallery(44.)));
+        assert!(badges_above_plate(gallery(BADGES_ABOVE_PLATE_MIN)));
+        assert!(badges_above_plate(gallery(121.5)));
+    }
+
+    #[test]
+    fn a_short_avatar_tile_shows_the_name_in_a_plate() {
+        let short = TileSize {
+            width: 80.,
+            height: 45.,
+            avatar: 32.,
+        };
+        assert!(!name_fits_below_avatar(short, false));
+        let tall = TileSize::sixteen_by_nine(640.);
+        assert!(name_fits_below_avatar(tall, true));
+        let between = TileSize::sixteen_by_nine(160.);
+        assert!(name_fits_below_avatar(between, false));
+        assert!(!name_fits_below_avatar(between, true));
+        // A share gallery tile, whose name fitted below the avatar before.
+        let share_gallery = TileSize {
+            width: 186.,
+            height: 104.6,
+            avatar: 43.9,
+        };
+        assert!(name_fits_below_avatar(share_gallery, false));
+    }
+
+    #[test]
     fn small_strip_tiles_get_a_compact_name_plate() {
         let strip = name_plate_metrics(TileSize {
             width: 216.,
@@ -2092,5 +2254,117 @@ mod tests {
             avatar: 96.,
         });
         assert_eq!((stage.text_size, stage.inset), (12., 8.));
+    }
+
+    const PLATE_TILE: TileSize = TileSize {
+        width: 400.,
+        height: 225.,
+        avatar: 96.,
+    };
+
+    struct PlateHost {
+        name: String,
+        caption: bool,
+    }
+
+    impl gpui_kit::Render for PlateHost {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _};
+            let caption = self.caption.then(|| {
+                gpui_kit::div()
+                    .text_size(gpui_kit::px(12.))
+                    .child("Ringing")
+                    .into_any_element()
+            });
+            gpui_kit::div()
+                .relative()
+                .w(gpui_kit::px(PLATE_TILE.width))
+                .h(gpui_kit::px(PLATE_TILE.height))
+                .child(super::name_plate(
+                    PLATE_TILE,
+                    &self.name,
+                    caption,
+                    false,
+                    &super::TileExtras::default(),
+                ))
+        }
+    }
+
+    /// Widths of the name and the caption, and the height of the caption.
+    fn plate_widths(
+        cx: &mut TestAppContext,
+        name: &str,
+        caption: bool,
+    ) -> (f32, Option<(f32, f32)>, f32) {
+        let name = name.to_owned();
+        let (_, cx) = cx.add_window_view(|_, _| PlateHost { name, caption });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let name = cx
+            .debug_bounds(super::NAME_PLATE_NAME)
+            .expect("name rendered");
+        let caption = cx
+            .debug_bounds(super::NAME_PLATE_CAPTION)
+            .map(|bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height)));
+        (
+            f32::from(name.size.width),
+            caption,
+            f32::from(name.origin.x + name.size.width),
+        )
+    }
+
+    /// The name keeps its whole width while it fits; the caption only gets what is left and stays on
+    /// one line.
+    #[gpui_kit::test]
+    fn the_caption_never_takes_width_from_the_name(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let plate = super::name_plate_metrics(PLATE_TILE);
+        let span = PLATE_TILE.width - 3. * plate.inset;
+        // A plate with a caption may take the whole span, one with the name alone a share of it.
+        let room = span - 2. * plate.padding_x;
+        let room_alone = span * plate.max_width_share - 2. * plate.padding_x;
+        let full = "Maximilian Alexander Featherstonehaugh-Whittington the Third";
+        let (caption_width, caption_height) =
+            plate_widths(cx, "Ann", true).1.expect("caption rendered");
+        assert!(
+            caption_width > 20.,
+            "caption beside a short name: {caption_width} px"
+        );
+        let mut squeezed = 0;
+        for end in (3..=full.len()).step_by(2) {
+            let name = &full[..end];
+            let (alone, _, _) = plate_widths(cx, name, false);
+            let (beside, caption, right) = plate_widths(cx, name, true);
+            let content_right = plate.inset + plate.padding_x + room;
+            assert!(
+                right <= content_right + 0.01,
+                "{name:?}: the name ends at {right} px, past the plate's content at {content_right} px"
+            );
+            let (caption, height) = caption.expect("caption rendered");
+            assert!(
+                height <= caption_height + 0.01,
+                "{name:?}: a {caption} px caption wraps to {height} px, one line is {caption_height} px"
+            );
+            if alone < room_alone - 0.5 {
+                assert!(
+                    beside == alone,
+                    "{name:?}: name {alone} px alone, {beside} px beside a {caption} px caption"
+                );
+                if alone + caption_width + 4. > room + 0.01 {
+                    squeezed += 1;
+                }
+            }
+        }
+        assert!(
+            squeezed > 0,
+            "no name length squeezed the caption: room {room}, alone {room_alone}, caption {caption_width}"
+        );
     }
 }

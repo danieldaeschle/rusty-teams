@@ -111,7 +111,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 ## Presence (`presence.teams.microsoft.com/v1`)
 
-Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/authz` (`crates/chatsvc/src/presence/base.rs`), as in Teams with `enableAfdPresenceEndpoint`: requests go to `regionGtms.presenceUPS` (e.g. `teams.cloud.microsoft/ups/noam/`) with a token for `regionGtms.unifiedPresence` (e.g. `noam.presence.teams.microsoft.com`). Without `presenceUPS` they go to `unifiedPresence` itself; without an answer to `presence.teams.microsoft.com`.
+Base and token resource come from `POST {origin}/api/authsvc/v1.0/authz` (`crates/chatsvc/src/endpoints.rs`, `crates/chatsvc/assets/region_gtms.js`, parsed by `crates/chatsvc/src/presence/base.rs`), as in Teams with `enableAfdPresenceEndpoint`: requests go to `regionGtms.presenceUPS` (e.g. `teams.cloud.microsoft/ups/noam/`, `teams.microsoft.com/ups/gcc/`) with a token for `regionGtms.unifiedPresence` (e.g. `noam.presence.teams.microsoft.com`, `presence.gcc.teams.microsoft.com`, `presence.teams.microsoft.us`). Without `presenceUPS` they go to `unifiedPresence` itself; without an answer to `presence.teams.microsoft.com`. The same `authz` response supplies `middleTier`, `chatServiceAggregator`, `chatServiceAfd`/`chatService`, `amsV2`/`ams`, and `calling_trouterUrl` for commercial and Microsoft 365 Government (GCC / GCC High / DoD) tenants.
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
@@ -128,8 +128,8 @@ Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/a
 
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `teams.cloud.microsoft/api/authsvc/v1.0/authz` | POST | `crates/chatsvc/assets/discover_host.js`, `crates/chatsvc/src/realtime/host.rs` | Trouter host discovery | R | no |
-| `teams.cloud.microsoft/registrar/prod/V2/registrations`, `/registrations/{endpointId}` | POST, DELETE | `crates/chatsvc/assets/trouter.js` (run by `crates/chatsvc/src/realtime/runner.rs`) | register / unregister push endpoint | W | no |
+| `{origin}/api/authsvc/v1.0/authz` | POST | `crates/chatsvc/assets/region_gtms.js`, `crates/chatsvc/src/endpoints.rs`, `crates/chatsvc/src/realtime/host.rs` | Per-tenant `regionGtms` service and Trouter host discovery | R | no |
+| `{origin}/registrar/prod/V2/registrations`, `/registrations/{endpointId}` | POST, DELETE | `crates/chatsvc/assets/trouter.js` (page-relative `location.origin`, run by `crates/chatsvc/src/realtime/runner.rs`), `crates/chatsvc/src/realtime/native.rs` (native resolves paired `(host, registrar)` via `endpoints.rs`, defaults to `teams.cloud.microsoft` when discovery is disabled/pinned, and reuses the accepted registrar on `DELETE`) | register / unregister push endpoint | W | no |
 | `wss://{host}/v4/c?...` (default `go-eu.trouter.teams.microsoft.com`) | WebSocket | `crates/chatsvc/assets/trouter.js`, `crates/chatsvc/src/realtime/host.rs` | messages, presence, call events | R | no - Graph notifications need a public webhook |
 | `{trouterUri}callAgent/{callId}/...` | inbound | `crates/calling/src/trouter_events.rs`, `crates/calling/src/engine.rs` | callback URLs handed to the call controller | R | no |
 
@@ -140,6 +140,12 @@ Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/a
 | `/search/api/v2/init?cvid&scenario=powerbar` | GET | `crates/chatsvc/src/substrate_search/mod.rs` | search session | R | no |
 | `/search/api/v1/suggestions?...` | GET, POST | `crates/chatsvc/src/substrate_search/mod.rs` | zero-query and typeahead suggestions | R | partly - `/search/query`; no people or chat ranking |
 | `/searchservice/api/v2/query` | POST | `crates/chatsvc/src/substrate_search/mod.rs` | message, people and file search (KQL) | R | partly - `/search/query` chatMessage, KQL subset |
+
+## Outlook cloud settings (`outlook.office.com/ows/v1/OutlookCloudSettings`, token `https://outlook.office.com/.default`)
+
+| Path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `/settings/?settingname=Should_Event_End_Early,shorten_event_scope,End_Short_meetings_by,End_long_meetings_by` | GET | `crates/chatsvc/src/outlook_cloud_settings.rs` | "Shorten duration for all events" (end early / start late, minutes for short and long events), applied to meetings made from the calendar grid. The Outlook calendar inside Teams web reads it here | R | no - not in `mailboxSettings` |
 
 ## AMS (`de-prod.asyncgw.teams.microsoft.com/v1/objects`, Skype token)
 
@@ -251,5 +257,5 @@ Message list JSON matches the work chatsvc shape (`messagetype`, `content`, `fro
 - `chatsvc` builds its service base URLs per module (`https://teams.cloud.microsoft/api/{chatsvc,mt,csa,nss}/{region}`); CSA base exists twice (`pins/mod.rs`, `translate.rs`). One `chatsvc` base-URL module would remove the repeats.
 - `recap.rs` and `transcripts.rs` duplicate the Graph chat scan and SharePoint item lookup.
 - Calling: `CHATSVC_REGION` is owned by `signaling.rs` and reused by MT modules; meeting options read and write use two hosts (`teams.microsoft.com` read with `emea//beta`, `teams.cloud.microsoft` write).
-- Token exchange `authsvc/v1.0/authz` appears in two JS assets (`chatsvc/assets/discover_host.js`, `calling/assets/caption_command.js`).
+- Token exchange `authsvc/v1.0/authz` appears in `chatsvc/assets/region_gtms.js`, `chatsvc/assets/skype_token.js`, and `calling/assets/caption_command.js`.
 - Region is hard-coded `emea` in several places (`recap.rs` `DEFAULT_REGION`, calling `CHATSVC_REGION`, flightproxy `api-emea`).

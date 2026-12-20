@@ -1816,7 +1816,10 @@ composer:
     style_heading_2: Başlık 2
     style_heading_3: Başlık 3
   mention:
+    add_someone: "Sohbete birini ekle"
     channel: Kanal
+    everyone: "Sohbetteki herkese bildir"
+    suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
   plus:
@@ -2341,6 +2344,7 @@ attachments:
   limit_one: İleti başına en fazla %{max} ek. 1 dosya eklenmedi.
   loading_image: Resim yükleniyor
   not_shared: Kuruluşunuz bu sohbetle paylaşıma izin vermiyor. Kişilerin erişim istemesi gerekebilir.
+  files_external: Kuruluşunuzun dışındaki kişilerle yapılan sohbetlerde dosya gönderilemez.
   read_failed: "%{name} okunamadı."
   reading: Okunuyor ...
   sent_as_file: "%{size}, dosya olarak gönderildi"

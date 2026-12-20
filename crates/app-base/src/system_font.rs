@@ -48,7 +48,9 @@ pub fn family_from_description(description: &str) -> Option<String> {
 
 #[cfg(target_os = "linux")]
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new(program)
+    let mut command = std::process::Command::new(program);
+    crate::linux_fonts::keep_from(&mut command);
+    let output = command
         .args(args)
         .stderr(std::process::Stdio::null())
         .output()

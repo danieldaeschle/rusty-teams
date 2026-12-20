@@ -89,6 +89,9 @@ impl SessionMessageTransport {
 
 impl MessageTransport for SessionMessageTransport {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
+        let request = crate::endpoints::resolve(&self.session)
+            .await
+            .rewrite_request(request);
         let mut answers = self.session.batch(&[request], &self.scope).await?;
         Ok(answers.remove(0))
     }
