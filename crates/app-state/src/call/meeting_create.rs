@@ -28,15 +28,49 @@ pub fn partial_create_notice(join_url: &str, failed: &[String]) -> String {
     )
 }
 
+/// RFC 6638: a calendar without a schedule-outbox stores the event and sends nothing.
+pub fn caldav_can_send_invites(schedule_outbox: Option<&str>) -> bool {
+    schedule_outbox.is_some_and(|url| !url.is_empty())
+}
+
+/// CalDAV owns invitations only when Outlook is not among the write targets.
+pub fn caldav_invite_blocked(
+    outlook_invites: bool,
+    attendee_count: usize,
+    schedule_outbox: Option<&str>,
+) -> bool {
+    !outlook_invites && attendee_count > 0 && !caldav_can_send_invites(schedule_outbox)
+}
+
+/// Warn only when nobody who can invite actually wrote the event.
+pub fn invitations_unsent(attendee_count: usize, invited: bool, caldav_save_only: bool) -> bool {
+    attendee_count > 0 && !invited && caldav_save_only
+}
+
+pub fn caldav_save_only_notice(join_url: &str) -> String {
+    app_base::ui_locale::tr_with("calls.meeting.caldav_save_only", &[("url", join_url)])
+}
+
+pub struct CreatedAcrossTargets {
+    pub event: CreatedEvent,
+    pub warning: Option<String>,
+}
+
 pub async fn create_across_targets(
     launcher: Arc<CallLauncher>,
     draft: MeetingDraft,
     mut accounts: CalendarAccounts,
     teams_account: Account,
     store: Arc<Store>,
-) -> Result<CreatedEvent, String> {
+) -> Result<CreatedAcrossTargets, String> {
     if !needs_join_first(&accounts) {
-        return launcher.create_meeting(draft).await;
+        return launcher
+            .create_meeting(draft)
+            .await
+            .map(|event| CreatedAcrossTargets {
+                event,
+                warning: None,
+            });
     }
     let event = launcher.resolve_new_event(draft).await?;
     let join_url = launcher.create_meet_now(&event.subject).await?;
@@ -46,6 +80,8 @@ pub async fn create_across_targets(
         .any(|target| target.provider == CalendarProvider::Outlook);
     let mut failed = Vec::new();
     let mut first_id = String::new();
+    let mut invited = false;
+    let mut caldav_save_only = false;
     for target in targets {
         match write_target(
             launcher.as_ref(),
@@ -59,10 +95,12 @@ pub async fn create_across_targets(
         )
         .await
         {
-            Ok(id) => {
+            Ok(written) => {
                 if first_id.is_empty() {
-                    first_id = id;
+                    first_id = written.id;
                 }
+                invited |= written.invited;
+                caldav_save_only |= written.caldav_save_only;
             }
             Err(error) => failed.push(format!("{} ({error})", target.key())),
         }
@@ -74,14 +112,28 @@ pub async fn create_across_targets(
             return Err(partial_create_notice(&join_url, &failed));
         }
     }
-    Ok(CreatedEvent {
-        id: if first_id.is_empty() {
-            join_url.clone()
-        } else {
-            first_id
+    let warning = invitations_unsent(event.attendees.len(), invited, caldav_save_only)
+        .then(|| caldav_save_only_notice(&join_url));
+    if let Some(warning) = &warning {
+        crate::diagnostics::record(warning);
+    }
+    Ok(CreatedAcrossTargets {
+        event: CreatedEvent {
+            id: if first_id.is_empty() {
+                join_url.clone()
+            } else {
+                first_id
+            },
+            join_url: Some(join_url),
         },
-        join_url: Some(join_url),
+        warning,
     })
+}
+
+struct WrittenTarget {
+    id: String,
+    invited: bool,
+    caldav_save_only: bool,
 }
 
 async fn write_target(
@@ -93,12 +145,16 @@ async fn write_target(
     event: &NewEvent,
     join_url: &str,
     outlook_invites: bool,
-) -> Result<String, String> {
+) -> Result<WrittenTarget, String> {
     match target.provider {
         CalendarProvider::Outlook => launcher
             .create_meeting_with_join(event.clone(), join_url)
             .await
-            .map(|created| created.id),
+            .map(|created| WrittenTarget {
+                id: created.id,
+                invited: true,
+                caldav_save_only: false,
+            }),
         CalendarProvider::Google => {
             let calendar_id = if target.calendar_id.is_empty() {
                 "primary"
@@ -117,7 +173,11 @@ async fn write_target(
             )
             .await
             .map_err(|error| crate::google_calendar_sync::localize_error(&error))?;
-            Ok(format!("google:{}:{}", target.account_id, calendar_id))
+            Ok(WrittenTarget {
+                id: format!("google:{}:{}", target.account_id, calendar_id),
+                invited: true,
+                caldav_save_only: false,
+            })
         }
         CalendarProvider::CalDav => {
             let attendees: Vec<String> = event
@@ -125,6 +185,14 @@ async fn write_target(
                 .iter()
                 .map(|attendee| attendee.address.clone())
                 .collect();
+            let schedule_outbox = accounts
+                .caldav_account(&target.account_id)
+                .and_then(|account| account.schedule_outbox.as_deref());
+            let caldav_save_only =
+                caldav_invite_blocked(outlook_invites, attendees.len(), schedule_outbox);
+            let invited = !outlook_invites
+                && !attendees.is_empty()
+                && caldav_can_send_invites(schedule_outbox);
             let mut draft = crate::caldav_sync::draft_from_meeting(
                 &event.subject,
                 event.start,
@@ -142,10 +210,11 @@ async fn write_target(
                 &draft,
             )
             .await?;
-            Ok(format!(
-                "caldav:{}:{}",
-                target.account_id, target.calendar_id
-            ))
+            Ok(WrittenTarget {
+                id: format!("caldav:{}:{}", target.account_id, target.calendar_id),
+                invited,
+                caldav_save_only,
+            })
         }
     }
 }
@@ -214,5 +283,26 @@ mod tests {
         );
         assert!(notice.contains("teams.microsoft.com"));
         assert!(notice.contains("Google:primary"));
+    }
+
+    #[test]
+    fn caldav_without_an_outbox_cannot_invite() {
+        assert!(!caldav_can_send_invites(None));
+        assert!(!caldav_can_send_invites(Some("")));
+        assert!(caldav_can_send_invites(Some("/dav/outbox/")));
+        assert!(caldav_invite_blocked(false, 1, None));
+        assert!(!caldav_invite_blocked(false, 1, Some("/dav/outbox/")));
+        assert!(!caldav_invite_blocked(false, 0, None));
+        assert!(!caldav_invite_blocked(true, 1, None));
+        assert!(invitations_unsent(1, false, true));
+        assert!(!invitations_unsent(1, true, true));
+        assert!(!invitations_unsent(0, false, true));
+        assert!(!invitations_unsent(1, false, false));
+    }
+
+    #[test]
+    fn save_only_notice_keeps_join_url() {
+        let notice = caldav_save_only_notice("https://teams.microsoft.com/l/meetup-join/x");
+        assert!(notice.contains("teams.microsoft.com"));
     }
 }

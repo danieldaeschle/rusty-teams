@@ -781,6 +781,7 @@ calls:
     err_other_outlook_rsvp: "Kalendarze Outlook tylko do odczytu nie mogą odpowiadać na zaproszenia"
     err_cancelled: "Żądanie zostało anulowane."
     partial_create: "Link do spotkania jest gotowy, ale zapis w kalendarzu nie powiódł się dla: %{calendars}: %{url}"
+    caldav_save_only: "Spotkanie zapisane, ale ten kalendarz CalDAV nie może wysłać zaproszeń: %{url}"
     repeat_never: "Nie powtarza się"
     repeat_daily: "Codziennie"
     repeat_weekdays: "W dni powszednie"

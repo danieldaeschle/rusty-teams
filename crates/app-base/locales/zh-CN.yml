@@ -781,6 +781,7 @@ calls:
     err_other_outlook_rsvp: "无法在只读 Outlook 日历中答复邀请"
     err_cancelled: "已取消请求。"
     partial_create: "写入日历 %{calendars} 失败，但会议链接已就绪：%{url}"
+    caldav_save_only: "会议已保存，但此 CalDAV 日历无法发送邀请：%{url}"
     repeat_never: "不重复"
     repeat_daily: "每天"
     repeat_weekdays: "每个工作日"

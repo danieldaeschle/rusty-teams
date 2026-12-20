@@ -781,6 +781,7 @@ calls:
     err_other_outlook_rsvp: Salt okunur Outlook takvimleri yanıt veremez
     err_cancelled: İstek iptal edildi.
     partial_create: "Toplantı bağlantısı hazır, ancak %{calendars} takvimine yazılamadı: %{url}"
+    caldav_save_only: "Toplantı kaydedildi, ancak bu CalDAV takvimi davet gönderemiyor: %{url}"
     repeat_never: Yinelenmez
     repeat_daily: Her gün
     repeat_weekdays: Hafta içi her gün

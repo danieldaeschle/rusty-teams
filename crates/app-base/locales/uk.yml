@@ -781,6 +781,7 @@ calls:
     err_other_outlook_rsvp: "Календарі Outlook лише для читання не можуть відповідати на запрошення"
     err_cancelled: "Запит скасовано."
     partial_create: "Посилання на нараду готове, але не вдалося записати в календар (%{calendars}): %{url}"
+    caldav_save_only: "Нараду збережено, але цей календар CalDAV не може надсилати запрошення: %{url}"
     repeat_never: "Не повторюється"
     repeat_daily: "Щодня"
     repeat_weekdays: "У робочі дні"

@@ -229,12 +229,17 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let outcome = created
                 .await
-                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")))
-                .map(|_| ());
-            if outcome.is_ok() {
-                this.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
+                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")));
+            if let Ok(created) = &outcome {
+                this.update(cx, |state, cx| {
+                    state.refresh_calendar(cx);
+                    if let Some(warning) = &created.warning {
+                        state.raise_notice(warning.clone(), None, cx);
+                    }
+                })
+                .ok();
             }
-            let _ = sender.send(outcome);
+            let _ = sender.send(outcome.map(|_| ()));
         })
         .detach();
         receiver
