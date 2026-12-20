@@ -1246,6 +1246,16 @@ pub const CUSTOM_REACTIONS: [&str; 3] = [
     "team-wave;demo-wave",
 ];
 
+/// An org emoji typed inline in a message, as Teams sends it.
+fn inline_custom_emoji(key: &str) -> String {
+    let emoji = chatsvc::custom_emoji(key).expect("demo custom emoji");
+    format!(
+        "<span contenteditable=\"false\"><img alt=\"{}\" itemid=\"{key}\" itemtype=\"http://schema.skype.com/CustomEmoji\" src=\"{}\" style=\"width:20px;height:20px;\"></span>",
+        emoji.name,
+        emoji.image_url()
+    )
+}
+
 pub fn seed_directory(state: &mut AppState) {
     state.own_status = crate::own_status::demo_status();
     state.own_email = DEMO_USER_EMAIL.to_owned();
@@ -2343,7 +2353,8 @@ fn release_messages() -> Vec<MessageRecord> {
             (PRIYA_ID, priya_name),
             at(0, 13, 45),
             &format!(
-                "<p>Ship it!</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                "<p>Ship it! {}</p><img src=\"{}\" width=\"{}\" height=\"{}\" alt=\"Party\" itemtype=\"http://schema.skype.com/Giphy\">",
+                inline_custom_emoji(CUSTOM_REACTIONS[1]),
                 demo_gifs::RECEIVED_GIF_KEY,
                 demo_gifs::RECEIVED_GIF_SIZE.0,
                 demo_gifs::RECEIVED_GIF_SIZE.1
