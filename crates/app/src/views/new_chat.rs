@@ -664,7 +664,8 @@ impl NewChatDraft {
             RESULT_LIMIT,
         );
         if teams_core::native::is_email_address(&query) {
-            let remembered: Vec<Pick> = self.seen.values().cloned().collect();
+            let remembered =
+                without_excluded(self.seen.values().cloned().collect(), &self.excluded);
             if let Some(exact) = known
                 .iter()
                 .chain(remote.iter())
@@ -681,7 +682,10 @@ impl NewChatDraft {
         if self.allow_email_invite && !self.searching && self.directory_ok && !self.search_failed {
             let mut directory = known;
             directory.extend(remote);
-            directory.extend(self.seen.values().cloned());
+            directory.extend(without_excluded(
+                self.seen.values().cloned().collect(),
+                &self.excluded,
+            ));
             if let Some(invite) = email_invite_pick(&query, &found, &self.chips, &directory, demo) {
                 found.push(invite);
             }
@@ -1633,6 +1637,17 @@ mod tests {
         let picks = vec![pick("ann", "Ann", None), pick("bob", "Bob", None)];
         let kept = super::without_excluded(picks, &["ann".to_owned()]);
         assert_eq!(kept, [pick("bob", "Bob", None)]);
+        let remembered = super::without_excluded(
+            vec![
+                pick("ann", "Ann", Some("ann@corp.example")),
+                pick("cara", "Cara", Some("cara@corp.example")),
+            ],
+            &["ann".to_owned()],
+        );
+        assert_eq!(
+            remembered,
+            [pick("cara", "Cara", Some("cara@corp.example"))]
+        );
     }
 
     #[test]
