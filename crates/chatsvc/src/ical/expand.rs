@@ -1,7 +1,7 @@
 use chrono::{DateTime, Duration, NaiveDateTime, Offset, TimeZone, Utc};
 use rrule::{RRuleSet, Tz};
 
-use super::parse::ParsedEvent;
+use super::parse::{ParsedEvent, zoned_instant};
 
 /// Expand masters with RRULE into the window; apply EXDATE and RECURRENCE-ID overrides.
 pub fn expand_events(
@@ -134,7 +134,9 @@ fn zoned_rule_starts(
     window_start: DateTime<Utc>,
     window_end: DateTime<Utc>,
 ) -> Vec<DateTime<Utc>> {
-    let local_start = master.start.with_timezone(&zone).naive_local();
+    let local_start = master
+        .start_wall_time
+        .unwrap_or_else(|| master.start.with_timezone(&zone).naive_local());
     // UNTIL is an instant. Its wall-clock time is only a loose bound (the clocks may be turned
     // back before it), so the expansion runs a day past it and the instant is checked below.
     let mut until = None;
@@ -165,7 +167,7 @@ fn zoned_rule_starts(
         MAX_OCCURRENCES * 4,
     )
     .into_iter()
-    .filter_map(|local| wall_clock_instant(zone, local.naive_utc()))
+    .filter_map(|local| zoned_instant(zone, local.naive_utc()))
     .filter(|start| *start >= window_start && *start < window_end)
     .filter(|start| until.is_none_or(|until| *start <= until))
     .collect();
@@ -213,24 +215,32 @@ fn utc_until(part: &str) -> Option<(&str, DateTime<Utc>)> {
     Some((key, Utc.from_utc_datetime(&until)))
 }
 
-/// A wall-clock time in `zone`: the earlier instant when the clocks repeat it, and the offset
-/// from before the gap when they skip it (RFC 5545 3.3.5).
-fn wall_clock_instant(zone: chrono_tz::Tz, local: NaiveDateTime) -> Option<DateTime<Utc>> {
-    if let Some(instant) = zone.from_local_datetime(&local).earliest() {
-        return Some(instant.with_timezone(&Utc));
-    }
-    let before_gap = zone
-        .from_local_datetime(&(local - Duration::days(1)))
-        .earliest()?
-        .offset()
-        .fix();
-    Some(Utc.from_utc_datetime(&(local - before_gap)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ical::parse_calendar;
+
+    #[test]
+    fn series_that_starts_in_a_dst_gap_keeps_its_wall_clock_time() {
+        let ics = concat!(
+            "BEGIN:VEVENT\nUID:gap-series\n",
+            "DTSTART;TZID=Europe/Berlin:20260329T023000\n",
+            "DTEND;TZID=Europe/Berlin:20260329T040000\n",
+            "RRULE:FREQ=WEEKLY;COUNT=3\n",
+            "EXDATE;TZID=Europe/Berlin:20260329T023000,20260405T023000\n",
+            "END:VEVENT\n",
+        );
+        let events = expand_events(
+            parse_calendar(ics),
+            Utc.with_ymd_and_hms(2026, 3, 29, 0, 0, 0).unwrap(),
+            Utc.with_ymd_and_hms(2026, 4, 17, 0, 0, 0).unwrap(),
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].start,
+            Utc.with_ymd_and_hms(2026, 4, 12, 0, 30, 0).unwrap()
+        );
+    }
 
     fn master_weekly() -> ParsedEvent {
         ParsedEvent {
@@ -239,6 +249,7 @@ mod tests {
             summary: "Standup".into(),
             start: Utc.with_ymd_and_hms(2025, 12, 1, 9, 0, 0).unwrap(),
             start_zone: None,
+            start_wall_time: None,
             end: Utc.with_ymd_and_hms(2025, 12, 1, 9, 30, 0).unwrap(),
             all_day: false,
             cancelled: false,

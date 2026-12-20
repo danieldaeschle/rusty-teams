@@ -12,6 +12,8 @@ pub struct ParsedEvent {
     pub start: DateTime<Utc>,
     /// The zone of a DTSTART given with a TZID, so a series repeats on that zone's wall clock.
     pub start_zone: Option<Tz>,
+    /// Original DTSTART wall time, including a time skipped by a clock change.
+    pub start_wall_time: Option<NaiveDateTime>,
     pub end: DateTime<Utc>,
     pub all_day: bool,
     pub cancelled: bool,
@@ -89,6 +91,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     let mut skype = None;
     let mut start = None;
     let mut start_zone = None;
+    let mut start_wall_time = None;
     let mut end = None;
     let mut duration = None;
     let mut all_day = false;
@@ -136,6 +139,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
                 start_zone = (!day && !value.ends_with('Z'))
                     .then(|| param(&params, "TZID").and_then(resolve_tzid))
                     .flatten();
+                start_wall_time = start_zone.and_then(|_| parse_local_datetime(&value));
             }
             "DTEND" => {
                 let (dt, day) = parse_date_value(&params, &value)?;
@@ -192,6 +196,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
         summary,
         start,
         start_zone,
+        start_wall_time,
         end,
         all_day,
         cancelled,
@@ -285,9 +290,7 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     let naive = if value.ends_with('Z') {
         NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()?
     } else {
-        NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
-            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S%.f"))
-            .ok()?
+        parse_local_datetime(value)?
     };
     if value.ends_with('Z') {
         return Some((Utc.from_utc_datetime(&naive), false));
@@ -304,9 +307,15 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     Some((Utc.from_utc_datetime(&naive), false))
 }
 
+fn parse_local_datetime(value: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
+        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S%.f"))
+        .ok()
+}
+
 /// RFC 5545 3.3.5: a time in a DST gap (02:30 on a spring-forward day) is read with the
 /// offset from before the gap; an ambiguous one takes the earlier instant.
-fn zoned_instant(tz: chrono_tz::Tz, naive: NaiveDateTime) -> Option<DateTime<Utc>> {
+pub(super) fn zoned_instant(tz: chrono_tz::Tz, naive: NaiveDateTime) -> Option<DateTime<Utc>> {
     if let Some(instant) = tz.from_local_datetime(&naive).earliest() {
         return Some(instant.with_timezone(&Utc));
     }
