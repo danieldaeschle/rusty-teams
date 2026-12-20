@@ -1170,8 +1170,9 @@ impl AgentRuns {
         }
         let stopped = run.state == RunState::Stopped;
         let failed_or_done = !stopped;
+        let snapshot = run.clone();
         if let Some(revisions) = self.resuming_revisions.remove(&run_id)
-            && run.state == RunState::Done
+            && snapshot.state == RunState::Done
         {
             for revision in revisions {
                 crate::agent_api::mark_revision_delivered(
@@ -1181,7 +1182,6 @@ impl AgentRuns {
                 );
             }
         }
-        let snapshot = run.clone();
         self.prune_finished();
         self.persist(cx);
         if failed_or_done {
