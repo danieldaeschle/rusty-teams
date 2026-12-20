@@ -836,3 +836,5 @@ regional:
     us: Verenigde Staten
 shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
+attachments:
+  files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.

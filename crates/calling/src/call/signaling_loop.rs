@@ -840,6 +840,7 @@ pub(super) async fn on_callback(
                                 &renegotiation.links,
                                 &answered,
                                 &s.media_leg_id,
+                                s.local_video.share_live() && !s.local_hold,
                             )
                             .await;
                             if let Some(replaced) = s.next.take() {
@@ -945,6 +946,7 @@ pub(super) async fn on_callback(
                                 &renegotiation.links,
                                 &answered,
                                 &s.media_leg_id,
+                                s.local_video.share_live() && !s.local_hold,
                             )
                             .await;
                             if let Ok((extra, keys)) = &sent {

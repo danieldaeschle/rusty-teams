@@ -50,6 +50,33 @@ impl AppState {
         .detach();
     }
 
+    /// Read Outlook's "Shorten duration for all events" once the session is there. Until it
+    /// arrives, or when it cannot be read, new meetings keep the picked times.
+    pub(crate) fn load_shorten_events(&mut self, cx: &mut Context<Self>) {
+        if self.mode.demo {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let receiver = crate::runtime::spawn(async move {
+            chatsvc::outlook_cloud_settings::read_shorten_events(engine.remote().session()).await
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = receiver.await else {
+                return;
+            };
+            this.update(cx, |state, _| match result {
+                Ok(settings) => state.shorten_events = settings,
+                Err(error) => crate::diagnostics::record(format!(
+                    "calendar: shorten events setting not read: {error}"
+                )),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Change local calendar preferences, save them and redraw the visible range.
     pub fn update_calendar_prefs(
         &mut self,

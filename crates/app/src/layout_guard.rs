@@ -151,7 +151,7 @@ fn hover_styles_never_toggle_display() {
     );
 }
 
-mod frames {
+pub(crate) mod frames {
     use std::collections::HashSet;
     use std::sync::Arc;
     use std::time::Duration;
@@ -425,7 +425,7 @@ mod frames {
     const KNOWN_VIOLATIONS: &[&str] = &[];
     const ZOOM_STEP: f32 = 1.25;
 
-    type Tag = (&'static str, Bounds<Pixels>);
+    pub(crate) type Tag = (&'static str, Bounds<Pixels>);
 
     #[derive(Clone, Copy, Debug)]
     enum Edge {
@@ -659,7 +659,10 @@ mod frames {
     const SETTLE_LIMIT: usize = 60;
     const SETTLE_STEP: Duration = Duration::from_millis(50);
 
-    fn collect(visual: &mut VisualTestContext, awaited: Option<&'static str>) -> Vec<Tag> {
+    pub(crate) fn collect(
+        visual: &mut VisualTestContext,
+        awaited: Option<&'static str>,
+    ) -> Vec<Tag> {
         let mut frames = 0;
         // The shell paints its controls underneath the startup splash. Their bounds
         // exist before the splash has finished fading and stopped intercepting input.
@@ -789,7 +792,7 @@ mod frames {
         panic!("the call window never opened");
     }
 
-    fn mount(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
+    pub(crate) fn mount(cx: &mut TestAppContext) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
         mount_with(cx, false)
     }
 
@@ -4385,14 +4388,14 @@ mod frames {
     const THEME_SELECT: &str = "settings-theme";
     const CALENDAR_DEFAULT_VIEW_SELECT: &str = "settings-calendar-default-view";
 
-    struct MenuRow {
-        index: usize,
+    pub(crate) struct MenuRow {
+        pub(crate) index: usize,
         item: Bounds<Pixels>,
         icon: Option<Bounds<Pixels>>,
         label: Option<Bounds<Pixels>>,
     }
 
-    fn menu_rows(visual: &mut VisualTestContext) -> Vec<MenuRow> {
+    pub(crate) fn menu_rows(visual: &mut VisualTestContext) -> Vec<MenuRow> {
         (0..MENU_ITEMS_SCANNED)
             .filter_map(|index| {
                 let item =
@@ -5152,6 +5155,35 @@ mod frames {
         });
         collect(&mut visual, Some(awaited));
         visual
+    }
+
+    #[gpui_kit::test]
+    fn channel_composer_follows_the_selected_post_order(cx: &mut TestAppContext) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel(PINNED_CHANNEL.to_owned()), cx);
+            });
+        });
+        let composer_tag = crate::views::post_card::POST_IN_CHANNEL_TAG;
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.bottom() <= timeline.top());
+
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);
+            });
+        });
+        collect(&mut visual, Some(composer_tag));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("channel timeline");
+        let composer = visual.debug_bounds(composer_tag).expect("channel composer");
+        assert!(composer.top() >= timeline.bottom());
     }
 
     #[gpui_kit::test]

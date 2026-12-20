@@ -260,6 +260,17 @@ impl MenuActions {
         }
     }
 
+    pub fn for_context_menu(menu: &MessageMenu, selection: Option<&str>) -> Self {
+        let mut actions = Self::of(menu);
+        if let Some(selection) = selection {
+            let text = selection.to_owned();
+            actions.copy = Rc::new(move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            });
+        }
+        actions
+    }
+
     /// The right-click menu adds Reply on top and the agent actions as a submenu; the toolbar has its own buttons for both.
     pub fn fill(
         &self,

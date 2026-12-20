@@ -203,11 +203,17 @@ async fn park(
     if !clock.may_navigate(attempt) {
         return Attempt::Inconclusive;
     }
+    let park_url = tabs
+        .iter()
+        .find(|tab| tab.app == Some(browser::App::Teams))
+        .and_then(|tab| tab.host.as_deref())
+        .map(|host| app.park_url_like(&format!("https://{host}/")))
+        .unwrap_or_else(|| app.park_url(false));
     // the tab is not on the proxy, so the park page is the plain origin one. A blocked or
     // failed page load still answers Ok, an Err is a lost connection to the tab, which says
     // nothing about the park page.
     if let Err(error) = control
-        .call("Page.navigate", json!({ "url": app.park_url(false) }))
+        .call("Page.navigate", json!({ "url": park_url }))
         .await
     {
         log::debug!("park navigation lost the tab: {error}");

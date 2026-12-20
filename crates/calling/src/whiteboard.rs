@@ -79,9 +79,12 @@ pub async fn fetch_board(
     target: &MeetingTarget,
     meeting_title: &str,
 ) -> Result<String> {
+    let url = chatsvc::endpoints::resolve(session)
+        .await
+        .rewrite_url(&board_url(target, meeting_title));
     let request = Request {
         method: Method::Get,
-        ..Request::get(board_url(target, meeting_title))
+        ..Request::get(url)
     };
     let response = session
         .send(request, &Scope::new(SPACES, BOARD_SCOPE))

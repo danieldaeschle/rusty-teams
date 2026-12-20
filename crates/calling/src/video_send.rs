@@ -7,6 +7,8 @@ use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::rtp_parameters::DegradationPreference;
 use libwebrtc::rtp_sender::RtpSender;
+#[cfg(target_os = "linux")]
+use libwebrtc::rtp_sender::VideoEncoderBackend;
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection};
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _, VideoFrame, VideoRotation};
 use libwebrtc::video_source::VideoResolution;
@@ -209,6 +211,25 @@ impl Outgoing {
         }
     }
 }
+
+/// On Linux, screen share asks for the software encoder. The share parameters assume OpenH264 in
+/// screen-content mode; the automatic choice takes a hardware encoder first (VA-API or NVENC),
+/// which has no screen-content mode, and receivers saw text turn into 8x8 and 16x16 blocks at
+/// screen-share bitrates. libwebrtc still creates the first encoder automatically and switches to
+/// the software one at the first bitrate or resolution update, so the first frames of a share may
+/// come from the hardware.
+///
+/// Only Linux: nobody has seen blocks from the native encoders on Windows (Media Foundation) or
+/// macOS (VideoToolbox), and OpenH264 there would cost CPU and battery without evidence. Those
+/// platforms keep the automatic choice.
+#[cfg(target_os = "linux")]
+pub(crate) fn prefer_share_encoder(sender: &RtpSender) {
+    sender.set_video_encoder_backend(VideoEncoderBackend::Software);
+}
+
+/// Outside Linux the encoder stays the automatic choice; see the Linux version for why.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn prefer_share_encoder(_sender: &RtpSender) {}
 
 /// Camera and screen share of the local user; frames come from devices or a generated pattern.
 pub struct LocalVideo {
@@ -828,6 +849,7 @@ impl LocalVideo {
         framerate_limit: f64,
     ) -> Result<bool> {
         let sender = transceiver.sender();
+        prefer_share_encoder(&sender);
         // Configure share parameters before attaching the track so the first
         // frame never encodes under another degradation preference.
         let configured = match Self::set_share_parameters(&sender, framerate_limit, Some(true)) {

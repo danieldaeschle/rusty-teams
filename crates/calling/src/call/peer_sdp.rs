@@ -408,7 +408,8 @@ pub(super) async fn create_offer(
         signaled,
         video,
         plan,
-        modalities: accepted_modalities(false),
+        // A new peer's offer views screen shares, like every other offer without our own.
+        modalities: offer_modalities(false, false),
     })
 }
 
@@ -590,9 +591,9 @@ pub(super) async fn answer_offer_with(
         {
             let _ = share.set_direction(RtpTransceiverDirection::SendRecv);
             if let Some(track) = share_track {
-                let _ = share
-                    .sender()
-                    .set_track(Some(MediaStreamTrack::Video(track.clone())));
+                let sender = share.sender();
+                crate::video_send::prefer_share_encoder(&sender);
+                let _ = sender.set_track(Some(MediaStreamTrack::Video(track.clone())));
             }
         }
     } else if let (AnswerVideo::Send(camera), Some(mid)) = (video, &camera_mid) {
@@ -1782,7 +1783,7 @@ mod re_offer_tests {
                         .all(|line| line.direction() == Some(INACTIVE))
                 );
             } else {
-                assert_eq!(modalities, ["Audio"]);
+                assert_eq!(modalities, ["Audio", "ScreenViewer"]);
                 assert_eq!(
                     directions_labelled(&signaled.sdp, "main-audio"),
                     ["sendrecv"]

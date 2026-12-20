@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
+    color_scheme_detail_custom: "Die Farben für Rusty Teams. Eigene Schemas als .toml-Dateien in %{path} ablegen"
     theme: Design
     theme_detail: Das Design für Teams
+    theme_detail_locked_light: Dieses Farbschema ist immer hell. Hoher Kontrast gilt weiterhin
+    theme_detail_locked_dark: Dieses Farbschema ist immer dunkel. Hoher Kontrast gilt weiterhin
     theme_follow_os: Systemdesign folgen
     theme_light: Hell
     theme_dark: Dunkel
     theme_high_contrast: Hoher Kontrast
+    font: Schriftart
+    font_detail: Schriftart für Rusty Teams
+    font_teams: Teams-Schrift
+    font_system: Systemschrift
     language:
       title: Sprache
       detail: Sprache für Rusty Teams und Steuerelemente
@@ -2334,6 +2341,7 @@ attachments:
   limit_one: "Maximal %{max} Anhänge pro Nachricht. 1 Datei wurde nicht hinzugefügt."
   loading_image: "Bild wird geladen"
   not_shared: "Ihre Organisation erlaubt das Teilen mit diesem Chat nicht. Möglicherweise müssen die Personen Zugriff anfordern."
+  files_external: "Dateien können nicht in Chats mit Personen ausserhalb Ihrer Organisation gesendet werden."
   read_failed: "%{name} konnte nicht gelesen werden."
   reading: "Wird gelesen ..."
   sent_as_file: "%{size}, als Datei gesendet"

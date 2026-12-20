@@ -21,6 +21,8 @@ impl App {
             App::Teams => &[
                 "https://teams.cloud.microsoft",
                 "https://teams.microsoft.com",
+                "https://gov.teams.microsoft.us",
+                "https://dod.teams.microsoft.us",
             ],
             App::Personal => &["https://teams.live.com"],
         }
@@ -45,16 +47,65 @@ impl App {
         }
     }
 
+    fn tab_host(tab_url: &str) -> Option<String> {
+        let parsed = url::Url::parse(tab_url).ok()?;
+        let valid = parsed.scheme() == "https"
+            && parsed.port().is_none()
+            && parsed.username().is_empty()
+            && parsed.password().is_none();
+        valid
+            .then(|| parsed.host_str().map(str::to_owned))
+            .flatten()
+    }
+
     /// The start URL on the same origin as `tab_url`, so waking a parked tab keeps its cache.
     pub fn start_url_like(self, tab_url: &str) -> &'static str {
-        self.start_url(is_mcas_url(tab_url))
+        match (self, Self::tab_host(tab_url).as_deref()) {
+            (App::Teams, Some("teams.microsoft.com")) => "https://teams.microsoft.com/",
+            (App::Teams, Some("teams.microsoft.com.mcas.ms")) => {
+                "https://teams.microsoft.com.mcas.ms/"
+            }
+            (App::Teams, Some("gov.teams.microsoft.us")) => "https://gov.teams.microsoft.us/",
+            (App::Teams, Some("dod.teams.microsoft.us")) => "https://dod.teams.microsoft.us/",
+            _ => self.start_url(is_mcas_url(tab_url)),
+        }
+    }
+
+    /// The park URL on the same origin as `tab_url`, so parking keeps the tab's MSAL cache.
+    pub fn park_url_like(self, tab_url: &str) -> &'static str {
+        match (self, Self::tab_host(tab_url).as_deref()) {
+            (App::Teams, Some("teams.microsoft.com")) => "https://teams.microsoft.com/robots.txt",
+            (App::Teams, Some("teams.microsoft.com.mcas.ms")) => {
+                "https://teams.microsoft.com.mcas.ms/robots.txt"
+            }
+            (App::Teams, Some("gov.teams.microsoft.us")) => {
+                "https://gov.teams.microsoft.us/robots.txt"
+            }
+            (App::Teams, Some("dod.teams.microsoft.us")) => {
+                "https://dod.teams.microsoft.us/robots.txt"
+            }
+            _ => self.park_url(is_mcas_url(tab_url)),
+        }
     }
 
     pub fn is_park_url(self, url: &str) -> bool {
-        // both origins count, a tab parked before the switch must still be seen as parked
-        [self.park_url(false), self.park_url(true)]
+        let Ok(parsed) = url::Url::parse(url) else {
+            return false;
+        };
+        let Some(host) = parsed.host_str().filter(|_| {
+            parsed.scheme() == "https"
+                && parsed.port().is_none()
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+        }) else {
+            return false;
+        };
+        let host = host.strip_suffix(MCAS_SUFFIX).unwrap_or(host);
+        let known_host = self
+            .origins()
             .iter()
-            .any(|park| url.starts_with(park))
+            .any(|origin| origin.strip_prefix("https://") == Some(host));
+        known_host && parsed.path() == "/robots.txt"
     }
 
     /// True when `url` is an https page on one of the app hosts, directly or through the
@@ -92,8 +143,9 @@ impl std::fmt::Display for App {
     }
 }
 
-const LOGIN_ORIGINS: [&str; 2] = [
+const LOGIN_ORIGINS: [&str; 3] = [
     "https://login.microsoftonline.com",
+    "https://login.microsoftonline.us",
     "https://login.live.com",
 ];
 
@@ -220,11 +272,44 @@ mod tests {
         for url in [
             "https://teams.cloud.microsoft/v2/",
             "https://teams.microsoft.com/v2/",
+            "https://gov.teams.microsoft.us/v2/",
+            "https://dod.teams.microsoft.us/v2/",
             "https://teams.cloud.microsoft.mcas.ms/",
             "https://teams.cloud.microsoft.mcas.ms/robots.txt",
         ] {
             assert!(App::Teams.is_app_url(url), "{url}");
         }
+        assert_eq!(
+            App::Teams.start_url_like("https://teams.microsoft.com/robots.txt"),
+            "https://teams.microsoft.com/"
+        );
+        assert_eq!(
+            App::Teams.start_url_like("https://gov.teams.microsoft.us/robots.txt"),
+            "https://gov.teams.microsoft.us/"
+        );
+        assert_eq!(
+            App::Teams.park_url_like("https://teams.microsoft.com/v2/"),
+            "https://teams.microsoft.com/robots.txt"
+        );
+        assert_eq!(
+            App::Teams.park_url_like("https://gov.teams.microsoft.us/v2/"),
+            "https://gov.teams.microsoft.us/robots.txt"
+        );
+        assert_eq!(
+            App::Teams.park_url_like("https://dod.teams.microsoft.us/v2/"),
+            "https://dod.teams.microsoft.us/robots.txt"
+        );
+        assert_eq!(
+            App::Teams.park_url_like("https://teams.cloud.microsoft.mcas.ms/v2/"),
+            "https://teams.cloud.microsoft.mcas.ms/robots.txt"
+        );
+        assert!(App::Teams.is_park_url("https://teams.microsoft.com/robots.txt"));
+        assert!(App::Teams.is_park_url("https://gov.teams.microsoft.us/robots.txt"));
+        assert!(!App::Teams.is_park_url("https://teams.microsoft.com:8443/robots.txt"));
+        assert!(!App::Teams.is_park_url("https://teams.microsoft.com/robots.txt.bak"));
+        assert!(is_login_url(
+            "https://login.microsoftonline.us/common/oauth2"
+        ));
         for url in [
             "https://teams.cloud.microsoft.evil.example/",
             "https://teams.cloud.microsoftevil.example/",

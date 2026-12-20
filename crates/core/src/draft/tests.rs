@@ -1296,3 +1296,103 @@ fn oversized_table_cells_with_emoji_and_many_newlines_paste_quickly_and_without_
         "{shown:?}"
     );
 }
+
+fn pasted_html(html: &str) -> String {
+    Draft::from_pasted_html(html)
+        .unwrap_or_else(|| panic!("no rich paste for {html}"))
+        .draft()
+        .to_html()
+}
+
+/// A work item link copied from a tracker page: the title's span carries the page's colours.
+/// Teams drops them; the cases match what its compose box kept for the same paste.
+#[test]
+fn a_pasted_page_background_is_not_a_highlight() {
+    let link = "<a href=\"https://dev.azure.com/contoso/Demo/_workitems/edit/123\">\
+                User Story 123</a>";
+    for style in [
+        "background-color: rgb(248, 248, 248)",
+        "background: #ffffff",
+        "color: #e6e6e6; background-color: #1f1f1f",
+        "color: #93a1a1; background-color: #002b36",
+        "color: white; background: rgba(0, 0, 0, 0)",
+        "color: white; background: transparent",
+        "background-color: rgba(255, 255, 0, 0)",
+        "color: #808080",
+        "background: gray; mso-highlight: gray",
+    ] {
+        assert_eq!(
+            pasted_html(&format!(
+                "{link}<span style=\"{style}\">: Example title</span>"
+            )),
+            format!("{link}: Example title"),
+            "{style}"
+        );
+    }
+}
+
+/// An inner colour that Teams keeps wins over the outer one; one it drops leaves the outer.
+#[test]
+fn a_pasted_inner_colour_wins_over_the_outer_one() {
+    let link = "<a href=\"https://example.com\">link</a> ";
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"color:#FDC030\">a<span style=\"color:#ff0000\">b</span>\
+             <span style=\"color:#000000\">c</span></span>"
+        )),
+        "<a href=\"https://example.com\">link</a> <span style=\"color:#FDC030;\">a</span>\
+         <span style=\"color:#CD5937;\">b</span><span style=\"color:#FDC030;\">c</span>"
+    );
+}
+
+#[test]
+fn pasted_table_cells_snap_their_colours_too() {
+    let html = pasted_html(
+        "<table><tr><td><span style=\"background-color:#f8f8f8\">a</span></td>\
+         <td><span style=\"background-color:#ffff00\">b</span></td></tr></table>",
+    );
+    assert!(!html.contains("#F8F8F8"), "{html}");
+    assert!(!html.contains("#FFFF00"), "{html}");
+    assert!(
+        html.contains("<span style=\"background-color:#E5F18F;\">b</span>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn pasted_colours_snap_to_the_teams_palettes() {
+    let link = "<a href=\"https://example.com\">link</a> ";
+    for (style, sent) in [
+        ("background-color:#FDD472", "background-color:#FDD472;"),
+        ("background-color:#ffff00", "background-color:#E5F18F;"),
+        (
+            "background:silver;mso-highlight:silver",
+            "background-color:#C7D4E8;",
+        ),
+        ("color:#ff0000", "color:#CD5937;"),
+        ("color:#B6424C", "color:#B6424C;"),
+    ] {
+        assert_eq!(
+            pasted_html(&format!("{link}<span style=\"{style}\">x</span>")),
+            format!("<a href=\"https://example.com\">link</a> <span style=\"{sent}\">x</span>"),
+            "{style}"
+        );
+    }
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"background-color:#ffff00\">a \
+             <span style=\"background-color:#ffffff\">b</span></span>"
+        )),
+        "<a href=\"https://example.com\">link</a> \
+         <span style=\"background-color:#E5F18F;\">a b</span>"
+    );
+    // Neighbours that snap to one colour become one span; a bare `<mark>` is plain text.
+    assert_eq!(
+        pasted_html(&format!(
+            "{link}<span style=\"background:#ffff00\">a</span>\
+             <span style=\"background:#fefe00\">b</span><mark>c</mark>"
+        )),
+        "<a href=\"https://example.com\">link</a> \
+         <span style=\"background-color:#E5F18F;\">ab</span>c"
+    );
+}

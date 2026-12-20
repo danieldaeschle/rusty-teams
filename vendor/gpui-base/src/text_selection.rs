@@ -1380,7 +1380,6 @@ impl WindowSelectionState {
         registration: TextSelectionRegistration,
         cx: &mut App,
     ) {
-        self.prune_dead_participants();
         if self.is_selecting
             && registration.self_scroll
             && self.anchor.as_ref().and_then(SelectionEndpoint::entity_id)
@@ -1412,7 +1411,18 @@ impl WindowSelectionState {
                 generation: self.frame_generation,
             },
         );
-        self.publish_snapshots(cx);
+        let id = selection.entity_id();
+        // Only the anchor or cursor changes what the others draw: publishing to all made a frame O(n²).
+        let is_end = [&self.anchor, &self.cursor]
+            .into_iter()
+            .any(|end| end.as_ref().and_then(SelectionEndpoint::entity_id) == Some(id));
+        if is_end {
+            self.publish_snapshots(cx);
+        } else if let Some(registration) = self.participants.get(&id) {
+            let snapshot = self.snapshot();
+            let single_participant = self.single_participant();
+            self.publish_snapshot_to(id, registration, snapshot, single_participant, cx);
+        }
         if edges_moved {
             self.touch_changed(cx);
         }
@@ -2127,20 +2137,31 @@ impl WindowSelectionState {
         let snapshot = self.snapshot();
         let single_participant = self.single_participant();
         for (id, registration) in &self.participants {
-            let Some(participant) = registration.participant.upgrade() else {
-                continue;
-            };
-            let participant_snapshot = (registration.registration.scope == self.active_scope
-                && self.participates(*id, registration)
-                && single_participant.is_none_or(|single| single == *id))
-            .then_some(snapshot)
-            .flatten()
-            .map(|mut snapshot| {
-                snapshot.coverage = self.coverage_for(*id);
-                snapshot
-            });
-            participant.update(cx, |state, cx| state.set_snapshot(participant_snapshot, cx));
+            self.publish_snapshot_to(*id, registration, snapshot, single_participant, cx);
         }
+    }
+
+    fn publish_snapshot_to(
+        &self,
+        id: EntityId,
+        registration: &ParticipantRegistration,
+        snapshot: Option<TextSelectionSnapshot>,
+        single_participant: Option<EntityId>,
+        cx: &mut App,
+    ) {
+        let Some(participant) = registration.participant.upgrade() else {
+            return;
+        };
+        let participant_snapshot = (registration.registration.scope == self.active_scope
+            && self.participates(id, registration)
+            && single_participant.is_none_or(|single| single == id))
+        .then_some(snapshot)
+        .flatten()
+        .map(|mut snapshot| {
+            snapshot.coverage = self.coverage_for(id);
+            snapshot
+        });
+        participant.update(cx, |state, cx| state.set_snapshot(participant_snapshot, cx));
     }
 
     fn coverage_for(&self, id: EntityId) -> TextSelectionCoverage {
@@ -2412,6 +2433,50 @@ impl TextSelection {
         };
         let items = state.read(cx).copy_items(cx);
         resolve_copy_items(items, cx)
+    }
+
+    /// Returns the selected text when the pointer is over a selected character.
+    pub fn selected_text_at(
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<String> {
+        let state = live_text_selection_state(window, cx)?;
+        let state = state.read(cx);
+        let hit = state.participants.values().any(|registration| {
+            let geometry = &registration.registration;
+            if geometry.scope != state.active_scope || !geometry.hitbox.is_hovered(window) {
+                return false;
+            }
+            let Some(participant) = registration.participant.upgrade() else {
+                return false;
+            };
+            let participant_id = participant.entity_id();
+            let participant = participant.read(cx);
+            let ranges = project_ranges(
+                participant.snapshot,
+                &participant.runs,
+                Some(participant_id),
+            );
+            participant
+                .runs
+                .iter()
+                .zip(ranges.ranges())
+                .any(|(run, range)| {
+                    run.bounds.contains(&position)
+                        && range.as_ref().is_some_and(|range| {
+                            run.layout
+                                .index_for_position(position)
+                                .is_ok_and(|index| range.contains(&index))
+                        })
+                })
+        });
+        if !hit {
+            return None;
+        }
+        let items = state.copy_items(cx);
+        let text = resolve_copy_items(items, cx);
+        (!text.is_empty()).then_some(text)
     }
 
     /// Returns whether the window has a geometry selection or any participant
@@ -3707,6 +3772,45 @@ mod tests {
 
             selection_state.end(cx);
             assert!(!selection_state.is_selecting());
+        });
+    }
+
+    #[gpui::test]
+    fn every_participant_sees_the_anchor_where_it_is_now_whatever_the_order(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let mut selection_state = WindowSelectionState::default();
+            let scope = TextSelectionScopeId::default();
+            let first = FakeParticipant::new("first", cx);
+            let middle = FakeParticipant::new("middle", cx);
+            let last = FakeParticipant::new("last", cx);
+            let outside = FakeParticipant::new("outside", cx);
+            first.register(&mut selection_state, 0., scope, 0, cx);
+            middle.register(&mut selection_state, 20., scope, 1, cx);
+            last.register(&mut selection_state, 40., scope, 3, cx);
+            outside.register(&mut selection_state, 60., scope, 4, cx);
+            selection_state.begin(point(px(1.), px(1.)), false, cx);
+            selection_state.update(point(px(1.), px(45.)), cx);
+
+            let late = FakeParticipant::new("late", cx);
+            middle.register(&mut selection_state, 20., scope, 1, cx);
+            outside.register(&mut selection_state, 60., scope, 4, cx);
+            first.register(&mut selection_state, 5., scope, 0, cx);
+            late.register(&mut selection_state, 30., scope, 2, cx);
+
+            let seen = |participant: &FakeParticipant| {
+                participant.selection.snapshot(cx).map(|snapshot| {
+                    (
+                        snapshot.window_points().map(|points| points.anchor()),
+                        snapshot.coverage,
+                    )
+                })
+            };
+            let full = Some((Some(point(px(1.), px(6.))), TextSelectionCoverage::Full));
+            assert_eq!(seen(&middle), full);
+            assert_eq!(seen(&late), full);
+            assert_eq!(seen(&outside), None);
         });
     }
 
