@@ -19,14 +19,10 @@ impl OccurrenceSlot {
     }
 
     pub(super) fn is_targeted_by(self, exception: Self) -> bool {
-        if let Some((zone, local)) = exception.wall_time {
-            let at = self
-                .wall_time
-                .filter(|(candidate_zone, _)| *candidate_zone == zone)
-                .map_or_else(
-                    || self.instant.with_timezone(&zone).naive_local(),
-                    |(_, local)| local,
-                );
+        if let (Some((zone, at)), Some((exception_zone, local))) =
+            (self.wall_time, exception.wall_time)
+            && zone == exception_zone
+        {
             return (at - local).num_seconds().abs() < 60;
         }
         (self.instant - exception.instant).num_seconds().abs() < 60
@@ -122,6 +118,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     let mut start_zone = None;
     let mut start_wall_time = None;
     let mut end = None;
+    let mut end_wall_time = None;
     let mut duration = None;
     let mut all_day = false;
     let mut cancelled = false;
@@ -173,7 +170,10 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
             "DTEND" => {
                 let (dt, day) = parse_date_value(&params, &value)?;
                 // All-day DTEND is exclusive.
-                end = Some(if day { dt } else { dt });
+                end = Some(dt);
+                end_wall_time = param(&params, "TZID")
+                    .and_then(resolve_tzid)
+                    .zip(parse_local_datetime(&value));
                 if day {
                     all_day = true;
                 }
@@ -202,6 +202,16 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     }
 
     let start = start?;
+    if let Some(at) = end
+        && at <= start
+        && let Some((zone, local_end)) = end_wall_time
+        && start_zone == Some(zone)
+        && let Some(local_start) = start_wall_time
+        && local_end > local_start
+    {
+        // A start moved forward across a DST gap can reach or pass its end.
+        end = start.checked_add_signed(local_end - local_start).or(end);
+    }
     let end = end
         .or_else(|| duration.map(|d| start + d))
         .unwrap_or_else(|| {
@@ -211,7 +221,6 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
                 start + Duration::hours(1)
             }
         })
-        // A start moved forward out of a DST gap can pass an end inside the same hour.
         .max(start);
     let join = teams_join_url(
         skype.as_deref(),

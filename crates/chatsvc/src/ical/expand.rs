@@ -285,6 +285,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_local_exdate_does_not_remove_the_second_instant_in_a_dst_fold() {
+        let ics = concat!(
+            "BEGIN:VEVENT\nUID:fold\n",
+            "DTSTART;TZID=Europe/Berlin:20261025T023000\n",
+            "DTEND;TZID=Europe/Berlin:20261025T024500\n",
+            "RDATE:20261025T013000Z\n",
+            "EXDATE;TZID=Europe/Berlin:20261025T023000\n",
+            "END:VEVENT\n",
+        );
+        let events = expand_events(
+            parse_calendar(ics),
+            Utc.with_ymd_and_hms(2026, 10, 25, 0, 0, 0).unwrap(),
+            Utc.with_ymd_and_hms(2026, 10, 26, 0, 0, 0).unwrap(),
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].start,
+            Utc.with_ymd_and_hms(2026, 10, 25, 1, 30, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_series_whose_gap_shift_passes_its_end_keeps_its_duration() {
+        let ics = concat!(
+            "BEGIN:VEVENT\nUID:gap-duration\n",
+            "DTSTART;TZID=Europe/Berlin:20260329T023000\n",
+            "DTEND;TZID=Europe/Berlin:20260329T030000\n",
+            "RRULE:FREQ=WEEKLY;COUNT=2\n",
+            "END:VEVENT\n",
+        );
+        let events = expand_events(
+            parse_calendar(ics),
+            Utc.with_ymd_and_hms(2026, 3, 29, 0, 0, 0).unwrap(),
+            Utc.with_ymd_and_hms(2026, 4, 6, 0, 0, 0).unwrap(),
+        );
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].end - events[1].start, Duration::minutes(30));
+    }
+
     fn master_weekly() -> ParsedEvent {
         ParsedEvent {
             uid: "series".into(),
