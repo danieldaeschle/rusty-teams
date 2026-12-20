@@ -395,7 +395,12 @@ impl BrowserHost {
     }
 
     /// Moves a managed visible Chrome window back to headless once Teams sign-in completes, matching WebView2 on Windows.
-    async fn hide_after_login(self, browser: browser::Browser, headless_notify: Arc<Notify>) {
+    async fn hide_after_login(
+        self,
+        browser: browser::Browser,
+        headless_notify: Arc<Notify>,
+        expected_personal_account: Option<String>,
+    ) {
         let mut tracker = HideAfterLogin::default();
         let mut follow = PersonalFollow::default();
         let mut shown_host = None;
@@ -433,7 +438,10 @@ impl BrowserHost {
                         .teams_guest_sign_in_ready(realm, self.guest_sign_in_since_ms())
                         .await
             } else {
-                teams_loaded && browser.teams_sign_in_ready().await
+                teams_loaded
+                    && browser.teams_sign_in_ready().await
+                    && personal_profile_matches(&browser, expected_personal_account.as_deref())
+                        .await
             };
             // A work sign-in that ended on Teams Free is a personal account: follow it into the
             // personal context (ADR 0031) instead of waiting for a Teams tab forever (issue
@@ -461,10 +469,9 @@ impl BrowserHost {
                 // failed relaunch still hides a later sign-in window.
                 let refused = crate::backend::ConnectionState::UnsupportedAccount;
                 let _ = self.0.ui_events.send(BackendEvent::Connection(refused));
-                let _ = self
-                    .0
-                    .ui_events
-                    .send(BackendEvent::SwitchToPersonal { account });
+                let _ = self.0.ui_events.send(BackendEvent::SwitchToPersonal {
+                    account: Some(account),
+                });
             }
             if sign_in_window_step(
                 &mut tracker,
@@ -556,6 +563,7 @@ impl BrowserHost {
         let headless_notify = Arc::new(Notify::new());
         let supervisor_browser = browser.clone();
         let supervisor_notify = headless_notify.clone();
+        let supervisor_expected_account = expected_personal_account.clone();
         let host = self.clone();
         self.publish_sign_in(BrowserSignInState::Opening);
         app_base::runtime::handle().spawn(async move {
@@ -595,7 +603,11 @@ impl BrowserHost {
             let _ = init_done_tx.send(true);
             app_base::runtime::handle().spawn(
                 host.clone()
-                    .hide_after_login(supervisor_browser.clone(), supervisor_notify.clone()),
+                    .hide_after_login(
+                        supervisor_browser.clone(),
+                        supervisor_notify.clone(),
+                        supervisor_expected_account,
+                    ),
             );
             let mut watchdog = browser::Watchdog::spawn(
                 supervisor_browser.clone(),
@@ -857,6 +869,16 @@ fn personal_accounts_match(expected: &str, actual: &str) -> bool {
     expected.trim().eq_ignore_ascii_case(actual.trim())
 }
 
+async fn personal_profile_matches(browser: &browser::Browser, expected: Option<&str>) -> bool {
+    let Some(expected) = expected else {
+        return true;
+    };
+    browser
+        .personal_account()
+        .await
+        .is_some_and(|actual| personal_accounts_match(expected, &actual))
+}
+
 /// The Teams Free tab to follow when the visible work window has no ready work session and no
 /// sign-in page open: the sign-in ended on a personal Microsoft account (ADR 0031). The caller
 /// checks the tab's token and waits for [`HIDE_STABLE_CHECKS`] stable polls.
@@ -898,25 +920,31 @@ impl PersonalFollow {
 
     /// Counts consecutive eligible polls. Returns the account name to save once the follow
     /// fires, or `None` while it is still waiting or already sent.
-    fn step(&mut self, sign_in: &browser::PersonalSignIn) -> Option<Option<String>> {
+    fn step(&mut self, sign_in: &browser::PersonalSignIn) -> Option<String> {
         if self.sent {
             return None;
         }
-        if !sign_in.ready {
+        let account = sign_in
+            .account
+            .as_ref()
+            .filter(|account| !account.trim().is_empty());
+        let Some(account) = account.filter(|_| sign_in.ready) else {
             self.reset();
             return None;
-        }
-        if self.account.is_some() && sign_in.account.is_some() && self.account != sign_in.account {
+        };
+        if self
+            .account
+            .as_deref()
+            .is_some_and(|previous| !personal_accounts_match(previous, account))
+        {
             self.stable = 0;
         }
-        if sign_in.account.is_some() {
-            self.account = sign_in.account.clone();
-        }
+        self.account = Some(account.clone());
         self.stable += 1;
         if self.stable >= HIDE_STABLE_CHECKS {
             self.sent = true;
             self.stable = 0;
-            return Some(self.account.clone());
+            return Some(account.clone());
         }
         None
     }
@@ -1032,16 +1060,12 @@ impl LinuxTransport {
     }
 
     async fn personal_account_matches(&self) -> bool {
-        let Some(expected) = self.expected_personal_account.as_deref() else {
-            return true;
-        };
-        let Some(actual) = self.browser.personal_account().await else {
-            return true;
-        };
-        let matches = personal_accounts_match(expected, &actual);
+        let matches =
+            personal_profile_matches(&self.browser, self.expected_personal_account.as_deref())
+                .await;
         if !matches {
             app_base::diagnostics::record(
-                "browser_sign_in: the Teams Free profile is signed in to a different Microsoft account",
+                "browser_sign_in: the Teams Free profile could not verify the expected Microsoft account",
             );
         }
         matches
@@ -1089,7 +1113,7 @@ impl session::Transport for LinuxTransport {
                         return Ok(());
                     }
                     return Err(session::Error::LoginRequired(
-                        "the Teams Free profile is signed in to a different Microsoft account"
+                        "the Teams Free profile could not verify the expected Microsoft account"
                             .into(),
                     ));
                 }
@@ -1616,6 +1640,9 @@ mod tests {
             account: account.map(str::to_owned),
         };
         let mut follow = PersonalFollow::default();
+        for _ in 0..HIDE_STABLE_CHECKS {
+            assert_eq!(follow.step(&personal(None)), None);
+        }
         for _ in 0..HIDE_STABLE_CHECKS - 1 {
             assert_eq!(follow.step(&personal(Some("ada@example.test"))), None);
         }
@@ -1626,7 +1653,7 @@ mod tests {
         }
         assert_eq!(
             follow.step(&personal(Some("grace@example.test"))),
-            Some(Some("grace@example.test".to_owned()))
+            Some("grace@example.test".to_owned())
         );
         assert!(follow.sent());
         assert_eq!(follow.step(&personal(Some("grace@example.test"))), None);

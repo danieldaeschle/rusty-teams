@@ -909,6 +909,12 @@ impl Browser {
     /// Closes the page tabs of `app` in this browser, including parked ones. Used to clear
     /// leftover personal tabs out of the work profile before a work sign-in.
     pub async fn close_app_tabs(&self, app: App) -> Result<usize, BrowserError> {
+        tokio::time::timeout(CDP_TIMEOUT, self.close_app_tabs_inner(app))
+            .await
+            .map_err(|_| BrowserError::Cdp("closing app tabs timed out".into()))?
+    }
+
+    async fn close_app_tabs_inner(&self, app: App) -> Result<usize, BrowserError> {
         let _guard = self.inner.operation.lock().await;
         if self.port_taken().await {
             return Ok(0);
