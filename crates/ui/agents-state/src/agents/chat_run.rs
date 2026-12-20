@@ -65,7 +65,7 @@ pub async fn ask_chat(
     };
     let mut messages = vec![ChatMessage::user(prompt)];
     for _ in 0..ASK_ROUNDS {
-        match next_turn(&profile, agents::CHAT_ASK_SYSTEM, &messages, &specs).await? {
+        match next_turn(&profile, agents::CHAT_ASK_SYSTEM, &messages, &specs, None).await? {
             ChatReply::Text(text) => return Ok(with_warning(text, warning)),
             ChatReply::Tools { text, calls } => {
                 messages.push(ChatMessage::assistant(text, calls.clone()));
