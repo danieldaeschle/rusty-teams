@@ -267,11 +267,18 @@ impl<R: Remote> SyncEngine<R> {
         if due.is_some_and(|due| due > tokio::time::Instant::now()) {
             return false;
         }
-        let lookup = tokio::time::timeout(CHAT_APPS_TIMEOUT, self.chat_and_member_apps(chat_id));
+        let deadline = tokio::time::Instant::now() + CHAT_APPS_TIMEOUT;
+        let lookup = tokio::time::timeout_at(deadline, self.remote.chat_apps(chat_id));
         let (wait, changed) = match lookup.await {
-            Ok(Ok(apps)) => {
+            Ok(Ok(mut apps)) => {
+                let complete = self.add_member_apps(chat_id, &mut apps, deadline).await;
                 let previous = locked(&self.chat_apps).insert(chat_id.to_owned(), apps.clone());
-                (CHAT_APPS_TTL, previous.as_ref() != Some(&apps))
+                let wait = if complete {
+                    CHAT_APPS_TTL
+                } else {
+                    CHAT_APPS_RETRY
+                };
+                (wait, previous.as_ref() != Some(&apps))
             }
             _ => (CHAT_APPS_RETRY, false),
         };
@@ -280,8 +287,13 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// A bot member can be missing from the chat's app list; the user's own apps may know it.
-    async fn chat_and_member_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
-        let mut apps = self.remote.chat_apps(chat_id).await?;
+    /// False when they could not be read in time, so the chat's list is read again sooner.
+    async fn add_member_apps(
+        &self,
+        chat_id: &str,
+        apps: &mut Vec<ChatApp>,
+        deadline: tokio::time::Instant,
+    ) -> bool {
         let unmatched: Vec<String> = self
             .local_people(chat_id)
             .unwrap_or_default()
@@ -289,17 +301,19 @@ impl<R: Remote> SyncEngine<R> {
             .map(|person| person.user_id)
             .filter(|user_id| is_bot_id(user_id) && !apps.iter().any(|app| app.has_bot(user_id)))
             .collect();
-        if !unmatched.is_empty()
-            && let Ok(user_apps) = self.user_apps().await
-        {
-            apps.extend(
-                user_apps
-                    .iter()
-                    .filter(|app| unmatched.iter().any(|bot_id| app.has_bot(bot_id)))
-                    .cloned(),
-            );
+        if unmatched.is_empty() {
+            return true;
         }
-        Ok(apps)
+        let Ok(Ok(user_apps)) = tokio::time::timeout_at(deadline, self.user_apps()).await else {
+            return false;
+        };
+        apps.extend(
+            user_apps
+                .iter()
+                .filter(|app| unmatched.iter().any(|bot_id| app.has_bot(bot_id)))
+                .cloned(),
+        );
+        true
     }
 
     /// A stored message does not keep the app id of a bot mention, and Teams sends it.

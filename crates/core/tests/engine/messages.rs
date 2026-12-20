@@ -899,6 +899,51 @@ async fn a_bot_member_missing_from_the_chat_apps_is_found_among_the_user_apps() 
         .collect();
     assert_eq!(bots, ["Wiki", "Helper"]);
 }
+fn add_bot_member(engine: &SyncEngine<Handle>, bot_id: &str, name: &str) {
+    let mut record = engine.store().chat(CHAT).unwrap().unwrap();
+    record.members.push(store::MemberRecord {
+        user_id: Some(bot_id.into()),
+        display_name: name.into(),
+    });
+    engine.store().upsert_chats(&[record]).unwrap();
+}
+#[tokio::test]
+async fn a_slow_user_apps_lookup_keeps_the_chat_apps_and_tries_again_soon() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.user_apps.lock().unwrap() = vec![chat_app("app-helper", "Helper", &["bot-2"])];
+    *fake.user_apps_delay.lock().unwrap() = std::time::Duration::from_secs(60);
+    let engine = chat_engine(&fake, small_pages()).await;
+    add_bot_member(&engine, "28:bot-2", "Helper");
+    tokio::time::pause();
+    let found = engine.mention_candidates(CHAT, "wiki", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Wiki"]);
+
+    *fake.user_apps_delay.lock().unwrap() = std::time::Duration::ZERO;
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    assert!(engine.refresh_chat_apps(CHAT).await);
+    let found = engine.mention_candidates(CHAT, "helper", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Helper"]);
+}
+#[tokio::test]
+async fn a_failed_user_apps_lookup_is_tried_again_after_thirty_seconds() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &["bot-1"])];
+    *fake.user_apps.lock().unwrap() = vec![chat_app("app-helper", "Helper", &["bot-2"])];
+    *fake.user_apps_fail.lock().unwrap() = true;
+    let engine = chat_engine(&fake, small_pages()).await;
+    add_bot_member(&engine, "28:bot-2", "Helper");
+    tokio::time::pause();
+    assert!(engine.refresh_chat_apps(CHAT).await);
+    *fake.user_apps_fail.lock().unwrap() = false;
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    assert!(
+        engine.refresh_chat_apps(CHAT).await,
+        "due again after 30 seconds, not five minutes"
+    );
+    let found = engine.mention_candidates(CHAT, "helper", 10).await.unwrap();
+    assert_eq!(candidate_names(&found), ["Helper"]);
+}
 #[tokio::test]
 async fn a_refresh_says_whether_the_chat_apps_changed() {
     let fake = Arc::new(Fake::default());

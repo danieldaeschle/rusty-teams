@@ -81,10 +81,25 @@ impl<R: Remote> SyncEngine<R> {
         message_id: &str,
         action: &CardAction,
     ) -> Result<CardActionOutcome> {
+        let recipient = self.card_app(conversation_id, message_id).await?;
+        self.card_action_to(&recipient, conversation_id, message_id, action)
+            .await
+    }
+
+    /// Invokes the app and bot `card_app` returned, so the caller checks the answer against the
+    /// app that got the request even when the chat's apps were read again meanwhile.
+    pub async fn card_action_to(
+        &self,
+        recipient: &(ChatApp, String),
+        conversation_id: &str,
+        message_id: &str,
+        action: &CardAction,
+    ) -> Result<CardActionOutcome> {
         let payload = action
             .invoke_payload()
             .ok_or(Error::Unsupported("this card action"))?;
-        self.invoke_card(
+        self.invoke_card_to(
+            recipient,
             conversation_id,
             message_id,
             payload.name.as_deref(),
@@ -116,7 +131,21 @@ impl<R: Remote> SyncEngine<R> {
         message_id: &str,
         data: Value,
     ) -> Result<CardActionOutcome> {
-        self.invoke_card(
+        let recipient = self.card_app(conversation_id, message_id).await?;
+        self.task_submit_to(&recipient, conversation_id, message_id, data)
+            .await
+    }
+
+    /// A dialog's submit goes to the app and bot that opened it.
+    pub async fn task_submit_to(
+        &self,
+        recipient: &(ChatApp, String),
+        conversation_id: &str,
+        message_id: &str,
+        data: Value,
+    ) -> Result<CardActionOutcome> {
+        self.invoke_card_to(
+            recipient,
             conversation_id,
             message_id,
             Some(TASK_SUBMIT_NAME),
@@ -154,8 +183,21 @@ impl<R: Remote> SyncEngine<R> {
         name: Option<&str>,
         value: Value,
     ) -> Result<CardActionOutcome> {
+        let recipient = self.card_app(conversation_id, message_id).await?;
+        self.invoke_card_to(&recipient, conversation_id, message_id, name, value)
+            .await
+    }
+
+    async fn invoke_card_to(
+        &self,
+        recipient: &(ChatApp, String),
+        conversation_id: &str,
+        message_id: &str,
+        name: Option<&str>,
+        value: Value,
+    ) -> Result<CardActionOutcome> {
         let response = self
-            .invoke_response(conversation_id, message_id, name, value)
+            .invoke_response_to(recipient, conversation_id, message_id, name, value)
             .await?;
         Ok(outcome_of(response))
     }
@@ -167,13 +209,25 @@ impl<R: Remote> SyncEngine<R> {
         name: Option<&str>,
         value: Value,
     ) -> Result<InvokeResponse> {
-        let (app, bot_id) = self.card_app(conversation_id, message_id).await?;
+        let recipient = self.card_app(conversation_id, message_id).await?;
+        self.invoke_response_to(&recipient, conversation_id, message_id, name, value)
+            .await
+    }
+
+    async fn invoke_response_to(
+        &self,
+        (app, bot_id): &(ChatApp, String),
+        conversation_id: &str,
+        message_id: &str,
+        name: Option<&str>,
+        value: Value,
+    ) -> Result<InvokeResponse> {
         self.ensure_display_name().await?;
         let display_name = self.me().map(|me| me.display_name).unwrap_or_default();
         self.remote
             .invoke_card(InvokeRequest {
-                bot_id,
-                app_id: app.app_id,
+                bot_id: bot_id.clone(),
+                app_id: app.app_id.clone(),
                 name: name.map(str::to_owned),
                 value,
                 display_name,

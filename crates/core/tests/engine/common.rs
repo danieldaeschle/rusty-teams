@@ -131,6 +131,8 @@ pub(crate) struct Fake {
     pub(crate) app_calls: Mutex<usize>,
     pub(crate) user_apps: Mutex<Vec<chatsvc::ChatApp>>,
     pub(crate) user_app_calls: Mutex<usize>,
+    pub(crate) user_apps_fail: Mutex<bool>,
+    pub(crate) user_apps_delay: Mutex<std::time::Duration>,
     pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
     pub(crate) apps_fail: Mutex<bool>,
     pub(crate) apps_delay: Mutex<std::time::Duration>,
@@ -1162,6 +1164,11 @@ impl Remote for Handle {
 
     async fn user_apps(&self) -> Result<Vec<chatsvc::ChatApp>> {
         *self.user_app_calls.lock().unwrap() += 1;
+        let delay = *self.user_apps_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        if *self.user_apps_fail.lock().unwrap() {
+            return Err(teams_core::Error::Unsupported("user apps"));
+        }
         Ok(self.user_apps.lock().unwrap().clone())
     }
 
