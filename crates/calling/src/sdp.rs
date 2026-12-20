@@ -1434,7 +1434,10 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
         let folded = source
             .value("x-multi-stream")
             .and_then(|value| value.split(' ').next()?.parse::<usize>().ok())
-            .filter(|count| *count > 1);
+            .filter(|count| *count > 1)
+            // The screen line stays one line, as in the Teams web client: unfolded,
+            // it carries no remote share video.
+            .filter(|_| role != LineRole::ScreenShare);
         let mids = match folded {
             Some(count) => folded_mids(&carrier, count, &taken),
             None => vec![carrier.clone()],
@@ -2019,9 +2022,26 @@ mod tests {
         )
     }
 
+    /// The Teams web client answers the screen line as one plain line (captured 1:1 call):
+    /// it never unfolds `applicationsharing-video`, and the remote share arrives there.
+    #[test]
+    fn a_screen_share_line_stays_one_line_like_in_the_teams_web_client() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video");
+        let remote = from_teams_offer(&offer).unwrap();
+        let share = remote
+            .lines
+            .iter()
+            .find(|line| line.role == LineRole::ScreenShare)
+            .expect("screen line");
+        assert_eq!(share.browser_mids, vec!["3".to_owned()]);
+        // Nothing to fold back, so the answer carries no `x-multi-stream` for it either.
+        assert!(remote.plan().fold_groups.is_empty());
+    }
+
     #[test]
     fn a_folded_answer_keeps_one_teams_line_when_carrier_neighbors_are_taken() {
-        for label in ["main-video", "applicationsharing-video"] {
+        {
+            let label = "main-video";
             let offer = folded_carrier_neighbor_taken(label);
             let remote = from_teams_offer(&offer).unwrap();
             let folded = remote

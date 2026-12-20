@@ -1465,9 +1465,20 @@ impl ConversationView {
         self.context_menu.clone().filter(|open| open.key == key)
     }
 
-    fn open_context_menu(&mut self, key: &str, position: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_context_menu(
+        &mut self,
+        key: &str,
+        position: Point<Pixels>,
+        selection: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.context_serial += 1;
-        self.context_menu = Some(OpenContextMenu::new(key, position, self.context_serial));
+        self.context_menu = Some(OpenContextMenu::new(
+            key,
+            position,
+            self.context_serial,
+            selection,
+        ));
         cx.notify();
     }
 

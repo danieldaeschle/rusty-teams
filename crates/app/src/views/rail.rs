@@ -403,13 +403,33 @@ mod tests {
         assert_eq!(count_badge_for(usize::MAX), RailBadge::Count(u32::MAX));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[test]
     fn every_item_shows_its_shortcut_in_the_tooltip() {
         let _guard = crate::i18n::locale_test_lock();
-        apply_locale("en");
-        let items = rail_items(0, 0, false, true, true, true, None);
-        assert_eq!(tooltip_text(&items[0]), "Activity (Ctrl+1)");
-        assert!(items.iter().all(|item| tooltip_text(item).ends_with(')')));
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        for locale in ["en", "fr"] {
+            apply_locale(locale);
+            let shift = tr("shortcuts.key.shift");
+            let items = rail_items(0, 0, false, true, true, true, Some(0));
+            let tooltips: Vec<_> = items
+                .iter()
+                .map(|item| tooltip_text(item).to_string())
+                .collect();
+            assert_eq!(
+                tooltips,
+                [
+                    format!("{} ({modifier}+1)", tr("rail.activity")),
+                    format!("{} ({modifier}+2)", tr("rail.chat")),
+                    format!("{} ({modifier}+3)", tr("rail.teams")),
+                    format!("{} ({modifier}+{shift}+4)", tr("rail.calendar")),
+                    format!("{} ({modifier}+5)", tr("rail.calls")),
+                    format!("{} ({modifier}+6)", tr("rail.agents")),
+                ]
+            );
+        }
     }
 }

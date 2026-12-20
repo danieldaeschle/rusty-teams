@@ -58,6 +58,8 @@ pub enum Destination {
     NewChat,
     /// Each image uploads to AMS on its own.
     Chat,
+    /// A chat with people from another organization: images only, like Teams.
+    ExternalChat,
     Channel,
 }
 
@@ -72,7 +74,7 @@ impl Destination {
 
     fn fits_inline(self, size: u64, inline_used: u64) -> bool {
         match self {
-            Self::NewChat | Self::Chat => size <= CHAT_INLINE_IMAGE_MAX_BYTES,
+            Self::NewChat | Self::Chat | Self::ExternalChat => size <= CHAT_INLINE_IMAGE_MAX_BYTES,
             Self::Channel => {
                 size <= CHANNEL_INLINE_IMAGE_MAX_BYTES
                     && inline_used + size <= CHANNEL_INLINE_TOTAL_MAX_BYTES
@@ -421,6 +423,11 @@ impl AttachmentTray {
                 self.notice = Some(tr("calls.notice.files_later"));
                 None
             }
+            Classification::File { .. } if destination == Destination::ExternalChat => {
+                self.items.remove(position);
+                self.notice = Some(tr("attachments.files_external"));
+                None
+            }
             Classification::File { sent_as_file } => {
                 let bytes = Arc::new(loaded.bytes);
                 let item = &mut self.items[position];
@@ -553,6 +560,24 @@ impl AttachmentTray {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Takes the file chips out, keeping images; returns their ids and what already uploaded.
+    pub fn take_files(&mut self) -> (Vec<u64>, Vec<UploadedFile>) {
+        let (files, kept): (Vec<_>, Vec<_>) = self
+            .items
+            .drain(..)
+            .partition(|item| matches!(item.kind, ItemKind::File { .. }));
+        self.items = kept;
+        let ids = files.iter().map(|item| item.id).collect();
+        let uploaded = files
+            .into_iter()
+            .filter_map(|item| match item.kind {
+                ItemKind::File { upload, .. } => upload.uploaded(),
+                _ => None,
+            })
+            .collect();
+        (ids, uploaded)
     }
 
     fn inline_bytes(&self) -> u64 {
@@ -718,7 +743,9 @@ pub fn prepare_pasted_image(pasted: Image, destination: Destination) -> Result<L
     };
     let bytes = match destination {
         Destination::Channel => bytes,
-        Destination::NewChat | Destination::Chat => shrink_like_teams(bytes),
+        Destination::NewChat | Destination::Chat | Destination::ExternalChat => {
+            shrink_like_teams(bytes)
+        }
     };
     let extension = match sniff_inline_format(&bytes) {
         Some(InlineFormat::Jpeg) => "jpg",
@@ -1268,6 +1295,25 @@ pub(crate) mod tests {
         assert_eq!(sniff_inline_format(b"BM......"), None);
         assert_eq!(sniff_inline_format(b"%PDF-1.7"), None);
         assert_eq!(sniff_inline_format(&[]), None);
+    }
+
+    #[test]
+    fn a_chat_with_people_from_another_organization_takes_images_but_no_files() {
+        let mut tray = AttachmentTray::default();
+        let ids = tray.add_pending(&["plan.pdf".to_owned(), "shot.png".to_owned()]);
+        let job = tray.finish_reading(ids[0], loaded_file("plan.pdf"), Destination::ExternalChat);
+        assert!(job.is_none());
+        assert_eq!(
+            tray.notice(),
+            Some(crate::i18n::tr("attachments.files_external").as_str())
+        );
+        tray.finish_reading(
+            ids[1],
+            LoadedFile::new(png(2, 2)),
+            Destination::ExternalChat,
+        );
+        assert_eq!(tray.items().len(), 1);
+        assert!(tray.image(ids[1]).is_some());
     }
 
     #[test]

@@ -973,12 +973,16 @@ impl AgentRuns {
         let (updates_sender, mut updates) = mpsc::unbounded_channel();
         let (stop_sender, stop_receiver) = oneshot::channel();
         self.stops.insert(run_id, stop_sender);
-        if let Some(run) = self.run_mut(run_id) {
+        let session_id = if let Some(run) = self.run_mut(run_id) {
             run.launch_session_id = Some(run.session_id.clone());
             run.launched = true;
-        }
+            run.session_id.clone()
+        } else {
+            agents::new_session_id()
+        };
         let outcome = runtime::spawn(super::chat_run::run_chat(
             profile,
+            session_id,
             prompt,
             endpoint,
             updates_sender,

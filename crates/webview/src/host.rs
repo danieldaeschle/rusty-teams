@@ -349,12 +349,13 @@ fn is_running_app(app: App, url: &str) -> bool {
 }
 
 fn park(shared: &Shared, app: App) {
+    let url = current_url(shared, app);
     if let Some(webview) = webview_of(shared, app)
-        && is_running_app(app, &current_url(shared, app))
+        && is_running_app(app, &url)
     {
         set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
         unsafe {
-            let _ = webview.Navigate(&HSTRING::from(app.park_url(false)));
+            let _ = webview.Navigate(&HSTRING::from(app.park_url_like(&url)));
         }
     }
 }
