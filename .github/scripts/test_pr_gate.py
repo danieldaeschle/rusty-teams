@@ -223,6 +223,7 @@ class GateTests(unittest.TestCase):
             '+#[cfg(any(\n+    target_os = "linux",\n+    windows,\n+    target_os = "macos",\n+))]',
             ' #[cfg_attr(\n     // A comment before the predicate.\n+    target_os = "windows",\n     allow(dead_code)\n )]',
             '+#[cfg(all(not(any(test, feature = "x")), target_os = "windows"))]',
+            '+#[cfg(any(all(windows, feature = "a"), all(target_os = "windows", feature = "b")))]',
             '+#[cfg(any(target_os = "windows",))]',
             '+const QUOTE: char = \'"\';\n+#[cfg(windows)]\n+const NAME: &str = "example";',
             "+fn borrow<'a>(s: &'a str) {}\n+#[cfg(windows)]",
@@ -243,6 +244,10 @@ class GateTests(unittest.TestCase):
             with self.subTest(line=line):
                 changed = ChangedFile("crates/app/Cargo.toml", 1, 0, line)
                 self.assertEqual(missing_keys(make(body=body, files=[changed])), ["Tests"])
+        config = ChangedFile(".cargo/config.toml", 1, 0, '+[target."cfg(windows)"]')
+        docs = ChangedFile("README.md", 1, 0, "+Example: `cfg(windows)`")
+        self.assertIn("Tests", missing_keys(make(body=body, files=[config])))
+        self.assertEqual(check(make(body=body, files=[docs])), [])
         changed = ChangedFile(
             "crates/app/src/main.rs", 3, 0, '+const RAW: &str = r#"\n+[target."cfg(windows)".dependencies]\n+"#;',
         )
@@ -261,6 +266,7 @@ class GateTests(unittest.TestCase):
             '+#[cfg(all(any(windows, target_os = "linux"), target_os = "linux"))]',
             '+const EXAMPLE: &str = "cfg(windows)";',
             '+const RAW: &str = r#"\" cfg(windows) \""#;',
+            '+/* outer /* inner */ #[cfg(windows)] */',
             "+#[cfg(not(windows))]",
             '+#[cfg(all(test, not(target_os = "windows")))]',
             '+#[cfg(not(all(test, target_os = "windows")))]',

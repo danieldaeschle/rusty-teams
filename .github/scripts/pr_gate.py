@@ -39,6 +39,7 @@ CFG_TOKEN = re.compile(
     r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|[^\n])|[^'\\\n])'|"
     r'"(?:\\.|[^"\\])*"|[a-zA-Z_]\w*|[^\s]'
 )
+BLOCK_COMMENT_BOUNDARY = re.compile(r'/\*|\*/')
 PLATFORM_LITERAL = re.compile(r'"[a-zA-Z0-9_-]+"')
 # A patch comes from a PR and can contain arbitrary nested expressions.
 MAX_CFG_DEPTH = 32
@@ -241,7 +242,10 @@ def requires_windows_note(tokens: list[str], depth: int = 0) -> bool:
         return applies_to_windows(tokens) is not False and any(requires_windows_note(term, depth + 1) for term in terms)
     if tokens[0] == "any":
         platforms = [platform_predicate(term) for term in terms]
-        return "windows" in platforms and None not in platforms
+        return (
+            ("windows" in platforms and None not in platforms)
+            or (bool(terms) and all(requires_windows_note(term, depth + 1) for term in terms))
+        )
     return False
 
 
@@ -255,8 +259,14 @@ def cfg_tokens(source: str):
             end = source.find(terminator, cursor)
             cursor = end + len(terminator) if end >= 0 else len(source)
         elif match[0] == "/*":
-            end = source.find("*/", cursor)
-            cursor = end + 2 if end >= 0 else len(source)
+            depth = 1
+            for boundary in BLOCK_COMMENT_BOUNDARY.finditer(source, cursor):
+                depth += 1 if boundary[0] == "/*" else -1
+                if depth == 0:
+                    cursor = boundary.end()
+                    break
+            else:
+                cursor = len(source)
             continue
         elif match[0].startswith("//"):
             continue
@@ -281,9 +291,11 @@ def cargo_target_touches_windows(line: str) -> bool:
 
 
 def patch_touches_windows(patch: str, path: str) -> bool:
+    if not path.endswith((".rs", ".toml")):
+        return False
     for hunk in re.split(r"^@@.*$", patch, flags=re.MULTILINE):
         lines = [line for line in hunk.splitlines() if line.startswith(("+", " "))]
-        if path.rsplit("/", 1)[-1] == "Cargo.toml":
+        if path.endswith(".toml"):
             if any(cargo_target_touches_windows(line[1:]) for line in lines if line.startswith("+")):
                 return True
             continue
