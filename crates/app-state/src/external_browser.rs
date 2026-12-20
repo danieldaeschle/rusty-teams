@@ -93,6 +93,8 @@ fn launch_program(program: &str, url: &str) -> std::io::Result<()> {
     command.arg(url);
     #[cfg(target_os = "linux")]
     app_base::linux_gpu::keep_from(&mut command);
+    #[cfg(target_os = "linux")]
+    app_base::linux_fonts::keep_from(&mut command);
     command.spawn()?;
     Ok(())
 }

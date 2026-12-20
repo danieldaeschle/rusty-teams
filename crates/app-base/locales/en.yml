@@ -1821,7 +1821,10 @@ composer:
     style_heading_2: "Heading 2"
     style_heading_3: "Heading 3"
   mention:
+    add_someone: "Add someone to the chat"
     channel: "Channel"
+    everyone: "Notify everyone in the chat"
+    suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"
   plus:

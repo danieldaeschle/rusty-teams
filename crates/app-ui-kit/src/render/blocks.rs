@@ -1207,8 +1207,19 @@ mod tests {
 
     #[test]
     fn balanced_parentheses_stay_in_url() {
-        let inline = paragraph_inline(&[text("https://example.com/Rust_(language)")]);
-        assert_eq!(inline.links()[0].1, "https://example.com/Rust_(language)");
+        for url in [
+            "https://example.com/Rust_(language)",
+            "https://example.com/Product_Support_(2nd_level)/Ticket/912",
+        ] {
+            for body in [
+                format!("<p>({url}).</p>"),
+                teams_core::markdown_to_html(&format!("([{url}]({url})).")),
+            ] {
+                let inline = paragraph_inline(&teams_core::html_to_spans(&body));
+                assert_eq!(inline.text, format!("({url})."));
+                assert_eq!(inline.links(), vec![(1..1 + url.len(), url.to_owned())]);
+            }
+        }
         let wrapped = paragraph_inline(&[text("(see https://example.com)")]);
         assert_eq!(wrapped.links()[0].1, "https://example.com");
     }
