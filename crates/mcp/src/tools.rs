@@ -10,20 +10,12 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-<<<<<<< HEAD
-    CallToolResult, ContentBlock, CustomRequest, CustomResult, ErrorData, Implementation,
-    ListResourcesResult, PaginatedRequestParams, ProgressNotificationParam,
-    ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject, ServerCapabilities,
-    ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
+    CustomResult, ErrorData, Implementation, ListResourcesResult, PaginatedRequestParams,
+    ProgressNotificationParam, ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::{Peer, RequestContext};
-=======
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
-    ProgressNotificationParam, RequestMetaObject,
-};
-use rmcp::service::Peer;
-use rmcp::service::RequestContext;
->>>>>>> 05f386c (feat(mcp): agents hear what became of their drafts without waiting)
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -1080,18 +1072,18 @@ impl TeamsTools {
         let deadline = tokio::time::Instant::now() + timeout;
         let mut cursor = params.since;
         let mut elapsed_intervals = 0.0;
-        let agent = self.agent(None, &client);
+        let writers = self.writers();
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let unseen = self.hub.take_outcomes(&self.writers(), agent.as_deref());
+            let unseen = self.hub.take_outcomes(&writers);
             let interval = match unseen.is_empty() {
                 true => remaining.min(PROGRESS_INTERVAL),
                 false => Duration::ZERO,
             };
-            let (events, next) = self.hub.wait_events(cursor, interval).await;
+            let (events, next) = self.hub.wait_events_for(cursor, interval, &writers).await;
             if !events.is_empty() || !unseen.is_empty() || remaining <= PROGRESS_INTERVAL {
                 return Ok(render(json!({
-                    "events": self.merge_outcomes(events, unseen, agent.as_deref()),
+                    "events": self.merge_outcomes(events, unseen, &writers),
                     "next": next,
                 })));
             }
@@ -1425,13 +1417,13 @@ impl TeamsTools {
         &self,
         events: Vec<crate::hub::Event>,
         unseen: Vec<crate::UnseenOutcome>,
-        agent: Option<&str>,
+        writers: &[String],
     ) -> Vec<serde_json::Value> {
         let resolved: Vec<&str> = events
             .iter()
             .filter_map(|event| event.kind.proposal_id())
             .collect();
-        self.hub.forget_outcomes(&resolved, &self.writers(), agent);
+        self.hub.forget_outcomes(&resolved, writers);
         unseen
             .iter()
             .filter(|outcome| !resolved.contains(&outcome.proposal_id.as_str()))
@@ -1451,16 +1443,6 @@ impl TeamsTools {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let tool = request.name.clone();
-        let session_id = request
-            .arguments
-            .as_ref()
-            .and_then(|arguments| arguments.get("session_id"))
-            .and_then(|value| value.as_str())
-            .map(str::to_owned);
-        let agent = self.agent(session_id.as_deref(), &context.peer);
-        if session_id.is_some() {
-            self.writer(session_id.as_deref());
-        }
         let mut response = self
             .tool_router
             .call(ToolCallContext::new(self, request, context))
@@ -1471,7 +1453,7 @@ impl TeamsTools {
         let CallToolResponse::Complete(result) = &mut response else {
             return Ok(response);
         };
-        let unseen = self.hub.take_outcomes(&self.writers(), agent.as_deref());
+        let unseen = self.hub.take_outcomes(&self.writers());
         if !unseen.is_empty() {
             let outcomes: Vec<_> = unseen.iter().map(crate::UnseenOutcome::to_event).collect();
             result.content.push(ContentBlock::text(render(
@@ -1541,7 +1523,7 @@ To write, call write_message (text, optional mentions and up to 4 images) or add
 list_meetings and get_transcript only work when the user turned on calendar or transcripts access. \
 find_availability and create_meeting only work when the user allowed organizing meetings; meetings go through the same review as messages. \
 Use wait_for_event to follow new messages, reactions to the user's own messages and to learn what happened to a written message or reaction. \
-<<<<<<< HEAD
+After a pending write, call wait_for_event until its result arrives. Unseen results from your writes also arrive with later tool calls, as your_outcomes in an extra text block. \
 In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting.";
 
 #[tool_handler(router = self.tool_router)]
@@ -1589,18 +1571,14 @@ impl ServerHandler for TeamsTools {
         context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         crate::skills::read_resource(&request.uri, supports_cache_hints(&context))
-=======
-After a write in state pending, call wait_for_event until its result arrives before you end your turn: the user may ask you for changes (revision_requested with feedback). Results you have not seen yet also come with any later tool call, as your_outcomes in an extra text block. \
-In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting."
-)]
-impl ServerHandler for TeamsTools {
+    }
+
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         self.call_with_outcomes(request, context).await
->>>>>>> 05f386c (feat(mcp): agents hear what became of their drafts without waiting)
     }
 }
 

@@ -1708,6 +1708,8 @@ proposal:
   request_changes_placeholder: "Co %{agent} ma zmienić?"
   send_feedback: "Wyślij do: %{agent}"
   revision_waiting: "Czekanie, aż %{agent} to przepisze: %{feedback}"
+  revision_unheard: "%{agent} nie jest połączony: %{feedback}"
+  write_myself: "Napisz samodzielnie"
 composer:
   emoji_gifs_stickers: "Emoji, GIF-y i naklejki"
   placeholder: Wpisz wiadomość

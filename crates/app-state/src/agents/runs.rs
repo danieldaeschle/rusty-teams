@@ -320,6 +320,7 @@ pub struct AgentRuns {
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
+    resuming_revisions: HashMap<u64, Vec<HeldRevision>>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -384,6 +385,7 @@ impl AgentRuns {
             progress_unsaved: false,
             wakeups,
             held_revisions: HashMap::new(),
+            resuming_revisions: HashMap::new(),
         };
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
         agent_runs.ensure_ticking(cx);
@@ -883,7 +885,31 @@ impl AgentRuns {
         let Some(run) = self.get(run_id).cloned() else {
             return;
         };
-        let prompt = run.pending_prompt.clone().unwrap_or_default();
+        let prompt = if let Some(revisions) = self.resuming_revisions.get_mut(&run_id) {
+            revisions.retain(|revision| {
+                crate::agent_api::revision(&revision.conversation_id, cx).is_some_and(|waiting| {
+                    waiting.proposal_id == revision.proposal_id && !waiting.delivered
+                })
+            });
+            if revisions.is_empty() {
+                self.finish(
+                    run_id,
+                    Some(RunOutcome {
+                        status: RunStatus::Stopped,
+                        exit_code: None,
+                    }),
+                    cx,
+                );
+                return;
+            }
+            revisions
+                .iter()
+                .map(|revision| revision.prompt.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        } else {
+            run.pending_prompt.clone().unwrap_or_default()
+        };
         if let Some(profile) = self
             .settings
             .agents
@@ -1144,6 +1170,17 @@ impl AgentRuns {
         }
         let stopped = run.state == RunState::Stopped;
         let failed_or_done = !stopped;
+        if let Some(revisions) = self.resuming_revisions.remove(&run_id)
+            && run.state == RunState::Done
+        {
+            for revision in revisions {
+                crate::agent_api::mark_revision_delivered(
+                    &revision.conversation_id,
+                    &revision.proposal_id,
+                    cx,
+                );
+            }
+        }
         let snapshot = run.clone();
         self.prune_finished();
         self.persist(cx);

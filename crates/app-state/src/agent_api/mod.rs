@@ -77,6 +77,7 @@ pub struct AgentApi {
     reinstall_note: Option<String>,
     demo: bool,
     announced_meetings: HashSet<String>,
+    revision_watchers: HashMap<String, Task<()>>,
 }
 
 struct AgentApiHandle(Entity<AgentApi>);
@@ -186,6 +187,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         reinstall_note: None,
         demo,
         announced_meetings: HashSet::new(),
+        revision_watchers: HashMap::new(),
     });
     bridge::drain_ui_events(receiver, api.downgrade(), cx);
     api.update(cx, |api, cx| {
@@ -544,6 +546,7 @@ pub fn dismiss_revision(conversation_id: &str, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
             api.hub.dismiss_revision(conversation_id);
+            api.revision_watchers.remove(conversation_id);
             cx.notify();
         });
     }
@@ -604,6 +607,9 @@ fn forward_revision(revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
     else {
         return;
     };
+    if revision.writer.as_deref() != Some(format!("session:{session_id}").as_str()) {
+        return;
+    }
     let prompt = format!(
         "The user asked for changes to your draft in conversation {} (proposal {}): {}\nWrite the message again with write_message.",
         revision.conversation_id, revision.proposal_id, revision.feedback
@@ -622,25 +628,32 @@ fn forward_revision(revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
 }
 
 impl AgentApi {
-    /// Redraws the revision bar once the agent may have stopped calling in, and again while it still does.
-    fn watch_listening(&self, conversation_id: String, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
+    /// One timer per conversation, using the writer's actual last call.
+    fn watch_listening(&mut self, conversation_id: String, cx: &mut Context<Self>) {
+        let Some(deadline) = self
+            .hub
+            .revision(&conversation_id)
+            .and_then(|revision| self.hub.revision_deadline(&revision))
+        else {
+            self.revision_watchers.remove(&conversation_id);
+            return;
+        };
+        if self.revision_watchers.contains_key(&conversation_id) {
+            return;
+        }
+        let watch = conversation_id.clone();
+        let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(mcp::LISTEN_WINDOW + Duration::from_secs(1))
+                .timer(deadline.saturating_duration_since(std::time::Instant::now()))
                 .await;
             this.update(cx, |api, cx| {
+                api.revision_watchers.remove(&watch);
+                api.watch_listening(watch, cx);
                 cx.notify();
-                let still_heard = api
-                    .hub
-                    .revision(&conversation_id)
-                    .is_some_and(|revision| api.hub.revision_reaches_agent(&revision));
-                if still_heard {
-                    api.watch_listening(conversation_id, cx);
-                }
             })
             .ok();
-        })
-        .detach();
+        });
+        self.revision_watchers.insert(conversation_id, task);
     }
 
     fn end_free_writing_at(

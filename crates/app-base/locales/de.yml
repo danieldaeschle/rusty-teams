@@ -1708,7 +1708,7 @@ proposal:
   request_changes_placeholder: "Was soll %{agent} ändern?"
   send_feedback: "An %{agent} senden"
   revision_waiting: "Wartet auf neue Fassung von %{agent}: %{feedback}"
-  revision_unheard: "%{agent} ist nicht verbunden und bekommt das beim nächsten Zugriff auf Teams: %{feedback}"
+  revision_unheard: "%{agent} ist nicht verbunden: %{feedback}"
   write_myself: "Selbst schreiben"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs und Sticker"

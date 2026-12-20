@@ -1708,6 +1708,8 @@ proposal:
   request_changes_placeholder: "Čo má agent %{agent} zmeniť?"
   send_feedback: "Odoslať agentovi %{agent}"
   revision_waiting: "Čaká sa, kým agent %{agent} text prepíše: %{feedback}"
+  revision_unheard: "%{agent} nie je pripojený: %{feedback}"
+  write_myself: "Napísať sám"
 composer:
   emoji_gifs_stickers: "Emoji, GIF-y a nálepky"
   placeholder: Napíšte správu
