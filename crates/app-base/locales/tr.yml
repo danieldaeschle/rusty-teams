@@ -2475,7 +2475,7 @@ message_row:
   send_now: Şimdi gönder
 new_chat:
   group_name_placeholder: Grup adı (isteğe bağlı)
-  invite_email: "%{email} davet et"
+  invite_email: "%{email} adresini davet et"
   name: Ad
   new_group: Siz ve %{count} kişiyle yeni grup sohbeti
   no_messages: Henüz ileti yok. Merhaba deyin.
