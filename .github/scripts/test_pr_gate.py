@@ -225,6 +225,19 @@ class GateTests(unittest.TestCase):
             "#[cfg_attr(target_os = \"windows\", allow(dead_code))]",
             "#[cfg(feature = \"x\")] #[cfg(windows)]",
             "let enabled = cfg!(target_os = \"windows\");",
+            "let enabled = cfg!{target_os = \"windows\"};",
+            "let enabled = cfg![target_os = \"windows\"];",
+            "let enabled = !cfg!(not(windows));",
+            "#[cfg(target_os = r#\"windows\"#)]",
+            "#[cfg(target_family = \"windows\")]",
+            "#[cfg(any(target_os = \"windows\", target_os = r#\"linux\"#))]",
+            "#[cfg(any(target_os = r#\"windows\"#, target_os = \"linux\"))]",
+            "#[cfg(any(windows, target_os = \"windows\"))]",
+            "#[cfg(any(target_family = \"windows\", target_os = \"linux\"))]",
+            "#[cfg(any(windows, any(target_os = \"linux\", target_os = \"macos\")))]",
+            "#[cfg(not(not(windows)))]",
+            "#[cfg(any(not(not(windows))))]",
+            "#[cfg(not(any(not(windows), not(feature = \"x\"))))]",
             "#[cfg(any(\n    windows,\n    target_os = \"macos\",\n))]",
             "#[cfg(any(windows, all(unix, target_os = \"linux\")))]",
             "#[cfg(any(windows, all(target_os = \"linux\", feature = \"x\")))]",
@@ -252,12 +265,28 @@ class GateTests(unittest.TestCase):
             "#[cfg(not(target_os = \"windows\"))]",
             "#[cfg(not(any(windows, target_os = \"linux\")))]",
             "#[cfg(feature = \"windows-manifest\")]",
+            "#[cfg(all(custom = \"windows\"))]",
+            "#[cfg(all(custom = \"\\\"windows\"))]",
+            "#[cfg(target_os = r#\"linux\"#)]",
+            "#[cfg(target_family = \"unix\")]",
+            "#[cfg(any(windows, any(target_os = \"linux\", test)))]",
+            "#[cfg(any(windows, any(target_os = \"linux\", not(windows))))]",
+            "#[cfg(any(target_os = \"windows\", feature = \"x\"))]",
+            "#[cfg_attr(feature = \"docs-features\", doc(cfg(windows)))]",
+            "#[cfg_attr(target_os = \"linux\", cfg(windows))]",
+            "if !cfg!(windows) {}",
+            "if ! cfg!{target_os = \"windows\"} {}",
+            "fn cfg(windows: bool) {}",
+            "cfg(windows);",
+            "let target = \"target_os = \\\"windows\\\"\";",
+            "// target_os = \"windows\"",
             "#[cfg(/* windows only */ feature = \"x\")]",
             "#[cfg(any(/* windows */ target_os = \"linux\", target_os = \"macos\"))]",
             "#[cfg_attr(/* windows */ feature = \"x\", allow(dead_code))]",
             "// #[cfg(windows)]",
             "let text = \"#[cfg(windows)]\";",
             "let text = r#\"a \"cfg(windows)\"\"#;",
+            "let x = cfg[windows];",
         )
 
         def windows_file(line):
@@ -276,11 +305,24 @@ class GateTests(unittest.TestCase):
         flagged = (
             "@@\n #[cfg(any(\n+    windows,\n     target_os = \"linux\",\n ))]\n",
             "@@\n #[cfg(any(\n+    target_os = \"macos\",\n     windows,\n ))]\n",
+            # The closing context is beyond the hunk's three lines.
+            "@@\n #[cfg(all(\n+    windows,\n     feature = \"x\",\n     target_os = \"linux\",\n     other,\n",
+            "@@\n-#[cfg(all(\n+#[cfg(all(windows,\n     feature = \"x\",\n     target_os = \"linux\",\n     other,\n",
+            # The opener is above the hunk, but the added line still names Windows.
+            "@@\n     feature = \"x\",\n+    target_os = \"windows\",\n     allow(dead_code),\n",
         )
         for patch in flagged:
             with self.subTest(patch=patch):
                 file = ChangedFile("crates/calling/src/camera.rs", 1, 0, patch)
                 self.assertIn("Tests", missing_keys(make(body=body, files=[file])))
+        ignored = (
+            "@@\n #[cfg(any(\n+    windows,\n     test,\n     target_os = \"linux\",\n     other,\n",
+            "@@\n #[cfg(any(\n+    windows,\n     any(target_os = \"linux\", test),\n     other,\n",
+        )
+        for patch in ignored:
+            with self.subTest(patch=patch):
+                file = ChangedFile("crates/calling/src/camera.rs", 1, 0, patch)
+                self.assertEqual(check(make(body=body, files=[file])), [])
         commented = "@@\n /*\n+ * #[cfg(windows)]\n */\n"
         file = ChangedFile("crates/calling/src/camera.rs", 1, 0, commented)
         self.assertEqual(check(make(body=body, files=[file])), [])
@@ -289,6 +331,12 @@ class GateTests(unittest.TestCase):
         body = GOOD_BODY.replace("Not run: Windows.", "")
         script = ChangedFile(".github/scripts/pr_gate.py", 1, 0, "@@\n+# Windows-only code: cfg(windows)\n")
         self.assertEqual(check(make(body=body, files=[script])), [])
+
+    def test_deeply_nested_cfg_does_not_raise(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        nested = "#[cfg(" + "all(" * 2000 + "windows" + ")" * 2000 + ")]"
+        file = ChangedFile("crates/calling/src/camera.rs", 1, 0, "@@\n+" + nested + "\n+fn open() {}")
+        self.assertIsInstance(check(make(body=body, files=[file])), list)
 
     def test_gpui_window_file_is_not_windows_code(self):
         body = GOOD_BODY.replace("Not run: Windows.", "")
@@ -371,6 +419,80 @@ class LabelTests(unittest.TestCase):
                 ("POST", "/issues/5/labels", {"labels": [pr_gate.LABEL_NEEDS_REVIEW]}),
             ],
         )
+
+
+class FailureTests(unittest.TestCase):
+    def test_a_check_that_fails_clears_the_old_verdict(self):
+        github = FakeGitHub(
+            {
+                "/pulls/5": {
+                    "state": "open",
+                    "draft": False,
+                    "title": "fix(chat): a sent image no longer blinks",
+                    "body": "",
+                    "labels": [{"name": pr_gate.LABEL_NEEDS_INFO}],
+                    "user": {"type": "User"},
+                    "author_association": "CONTRIBUTOR",
+                },
+                "/pulls/5/files": [],
+                "/issues/5/comments": [],
+            }
+        )
+        with patch.object(pr_gate, "check", side_effect=RecursionError("too deep")):
+            self.assertIsNone(pr_gate.run_gate(github, 5, enforce=False))
+        self.assertIn(("DELETE", "/issues/5/labels/status%3A%20needs%20info", None), github.calls)
+        self.assertIn(("POST", "/issues/5/comments", {"body": pr_gate.render_error_comment()}), github.calls)
+
+    def test_a_failed_cleanup_step_does_not_skip_the_error_comment(self):
+        class FailingDeleteGitHub(FakeGitHub):
+            def request(self, method, path, payload=None):
+                if method == "DELETE":
+                    self.calls.append((method, path, payload))
+                    raise RuntimeError("delete failed")
+                return super().request(method, path, payload)
+
+        github = FailingDeleteGitHub(
+            {
+                "/pulls/5": {
+                    "state": "open",
+                    "draft": False,
+                    "title": "fix(chat): a sent image no longer blinks",
+                    "body": "",
+                    "labels": [{"name": pr_gate.LABEL_NEEDS_INFO}],
+                    "user": {"type": "User"},
+                    "author_association": "CONTRIBUTOR",
+                },
+                "/pulls/5/files": [],
+                "/issues/5/comments": [],
+            }
+        )
+        with patch.object(pr_gate, "check", side_effect=RecursionError("too deep")):
+            self.assertIsNone(pr_gate.run_gate(github, 5, enforce=False))
+        self.assertIn(("POST", "/issues/5/comments", {"body": pr_gate.render_error_comment()}), github.calls)
+
+    def test_one_bad_pull_request_does_not_stop_the_sweep(self):
+        github = FakeGitHub()
+        github.paged = lambda url: [{"number": 1}, {"number": 2}]
+        with patch.dict("os.environ", {"GITHUB_ACTIONS": "true", "GITHUB_TOKEN": ""}), patch(
+            "sys.argv", ["pr_gate.py"]
+        ), patch("pr_gate.GitHub", return_value=github), patch(
+            "pr_gate.run_gate", side_effect=[RuntimeError("one bad patch"), True]
+        ) as run_gate, patch("pr_gate.rerun_failed_gate") as rerun_failed_gate:
+            self.assertEqual(pr_gate.main(), 1)
+        self.assertEqual(run_gate.call_count, 2)
+        rerun_failed_gate.assert_called_once_with(github, {"number": 2})
+
+    def test_a_check_failure_in_the_sweep_still_fails_the_run(self):
+        github = FakeGitHub()
+        github.paged = lambda url: [{"number": 1}, {"number": 2}]
+        with patch.dict("os.environ", {"GITHUB_ACTIONS": "true", "GITHUB_TOKEN": ""}), patch(
+            "sys.argv", ["pr_gate.py"]
+        ), patch("pr_gate.GitHub", return_value=github), patch(
+            "pr_gate.run_gate", return_value=None
+        ) as run_gate, patch("pr_gate.rerun_failed_gate") as rerun_failed_gate:
+            self.assertEqual(pr_gate.main(), 1)
+        self.assertEqual(run_gate.call_count, 2)
+        rerun_failed_gate.assert_not_called()
 
 
 class AuthorTests(unittest.TestCase):

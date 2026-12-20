@@ -34,8 +34,16 @@ NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible chang
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
-CFG_CALL_PATTERN = re.compile(r"(?<![\w.:])(cfg_attr|cfg)\s*!?\s*\(")
-CFG_TOKEN_PATTERN = re.compile(r'"[^"]*"|[A-Za-z_][A-Za-z0-9_]*|[(),=]')
+CFG_CALL_PATTERN = re.compile(r"(?<![\w.:])(cfg_attr|cfg)(?:\s*!\s*[(\[{]|\s*\()")
+CFG_TOKEN_PATTERN = re.compile(
+    r'(?:b|c)?r(?P<hashes>#*)"[\s\S]*?"(?P=hashes)'
+    r'|"(?:\\[\s\S]|[^"\\])*"'
+    r"|[A-Za-z_][A-Za-z0-9_]*"
+    r"|[(),=]"
+)
+CFG_RAW_STRING_PATTERN = re.compile(r'(?:b|c)?r(?P<hashes>#*)"(?P<value>[\s\S]*)"(?P=hashes)')
+CFG_MAX_DEPTH = 64
+CLOSING_DELIMITERS = {"(": ")", "[": "]", "{": "}"}
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
 # The three families, and the distributions the `distro:` issue labels use, because a Linux report
@@ -311,8 +319,15 @@ def mask_rust(code: str, mask_strings: bool = True) -> str:
     return "".join(chars)
 
 
-def parse_cfg_node(tokens: list[str], index: int = 0):
-    if index >= len(tokens):
+def cfg_string_value(token: str) -> str:
+    if len(token) >= 2 and token.startswith('"') and token.endswith('"'):
+        return token[1:-1]
+    raw = CFG_RAW_STRING_PATTERN.fullmatch(token)
+    return raw["value"] if raw else token
+
+
+def parse_cfg_node(tokens: list[str], index: int = 0, depth: int = 0, allow_unclosed: bool = False):
+    if depth > CFG_MAX_DEPTH or index >= len(tokens):
         return None, index
     name = tokens[index]
     if not (name[0].isalpha() or name[0] == "_"):
@@ -321,9 +336,7 @@ def parse_cfg_node(tokens: list[str], index: int = 0):
     if index < len(tokens) and tokens[index] == "=":
         value = tokens[index + 1] if index + 1 < len(tokens) else None
         index += 2
-        if value and value.startswith('"'):
-            value = value[1:-1]
-        return (name, value), index
+        return (name, cfg_string_value(value) if value is not None else None), index
     if index >= len(tokens) or tokens[index] != "(":
         return (name, None), index
     index += 1
@@ -332,13 +345,15 @@ def parse_cfg_node(tokens: list[str], index: int = 0):
         if tokens[index] == ",":
             index += 1
             continue
-        child, next_index = parse_cfg_node(tokens, index)
+        child, next_index = parse_cfg_node(tokens, index, depth + 1, allow_unclosed)
         if child is None or next_index == index:
+            if allow_unclosed:
+                break
             return None, index
         children.append(child)
         index = next_index
     if index >= len(tokens):
-        return None, index
+        return ((name, children), index) if allow_unclosed else (None, index)
     return (name, children), index + 1
 
 
@@ -348,22 +363,97 @@ def mentions_windows(node) -> bool:
     kind, value = node
     if kind == "windows":
         return value is None
-    if kind == "target_os":
+    if kind in ("target_os", "target_family"):
         return value == "windows"
     if not isinstance(value, list):
         return False
     return any(mentions_windows(child) for child in value)
 
 
-def has_target_os(node) -> bool:
+def has_other_platform(node) -> bool:
+    """True when the node names a platform other than Windows."""
     if node is None:
         return False
     kind, value = node
-    if kind == "target_os":
-        return True
+    if kind in ("target_os", "target_family"):
+        return value != "windows"
     if kind == "not" or not isinstance(value, list):
         return False
-    return any(has_target_os(child) for child in value)
+    return any(has_other_platform(child) for child in value)
+
+
+def any_alternatives(children: list) -> list:
+    """Alternatives of an `any` group, with nested `any` groups flattened. `all` is not flattened."""
+    flattened = []
+    for child in children:
+        if child[0] == "any" and isinstance(child[1], list):
+            flattened.extend(any_alternatives(child[1]))
+        else:
+            flattened.append(child)
+    return flattened
+
+
+def negate_cfg_node(node):
+    if node is None:
+        return None
+    kind, value = node
+    if kind == "not" and isinstance(value, list) and len(value) == 1:
+        return value[0]
+    return ("not", [node])
+
+
+def normalize_cfg_node(node):
+    """Push double negation and De Morgan into a simple positive/negated form."""
+    if node is None:
+        return None
+    kind, value = node
+    if not isinstance(value, list):
+        return node
+    children = [normalize_cfg_node(child) for child in value]
+    if kind == "not" and len(children) == 1:
+        child_kind, child_value = children[0]
+        if child_kind == "not" and isinstance(child_value, list) and len(child_value) == 1:
+            return child_value[0]
+        if child_kind in ("any", "all") and isinstance(child_value, list):
+            inverted = "all" if child_kind == "any" else "any"
+            return normalize_cfg_node((inverted, [normalize_cfg_node(("not", [child])) for child in child_value]))
+    return (kind, children)
+
+
+def negated_cfg_call(code: str, match: re.Match) -> bool:
+    """True for `!cfg!(...)` but not for attributes or `!= cfg!(...)`."""
+    if "!" not in code[match.start() : match.end()]:
+        return False
+    index = match.start() - 1
+    negations = 0
+    while index >= 0:
+        if code[index].isspace():
+            index -= 1
+        elif code[index] == "!":
+            negations += 1
+            index -= 1
+        else:
+            break
+    return negations % 2 == 1
+
+
+def is_cfg_call(code: str, match: re.Match) -> bool:
+    """True for a cfg macro (`cfg!`) or an attribute (`#[cfg(...)]`), not a bare identifier call."""
+    if "!" in code[match.start() : match.end()]:
+        return True
+    index = match.start() - 1
+    while index >= 0 and code[index].isspace():
+        index -= 1
+    if index < 0 or code[index] != "[":
+        return False
+    index -= 1
+    while index >= 0 and code[index].isspace():
+        index -= 1
+    if index >= 0 and code[index] == "!":
+        index -= 1
+        while index >= 0 and code[index].isspace():
+            index -= 1
+    return index >= 0 and code[index] == "#"
 
 
 def is_windows_cfg(node) -> bool:
@@ -372,7 +462,7 @@ def is_windows_cfg(node) -> bool:
     kind, value = node
     if kind == "windows":
         return value is None
-    if kind == "target_os":
+    if kind in ("target_os", "target_family"):
         return value == "windows"
     if kind == "not" or not isinstance(value, list):
         return False
@@ -380,21 +470,30 @@ def is_windows_cfg(node) -> bool:
         return any(is_windows_cfg(child) for child in value)
     if kind == "any":
         # cfg(any(windows, test)) also builds in the Linux test job; a Windows arm
-        # next to another target_os arm is platform code the Linux job cannot test.
-        if any(child[0] == "test" or (child[0] == "not" and mentions_windows(child)) for child in value):
+        # next to another platform arm is platform code the Linux job cannot test.
+        alternatives = any_alternatives(value)
+        if any(child[0] == "test" or (child[0] == "not" and mentions_windows(child)) for child in alternatives):
             return False
-        if len(value) == 1:
-            return is_windows_cfg(value[0])
-        return any(is_windows_cfg(child) for child in value) and any(has_target_os(child) for child in value)
+        if len(alternatives) == 1:
+            return is_windows_cfg(alternatives[0])
+        if not any(is_windows_cfg(child) for child in alternatives):
+            return False
+        if all(mentions_windows(child) for child in alternatives):
+            return True
+        return any(has_other_platform(child) for child in alternatives)
     return False
 
 
-def matching_paren(code: str, open_index: int) -> int | None:
+def matching_delimiter(code: str, open_index: int) -> int | None:
+    opener = code[open_index]
+    closer = CLOSING_DELIMITERS.get(opener)
+    if closer is None:
+        return None
     depth = 0
     for index in range(open_index, len(code)):
-        if code[index] == "(":
+        if code[index] == opener:
             depth += 1
-        elif code[index] == ")":
+        elif code[index] == closer:
             depth -= 1
             if depth == 0:
                 return index
@@ -423,32 +522,60 @@ def line_ranges(code: str, added_flags: list[bool]) -> list[tuple[int, int, bool
     return ranges
 
 
+def line_names_windows(tokens: list[str]) -> bool:
+    for index in range(len(tokens) - 2):
+        if tokens[index] in ("target_os", "target_family") and tokens[index + 1] == "=":
+            if cfg_string_value(tokens[index + 2]) == "windows":
+                return True
+    return False
+
+
 def patch_touches_windows_code(patch: str) -> bool:
     """True when an added Rust line has a Windows-only cfg condition.
 
     Context lines around changed lines are scanned, so a cfg spanning them is
-    seen. A hunk that starts inside a block comment whose opener is not in the
-    hunk has no context to see the comment and is parsed as code.
+    seen. A hunk that starts inside a block comment or multiline string whose
+    opener is not in the hunk has no context to see it and is parsed as code.
     """
     for code, added_flags in patch_hunks(patch):
         masked = mask_rust(code)
         comments_only = mask_rust(code, mask_strings=False)
         ranges = line_ranges(code, added_flags)
+        covered = []
+        skip_until = -1
         for match in CFG_CALL_PATTERN.finditer(masked):
-            open_paren = match.end() - 1
-            close_paren = matching_paren(masked, open_paren)
-            if close_paren is None:
+            if match.start() < skip_until or not is_cfg_call(masked, match):
                 continue
-            call_start, call_end = match.start(), close_paren + 1
+            open_index = match.end() - 1
+            close_index = matching_delimiter(masked, open_index)
+            skip_until = close_index + 1 if close_index is not None else len(masked)
+            # A multiline attribute can end past the hunk's context lines. The
+            # opener is enough to classify the predicate prefix.
+            call_start = match.start()
+            call_end = close_index + 1 if close_index is not None else len(masked)
+            covered.append((call_start, call_end))
             if not any(added and start < call_end and end > call_start for start, end, added in ranges):
                 continue
-            content = comments_only[open_paren + 1 : close_paren]
+            content_end = close_index if close_index is not None else len(comments_only)
+            content = comments_only[open_index + 1 : content_end]
             if match.group(1) == "cfg_attr":
-                comma = top_level_comma(masked[open_paren + 1 : close_paren])
+                comma = top_level_comma(masked[open_index + 1 : content_end])
                 if comma is not None:
                     content = content[:comma]
-            node, _ = parse_cfg_node(CFG_TOKEN_PATTERN.findall(content))
+            tokens = [token.group(0) for token in CFG_TOKEN_PATTERN.finditer(content)]
+            node, _ = parse_cfg_node(tokens, allow_unclosed=close_index is None)
+            node = normalize_cfg_node(node)
+            if negated_cfg_call(masked, match):
+                node = normalize_cfg_node(negate_cfg_node(node))
             if is_windows_cfg(node):
+                return True
+        # A multiline attribute whose opener is above the hunk still leaves
+        # target_os = "windows" visible on the added line.
+        for start, end, added in ranges:
+            if not added or any(start < call_end and end > call_start for call_start, call_end in covered):
+                continue
+            tokens = [token.group(0) for token in CFG_TOKEN_PATTERN.finditer(comments_only[start:end])]
+            if line_names_windows(tokens):
                 return True
     return False
 
@@ -531,6 +658,14 @@ def render_comment(missing: list[str], is_draft: bool = False) -> str:
         "Edit the description or push, and this comment updates itself. When everything is there, mark the PR "
         "ready for review. The rules are in CONTRIBUTING.md under \"When a PR is ready for review\". "
         f"A PR that stays `{LABEL_NEEDS_INFO}` for 14 days is closed; it can be reopened any time."
+    )
+
+
+def render_error_comment() -> str:
+    return (
+        f"{COMMENT_MARKER}\n**PR gate: could not finish checking this pull request.** "
+        "The check hit an internal error, so this is not a missing-information result. "
+        "It will run again when the pull request is updated."
     )
 
 
@@ -637,7 +772,20 @@ def convert_to_draft(github: GitHub, node_id: str) -> None:
         print(f"::warning::could not convert to draft: {error}")
 
 
-def run_gate(github: GitHub, number: int, enforce: bool) -> bool:
+def clear_gate_output(github: GitHub, number: int, labels: list[str]) -> None:
+    """Each cleanup step is contained so one failed API write does not skip the rest."""
+    for label in (LABEL_NEEDS_INFO, LABEL_NEEDS_REVIEW):
+        try:
+            remove_label(github, number, labels, label)
+        except Exception as cleanup_error:  # noqa: BLE001 - keep trying the other cleanup steps
+            print(f"::warning::#{number}: could not remove {label}: {cleanup_error}")
+    try:
+        upsert_comment(github, number, render_error_comment())
+    except Exception as cleanup_error:  # noqa: BLE001 - the check failure is already reported
+        print(f"::warning::#{number}: could not update the gate comment: {cleanup_error}")
+
+
+def run_gate(github: GitHub, number: int, enforce: bool) -> bool | None:
     raw, pull_request = load_pull_request(github, number)
     if raw["state"] != "open":
         return True
@@ -648,7 +796,14 @@ def run_gate(github: GitHub, number: int, enforce: bool) -> bool:
     if is_draft and enforce and LABEL_NEEDS_INFO not in pull_request.labels:
         print(f"#{number}: draft, gate runs when it is marked ready for review")
         return True
-    missing = check(pull_request)
+    try:
+        missing = check(pull_request)
+    except Exception as error:  # noqa: BLE001 - one bad patch must not stop the sweep
+        print(f"::warning::#{number}: the PR gate could not check this pull request: {error}")
+        # A check that could not finish is not a missing-information verdict. Clear the
+        # gate's labels so stale-prs cannot close the PR on an old needs-info label.
+        clear_gate_output(github, number, pull_request.labels)
+        return None
     upsert_comment(github, number, render_comment(missing, is_draft))
     update_labels(github, number, pull_request.labels, ready=not missing)
     if missing and enforce and not is_draft:
@@ -716,11 +871,15 @@ def main() -> int:
         if issue and int(issue) not in linked_issue_numbers(raw.get("body") or ""):
             continue
         try:
-            if run_gate(github, raw["number"], enforce=False):
-                rerun_failed_gate(github, raw)
-        except urllib.error.HTTPError as error:
+            ready = run_gate(github, raw["number"], enforce=False)
+        except Exception as error:  # noqa: BLE001 - one bad PR must not stop the sweep
             print(f"::warning::#{raw['number']}: {error}")
             failed.append(raw["number"])
+            continue
+        if ready is None:
+            failed.append(raw["number"])
+        elif ready:
+            rerun_failed_gate(github, raw)
     return 1 if failed else 0
 
 
