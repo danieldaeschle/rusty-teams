@@ -469,6 +469,18 @@ pub(super) async fn on_callback(
                     });
                 }
                 MediaAction::Escalate => {
+                    if s.same_peer
+                        .take_if(|offer| offer.change == Change::Share(false))
+                        .is_some()
+                    {
+                        // Only the replacement offer should await an answer during the upgrade.
+                        // If it fails, the original direct peer still needs the stop.
+                        s.same_peer_deadline = None;
+                        s.same_peer_grace_until = None;
+                        s.negotiator.same_peer_offer_failed();
+                        rollback_offer(&s.current.peer).await;
+                        s.deferred_changes.push(Change::Share(false));
+                    }
                     let pending = escalate(
                         &s.factory,
                         &s.grant,
