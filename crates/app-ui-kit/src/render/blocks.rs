@@ -142,6 +142,19 @@ impl Inline {
             .collect()
     }
 
+    pub fn starts_rtl(&self) -> bool {
+        let is_flowed = self
+            .segments
+            .iter()
+            .any(|segment| segment.style.is_flowed());
+        !is_flowed
+            && self
+                .text
+                .chars()
+                .find(|character| character.is_alphabetic())
+                .is_some_and(is_rtl_letter)
+    }
+
     /// True when the last line starts with a letter of a right-to-left script (Hebrew, Arabic, ...). That line
     /// runs right to left, so its logical end, where trailing room goes, is the visual left.
     pub fn is_rtl(&self) -> bool {
@@ -384,6 +397,24 @@ impl Block {
                 children.iter().find_map(Block::first_line)
             }
             Block::Reply { .. } | Block::Rule | Block::Image { .. } => None,
+        }
+    }
+
+    pub fn starts_rtl(&self) -> bool {
+        match self {
+            Block::Paragraph(inline) | Block::Heading { inline, .. } => inline.starts_rtl(),
+            _ => false,
+        }
+    }
+
+    pub fn ends_rtl(&self) -> bool {
+        match self {
+            Block::Paragraph(inline) => inline.is_rtl(),
+            Block::List { items, .. } => items
+                .last()
+                .and_then(|item| item.last())
+                .is_some_and(Block::ends_rtl),
+            _ => false,
         }
     }
 
@@ -1011,6 +1042,44 @@ mod tests {
         assert!(!Inline::plain("hello \u{05d6}\u{05d4}").is_rtl());
         assert!(!Inline::plain("@John \u{05e9}\u{05dc}\u{05d5}\u{05dd}").is_rtl());
         assert!(!Inline::plain("123").is_rtl());
+    }
+
+    #[test]
+    fn the_first_letter_decides_the_side_a_paragraph_starts_on() {
+        assert!(Inline::plain("\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}\nhello").starts_rtl());
+        assert!(!Inline::plain("hello\n\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}").starts_rtl());
+    }
+
+    #[test]
+    fn the_paragraph_that_holds_the_time_decides_the_side_of_a_list() {
+        let arabic = "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}";
+        let list = |paragraphs: &[&str]| Block::List {
+            ordered: false,
+            start: 1,
+            items: vec![
+                paragraphs
+                    .iter()
+                    .map(|text| Block::Paragraph(Inline::plain(text)))
+                    .collect(),
+            ],
+        };
+        assert!(list(&["hello", arabic]).ends_rtl());
+        assert!(!list(&[arabic, "hello"]).ends_rtl());
+    }
+
+    #[test]
+    fn the_last_item_decides_the_side_of_a_list() {
+        let list = |items: &[&str]| Block::List {
+            ordered: false,
+            start: 1,
+            items: items
+                .iter()
+                .map(|item| vec![Block::Paragraph(Inline::plain(item))])
+                .collect(),
+        };
+        let arabic = "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}";
+        assert!(list(&["hello", arabic]).ends_rtl());
+        assert!(!list(&[arabic, "hello"]).ends_rtl());
     }
 
     #[test]

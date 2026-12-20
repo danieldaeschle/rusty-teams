@@ -128,7 +128,7 @@ pub struct RowActions {
     pub bot: Option<BotIdentity>,
     pub delivery: DeliveryActions,
     pub reply: RowAction,
-    pub open_context: Option<Rc<dyn Fn(Point<Pixels>, &mut App)>>,
+    pub open_context: Option<OpenMessageContext>,
     pub right_press: RightPress,
     pub context_menu: Option<AnyElement>,
     pub hovered: Option<HoverChange>,
@@ -187,19 +187,18 @@ impl RightPress {
     }
 }
 
+pub type OpenMessageContext = Rc<dyn Fn(Point<Pixels>, &Window, &mut App)>;
+
 pub fn on_right_click<E: InteractiveElement>(
     element: E,
     key: &str,
     press: RightPress,
-    open_context: Option<Rc<dyn Fn(Point<Pixels>, &mut App)>>,
+    open_context: Option<OpenMessageContext>,
     reply: RowAction,
 ) -> E {
-    let (menu, act): (bool, Box<dyn Fn(Point<Pixels>, &mut App)>) = match (open_context, reply) {
-        (Some(open_context), _) => (
-            true,
-            Box::new(move |position, cx| open_context(position, cx)),
-        ),
-        (None, Some(reply)) => (false, Box::new(move |_, cx| reply(cx))),
+    let (menu, act): (bool, OpenMessageContext) = match (open_context, reply) {
+        (Some(open_context), _) => (true, open_context),
+        (None, Some(reply)) => (false, Rc::new(move |_, _, cx| reply(cx))),
         (None, None) => return element,
     };
     // Teams on Windows opens the message menu on the release (the browser's contextmenu event); macOS and Linux
@@ -212,11 +211,11 @@ pub fn on_right_click<E: InteractiveElement>(
         !cfg!(target_os = "macos")
     };
     if !on_release {
-        return element.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+        return element.on_mouse_down(MouseButton::Right, move |event, window, cx| {
             if menu {
                 cx.stop_propagation();
             }
-            act(event.position, cx)
+            act(event.position, window, cx)
         });
     }
     let (pressed, released, released_out) = (press.clone(), press.clone(), press);
@@ -230,12 +229,12 @@ pub fn on_right_click<E: InteractiveElement>(
             }
             pressed.arm(&armed_key);
         })
-        .on_mouse_up(MouseButton::Right, move |event, _, cx| {
+        .on_mouse_up(MouseButton::Right, move |event, window, cx| {
             if released.take().as_deref() == Some(own_key.as_str()) {
                 if menu {
                     cx.stop_propagation();
                 }
-                act(event.position, cx);
+                act(event.position, window, cx);
             }
         })
         .on_mouse_up_out(MouseButton::Right, move |_, _, _| {
@@ -480,10 +479,8 @@ fn bubble(
     };
     let meta_inline = has_text(row) && padded_blocks.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
-    // line, so the time goes to the bottom left there instead of over the first letters. A list keeps
-    // the right: its marker column sits at the left.
-    let meta_left = meta_inline
-        && matches!(row.blocks.last(), Some(Block::Paragraph(inline)) if inline.is_rtl());
+    // line, so the time goes to the bottom left there instead of over the first letters.
+    let meta_left = meta_inline && row.blocks.last().is_some_and(Block::ends_rtl);
     if let Some(jumbo) = jumbo {
         content = content.child(jumbo_row(&row.key, jumbo, own, directory, cx));
     } else if has_text(row) {

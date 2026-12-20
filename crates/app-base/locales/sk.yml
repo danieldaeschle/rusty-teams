@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
+    color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
     theme: Téma
     theme_detail: Téma používaná v aplikácii Teams
+    theme_detail_locked_light: Táto farebná schéma je vždy svetlá. Vysoký kontrast stále platí
+    theme_detail_locked_dark: Táto farebná schéma je vždy tmavá. Vysoký kontrast stále platí
     theme_follow_os: Prispôsobiť téme operačného systému
     theme_light: Svetlá
     theme_dark: Tmavá
     theme_high_contrast: Vysoký kontrast
+    font: Písmo
+    font_detail: Písmo aplikácie Rusty Teams
+    font_teams: Písmo Teams
+    font_system: Systémové písmo
     language:
       title: Jazyk
       detail: Jazyk aplikácie Rusty Teams a jej ovládacích prvkov
@@ -1289,6 +1296,11 @@ status:
   clear_after: Vymazať stavovú správu po
   show_when_messaged: Zobraziť, keď mi niekto napíše
   clear_message: Vymazať správu
+downloads:
+  title: "Stiahnuté"
+  empty: "Súbory z chatov a kanálov, ktoré stiahnete, sa zobrazia tu."
+  show_in_folder: "Zobraziť v priečinku"
+  failed: "Uloženie zlyhalo: %{reason}"
 status_menu:
   guest_org: "%{name} (hosť)"
   org_sign_in: V tejto organizácii sa vyskytol problém. Prepnite sa do nej a zistite viac.
@@ -2329,6 +2341,7 @@ attachments:
   limit_one: "V jednej správe možno priložiť najviac %{max} súborov. 1 súbor nebol pridaný."
   loading_image: "Načítava sa obrázok"
   not_shared: "Vaša organizácia nepovoľuje zdieľanie v tomto chate. Ľudia možno budú musieť požiadať o prístup."
+  files_external: "V chatoch s ľuďmi mimo vašej organizácie nie je možné odosielať súbory."
   read_failed: "Nepodarilo sa prečítať %{name}."
   reading: "Číta sa ..."
   sent_as_file: "%{size}, odoslané ako súbor"

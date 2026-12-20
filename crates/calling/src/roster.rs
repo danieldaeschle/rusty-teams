@@ -79,6 +79,7 @@ pub struct Member {
     pub mri: String,
     pub display_name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub server_muted: bool,
     pub in_lobby: bool,
     pub audio_sources: Vec<u32>,
@@ -100,6 +101,7 @@ pub struct RosterEntry {
     pub mri: String,
     pub display_name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub in_lobby: bool,
     pub has_video: bool,
     pub sharing: bool,
@@ -130,6 +132,7 @@ impl Roster {
                 mri: member.mri.clone(),
                 display_name: member.display_name.clone(),
                 muted: member.muted,
+                on_hold: member.on_hold,
                 in_lobby: member.in_lobby,
                 has_video: member.video_source.is_some(),
                 sharing: member.screen_source.is_some(),
@@ -499,6 +502,28 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .iter()
             .any(|endpoint| endpoint_server_muted(endpoint))
     };
+    // Teams checks the first unmapped endpoint, not the mute flag or the
+    // participant's membership state. Reduced updates can omit endpoints.
+    let on_hold = if participant.get("endpoints").is_none() {
+        previous.is_some_and(|member| member.on_hold)
+    } else {
+        !in_lobby
+            && endpoints
+                .iter()
+                .find(|endpoint| endpoint["mappedTo"].is_null())
+                .and_then(|endpoint| {
+                    let media = endpoint
+                        .get("mappedParticipant")
+                        .unwrap_or(&endpoint["call"]);
+                    media["mediaStreams"].as_array()
+                })
+                .is_some_and(|streams| {
+                    !streams.is_empty()
+                        && streams
+                            .iter()
+                            .all(|stream| stream["direction"] == "inactive")
+                })
+    };
     let audio_sources = in_call
         .iter()
         .flat_map(|endpoint| audio_streams(endpoint))
@@ -512,11 +537,16 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         mri: mri.to_owned(),
         display_name,
         muted,
+        on_hold,
         server_muted,
         in_lobby,
         audio_sources,
-        video_source: sending_source(&in_call, VIDEO),
-        screen_source: sending_source(&in_call, SCREEN),
+        video_source: (!on_hold)
+            .then(|| sending_source(&in_call, VIDEO))
+            .flatten(),
+        screen_source: (!on_hold)
+            .then(|| sending_source(&in_call, SCREEN))
+            .flatten(),
         streams: stream_summaries(&in_call),
         hand: published_state(participant, &endpoints, RAISE_HANDS),
         spotlight: published_state(participant, &endpoints, SPOTLIGHT),
@@ -731,6 +761,53 @@ mod tests {
         )));
         assert_eq!(roster.members().len(), 1);
         assert_eq!(roster.members()[0].mri, "8:orgid:a");
+    }
+
+    #[test]
+    fn hold_requires_every_stream_inactive_and_resume_keeps_the_participant() {
+        let mut roster = Roster::default();
+        let mut person = participant("Ana", 1, ACTIVE, true, 201);
+        person["endpoints"]["ep"]["call"]["mediaStreams"] = json!([
+            {"type": "audio", "direction": "recvonly"},
+            {"type": "video", "direction": "inactive"},
+            {"type": "data", "direction": "inactive"}
+        ]);
+        roster.apply(&delta(json!({"ana": person})));
+        assert!(roster.entries()[0].muted);
+        assert!(!roster.entries()[0].on_hold);
+
+        person["version"] = json!(2);
+        person["endpoints"]["ep"]["call"]["mediaStreams"][0]["direction"] = json!("inactive");
+        person["endpoints"]["companion"] = json!({
+            "mappedTo": "ep", "call": {"mediaStreams": [{"type": "video", "direction": "sendrecv", "sourceId": 5}]}
+        });
+        assert!(roster.apply(&delta(json!({"ana": person}))));
+        assert!(roster.entries()[0].on_hold);
+        assert!(!roster.entries()[0].has_video);
+        assert_eq!(roster.members()[0].mri, "ana");
+        roster.apply(&delta(json!({"ana": {"version": 3, "state": "active"}})));
+        assert!(roster.entries()[0].on_hold);
+
+        person["version"] = json!(4);
+        person["endpoints"]["ep"]["call"]["mediaStreams"][0]["direction"] = json!("sendrecv");
+        assert!(roster.apply(&delta(json!({"ana": person}))));
+        assert_eq!(roster.entries().len(), 1);
+        assert!(!roster.entries()[0].on_hold);
+    }
+
+    #[test]
+    fn empty_incomplete_or_partly_active_streams_are_not_hold() {
+        for streams in [
+            json!([]),
+            json!([{"type":"audio"}]),
+            json!([{"type":"audio","direction":"inactive"}, {"type":"data","direction":"sendrecv"}]),
+        ] {
+            let mut roster = Roster::default();
+            let mut person = participant("Ana", 1, ACTIVE, false, 201);
+            person["endpoints"]["ep"]["call"]["mediaStreams"] = streams;
+            roster.apply(&delta(json!({"ana": person})));
+            assert!(!roster.entries()[0].on_hold);
+        }
     }
 
     #[test]

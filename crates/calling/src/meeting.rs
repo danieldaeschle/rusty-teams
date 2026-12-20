@@ -163,7 +163,9 @@ fn live_attendance(state: &Value) -> LiveAttendance {
 }
 
 pub async fn fetch_live_meeting(session: &Session, thread_id: &str) -> Result<Option<LiveMeeting>> {
-    let url = chatsvc::conversations::thread_url(CHATSVC_REGION, thread_id);
+    let url = chatsvc::endpoints::resolve(session).await.rewrite_url(
+        &chatsvc::conversations::thread_url(CHATSVC_REGION, thread_id),
+    );
     let response = session.send(Request::get(url), &ic3_scope()).await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -176,9 +176,12 @@ async fn serve(
     loop {
         tokio::select! {
             command = commands.recv(), if commands_open => match command {
-                Some(command) => {
+                Some(mut command) => {
                     let (pipe, session) = (pipe.clone(), session.clone());
                     tokio::spawn(async move {
+                        if !command.begin_dispatch() {
+                            return;
+                        }
                         let outcome = pipe
                             .call(&command.method, command.params.clone(), Some(&session))
                             .await

@@ -58,6 +58,19 @@ class IssueTests(unittest.TestCase):
         self.assertIn("App version", decision.comment)
         self.assertNotIn("Windows 11", decision.comment.split("Please add:", 1)[1].split("Distribution")[0])
 
+    def test_a_maintainer_bug_needs_no_info(self):
+        decision = decide("Bug: the window never opens", ONLY_LINUX, [], False, maintainer=True)
+        self.assertEqual(decision.missing, [])
+        self.assertNotIn(LABEL_NEEDS_INFO, decision.add)
+        self.assertIn("platform: linux", decision.add)
+
+    def test_a_maintainer_edit_drops_the_old_request(self):
+        decision = decide(
+            "Bug: the window never opens", ONLY_LINUX, [LABEL_NEEDS_INFO], False,
+            opened=False, asked=True, maintainer=True,
+        )
+        self.assertIn(LABEL_NEEDS_INFO, decision.remove)
+
     def test_gnome_does_not_imply_wayland(self):
         body = "## App version\n\n0.9.0\n\n## Operating system\n\nUbuntu 26.04, GNOME\n"
         decision = decide("Bug: login fails", body, [], False)

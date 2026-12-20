@@ -20,16 +20,21 @@ impl HostRule {
     }
 }
 
-pub const MICROSOFT_HOSTS: [HostRule; 12] = [
+pub const MICROSOFT_HOSTS: [HostRule; 17] = [
     HostRule::Domain("microsoft.com"),
+    HostRule::Domain("microsoft.us"),
     HostRule::Domain("cloud.microsoft"),
     HostRule::Domain("microsoft365.com"),
     HostRule::Domain("microsoftonline.com"),
+    HostRule::Domain("microsoftonline.us"),
     HostRule::Domain("office.com"),
     HostRule::Domain("office.net"),
     HostRule::Domain("office365.com"),
+    HostRule::Domain("office365.us"),
     HostRule::Domain("skype.com"),
+    HostRule::Domain("skype.us"),
     HostRule::Domain("sharepoint.com"),
+    HostRule::Domain("sharepoint.us"),
     HostRule::Domain("onedrive.com"),
     HostRule::Domain("live.com"),
     HostRule::Domain("mcas.ms"),
@@ -57,12 +62,16 @@ pub fn may_carry_credentials(raw: &str) -> bool {
 
 /// Hosts that serve chatsvc and its regional redirects. Tenant-controlled Microsoft domains
 /// (sharepoint.com, live.com, onedrive.com) are not in this family.
-const CHATSVC_HOSTS: [HostRule; 5] = [
+const CHATSVC_HOSTS: [HostRule; 9] = [
     HostRule::Exact("teams.cloud.microsoft"),
     HostRule::Exact("teams.cloud.microsoft.mcas.ms"),
     HostRule::Exact("teams.microsoft.com"),
+    HostRule::Exact("teams.microsoft.com.mcas.ms"),
+    HostRule::Exact("gov.teams.microsoft.us"),
+    HostRule::Exact("dod.teams.microsoft.us"),
     HostRule::Exact("teams.live.com"),
     HostRule::Domain("ng.msg.teams.microsoft.com"),
+    HostRule::Domain("ng.msg.teams.microsoft.us"),
 ];
 
 /// A redirect may keep the bearer token and credential headers only on the same origin or
@@ -147,6 +156,11 @@ mod tests {
             "https://emea.ng.msg.teams.microsoft.com/v1/x",
             "https://teams.live.com/api/chatsvc/consumer/v1/x",
             "https://teams.cloud.microsoft.mcas.ms/api/chatsvc/x",
+            "https://teams.microsoft.com.mcas.ms/api/chatsvc/x",
+            "https://gov.teams.microsoft.us/api/chatsvc/usgov/v1/x",
+            "https://dod.teams.microsoft.us/api/chatsvc/dod/v1/x",
+            "https://gcc.ng.msg.teams.microsoft.com/v1/x",
+            "https://amer.ng.msg.teams.microsoft.us/v1/x",
         ] {
             assert!(redirect_may_carry_credentials(allowed), "{allowed}");
         }
@@ -174,6 +188,15 @@ mod tests {
         ));
         assert!(may_carry_credentials(
             "https://teams.cloud.microsoft.mcas.ms/api/mt/emea/beta/users"
+        ));
+        assert!(may_carry_credentials(
+            "https://gov.teams.microsoft.us/api/mt/usgov/beta/users"
+        ));
+        assert!(may_carry_credentials(
+            "https://presence.teams.microsoft.us/v1/me/endpoints/"
+        ));
+        assert!(may_carry_credentials(
+            "wss://go.trouter.teams.microsoft.us/v4"
         ));
         assert!(!may_carry_credentials("https://evil.com\\.microsoft.com/"));
         assert!(!may_carry_credentials("https://microsoft.com.evil.com/"));

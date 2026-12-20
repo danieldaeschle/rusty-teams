@@ -16,6 +16,7 @@ use crate::rows::{
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::channel_unread;
+use crate::views::shell::{UserActive, UserInputHandle};
 use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -1417,7 +1418,20 @@ impl ConversationView {
             }
             Selection::Channel(channel_id) => channel_unread(&state.sidebar, channel_id),
         };
-        let Some(plan) = plan_read(self.window_active, self.covered, unread, trigger) else {
+        // Refuse only when the last sample was idle too, so the next active sample retries the read.
+        let user_active = cx
+            .try_global::<UserInputHandle>()
+            .is_none_or(|input| input.0.active_now())
+            || cx
+                .try_global::<UserActive>()
+                .is_some_and(|active| *active.0.borrow());
+        let Some(plan) = plan_read(
+            self.window_active,
+            self.covered,
+            user_active,
+            unread,
+            trigger,
+        ) else {
             return;
         };
         self.app.update(cx, |state, cx| match &selection {

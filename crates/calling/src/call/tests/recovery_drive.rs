@@ -156,6 +156,7 @@ fn queue_answer(
 
 #[derive(Clone, Copy, PartialEq)]
 enum Outcome {
+    ParkedShareSound,
     Escalate,
     MissedMute,
     Promote,
@@ -231,6 +232,26 @@ async fn run_meeting(outcome: Outcome) {
                 outcome != Outcome::LateReplacement,
                 "expired recovery continued"
             );
+            return;
+        }
+        if outcome == Outcome::ParkedShareSound {
+            if !started {
+                started = true;
+                s.local_hold = true;
+                s.share_sound_wanted = false;
+                handle
+                    .commands
+                    .send(CallCommand::SetShareSound(true))
+                    .unwrap();
+            }
+            assert!(!s.share_sound_wanted);
+            while let Ok(update) = handle.updates.try_recv() {
+                if matches!(update, CallUpdate::Notice(text) if text == ON_HOLD_NOTICE) {
+                    finished = true;
+                    handle.commands.send(CallCommand::Hangup).unwrap();
+                    break;
+                }
+            }
             return;
         }
         if !started {
@@ -518,7 +539,7 @@ async fn run_meeting(outcome: Outcome) {
                 .iter()
                 .any(|r| r.contains("newOffer"))
         );
-    } else if outcome == Outcome::MissedMute {
+    } else if matches!(outcome, Outcome::MissedMute | Outcome::ParkedShareSound) {
         assert_eq!(live.peers.len(), 1);
     } else if finished {
         assert_eq!(live.peers.len(), if retrying { 3 } else { 2 });
@@ -590,6 +611,11 @@ async fn run_meeting(outcome: Outcome) {
                 && r.contains("example.test/after/callAgent/")));
         }
     }
+}
+
+#[tokio::test]
+async fn a_parked_meeting_rejects_queued_share_sound_changes() {
+    run_meeting(Outcome::ParkedShareSound).await;
 }
 
 #[tokio::test]

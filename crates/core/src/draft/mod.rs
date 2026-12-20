@@ -442,6 +442,7 @@ mod edits;
 mod html;
 mod lines;
 mod marks;
+mod paste_colors;
 mod shortcuts;
 
 use edits::Journal;
@@ -449,6 +450,7 @@ pub use edits::{changed_span, map_offset, reverse_edits};
 pub use html::has_markdown;
 use html::hex_color;
 pub(crate) use marks::range_within;
+pub use paste_colors::{FONT_COLORS, HIGHLIGHT_COLORS};
 pub use shortcuts::link_url;
 
 /// Composer text plus formatting. List and quote lines carry their marker in `text`.

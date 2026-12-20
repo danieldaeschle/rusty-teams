@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: Color scheme
     color_scheme_detail: The colors to use for Rusty Teams
+    color_scheme_detail_custom: "The colors to use for Rusty Teams. Add your own as .toml files in %{path}"
     theme: Theme
     theme_detail: The theme to use for Teams
+    theme_detail_locked_light: This color scheme is always light. High contrast still applies
+    theme_detail_locked_dark: This color scheme is always dark. High contrast still applies
     theme_follow_os: Follow operating system theme
     theme_light: Light
     theme_dark: Dark
     theme_high_contrast: High contrast
+    font: Font
+    font_detail: Font for Rusty Teams
+    font_teams: Teams font
+    font_system: System font
     language:
       title: Language
       detail: Language for Rusty Teams and controls
@@ -1289,6 +1296,11 @@ status:
   clear_after: Clear status message after
   show_when_messaged: Show when people message me
   clear_message: Clear message
+downloads:
+  title: "Downloads"
+  empty: "Files from chats and channels that you download appear here."
+  show_in_folder: "Show in folder"
+  failed: "Save failed: %{reason}"
 status_menu:
   guest_org: "%{name} (Guest)"
   org_sign_in: There was a problem with this organization. Switch to learn more.
@@ -2329,6 +2341,7 @@ attachments:
   limit_one: "Up to %{max} attachments per message. 1 file was not added."
   loading_image: "Loading image"
   not_shared: "Your organization does not allow sharing with this chat. People may need to request access."
+  files_external: "Files can't be sent in chats with people outside your organization."
   read_failed: "Could not read %{name}."
   reading: "Reading ..."
   sent_as_file: "%{size}, sent as file"

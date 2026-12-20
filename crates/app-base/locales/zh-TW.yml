@@ -299,12 +299,19 @@ settings:
   appearance:
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的色彩風格
+    color_scheme_detail_custom: "Rusty Teams 使用的色彩風格。也可在 %{path} 新增自己的 .toml 檔案"
     theme: 佈景主題
     theme_detail: Teams 使用的外觀主題
+    theme_detail_locked_light: 此配色方案一律為淺色。高對比仍然適用
+    theme_detail_locked_dark: 此配色方案一律為深色。高對比仍然適用
     theme_follow_os: 跟隨作業系統主題
     theme_light: 淺色
     theme_dark: 深色
     theme_high_contrast: 高對比
+    font: 字型
+    font_detail: Rusty Teams 使用的字型
+    font_teams: Teams 字型
+    font_system: 系統字型
     language:
       title: 語言
       detail: Rusty Teams 介面與控制項使用的語言
@@ -1289,6 +1296,11 @@ status:
   clear_after: 在此時間後清除狀態訊息
   show_when_messaged: 當有人傳送訊息給我時顯示
   clear_message: 清除訊息
+downloads:
+  title: "下載項目"
+  empty: "您從聊天和頻道下載的檔案會顯示在這裡。"
+  show_in_folder: "在資料夾中顯示"
+  failed: "儲存失敗：%{reason}"
 status_menu:
   guest_org: "%{name}（來賓）"
   org_sign_in: 這個組織發生問題，請切換過去以深入了解。
@@ -2329,6 +2341,7 @@ attachments:
   limit_one: "每則訊息最多可附加 %{max} 個檔案，有 1 個檔案未加入。"
   loading_image: "正在載入圖片"
   not_shared: "您的組織不允許分享至此聊天，其他成員可能需要要求存取權限。"
+  files_external: "無法在有組織外部人員的聊天中傳送檔案。"
   read_failed: "無法讀取 %{name}。"
   reading: "讀取中..."
   sent_as_file: "%{size}，以檔案形式傳送"

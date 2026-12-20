@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, OnceCell, watch};
 use tokio::time::Instant;
 
+use calling::camera::CameraStart;
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
     CallUpdate, DefaultBackground, DeviceChoice, EndReason, EngineConfig, EngineEvent,
@@ -156,11 +157,33 @@ impl CallLauncher {
         refused.is_some_and(|refused| refused.teams_asks)
     }
 
-    fn start_when_ready(&self, spec: CallSpec, kind: OutgoingKind) -> CallHandle {
-        let (handle, control) = call_channel();
+    pub(super) fn start_when_ready(
+        &self,
+        spec: CallSpec,
+        concurrent: bool,
+        camera: CameraStart,
+    ) -> CallHandle {
+        let (handle, mut control) = call_channel();
+        let start_camera = camera != CameraStart::Off;
+        if let CameraStart::Preview(binding) = camera {
+            control.bind_preview_camera(binding);
+        }
+        if let Some(engine) = self.engine() {
+            engine.start_call_on(spec, concurrent, start_camera, control);
+            return handle;
+        }
         let (ready, starts) = (self.engine.subscribe(), self.starts.clone());
         crate::runtime::handle().spawn(async move {
-            queue_outgoing(ready, &starts, READY_WAIT, spec, kind, control).await
+            queue_outgoing(
+                ready,
+                &starts,
+                READY_WAIT,
+                spec,
+                concurrent,
+                start_camera,
+                control,
+            )
+            .await
         });
         handle
     }
@@ -180,24 +203,15 @@ impl CallLauncher {
     }
 
     pub fn start_call(&self, spec: CallSpec) -> CallHandle {
-        match self.engine() {
-            Some(engine) => engine.start_call(spec),
-            None => self.start_when_ready(spec, OutgoingKind::Audio),
-        }
+        self.start_when_ready(spec, false, CameraStart::Off)
     }
 
     pub fn start_video_call(&self, spec: CallSpec) -> CallHandle {
-        match self.engine() {
-            Some(engine) => engine.start_video_call(spec),
-            None => self.start_when_ready(spec, OutgoingKind::Video),
-        }
+        self.start_when_ready(spec, false, CameraStart::Saved)
     }
 
     pub fn start_consult(&self, spec: CallSpec) -> CallHandle {
-        match self.engine() {
-            Some(engine) => engine.start_consult(spec),
-            None => self.start_when_ready(spec, OutgoingKind::Consult),
-        }
+        self.start_when_ready(spec, true, CameraStart::Off)
     }
 
     pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
@@ -531,13 +545,6 @@ async fn start_engine(
     Ok((engine, events))
 }
 
-#[derive(Clone, Copy)]
-enum OutgoingKind {
-    Audio,
-    Video,
-    Consult,
-}
-
 /// Asks for a new start right away and goes by that one: an earlier refusal may be out of date,
 /// for example just after a sign-in.
 async fn wait_until_ready<T: Clone>(
@@ -573,7 +580,8 @@ async fn queue_outgoing(
     starts: &Starts,
     timeout: Duration,
     spec: CallSpec,
-    kind: OutgoingKind,
+    concurrent: bool,
+    start_camera: bool,
     mut control: CallControl,
 ) {
     let ended = |reason| CallUpdate::State(CallState::Ended { reason });
@@ -584,11 +592,6 @@ async fn queue_outgoing(
         Err(_) => control.send(ended(EndReason::Cancelled)),
         Ok(Err(reason)) => control.send(ended(EndReason::Failed(reason.text()))),
         Ok(Ok(engine)) => {
-            let (concurrent, start_camera) = match kind {
-                OutgoingKind::Audio => (false, false),
-                OutgoingKind::Video => (false, true),
-                OutgoingKind::Consult => (true, false),
-            };
             engine.start_call_on(spec, concurrent, start_camera, control);
         }
     }
@@ -672,7 +675,8 @@ mod tests {
             &Starts::default(),
             Duration::from_millis(20),
             CallSpec::Echo,
-            OutgoingKind::Audio,
+            false,
+            false,
             control,
         )
         .await;
@@ -694,7 +698,8 @@ mod tests {
             &Starts::default(),
             Duration::from_secs(30),
             CallSpec::Echo,
-            OutgoingKind::Video,
+            false,
+            true,
             control,
         )
         .await;
