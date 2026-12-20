@@ -64,7 +64,11 @@ fn rail_items(
             label: tr("rail.chat"),
             shortcut_label: "Show Chats",
             icon: IconName::MessageSquare,
-            badge: count_badge_for(unread_chats),
+            badge: if !show_channels && channel_dot && unread_chats == 0 {
+                RailBadge::Dot
+            } else {
+                count_badge_for(unread_chats)
+            },
         },
         RailItem {
             tab: SidebarTab::Channels,

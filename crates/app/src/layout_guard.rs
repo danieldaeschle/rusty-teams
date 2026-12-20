@@ -4566,6 +4566,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn combined_view_lists_chats_and_team_channels_in_the_chat_sidebar(cx: &mut TestAppContext) {
+        use crate::views::shortcuts::{FilterUnreadChats, NextConversation};
         use crate::views::sidebar::CHANNEL_ROW_TAG;
 
         let (handle, app) = mount(cx);
@@ -4587,9 +4588,17 @@ pub(crate) mod frames {
             .expect("team channel in Chat");
         assert!(channel.top() >= chat_bounds.bottom());
         visual.simulate_click(channel.center(), Default::default());
-        assert!(
-            visual.update(|_, cx| matches!(app.read(cx).selection, Some(Selection::Channel(_))))
-        );
+        let selected = visual.update(|_, cx| app.read(cx).selection.clone());
+        assert!(matches!(selected, Some(Selection::Channel(_))));
+        visual.update(|window, cx| window.dispatch_action(Box::new(NextConversation), cx));
+        let next = visual.update(|_, cx| app.read(cx).selection.clone());
+        assert!(matches!(next, Some(Selection::Channel(_))));
+        assert_ne!(next, selected);
+
+        visual.update(|window, cx| window.dispatch_action(Box::new(FilterUnreadChats), cx));
+        collect(&mut visual, Some(CHANNEL_ROW_TAG));
+        assert!(visual.debug_bounds(CHANNEL_ROW_TAG).is_some());
+        visual.update(|window, cx| window.dispatch_action(Box::new(FilterUnreadChats), cx));
 
         visual.update(|_, cx| {
             app.update(cx, |state, cx| {
