@@ -3443,6 +3443,7 @@ mod tests {
             .take()
             .expect("channel meeting post edit submitted");
         assert!(!outgoing.edit.as_ref().unwrap().post);
+        assert!(outgoing.subject.is_none());
         assert_eq!(
             saved_store
                 .messages_by_id(channel, &["meet-1".into()])
@@ -3459,6 +3460,12 @@ mod tests {
             r#"Ask <at id="0">Ada</at> in <at id="1">General</at>"#
         );
         assert_eq!(placed.len(), 2);
+        assert_eq!(
+            placed[0].target,
+            graph::MentionTarget::User {
+                user_id: "U1".into()
+            }
+        );
         assert_eq!(
             placed[1].target,
             graph::MentionTarget::Channel {
