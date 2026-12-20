@@ -43,6 +43,8 @@ pub struct Pick {
     pub user_id: String,
     pub name: String,
     pub mail: Option<String>,
+    /// Other addresses that identify this person, such as a UPN that differs from mail.
+    pub aliases: Vec<String>,
     pub organization: Option<String>,
 }
 
@@ -105,6 +107,7 @@ fn people_in(chats: &[ChatRecord], me: Option<&Person>, one_on_one_only: bool) -
                 user_id,
                 name,
                 mail: None,
+                aliases: Vec::new(),
                 organization: None,
             })
         })
@@ -143,6 +146,10 @@ fn matches_query(pick: &Pick, query: &str) -> bool {
             .mail
             .as_ref()
             .is_some_and(|mail| mail.to_lowercase().contains(&needle))
+        || pick
+            .aliases
+            .iter()
+            .any(|alias| alias.to_lowercase().contains(&needle))
 }
 
 pub fn search_results(
@@ -199,18 +206,36 @@ fn result_title(pick: &Pick) -> String {
     }
 }
 
-fn known_mail(pick: &Pick) -> Option<String> {
-    pick.mail
-        .clone()
-        .or_else(|| crate::demo::address_for_name(&pick.name))
+fn known_mail(pick: &Pick, demo: bool) -> Option<String> {
+    pick.mail.clone().or_else(|| {
+        demo.then(|| crate::demo::address_for_name(&pick.name))
+            .flatten()
+    })
 }
 
-fn address_taken(email: &str, picks: &[Pick]) -> bool {
-    picks.iter().any(|pick| {
-        known_mail(pick).is_some_and(|mail| mail.eq_ignore_ascii_case(email))
-            || pick.name.eq_ignore_ascii_case(email)
-            || crate::demo::user_id_for_address(email) == Some(pick.user_id.as_str())
-    })
+fn pick_covers_email(pick: &Pick, email: &str, demo: bool) -> bool {
+    known_mail(pick, demo).is_some_and(|mail| mail.eq_ignore_ascii_case(email))
+        || pick
+            .aliases
+            .iter()
+            .any(|alias| alias.eq_ignore_ascii_case(email))
+        || pick.name.eq_ignore_ascii_case(email)
+        || (demo && crate::demo::user_id_for_address(email) == Some(pick.user_id.as_str()))
+}
+
+fn address_taken(email: &str, picks: &[Pick], demo: bool) -> bool {
+    picks
+        .iter()
+        .any(|pick| pick_covers_email(pick, email, demo))
+}
+
+fn chosen_covers_email(email: &str, chosen: &[Pick], directory: &[Pick], demo: bool) -> bool {
+    address_taken(email, chosen, demo)
+        || chosen.iter().any(|chip| {
+            directory
+                .iter()
+                .any(|hit| hit.user_id == chip.user_id && pick_covers_email(hit, email, demo))
+        })
 }
 
 fn demo_pick_for_address(address: &str) -> Option<Pick> {
@@ -229,31 +254,66 @@ fn avatar_user_id(pick: &Pick) -> Option<&str> {
 
 /// Teams offers "Invite [email]" when the meeting field holds a full address that
 /// no directory hit already covers.
-pub fn email_invite_pick(query: &str, results: &[Pick], chosen: &[Pick]) -> Option<Pick> {
+pub fn email_invite_pick(
+    query: &str,
+    results: &[Pick],
+    chosen: &[Pick],
+    directory: &[Pick],
+    demo: bool,
+) -> Option<Pick> {
     let email = query.trim();
     if !teams_core::native::is_email_address(email) {
         return None;
     }
-    if address_taken(email, results) || address_taken(email, chosen) {
+    if address_taken(email, results, demo)
+        || chosen_covers_email(email, chosen, directory, demo)
+        || address_taken(email, directory, demo)
+    {
         return None;
     }
     Some(Pick {
         user_id: format!("{EMAIL_INVITE_PREFIX}{email}"),
         name: email.to_owned(),
         mail: Some(email.to_owned()),
+        aliases: Vec::new(),
         organization: None,
     })
 }
 
+fn extra_addresses(primary: Option<&str>, others: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut aliases = Vec::new();
+    for address in others {
+        if address.is_empty() {
+            continue;
+        }
+        if primary.is_some_and(|mail| mail.eq_ignore_ascii_case(&address)) {
+            continue;
+        }
+        if aliases
+            .iter()
+            .any(|known: &String| known.eq_ignore_ascii_case(&address))
+        {
+            continue;
+        }
+        aliases.push(address);
+    }
+    aliases
+}
+
 fn pick_from_user(user: graph::User) -> Option<Pick> {
-    let mail = user.mail.or(user.user_principal_name);
+    let mail = user.mail.clone().or(user.user_principal_name.clone());
     let name = user.display_name.or_else(|| mail.clone())?;
     let organization =
         teams_core::native::known_profile(&user.id).and_then(|profile| profile.tenant_name);
+    let aliases = extra_addresses(
+        mail.as_deref(),
+        user.mail.into_iter().chain(user.user_principal_name),
+    );
     Some(Pick {
         user_id: user.id,
         name,
         mail,
+        aliases,
         organization,
     })
 }
@@ -263,6 +323,7 @@ fn pick_from_personal(person: chatsvc::personal::PersonalPerson) -> Pick {
         user_id: person.user_id,
         name: person.display_name,
         mail: person.email,
+        aliases: Vec::new(),
         organization: person.organization,
     }
 }
@@ -280,10 +341,19 @@ fn pick_from_search_person(person: &SearchPerson) -> Option<Pick> {
         person.display_name.clone()
     };
     let organization = person.company_name.clone().filter(|name| !name.is_empty());
+    let aliases = extra_addresses(
+        mail.as_deref(),
+        person
+            .email_addresses
+            .iter()
+            .cloned()
+            .chain(person.user_principal_name.clone()),
+    );
     Some(Pick {
         user_id,
         name,
         mail,
+        aliases,
         organization,
     })
 }
@@ -303,6 +373,7 @@ fn pick_from_candidate(candidate: MentionCandidate) -> Option<Pick> {
             user_id: person.user_id,
             name: person.display_name,
             mail: person.mail,
+            aliases: Vec::new(),
             organization: None,
         }),
         _ => None,
@@ -447,23 +518,37 @@ impl NewChatDraft {
             suggested.truncate(SUGGESTED_LIMIT);
             return suggested;
         }
+        let demo = state.mode.demo;
         let mut remote = self.remote.clone();
-        if state.mode.demo
+        if demo
             && let Some(pick) = demo_pick_for_address(&query)
             && !remote.iter().any(|found| found.user_id == pick.user_id)
         {
             remote.insert(0, pick);
         }
+        let known = without_excluded(people_in(&state.sidebar.chats, me, false), &self.excluded);
+        let remote = without_excluded(remote, &self.excluded);
         let mut found = search_results(
-            without_excluded(people_in(&state.sidebar.chats, me, false), &self.excluded),
-            without_excluded(remote, &self.excluded),
+            known.clone(),
+            remote.clone(),
             &query,
             me,
             &self.chips,
             RESULT_LIMIT,
         );
+        if teams_core::native::is_email_address(&query)
+            && let Some(exact) = known.iter().chain(remote.iter()).find(|pick| {
+                pick_covers_email(pick, &query, demo) && not_chosen(pick, me, &self.chips)
+            })
+            && !found.iter().any(|pick| pick.user_id == exact.user_id)
+        {
+            found.insert(0, exact.clone());
+            found.truncate(RESULT_LIMIT);
+        }
         if self.allow_email_invite && !self.searching {
-            if let Some(invite) = email_invite_pick(&query, &found, &self.chips) {
+            let mut directory = known;
+            directory.extend(remote);
+            if let Some(invite) = email_invite_pick(&query, &found, &self.chips, &directory, demo) {
                 found.push(invite);
             }
         }
@@ -654,14 +739,23 @@ impl NewChatDraft {
     }
 
     fn add(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        let demo = self.app.read(cx).mode.demo;
         let mut pick = pick;
         if pick.mail.is_none() {
-            pick.mail = known_mail(&pick);
+            pick.mail = self
+                .remote
+                .iter()
+                .find(|found| found.user_id == pick.user_id)
+                .and_then(|found| found.mail.clone())
+                .or_else(|| known_mail(&pick, demo));
         }
         let taken = self.chips.iter().any(|chip| {
             chip.user_id == pick.user_id
                 || pick.mail.as_deref().is_some_and(|mail| {
-                    known_mail(chip).is_some_and(|known| known.eq_ignore_ascii_case(mail))
+                    pick_covers_email(chip, mail, demo)
+                        || self.remote.iter().any(|found| {
+                            found.user_id == chip.user_id && pick_covers_email(found, mail, demo)
+                        })
                 })
         });
         if !taken {
@@ -1149,6 +1243,7 @@ mod tests {
             user_id: user_id.into(),
             name: name.into(),
             mail: mail.map(str::to_owned),
+            aliases: Vec::new(),
             organization: None,
         }
     }
@@ -1245,7 +1340,7 @@ mod tests {
 
     #[test]
     fn a_full_unknown_email_can_be_invited() {
-        let invite = email_invite_pick(" Guest@Example.com ", &[], &[]).unwrap();
+        let invite = email_invite_pick(" Guest@Example.com ", &[], &[], &[], false).unwrap();
         assert_eq!(invite.mail.as_deref(), Some("Guest@Example.com"));
         assert_eq!(invite.name, "Guest@Example.com");
         assert_eq!(pick_detail(&invite), "");
@@ -1257,12 +1352,21 @@ mod tests {
     #[test]
     fn an_email_already_in_the_results_or_chips_is_not_offered_again() {
         let known = [pick("ann", "Ann", Some("ann@example.com"))];
-        assert!(email_invite_pick("ann@example.com", &known, &[]).is_none());
-        assert!(email_invite_pick("ANN@example.com", &[], &known).is_none());
-        assert!(email_invite_pick("not-an-email", &[], &[]).is_none());
-        assert!(email_invite_pick("ann@", &[], &[]).is_none());
+        assert!(email_invite_pick("ann@example.com", &known, &[], &known, false).is_none());
+        assert!(email_invite_pick("ANN@example.com", &[], &known, &[], false).is_none());
+        assert!(email_invite_pick("not-an-email", &[], &[], &[], false).is_none());
+        assert!(email_invite_pick("ann@", &[], &[], &[], false).is_none());
         let mara = [pick("demo-mara", "Mara Lindqvist", None)];
-        assert!(email_invite_pick("mara.lindqvist@example.com", &[], &mara).is_none());
+        assert!(email_invite_pick("mara.lindqvist@example.com", &[], &mara, &[], true).is_none());
+        assert!(email_invite_pick("mara.lindqvist@example.com", &[], &mara, &[], false).is_some());
+        let live_chip = [pick("live-ann", "Ann", None)];
+        let directory = [pick("live-ann", "Ann", Some("ann@corp.example"))];
+        assert!(
+            email_invite_pick("ann@corp.example", &[], &live_chip, &directory, false).is_none()
+        );
+        let mut upn = pick("ann", "Ann", Some("ann@corp.example"));
+        upn.aliases = vec!["ann@upn.example".into()];
+        assert!(email_invite_pick("ann@upn.example", &[upn.clone()], &[], &[upn], false).is_none());
     }
 
     #[test]
@@ -1419,6 +1523,36 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(chips, [("demo-mara".into(), "Mara Lindqvist".into())]);
+        }
+
+        #[gpui_kit::test]
+        fn a_meeting_field_hides_invite_while_searching(cx: &mut TestAppContext) {
+            let _guard = crate::i18n::locale_test_lock();
+            app_base::ui_locale::apply_locale("en");
+            let (handle, draft) = open_with(cx, true);
+            let titles = cx
+                .update_window(handle, |_, window, cx| {
+                    draft.update(cx, |draft, cx| draft.focus_query(window, cx));
+                    window.render_frame(cx);
+                    window.input("guest@example.com", cx);
+                    window.render_frame(cx);
+                    draft.update(cx, |draft, cx| {
+                        draft.searching = true;
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                    draft
+                        .read(cx)
+                        .results(cx)
+                        .iter()
+                        .map(super::super::result_title)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            assert!(
+                titles.iter().all(|title| !title.starts_with("Invite ")),
+                "{titles:?}"
+            );
         }
 
         #[gpui_kit::test]

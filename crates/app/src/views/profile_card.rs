@@ -319,6 +319,7 @@ impl ProfileCard {
             user_id: user_id.clone(),
             name: name.clone(),
             mail: email,
+            aliases: Vec::new(),
             organization: None,
         };
         let chat_id = user_id.clone();
