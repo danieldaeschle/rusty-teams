@@ -63,6 +63,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.confirm_quit_in_call"),
             tr("settings.general.ask_where_to_save"),
             tr("settings.general.external_browser"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_browser"),
             tr("settings.general.up_arrow"),
             tr("settings.general.spellcheck"),
@@ -132,6 +133,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::Agents => vec!["Claude".to_owned(), tr("settings.nav.agent_runs")],
         SettingsSection::Mcp => vec![
             "Model Context Protocol".to_owned(),
+            tr("settings.mcp.conversation_access"),
             tr("settings.mcp.server"),
             tr("settings.mcp.port"),
             tr("settings.mcp.token"),
@@ -430,12 +432,16 @@ mod tests {
         assert!(matches(SettingsSection::Calendar, "full view"));
         assert!(matches(SettingsSection::Appearance, "Language"));
         assert!(matches(SettingsSection::General, "Language"));
-        assert!(matches(SettingsSection::General, "session browser"));
+        assert_eq!(
+            matches(SettingsSection::General, "session browser"),
+            cfg!(any(target_os = "linux", target_os = "macos"))
+        );
         assert!(matches(SettingsSection::General, "translation"));
         assert!(matches(SettingsSection::Notifications, "@mentions"));
         assert!(matches(SettingsSection::Chats, "channel posts"));
         assert!(matches(SettingsSection::Devices, "auto framing"));
         assert!(matches(SettingsSection::Mcp, "transcripts"));
+        assert!(matches(SettingsSection::Mcp, "conversation access"));
         assert!(!matches(SettingsSection::Appearance, "receipts"));
         assert!(matches(SettingsSection::Appearance, "  "));
         assert_eq!(first_match("noise", true), Some(SettingsSection::Devices));
@@ -500,6 +506,7 @@ mod tests {
             SettingsSection::Calendar => &super::CALENDAR_VIEW_TERMS,
             SettingsSection::CalendarAccounts => &super::CALENDAR_ACCOUNTS_TERMS,
             SettingsSection::Mcp => &[
+                "settings.mcp.conversation_access",
                 "settings.mcp.server",
                 "settings.mcp.port",
                 "settings.mcp.token",
