@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -201,6 +202,25 @@ def predicate_terms(tokens: list[str]) -> list[list[str]]:
     return terms
 
 
+def applies_to_windows(tokens: list[str]) -> bool | None:
+    platform = platform_predicate(tokens)
+    if platform is not None:
+        return platform == "windows"
+    if tokens == ["unix"]:
+        return False
+    if len(tokens) < 3 or tokens[1] != "(" or tokens[-1] != ")":
+        return None
+    operator = tokens[0]
+    values = [applies_to_windows(term) for term in predicate_terms(tokens[2:])]
+    if operator == "not" and len(values) == 1 and values[0] is not None:
+        return not values[0]
+    if operator == "all":
+        return False if False in values else None if None in values else True
+    if operator == "any":
+        return True if True in values else None if None in values else False
+    return None
+
+
 def requires_windows_note(tokens: list[str]) -> bool:
     if platform_predicate(tokens) == "windows":
         return True
@@ -208,16 +228,33 @@ def requires_windows_note(tokens: list[str]) -> bool:
         return False
     terms = predicate_terms(tokens[2:])
     if tokens[0] == "all":
-        return any(requires_windows_note(term) for term in terms)
+        return applies_to_windows(tokens) is not False and any(requires_windows_note(term) for term in terms)
     if tokens[0] == "any":
         platforms = [platform_predicate(term) for term in terms]
         return "windows" in platforms and None not in platforms
     return False
 
 
+def cargo_target_touches_windows(line: str) -> bool:
+    header = line.strip()
+    if not header.startswith("[target."):
+        return False
+    try:
+        targets = tomllib.loads(header).get("target", {})
+    except tomllib.TOMLDecodeError:
+        return False
+    for target in targets:
+        tokens = [match[0] for match in CFG_TOKEN.finditer(target)]
+        if tokens[:2] == ["cfg", "("] and tokens[-1] == ")" and requires_windows_note(tokens[2:-1]):
+            return True
+    return False
+
+
 def patch_touches_windows(patch: str) -> bool:
     for hunk in re.split(r"^@@.*$", patch, flags=re.MULTILINE):
         lines = [line for line in hunk.splitlines() if line.startswith(("+", " "))]
+        if any(cargo_target_touches_windows(line[1:]) for line in lines if line.startswith("+")):
+            return True
         source = "\n".join(lines)
         added_starts = [match.start() for match in re.finditer(r"^\+", source, re.MULTILINE)]
         if not added_starts:

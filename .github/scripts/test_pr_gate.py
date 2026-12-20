@@ -224,6 +224,7 @@ class GateTests(unittest.TestCase):
             ' #[cfg_attr(\n     // A comment before the predicate.\n+    target_os = "windows",\n     allow(dead_code)\n )]',
             '+#[cfg(all(not(any(test, feature = "x")), target_os = "windows"))]',
             '+#[cfg(any(target_os = "windows",))]',
+            '+[target."cfg(windows)".dependencies]',
             "+[target.'cfg(windows)'.dependencies]",
         ):
             with self.subTest(line=line):
@@ -241,6 +242,9 @@ class GateTests(unittest.TestCase):
             '+#[cfg(any(target_os = "macos", target_os = "linux"))]',
             '+#[cfg(any(feature = "x", windows))]',
             '+#[cfg(any(test, target_os = "windows"))]',
+            '+#[cfg(all(any(windows, target_os = "linux"), not(windows)))]',
+            '+#[cfg(all(any(windows, target_os = "linux"), target_os = "linux"))]',
+            '+const EXAMPLE: &str = "cfg(windows)";',
             "+#[cfg(not(windows))]",
             '+#[cfg(all(test, not(target_os = "windows")))]',
             '+#[cfg(not(all(test, target_os = "windows")))]',
