@@ -3732,9 +3732,15 @@ impl<M: InputModeKind> InputBaseState<M> {
             return None;
         };
 
+        // Right-to-left text ends on the left.
+        let (left, right) = if end_pos.y == start_pos.y && end_pos.x < start_pos.x {
+            (end_pos.x, start_pos.x)
+        } else {
+            (start_pos.x, end_pos.x)
+        };
         Some(Bounds::from_corners(
-            last_bounds.origin + start_pos,
-            last_bounds.origin + end_pos + point(px(0.), last_layout.line_height),
+            last_bounds.origin + point(left, start_pos.y),
+            last_bounds.origin + point(right, end_pos.y + last_layout.line_height),
         ))
     }
 

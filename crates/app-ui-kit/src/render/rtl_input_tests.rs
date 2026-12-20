@@ -9,8 +9,8 @@ use gpui_kit::component::input::{
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EntityInputHandler as _,
-    HeadlessAppContext, Hsla, IntoElement, NoopTextSystem, ParentElement as _, Render, Styled as _,
-    Window, div, hsla, point, px, size,
+    HeadlessAppContext, Hsla, IntoElement, NoopTextSystem, ParentElement as _, Pixels, Render,
+    Styled as _, Window, div, hsla, point, px, size,
 };
 
 use super::rtl_tests::{GlyphOrder, ReorderingTextSystem};
@@ -386,6 +386,26 @@ fn a_persian_name_in_a_mention_does_not_turn_an_english_message_around() {
             assert_eq!(typed.walk("right"), places[1..], "{text}");
             let back: Vec<_> = places[..places.len() - 1].iter().rev().copied().collect();
             assert_eq!(typed.walk("left"), back, "{text}");
+        }
+    }
+}
+
+#[test]
+fn the_bounds_of_persian_letters_start_on_their_left() {
+    for order in ORDERS {
+        let mut typed = Typed::new("سلام :", 400., order);
+        for (letters, left, right) in [(0..4, 2., 6.), (5..6, 0., 1.)] {
+            let range = typed.offset(letters.start)..typed.offset(letters.end);
+            let state = typed.state.clone();
+            let bounds = typed
+                .with_window(|_, cx| state.read(cx).range_to_bounds(&range))
+                .expect("in the text");
+            let column = |x: Pixels| (x.as_f32() - TEXT_LEFT) / ADVANCE;
+            assert_eq!(
+                (column(bounds.left()), column(bounds.right())),
+                (left, right)
+            );
+            assert!(bounds.size.height > px(0.));
         }
     }
 }
