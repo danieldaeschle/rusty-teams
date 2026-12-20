@@ -29,8 +29,74 @@ const QUIT_ANSWER: Duration = Duration::from_secs(2);
 const QUIT_GRACE: Duration = Duration::from_secs(5);
 /// Personal ready check (ADR 0031): a still-valid auth.fl.teams access token in the page
 /// MSAL cache (needed for consumer authz → SkypeToken). Cookie-only probes against /me
-/// return 401 even when the SPA shell is painted.
-const PERSONAL_READY_EXPRESSION: &str = "(async () => { const now = Date.now(); for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); let entry; try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; } if (!entry || entry.credentialType !== 'AccessToken' || (entry.tokenType && entry.tokenType !== 'Bearer') || typeof entry.secret !== 'string' || !entry.secret || Number(entry.expiresOn) * 1000 <= now) continue; if (/auth\\.fl\\.teams\\.microsoft\\.com/i.test(entry.target || '')) return true; } return false; })()";
+/// return 401 even when the SPA shell is painted. Also returns the signed-in account name
+/// when the page cache names it, so a handoff can compare the destination profile.
+const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
+  const now = Date.now();
+  let ready = false;
+  let activeHome = null;
+  const accounts = [];
+  const add = (value, homeAccountId) => {
+    if (typeof value !== 'string') return;
+    const trimmed = value.trim();
+    if (!trimmed || !trimmed.includes('@')) return;
+    if (accounts.some((seen) => seen.name.toLowerCase() === trimmed.toLowerCase())) return;
+    accounts.push({name: trimmed, home: homeAccountId || null});
+  };
+  const fromClaims = (claims, home) => {
+    if (!claims || typeof claims !== 'object') return;
+    add(claims.preferred_username, home);
+    add(claims.upn, home);
+    add(claims.email, home);
+    add(claims.unique_name, home);
+  };
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i) || '';
+    let entry;
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
+    if (!entry || typeof entry !== 'object') continue;
+    if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
+    add(entry.username, entry.homeAccountId);
+    add(entry.preferred_username, entry.homeAccountId);
+    add(entry.upn, entry.homeAccountId);
+    add(entry.email, entry.homeAccountId);
+    fromClaims(entry.claims, entry.homeAccountId);
+    fromClaims(entry.idTokenClaims, entry.homeAccountId);
+    if (entry.credentialType !== 'AccessToken') continue;
+    if (entry.tokenType && entry.tokenType !== 'Bearer') continue;
+    if (typeof entry.secret !== 'string' || !entry.secret) continue;
+    if (Number(entry.expiresOn) * 1000 <= now) continue;
+    if (/auth\.fl\.teams\.microsoft\.com/i.test(entry.target || '')) ready = true;
+  }
+  const active = activeHome && accounts.find((entry) => entry.home === activeHome);
+  return {ready, account: active ? active.name : (accounts.length ? accounts[0].name : null)};
+})()"#;
+
+/// What the personal page reports about its session: a fresh consumer token and, when the
+/// page cache names one, the signed-in Microsoft account.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PersonalSignIn {
+    pub ready: bool,
+    pub account: Option<String>,
+}
+
+pub(crate) fn parse_personal_sign_in(value: &Value) -> PersonalSignIn {
+    if let Some(ready) = value.as_bool() {
+        return PersonalSignIn {
+            ready,
+            account: None,
+        };
+    }
+    PersonalSignIn {
+        ready: value.get("ready").and_then(Value::as_bool).unwrap_or(false),
+        account: value
+            .get("account")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|account| !account.is_empty())
+            .map(str::to_owned),
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
@@ -45,7 +111,7 @@ pub struct Status {
 impl Status {
     /// The Teams Free tab when the window has no usable work Teams tab: a sign-in that ended on
     /// a personal Microsoft account (ADR 0031). Its token is checked with
-    /// [`Browser::personal_sign_in_ready`].
+    /// [`Browser::personal_sign_in`].
     pub fn personal_only_tab(&self) -> Option<&Tab> {
         targets::personal_only_tab(&self.tabs)
     }
@@ -789,19 +855,23 @@ impl Browser {
         closed
     }
 
-    /// Personal (`teams.live.com`) ready check: a fresh auth.fl.teams access token in page
-    /// storage (used by consumer authz inside the page). Bearers never leave the page (ADR 0031).
-    pub async fn personal_sign_in_ready(&self, tab: &Tab) -> bool {
-        let expression = PERSONAL_READY_EXPRESSION;
+    /// Personal (`teams.live.com`) ready check and account name: a fresh auth.fl.teams access
+    /// token in page storage (used by consumer authz inside the page). Bearers never leave the
+    /// page (ADR 0031).
+    pub async fn personal_sign_in(&self, tab: &Tab) -> PersonalSignIn {
+        let expression = PERSONAL_SIGN_IN_EXPRESSION;
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
                 self.inner.timeouts.probe,
                 bidi.evaluate(&tab.id, expression),
             );
-            return matches!(evaluate.await, Ok(Ok(Value::Bool(true))));
+            return match evaluate.await {
+                Ok(Ok(value)) => parse_personal_sign_in(&value),
+                _ => PersonalSignIn::default(),
+            };
         }
         let Some(devtools) = self.devtools() else {
-            return Default::default();
+            return PersonalSignIn::default();
         };
         let params = json!({
             "expression": expression,
@@ -817,8 +887,56 @@ impl Browser {
             )
             .await
             .ok()
-            .and_then(|value| value.pointer("/result/value")?.as_bool())
-            .unwrap_or(false)
+            .and_then(|value| value.pointer("/result/value").cloned())
+            .map(|value| parse_personal_sign_in(&value))
+            .unwrap_or_default()
+    }
+
+    pub async fn personal_sign_in_ready(&self, tab: &Tab) -> bool {
+        self.personal_sign_in(tab).await.ready
+    }
+
+    /// The account name the personal tab's page cache reports, when any.
+    pub async fn personal_account(&self) -> Option<String> {
+        let tabs = self.tabs().await.ok()?;
+        let tab = targets::app_tab(&tabs, App::Personal)?;
+        if tab.parked {
+            return None;
+        }
+        self.personal_sign_in(tab).await.account
+    }
+
+    /// Closes the page tabs of `app` in this browser, including parked ones. Used to clear
+    /// leftover personal tabs out of the work profile before a work sign-in.
+    pub async fn close_app_tabs(&self, app: App) -> Result<usize, BrowserError> {
+        let _guard = self.inner.operation.lock().await;
+        if self.port_taken().await {
+            return Ok(0);
+        }
+        let tabs = self.tabs().await?;
+        let ids = targets::app_tab_ids(&tabs, app);
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        if let Some(bidi) = &self.inner.bidi {
+            let mut closed = 0;
+            for id in ids {
+                if bidi.close_tab(&id).await.is_ok() {
+                    closed += 1;
+                }
+            }
+            return Ok(closed);
+        }
+        let Some(devtools) = self.devtools() else {
+            return Ok(0);
+        };
+        let mut closed = 0;
+        for id in ids {
+            if devtools.close_tab(&id).await.is_ok() {
+                closed += 1;
+            }
+        }
+        Ok(closed)
     }
 
     pub async fn login_window(&self) -> Result<(), BrowserError> {
@@ -1555,9 +1673,46 @@ mod tests {
 
     #[test]
     fn personal_ready_expression_checks_for_an_auth_fl_teams_access_token() {
-        assert!(PERSONAL_READY_EXPRESSION.contains("auth\\.fl\\.teams\\.microsoft\\.com"));
-        assert!(PERSONAL_READY_EXPRESSION.contains("AccessToken"));
-        assert!(PERSONAL_READY_EXPRESSION.contains("expiresOn"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("auth\\.fl\\.teams\\.microsoft\\.com"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("AccessToken"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("expiresOn"));
+        assert!(PERSONAL_SIGN_IN_EXPRESSION.contains("username"));
+    }
+
+    #[test]
+    fn a_personal_sign_in_report_carries_the_account_name_when_present() {
+        assert_eq!(
+            parse_personal_sign_in(&json!({"ready": true, "account": " ada@example.test "})),
+            PersonalSignIn {
+                ready: true,
+                account: Some("ada@example.test".to_owned()),
+            }
+        );
+        assert_eq!(
+            parse_personal_sign_in(&json!({"ready": true, "account": null})),
+            PersonalSignIn {
+                ready: true,
+                account: None,
+            }
+        );
+        assert_eq!(
+            parse_personal_sign_in(&Value::Bool(true)),
+            PersonalSignIn {
+                ready: true,
+                account: None,
+            }
+        );
+        assert_eq!(
+            parse_personal_sign_in(&json!({"ready": false})),
+            PersonalSignIn::default()
+        );
+        assert_eq!(
+            parse_personal_sign_in(&json!({"ready": true, "account": " "})),
+            PersonalSignIn {
+                ready: true,
+                account: None,
+            }
+        );
     }
 
     #[test]

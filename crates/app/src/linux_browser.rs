@@ -260,6 +260,9 @@ impl BrowserHost {
         self.publish_sign_in(BrowserSignInState::Opening);
         let host = self.clone();
         app_base::runtime::handle().spawn(async move {
+            if host.0.context == TeamsContext::Work {
+                let _ = browser.close_app_tabs(browser::App::Personal).await;
+            }
             match open_login_window(&browser).await {
                 Ok(()) => {
                     host.set_login_launch(LoginLaunch::Shown);
@@ -399,18 +402,18 @@ impl BrowserHost {
     /// Moves a managed visible Chrome window back to headless once Teams sign-in completes, matching WebView2 on Windows.
     async fn hide_after_login(self, browser: browser::Browser, headless_notify: Arc<Notify>) {
         let mut tracker = HideAfterLogin::default();
-        let mut follow_stable = 0u32;
+        let mut follow = PersonalFollow::default();
         let mut shown_host = None;
         loop {
             tokio::time::sleep(HIDE_POLL).await;
             if browser.is_busy() {
                 tracker.stable = 0;
-                follow_stable = 0;
+                follow.reset();
                 continue;
             }
             if !browser.is_visible_managed() {
                 tracker.reset();
-                follow_stable = 0;
+                follow.reset();
                 self.publish_sign_in_host(&mut shown_host, None);
                 self.set_guest_sign_in_tenant(None);
                 self.set_guest_sign_in_since(None);
@@ -440,27 +443,33 @@ impl BrowserHost {
             // A work sign-in that ended on Teams Free is a personal account: follow it into the
             // personal context (ADR 0031) instead of waiting for a Teams tab forever (issue
             // #924). The stable checks keep a redirect through Teams Free from switching.
-            let follow = match personal_follow_candidate(
-                self.0.context == TeamsContext::Personal,
-                guest.as_deref(),
-                status.as_ref(),
-                session_ready,
-            ) {
-                Some(tab) => browser.personal_sign_in_ready(tab).await,
-                None => false,
+            let sign_in = if follow.sent() {
+                browser::PersonalSignIn::default()
+            } else {
+                match personal_follow_candidate(
+                    self.0.context == TeamsContext::Personal,
+                    guest.as_deref(),
+                    status.as_ref(),
+                    session_ready,
+                ) {
+                    Some(tab) => browser.personal_sign_in(tab).await,
+                    None => browser::PersonalSignIn::default(),
+                }
             };
-            follow_stable = if follow { follow_stable + 1 } else { 0 };
-            if follow_stable >= HIDE_STABLE_CHECKS {
+            if let Some(account) = follow.step(&sign_in) {
                 app_base::diagnostics::record(
                     "browser_sign_in: the work window signed in to Teams Free, following the personal account",
                 );
-                app_base::account_context::adopt_personal(&self.0.account, "");
-                // As on a refused consumer token: if the relaunch does not happen, the window
-                // goes back to headless and the banner offers to switch account.
+                // As on a refused consumer token: the app owns the context write and the
+                // relaunch. `SwitchToPersonal` bypasses `RefusalOnce`; `AppState` coalesces
+                // duplicate switches through its relaunch guard. Keep the watcher running so a
+                // failed relaunch still hides a later sign-in window.
                 let refused = crate::backend::ConnectionState::UnsupportedAccount;
                 let _ = self.0.ui_events.send(BackendEvent::Connection(refused));
-                let _ = self.0.ui_events.send(BackendEvent::SwitchToPersonal);
-                return;
+                let _ = self
+                    .0
+                    .ui_events
+                    .send(BackendEvent::SwitchToPersonal { account });
             }
             if sign_in_window_step(
                 &mut tracker,
@@ -519,6 +528,13 @@ impl BrowserHost {
             }
         };
         let endpoint = &endpoint(browser.config().port);
+        let expected_personal_account = if personal {
+            AccountContext::path(&self.0.account)
+                .map(|path| AccountContext::load(&path).personal_account)
+                .unwrap_or_default()
+        } else {
+            None
+        };
         let typed_email = self.0.typed_email.clone();
         browser.set_login_hint({
             let store = store.clone();
@@ -567,6 +583,20 @@ impl BrowserHost {
                 }
             }
             host.close_stale_guest_logins(&supervisor_browser);
+            if !personal {
+                match supervisor_browser
+                    .close_app_tabs(browser::App::Personal)
+                    .await
+                {
+                    Ok(closed) if closed > 0 => log::info!(
+                        "closed {closed} leftover personal tab(s) in the work browser"
+                    ),
+                    Ok(_) => {}
+                    Err(error) => {
+                        log::warn!("could not close leftover personal tabs: {error}")
+                    }
+                }
+            }
             let _ = init_done_tx.send(true);
             app_base::runtime::handle().spawn(
                 host.clone()
@@ -650,6 +680,7 @@ impl BrowserHost {
             init_done_rx,
             headless_notify,
             park,
+            expected_personal_account,
         ))
     }
 
@@ -849,6 +880,12 @@ fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
     })
 }
 
+/// Whether the saved handoff account names the account the personal profile signed in as.
+/// Account names compare case-insensitively, as Microsoft does.
+fn personal_accounts_match(expected: &str, actual: &str) -> bool {
+    expected.trim().eq_ignore_ascii_case(actual.trim())
+}
+
 /// The Teams Free tab to follow when the visible work window has no ready work session and no
 /// sign-in page open: the sign-in ended on a personal Microsoft account (ADR 0031). The caller
 /// checks the tab's token and waits for [`HIDE_STABLE_CHECKS`] stable polls.
@@ -869,6 +906,49 @@ fn personal_follow_candidate<'a>(
         return None;
     }
     status.personal_only_tab()
+}
+
+#[derive(Default)]
+struct PersonalFollow {
+    stable: u32,
+    account: Option<String>,
+    sent: bool,
+}
+
+impl PersonalFollow {
+    fn sent(&self) -> bool {
+        self.sent
+    }
+
+    fn reset(&mut self) {
+        self.stable = 0;
+        self.account = None;
+    }
+
+    /// Counts consecutive eligible polls. Returns the account name to save once the follow
+    /// fires, or `None` while it is still waiting or already sent.
+    fn step(&mut self, sign_in: &browser::PersonalSignIn) -> Option<Option<String>> {
+        if self.sent {
+            return None;
+        }
+        if !sign_in.ready {
+            self.reset();
+            return None;
+        }
+        if self.account.is_some() && sign_in.account.is_some() && self.account != sign_in.account {
+            self.stable = 0;
+        }
+        if sign_in.account.is_some() {
+            self.account = sign_in.account.clone();
+        }
+        self.stable += 1;
+        if self.stable >= HIDE_STABLE_CHECKS {
+            self.sent = true;
+            self.stable = 0;
+            return Some(self.account.clone());
+        }
+        None
+    }
 }
 
 #[derive(Default)]
@@ -958,6 +1038,7 @@ struct LinuxTransport {
     init_done: watch::Receiver<bool>,
     headless_notify: Arc<Notify>,
     park: Arc<ParkClock>,
+    expected_personal_account: Option<String>,
 }
 
 impl LinuxTransport {
@@ -967,6 +1048,7 @@ impl LinuxTransport {
         init_done: watch::Receiver<bool>,
         headless_notify: Arc<Notify>,
         park: Arc<ParkClock>,
+        expected_personal_account: Option<String>,
     ) -> Self {
         LinuxTransport {
             inner: browser::session_transport(&browser, endpoint),
@@ -974,7 +1056,24 @@ impl LinuxTransport {
             init_done,
             headless_notify,
             park,
+            expected_personal_account,
         }
+    }
+
+    async fn personal_account_matches(&self) -> bool {
+        let Some(expected) = self.expected_personal_account.as_deref() else {
+            return true;
+        };
+        let Some(actual) = self.browser.personal_account().await else {
+            return true;
+        };
+        let matches = personal_accounts_match(expected, &actual);
+        if !matches {
+            app_base::diagnostics::record(
+                "browser_sign_in: the Teams Free profile is signed in to a different Microsoft account",
+            );
+        }
+        matches
     }
 
     async fn wait_if_busy(&self) {
@@ -1015,7 +1114,13 @@ impl session::Transport for LinuxTransport {
                 let busy = self.browser.is_busy();
                 let visible_login = self.browser.is_visible_managed();
                 if !busy && !visible_login && self.inner.check().await.is_ok() {
-                    return Ok(());
+                    if self.personal_account_matches().await {
+                        return Ok(());
+                    }
+                    return Err(session::Error::LoginRequired(
+                        "the Teams Free profile is signed in to a different Microsoft account"
+                            .into(),
+                    ));
                 }
                 if visible_login && (busy || self.browser.is_running().await) {
                     down_since = None;
@@ -1136,6 +1241,7 @@ mod tests {
         AccountContext {
             context: TeamsContext::Work,
             account_key: "ada@contoso.example".to_owned(),
+            personal_account: None,
         }
     }
 
@@ -1228,6 +1334,7 @@ mod tests {
             AccountContext {
                 context: TeamsContext::Work,
                 account_key: String::new(),
+                personal_account: None,
             }
         );
     }
@@ -1529,6 +1636,37 @@ mod tests {
         );
         assert!(personal_follow_candidate(false, None, Some(&headless), false).is_none());
         assert!(personal_follow_candidate(false, None, None, false).is_none());
+    }
+
+    #[test]
+    fn a_personal_follow_fires_once_and_ignores_a_different_account() {
+        let personal = |account: Option<&str>| browser::PersonalSignIn {
+            ready: true,
+            account: account.map(str::to_owned),
+        };
+        let mut follow = PersonalFollow::default();
+        for _ in 0..HIDE_STABLE_CHECKS - 1 {
+            assert_eq!(follow.step(&personal(Some("ada@example.test"))), None);
+        }
+        // A different account while counting resets the stable streak and starts over.
+        assert_eq!(follow.step(&personal(Some("grace@example.test"))), None);
+        for _ in 0..HIDE_STABLE_CHECKS - 2 {
+            assert_eq!(follow.step(&personal(Some("grace@example.test"))), None);
+        }
+        assert_eq!(
+            follow.step(&personal(Some("grace@example.test"))),
+            Some(Some("grace@example.test".to_owned()))
+        );
+        assert!(follow.sent());
+        assert_eq!(follow.step(&personal(Some("grace@example.test"))), None);
+        assert!(personal_accounts_match(
+            "Ada@Example.Test",
+            "ada@example.test"
+        ));
+        assert!(!personal_accounts_match(
+            "ada@example.test",
+            "grace@example.test"
+        ));
     }
 
     #[test]

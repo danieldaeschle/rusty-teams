@@ -1817,6 +1817,9 @@ impl AppState {
 
     /// Retry receipts that failed while the personal session was unavailable.
     fn resend_pending_receipts(&self, session: &session::Session) {
+        if self.mode.read_only {
+            return;
+        }
         let pending: Vec<(String, String)> = self
             .pending_receipts
             .lock()
@@ -2289,17 +2292,34 @@ impl AppState {
                 self.refresh_saved(cx);
                 cx.emit(AppEvent::Status);
             }
-            BackendEvent::SwitchToPersonal => {
+            BackendEvent::SwitchToPersonal { account } => {
+                if self.relaunching {
+                    return;
+                }
                 app_base::diagnostics::record(
                     "connection: switching to the personal Teams Free path",
                 );
-                self.relaunch_once(cx, "personal path");
+                match app_base::account_context::try_adopt_personal_handoff(&self.account, account)
+                {
+                    Ok(_) => self.relaunch_once(cx, "personal path", true),
+                    Err(error) => {
+                        app_base::diagnostics::record(format!(
+                            "connection: could not save the personal account context: {error}"
+                        ));
+                        let text = app_base::ui_locale::tr("notice.generic_detail")
+                            .replace("%{detail}", &error.to_string());
+                        self.raise_notice(text, None, cx);
+                    }
+                }
             }
             BackendEvent::RetryWithoutOsSso => {
+                if self.relaunching {
+                    return;
+                }
                 app_base::diagnostics::record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
-                self.relaunch_once(cx, "os sso refused");
+                self.relaunch_once(cx, "os sso refused", true);
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
@@ -2349,47 +2369,70 @@ impl AppState {
         realm: session::RealmKind,
         cx: &mut Context<Self>,
     ) {
-        match realm {
+        if std::mem::replace(&mut self.relaunching, true) {
+            return;
+        }
+        let adopted = match realm {
             session::RealmKind::Personal => {
-                app_base::account_context::adopt_personal(&self.account, email.to_owned());
+                app_base::account_context::try_adopt_personal(&self.account, email.to_owned())
             }
             session::RealmKind::Work | session::RealmKind::Unknown => {
-                app_base::account_context::adopt_work(&self.account, email.to_owned());
+                app_base::account_context::try_adopt_work(&self.account, email.to_owned())
+            }
+        };
+        match adopted {
+            Ok(_) => self.relaunch_process(cx, "cold start email", true),
+            Err(error) => {
+                self.relaunch_failed(cx, "cold start email", &error.to_string());
             }
         }
-        self.relaunch_process(cx, "cold start email");
     }
 }
 
 impl AppState {
-    fn relaunch_once(&mut self, cx: &mut Context<Self>, reason: &'static str) {
+    fn relaunch_once(&mut self, cx: &mut Context<Self>, reason: &'static str, keep_endpoint: bool) {
         if std::mem::replace(&mut self.relaunching, true) {
             return;
         }
-        self.relaunch_process(cx, reason);
+        self.relaunch_process(cx, reason, keep_endpoint);
     }
 
     /// «Switch account» (banner/settings action): clears the persisted context and relaunches
     /// onto the email prompt (ADR 0031), the same cold start a fresh install gets.
     pub fn switch_account(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.relaunching, true) {
+            return;
+        }
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
         app_base::account_context::clear_and_skip_profile_detection(&self.account);
-        self.relaunch_process(cx, "switch account");
+        self.relaunch_process(cx, "switch account", false);
     }
 
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever
     /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
-    /// caller before this runs). Argv keeps only the account flag instead of threading the
-    /// target context through it.
-    fn relaunch_process(&self, cx: &mut Context<Self>, reason: &'static str) {
-        let Ok(executable) = std::env::current_exe() else {
-            return;
+    /// caller before this runs). Normal process flags (`--database`, `--read-only`, and
+    /// `--endpoint` on an automatic switch) are kept; `--personal` is not, because it would
+    /// override the persisted context.
+    fn relaunch_process(
+        &mut self,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+        keep_endpoint: bool,
+    ) {
+        let executable = match std::env::current_exe() {
+            Ok(executable) => executable,
+            Err(error) => {
+                self.relaunch_failed(cx, reason, &error.to_string());
+                return;
+            }
         };
         if let Some(browser) = &self.browser {
             browser.stop();
         }
         let mut command = std::process::Command::new(executable);
-        command.args(store::account::process().arguments());
+        command.args(app_base::start_flags::current_context_switch_arguments(
+            keep_endpoint,
+        ));
         if let Some(link) = self.pending_link_to_keep() {
             command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
         }
@@ -2399,10 +2442,15 @@ impl AppState {
         );
         match command.spawn() {
             Ok(_) => cx.quit(),
-            Err(error) => {
-                app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"))
-            }
+            Err(error) => self.relaunch_failed(cx, reason, &error.to_string()),
         }
+    }
+
+    fn relaunch_failed(&mut self, cx: &mut Context<Self>, reason: &'static str, error: &str) {
+        self.relaunching = false;
+        app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"));
+        let text = app_base::ui_locale::tr("notice.generic_detail").replace("%{detail}", error);
+        self.raise_notice(text, None, cx);
     }
 }
 
