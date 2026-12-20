@@ -254,6 +254,23 @@ impl GroupMentionKind {
     }
 }
 
+impl MentionInfo {
+    /// The composer token for this stored mention. `text` is the name as it appears after `@`.
+    pub fn edit_input(&self, text: &str) -> Option<MentionInput> {
+        if let Some(user_id) = self.user_id.as_deref() {
+            return Some(MentionInput::user(user_id, text));
+        }
+        let target = self.target_id.as_deref()?;
+        match self.group_kind {
+            Some(GroupMentionKind::Channel) => Some(MentionInput::channel(target, text)),
+            Some(GroupMentionKind::Team) => Some(MentionInput::team(target, text)),
+            Some(GroupMentionKind::Tag) => Some(MentionInput::tag(target, text)),
+            Some(GroupMentionKind::Chat) => Some(MentionInput::everyone(target, text)),
+            None => None,
+        }
+    }
+}
+
 pub fn attachments(record: &MessageRecord) -> Vec<AttachmentInfo> {
     let mut attachments: Vec<AttachmentInfo> =
         serde_json::from_str(&record.attachments_json).unwrap_or_default();
@@ -1984,6 +2001,42 @@ mod tests {
                 MentionInput::user("U1", "Ada Lovelace"),
                 MentionInput::user("U2", "Bob"),
             ]
+        );
+    }
+
+    #[test]
+    fn edit_input_keeps_channel_team_and_tag_mentions() {
+        let channel = MentionInfo {
+            user_id: None,
+            name: "General".into(),
+            id: Some(0),
+            target_id: Some("19:channel".into()),
+            group: true,
+            group_kind: Some(GroupMentionKind::Channel),
+        };
+        assert_eq!(
+            channel.edit_input("General"),
+            Some(MentionInput::channel("19:channel", "General"))
+        );
+        let team = MentionInfo {
+            group_kind: Some(GroupMentionKind::Team),
+            target_id: Some("team-1".into()),
+            name: "Squad".into(),
+            ..channel.clone()
+        };
+        assert_eq!(
+            team.edit_input("Squad"),
+            Some(MentionInput::team("team-1", "Squad"))
+        );
+        let tag = MentionInfo {
+            group_kind: Some(GroupMentionKind::Tag),
+            target_id: Some("tag-1".into()),
+            name: "Design".into(),
+            ..channel
+        };
+        assert_eq!(
+            tag.edit_input("Design"),
+            Some(MentionInput::tag("tag-1", "Design"))
         );
     }
 }

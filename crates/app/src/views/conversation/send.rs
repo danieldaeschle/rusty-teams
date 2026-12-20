@@ -692,7 +692,11 @@ impl ConversationView {
                 teams_core::user_mention_inputs(&record),
             )
         } else {
-            (message_draft(&record), Vec::new())
+            let spans: Vec<_> = teams_core::message_spans(&record)
+                .into_iter()
+                .filter(|span| !matches!(span, teams_core::Span::Quote { .. }))
+                .collect();
+            teams_core::Draft::from_spans_with_user_mentions(&spans, &teams_core::mentions(&record))
         };
         let draft = Outgoing {
             banner: None,

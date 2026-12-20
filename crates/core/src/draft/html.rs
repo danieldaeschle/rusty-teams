@@ -680,19 +680,16 @@ impl SpanLines<'_> {
                     self.append(&label, kind, marks);
                     if !self.mention_info.is_empty()
                         && let Some(id) = id.as_deref().and_then(|id| id.parse::<i64>().ok())
-                        && let Some(user) = self
+                        && let Some(input) = self
                             .mention_info
                             .iter()
                             .find(|info| info.id == Some(id))
-                            .and_then(|info| info.user_id.as_deref())
+                            .and_then(|info| info.edit_input(name))
                         && let Some(line) = self.lines.last()
                         && let Some(before) = line.content.strip_suffix(&label)
                     {
-                        self.mentions.push((
-                            self.lines.len() - 1,
-                            before.len(),
-                            MentionInput::user(user, name),
-                        ));
+                        self.mentions
+                            .push((self.lines.len() - 1, before.len(), input));
                     }
                 }
                 Span::Rule if *kind == LineKind::Text => {
