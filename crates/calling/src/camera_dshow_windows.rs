@@ -1465,10 +1465,11 @@ impl DirectShowCamera {
         }
         let source_filter: IBaseFilter = unsafe { moniker.BindToObject(None, None) }
             .map_err(|error| format!("open DirectShow camera: {error}"))?;
-        let pin_candidates = find_video_output_pins(&source_filter)?;
+        drop(moniker);
+        let mut pin_candidates = find_video_output_pins(&source_filter)?.into_iter();
 
         let mut last_error = None;
-        for candidate in pin_candidates {
+        while let Some(candidate) = pin_candidates.next() {
             if stop.load(Ordering::SeqCst) {
                 return Ok(None);
             }
@@ -1516,6 +1517,10 @@ impl DirectShowCamera {
                             .active_format
                             .map(|format| format.label())
                             .unwrap_or_else(|| "DirectShow".to_owned());
+                        // Once the camera owns the COM apartment, it can also stop here on
+                        // cancellation. Release the other graph references before that can happen.
+                        drop(candidate.media_types);
+                        drop(pin_candidates);
                         let camera = Self {
                             label,
                             offered,
