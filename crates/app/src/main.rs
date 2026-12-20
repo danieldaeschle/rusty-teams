@@ -170,13 +170,16 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
 }
 
 impl Arguments {
-    /// The flags that apply to every account. The cache, endpoint, read-only mode and personal
+    /// The flags that apply to every account: the demo ones and `--read-only`, the safety net of
+    /// a real-account test, which must hold for each account of the process, whether loaded at
+    /// start, added later or opened by a forwarded `--account`. The cache, endpoint and personal
     /// path of the command line belong to the first account.
     fn for_another_account(&self) -> Arguments {
         Arguments {
             demo: self.demo,
             demo_personal: self.demo_personal,
             demo_sync: self.demo_sync,
+            read_only: self.read_only,
             ..Arguments::default()
         }
     }
@@ -675,6 +678,29 @@ mod tests {
         assert!(arguments.demo && arguments.read_only && arguments.autostart);
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
+    }
+
+    #[test]
+    fn another_account_keeps_read_only_and_drops_the_first_accounts_paths() {
+        let first = parse(&[
+            "--demo",
+            "--demo-personal",
+            "--read-only",
+            "--personal",
+            "--database",
+            "/tmp/cache.db",
+            "--endpoint",
+            "http://127.0.0.1:9222",
+            "--account",
+            "work",
+        ])
+        .expect("parsed");
+        let another = first.for_another_account();
+        assert!(another.read_only && another.demo && another.demo_personal);
+        assert!(!another.personal);
+        assert!(another.database.is_none() && another.endpoint.is_none());
+        assert!(another.account.is_none() && another.remote_command.is_none());
+        assert!(!parse(&["--demo"]).unwrap().for_another_account().read_only);
     }
 
     #[test]

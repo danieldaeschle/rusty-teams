@@ -1686,6 +1686,40 @@ pub(crate) mod tests {
         center.read_with(cx, |center, _| assert_eq!(*center.calls(), added));
     }
 
+    #[gpui_kit::test]
+    fn an_account_opened_while_running_keeps_the_read_only_flag(cx: &mut TestAppContext) {
+        let (accounts, first, _second) = two_accounts(cx);
+        // What `main` keeps for the accounts after the first, from a `--read-only` start.
+        let command_line = Arguments {
+            demo: true,
+            read_only: true,
+            ..Arguments::default()
+        };
+        let opener = Opener {
+            arguments: command_line.for_another_account(),
+            user_input: UserInput::new(),
+        };
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, _| {
+                accounts.keep_list(Accounts::default(), None, opener)
+            })
+        });
+        let root = main_window(&first, cx);
+        let center = center(cx);
+        let command = RemoteCommand::OpenAccount("loaded-accounts-read-only".to_owned()).encode();
+        cx.update(|cx| {
+            center.update(cx, |center, cx| {
+                center.run_remote_commands(vec![command], cx)
+            })
+        });
+        cx.run_until_parked();
+        let added = shown_state(&root, cx);
+        cx.update(|cx| {
+            assert_ne!(added, first);
+            assert!(added.read(cx).mode.read_only);
+        });
+    }
+
     pub(crate) fn demo_opener() -> Opener {
         Opener {
             arguments: Arguments {

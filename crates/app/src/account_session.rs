@@ -659,6 +659,22 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_process_opens_every_account_read_only() {
+        let first = Arguments {
+            demo: true,
+            read_only: true,
+            ..Arguments::default()
+        };
+        // The flags of the accounts after the first, also those added or forwarded later.
+        let another = first.for_another_account();
+        let account = Account::named("session-test-read-only").unwrap();
+        let session = AccountSession::open(account, &another, Default::default());
+        assert!(session.mode.read_only);
+        // Its guest orgs take the session's mode.
+        assert!(session.guests().mode.read_only);
+    }
+
+    #[test]
     fn a_session_opens_the_cache_the_database_flag_names() {
         let folder = tempfile::tempdir().unwrap();
         let database = folder.path().join("cache.sqlite3");
