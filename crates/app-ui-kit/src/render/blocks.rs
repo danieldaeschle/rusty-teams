@@ -1124,6 +1124,7 @@ mod tests {
         let emoji = |url: &str| Span::CustomEmoji {
             name: "cat".into(),
             url: url.into(),
+            glyph: None,
         };
         let blocks = layout_blocks(&[text("hi "), emoji("a"), emoji("a"), text(" ok")]);
         let Block::Paragraph(inline) = &blocks[0] else {

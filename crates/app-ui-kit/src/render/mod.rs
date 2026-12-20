@@ -18,3 +18,4 @@ pub use elements::{
     TABLE_SCROLL_TAG, TABLE_TAG, highlight_styles, render_blocks, render_blocks_with_images,
     render_code_row, render_table, table_preferred_width,
 };
+pub use selectable::paint_inline_image;

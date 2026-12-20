@@ -11,8 +11,5 @@ use crate::notify::Preview;
 const IMAGE_LABEL: &str = "Image";
 
 pub(crate) fn preview_label(preview: &Preview) -> String {
-    match preview {
-        Preview::Text(text) => text.clone(),
-        Preview::Image => IMAGE_LABEL.to_owned(),
-    }
+    preview.text().unwrap_or(IMAGE_LABEL).to_owned()
 }

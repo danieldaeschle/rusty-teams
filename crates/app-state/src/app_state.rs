@@ -1072,6 +1072,43 @@ impl AppState {
         self.request_images_by(images, data::fetch_image, cx);
     }
 
+    /// Like [`Self::request_images`] for pictures nobody looks at yet (a toast's org emoji). Its
+    /// outcome never puts the chat's own request on cooldown, see [`Directory::start_quiet_image`].
+    pub fn prefetch_images_quietly(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            // The demo draws its emoji from bundled files. Teams Free has no org emoji.
+            if self.mode.demo {
+                self.request_images(images, cx);
+            }
+            return;
+        };
+        for image in images {
+            if !self.directory.start_quiet_image(&image.url) {
+                continue;
+            }
+            let done = data::fetch_image(&engine, image.clone());
+            cx.spawn(async move |this, cx| {
+                // Another fetch of the same picture answers at once without it: look for the file.
+                let _ = done.await;
+                this.update(cx, |state, cx| {
+                    let path = state
+                        .engine
+                        .as_ref()
+                        .and_then(|engine| engine.image_path(&image));
+                    if state
+                        .directory
+                        .finish_quiet_image(&image.url, path.as_deref())
+                    {
+                        cx.emit(AppEvent::Images(vec![image.url.clone()]));
+                        state.changed(cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
     pub fn custom_emoji_loading(&self) -> bool {
         self.custom_emoji_deferred || self.custom_emoji_task.is_some()
     }

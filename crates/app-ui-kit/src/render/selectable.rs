@@ -149,24 +149,37 @@ fn paint_inline_images(
         let Some(line) = range_lines(text, range.clone(), layout).into_iter().next() else {
             continue;
         };
-        let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
-            continue;
-        };
-        let side = line_height.min(px(INLINE_IMAGE_SIZE));
-        let center_x = line.left + (line.right - line.left) / 2.;
-        let origin = point(center_x - side / 2., line.top + (line_height - side) / 2.);
-        let image_bounds = Bounds::new(origin, size(side, side));
-        let _ = window.paint_image(
-            image_bounds,
-            image_bounds,
-            Corners::default(),
-            image,
-            0,
-            false,
-        );
-        painted.push(range.clone());
+        let top_center = point(line.left + (line.right - line.left) / 2., line.top);
+        if paint_inline_image(resource, top_center, line_height, window, cx) {
+            painted.push(range.clone());
+        }
     }
     painted
+}
+
+/// Paints the picture into a text line, centred below `top_center`. `false` until it has loaded.
+pub fn paint_inline_image(
+    resource: &Resource,
+    top_center: Point<Pixels>,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
+        return false;
+    };
+    let side = line_height.min(px(INLINE_IMAGE_SIZE));
+    let origin = top_center + point(-side / 2., (line_height - side) / 2.);
+    let image_bounds = Bounds::new(origin, size(side, side));
+    let _ = window.paint_image(
+        image_bounds,
+        image_bounds,
+        Corners::default(),
+        image,
+        0,
+        false,
+    );
+    true
 }
 
 /// How much larger an emoji glyph is drawn so one emoji is as wide as an inline image, from
