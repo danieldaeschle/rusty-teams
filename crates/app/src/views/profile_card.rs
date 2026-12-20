@@ -65,6 +65,7 @@ pub struct ProfileCard {
     copied: Option<usize>,
     _observation: Subscription,
     _profile_opened: Option<Subscription>,
+    _preview_escape: Option<Subscription>,
 }
 
 impl EventEmitter<ProfileCardEvent> for ProfileCard {}
@@ -158,6 +159,17 @@ impl ProfileCard {
                 }
             })
         });
+        let window_id = window.window_handle().window_id();
+        let preview_escape = anchor.is_none().then(|| {
+            cx.observe_keystrokes(move |this, event, window, cx| {
+                if window.window_handle().window_id() == window_id
+                    && event.keystroke.key == "escape"
+                    && !this.dismissed
+                {
+                    this.close(cx);
+                }
+            })
+        });
         let selection_scope = TextSelectionScopeId::new();
         if anchor.is_some() {
             window.focus(&focus_handle, cx);
@@ -181,6 +193,7 @@ impl ProfileCard {
             copied: None,
             _observation: observation,
             _profile_opened: profile_opened,
+            _preview_escape: preview_escape,
         }
     }
 
@@ -896,7 +909,12 @@ impl Render for ProfileCard {
         });
         let card = v_flex()
             .id("profile-card")
-            .track_focus(&self.focus_handle)
+            .when(self.anchor.is_some(), |card| {
+                card.track_focus(&self.focus_handle)
+            })
+            .when(self.anchor.is_none(), |card| {
+                card.capture_any_mouse_down(|_, window, _| window.prevent_default())
+            })
             .w(px(CARD_WIDTH))
             .p(px(CARD_PADDING))
             .gap(px(CARD_GAP))

@@ -151,7 +151,24 @@ struct MentionPopup {
     range: Range<usize>,
     query: String,
     candidates: Vec<MentionCandidate>,
-    highlighted: usize,
+    /// Offers "Add someone to the chat" as the row below the candidates.
+    add_someone: bool,
+    /// `None` while nobody matches: Enter then sends the message, the arrow keys reach the row.
+    highlighted: Option<usize>,
+    scroll: ScrollHandle,
+}
+
+impl MentionPopup {
+    fn row_count(&self) -> usize {
+        self.candidates.len() + usize::from(self.add_someone)
+    }
+
+    /// The "Add someone" row is outside the list and always in view.
+    fn scroll_to_highlighted(&self) {
+        if let Some(row) = self.highlighted.filter(|row| *row < self.candidates.len()) {
+            self.scroll.scroll_to_item(row);
+        }
+    }
 }
 
 /// An automatic edit Backspace takes back while nothing changed since.
@@ -1032,7 +1049,28 @@ impl Composer {
             || self
                 .popup
                 .as_ref()
-                .is_some_and(|popup| !popup.candidates.is_empty())
+                .is_some_and(|popup| popup.row_count() > 0)
+    }
+
+    /// No row is picked yet, but the lookup for the typed name is still running.
+    fn mention_is_pending(&self) -> bool {
+        self.popup
+            .as_ref()
+            .is_some_and(|popup| popup.highlighted.is_none())
+            && self
+                .lookup
+                .as_ref()
+                .is_some_and(|lookup| !lookup.is_ready())
+    }
+
+    fn popup_takes_enter(&self) -> bool {
+        self.popup_is_open()
+            && (self.slash_popup.is_some()
+                || self.emoji_popup.is_some()
+                || self
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.highlighted.is_some()))
     }
 
     /// Page Up, Page Down, Home and End scroll the messages only from the message
@@ -1069,8 +1107,13 @@ impl Composer {
             popup.move_highlight(delta);
             cx.notify();
         } else if let Some(popup) = self.popup.as_mut() {
-            let last = popup.candidates.len().saturating_sub(1) as isize;
-            popup.highlighted = (popup.highlighted as isize + delta).clamp(0, last) as usize;
+            let last = popup.row_count().saturating_sub(1);
+            popup.highlighted = Some(
+                popup
+                    .highlighted
+                    .map_or(0, |row| row.saturating_add_signed(delta).min(last)),
+            );
+            popup.scroll_to_highlighted();
             cx.notify();
         }
     }

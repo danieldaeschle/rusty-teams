@@ -565,7 +565,7 @@ pub fn mention_candidates(conversation_id: &str, query: &str) -> Vec<MentionCand
     } else {
         Vec::new()
     };
-    everyone.into_iter().chain(people).chain(scope).collect()
+    people.chain(scope).chain(everyone).collect()
 }
 
 pub fn send_in_chat(
@@ -1016,6 +1016,33 @@ pub fn activity_snapshot() -> ActivitySnapshot {
                 "You're following this meeting",
                 at(1, 11, 30),
                 true,
+            )
+        },
+        // A Calendar app item for "Design review" in the demo calendar: clicking it opens the
+        // event in the app calendar.
+        ActivityItem {
+            source_thread_id: String::new(),
+            source_message_id: None,
+            source_reply_chain_id: None,
+            source_user_id: None,
+            source_app_name: Some("Calendar".to_owned()),
+            event_start_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(240)).timestamp_millis(),
+            ),
+            event_end_ms: Some(
+                (crate::call::calendar::demo_anchor() + Duration::minutes(300)).timestamp_millis(),
+            ),
+            ..item(
+                "demo-activity-8",
+                "msGraph",
+                "eventUpdated",
+                "",
+                "",
+                "",
+                ("", "Calendar"),
+                "Design review",
+                at(0, 8, 15),
+                false,
             )
         },
     ];
@@ -3397,7 +3424,7 @@ mod tests {
         assert!(matches!(channel[0], MentionCandidate::Channel { .. }));
         let all = mention_candidates("demo-chat-release", "");
         assert_eq!(all.len(), 6);
-        assert!(matches!(all[0], MentionCandidate::Everyone { .. }));
+        assert!(matches!(all[5], MentionCandidate::Everyone { .. }));
         assert!(
             mention_candidates("demo-chat-mara", "")
                 .iter()
