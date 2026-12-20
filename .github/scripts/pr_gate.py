@@ -34,8 +34,13 @@ ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rus
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
-CFG_TOKEN = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[a-zA-Z_]\w*|[^\s]')
+CFG_TOKEN = re.compile(
+    r'(?:br|cr|r)(?P<hashes>\#*)"[\s\S]*?"(?P=hashes)|//[^\n]*|/\*[\s\S]*?\*/|'
+    r'"(?:\\.|[^"\\])*"|[a-zA-Z_]\w*|[^\s]'
+)
 PLATFORM_LITERAL = re.compile(r'"[a-zA-Z0-9_-]+"')
+# A patch comes from a PR and can contain arbitrary nested expressions.
+MAX_CFG_DEPTH = 32
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
@@ -202,7 +207,9 @@ def predicate_terms(tokens: list[str]) -> list[list[str]]:
     return terms
 
 
-def applies_to_windows(tokens: list[str]) -> bool | None:
+def applies_to_windows(tokens: list[str], depth: int = 0) -> bool | None:
+    if depth == MAX_CFG_DEPTH:
+        return None
     platform = platform_predicate(tokens)
     if platform is not None:
         return platform == "windows"
@@ -211,7 +218,7 @@ def applies_to_windows(tokens: list[str]) -> bool | None:
     if len(tokens) < 3 or tokens[1] != "(" or tokens[-1] != ")":
         return None
     operator = tokens[0]
-    values = [applies_to_windows(term) for term in predicate_terms(tokens[2:])]
+    values = [applies_to_windows(term, depth + 1) for term in predicate_terms(tokens[2:])]
     if operator == "not" and len(values) == 1 and values[0] is not None:
         return not values[0]
     if operator == "all":
@@ -221,14 +228,16 @@ def applies_to_windows(tokens: list[str]) -> bool | None:
     return None
 
 
-def requires_windows_note(tokens: list[str]) -> bool:
+def requires_windows_note(tokens: list[str], depth: int = 0) -> bool:
+    if depth == MAX_CFG_DEPTH:
+        return False
     if platform_predicate(tokens) == "windows":
         return True
     if len(tokens) < 3 or tokens[1] != "(" or tokens[-1] != ")":
         return False
     terms = predicate_terms(tokens[2:])
     if tokens[0] == "all":
-        return applies_to_windows(tokens) is not False and any(requires_windows_note(term) for term in terms)
+        return applies_to_windows(tokens) is not False and any(requires_windows_note(term, depth + 1) for term in terms)
     if tokens[0] == "any":
         platforms = [platform_predicate(term) for term in terms]
         return "windows" in platforms and None not in platforms

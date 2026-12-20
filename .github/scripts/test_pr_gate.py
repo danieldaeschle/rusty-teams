@@ -245,6 +245,7 @@ class GateTests(unittest.TestCase):
             '+#[cfg(all(any(windows, target_os = "linux"), not(windows)))]',
             '+#[cfg(all(any(windows, target_os = "linux"), target_os = "linux"))]',
             '+const EXAMPLE: &str = "cfg(windows)";',
+            '+const RAW: &str = r#"\" cfg(windows) \""#;',
             "+#[cfg(not(windows))]",
             '+#[cfg(all(test, not(target_os = "windows")))]',
             '+#[cfg(not(all(test, target_os = "windows")))]',
@@ -257,6 +258,13 @@ class GateTests(unittest.TestCase):
             with self.subTest(line=line):
                 changed = ChangedFile("crates/app/src/main.rs", 1, 0, line)
                 self.assertEqual(check(make(body=body, files=[changed])), [])
+
+    def test_deep_cfg_does_not_stop_the_gate(self):
+        body = GOOD_BODY.replace("Not run: Windows.", "")
+        nested = "not(" * 1_200 + "windows" + ")" * 1_200
+        line = f"+#[cfg(all({nested}, windows))]"
+        changed = ChangedFile("crates/app/src/main.rs", 1, 0, line)
+        self.assertIn("Tests", missing_keys(make(body=body, files=[changed])))
 
     def test_gpui_window_file_is_not_windows_code(self):
         body = GOOD_BODY.replace("Not run: Windows.", "")
