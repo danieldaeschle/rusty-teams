@@ -220,6 +220,10 @@ class GateTests(unittest.TestCase):
             '+#[cfg(any(windows,target_os="linux"))]',
             '+    #[cfg ( any ( target_os="linux" , windows , ) )]',
             '+#[cfg(any(target_os = "windows", target_os = "linux"))]',
+            '+#[cfg(any(\n+    target_os = "linux",\n+    windows,\n+    target_os = "macos",\n+))]',
+            ' #[cfg_attr(\n     // A comment before the predicate.\n+    target_os = "windows",\n     allow(dead_code)\n )]',
+            '+#[cfg(all(not(any(test, feature = "x")), target_os = "windows"))]',
+            '+#[cfg(any(target_os = "windows",))]',
             "+[target.'cfg(windows)'.dependencies]",
         ):
             with self.subTest(line=line):

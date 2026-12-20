@@ -33,31 +33,8 @@ ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rus
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
-WINDOWS_PREDICATE = r'(?:windows|target_os\s*=\s*"windows")'
-TARGET_OS_PREDICATE = r'target_os\s*=\s*"[a-zA-Z0-9_-]+"'
-# Skip complete sibling predicates in all(), without looking inside e.g. not(windows).
-ALL_SIBLING = r'\w+(?:\s*=\s*"[^"\n]*"|\s*\([^()\n]*\))?'
-# Only platform pairs count for any(): a test or feature arm can enable the code elsewhere.
-WINDOWS_CODE_PATTERN = re.compile(
-    rf"""
-    (?:
-        ^\+.*\bcfg(?:!|_attr)?\s*\(\s*
-      | ^[+ ].*\bcfg(?:!|_attr)?\s*\([ \t]*\r?\n\+[ \t]*
-    )
-    (?:
-        {WINDOWS_PREDICATE}\s*[,)]
-      | all\s*\(\s*
-        (?:{ALL_SIBLING}\s*,\s*)*
-        {WINDOWS_PREDICATE}\s*[,)]
-      | any\s*\(\s*
-        (?:
-            {WINDOWS_PREDICATE}\s*,\s*{TARGET_OS_PREDICATE}
-          | {TARGET_OS_PREDICATE}\s*,\s*{WINDOWS_PREDICATE}
-        )\s*(?:,\s*)?\)
-    )
-    """,
-    re.MULTILINE | re.VERBOSE,
-)
+CFG_TOKEN = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[a-zA-Z_]\w*|[^\s]')
+PLATFORM_LITERAL = re.compile(r'"[a-zA-Z0-9_-]+"')
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 # "Not run: Windows" does not count: the line has to say where this build was tested.
 TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
@@ -195,6 +172,77 @@ def needs_tested_line(pull_request: PullRequest) -> bool:
     return opened >= TESTED_ON_SINCE
 
 
+
+def platform_predicate(tokens: list[str]) -> str | None:
+    if tokens == ["windows"]:
+        return "windows"
+    if len(tokens) == 3 and tokens[:2] == ["target_os", "="] and PLATFORM_LITERAL.fullmatch(tokens[2]):
+        return tokens[2][1:-1]
+    return None
+
+
+def predicate_terms(tokens: list[str]) -> list[list[str]]:
+    """Split a predicate list at top-level commas and stop at its closing parenthesis."""
+    terms: list[list[str]] = []
+    start = depth = 0
+    for index, token in enumerate(tokens):
+        if depth == 0 and token in (",", ")"):
+            if start != index:
+                terms.append(tokens[start:index])
+            if token == ")":
+                return terms
+            start = index + 1
+        elif token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+    if start < len(tokens):
+        terms.append(tokens[start:])
+    return terms
+
+
+def requires_windows_note(tokens: list[str]) -> bool:
+    if platform_predicate(tokens) == "windows":
+        return True
+    if len(tokens) < 3 or tokens[1] != "(" or tokens[-1] != ")":
+        return False
+    terms = predicate_terms(tokens[2:])
+    if tokens[0] == "all":
+        return any(requires_windows_note(term) for term in terms)
+    if tokens[0] == "any":
+        platforms = [platform_predicate(term) for term in terms]
+        return "windows" in platforms and None not in platforms
+    return False
+
+
+def patch_touches_windows(patch: str) -> bool:
+    for hunk in re.split(r"^@@.*$", patch, flags=re.MULTILINE):
+        lines = [line for line in hunk.splitlines() if line.startswith(("+", " "))]
+        source = "\n".join(lines)
+        added_starts = [match.start() for match in re.finditer(r"^\+", source, re.MULTILINE)]
+        if not added_starts:
+            continue
+        # Keep offsets while removing the diff prefix before tokenizing multiline predicates.
+        source = re.sub(r"^[+ ]", " ", source, flags=re.MULTILINE)
+        tokens = [match for match in CFG_TOKEN.finditer(source) if not match[0].startswith(("//", "/*"))]
+        for index, match in enumerate(tokens):
+            if match[0] not in ("cfg", "cfg_attr"):
+                continue
+            start = index + 1
+            if start < len(tokens) and tokens[start][0] == "!":
+                start += 1
+            if start >= len(tokens) or tokens[start][0] != "(":
+                continue
+            terms = predicate_terms([token[0] for token in tokens[start + 1:]])
+            if not terms:
+                continue
+            condition = terms[0]
+            ending = tokens[start + len(condition)].end()
+            line_start = source.rfind("\n", 0, match.start()) + 1
+            if any(line_start <= position < ending for position in added_starts) and requires_windows_note(condition):
+                return True
+    return False
+
 def check(pull_request: PullRequest) -> list[str]:
     """Returns one line per missing item, empty when the PR is ready for review."""
     missing: list[str] = []
@@ -239,7 +287,7 @@ def check(pull_request: PullRequest) -> list[str]:
             f"**Tests**: name the app version and where you tested, for example `{TESTED_EXAMPLE}`. "
             "A distribution name counts as well, for example `Tested: 0.6.1 on Ubuntu 24.04`."
         )
-    touches_windows = any(WINDOWS_CODE_PATTERN.search(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
+    touches_windows = any(patch_touches_windows(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
         missing.append("**Tests**: the change touches Windows-only code. Say whether you built and ran it on Windows.")
 
