@@ -333,6 +333,11 @@ settings:
       detail: "行事曆的週、月檢視與日期選擇器的起始星期"
       auto: "自動 (%{day})"
   chats:
+    customize_view: "自訂檢視"
+    viewing_chats_channels: "檢視聊天和頻道"
+    viewing_chats_channels_detail: "選擇聊天、團隊和頻道在側邊欄中的顯示方式。"
+    combined: "合併"
+    separate: "分開"
     channel_newest_first: "最新活動優先"
     channel_oldest_first: "最舊優先"
     channel_posts: "頻道貼文"

@@ -333,6 +333,11 @@ settings:
       detail: "Týmto dňom sa začínajú týždne a mesiace v kalendári aj výbery dátumu"
       auto: "Automaticky (%{day})"
   chats:
+    customize_view: "Prispôsobiť zobrazenie"
+    viewing_chats_channels: "Zobrazenie chatov a kanálov"
+    viewing_chats_channels_detail: "Vyberte spôsob zobrazenia chatov, tímov a kanálov na bočnom paneli."
+    combined: "Kombinované"
+    separate: "Samostatné"
     channel_newest_first: "Najnovšia aktivita ako prvá"
     channel_oldest_first: "Najstaršie ako prvé"
     channel_posts: "Príspevky v kanáli"

@@ -4564,6 +4564,42 @@ pub(crate) mod frames {
         );
     }
 
+    #[gpui_kit::test]
+    fn combined_view_lists_chats_and_team_channels_in_the_chat_sidebar(cx: &mut TestAppContext) {
+        use crate::views::sidebar::CHANNEL_ROW_TAG;
+
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(2400.)));
+        let chat: &'static str = Box::leak(chat_row_selector(MENU_CHAT).into_boxed_str());
+        collect(&mut visual, Some(chat));
+        assert!(visual.debug_bounds(CHANNEL_ROW_TAG).is_none());
+
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.set_chat_section(ChatSection::CombinedView, true, cx)
+            })
+        });
+        collect(&mut visual, Some(CHANNEL_ROW_TAG));
+        let chat_bounds = visual.debug_bounds(chat).expect("chat remains visible");
+        let channel = visual
+            .debug_bounds(CHANNEL_ROW_TAG)
+            .expect("team channel in Chat");
+        assert!(channel.top() >= chat_bounds.bottom());
+        visual.simulate_click(channel.center(), Default::default());
+        assert!(
+            visual.update(|_, cx| matches!(app.read(cx).selection, Some(Selection::Channel(_))))
+        );
+
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.set_chat_section(ChatSection::CombinedView, false, cx)
+            })
+        });
+        collect(&mut visual, Some(chat));
+        assert!(visual.debug_bounds(CHANNEL_ROW_TAG).is_none());
+    }
+
     /// The demo keeps a favorite channel in Favorites between two chats. Its row takes the chat
     /// row's slot, with message previews and without, and never runs into the row below it.
     #[gpui_kit::test]

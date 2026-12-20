@@ -333,6 +333,11 @@ settings:
       detail: Takvim haftaları, aylar ve tarih seçiciler bu günle başlar
       auto: Otomatik (%{day})
   chats:
+    customize_view: "Görünümü özelleştir"
+    viewing_chats_channels: "Sohbetleri ve kanalları görüntüleme"
+    viewing_chats_channels_detail: "Sohbetlerin, ekiplerin ve kanalların kenar çubuğunda nasıl görüneceğini seçin."
+    combined: "Birleşik"
+    separate: "Ayrı"
     channel_newest_first: Önce en yeni etkinlik
     channel_oldest_first: Önce en eski
     channel_posts: Kanal gönderileri

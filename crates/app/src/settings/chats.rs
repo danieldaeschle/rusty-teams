@@ -1,4 +1,5 @@
 use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{ChatSection, ChatSettingChange};
 
@@ -22,6 +23,9 @@ const CHANNEL_POST_ORDER: [Labeled<ChannelPostOrder>; 2] = [
 
 pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let state = app.read(cx);
+    let combined = state.combined_chat_view();
+    let show_chat_layout = state.mode.capabilities().teams_and_channels;
+    let read_only = state.mode.read_only;
     let muted_section = state.directory.section_settings.enabled(ChatSection::Muted);
     let settings = state.account_chat_settings();
     let markdown_mode = state.markdown_mode;
@@ -41,6 +45,33 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     v_flex()
         .w_full()
         .child(caption(tr("settings.caption.chat_list")))
+        .when(show_chat_layout, |panel| {
+            let options = [
+                ("settings.chats.combined", true),
+                ("settings.chats.separate", false),
+            ];
+            let choices = options
+                .into_iter()
+                .map(|(label, enabled)| {
+                    let app = app.clone();
+                    Choice::new(tr(label), enabled == combined, move |cx| {
+                        app.update(cx, |state, cx| {
+                            state.set_chat_section(ChatSection::CombinedView, enabled, cx)
+                        })
+                    })
+                })
+                .collect();
+            panel.child(control_row(
+                tr("settings.chats.viewing_chats_channels"),
+                tr("settings.chats.viewing_chats_channels_detail"),
+                select(
+                    "settings-chat-list-layout",
+                    tr(if combined { options[0].0 } else { options[1].0 }),
+                    read_only,
+                    choices,
+                ),
+            ))
+        })
         .child(
             toggle_row(
                 "settings-muted-section",

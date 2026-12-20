@@ -267,6 +267,11 @@ settings:
       detail: Kalenderweken, maanden en datumkiezers beginnen op deze dag
       auto: "Automatisch (%{day})"
   chats:
+    customize_view: "Weergave aanpassen"
+    viewing_chats_channels: "Chats en kanalen weergeven"
+    viewing_chats_channels_detail: "Kies hoe chats, teams en kanalen worden weergegeven in de zijbalk."
+    combined: "Gecombineerd"
+    separate: "Gescheiden"
     density: Berichtdichtheid
     read_receipts: Leesbevestigingen
     message_actions: Berichtacties tonen bij rechtsklikken

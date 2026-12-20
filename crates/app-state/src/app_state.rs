@@ -800,6 +800,14 @@ impl AppState {
         }
     }
 
+    pub fn combined_chat_view(&self) -> bool {
+        self.mode.capabilities().teams_and_channels
+            && self
+                .directory
+                .section_settings
+                .enabled(ChatSection::CombinedView)
+    }
+
     pub fn set_chat_section(
         &mut self,
         section: ChatSection,

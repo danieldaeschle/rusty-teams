@@ -462,6 +462,12 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe(&state, |this, state, event: &AppEvent, cx| {
+            if matches!(event, AppEvent::Sidebar | AppEvent::Directory)
+                && this.tab == SidebarTab::Channels
+                && state.read(cx).combined_chat_view()
+            {
+                this.open_tab(SidebarTab::Chats, cx);
+            }
             if matches!(event, AppEvent::Selection) {
                 if let Some(selection) = &state.read(cx).selection {
                     this.last_views.remember(selection);
@@ -499,6 +505,7 @@ impl SidebarView {
         });
         let tab = if state.read(cx).start_on_channels
             && state.read(cx).mode.capabilities().teams_and_channels
+            && !state.read(cx).combined_chat_view()
         {
             SidebarTab::Channels
         } else {
@@ -596,7 +603,11 @@ impl SidebarView {
         hidden_selection: Option<&Selection>,
         cx: &mut Context<Self>,
     ) {
-        self.tab = tab;
+        self.tab = if tab == SidebarTab::Channels && self.state.read(cx).combined_chat_view() {
+            SidebarTab::Chats
+        } else {
+            tab
+        };
         if let Some(selection) = hidden_selection {
             self.last_views.remember(selection);
         }
@@ -604,6 +615,11 @@ impl SidebarView {
     }
 
     pub fn open_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
+        let tab = if tab == SidebarTab::Channels && self.state.read(cx).combined_chat_view() {
+            SidebarTab::Chats
+        } else {
+            tab
+        };
         if !self.tab_available(tab, cx) {
             return;
         }
@@ -637,8 +653,11 @@ impl SidebarView {
     }
 
     fn restore_last_view(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
-        let first_channel_id = self.first_channel_id(cx);
         let state = self.state.read(cx);
+        if tab == SidebarTab::Chats && state.combined_chat_view() && state.selection.is_some() {
+            return;
+        }
+        let first_channel_id = self.first_channel_id(cx);
         if let Some(current) = &state.selection {
             self.last_views.remember(current);
         }
@@ -749,6 +768,7 @@ impl SidebarView {
         let state = self.state.clone();
         let section_ids = self.section_ids.borrow().clone();
         let read_only = self.state.read(cx).mode.read_only;
+        let supports_channels = self.state.read(cx).mode.capabilities().teams_and_channels;
         Button::new("chat-list-more")
             .icon(IconName::Ellipsis)
             .ghost()
@@ -758,6 +778,7 @@ impl SidebarView {
             .dropdown_menu(move |menu, _, cx| {
                 let (read_state, collapse_state) = (state.clone(), state.clone());
                 let preview_state = state.clone();
+                let settings_state = state.clone();
                 let previews = state
                     .read(cx)
                     .directory
@@ -791,6 +812,20 @@ impl SidebarView {
                             });
                         }),
                 )
+                .when(supports_channels, |menu| {
+                    menu.item(
+                        PopupMenuItem::new(tr("settings.chats.customize_view"))
+                            .icon(menu_icon(IconName::Settings))
+                            .on_click(move |_, _, cx| {
+                                settings_state.update(cx, |state, cx| {
+                                    state.open_settings(
+                                        crate::settings_section::SettingsSection::Chats,
+                                        cx,
+                                    )
+                                });
+                            }),
+                    )
+                })
                 .separator()
                 .item(new_section_item(&state, read_only))
             })
@@ -1519,6 +1554,7 @@ impl SidebarView {
             cx.defer(move |cx| state.read(cx).request_older_chats());
         }
         if loading_older {
+            y += SEE_MORE_HEIGHT;
             list = with_spacer(list, &mut skipped_height);
             list = list.child(
                 div()
@@ -1538,6 +1574,17 @@ impl SidebarView {
         }
         list = with_spacer(list, &mut skipped_height);
         self.request_lazy_data(faces, presence_users, cx);
+        if self.state.read(cx).combined_chat_view() && !self.chat_filter.is_active() {
+            let mut band = ChannelWindow {
+                from: visible_from,
+                to: visible_to,
+                y,
+                skipped: 0.,
+                list,
+            };
+            self.append_channels(&mut band, true, cx);
+            list = with_spacer(band.list, &mut band.skipped);
+        }
         let scroll_area = div()
             .id("chats-scroll")
             .flex_1()
@@ -1702,8 +1749,8 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) {
         let team_id = entry.team.id.clone();
-        let expanded =
-            self.channel_filter.is_active() || team_expanded(&team_id, &self.collapsed_teams);
+        let expanded = (self.tab == SidebarTab::Channels && self.channel_filter.is_active())
+            || team_expanded(&team_id, &self.collapsed_teams);
         let name_style = team_name_style(entry, expanded);
         let badge = team_badge(entry, expanded);
         let live = !expanded
@@ -1989,6 +2036,33 @@ impl SidebarView {
     }
 
     fn channels_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
+        let top = -f32::from(scroll_offset(&self.channels_scroll).y);
+        let measured: f32 = f32::from(self.channels_scroll.bounds().size.height);
+        let height = if measured > 1. {
+            measured
+        } else {
+            window_height.max(FALLBACK_VIEWPORT)
+        };
+        let mut band = ChannelWindow {
+            from: top - VIEWPORT_MARGIN,
+            to: top + height + VIEWPORT_MARGIN,
+            y: 0.,
+            skipped: 0.,
+            list: v_flex().w_full().pb(px(12.)),
+        };
+        self.append_channels(&mut band, false, cx);
+        band.list = with_spacer(band.list, &mut band.skipped);
+        let scroll_area = div()
+            .id("channels-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .track_scroll(&self.channels_scroll)
+            .child(band.list);
+        with_top_edge(scroll_area, &self.channels_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
+    }
+
+    fn append_channels(&self, band: &mut ChannelWindow, combined: bool, cx: &mut Context<Self>) {
         let (sidebar, pinned_ids, selected, team_photos) = {
             let state = self.state.read(cx);
             let team_photos: HashMap<String, AvatarState> = state
@@ -2009,8 +2083,10 @@ impl SidebarView {
         };
         let filtering = self.channel_filter.is_active();
         let mut sidebar = sidebar;
-        let pinned_ids = if filtering {
+        let pinned_ids = if filtering && !combined {
             sidebar.teams = self.channel_filter.apply(&sidebar.teams);
+            Vec::new()
+        } else if combined {
             Vec::new()
         } else {
             pinned_ids
@@ -2020,20 +2096,6 @@ impl SidebarView {
             .iter()
             .map(|entry| team_avatar_key(&entry.team.id))
             .collect();
-        let top = -f32::from(scroll_offset(&self.channels_scroll).y);
-        let measured: f32 = f32::from(self.channels_scroll.bounds().size.height);
-        let height = if measured > 1. {
-            measured
-        } else {
-            window_height.max(FALLBACK_VIEWPORT)
-        };
-        let mut band = ChannelWindow {
-            from: top - VIEWPORT_MARGIN,
-            to: top + height + VIEWPORT_MARGIN,
-            y: 0.,
-            skipped: 0.,
-            list: v_flex().w_full().pb(px(12.)),
-        };
         let pinned: Vec<(&SidebarTeam, &ChannelRecord)> = pinned_ids
             .iter()
             .filter_map(|id| {
@@ -2087,14 +2149,7 @@ impl SidebarView {
             .filter(|entry| !entry.hidden || team_hoisted(entry))
         {
             let team_photo = team_photos.get(&entry.team.id);
-            self.team_block(
-                &mut band,
-                entry,
-                entry.hidden,
-                selected.as_ref(),
-                team_photo,
-                cx,
-            );
+            self.team_block(band, entry, entry.hidden, selected.as_ref(), team_photo, cx);
         }
         if !hidden_teams.is_empty() {
             let holds_selection = hidden_teams
@@ -2117,20 +2172,11 @@ impl SidebarView {
             if open {
                 for entry in hidden_teams {
                     let team_photo = team_photos.get(&entry.team.id);
-                    self.team_block(&mut band, entry, false, selected.as_ref(), team_photo, cx);
+                    self.team_block(band, entry, false, selected.as_ref(), team_photo, cx);
                 }
             }
         }
         self.request_lazy_data(team_keys, Vec::new(), cx);
-        band.list = with_spacer(band.list, &mut band.skipped);
-        let scroll_area = div()
-            .id("channels-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .track_scroll(&self.channels_scroll)
-            .child(band.list);
-        with_top_edge(scroll_area, &self.channels_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
     }
 }
 
