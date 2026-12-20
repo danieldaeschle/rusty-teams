@@ -103,11 +103,14 @@ pub fn is_inline_image_preview(source: &str) -> bool {
 /// directly or inside the id of Graph's hosted copy. Only that media object is ever requested
 /// then: Graph itself, a link proxy or another site a sender could name stay out until the chat
 /// is opened. An opaque hosted content id keeps the emoji's name.
-pub fn is_org_emoji_image(source: &str) -> bool {
-    if is_graph_hosted_content_value(source) {
-        return hosted_content_image_url(source).is_some_and(|url| is_media_object_view(&url));
-    }
-    is_media_object_view(source)
+pub fn org_emoji_arrival_url(source: &str) -> Option<String> {
+    let source = Url::parse(source).ok()?;
+    let decoded = if is_graph_hosted_content_value(source.as_str()) {
+        Some(hosted_content_image_url(source.as_str())?)
+    } else {
+        None
+    };
+    media_object_view(decoded.as_deref().unwrap_or(source.as_str())).map(String::from)
 }
 
 /// A Graph `.../hostedContents/{id}/$value` link, nothing after it.
@@ -125,23 +128,19 @@ fn is_graph_hosted_content_value(url: &str) -> bool {
 /// Exactly one small view of one media object (`/v1/objects/{id}/views/{view}`), nothing after
 /// it. The downloader fetches every URL on the link proxy host as it stands, so this is all it may
 /// send, and never a full-size view the sender picked.
-fn is_media_object_view(url: &str) -> bool {
-    trusted_https_url(url, &AMS_OBJECT_HOSTS).is_some_and(|parsed| {
-        let view = parsed
-            .path()
-            .strip_prefix(OBJECTS_PATH)
-            .and_then(|path| path.split_once(VIEWS_SEGMENT));
-        parsed.query().is_none()
-            && parsed.fragment().is_none()
-            && view.is_some_and(|(id, view)| {
-                // An object id is letters, digits and dashes; nothing a host could decode to `/`.
-                !id.is_empty()
-                    && id
-                        .chars()
-                        .all(|character| character.is_ascii_alphanumeric() || character == '-')
-                    && ARRIVAL_EMOJI_VIEWS.contains(&view)
-            })
-    })
+fn media_object_view(url: &str) -> Option<Url> {
+    let parsed = trusted_https_url(url, &AMS_OBJECT_HOSTS)?;
+    let (id, view) = parsed
+        .path()
+        .strip_prefix(OBJECTS_PATH)?
+        .split_once(VIEWS_SEGMENT)?;
+    let valid = parsed.query().is_none()
+        && parsed.fragment().is_none()
+        // An object id is letters, digits and dashes; nothing a host could decode to '/'.
+        && !id.is_empty()
+        && id.chars().all(|character| character.is_ascii_alphanumeric() || character == '-')
+        && ARRIVAL_EMOJI_VIEWS.contains(&view);
+    valid.then_some(parsed)
 }
 
 pub fn trusted_ams_image_url(url: &str) -> Option<Url> {
@@ -313,6 +312,7 @@ mod tests {
 
     #[test]
     fn org_emoji_images_come_from_teams_storage_only() {
+        let is_org_emoji_image = |source: &str| org_emoji_arrival_url(source).is_some();
         let hosted = |url: &str| {
             let id = STANDARD.encode(format!("id=,type=1,url={url}"));
             format!(
@@ -323,7 +323,15 @@ mod tests {
             "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-d2-abc/views/imgt2_anim";
         let proxy = "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/original?url=https%3A%2F%2Fexample.com";
         assert!(is_org_emoji_image(object));
-        assert!(is_org_emoji_image(&hosted(object)));
+        assert_eq!(
+            org_emoji_arrival_url(&hosted(object)).as_deref(),
+            Some(object)
+        );
+        let with_dot_segment = object.replace("/v1/", "/unused/../v1/");
+        assert_eq!(
+            org_emoji_arrival_url(&with_dot_segment).as_deref(),
+            Some(object)
+        );
         assert!(is_org_emoji_image(
             "https://eu.asm.skype.com/v1/objects/0-demo-d2-abc/views/imgo"
         ));

@@ -136,12 +136,12 @@ impl Preview {
         let mut seen = std::collections::HashSet::new();
         self.emoji()
             .iter()
-            .filter(|emoji| chatsvc::is_org_emoji_image(&emoji.url))
-            .filter(|emoji| seen.insert(emoji.url.as_str()))
+            .filter_map(|emoji| chatsvc::org_emoji_arrival_url(&emoji.url))
+            .filter(|url| seen.insert(url.clone()))
             .take(MAX_ARRIVAL_PICTURES)
-            .map(|emoji| ImageRef {
+            .map(|url| ImageRef {
                 id: String::new(),
-                url: emoji.url.clone(),
+                url,
                 width: None,
                 height: None,
                 alt: None,

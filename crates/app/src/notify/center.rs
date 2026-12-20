@@ -417,7 +417,12 @@ impl NotificationCenter {
     ) -> DrawnPreview {
         text.drawn_preview(|url| {
             let org = toast.source.as_ref().unwrap_or(&self.app);
-            let path = org.read(cx).directory.image(url)?.path.clone();
+            let directory = &org.read(cx).directory;
+            let image = directory.image(url).or_else(|| {
+                let arrival_url = chatsvc::org_emoji_arrival_url(url)?;
+                directory.image(&arrival_url)
+            })?;
+            let path = image.path.clone();
             cx.fetch_asset::<ImgResourceLoader>(&Resource::Path(path.clone().into()))?
                 .ok()?;
             Some(path)
