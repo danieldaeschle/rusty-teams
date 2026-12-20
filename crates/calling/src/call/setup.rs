@@ -778,7 +778,7 @@ pub(super) async fn prepare(
     let mut leave_at = hard_deadline;
     let mut reconnect_deadline: Option<Instant> = None;
     let mut next: Option<NextPeer> = None;
-    let mut roster = Roster::default();
+    let mut roster = Roster::for_self(own_mri.clone());
     let roster_report = RosterReport::default();
     if let Some(snapshot) = &conversation.roster
         && roster.apply_snapshot(snapshot)

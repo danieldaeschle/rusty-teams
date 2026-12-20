@@ -698,7 +698,9 @@ async fn drive(
                     recovery.start(&session.remote, &session.links, session.keep_alive_link.clone());
                     continue;
                 };
-                if result.snapshot.as_ref().is_some_and(|body| session.roster.stale_snapshot(body)) {
+                if result.snapshot.as_ref().is_some_and(|body| {
+                    session.roster.stale_snapshot(body) || session.roster.outdated_lobby_view(body)
+                }) {
                     result.snapshot = None;
                 }
                 let Some(snapshot) = recovery.finish(result, record_recovery) else { continue };
