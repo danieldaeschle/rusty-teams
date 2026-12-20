@@ -35,6 +35,7 @@ ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rus
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
+WINDOWS_CODE_PATTERN = re.compile(r"^\+.*(cfg\((all\()?windows|target_os\s*=\s*\"windows\")", re.MULTILINE)
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
 CFG_CALL_PATTERN = re.compile(r"(?<![\w.:])(cfg_attr|cfg)(?:\s*!\s*[(\[{]|\s*\()")
 CFG_TOKEN_PATTERN = re.compile(
@@ -110,8 +111,6 @@ LABEL_NO_VISUAL = "gate: no visual"
 LABEL_SKIP = "gate: skip"
 
 COMMENT_MARKER = "<!-- pr-gate -->"
-DRAFT_RETRY_MARKER = "<!-- pr-gate: retry previously gated draft -->"
-GATE_BOT_LOGIN = "github-actions[bot]"
 GATE_WORKFLOW = "pr-gate.yml"
 DEFAULT_REPOSITORY = "danieldaeschle/rusty-teams"
 
@@ -572,7 +571,11 @@ def patch_touches_windows_code(patch: str) -> bool:
             call_start = match.start()
             call_end = close_index + 1 if close_index is not None else len(masked)
             covered.append((call_start, call_end))
-            if not any(added and start < call_end and end > call_start for start, end, added in ranges):
+            if not any(
+                added and start < call_end and end > call_start
+                and comments_only[max(start, call_start) : min(end, call_end)].strip()
+                for start, end, added in ranges
+            ):
                 continue
             content_end = close_index if close_index is not None else len(comments_only)
             content = comments_only[open_index + 1 : content_end]
@@ -716,15 +719,6 @@ def render_comment(missing: list[str], is_draft: bool = False) -> str:
     )
 
 
-def render_error_comment(retry_draft: bool = False) -> str:
-    comment = (
-        f"{COMMENT_MARKER}\n**PR gate: could not finish checking this pull request.** "
-        "The check hit an internal error, so this is not a missing-information result. "
-        "It will run again when the pull request is updated."
-    )
-    return f"{comment}\n{DRAFT_RETRY_MARKER}" if retry_draft else comment
-
-
 class GitHub:
     def __init__(self, repository: str, token: str):
         self.base_url = f"https://api.github.com/repos/{repository}"
@@ -785,24 +779,13 @@ def is_exempt(raw: dict, labels: list[str]) -> bool:
     return LABEL_SKIP in labels or (raw.get("user") or {}).get("type") == "Bot" or raw.get("author_association") in EXEMPT_ASSOCIATIONS
 
 
-def gate_comment(github: GitHub, number: int) -> dict | None:
-    for comment in github.paged(f"/issues/{number}/comments"):
-        author = comment.get("user") or {}
-        if (
-            author.get("type") == "Bot"
-            and author.get("login") == GATE_BOT_LOGIN
-            and (comment.get("body") or "").startswith(f"{COMMENT_MARKER}\n")
-        ):
-            return comment
-    return None
-
-
 def upsert_comment(github: GitHub, number: int, text: str) -> None:
-    comment = gate_comment(github, number)
-    if comment is None:
-        github.request("POST", f"/issues/{number}/comments", {"body": text})
-    elif comment["body"] != text:
-        github.request("PATCH", f"/issues/comments/{comment['id']}", {"body": text})
+    for comment in github.paged(f"/issues/{number}/comments"):
+        if COMMENT_MARKER in (comment.get("body") or "") and (comment.get("user") or {}).get("type") == "Bot":
+            if comment["body"] != text:
+                github.request("PATCH", f"/issues/comments/{comment['id']}", {"body": text})
+            return
+    github.request("POST", f"/issues/{number}/comments", {"body": text})
 
 
 def add_label(github: GitHub, number: int, labels: list[str], name: str) -> None:
@@ -820,14 +803,13 @@ def remove_label(github: GitHub, number: int, labels: list[str], name: str) -> N
             raise
 
 
-def update_labels(github: GitHub, number: int, labels: list[str], ready: bool, keep_needs_info: bool = False) -> None:
+def update_labels(github: GitHub, number: int, labels: list[str], ready: bool) -> None:
     """Sets only the gate's own labels (needs info, needs review); the maintainers' status labels stay as they are."""
     if not ready:
         remove_label(github, number, labels, LABEL_NEEDS_REVIEW)
         add_label(github, number, labels, LABEL_NEEDS_INFO)
         return
-    if not keep_needs_info:
-        remove_label(github, number, labels, LABEL_NEEDS_INFO)
+    remove_label(github, number, labels, LABEL_NEEDS_INFO)
     if not any(label.startswith(STATUS_LABEL_PREFIX) and label != LABEL_NEEDS_INFO for label in labels):
         add_label(github, number, labels, LABEL_NEEDS_REVIEW)
 
@@ -840,23 +822,7 @@ def convert_to_draft(github: GitHub, node_id: str) -> None:
         print(f"::warning::could not convert to draft: {error}")
 
 
-def clear_gate_output(github: GitHub, number: int, labels: list[str], retry_draft: bool = False) -> None:
-    """Replace a stale verdict without losing the only retry state for a gated draft."""
-    try:
-        upsert_comment(github, number, render_error_comment(retry_draft))
-    except Exception as cleanup_error:  # noqa: BLE001 - the check failure is already reported
-        print(f"::warning::#{number}: could not update the gate comment: {cleanup_error}")
-        if retry_draft:
-            # Keep the old label if we couldn't store its replacement retry state.
-            labels = [label for label in labels if label != LABEL_NEEDS_INFO]
-    for label in (LABEL_NEEDS_INFO, LABEL_NEEDS_REVIEW):
-        try:
-            remove_label(github, number, labels, label)
-        except Exception as cleanup_error:  # noqa: BLE001 - keep trying the other cleanup steps
-            print(f"::warning::#{number}: could not remove {label}: {cleanup_error}")
-
-
-def run_gate(github: GitHub, number: int, enforce: bool) -> bool | None:
+def run_gate(github: GitHub, number: int, enforce: bool) -> bool:
     raw, pull_request = load_pull_request(github, number)
     if raw["state"] != "open":
         return True
@@ -864,29 +830,12 @@ def run_gate(github: GitHub, number: int, enforce: bool) -> bool | None:
         print(f"#{number}: exempt")
         return True
     is_draft = bool(raw.get("draft"))
-    retry_draft = is_draft and LABEL_NEEDS_INFO in pull_request.labels
-    if is_draft and not retry_draft:
-        comment = gate_comment(github, number)
-        retry_draft = comment is not None and comment["body"] == render_error_comment(retry_draft=True)
-        if enforce and not retry_draft:
-            print(f"#{number}: draft, gate runs when it is marked ready for review")
-            return True
-    try:
-        missing = check(pull_request)
-    except Exception as error:  # noqa: BLE001 - one bad patch must not stop the sweep
-        print(f"::warning::#{number}: the PR gate could not check this pull request: {error}")
-        # An unfinished check is not a missing-information verdict.
-        clear_gate_output(github, number, pull_request.labels, retry_draft)
-        return None
-    comment = render_comment(missing, is_draft)
-    if not retry_draft:
-        upsert_comment(github, number, comment)
-    update_labels(github, number, pull_request.labels, ready=not missing, keep_needs_info=retry_draft)
-    if retry_draft:
-        # Keep at least one retry signal until the replacement verdict is published.
-        upsert_comment(github, number, comment)
-        if not missing:
-            remove_label(github, number, pull_request.labels, LABEL_NEEDS_INFO)
+    if is_draft and enforce and LABEL_NEEDS_INFO not in pull_request.labels:
+        print(f"#{number}: draft, gate runs when it is marked ready for review")
+        return True
+    missing = check(pull_request)
+    upsert_comment(github, number, render_comment(missing, is_draft))
+    update_labels(github, number, pull_request.labels, ready=not missing)
     if missing and enforce and not is_draft:
         convert_to_draft(github, raw["node_id"])
     print(f"#{number}: {'ready' if not missing else 'missing ' + str(len(missing))}")
@@ -952,14 +901,10 @@ def main() -> int:
         if issue and int(issue) not in linked_issue_numbers(raw.get("body") or ""):
             continue
         try:
-            ready = run_gate(github, raw["number"], enforce=False)
-            if ready:
+            if run_gate(github, raw["number"], enforce=False):
                 rerun_failed_gate(github, raw)
-        except Exception as error:  # noqa: BLE001 - one bad PR must not stop the sweep
+        except urllib.error.HTTPError as error:
             print(f"::warning::#{raw['number']}: {error}")
-            failed.append(raw["number"])
-            continue
-        if ready is None:
             failed.append(raw["number"])
     return 1 if failed else 0
 
