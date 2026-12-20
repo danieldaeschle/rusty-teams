@@ -69,6 +69,7 @@ fn entry_of(item: &ActivityItem) -> Entry {
         updated_at: DateTime::from_timestamp_millis(item.timestamp_ms).unwrap_or_else(Utc::now),
         read: false,
         counts_for_bell: false,
+        source_app: item.source_app_name.clone(),
         source_label: item
             .source_app_name
             .clone()

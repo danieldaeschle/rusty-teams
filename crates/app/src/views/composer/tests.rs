@@ -1971,6 +1971,162 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn the_mention_picker_offers_to_add_someone_to_a_group_chat(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| {
+                crate::demo::seed(&state.store);
+                state.directory.me = crate::data::me(&state.store);
+                state.sidebar.chats = ["demo-chat-mara", "demo-chat-release"]
+                    .iter()
+                    .filter_map(|id| state.store.chat(id).unwrap())
+                    .collect();
+            })
+        });
+        let open_in = |typist: &mut Typist<'_>, chat_id: &str, text: &str| {
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, _| {
+                    composer.close_popup();
+                    composer.conversation_id = Some(chat_id.to_owned())
+                })
+            });
+            typist.type_text(text);
+        };
+        let popup = |typist: &mut Typist<'_>| {
+            typist.cx.update(|cx| {
+                let popup = composer.read(cx).popup.as_ref().expect("an open picker");
+                (popup.candidates.len(), popup.add_someone, popup.highlighted)
+            })
+        };
+        let dialog_open = |typist: &mut Typist<'_>| {
+            let mut open = false;
+            typist.act(|window, cx| open = window.has_active_dialog(cx));
+            open
+        };
+
+        open_in(&mut typist, "demo-chat-mara", "@");
+        assert!(!popup(&mut typist).1, "a 1:1 chat has no such row");
+
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |state, cx| state.set_value("", window, cx))
+        });
+        open_in(&mut typist, "demo-chat-release", "@");
+        assert_eq!(popup(&mut typist), (6, true, Some(0)));
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.app.update(cx, |state, _| state.mode.demo = false)
+            })
+        });
+        typist.type_text("every");
+        assert_eq!(
+            popup(&mut typist),
+            (1, true, None),
+            "people the text rules out go before the lookup answers, Everyone is not picked"
+        );
+        typist.act(|window, cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| state.mode.demo = true);
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |state, cx| state.set_value("", window, cx))
+        });
+
+        open_in(&mut typist, "demo-chat-release", "@zzz");
+        assert_eq!(popup(&mut typist), (0, true, None));
+        let takes_enter = typist.cx.update(|cx| composer.read(cx).popup_takes_enter());
+        assert!(!takes_enter, "Enter sends while nobody matches");
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.accept_mention(window, cx))
+        });
+        assert!(!dialog_open(&mut typist));
+
+        open_in(&mut typist, "demo-chat-release", "z");
+        typist.press("down");
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.apply_candidates("zzzz", Vec::new(), cx)
+            })
+        });
+        assert_eq!(
+            popup(&mut typist),
+            (0, true, Some(0)),
+            "a late answer keeps the row"
+        );
+        typist.press("enter");
+        assert!(dialog_open(&mut typist));
+        assert_eq!(typist.value(), "@zzzz", "the typed text stays");
+    }
+
+    #[gpui_kit::test]
+    fn a_late_mention_answer_scrolls_to_the_row_it_highlights(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".into())
+            })
+        });
+        typist.type_text("@");
+        let mut people = crate::demo::mention_candidates("demo-chat-release", "");
+        people.extend(people.clone());
+        let answer = |typist: &mut Typist<'_>| {
+            let people = people.clone();
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| composer.apply_candidates("", people, cx))
+            });
+        };
+        let popup = |typist: &mut Typist<'_>| {
+            typist.cx.update(|cx| {
+                let popup = composer.read(cx).popup.as_ref().expect("an open picker");
+                (popup.highlighted, popup.scroll.offset().y)
+            })
+        };
+
+        answer(&mut typist);
+        for _ in 1..people.len() {
+            typist.press("down");
+        }
+        let (highlighted, offset) = popup(&mut typist);
+        assert_eq!(highlighted, Some(people.len() - 1));
+        assert!(
+            offset < gpui_kit::px(0.),
+            "the arrow keys scrolled the list"
+        );
+
+        answer(&mut typist);
+        assert_eq!(popup(&mut typist), (Some(0), gpui_kit::px(0.)));
+    }
+
+    #[gpui_kit::test]
+    fn enter_does_not_send_a_mention_whose_lookup_is_still_running(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("demo-chat-release".into());
+                composer.app.update(cx, |state, _| state.mode.demo = false);
+            })
+        });
+        typist.type_text("@ada");
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.lookup = Some(cx.spawn(async |_, _| std::future::pending().await))
+            })
+        });
+        typist.press("enter");
+        assert_eq!(typist.value(), "@ada");
+        let open = typist.cx.update(|cx| composer.read(cx).popup.is_some());
+        assert!(open, "the answer can still arrive");
+        typist.press("shift-enter");
+        assert_eq!(typist.value(), "@ada\n", "a new line sends nothing");
+    }
+
+    #[gpui_kit::test]
     fn a_closed_mention_picker_stays_closed_while_an_ime_composes(cx: &mut TestAppContext) {
         use gpui_kit::EntityInputHandler as _;
 
