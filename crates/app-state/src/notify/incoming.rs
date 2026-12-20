@@ -40,6 +40,9 @@ impl LateArrivals {
 pub struct IncomingTracker {
     started: DateTime<Utc>,
     watermarks: HashMap<String, DateTime<Utc>>,
+    /// My user ids in the account's other loaded orgs. A chat that a guest org lists can carry
+    /// what I wrote under my home id, and the other way round.
+    own_elsewhere: Vec<String>,
 }
 
 impl IncomingTracker {
@@ -47,7 +50,12 @@ impl IncomingTracker {
         IncomingTracker {
             started,
             watermarks: HashMap::new(),
+            own_elsewhere: Vec::new(),
         }
+    }
+
+    pub fn set_own_elsewhere(&mut self, user_ids: Vec<String>) {
+        self.own_elsewhere = user_ids;
     }
 
     pub fn collect(
@@ -76,7 +84,7 @@ impl IncomingTracker {
         my_user_id: Option<&str>,
     ) -> Vec<Incoming> {
         let mut incoming = Vec::new();
-        let newest_own = newest_own_message(&records, my_user_id);
+        let newest_own = newest_own_message(&records, my_user_id, &self.own_elsewhere);
         for record in records {
             let watermark = self
                 .watermarks
@@ -91,8 +99,14 @@ impl IncomingTracker {
                 .insert(record.conversation_id.clone(), record.created_at);
             if record.deleted
                 || record.call_event_json.is_some()
-                || is_own(&record, my_user_id)
-                || seen_elsewhere(&record, sidebar, my_user_id, &newest_own)
+                || is_own(&record, my_user_id, &self.own_elsewhere)
+                || seen_elsewhere(
+                    &record,
+                    sidebar,
+                    my_user_id,
+                    &self.own_elsewhere,
+                    &newest_own,
+                )
             {
                 continue;
             }
@@ -104,8 +118,10 @@ impl IncomingTracker {
     }
 }
 
-fn is_own(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
-    matches!((record.sender_id.as_deref(), my_user_id), (Some(sender), Some(me)) if sender == me)
+fn is_own(record: &MessageRecord, my_user_id: Option<&str>, own_elsewhere: &[String]) -> bool {
+    record.sender_id.as_deref().is_some_and(|sender| {
+        my_user_id == Some(sender) || own_elsewhere.iter().any(|mine| mine == sender)
+    })
 }
 
 /// Teams' "Mute until I join or send a message": a message of mine anywhere in the cached
@@ -126,9 +142,13 @@ fn took_part(store: &Store, conversation_id: &str, my_user_id: Option<&str>) -> 
 fn newest_own_message(
     records: &[MessageRecord],
     my_user_id: Option<&str>,
+    own_elsewhere: &[String],
 ) -> HashMap<String, DateTime<Utc>> {
     let mut newest = HashMap::new();
-    for record in records.iter().filter(|record| is_own(record, my_user_id)) {
+    for record in records
+        .iter()
+        .filter(|record| is_own(record, my_user_id, own_elsewhere))
+    {
         let entry = newest
             .entry(record.conversation_id.clone())
             .or_insert(record.created_at);
@@ -141,6 +161,7 @@ fn seen_elsewhere(
     record: &MessageRecord,
     sidebar: &Sidebar,
     my_user_id: Option<&str>,
+    own_elsewhere: &[String],
     newest_own: &HashMap<String, DateTime<Utc>>,
 ) -> bool {
     let read_on_another_device = sidebar
@@ -152,16 +173,19 @@ fn seen_elsewhere(
     let answered_later = newest_own
         .get(&record.conversation_id)
         .is_some_and(|own_at| *own_at >= record.created_at);
-    read_on_another_device || answered_later || reacted_by_me(record, my_user_id)
+    read_on_another_device || answered_later || reacted_by_me(record, my_user_id, own_elsewhere)
 }
 
-fn reacted_by_me(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
-    let Some(me) = my_user_id else {
-        return false;
-    };
-    teams_core::reactions(record)
-        .iter()
-        .any(|reaction| reaction.user_id.as_deref() == Some(me))
+fn reacted_by_me(
+    record: &MessageRecord,
+    my_user_id: Option<&str>,
+    own_elsewhere: &[String],
+) -> bool {
+    teams_core::reactions(record).iter().any(|reaction| {
+        reaction.user_id.as_deref().is_some_and(|user_id| {
+            my_user_id == Some(user_id) || own_elsewhere.iter().any(|mine| mine == user_id)
+        })
+    })
 }
 
 pub fn build_incoming(
@@ -176,8 +200,12 @@ pub fn build_incoming(
         _ => ChannelSignals::default(),
     };
     let chat = chat_signals(store, sidebar, &record.conversation_id, my_user_id);
+    let muted = is_muted_chat(sidebar, &record.conversation_id);
+    // A muted chat notifies for personal mentions only, not for @everyone, as in Teams (MC793965).
     let mentions_me = mentions_me(record, my_user_id)
-        || (!matches!(kind, ChatKind::Channel { .. }) && teams_core::mentions_whole_chat(record));
+        || (!muted
+            && !matches!(kind, ChatKind::Channel { .. })
+            && teams_core::mentions_whole_chat(record));
     Some(Incoming {
         conversation_id: record.conversation_id.clone(),
         message_id: record.message_id.clone(),
@@ -187,7 +215,7 @@ pub fn build_incoming(
         sender_name: record.sender_name.clone().unwrap_or_default(),
         preview: preview_of(record),
         mentions_me,
-        muted: is_muted_chat(sidebar, &record.conversation_id),
+        muted,
         signals,
         chat,
         created_at: record.created_at,
@@ -331,8 +359,10 @@ mod tests {
     use store::{
         ChannelNotificationLevel, ChannelRecord, ChatRecord, MemberRecord, SidebarTeam, TeamRecord,
     };
+    use teams_core::DesktopNotifications;
 
     use super::*;
+    use crate::notify::rules::{Decision, Environment, Settings, decide};
 
     fn sidebar() -> Sidebar {
         Sidebar {
@@ -577,6 +607,47 @@ mod tests {
     }
 
     #[test]
+    fn what_i_wrote_under_my_id_in_another_org_is_skipped() {
+        let start = Utc::now();
+        let store = Store::open_in_memory().unwrap();
+        let theirs = record("group", "them", start + Duration::seconds(5), "hello");
+        let own = record(
+            "group",
+            "me-at-home",
+            start + Duration::seconds(6),
+            "answer",
+        );
+        let later = record("group", "them", start + Duration::seconds(7), "thanks");
+
+        let mut unaware = IncomingTracker::new(start);
+        let found = unaware.fresh(
+            vec![theirs.clone(), own.clone(), later.clone()],
+            &store,
+            &sidebar(),
+            Some("me-as-guest"),
+        );
+        assert_eq!(found.len(), 3);
+
+        let mut tracker = IncomingTracker::new(start);
+        tracker.set_own_elsewhere(vec!["me-at-home".to_owned()]);
+        let found = tracker.fresh(
+            vec![theirs, own, later.clone()],
+            &store,
+            &sidebar(),
+            Some("me-as-guest"),
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].message_id, later.message_id);
+
+        let mut reacted = record("direct", "them", start + Duration::seconds(8), "link");
+        reacted.reactions_json =
+            r#"[{"reaction_type":"👍","user_id":"me-at-home","user_name":null,"created_at":null}]"#
+                .into();
+        let found = tracker.fresh(vec![reacted], &store, &sidebar(), Some("me-as-guest"));
+        assert!(found.is_empty());
+    }
+
+    #[test]
     fn message_first_stored_by_my_reaction_from_the_phone_is_skipped() {
         let start = Utc::now();
         let mut tracker = IncomingTracker::new(start);
@@ -704,6 +775,60 @@ mod tests {
         post.mentions_json =
             r#"[{"user_id":null,"name":"channel","target_id":"channel-open","group":true}]"#.into();
         assert!(!collect_one(post, &store).mentions_me);
+    }
+
+    #[test]
+    fn a_muted_chat_notifies_for_my_name_but_not_for_everyone() {
+        let store = Store::open_in_memory().unwrap();
+        let message = |mentions: &str| {
+            let mut message = record("group", "u1", Utc::now(), "hi");
+            message.mentions_json = mentions.into();
+            message
+        };
+        let plain = message("[]");
+        let everyone =
+            message(r#"[{"user_id":null,"name":"Everyone","target_id":"group","group":true}]"#);
+        let personal = message(r#"[{"user_id":"me","name":"Me"}]"#);
+        let both = message(
+            r#"[{"user_id":"me","name":"Me"},{"user_id":null,"name":"Everyone","target_id":"group","group":true}]"#,
+        );
+        let decision_with =
+            |message: &MessageRecord, sidebar: &Sidebar, desktop: DesktopNotifications| {
+                let mut incoming = build_incoming(message, &store, sidebar, Some("me")).unwrap();
+                incoming.chat.desktop = desktop;
+                decide(&Settings::default(), &incoming, Environment::default())
+            };
+        let decision = |message: &MessageRecord, sidebar: &Sidebar| {
+            decision_with(message, sidebar, DesktopNotifications::MatchAllChats)
+        };
+        let silent = Decision {
+            toast: false,
+            sound: false,
+            urgent_sound: false,
+        };
+        let audible = Decision {
+            toast: true,
+            sound: true,
+            urgent_sound: false,
+        };
+        let mut muted = sidebar();
+        muted.chats[1].muted = true;
+        assert_eq!(decision(&plain, &muted), silent);
+        assert_eq!(decision(&everyone, &muted), silent);
+        assert_eq!(decision(&personal, &muted), audible);
+        assert_eq!(decision(&both, &muted), audible);
+        assert_eq!(decision(&everyone, &sidebar()), audible);
+        // The tray mention dot follows mentions_me, so a muted @everyone must not set it.
+        let incoming = build_incoming(&everyone, &store, &muted, Some("me")).unwrap();
+        assert!(incoming.muted && !incoming.mentions_me);
+        assert_eq!(
+            decision_with(&everyone, &muted, DesktopNotifications::On),
+            silent
+        );
+        assert_eq!(
+            decision_with(&personal, &muted, DesktopNotifications::Off),
+            silent
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::Tz;
 
 use super::join::teams_join_url;
 use super::timezone::resolve_tzid;
@@ -9,6 +10,8 @@ pub struct ParsedEvent {
     pub href_hint: Option<String>,
     pub summary: String,
     pub start: DateTime<Utc>,
+    /// The zone of a DTSTART given with a TZID, so a series repeats on that zone's wall clock.
+    pub start_zone: Option<Tz>,
     pub end: DateTime<Utc>,
     pub all_day: bool,
     pub cancelled: bool,
@@ -85,6 +88,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     let mut url = None;
     let mut skype = None;
     let mut start = None;
+    let mut start_zone = None;
     let mut end = None;
     let mut duration = None;
     let mut all_day = false;
@@ -129,6 +133,9 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
                 let (dt, day) = parse_date_value(&params, &value)?;
                 start = Some(dt);
                 all_day = day;
+                start_zone = (!day && !value.ends_with('Z'))
+                    .then(|| param(&params, "TZID").and_then(resolve_tzid))
+                    .flatten();
             }
             "DTEND" => {
                 let (dt, day) = parse_date_value(&params, &value)?;
@@ -182,6 +189,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
         href_hint: None,
         summary,
         start,
+        start_zone,
         end,
         all_day,
         cancelled,
@@ -204,19 +212,56 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
 }
 
 fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
-    let (left, value) = match line.split_once(':') {
-        Some((l, v)) => (l, v.to_owned()),
-        None => (line, String::new()),
-    };
-    let mut parts = left.split(';');
-    let name = parts.next().unwrap_or("").to_owned();
-    let mut params = Vec::new();
-    for part in parts {
-        if let Some((k, v)) = part.split_once('=') {
-            params.push((k.to_ascii_uppercase(), v.trim_matches('"').to_owned()));
+    // A quoted parameter value may hold `:` and `;` (`SENT-BY="mailto:a@b"`, `CN="Doe; Jane"`).
+    // RFC 5545 3.1 lets a quoted value start only right after `=` or `,` and end only before
+    // `;`, `:` or `,`, so any other `"` (`CN=O"Brien`) is a plain character.
+    let bytes = line.as_bytes();
+    let mut in_quotes = false;
+    let mut segments = Vec::new();
+    let mut segment_start = 0;
+    let mut left_end = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'"' if !in_quotes => {
+                in_quotes = index > 0 && matches!(bytes[index - 1], b'=' | b',');
+            }
+            b'"' => {
+                in_quotes = !matches!(bytes.get(index + 1), None | Some(b';' | b':' | b','));
+            }
+            b';' if !in_quotes => {
+                segments.push(&line[segment_start..index]);
+                segment_start = index + 1;
+            }
+            b':' if !in_quotes => {
+                left_end = Some(index);
+                break;
+            }
+            _ => {}
         }
     }
-    (name, params, value)
+    let Some(left_end) = left_end else {
+        // A quote that never closes is broken input: split as if it held no delimiters.
+        return split_unquoted(line);
+    };
+    segments.push(&line[segment_start..left_end]);
+    let mut segments = segments.into_iter();
+    let name = segments.next().unwrap_or("").to_owned();
+    let params = segments
+        .filter_map(|part| part.split_once('='))
+        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
+        .collect();
+    (name, params, line[left_end + 1..].to_owned())
+}
+
+fn split_unquoted(line: &str) -> (String, Vec<(String, String)>, String) {
+    let (left, value) = line.split_once(':').unwrap_or((line, ""));
+    let mut parts = left.split(';');
+    let name = parts.next().unwrap_or("").to_owned();
+    let params = parts
+        .filter_map(|part| part.split_once('='))
+        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
+        .collect();
+    (name, params, value.to_owned())
 }
 
 fn param<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
@@ -419,5 +464,45 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert!(events[0].rrule.is_some());
         assert!(events[1].recurrence_id.is_some());
+    }
+
+    #[test]
+    fn a_quoted_parameter_may_hold_a_colon_or_semicolon() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Review\nDTSTART:20260105T100000Z\nORGANIZER;CN=\"Doe; Jane\";SENT-BY=\"mailto:assistant@example.com\":mailto:jane@example.com\nATTENDEE;DELEGATED-FROM=\"mailto:boss@example.com\";PARTSTAT=ACCEPTED:mailto:sam@example.com\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert_eq!(
+            event.organizer,
+            Some(("Doe; Jane".to_owned(), Some("jane@example.com".to_owned())))
+        );
+        assert_eq!(event.attendees[0].mailto, "sam@example.com");
+        assert_eq!(event.attendees[0].partstat.as_deref(), Some("ACCEPTED"));
+    }
+
+    #[test]
+    fn an_unclosed_quote_keeps_the_value() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Review\nDTSTART:20260105T100000Z\nATTENDEE;CN=O\"Brien;PARTSTAT=ACCEPTED:mailto:o@example.com\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert_eq!(event.attendees[0].mailto, "o@example.com");
+        assert_eq!(event.attendees[0].partstat.as_deref(), Some("ACCEPTED"));
+    }
+
+    #[test]
+    fn a_line_with_no_colon_outside_quotes_keeps_its_value() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY;X-LABEL=O\"Brien:Review 12\" monitors\nDTSTART:20260105T100000Z\nEND:VEVENT\n";
+        assert_eq!(parse_calendar(ics)[0].summary, "Review 12\" monitors");
+    }
+
+    #[test]
+    fn an_unclosed_quote_keeps_the_closed_ones_before_it() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Review\nDTSTART:20260105T100000Z\nATTENDEE;SENT-BY=\"mailto:a@b.com\";CN=O\"Brien;PARTSTAT=ACCEPTED:mailto:x@example.com\nEND:VEVENT\n";
+        let attendee = &parse_calendar(ics)[0].attendees[0];
+        assert_eq!(attendee.mailto, "x@example.com");
+        assert_eq!(attendee.partstat.as_deref(), Some("ACCEPTED"));
+    }
+
+    #[test]
+    fn a_stray_quote_before_a_quoted_value_keeps_the_whole_value() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY;X-LABEL=O\"Brien:Review \"draft\": final\nDTSTART:20260105T100000Z\nEND:VEVENT\n";
+        assert_eq!(parse_calendar(ics)[0].summary, "Review \"draft\": final");
     }
 }

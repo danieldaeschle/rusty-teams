@@ -18,6 +18,7 @@ const POLL_STEP: Duration = Duration::from_millis(100);
 const CHECK_WAIT: Duration = Duration::from_millis(250);
 const HIDE_POLL: Duration = Duration::from_millis(500);
 const META_EMAIL: &str = "me_email";
+const META_UPN: &str = "me_upn";
 const META_USER_ID: &str = "me_user_id";
 const HIDE_STABLE_CHECKS: u32 = 4;
 /// A refusal sooner than this after a guest window signed in means the window did not help: leave instead.
@@ -86,6 +87,10 @@ fn describe_browser_error(error: &browser::BrowserError) -> String {
         BrowserError::StartTimeout { port, seconds } => tr_with(
             "errors.browser.start_timeout",
             &[("port", &number(port)), ("seconds", &number(seconds))],
+        ),
+        BrowserError::PipeTimeout { seconds } => tr_with(
+            "errors.browser.pipe_timeout",
+            &[("seconds", &number(seconds))],
         ),
         BrowserError::StopTimeout { port, seconds } => tr_with(
             "errors.browser.stop_timeout",
@@ -477,7 +482,7 @@ impl BrowserHost {
             Err(error) => {
                 log::warn!("Could not detect Chrome/Chromium on system: {error}");
                 self.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
-                return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
+                return Arc::new(browser::PipeTransport::without_browser());
             }
         };
         let endpoint = &endpoint(browser.config().port);
@@ -644,6 +649,9 @@ fn login_hint<E>(
     typed_email: &TypedEmail,
 ) -> Option<String> {
     let known = |key: &str| meta(key).map(|value| value.filter(|value| !value.is_empty()));
+    if let Ok(Some(upn)) = known(META_UPN) {
+        return Some(upn);
+    }
     let email = known(META_EMAIL).ok()?;
     if email.is_some() {
         return email;
@@ -835,6 +843,11 @@ fn with_own_port(
     config: browser::Config,
     candidates: &[u16],
 ) -> browser::Config {
+    if !config.listens_on_port() || config.debug_port_requested() {
+        // On the debugging pipe each account's browser is reached through its own pipe: no
+        // port to share out, and none to probe. A port a developer asked for stays theirs.
+        return config;
+    }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
@@ -1066,6 +1079,25 @@ mod tests {
         assert_eq!(
             hint(&[(META_EMAIL, "grace@contoso.example")], &work).as_deref(),
             Some("grace@contoso.example")
+        );
+        assert_eq!(
+            hint(
+                &[
+                    (META_EMAIL, "grace.hopper@contoso.example"),
+                    (META_UPN, "ghopper@contoso.example"),
+                ],
+                &work
+            )
+            .as_deref(),
+            Some("ghopper@contoso.example")
+        );
+        assert_eq!(
+            hint(
+                &[(META_EMAIL, "grace.hopper@contoso.example"), (META_UPN, ""),],
+                &work
+            )
+            .as_deref(),
+            Some("grace.hopper@contoso.example")
         );
         assert_eq!(hint(&[], &typed_email(TeamsContext::Work, true)), None);
         assert_eq!(hint(&[], &typed_email(TeamsContext::Personal, false)), None);

@@ -16,6 +16,7 @@
 pub mod android;
 pub mod apm;
 pub mod noise_hook;
+pub mod vaapi_probe;
 pub mod audio_device_controller;
 pub mod audio_mixer;
 pub mod audio_resampler;

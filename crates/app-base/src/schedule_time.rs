@@ -88,7 +88,7 @@ pub fn presets(now: DateTime<Local>) -> Vec<Preset> {
         presets.push(Preset {
             kind: PresetKind::LaterToday,
             label: crate::ui_locale::tr("base.schedule.later_today"),
-            time_label: at.format(crate::format::clock_format()).to_string(),
+            time_label: crate::format::clock_label(&at),
             at,
         });
     }
@@ -178,7 +178,7 @@ pub fn format_time(time: NaiveTime) -> String {
 
 pub fn describe(at: DateTime<Local>, now: DateTime<Local>) -> String {
     let days_ahead = (at.date_naive() - now.date_naive()).num_days();
-    let clock = at.format(crate::format::clock_format()).to_string();
+    let clock = crate::format::clock_label(&at);
     match days_ahead {
         0 => crate::ui_locale::tr_with("regional.today_clock", &[("clock", &clock)]),
         1..=6 => weekday_clock(at),
@@ -193,7 +193,7 @@ fn weekday_clock(at: DateTime<Local>) -> String {
     format!(
         "{} {}",
         crate::format::weekday_name(at.weekday(), crate::format::WeekdayWidth::Short),
-        at.format(crate::format::clock_format())
+        crate::format::clock_label(&at)
     )
 }
 

@@ -672,7 +672,7 @@ fn senders_of(state: &AppState, conversation_id: &str) -> Vec<Sender> {
             push(user_id, name);
         }
     }
-    senders.sort_by_key(|sender| sender.name.to_lowercase());
+    senders.sort_by_cached_key(|sender| store::name_sort_key(&sender.name));
     senders
 }
 

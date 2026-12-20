@@ -7,6 +7,8 @@ use libwebrtc::peer_connection_factory::PeerConnectionFactory;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::rtp_parameters::DegradationPreference;
 use libwebrtc::rtp_sender::RtpSender;
+#[cfg(target_os = "linux")]
+use libwebrtc::rtp_sender::VideoEncoderBackend;
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection};
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _, VideoFrame, VideoRotation};
 use libwebrtc::video_source::VideoResolution;
@@ -18,8 +20,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::background::BackgroundPicture;
 use crate::blur::BlurSettings;
 use crate::camera::{
-    CameraCaptureStats, CameraCheck, CameraDevice, MISSING_CAMERA_DETAIL,
-    camera_present_or_default, camera_restart_needed, missing_camera_changed, start_camera,
+    CameraBinding, CameraCaptureStats, CameraCheck, CameraDevice, CameraSelection,
+    MISSING_CAMERA_DETAIL, camera_present_or_default, camera_restart_needed,
+    missing_camera_changed, start_camera,
 };
 use crate::capture::Capture;
 use crate::control::{CallCommand, CallUpdate};
@@ -72,6 +75,7 @@ impl VideoMode {
 
 /// Where a captured frame goes: the encoder source and, for the self view, the UI hub.
 pub struct LocalSink {
+    camera_generation: Option<u64>,
     source: NativeVideoSource,
     self_view: Option<(Arc<VideoHub>, VideoKey, FrameGate)>,
     mirror: Option<Arc<BlurSettings>>,
@@ -81,6 +85,9 @@ pub struct LocalSink {
 
 impl LocalSink {
     pub fn new(source: NativeVideoSource, hub: Option<(Arc<VideoHub>, VideoKey)>) -> Self {
+        let camera_generation = hub.as_ref().and_then(|(hub, key)| {
+            (*key == VideoKey::LocalCamera).then(|| hub.camera_generation())
+        });
         let self_view = hub.map(|(hub, key)| {
             let fps = if matches!(key, VideoKey::LocalScreen) {
                 SCREEN_FPS
@@ -90,6 +97,7 @@ impl LocalSink {
             (hub, key, FrameGate::new(fps))
         });
         LocalSink {
+            camera_generation,
             source,
             self_view,
             mirror: None,
@@ -142,7 +150,10 @@ impl LocalSink {
             {
                 picture.flip_horizontally();
             }
-            hub.publish(key.clone(), picture);
+            hub.publish_if(key.clone(), picture, || {
+                self.camera_generation
+                    .is_none_or(|generation| generation == hub.camera_generation())
+            });
         }
     }
 }
@@ -154,6 +165,12 @@ fn pack_size(width: u32, height: u32) -> u64 {
 fn unpack_size(packed: u64) -> Option<(u32, u32)> {
     let (width, height) = ((packed >> 32) as u32, packed as u32);
     (width > 0 && height > 0).then_some((width, height))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BitrateCap {
+    Preserve,
+    Set(Option<u64>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +212,25 @@ impl Outgoing {
     }
 }
 
+/// On Linux, screen share asks for the software encoder. The share parameters assume OpenH264 in
+/// screen-content mode; the automatic choice takes a hardware encoder first (VA-API or NVENC),
+/// which has no screen-content mode, and receivers saw text turn into 8x8 and 16x16 blocks at
+/// screen-share bitrates. libwebrtc still creates the first encoder automatically and switches to
+/// the software one at the first bitrate or resolution update, so the first frames of a share may
+/// come from the hardware.
+///
+/// Only Linux: nobody has seen blocks from the native encoders on Windows (Media Foundation) or
+/// macOS (VideoToolbox), and OpenH264 there would cost CPU and battery without evidence. Those
+/// platforms keep the automatic choice.
+#[cfg(target_os = "linux")]
+pub(crate) fn prefer_share_encoder(sender: &RtpSender) {
+    sender.set_video_encoder_backend(VideoEncoderBackend::Software);
+}
+
+/// Outside Linux the encoder stays the automatic choice; see the Linux version for why.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn prefer_share_encoder(_sender: &RtpSender) {}
+
 /// Camera and screen share of the local user; frames come from devices or a generated pattern.
 pub struct LocalVideo {
     mode: VideoMode,
@@ -209,6 +245,7 @@ pub struct LocalVideo {
     blur: Arc<BlurSettings>,
     share_fps: Arc<AtomicU32>,
     camera_preview: bool,
+    preview_binding: Option<CameraBinding>,
     quality: VideoQuality,
     camera_stats: Arc<CameraCaptureStats>,
     timeline: Option<Timeline>,
@@ -249,6 +286,7 @@ impl LocalVideo {
             blur: Arc::new(BlurSettings::default()),
             share_fps: Arc::new(AtomicU32::new(SCREEN_SHARE_FPS)),
             camera_preview: false,
+            preview_binding: None,
             quality: VideoQuality::default(),
             camera_stats: CameraCaptureStats::new(),
             timeline: None,
@@ -601,6 +639,12 @@ impl LocalVideo {
 
     pub fn clear_lines(&mut self) {
         self.share_parameters_pending = false;
+        if let Some(requested) = self.camera.requested.as_mut() {
+            requested.applied_for = None;
+        }
+        if let Some(requested) = self.screen.requested.as_mut() {
+            requested.applied_for = None;
+        }
         if let Some(lines) = self.lines.take() {
             let _ = lines.camera.sender().set_track(None);
             let _ = Self::set_active(&lines.camera.sender(), false);
@@ -754,7 +798,11 @@ impl LocalVideo {
     pub fn set_lines(&mut self, lines: VideoLines) -> Result<()> {
         self.clear_lines();
         if self.camera_on() {
-            Self::begin_sending_on(&lines.camera, &self.camera.track)?;
+            Self::begin_sending_on(
+                &lines.camera,
+                &self.camera.track,
+                self.camera_cap_for_begin(),
+            )?;
         }
         if self.share_live()
             && let Some(share) = &lines.share
@@ -763,7 +811,16 @@ impl LocalVideo {
                 !Self::begin_share_on(share, &self.screen.track, self.effective_share_fps_limit())?;
         }
         self.lines = Some(lines);
+        self.record_refreshed_send_limits();
         Ok(())
+    }
+
+    fn camera_cap_for_begin(&self) -> BitrateCap {
+        if self.camera.requested.is_none() {
+            BitrateCap::Set(self.camera_bitrate_cap)
+        } else {
+            BitrateCap::Preserve
+        }
     }
 
     fn ensure_send_direction(transceiver: &RtpTransceiver) -> Result<()> {
@@ -776,9 +833,13 @@ impl LocalVideo {
         }
     }
 
-    fn begin_sending_on(transceiver: &RtpTransceiver, track: &RtcVideoTrack) -> Result<()> {
+    fn begin_sending_on(
+        transceiver: &RtpTransceiver,
+        track: &RtcVideoTrack,
+        bitrate_cap: BitrateCap,
+    ) -> Result<()> {
         Self::ensure_send_direction(transceiver)?;
-        Self::begin_sending(&transceiver.sender(), track)
+        Self::begin_sending(&transceiver.sender(), track, bitrate_cap)
     }
 
     /// False when the sender takes its parameters only after the next offer.
@@ -788,6 +849,7 @@ impl LocalVideo {
         framerate_limit: f64,
     ) -> Result<bool> {
         let sender = transceiver.sender();
+        prefer_share_encoder(&sender);
         // Configure share parameters before attaching the track so the first
         // frame never encodes under another degradation preference.
         let configured = match Self::set_share_parameters(&sender, framerate_limit, Some(true)) {
@@ -834,23 +896,37 @@ impl LocalVideo {
         Ok(())
     }
 
-    fn begin_sending(sender: &RtpSender, track: &RtcVideoTrack) -> Result<()> {
+    fn begin_sending(
+        sender: &RtpSender,
+        track: &RtcVideoTrack,
+        bitrate_cap: BitrateCap,
+    ) -> Result<()> {
         sender
             .set_track(Some(MediaStreamTrack::Video(track.clone())))
             .map_err(|error| Error::Webrtc(error.to_string()))?;
         // Prefer dropping resolution over framerate when the uplink is tight.
         let mut parameters = sender.parameters();
         parameters.set_degradation_preference(DegradationPreference::MaintainFramerate);
+        if let BitrateCap::Set(cap) = bitrate_cap {
+            for encoding in &mut parameters.encodings {
+                encoding.max_bitrate = cap;
+            }
+        }
         sender
             .set_parameters(parameters)
             .map_err(|error| Error::Webrtc(error.to_string()))?;
         Self::set_active(sender, true)
     }
 
+    pub fn camera_bitrate_cap(&self) -> Option<u64> {
+        self.camera_bitrate_cap
+    }
+
     pub fn cap_camera_bitrate(&mut self, cap: Option<u64>) -> Result<()> {
         if self.camera_bitrate_cap == cap {
             return Ok(());
         }
+        let previous = self.camera_bitrate_cap;
         self.camera_bitrate_cap = cap;
         if let Some(limits) = self
             .camera
@@ -858,7 +934,10 @@ impl LocalVideo {
             .as_ref()
             .map(|requested| requested.limits.clone())
         {
-            let _ = self.apply_send_limit(SendSource::Camera, &limits)?;
+            if let Err(error) = self.apply_send_limit(SendSource::Camera, &limits) {
+                self.camera_bitrate_cap = previous;
+                return Err(error);
+            }
             return Ok(());
         }
         let Some(sender) = self
@@ -869,15 +948,16 @@ impl LocalVideo {
         };
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
-            encoding.max_bitrate = match (encoding.max_bitrate, cap) {
-                (Some(max), Some(cap)) => Some(max.min(cap)),
-                (None, Some(cap)) => Some(cap),
-                (max, None) => max,
-            };
+            encoding.max_bitrate = cap;
         }
-        sender
+        if let Err(error) = sender
             .set_parameters(parameters)
             .map_err(|error| Error::Webrtc(error.to_string()))
+        {
+            self.camera_bitrate_cap = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(crate) fn set_sender_active(sender: &RtpSender, active: bool) -> Result<()> {
@@ -948,6 +1028,23 @@ impl LocalVideo {
         }
     }
 
+    // Quality changes and hold/resume can reopen capture before the user
+    // chooses another camera. Keep the preview binding across those opens.
+    pub(crate) fn bind_preview_camera(&mut self, binding: CameraBinding) {
+        self.preview_binding = Some(binding);
+    }
+
+    pub(crate) fn release_preview_camera(&mut self) {
+        self.preview_binding = None;
+    }
+
+    fn camera_selection(&self, choice: &DeviceChoice) -> CameraSelection {
+        match &self.preview_binding {
+            Some(binding) => CameraSelection::Bound(binding.clone()),
+            None => choice.into(),
+        }
+    }
+
     pub fn preview_camera(&mut self, choice: &DeviceChoice) -> Result<()> {
         if !self.is_available() {
             return Err(Error::Webrtc("video is switched off".into()));
@@ -970,7 +1067,11 @@ impl LocalVideo {
             self.camera.capture = Some(self.capture_camera(choice)?);
         }
         let lines = self.lines.as_ref().expect("checked above");
-        Self::begin_sending_on(&lines.camera, &self.camera.track)?;
+        Self::begin_sending_on(
+            &lines.camera,
+            &self.camera.track,
+            self.camera_cap_for_begin(),
+        )?;
         self.camera_preview = false;
         self.record_refreshed_send_limits();
         Ok(())
@@ -1024,6 +1125,7 @@ impl LocalVideo {
         }
         let saved_missing = camera_present_or_default(&cameras, wanted) != *wanted;
         self.camera_checked(wanted.clone(), Arc::default())(CameraCheck {
+            capture_key: None,
             saved_missing,
             cameras,
         });
@@ -1043,22 +1145,27 @@ impl LocalVideo {
         let timeline = self.timeline.clone();
         let reported = self.missing_camera_reported.clone();
         let updates = self.updates.clone();
+        let hub = self.hub.clone();
+        let generation = hub.camera_generation();
         move |check| {
-            if let Ok(mut target) = target.lock() {
-                *target = Some(if check.saved_missing {
-                    DeviceChoice::SystemDefault
-                } else {
-                    choice.clone()
-                });
-            }
-            record_missing_camera(timeline.as_ref(), &reported, &choice, check.saved_missing);
-            if !check.cameras.is_empty() {
-                let _ = updates.send(CallUpdate::Cameras(check.cameras));
-            }
+            hub.publish_camera_check(generation, check.capture_key, || {
+                if let Ok(mut target) = target.lock() {
+                    *target = Some(if check.saved_missing {
+                        DeviceChoice::SystemDefault
+                    } else {
+                        choice.clone()
+                    });
+                }
+                record_missing_camera(timeline.as_ref(), &reported, &choice, check.saved_missing);
+                if !check.cameras.is_empty() {
+                    let _ = updates.send(CallUpdate::Cameras(check.cameras));
+                }
+            });
         }
     }
 
     fn capture_camera(&mut self, choice: &DeviceChoice) -> Result<Capture> {
+        self.hub.reset_camera_key();
         self.camera_target = Arc::default();
         let mut sink = self.camera_sink();
         Ok(match self.mode {
@@ -1072,7 +1179,7 @@ impl LocalVideo {
                 let failed = self.camera_failure();
                 let checked = self.camera_checked(choice.clone(), self.camera_target.clone());
                 start_camera(
-                    choice,
+                    self.camera_selection(choice),
                     self.quality,
                     self.blur.clone(),
                     self.camera_stats.clone(),
@@ -1131,7 +1238,11 @@ impl LocalVideo {
         self.camera_preview = preview;
         if !preview {
             if let Some(lines) = self.lines.as_ref() {
-                Self::begin_sending_on(&lines.camera, &self.camera.track)?;
+                Self::begin_sending_on(
+                    &lines.camera,
+                    &self.camera.track,
+                    self.camera_cap_for_begin(),
+                )?;
             }
         }
         Ok(())
@@ -1141,11 +1252,11 @@ impl LocalVideo {
         self.camera_generation.fetch_add(1, Ordering::SeqCst);
         self.camera_preview = false;
         self.camera.capture = None;
+        self.hub.reset_camera_key();
         self.blur.set_cutout(None);
         if let Some(lines) = &self.lines {
             let _ = Self::set_active(&lines.camera.sender(), false);
         }
-        self.hub.forget(&VideoKey::LocalCamera);
     }
 
     pub fn accept_portal(&mut self, generation: u64) -> bool {
@@ -1377,10 +1488,12 @@ mod tests {
         }];
         let target = Arc::default();
         video.camera_checked(gone.clone(), Arc::clone(&target))(CameraCheck {
+            capture_key: Some(cameras[0].key.clone()),
             saved_missing: true,
             cameras: cameras.clone(),
         });
         assert_eq!(*target.lock().unwrap(), Some(DeviceChoice::SystemDefault));
+        assert_eq!(video.hub.camera_key(), Some(cameras[0].key.clone()));
         let mut sent = Vec::new();
         while let Ok(update) = receiver.try_recv() {
             if let CallUpdate::Cameras(list) = update {
@@ -1390,6 +1503,7 @@ mod tests {
         assert_eq!(sent, [cameras.clone()]);
         let present = DeviceChoice::Device("0x8020000005ac8514".into());
         video.camera_checked(present.clone(), Arc::clone(&target))(CameraCheck {
+            capture_key: Some(cameras[0].key.clone()),
             saved_missing: false,
             cameras: cameras.clone(),
         });
@@ -1405,10 +1519,17 @@ mod tests {
         assert_eq!(sent, [cameras]);
         // An empty list says nothing about the cameras and is not sent.
         video.camera_checked(present, Arc::clone(&target))(CameraCheck {
+            capture_key: None,
             saved_missing: false,
             cameras: Vec::new(),
         });
         assert!(receiver.try_recv().is_err(), "an empty list is not sent");
+        assert_eq!(
+            video.hub.camera_key().as_deref(),
+            Some("0x8020000005ac8514")
+        );
+        video.stop_camera();
+        assert_eq!(video.hub.camera_key(), None);
     }
 
     #[tokio::test]
@@ -1586,6 +1707,89 @@ mod tests {
             "a capture without a Stop button must not keep running"
         );
         peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_quality_restart_keeps_the_previews_default_until_an_explicit_pick() {
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        let binding = CameraBinding::for_capture("first-default".into()).unwrap();
+        video.bind_preview_camera(binding.clone());
+        let choice = DeviceChoice::SystemDefault;
+        video.preview_camera(&choice).unwrap();
+        video.refresh_camera_capture(&choice).unwrap();
+        assert_eq!(
+            video.camera_selection(&choice),
+            CameraSelection::Bound(binding)
+        );
+        video.release_preview_camera();
+        assert_eq!(
+            video.camera_selection(&choice),
+            CameraSelection::Saved(choice)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retired_sink_cannot_repopulate_the_replacement_self_view() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let hub = VideoHub::new(sender.clone());
+        let video = LocalVideo::new(
+            &crate::devices::shared_factory(),
+            VideoMode::Pattern,
+            hub.clone(),
+            sender,
+        );
+        let mut retired = video.camera_sink();
+        hub.reset_camera_key();
+        retired.push(I420Buffer::new(16, 16));
+        assert!(hub.drain().is_empty());
+        video.camera_sink().push(I420Buffer::new(16, 16));
+        assert_eq!(hub.drain()[0].0, VideoKey::LocalCamera);
+    }
+
+    #[tokio::test]
+    async fn a_late_camera_check_cannot_replace_or_revive_the_live_key() {
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        let choice = DeviceChoice::SystemDefault;
+        let check = |key: &str| CameraCheck {
+            capture_key: Some(key.into()),
+            saved_missing: false,
+            cameras: vec![CameraDevice {
+                key: key.into(),
+                name: "Camera".into(),
+            }],
+        };
+        video.preview_camera(&choice).unwrap();
+        let old = video.camera_checked(choice.clone(), Arc::default());
+        video.refresh_camera_capture(&choice).unwrap();
+        video.camera_checked(choice.clone(), Arc::default())(check("new"));
+        old(check("old"));
+        assert_eq!(video.hub.camera_key().as_deref(), Some("new"));
+
+        video.refresh_camera_capture(&choice).unwrap();
+        let stopped = video.camera_checked(choice, Arc::default());
+        video.stop_camera();
+        stopped(check("stopped"));
+        assert_eq!(video.hub.camera_key(), None);
+        let menus: Vec<_> = std::iter::from_fn(|| receiver.try_recv().ok())
+            .filter_map(|update| match update {
+                CallUpdate::Cameras(list) => Some(list[0].key.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(menus, ["new"]);
     }
 
     #[tokio::test]
@@ -1874,6 +2078,111 @@ mod tests {
         assert_share_sender(&share_portal, &share_track_id, 10.0);
 
         video.stop_share();
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn camera_bitrate_cap_raises_and_clears_without_mixer_limits() {
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let camera = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["camera".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("camera transceiver");
+        let (updates, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .set_lines(VideoLines {
+                camera: camera.clone(),
+                share: None,
+            })
+            .expect("set lines");
+        video
+            .start_camera(&DeviceChoice::SystemDefault)
+            .expect("start camera");
+
+        video
+            .cap_camera_bitrate(Some(500_000))
+            .expect("initial cap");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(500_000)
+        );
+
+        video
+            .cap_camera_bitrate(Some(700_000))
+            .expect("raise cap during recovery");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(700_000)
+        );
+
+        video.cap_camera_bitrate(None).expect("clear cap");
+        assert_eq!(camera.sender().parameters().encodings[0].max_bitrate, None);
+
+        // Clearing the cap while the camera is stopped takes effect when the camera restarts.
+        video
+            .cap_camera_bitrate(Some(450_000))
+            .expect("cap before stop");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(450_000)
+        );
+        video.stop_camera();
+        video
+            .cap_camera_bitrate(None)
+            .expect("clear cap while camera off");
+        video
+            .start_camera(&DeviceChoice::SystemDefault)
+            .expect("restart camera after clearing cap");
+        assert_eq!(camera.sender().parameters().encodings[0].max_bitrate, None);
+
+        // With an explicit mixer limit, clearing the governor cap restores the mixer limit.
+        video
+            .apply_send_limit(
+                SendSource::Camera,
+                &[SendLimit {
+                    max_bitrate: Some(1_200_000),
+                    ..SendLimit::default()
+                }],
+            )
+            .expect("apply mixer limit");
+        video
+            .cap_camera_bitrate(Some(500_000))
+            .expect("cap below mixer limit");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(500_000)
+        );
+        video
+            .cap_camera_bitrate(Some(800_000))
+            .expect("raise cap below mixer limit");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(800_000)
+        );
+        video
+            .cap_camera_bitrate(None)
+            .expect("clear cap restores mixer limit");
+        assert_eq!(
+            camera.sender().parameters().encodings[0].max_bitrate,
+            Some(1_200_000)
+        );
+
+        video.stop_camera();
         peer.close();
     }
 }

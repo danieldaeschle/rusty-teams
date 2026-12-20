@@ -77,6 +77,7 @@ std::unique_ptr<AudioProcessingModule> create_apm(
 std::unique_ptr<AudioProcessingModule> create_gain_apm(bool adaptive,
                                                        float initial_gain_db,
                                                        float fixed_gain_db,
-                                                       float max_gain_change_db_per_second);
+                                                       float max_gain_change_db_per_second,
+                                                       float max_output_noise_level_dbfs);
 
 }  // namespace livekit_ffi

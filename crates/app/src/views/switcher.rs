@@ -818,7 +818,10 @@ impl Render for Switcher {
                                             .truncate()
                                             .text_size(px(12.))
                                             .text_color(theme::text_muted())
-                                            .child(format!("in {}", message.conversation)),
+                                            .child(tr_with(
+                                                "switcher.message_in_conversation",
+                                                &[("conversation", &message.conversation)],
+                                            )),
                                     )
                                     .child(div().flex_1())
                                     .child(

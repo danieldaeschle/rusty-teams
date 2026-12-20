@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -586,7 +587,7 @@ fn marker_frame(row_group: SharedString) -> Div {
 }
 
 fn detail_text(text: String) -> Div {
-    div().truncate().child(text)
+    div().truncate().child(emoji_text(text))
 }
 
 struct ReactionImages<'a> {
@@ -676,7 +677,14 @@ fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
 fn headline(entry: &Entry, sidebar: &Sidebar, resolved_names: &HashMap<String, String>) -> String {
     let actor = entry
         .latest_actor()
-        .map(|actor| actor.display_name(resolved_names).to_owned())
+        .map(|actor| {
+            let name = actor.display_name(resolved_names);
+            if name == crate::reaction_model::UNKNOWN_REACTOR {
+                tr("common.unknown")
+            } else {
+                name.to_owned()
+            }
+        })
         .unwrap_or_default();
     let names = if entry.count > 1 && matches!(entry.kind, Kind::Reaction | Kind::Reply) {
         format!("{actor} +{}", entry.count - 1)
@@ -737,16 +745,15 @@ where
     Zone::Offset: std::fmt::Display,
 {
     let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
-    let clock = crate::format::clock_format();
     let dated = |time: &DateTime<Zone>| {
         format!(
             "{}, {}",
             crate::format::day_month_label(time.date_naive()),
-            time.format(clock)
+            crate::format::clock_label(time)
         )
     };
     let end_text = if end.date_naive() == start.date_naive() {
-        end.format(clock).to_string()
+        crate::format::clock_label(&end)
     } else {
         dated(&end)
     };

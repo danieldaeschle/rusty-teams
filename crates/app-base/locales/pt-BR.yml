@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Português (Brasil)
 common:
+  copied: Copiado
   cancel: Cancelar
   save: Salvar
   upload: Carregar
@@ -222,6 +223,15 @@ settings:
     behavior_never: Nunca traduzir
     never_translate: Nunca traduzir mensagens nestes idiomas
   notifications:
+    weekly_pause: "Pausa semanal"
+    pause_detail: "Pausar notificações neste dispositivo nos horários locais selecionados."
+    pause_days: "Dias em que a pausa começa"
+    pause_start: "Hora de início"
+    pause_end: "Hora de término"
+    next_day: "Termina no dia seguinte"
+    scheduled_now: "Pausa agendada ativa"
+    end_manual: "Encerrar pausa manual"
+    schedule_error: "Não foi possível salvar a pausa semanal."
     flash_taskbar: Piscar a barra de tarefas ao receber notificações
     flash_taskbar_detail: "Em novas mensagens, até você abrir a janela"
     play_sounds: Reproduzir sons com notificações
@@ -282,8 +292,10 @@ settings:
 rail:
   activity: Atividade
   chat: Chat
+  chat_short: Chat
   teams: Equipes
   calendar: Calendário
+  calendar_short: Calendário
   calls: Chamadas
   agents: Agentes
   shortcut_activity: Abrir Atividade
@@ -334,6 +346,7 @@ quit:
   always_ask: Sempre perguntar antes de sair
   hang_up_and_quit: Desligar e sair
 tray:
+  back_to_meeting: Voltar à reunião
   open: Abrir
   quit: Sair
   do_not_disturb: Não perturbe
@@ -490,6 +503,7 @@ calls:
     audio_off_meeting: O áudio está desativado para esta reunião
     no_camera: Nenhuma câmera encontrada
     sharing_when_connected: O compartilhamento começa quando a chamada estiver conectada
+    no_share_sources: Não há telas ou janelas disponíveis para compartilhar
     no_windows: Nenhuma janela encontrada
     lobby_waiting: Aguardando na sala de espera...
     include_computer_sound: Incluir som do computador
@@ -728,6 +742,7 @@ auth:
     checking: Verificando…
 shell:
   settings_and_more: Configurações e mais
+  show_apps: Mostrar aplicativos
 status_menu:
   guest_org: "%{name} (Convidado)"
   view_account: Ver conta
@@ -850,3 +865,7 @@ text_viewer:
   open_in_browser: Abrir no navegador
   cant_preview: Não é possível visualizar este arquivo.
   failed: "Não foi possível carregar o arquivo: %{detail}"
+shared_tab:
+  copy_links: "Copiar links (%{count})"
+attachments:
+  files_external: Não é possível enviar arquivos em chats com pessoas de fora da sua organização.

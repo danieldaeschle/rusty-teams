@@ -863,7 +863,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if matches!(result, Ok(Ok(Delivered::WithoutBanner))) {
-            self.notice = Some(POSTED_WITHOUT_BANNER.to_owned());
+            self.notice = Some(tr("conversation.notice.posted_without_banner"));
         }
         if let Ok(Ok(Delivered::Complete {
             message_id: Some(message_id),
@@ -1091,6 +1091,26 @@ mod tests {
         assert!(html.contains("original"));
         assert!(html.contains("<p>after</p>"));
         assert!(!html.contains("<attachment"));
+    }
+
+    #[test]
+    fn an_edited_personal_message_keeps_its_video_clip_once() {
+        let clip = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-clip/views/video";
+        let video = format!(
+            r#"<video src="{clip}" itemscope="" itemtype="http://schema.skype.com/AMSVideo"></video>"#
+        );
+        let mut record = store::MessageRecord {
+            body_html: format!("<p>before</p><p>{video}</p>"),
+            ..Default::default()
+        };
+        for text in ["<p>after</p>", "<p>again</p>"] {
+            let (html, quoted) = personal_edit_html(&teams_core::edit_preserved(&record), text);
+            assert_eq!(quoted, None);
+            record.body_html = html;
+            assert!(record.body_html.starts_with(text));
+            assert_eq!(record.body_html.matches(clip).count(), 1);
+            assert_eq!(record.body_html.matches("<video").count(), 1);
+        }
     }
 
     /// The conversation that sent it is gone: the reply still clears or fails the row, so it does

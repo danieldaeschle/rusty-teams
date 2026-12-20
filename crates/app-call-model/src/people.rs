@@ -11,6 +11,7 @@ pub struct PersonRow {
     pub user_id: Option<String>,
     pub own: bool,
     pub label: Option<&'static str>,
+    pub on_hold: bool,
     pub muted: bool,
     pub mic_blocked: bool,
     pub camera_on: bool,
@@ -64,6 +65,7 @@ fn tile_row(model: &CallModel, tile: &Tile, role: Option<MeetingRole>) -> Person
         user_id: tile.user_id.clone(),
         own: false,
         label: role.map(role_label),
+        on_hold: tile.on_hold,
         muted: tile.muted,
         mic_blocked: attendee && !model.attendee_allowed(&tile.mri, Modality::Mic),
         camera_on: tile.has_video,
@@ -81,6 +83,7 @@ fn own_row(model: &CallModel, role: Option<MeetingRole>) -> Option<PersonRow> {
         user_id: None,
         own: true,
         label: role.map(role_label),
+        on_hold: false,
         muted: model.muted,
         mic_blocked: false,
         camera_on: model.camera_on,
@@ -91,7 +94,7 @@ fn own_row(model: &CallModel, role: Option<MeetingRole>) -> Option<PersonRow> {
 }
 
 fn by_name(rows: &mut [PersonRow]) {
-    rows.sort_by_key(|row| (!row.own, row.name.to_lowercase()));
+    rows.sort_by_cached_key(|row| (!row.own, store::name_sort_key(&row.name)));
 }
 
 pub fn people_sections(model: &CallModel) -> PeopleSections {
@@ -213,6 +216,33 @@ mod tests {
 
     fn titles(sections: &PeopleSections) -> Vec<&'static str> {
         sections.groups.iter().map(|group| group.title).collect()
+    }
+
+    #[test]
+    fn remote_hold_updates_gallery_and_people_without_holding_the_meeting() {
+        let mut guest = entry("guest", "Ana", Some(MeetingRole::Attendee));
+        let mut model = meeting(vec![guest.clone()]);
+        model.apply(CallUpdate::Speakers(vec![guest.mri.clone()]));
+        assert!(model.tile_speaking(&model.tiles[0]));
+        for held in [true, false] {
+            guest.on_hold = held;
+            model.apply(CallUpdate::Roster(vec![guest.clone()]));
+            let tile = model.visible_tiles()[0];
+            assert_eq!(tile.state, TileState::Present);
+            assert_eq!(model.tile_caption(tile), held.then_some("On hold"));
+            assert_eq!(model.tile_speaking(tile), !held);
+            assert_eq!(model.hold, calling::HoldState::Active);
+            let sections = people_sections(&model);
+            assert_eq!(sections.count, 2);
+            let row = sections
+                .groups
+                .iter()
+                .flat_map(|group| &group.rows)
+                .find(|row| row.mri == guest.mri)
+                .unwrap();
+            assert_eq!(row.on_hold, held);
+            assert!(!row.muted);
+        }
     }
 
     fn names(group: &PeopleGroup) -> Vec<&str> {

@@ -31,10 +31,11 @@ mod format_menus;
 pub(crate) mod plus_menu;
 mod post;
 mod rewrite;
+pub use post::SUBJECT_PLACEHOLDER;
+#[cfg(test)]
 pub use post::{
     POST_ANNOUNCEMENT_TAG, POST_ANNOUNCEMENT_TOGGLE_TAG, POST_AUDIENCE_TAG, POST_CARD_DIVIDER_TAG,
     POST_CARD_FOOTER_TAG, POST_CARD_HEADER_TAG, POST_CARD_SEND_TAG, POST_CARD_SUBJECT_TAG,
-    SUBJECT_PLACEHOLDER,
 };
 mod rule;
 mod schedule;
@@ -50,6 +51,7 @@ mod tests;
 mod toolbar;
 mod upload;
 use history::step_kind;
+#[cfg(test)]
 pub use mentions::active_mention;
 use upload::{image_id, image_token};
 
@@ -63,6 +65,7 @@ use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::i18n::tr;
 pub use crate::outgoing::{EditPreview, Outgoing, ReplyPreview};
+#[cfg(test)]
 use crate::remote_image::RemoteImage;
 use crate::theme;
 use crate::typing::OutgoingTyping;
@@ -210,6 +213,7 @@ pub struct Composer {
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
+    composed_text: Option<SharedString>,
     lookup: Option<Task<()>>,
     emoji_popup: Option<EmojiPopup>,
     emoji_dismissed_at: Option<usize>,
@@ -239,6 +243,7 @@ pub struct Composer {
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
     composer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    extra_input_width: Rc<Cell<Pixels>>,
     tray: AttachmentTray,
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
@@ -329,6 +334,7 @@ impl Composer {
         let observer = cx.observe_in(&input, window, |this, _, window, cx| {
             this.track_spelling_input(cx);
             this.redirect_caret_from_table(window, cx);
+            this.follow_composition(window, cx);
             cx.notify();
         });
         let image_observer = cx.observe(&app, |this, _, cx| {
@@ -367,6 +373,7 @@ impl Composer {
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
+            composed_text: None,
             lookup: None,
             emoji_popup: None,
             emoji_dismissed_at: None,
@@ -398,6 +405,7 @@ impl Composer {
             mouse_selecting: false,
             link_editor: None,
             composer_bounds: Rc::new(Cell::new(None)),
+            extra_input_width: Rc::new(Cell::new(px(0.))),
             tray: AttachmentTray::default(),
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
@@ -725,6 +733,7 @@ impl Composer {
             state.set_selected_range(end..end, cx);
         });
         self.previous_value = draft.text().to_owned();
+        self.composed_text = None;
         self.draft = draft;
         self.pending_shortcode = None;
         self.code_language_menu = None;
@@ -1334,6 +1343,10 @@ impl Composer {
         if self.scheduling.is_some() && self.scheduling_for == self.conversation_id {
             return;
         }
+        if self.files_refused(cx) && self.drop_refused_files(cx) {
+            cx.notify();
+            return;
+        }
         let was_editing = self.editing.is_some();
         let Some(outgoing) = self.outgoing(cx) else {
             return;
@@ -1492,6 +1505,27 @@ impl Composer {
         input.update(cx, |state, cx| {
             state.marked_text_range(window, cx).is_some()
         })
+    }
+
+    /// Marked IME text (Vietnamese Telex, Japanese, ...) changes the input without
+    /// `InputEvent::Change`, which only comes once the word is committed. The input also
+    /// notifies on every caret blink, so only new text counts.
+    fn follow_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let marked = self.input.update(cx, |state, cx| {
+            state
+                .marked_text_range(window, cx)
+                .is_some()
+                .then(|| state.value())
+        });
+        let changed = match (&self.composed_text, &marked) {
+            (None, None) => return,
+            (Some(before), None) => *before != self.input.read(cx).value(),
+            (before, Some(_)) => *before != marked,
+        };
+        self.composed_text = marked;
+        if changed {
+            self.update_mention(cx);
+        }
     }
 
     fn render_emoji_popup(

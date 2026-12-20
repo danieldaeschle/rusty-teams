@@ -32,7 +32,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-use crate::i18n::tr_with;
+use crate::i18n::{tr, tr_with};
 #[cfg(test)]
 use arboard as _;
 
@@ -160,7 +160,15 @@ impl Composer {
         self.previous_value = self.input.read(cx).value().to_string();
     }
     pub(super) fn destination(&self, cx: &App) -> Destination {
-        Destination::of(self.conversation_id.as_deref(), &self.app.read(cx).store)
+        match Destination::of(self.conversation_id.as_deref(), &self.app.read(cx).store) {
+            Destination::Chat if self.files_refused(cx) => Destination::ExternalChat,
+            destination => destination,
+        }
+    }
+    pub(super) fn files_refused(&self, cx: &App) -> bool {
+        self.conversation_id
+            .as_deref()
+            .is_some_and(|chat_id| self.app.read(cx).chat_has_external_member(chat_id))
     }
     pub(super) fn cancel_uploads(&mut self) {
         for (_, handle) in self.uploads.drain() {
@@ -591,8 +599,16 @@ impl Composer {
         self.schedule_draft_save(cx);
         cx.notify();
     }
-    pub(super) fn retry_attachment(&mut self, id: u64, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(job) = self.tray.retry(id) {
+    pub(super) fn retry_attachment(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.files_refused(cx) {
+            self.remove_attachment(id, window, cx);
+            self.tray.set_notice(tr(super::attach_menu::FILES_EXTERNAL));
+        } else if let Some(job) = self.tray.retry(id) {
             self.start_upload(job, cx);
         }
         cx.notify();

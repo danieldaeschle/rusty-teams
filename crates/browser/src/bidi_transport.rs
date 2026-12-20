@@ -21,12 +21,16 @@ const ENDPOINT_NAME: &str = "WebDriver BiDi";
 
 static NEXT_CHANNEL: AtomicU64 = AtomicU64::new(1);
 
-/// The transport that fits the browser: BiDi for Firefox, the CDP endpoint otherwise.
+/// The transport that fits the browser: BiDi for Firefox, the debugging pipe for a Chromium
+/// started on one, the CDP endpoint on its port otherwise.
 pub fn session_transport(browser: &Browser, endpoint: &str) -> Arc<dyn Transport> {
-    match browser.bidi() {
-        Some(bidi) => Arc::new(BidiTransport::new(bidi.clone())),
-        None => Arc::new(session::CdpTransport::new(endpoint)),
+    if let Some(bidi) = browser.bidi() {
+        return Arc::new(BidiTransport::new(bidi.clone()));
     }
+    if browser.config().uses_pipe() {
+        return Arc::new(crate::pipe_transport::PipeTransport::new(browser.clone()));
+    }
+    Arc::new(session::CdpTransport::new(endpoint))
 }
 
 pub struct BidiTransport {
@@ -156,9 +160,12 @@ async fn serve(
     loop {
         tokio::select! {
             command = commands.recv(), if commands_open => match command {
-                Some(command) => {
+                Some(mut command) => {
                     let (bidi, context, state) = (bidi.clone(), context.clone(), state.clone());
                     tokio::spawn(async move {
+                        if !command.begin_dispatch() {
+                            return;
+                        }
                         let outcome =
                             translate(&bidi, &context, &state, &command.method, &command.params).await;
                         command.respond(outcome);

@@ -1839,6 +1839,16 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn activate(&self) {
+        let state = self.borrow();
+        // A token handed over from a launch (a second instance started from the dock) is
+        // the compositor's own: using it activates the window and ends the launch's busy cursor.
+        if let Some(activation) = &state.globals.activation
+            && let Some(token) = super::client::take_handed_activation_token()
+        {
+            activation.activate(token, &state.surface);
+            return;
+        }
+        drop(state);
         // Try to request an activation token. Even though the activation is likely going to be rejected,
         // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
         let state = self.borrow();
