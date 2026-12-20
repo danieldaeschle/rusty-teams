@@ -781,6 +781,8 @@ calls:
     err_other_outlook_rsvp: "읽기 전용 Outlook 일정에서는 참석 여부를 회신할 수 없습니다"
     err_cancelled: "요청이 취소되었습니다."
     partial_create: "모임 링크는 준비되었지만 %{calendars} 일정에 기록하지 못했습니다: %{url}"
+    caldav_save_only: "모임은 저장되었지만 이 CalDAV 일정은 초대를 보낼 수 없습니다: %{url}"
+    invites_unsent: "모임은 저장되었지만 초대가 전송되지 않았습니다: %{url}"
     repeat_never: "반복되지 않음"
     repeat_daily: "매일"
     repeat_weekdays: "평일"
@@ -2478,6 +2480,7 @@ message_row:
   send_now: "지금 보내기"
 new_chat:
   group_name_placeholder: "그룹 이름(선택 사항)"
+  invite_email: "%{email} 초대"
   name: "이름"
   new_group: "나와 %{count}명이 참여하는 새 그룹 채팅"
   no_messages: "아직 메시지가 없습니다. 인사를 나눠보세요."

@@ -781,6 +781,8 @@ calls:
     err_other_outlook_rsvp: Salt okunur Outlook takvimleri yanıt veremez
     err_cancelled: İstek iptal edildi.
     partial_create: "Toplantı bağlantısı hazır, ancak %{calendars} takvimine yazılamadı: %{url}"
+    caldav_save_only: "Toplantı kaydedildi, ancak bu CalDAV takvimi davet gönderemiyor: %{url}"
+    invites_unsent: "Toplantı kaydedildi, ancak davetler gönderilmedi: %{url}"
     repeat_never: Yinelenmez
     repeat_daily: Her gün
     repeat_weekdays: Hafta içi her gün
@@ -2478,6 +2480,7 @@ message_row:
   send_now: Şimdi gönder
 new_chat:
   group_name_placeholder: Grup adı (isteğe bağlı)
+  invite_email: "%{email} adresini davet et"
   name: Ad
   new_group: Siz ve %{count} kişiyle yeni grup sohbeti
   no_messages: Henüz ileti yok. Merhaba deyin.

@@ -775,6 +775,8 @@ calls:
     err_other_outlook_rsvp: "Impossible de répondre aux invitations dans les calendriers Outlook en lecture seule"
     err_cancelled: "La requête a été annulée."
     partial_create: "Lien de réunion prêt, mais l'écriture dans le calendrier a échoué pour %{calendars} : %{url}"
+    caldav_save_only: "Réunion enregistrée, mais ce calendrier CalDAV ne peut pas envoyer d'invitations : %{url}"
+    invites_unsent: "Réunion enregistrée, mais les invitations n'ont pas été envoyées : %{url}"
     repeat_never: "Ne se répète pas"
     repeat_daily: "Tous les jours"
     repeat_weekdays: "Jours ouvrés"
@@ -2478,6 +2480,7 @@ message_row:
   send_now: "Envoyer maintenant"
 new_chat:
   group_name_placeholder: "Nom du groupe (facultatif)"
+  invite_email: "Inviter %{email}"
   name: "Nom"
   new_group: "Nouvelle conversation de groupe avec vous et %{count} personnes"
   no_messages: "Aucun message pour l'instant. Dites bonjour."

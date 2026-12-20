@@ -781,6 +781,8 @@ calls:
     err_other_outlook_rsvp: "Schreibgeschützte Outlook-Kalender können keine Antwort senden"
     err_cancelled: "Die Anfrage wurde abgebrochen."
     partial_create: "Besprechungslink bereit, aber das Schreiben in den Kalender ist fehlgeschlagen für %{calendars}: %{url}"
+    caldav_save_only: "Besprechung gespeichert, aber dieser CalDAV-Kalender kann keine Einladungen senden: %{url}"
+    invites_unsent: "Besprechung gespeichert, aber die Einladungen wurden nicht gesendet: %{url}"
     repeat_never: "Wird nicht wiederholt"
     repeat_daily: "Täglich"
     repeat_weekdays: "Werktags"
@@ -2478,6 +2480,7 @@ message_row:
   send_now: "Jetzt senden"
 new_chat:
   group_name_placeholder: "Gruppenname (optional)"
+  invite_email: "%{email} einladen"
   name: "Name"
   new_group: "Neuer Gruppenchat mit Ihnen und %{count} Personen"
   no_messages: "Noch keine Nachrichten. Sag Hallo."

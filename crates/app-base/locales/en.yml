@@ -781,6 +781,8 @@ calls:
     err_other_outlook_rsvp: "Read-only Outlook calendars cannot RSVP"
     err_cancelled: "The request was cancelled."
     partial_create: "Meeting link ready, but calendar write failed for %{calendars}: %{url}"
+    caldav_save_only: "Meeting saved, but this CalDAV calendar cannot send invitations: %{url}"
+    invites_unsent: "Meeting saved, but invitations were not sent: %{url}"
     repeat_never: "Does not repeat"
     repeat_daily: "Daily"
     repeat_weekdays: "Weekdays"
@@ -2478,6 +2480,7 @@ message_row:
   send_now: "Send now"
 new_chat:
   group_name_placeholder: "Group name (optional)"
+  invite_email: "Invite %{email}"
   name: "Name"
   new_group: "New group chat with you and %{count} people"
   no_messages: "No messages yet. Say hi."
