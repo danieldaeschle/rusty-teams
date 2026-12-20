@@ -5,6 +5,8 @@ pub mod hooks;
 pub mod link_menu;
 mod link_tooltip;
 #[cfg(test)]
+mod rtl_input_tests;
+#[cfg(test)]
 mod rtl_tests;
 mod selectable;
 pub(crate) mod syntax;

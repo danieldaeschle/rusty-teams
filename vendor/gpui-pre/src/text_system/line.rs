@@ -1,7 +1,7 @@
 use crate::{
-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
-    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
-    WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams,
+    ReorderedLine, Result, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window,
+    WrapBoundary, WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
@@ -87,6 +87,13 @@ impl ShapedLine {
     /// incrementally advancing a "pen" when painting multiple fragments on the same row.
     pub fn width(&self) -> Pixels {
         self.layout.width
+    }
+
+    /// Caret positions and selection of a line with right-to-left text. `None` for a line that
+    /// is read from left to right: there [`LineLayout::x_for_index`] and
+    /// [`LineLayout::closest_index_for_x`] hold.
+    pub fn reordered(&self) -> Option<ReorderedLine> {
+        ReorderedLine::new(&self.layout, &self.text)
     }
 
     /// Override the len, useful if you're rendering text a

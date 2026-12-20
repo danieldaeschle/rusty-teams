@@ -1400,13 +1400,78 @@ impl LineLayout {
 
         for (i, line) in self.wrapped_lines.iter().enumerate() {
             let line_indent = self.line_indent(i);
-            if x <= line_indent + line.width {
+            // Right of the last row is the start of a right-to-left text, not its end.
+            let is_last = i + 1 == self.wrapped_lines.len();
+            if x <= line_indent + line.width || is_last && line.starts_right() {
                 return acc_len + line.closest_index_for_x(x - line_indent);
             }
             acc_len += line.len;
         }
 
         acc_len
+    }
+
+    /// Whether one of the visual rows holds right-to-left text.
+    pub(crate) fn is_reordered(&self) -> bool {
+        self.wrapped_lines.iter().any(InputLine::is_reordered)
+    }
+
+    /// The next caret place to the right or left of `offset`, as the line is drawn. Past the
+    /// edge of a visual row it is the near end of the row that comes next on that side.
+    pub(crate) fn caret_beside(
+        &self,
+        offset: usize,
+        line_end_affinity: bool,
+        to_right: bool,
+        reads_from_right: bool,
+    ) -> Option<usize> {
+        let mut row_start = 0;
+        let row = self.wrapped_lines.iter().position(|line| {
+            let row_end = row_start + line.len;
+            let is_here = offset < row_end || line_end_affinity && offset == row_end;
+            if !is_here {
+                row_start = row_end;
+            }
+            is_here
+        });
+        let (row, row_start) = match row {
+            Some(row) => (row, row_start),
+            None => {
+                let last = self.wrapped_lines.last()?;
+                (self.wrapped_lines.len() - 1, row_start - last.len)
+            }
+        };
+        let index = offset - row_start;
+        let from = (self.wrapped_lines[row].x_for_index(index), index);
+        let stops = self.caret_stops(row)?;
+        let beside = if to_right {
+            stops.iter().find(|stop| **stop > from)
+        } else {
+            stops.iter().rev().find(|stop| **stop < from)
+        };
+        if let Some((_, index)) = beside {
+            return Some(row_start + index);
+        }
+        let next_row = if to_right == reads_from_right {
+            row.checked_sub(1)?
+        } else {
+            row + 1
+        };
+        self.caret_at_edge(next_row, !to_right)
+    }
+
+    /// The outermost caret place of a visual row.
+    pub(crate) fn caret_at_edge(&self, row: usize, right: bool) -> Option<usize> {
+        let stops = self.caret_stops(row)?;
+        let (_, index) = if right { stops.last() } else { stops.first() }?;
+        let row_start: usize = self.wrapped_lines[..row].iter().map(|line| line.len).sum();
+        Some(row_start + index)
+    }
+
+    /// The end of a wrapped row is the start of the next one, so only the last row has it.
+    fn caret_stops(&self, row: usize) -> Option<Vec<(Pixels, usize)>> {
+        let is_last = row + 1 == self.wrapped_lines.len();
+        Some(self.wrapped_lines.get(row)?.caret_stops(is_last))
     }
 
     /// Resolve `pos` to the wrapped sub-line under it.

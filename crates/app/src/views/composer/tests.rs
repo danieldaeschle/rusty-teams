@@ -1878,6 +1878,21 @@ two https://c.d"
         );
     }
 
+    #[gpui_kit::test]
+    fn only_right_leaves_a_quote_at_the_end_of_english_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text(">quoted");
+        typist.press("left");
+        typist.press("right");
+        typist.type_text("!");
+        typist.press("right");
+        typist.type_text("after");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<blockquote>quoted!</blockquote>after"
+        );
+    }
+
     fn insert_table(typist: &mut Typist<'_>, rows: usize, columns: usize) {
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
