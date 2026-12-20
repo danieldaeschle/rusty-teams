@@ -49,19 +49,21 @@ pub(super) async fn promote_escalation(
     report: &mut CallReport,
 ) -> Result<DriveStep> {
     let possible = video_possible(s.remote_set, s.layout, s.negotiator.path());
+    // Whatever stopped the preview also turned the button off: drop the queued start.
+    s.start_camera_pending =
+        queued_camera_holds(s.start_camera_pending, s.local_video.camera_previewing());
+    let start_camera = camera_may_start(s.start_camera_pending, s.next.is_some(), possible);
     // A successful escalation clears deferred changes. On failure the direct peer still needs the stop.
     let another_offer_pending =
         s.next.is_some() || s.same_peer.is_some() || s.glare_resend.is_some();
-    if take_share_stop_retry(&mut s.deferred_changes, another_offer_pending)
+    if !start_camera
+        && take_share_stop_retry(&mut s.deferred_changes, another_offer_pending)
         && s.negotiator.path() == MediaPath::Direct
         && !s.local_video.sharing()
     {
         commands::offer_share_stop(s, timeline).await;
     }
-    // Whatever stopped the preview also turned the button off: drop the queued start.
-    s.start_camera_pending =
-        queued_camera_holds(s.start_camera_pending, s.local_video.camera_previewing());
-    if camera_may_start(s.start_camera_pending, s.next.is_some(), possible) {
+    if start_camera {
         s.start_camera_pending = false;
         control.defer(CallCommand::SetCamera(true));
     }
@@ -469,12 +471,13 @@ pub(super) async fn on_callback(
                     });
                 }
                 MediaAction::Escalate => {
-                    if s.same_peer
-                        .take_if(|offer| offer.change == Change::Share(false))
-                        .is_some()
+                    if !s.local_video.has_share_line()
+                        && s.same_peer
+                            .take_if(|offer| offer.change == Change::Share(false))
+                            .is_some()
                     {
-                        // Only the replacement offer should await an answer during the upgrade.
-                        // If it fails, the original direct peer still needs the stop.
+                        // The retry already retired the share line. Pause that retry during
+                        // the upgrade in case the original direct peer still needs it.
                         s.same_peer_deadline = None;
                         s.same_peer_grace_until = None;
                         s.negotiator.same_peer_offer_failed();
