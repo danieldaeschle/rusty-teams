@@ -9,6 +9,9 @@ mod recovery;
 #[cfg(test)]
 #[path = "tests/recovery_drive.rs"]
 mod recovery_drive;
+#[cfg(test)]
+#[path = "tests/screen_loopback.rs"]
+mod screen_loopback;
 mod setup;
 mod share_carry;
 mod signaling_loop;
