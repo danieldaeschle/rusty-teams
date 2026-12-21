@@ -12,7 +12,9 @@ superseded-by:
 
 ## Decision
 
-An answer is partial when it lists at most one active person while `totalParticipants` is higher, or when it was given to someone waiting in the lobby. An answer that lists other people is never partial because of the total, and a `MultiPartyEndpoint` push never is. A partial answer removes nobody it leaves out and keeps its sequence floor only for the people it lists (`snapshot_is_partial` and `floor_listed` in `crates/calling/src/roster.rs`).
+An answer is partial when it lists at most one active person while `totalParticipants` is higher, or when it was given to someone waiting in the lobby. An answer that lists other people is never partial because of the total, and a `MultiPartyEndpoint` push never is. A partial answer given in the meeting removes nobody it leaves out and keeps its sequence floor only for the people it lists (`snapshot_is_partial` and `floor_listed` in `crates/calling/src/roster.rs`). A newer complete answer applies to those people and moves their floor to its own sequence number (`lift_listed_floors`).
+
+An answer given while you wait in the lobby does not take that path. It keeps everyone already in the meeting, drops lobby guests it leaves out (remembering their version, so an older update does not bring them back) and records its sequence as the lobby floor (`waiting_sequence`).
 
 ## Consequences
 
