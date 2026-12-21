@@ -190,6 +190,11 @@ class MergeTests(unittest.TestCase):
         triage.merge_suggestion(decision, Suggestion("m", "Bug", missing=["steps"]), [], None, KNOWN, maintainer=True)
         self.assertEqual((decision.missing, decision.add), ([], []))
 
+    def test_no_public_request_on_a_possible_p0(self):
+        decision = triage.Decision()
+        triage.merge_suggestion(decision, Suggestion("m", "Bug", missing=["logs"], possible_p0=True), [], None, KNOWN)
+        self.assertEqual(decision.missing, [])
+
     def test_needs_info_set_by_a_maintainer_stays_theirs(self):
         decision = triage.Decision()
         triage.merge_suggestion(decision, Suggestion("m", "Bug", missing=["steps"]), [triage.LABEL_NEEDS_INFO], None, KNOWN)

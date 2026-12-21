@@ -38,6 +38,7 @@ jobs:
         if: github.event_name == 'issues' && github.event.action == 'opened'
         # Without the CLI the labels from the rules still go on, only the model suggestion is skipped.
         continue-on-error: true
+        timeout-minutes: 3
         run: npm install --global --ignore-scripts --no-fund --no-audit @github/copilot@1.0.129
 
       - name: Label

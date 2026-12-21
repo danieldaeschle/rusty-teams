@@ -426,7 +426,8 @@ def merge_suggestion(
     if priority and not any(label.startswith("priority: ") for label in current):
         add.append(f"priority: {priority}")
     # A needs-info label set by a maintainer stays theirs: a bot comment would let a later edit remove it.
-    own_request_possible = not maintainer and LABEL_NEEDS_INFO not in labels
+    # A possible security issue must not get a public request for logs or screenshots.
+    own_request_possible = not maintainer and LABEL_NEEDS_INFO not in labels and not suggestion.possible_p0
     if (decision.issue_type or current_type) == "Bug" and suggestion.missing and own_request_possible:
         decision.missing += [key for key in suggestion.missing if key not in decision.missing]
         add.append(LABEL_NEEDS_INFO)
@@ -649,16 +650,20 @@ def main() -> int:
         except Exception as error:  # noqa: BLE001 - the rule-based labels must still be applied
             print(f"::warning::model suggestion skipped: {type(error).__name__}")
             suggestion = None
+    p0_note_failed = False
     if suggestion and suggestion.possible_p0 and "priority: P0" not in labels:
-        # Before the labels: a failed comment fails the run, so a re-run asks again instead of keeping a silent P1.
-        github.request(
-            "POST", f"/issues/{number}/comments", {"body": p0_comment(repository, "priority: P1" in decision.add)}
-        )
+        try:
+            github.request(
+                "POST", f"/issues/{number}/comments", {"body": p0_comment(repository, "priority: P1" in decision.add)}
+            )
+        except Exception as error:  # noqa: BLE001 - the labels still go on; the failed run shows the missing note
+            print(f"::error::possible-P0 note not posted: {type(error).__name__}")
+            p0_note_failed = True
     apply(github, int(number), raw.get("node_id"), comments, decision)
     print_decision(int(number), decision)
     if suggestion:
         print(f"  model {suggestion.model}: {suggestion.reason}")
-    return 0
+    return 1 if p0_note_failed else 0
 
 
 if __name__ == "__main__":
