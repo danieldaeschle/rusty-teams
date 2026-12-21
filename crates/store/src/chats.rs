@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Row, params};
+use rusqlite::{Row, TransactionBehavior, params};
 
 use crate::error::Result;
 use crate::models::{ChatPreview, ChatRecord, MemberRecord};
@@ -27,8 +27,28 @@ const KEEPS_STORED_LINE: &str = "(excluded.preview_at < chats.preview_at
 
 impl Store {
     pub fn upsert_chats(&self, chats: &[ChatRecord]) -> Result<()> {
+        self.write_chats(chats, false).map(|_| ())
+    }
+
+    /// Like [`Store::upsert_chats`], and says whether [`Store::chat`] now reads any of the chats
+    /// differently. Bookkeeping it does not read, such as a listed departure, is not compared.
+    /// Each row is read right before and after its write in the write transaction, so a write
+    /// the app made meanwhile (a chat marked unread) cannot hide a change.
+    pub fn upsert_chats_changed(&self, chats: &[ChatRecord]) -> Result<bool> {
+        self.write_chats(chats, true)
+    }
+
+    fn write_chats(&self, chats: &[ChatRecord], compare: bool) -> Result<bool> {
         let mut connection = self.lock()?;
-        let transaction = connection.transaction()?;
+        // A comparing write reads first, so it reserves the writer before that read, as the
+        // message writes do.
+        let behavior = if compare {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        };
+        let transaction = connection.transaction_with_behavior(behavior)?;
+        let mut changed = false;
         {
             let sql = format!(
                 "INSERT INTO chats (id, kind, title, member_summary, last_message_at, last_read_at, unread,
@@ -85,6 +105,11 @@ impl Store {
                 "INSERT INTO chat_members (chat_id, position, user_id, display_name) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for chat in chats {
+                let before = if compare {
+                    read_chat(&transaction, &chat.id)?
+                } else {
+                    None
+                };
                 upsert.execute(params![
                     chat.id,
                     chat.kind,
@@ -115,9 +140,13 @@ impl Store {
                         member.display_name
                     ])?;
                 }
+                if compare {
+                    changed |= read_chat(&transaction, &chat.id)? != before;
+                }
             }
         }
-        Ok(transaction.commit()?)
+        transaction.commit()?;
+        Ok(changed)
     }
 
     pub fn chat_last_message_times(
@@ -408,14 +437,18 @@ impl Store {
 
     pub fn chat(&self, chat_id: &str) -> Result<Option<ChatRecord>> {
         let connection = self.read()?;
-        let mut statement = connection
-            .prepare_cached(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"))?;
-        let mut chats = statement
-            .query_map([chat_id], chat_from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        load_members(&connection, &mut chats)?;
-        Ok(chats.pop())
+        read_chat(&connection, chat_id)
     }
+}
+
+fn read_chat(connection: &rusqlite::Connection, chat_id: &str) -> Result<Option<ChatRecord>> {
+    let mut statement =
+        connection.prepare_cached(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"))?;
+    let mut chats = statement
+        .query_map([chat_id], chat_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    load_members(connection, &mut chats)?;
+    Ok(chats.pop())
 }
 
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
