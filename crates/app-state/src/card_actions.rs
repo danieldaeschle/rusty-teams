@@ -638,6 +638,7 @@ mod tests {
             small_image_url: None,
             accent_color: None,
             web_application_resource: None,
+            short_description: None,
             valid_domains: vec!["bot.example".into()],
         };
         let allowed = |candidate: &str| app.allows_task_url(candidate);
