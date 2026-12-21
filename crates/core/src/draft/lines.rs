@@ -242,6 +242,10 @@ impl Draft {
                 Some(character) => {
                     self.splice(content.start..content.start + character.len_utf8(), "", &[]);
                 }
+                // An empty item keeps a table below it, as Delete at a line end does.
+                None if self.lines.get(index + 1).is_some_and(LineKind::is_table) => {
+                    return Some(content.start);
+                }
                 None if index + 1 < self.lines.len() => {
                     let next_content = self.content_range(index + 1);
                     self.splice(content.end..next_content.start, "", &[]);

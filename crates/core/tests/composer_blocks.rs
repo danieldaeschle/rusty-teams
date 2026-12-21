@@ -217,6 +217,21 @@ fn delete_before_a_table_and_backspace_after_it_find_the_table() {
 }
 
 #[test]
+fn delete_in_an_empty_item_keeps_the_table_below() {
+    let mut draft = Draft::from_markdown("- a");
+    let emptied = draft.text().replace('a', "");
+    draft.apply_edit(&emptied, emptied.len(), None);
+    assert_eq!(draft.lines(), [LineKind::Bullet(0)]);
+    let index = draft.insert_table(emptied.len(), Table::new(1, 1));
+    let text = draft.text().to_owned();
+    for cursor in [0, emptied.len()] {
+        assert_eq!(draft.delete_forward(cursor), Some(emptied.len()));
+        assert_eq!(draft.text(), text);
+        assert!(draft.lines()[index].is_table());
+    }
+}
+
+#[test]
 fn leaving_a_table_lands_beside_it_and_adds_a_line_when_needed() {
     let mut draft = Draft::default();
     draft.insert_table(0, Table::new(1, 1));
