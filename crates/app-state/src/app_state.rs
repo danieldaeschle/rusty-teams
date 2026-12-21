@@ -1564,6 +1564,39 @@ impl AppState {
         cx.notify();
     }
 
+    fn finish_personal_presence_request(
+        &mut self,
+        ids: &[String],
+        generation: u64,
+        presences: Vec<chatsvc::presence::UserPresence>,
+        cx: &mut Context<Self>,
+    ) {
+        let live =
+            self.personal_session.is_some() && self.personal_realtime_generation == generation;
+        let mut detail_changed = false;
+        if live {
+            let mut updates = Vec::with_capacity(presences.len());
+            for presence in presences {
+                detail_changed |= self.directory.set_presence_detail(
+                    &presence.user_id,
+                    presence.is_off_work(),
+                    presence.last_active_at,
+                );
+                updates.push(PresenceUpdate {
+                    user_id: presence.user_id,
+                    availability: presence.availability,
+                    activity: presence.activity,
+                });
+            }
+            self.apply_personal_presence(updates, generation, cx);
+        }
+        let loading_cleared = self.directory.settle_presence(ids);
+        if detail_changed || loading_cleared {
+            cx.emit(AppEvent::Directory);
+            cx.notify();
+        }
+    }
+
     fn start_personal_realtime(&mut self, session: session::Session, cx: &mut Context<Self>) {
         if self.personal_realtime_started {
             return;
@@ -1701,51 +1734,19 @@ impl AppState {
                     chatsvc::personal::presences(&transport, &lookups).await
                 })
                 .await;
-                let (updates, details) = match found {
-                    Ok(Ok(presences)) => {
-                        let mut updates = Vec::with_capacity(presences.len());
-                        let mut details = Vec::with_capacity(presences.len());
-                        for presence in presences {
-                            details.push((
-                                presence.user_id.clone(),
-                                presence.is_off_work(),
-                                presence.last_active_at,
-                            ));
-                            updates.push(PresenceUpdate {
-                                user_id: presence.user_id,
-                                availability: presence.availability,
-                                activity: presence.activity,
-                            });
-                        }
-                        (updates, details)
-                    }
+                let presences = match found {
+                    Ok(Ok(presences)) => presences,
                     Ok(Err(error)) => {
                         crate::diagnostics::record(format!("personal presence: {error}"));
-                        (Vec::new(), Vec::new())
+                        Vec::new()
                     }
                     Err(_) => {
                         crate::diagnostics::record("personal presence: task dropped".to_owned());
-                        (Vec::new(), Vec::new())
+                        Vec::new()
                     }
                 };
                 let _ = this.update(cx, |state, cx| {
-                    let live = state.personal_session.is_some()
-                        && state.personal_realtime_generation == generation;
-                    let mut detail_changed = false;
-                    if live {
-                        for (user_id, off_work, last_active_at) in details {
-                            detail_changed |= state.directory.set_presence_detail(
-                                &user_id,
-                                off_work,
-                                last_active_at,
-                            );
-                        }
-                        state.apply_personal_presence(updates, generation, cx);
-                    }
-                    if detail_changed || state.directory.settle_presence(&ids) {
-                        cx.emit(AppEvent::Directory);
-                        cx.notify();
-                    }
+                    state.finish_personal_presence_request(&ids, generation, presences, cx);
                 });
             })
             .detach();
@@ -3060,6 +3061,46 @@ mod tests {
         app.read_with(cx, |state, _| {
             assert_eq!(state.quick_view, None);
             assert!(state.pending_jump.is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn personal_presence_completion_clears_pending_when_details_change(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = offline_engine(store.clone()).remote().session().clone();
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.personal_session = Some(session);
+            let ids = ["alice".to_owned()];
+            state.directory.mark_presence_pending(&ids);
+            state
+                .directory
+                .mark_presence_requested(&ids, Instant::now());
+            let generation = state.personal_realtime_generation;
+            state.finish_personal_presence_request(
+                &ids,
+                generation,
+                vec![chatsvc::presence::UserPresence {
+                    user_id: "alice".into(),
+                    availability: "Offline".into(),
+                    activity: Some("OffWork".into()),
+                    last_active_at: Some("2026-01-01T10:00:00Z".into()),
+                    device_type: None,
+                }],
+                cx,
+            );
+
+            assert!(state.directory.off_work.contains("alice"));
+            assert!(state.directory.last_active.contains_key("alice"));
+            assert!(!state.directory.presence_pending("alice"));
+            let expired = Instant::now() - std::time::Duration::from_secs(600);
+            state.directory.presence.get_mut("alice").unwrap().1 = expired;
+            state
+                .directory
+                .presence_requested
+                .insert("alice".into(), expired);
+            assert!(state.needs_presence_request("alice"));
         });
     }
 

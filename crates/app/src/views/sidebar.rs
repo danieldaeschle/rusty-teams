@@ -2079,8 +2079,7 @@ impl SidebarView {
             SECTION_GAP + SECTION_HEIGHT,
             self.plain_header(
                 tr("settings.notifications.teams_channels"),
-                sidebar
-                    .teams
+                teams
                     .iter()
                     .flat_map(|team| &team.channels)
                     .any(|channel| self.state.read(cx).running_meeting(&channel.id).is_some()),
