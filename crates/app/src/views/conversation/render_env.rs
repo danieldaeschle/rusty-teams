@@ -2,8 +2,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::i18n::{tr, tr_with};
 use gpui_kit::*;
-use mcp::ReactionProposal;
+use mcp::{MessageAction, ReactionProposal};
 use teams_core::{AnnouncementBanner, FileCard, ImageRef, LinkPreview};
 
 use super::forward_select::SelectionSnapshot;
@@ -141,22 +142,27 @@ impl RenderEnv {
             .cloned()?;
         let (accept_view, discard_view) = (self.view.clone(), self.view.clone());
         let (accept_key, discard_key) = (message.key.clone(), message.key.clone());
-        let (emoji, discard_id, accept_id) = (
-            proposal.emoji.clone(),
-            proposal.id.clone(),
-            proposal.id.clone(),
-        );
+        let (accept_id, discard_id) = (proposal.id.clone(), proposal.id.clone());
+        let (label, new_text) = match &proposal.action {
+            MessageAction::React { emoji } => (emoji.clone(), None),
+            MessageAction::Unreact { emoji } => {
+                (tr_with("proposal.pill_unreact", &[("emoji", emoji)]), None)
+            }
+            MessageAction::Edit { text, .. } => (tr("proposal.pill_edit"), Some(text.clone())),
+            MessageAction::Delete => (tr("proposal.pill_delete"), None),
+        };
         Some(ReactionPill {
             agent: agent_label(proposal.agent.as_deref()),
-            emoji: proposal.emoji,
-            accept: Rc::new(move |cx| {
+            label,
+            new_text,
+            accept: Rc::new(move |window, cx| {
                 accept_view
                     .update(cx, |this, cx| {
-                        this.accept_reaction(&accept_key, &accept_id, &emoji, cx)
+                        this.accept_change(&accept_key, &accept_id, window, cx)
                     })
                     .ok();
             }),
-            discard: Rc::new(move |cx| {
+            discard: Rc::new(move |_, cx| {
                 discard_view
                     .update(cx, |this, cx| {
                         this.discard_reaction(&discard_key, &discard_id, cx)

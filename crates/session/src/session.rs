@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -19,6 +19,9 @@ use crate::transport::{CdpTransport, Transport};
 use crate::trusted_url::may_carry_credentials;
 
 pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:9222";
+/// Detail of the [`Error::LoginRequired`] a revoked personal session returns.
+pub const PERSONAL_SESSION_WITHDRAWN: &str =
+    "the personal session no longer matches the expected account";
 pub const UNSEAL_SCRIPT: &str = include_str!("../assets/unseal.js");
 /// Page function: true when Teams web asks the active account to sign in again.
 pub const ASKS_FOR_SIGN_IN_SCRIPT: &str = include_str!("../assets/asks_for_sign_in.js");
@@ -111,6 +114,8 @@ pub struct Session {
     token_waits: Arc<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     native: Option<Arc<NativeHttp>>,
     tenant: Option<Arc<str>>,
+    /// Set when a personal account mismatch withdraws this session. Clones share the flag.
+    revoked: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -136,7 +141,25 @@ impl Session {
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
+            revoked: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Stops further page work through this session and its clones after a personal account mismatch.
+    pub fn revoke(&self) {
+        self.revoked.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_revoked(&self) -> bool {
+        self.revoked.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn ensure_live(&self) -> Result<()> {
+        if self.is_revoked() {
+            Err(Error::LoginRequired(PERSONAL_SESSION_WITHDRAWN.into()))
+        } else {
+            Ok(())
+        }
     }
 
     /// The personal path runs its own app set, so the queue follows the config.
@@ -696,16 +719,26 @@ impl Session {
         has_write: bool,
     ) -> Result<Option<Value>> {
         let mut slot = self.tabs[&app].lock().await;
-        let _lease = self.transport.lease_page(app).await;
+        let lease = self.transport.lease_page(app).await;
+        // Recheck after the queue wait: a revoke can land while this call is blocked.
+        self.ensure_live()?;
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
+                // A revoke during open must stay LoginRequired, not look like a missing tab.
+                self.ensure_live()?;
                 return Ok(None);
             };
             *slot = Some(control);
         }
+        self.ensure_live()?;
         let control = slot.as_ref().expect("connection set above");
         let outcome = control
-            .evaluate_request(expression, self.config.evaluate_timeout + extra, has_write)
+            .evaluate_request(
+                expression,
+                self.config.evaluate_timeout + extra,
+                has_write,
+                lease,
+            )
             .await;
         if outcome.is_err() {
             *slot = None;

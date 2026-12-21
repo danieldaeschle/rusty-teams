@@ -11,8 +11,11 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::error::{Error, Result};
+use crate::transport::PageLease;
 
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a script that outlives its caller keeps the host from navigating the page.
+const SETTLE_GRACE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabEvent {
@@ -150,7 +153,8 @@ impl TabControl {
     }
 
     pub async fn evaluate_within(&self, expression: &str, timeout: Duration) -> Result<Value> {
-        self.evaluate_request(expression, timeout, false).await
+        self.evaluate_request(expression, timeout, false, None)
+            .await
     }
 
     pub(crate) async fn evaluate_request(
@@ -158,10 +162,14 @@ impl TabControl {
         expression: &str,
         timeout: Duration,
         has_write: bool,
+        lease: Option<PageLease>,
     ) -> Result<Value> {
         let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
         let (dispatch, started) = has_write.then(oneshot::channel).unzip();
-        let answer = self.enqueue("Runtime.evaluate", params, dispatch)?;
+        let mut answer = self.enqueue("Runtime.evaluate", params, dispatch)?;
+        if let Some(lease) = lease {
+            answer = self.hold_until_settled(answer, lease, timeout + SETTLE_GRACE);
+        }
         Self::evaluation_result(answer, timeout)
             .await
             .map_err(|error| {
@@ -175,6 +183,26 @@ impl TabControl {
                     error
                 }
             })
+    }
+
+    /// The script can go on in the page after its caller timed out or went away, so the lease
+    /// ends with the script's answer. The clone keeps the connection open for that answer.
+    fn hold_until_settled(
+        &self,
+        answer: oneshot::Receiver<Result<Value>>,
+        lease: PageLease,
+        limit: Duration,
+    ) -> oneshot::Receiver<Result<Value>> {
+        let (forward, forwarded) = oneshot::channel();
+        let connection = self.clone();
+        tokio::spawn(async move {
+            let outcome = tokio::time::timeout(limit, answer).await;
+            drop((lease, connection));
+            if let Ok(Ok(outcome)) = outcome {
+                let _ = forward.send(outcome);
+            }
+        });
+        forwarded
     }
 
     async fn evaluation_result(
@@ -340,10 +368,10 @@ mod tests {
         let mut tab = TabChannel::new(false);
         let first = tab
             .control
-            .evaluate_request("hold()", EVALUATE_TIMEOUT, true);
+            .evaluate_request("hold()", EVALUATE_TIMEOUT, true, None);
         let second = tab
             .control
-            .evaluate_request("resume()", EVALUATE_TIMEOUT, true);
+            .evaluate_request("resume()", EVALUATE_TIMEOUT, true, None);
         let close = async move {
             let mut command = tab.commands.recv().await.unwrap();
             assert!(command.begin_dispatch());
@@ -361,10 +389,42 @@ mod tests {
         let mut tab = TabChannel::new(false);
         let outcome = tab
             .control
-            .evaluate_request("resume()", EVALUATE_TIMEOUT, true)
+            .evaluate_request("resume()", EVALUATE_TIMEOUT, true, None)
             .await;
         assert!(matches!(outcome, Err(Error::Cdp(_))));
         assert!(!tab.commands.recv().await.unwrap().begin_dispatch());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dispatched_write_keeps_its_page_until_it_settles() {
+        let page = std::sync::Arc::new(tokio::sync::RwLock::new(()));
+        for answered in [true, false] {
+            let mut tab = TabChannel::new(false);
+            let lease = page.clone().read_owned().await;
+            let control = tab.control.clone();
+            let caller = tokio::spawn(async move {
+                control
+                    .evaluate_request("send()", EVALUATE_TIMEOUT, true, Some(lease))
+                    .await
+            });
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            if answered {
+                caller.abort();
+                let _ = caller.await;
+            } else {
+                let outcome = caller.await.unwrap();
+                assert!(matches!(outcome, Err(Error::WriteInterrupted(_))));
+            }
+            assert!(page.try_write().is_err(), "the write still runs");
+            if answered {
+                command.respond(Ok(json!({})));
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            } else {
+                tokio::time::sleep(SETTLE_GRACE).await;
+            }
+            assert!(page.try_write().is_ok());
+        }
     }
 
     #[tokio::test]

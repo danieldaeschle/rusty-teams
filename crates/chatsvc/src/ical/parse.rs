@@ -213,14 +213,15 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
         end = start.checked_add_signed(local_end - local_start).or(end);
     }
     let end = end
-        .or_else(|| duration.map(|d| start + d))
-        .unwrap_or_else(|| {
-            if all_day {
-                start + Duration::days(1)
+        .or_else(|| duration.and_then(|d| start.checked_add_signed(d)))
+        .or_else(|| {
+            start.checked_add_signed(if all_day {
+                Duration::days(1)
             } else {
-                start + Duration::hours(1)
-            }
+                Duration::hours(1)
+            })
         })
+        .unwrap_or(start)
         .max(start);
     let join = teams_join_url(
         skype.as_deref(),
@@ -397,15 +398,13 @@ fn parse_duration(value: &str) -> Option<Duration> {
         return None;
     }
     rest = &rest[1..];
-    let mut total = Duration::zero();
-    if let Some((date, time)) = rest.split_once('T') {
-        total += parse_duration_date(date)?;
-        total += parse_duration_time(time)?;
+    let total = if let Some((date, time)) = rest.split_once('T') {
+        parse_duration_date(date)?.checked_add(&parse_duration_time(time)?)?
     } else if rest.contains('T') {
-        total += parse_duration_time(rest.trim_start_matches('T'))?;
+        parse_duration_time(rest.trim_start_matches('T'))?
     } else {
-        total += parse_duration_date(rest)?;
-    }
+        parse_duration_date(rest)?
+    };
     Some(if negative { -total } else { total })
 }
 
@@ -422,11 +421,12 @@ fn parse_duration_date(value: &str) -> Option<Duration> {
         }
         let n: i64 = num.parse().ok()?;
         num.clear();
-        total += match ch {
-            'D' => Duration::days(n),
-            'W' => Duration::weeks(n),
+        let part = match ch {
+            'D' => Duration::try_days(n)?,
+            'W' => Duration::try_weeks(n)?,
             _ => return None,
         };
+        total = total.checked_add(&part)?;
     }
     Some(total)
 }
@@ -441,20 +441,20 @@ fn parse_duration_time(value: &str) -> Option<Duration> {
         }
         let n: i64 = num.parse().ok()?;
         num.clear();
-        total += match ch {
-            'H' => Duration::hours(n),
-            'M' => Duration::minutes(n),
-            'S' => Duration::seconds(n),
+        let part = match ch {
+            'H' => Duration::try_hours(n)?,
+            'M' => Duration::try_minutes(n)?,
+            'S' => Duration::try_seconds(n)?,
             _ => return None,
         };
+        total = total.checked_add(&part)?;
     }
     Some(total)
 }
 
 fn parse_trigger_minutes(value: &str) -> Option<u32> {
     let duration = parse_duration(value)?;
-    let minutes = duration.num_minutes().unsigned_abs() as u32;
-    Some(minutes)
+    u32::try_from(duration.num_minutes().unsigned_abs()).ok()
 }
 
 fn parse_cal_address(params: &[(String, String)], value: &str) -> (String, Option<String>) {
@@ -504,6 +504,24 @@ fn unescape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_too_large_for_a_date_are_ignored_instead_of_panicking() {
+        for duration in [
+            "DURATION:P99999999999W",
+            "DURATION:PT9999999999999999H",
+            "DURATION:PT9223372036854775807S1S",
+            "DURATION:P100000000D",
+            "DURATION:P99999999999DT99999999999H",
+        ] {
+            let ics = format!(
+                "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\n{duration}\nBEGIN:VALARM\nTRIGGER:-P99999999999W\nEND:VALARM\nEND:VEVENT\n"
+            );
+            let events = parse_calendar(&ics);
+            assert_eq!(events.len(), 1, "{duration}");
+            assert!(events[0].end >= events[0].start, "{duration}");
+        }
+    }
 
     #[test]
     fn unfolds_and_parses_all_day_exclusive_end() {
