@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use graph::Chat;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use scraper::{Html, Selector};
@@ -25,6 +26,8 @@ static URL_PATTERN: LazyLock<Regex> =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMeeting {
     pub thread_id: String,
+    /// The chat message the link points at (`/l/meetup-join/<thread>/<message>`); Teams anchors the meeting to it.
+    pub message_id: Option<String>,
     pub tenant_id: String,
     pub organizer_id: String,
 }
@@ -34,6 +37,33 @@ pub struct MeetingCode {
     pub code: String,
     pub passcode: Option<String>,
     pub url: String,
+}
+
+/// How a meeting chat can be joined. Both fields may be set: `url` takes precedence, `target` is the fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMeeting {
+    pub url: Option<String>,
+    pub target: Option<ThreadMeeting>,
+}
+
+impl ChatMeeting {
+    /// A meeting chat joins from its link, or from its organizer and tenant when the chat has no link.
+    pub fn from_chat(chat: Chat) -> Option<Self> {
+        let info = chat.online_meeting_info;
+        let url = info
+            .as_ref()
+            .and_then(|info| info.join_web_url.clone())
+            .filter(|url| !url.is_empty());
+        let target = info.and_then(|info| {
+            Some(ThreadMeeting {
+                thread_id: chat.id,
+                message_id: None,
+                tenant_id: info.tenant_id.filter(|id| !id.is_empty())?,
+                organizer_id: info.organizer_id.filter(|id| !id.is_empty())?,
+            })
+        });
+        (url.is_some() || target.is_some()).then_some(Self { url, target })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,8 +96,14 @@ fn thread_meeting(url: &Url, segments: &[&str]) -> Option<ThreadMeeting> {
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
+    let message_id = segments
+        .get(3)
+        .and_then(|segment| percent_decode_str(segment).decode_utf8().ok())
+        .filter(|message| !message.is_empty())
+        .map(|message| message.into_owned());
     Some(ThreadMeeting {
         thread_id: thread_id.into_owned(),
+        message_id,
         tenant_id: text("Tid")?,
         organizer_id: text("Oid")?,
     })
@@ -163,6 +199,59 @@ mod tests {
     const THREAD: &str = "19:meeting_ZDk5@thread.v2";
     const JOIN_LINK: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_ZDk5%40thread.v2/0?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22organizer-1%22%7d";
 
+    fn meeting_chat(info: Option<Value>) -> Chat {
+        serde_json::from_value(json!({
+            "id": THREAD,
+            "chatType": "meeting",
+            "onlineMeetingInfo": info,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_chat_with_a_link_keeps_the_link_and_the_target() {
+        let chat = meeting_chat(Some(json!({
+            "joinWebUrl": JOIN_LINK, "tenantId": "tenant-1", "organizerId": "organizer-1"
+        })));
+        let meeting = ChatMeeting::from_chat(chat).unwrap();
+        assert_eq!(meeting.url.as_deref(), Some(JOIN_LINK));
+        assert_eq!(meeting.target.unwrap().tenant_id, "tenant-1");
+    }
+
+    #[test]
+    fn a_chat_without_a_link_joins_from_organizer_and_tenant() {
+        let chat = meeting_chat(Some(
+            json!({"tenantId": "tenant-1", "organizerId": "organizer-1"}),
+        ));
+        let meeting = ChatMeeting::from_chat(chat).unwrap();
+        assert_eq!(meeting.url, None);
+        let target = meeting.target.unwrap();
+        assert_eq!(target.thread_id, THREAD);
+        assert_eq!(target.organizer_id, "organizer-1");
+    }
+
+    #[test]
+    fn an_empty_link_counts_as_no_link() {
+        let chat = meeting_chat(Some(json!({
+            "joinWebUrl": "", "tenantId": "tenant-1", "organizerId": "organizer-1"
+        })));
+        assert_eq!(ChatMeeting::from_chat(chat).unwrap().url, None);
+    }
+
+    #[test]
+    fn incomplete_metadata_without_a_link_is_not_joinable() {
+        for info in [
+            None,
+            Some(json!({})),
+            Some(json!({"tenantId": "tenant-1"})),
+            Some(json!({"organizerId": "organizer-1"})),
+            Some(json!({"tenantId": "", "organizerId": "organizer-1"})),
+            Some(json!({"tenantId": "tenant-1", "organizerId": ""})),
+        ] {
+            assert_eq!(ChatMeeting::from_chat(meeting_chat(info)), None);
+        }
+    }
+
     fn thread(link: Option<MeetingLink>) -> ThreadMeeting {
         match link {
             Some(MeetingLink::Thread(meeting)) => meeting,
@@ -182,6 +271,20 @@ mod tests {
     fn a_meetup_join_link_on_the_new_host_parses_too() {
         let link = JOIN_LINK.replace("teams.microsoft.com", "teams.cloud.microsoft");
         assert_eq!(thread(parse_meeting_link(&link)).thread_id, THREAD);
+    }
+
+    #[test]
+    fn a_channel_meeting_link_keeps_the_message_it_is_anchored_to() {
+        let link = "https://teams.microsoft.com/l/meetup-join/19%3a3a7f%40thread.tacv2/1797033417047?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22organizer-1%22%7d";
+        assert_eq!(
+            thread(parse_meeting_link(link)).message_id.as_deref(),
+            Some("1797033417047")
+        );
+        // Meeting links without an anchored message end in "/0", which is also the default.
+        assert_eq!(
+            thread(parse_meeting_link(JOIN_LINK)).message_id.as_deref(),
+            Some("0")
+        );
     }
 
     #[test]

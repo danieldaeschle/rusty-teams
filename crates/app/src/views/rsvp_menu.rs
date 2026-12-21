@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use chatsvc::{Reply, ResponseType};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
@@ -7,7 +8,7 @@ use crate::app_state::AppState;
 fn rsvp_menu_item(
     state: &Entity<AppState>,
     event_key: &str,
-    label: &'static str,
+    label: String,
     reply: Reply,
     chosen: bool,
 ) -> PopupMenuItem {
@@ -33,27 +34,27 @@ pub(crate) fn rsvp_menu(
     menu.item(rsvp_menu_item(
         state,
         key,
-        "Accept",
+        tr("calendar.peek.accept"),
         Reply::Accept,
         response == ResponseType::Accepted,
     ))
     .item(rsvp_menu_item(
         state,
         key,
-        "Tentative",
+        tr("calendar.peek.tentative_action"),
         Reply::Tentative,
         response == ResponseType::Tentative,
     ))
     .item(rsvp_menu_item(
         state,
         key,
-        "Decline",
+        tr("calendar.peek.decline"),
         Reply::Decline,
         response == ResponseType::Declined,
     ))
     .separator()
     .item(
-        PopupMenuItem::new("Send a response")
+        PopupMenuItem::new(tr("rsvp.send_response"))
             .checked(send_response)
             .on_click(move |_, _, cx| {
                 toggle_state.update(cx, |state, cx| state.toggle_rsvp_send_response(cx));

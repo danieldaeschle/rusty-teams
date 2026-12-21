@@ -17,21 +17,24 @@ const OFFICE_SCHEMES: [&str; 8] = [
 pub fn openable_url(raw: &str) -> Option<String> {
     let url = Url::parse(raw.trim()).ok()?;
     let scheme = url.scheme();
+    // The whole text after the scheme, query and fragment included: the handler gets all of it.
+    let target = url.as_str().split_once(':').map_or("", |(_, rest)| rest);
     let allowed = if WEB_SCHEMES.contains(&scheme) {
         url.host_str().is_some_and(|host| !host.is_empty())
     } else if PLAIN_SCHEMES.contains(&scheme) {
-        url.host().is_none() && !url.path().contains('\\')
+        url.host().is_none() && !target.contains('\\')
     } else if scheme == "onenote" {
-        web_document(url.path()).is_some()
+        !target.contains('\\') && web_document(target).is_some()
     } else if OFFICE_SCHEMES.contains(&scheme) {
         // Only `<command>[|<command>…]|u|<https document>`: other `|` arguments could hide a UNC path.
         matches!(
-            url.path().split('|').collect::<Vec<_>>()[..],
+            target.split('|').collect::<Vec<_>>()[..],
             [ref commands @ .., "u", document]
                 if !commands.is_empty()
                     && commands.iter().all(|command| {
                         !command.is_empty() && command.bytes().all(|b| b.is_ascii_alphanumeric())
                     })
+                    && !document.contains('\\')
                     && web_document(document).is_some()
         )
     } else {
@@ -83,6 +86,8 @@ mod tests {
             "onenote:https://contoso.sharepoint.com/n.one",
             "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",
             "ms-word:ofe|ofc|u|https://contoso.sharepoint.com/a.docx",
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx?web=1",
+            "mailto:someone@example.com?subject=Hi",
         ] {
             assert!(is_openable_url(url), "{url}");
         }
@@ -108,6 +113,11 @@ mod tests {
             "onenote:\\\\203.0.113.5\\s\\n.one",
             "onenote://203.0.113.5/s/n.one",
             "onenote:file:///C:/n.one",
+            "onenote:https://contoso.sharepoint.com/n.one?x=\\\\203.0.113.5\\s",
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx?|u|\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx#|u|\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx?x=\\\\203.0.113.5\\s",
+            "mailto:a@example.com?body=\\\\203.0.113.5\\s",
             "C:\\Windows\\System32\\calc.exe",
             "",
         ] {

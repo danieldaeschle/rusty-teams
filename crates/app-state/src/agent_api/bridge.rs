@@ -4,9 +4,12 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
-use mcp::{AgentHub, AgentPolicy, Proposal, ReactionOutcome, ReactionProposal, UiEvent};
+use mcp::{
+    AgentHub, AgentPolicy, MessageAction, Proposal, ReactionOutcome, ReactionProposal, UiEvent,
+};
 use store::{MessageRecord, Store};
 use teams_core::CoreEvent;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -17,7 +20,7 @@ use super::image_scale::downscale;
 use super::source::AppSource;
 use super::{AgentApi, ProposalEntry, ProposalPicture, ProposalStatus, Thumbnail};
 use crate::backend::Engine;
-use crate::rows::reaction_glyph;
+use crate::rows::{has_own_reaction, is_own_reaction, reaction_glyph};
 use crate::runtime;
 
 const PREVIEW_CHARACTERS: usize = 200;
@@ -89,9 +92,12 @@ fn mention_labels(proposal: &Proposal, store: &Store) -> Vec<String> {
         .mentions
         .iter()
         .map(|mention| {
-            names
-                .remove(&mention.user_id)
-                .unwrap_or_else(|| format!("{} (not in your contacts)", mention.name))
+            names.remove(&mention.user_id).unwrap_or_else(|| {
+                tr_with(
+                    "agent_api.not_in_contacts",
+                    &[("name", mention.name.as_str())],
+                )
+            })
         })
         .collect()
 }
@@ -156,7 +162,10 @@ pub fn apply(
         } => {
             reactions.remove(&(conversation_id, message_id));
         }
-        UiEvent::MeetingProposalsChanged | UiEvent::WakeupScheduled(_) => {}
+        UiEvent::MeetingProposalsChanged
+        | UiEvent::WakeupScheduled(_)
+        | UiEvent::RevisionRequested(_)
+        | UiEvent::AgentListening { .. } => {}
     }
 }
 
@@ -286,6 +295,11 @@ pub async fn seed_reaction_watch(
     true
 }
 
+/// A changed policy needs a reseed, a set flag a rescan; otherwise the tick has nothing to do.
+fn watch_work_due(seeded: Option<&AgentPolicy>, policy: &AgentPolicy, rescan: bool) -> bool {
+    seeded != Some(policy) || rescan
+}
+
 pub async fn reseed_if_needed(
     watch: &SharedWatch,
     seeded: &mut Option<AgentPolicy>,
@@ -385,14 +399,30 @@ pub fn expire_reaction_proposals(
     my_user_id: Option<&str>,
 ) {
     for reaction in hub.pending_reactions(conversation_id) {
-        let message = store
-            .messages_by_id(conversation_id, std::slice::from_ref(&reaction.message_id))
-            .ok()
-            .and_then(|mut found| found.remove(&reaction.message_id));
-        let outcome = match message {
-            None => Some(ReactionOutcome::Stale),
-            Some(message) if message.deleted => Some(ReactionOutcome::Stale),
-            Some(message) => own_reaction_outcome(&message, &reaction, my_user_id),
+        if hub.reaction_is_executing(&reaction.id) {
+            continue;
+        }
+        let Ok(mut messages) =
+            store.messages_by_id(conversation_id, std::slice::from_ref(&reaction.message_id))
+        else {
+            continue;
+        };
+        let message = messages.remove(&reaction.message_id);
+        let outcome = match (message, &reaction.action) {
+            (Some(message), MessageAction::Delete) if message.deleted => {
+                Some(ReactionOutcome::Accepted)
+            }
+            (None, _) => Some(ReactionOutcome::Stale),
+            (Some(message), _) if message.deleted => Some(ReactionOutcome::Stale),
+            (Some(message), MessageAction::React { emoji }) => {
+                own_reaction_outcome(&message, &reaction, emoji, my_user_id)
+            }
+            (Some(message), MessageAction::Unreact { emoji }) => my_user_id
+                .filter(|&user| {
+                    !has_own_reaction(&teams_core::reactions(&message), emoji, Some(user))
+                })
+                .map(|_| ReactionOutcome::Accepted),
+            (Some(_), MessageAction::Edit { .. } | MessageAction::Delete) => None,
         };
         if let Some(outcome) = outcome {
             hub.resolve_reaction(&reaction.id, outcome);
@@ -404,17 +434,10 @@ pub fn expire_reaction_proposals(
 fn own_reaction_outcome(
     message: &MessageRecord,
     proposal: &ReactionProposal,
+    emoji: &str,
     my_user_id: Option<&str>,
 ) -> Option<ReactionOutcome> {
-    let wanted = reaction_glyph(&proposal.emoji);
-    let own: Vec<_> = teams_core::reactions(message)
-        .into_iter()
-        .filter(|reaction| {
-            my_user_id.is_some()
-                && reaction.user_id.as_deref() == my_user_id
-                && reaction_glyph(&reaction.reaction_type) == wanted
-        })
-        .collect();
+    let own = own_reactions(message, emoji, my_user_id);
     if own.is_empty() {
         return None;
     }
@@ -428,6 +451,18 @@ fn own_reaction_outcome(
     } else {
         ReactionOutcome::Stale
     })
+}
+
+fn own_reactions(
+    message: &MessageRecord,
+    emoji: &str,
+    my_user_id: Option<&str>,
+) -> Vec<teams_core::ReactionInfo> {
+    let wanted = reaction_glyph(emoji);
+    teams_core::reactions(message)
+        .into_iter()
+        .filter(|reaction| is_own_reaction(reaction, &wanted, my_user_id))
+        .collect()
 }
 
 pub fn spawn_message_bridge(engine: Arc<Engine>, hub: Arc<AgentHub>, source: Arc<AppSource>) {
@@ -451,6 +486,14 @@ pub fn spawn_message_bridge(engine: Arc<Engine>, hub: Arc<AgentHub>, source: Arc
                 tokio::select! {
                     _ = ticker.tick() => {}
                     _ = wake.notified() => {}
+                }
+                // The policy is in memory; the store and `me_id` (SQLite) only when work is due.
+                if !watch_work_due(
+                    seeded.as_ref(),
+                    &hub.policy(),
+                    rescan.load(Ordering::SeqCst),
+                ) {
+                    continue;
                 }
                 let Ok(store) = mcp::TeamsSource::store(source.as_ref()) else {
                     continue;
@@ -553,7 +596,8 @@ mod tests {
 
     use chrono::{TimeZone, Utc};
     use mcp::{
-        Access, AgentPolicy, EventKind, NewProposal, NewReactionProposal, ReactionOutcome, UiEvent,
+        Access, AgentPolicy, EventKind, MessageAction, NewProposal, NewReactionProposal,
+        ReactionOutcome, UiEvent,
     };
     use serde_json::json;
     use store::{MessageRecord, Store};
@@ -561,7 +605,7 @@ mod tests {
     use super::{
         AgentHub, ReactionWatch, SharedWatch, apply, expire_reaction_proposals, locked,
         publish_reaction_changes, reactions_hash, rescan_watched, reseed_if_needed,
-        seed_reaction_watch,
+        seed_reaction_watch, watch_work_due,
     };
     use crate::runtime;
 
@@ -703,6 +747,95 @@ mod tests {
     }
 
     #[test]
+    fn a_delete_or_reaction_removal_counts_as_done_once_it_shows() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_messages(&[
+                message("deleted", ME, &[]),
+                message("unreacted", "user-ada", &[]),
+                message("edited", ME, &[]),
+            ])
+            .unwrap();
+        let hub = hub_with(&store);
+        for (message_id, action) in [
+            ("deleted", MessageAction::Delete),
+            (
+                "unreacted",
+                MessageAction::Unreact {
+                    emoji: "\u{1F44D}".to_owned(),
+                },
+            ),
+            (
+                "edited",
+                MessageAction::Edit {
+                    text: "new".to_owned(),
+                    mentions: Vec::new(),
+                },
+            ),
+        ] {
+            hub.add_reaction_proposal(NewReactionProposal {
+                conversation_id: CONVERSATION.to_owned(),
+                message_id: message_id.to_owned(),
+                action,
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        }
+        let mut deleted = message("deleted", ME, &[]);
+        deleted.deleted = true;
+        store.upsert_messages(&[deleted]).unwrap();
+
+        expire_reaction_proposals(&hub, &store, CONVERSATION, Some(ME));
+        let pending: Vec<_> = hub
+            .pending_reactions(CONVERSATION)
+            .into_iter()
+            .map(|reaction| reaction.message_id)
+            .collect();
+        assert_eq!(pending, ["edited"]);
+        let accepted = events(&hub)
+            .iter()
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    EventKind::MessageChangeResolved {
+                        outcome: ReactionOutcome::Accepted,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(accepted, 2);
+    }
+
+    #[test]
+    fn reaction_removal_waits_for_the_user_and_matches_skin_tones() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_messages(&[message("m", "sender", &[("👍🏽", ME)])])
+            .unwrap();
+        let hub = hub_with(&store);
+        hub.add_reaction_proposal(NewReactionProposal {
+            conversation_id: CONVERSATION.to_owned(),
+            message_id: "m".to_owned(),
+            action: MessageAction::Unreact {
+                emoji: "👍".to_owned(),
+            },
+            ..NewReactionProposal::default()
+        })
+        .unwrap();
+
+        expire_reaction_proposals(&hub, &store, CONVERSATION, Some(ME));
+        assert_eq!(hub.pending_reactions(CONVERSATION).len(), 1);
+        store
+            .upsert_messages(&[message("m", "sender", &[])])
+            .unwrap();
+        expire_reaction_proposals(&hub, &store, CONVERSATION, None);
+        assert_eq!(hub.pending_reactions(CONVERSATION).len(), 1);
+        expire_reaction_proposals(&hub, &store, CONVERSATION, Some(ME));
+        assert!(hub.pending_reactions(CONVERSATION).is_empty());
+    }
+
+    #[test]
     fn reaction_proposals_go_stale_when_the_message_is_gone_or_already_reacted() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         store
@@ -717,7 +850,9 @@ mod tests {
             hub.add_reaction_proposal(NewReactionProposal {
                 conversation_id: CONVERSATION.to_owned(),
                 message_id: message_id.to_owned(),
-                emoji: "\u{1F44D}".to_owned(),
+                action: MessageAction::React {
+                    emoji: "\u{1F44D}".to_owned(),
+                },
                 ..NewReactionProposal::default()
             })
             .unwrap();
@@ -763,7 +898,9 @@ mod tests {
             .add_reaction_proposal(NewReactionProposal {
                 conversation_id: CONVERSATION.to_owned(),
                 message_id: "m1".to_owned(),
-                emoji: "\u{1F44D}".to_owned(),
+                action: MessageAction::React {
+                    emoji: "\u{1F44D}".to_owned(),
+                },
                 ..NewReactionProposal::default()
             })
             .unwrap();
@@ -931,7 +1068,9 @@ mod tests {
             .add_reaction_proposal(NewReactionProposal {
                 conversation_id: CONVERSATION.to_owned(),
                 message_id: "m1".to_owned(),
-                emoji: "\u{1F44D}".to_owned(),
+                action: MessageAction::React {
+                    emoji: "\u{1F44D}".to_owned(),
+                },
                 ..NewReactionProposal::default()
             })
             .unwrap();
@@ -960,7 +1099,9 @@ mod tests {
             .add_reaction_proposal(NewReactionProposal {
                 conversation_id: CONVERSATION.to_owned(),
                 message_id: "m1".to_owned(),
-                emoji: "\u{1F44D}".to_owned(),
+                action: MessageAction::React {
+                    emoji: "\u{1F44D}".to_owned(),
+                },
                 ..NewReactionProposal::default()
             })
             .unwrap();
@@ -974,11 +1115,11 @@ mod tests {
             record
         };
         assert_eq!(
-            super::own_reaction_outcome(&reacted(at(-1)), &reaction, Some(ME)),
+            super::own_reaction_outcome(&reacted(at(-1)), &reaction, "\u{1F44D}", Some(ME)),
             Some(ReactionOutcome::Accepted)
         );
         assert_eq!(
-            super::own_reaction_outcome(&reacted(at(-3600)), &reaction, Some(ME)),
+            super::own_reaction_outcome(&reacted(at(-3600)), &reaction, "\u{1F44D}", Some(ME)),
             Some(ReactionOutcome::Stale)
         );
     }
@@ -993,7 +1134,9 @@ mod tests {
         hub.add_reaction_proposal(NewReactionProposal {
             conversation_id: CONVERSATION.to_owned(),
             message_id: "m1".to_owned(),
-            emoji: "\u{1F44D}".to_owned(),
+            action: MessageAction::React {
+                emoji: "\u{1F44D}".to_owned(),
+            },
             ..NewReactionProposal::default()
         })
         .unwrap();
@@ -1002,5 +1145,18 @@ mod tests {
         store.upsert_messages(&[gone]).unwrap();
         rescan_watched(&SharedWatch::default(), &hub, &store, Some(ME));
         assert!(hub.pending_reactions(CONVERSATION).is_empty());
+    }
+
+    #[test]
+    fn the_watch_tick_touches_the_store_only_for_a_new_policy_or_a_rescan() {
+        let policy = AgentPolicy::default();
+        let changed = AgentPolicy {
+            enabled: !policy.enabled,
+            ..AgentPolicy::default()
+        };
+        assert!(watch_work_due(None, &policy, false));
+        assert!(watch_work_due(Some(&changed), &policy, false));
+        assert!(watch_work_due(Some(&policy), &policy, true));
+        assert!(!watch_work_due(Some(&policy), &policy, false));
     }
 }

@@ -1,10 +1,9 @@
 pub use app_base::ui_locale::{tr, tr_args, tr_with};
 
-/// Serialises tests that set the global UI language (`rust_i18n` keeps one locale per process).
+/// Serialises tests that set the UI language and keeps that language on the test thread.
 #[cfg(test)]
-pub(crate) fn locale_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|error| error.into_inner())
+pub(crate) fn locale_test_lock() -> app_base::ui_locale::LocaleTestGuard {
+    app_base::ui_locale::locale_test_lock()
 }
 
 #[cfg(test)]

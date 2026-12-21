@@ -1,11 +1,10 @@
 use chatsvc::{CalendarEvent, ResponseType};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 
-use crate::week_grid::is_effective_all_day;
+use crate::week_grid::{all_day_dates, is_effective_all_day};
 
 const JOIN_LEAD_MINUTES: i64 = 5;
 const AGENDA_DAYS: i64 = 7;
-const ALL_DAY_LABEL: &str = "All day";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgendaRow {
@@ -47,14 +46,14 @@ pub fn join_available(
     now >= row_start - Duration::minutes(JOIN_LEAD_MINUTES) && now < row_end
 }
 
-pub fn response_label(response: ResponseType) -> &'static str {
-    match response {
-        ResponseType::Organizer => "Organizer",
-        ResponseType::Accepted => "Accepted",
-        ResponseType::Tentative => "Tentative",
-        ResponseType::Declined => "Declined",
-        ResponseType::NotResponded => "Respond",
-    }
+pub fn response_label(response: ResponseType) -> String {
+    app_base::ui_locale::tr(match response {
+        ResponseType::Organizer => "calendar.peek.organizer",
+        ResponseType::Accepted => "calendar.peek.accepted",
+        ResponseType::Tentative => "calendar.peek.tentative",
+        ResponseType::Declined => "calendar.peek.declined",
+        ResponseType::NotResponded => "calls.model.respond",
+    })
 }
 
 pub fn day_heading(day: NaiveDate, today: NaiveDate) -> String {
@@ -69,25 +68,19 @@ pub fn day_heading(day: NaiveDate, today: NaiveDate) -> String {
 
 fn detail_label(event: &CalendarEvent) -> String {
     if event.response == ResponseType::Organizer {
-        return response_label(event.response).to_owned();
+        return response_label(event.response);
     }
     event.organizer_name.clone().unwrap_or_default()
 }
 
 fn time_label(event: &CalendarEvent, offset: FixedOffset) -> String {
     if is_effective_all_day(event, offset) {
-        return ALL_DAY_LABEL.to_owned();
+        return app_base::ui_locale::tr("calendar.peek.all_day");
     }
     format!(
         "{} - {}",
-        event
-            .start
-            .with_timezone(&offset)
-            .format(app_base::format::clock_format()),
-        event
-            .end
-            .with_timezone(&offset)
-            .format(app_base::format::clock_format())
+        app_base::format::clock_label(&event.start.with_timezone(&offset)),
+        app_base::format::clock_label(&event.end.with_timezone(&offset))
     )
 }
 
@@ -95,7 +88,7 @@ fn agenda_day(event: &CalendarEvent, today: NaiveDate, offset: FixedOffset) -> N
     // Flagged all-day (`date`) uses the UTC calendar date; midnight-span
     // dateTime events use the local calendar day.
     let start_day = if event.all_day {
-        event.start.date_naive()
+        all_day_dates(event, offset).0
     } else {
         event.start.with_timezone(&offset).date_naive()
     };
@@ -107,7 +100,7 @@ fn agenda_row(event: &CalendarEvent, offset: FixedOffset) -> AgendaRow {
         key: event.object_id.clone(),
         time_label: time_label(event, offset),
         subject: if event.subject.is_empty() {
-            "(No title)".to_owned()
+            app_base::ui_locale::tr("calendar.peek.no_title")
         } else {
             event.subject.clone()
         },

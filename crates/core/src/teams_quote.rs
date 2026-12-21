@@ -1,4 +1,6 @@
-use graph::{MentionTarget, OutgoingMention};
+use std::collections::HashSet;
+
+use graph::{KeptAttachment, MentionTarget, OutgoingMention};
 use serde_json::{Value, json};
 use store::MessageRecord;
 
@@ -8,7 +10,8 @@ use crate::stored::attachments;
 
 const REPLY_ITEMTYPE: &str = "http://schema.skype.com/Reply";
 const MENTION_ITEMTYPE: &str = "http://schema.skype.com/Mention";
-const ORGID_PREFIX: &str = "8:orgid:";
+pub(crate) const ORGID_PREFIX: &str = "8:orgid:";
+const LIVE_PREFIX: &str = "8:live:";
 const BOT_PREFIX: &str = "28:";
 const FORMAT_VARIANT: &str = "TEAMS";
 
@@ -30,22 +33,135 @@ pub(crate) fn teams_quote(record: &MessageRecord) -> Option<TeamsQuote> {
         .filter(|name| !name.is_empty())?;
     let preview = quote_preview(&record.body_html, &attachments(record));
     let time = record.created_at.timestamp_millis();
-    let html = format!(
-        "<blockquote itemscope=\"\" itemtype=\"{REPLY_ITEMTYPE}\" itemid=\"{}\"><strong itemprop=\"mri\" itemid=\"{}\">{}</strong><span itemprop=\"time\" itemid=\"{time}\"></span><p itemprop=\"preview\">{}</p></blockquote>",
-        escape_html(&record.message_id),
-        escape_html(&sender_mri),
-        escape_html(sender_name),
-        escape_html(&preview),
+    Some(render_quote(
+        &record.message_id,
+        Some(&sender_mri),
+        Some(sender_name),
+        Some(time),
+        &preview,
+    ))
+}
+
+fn quoted_entry(id: &str, mri: Option<&str>, time: Option<i64>) -> Value {
+    let mut entry = json!({"messageId": id});
+    if let Some(sender) = mri {
+        entry["sender"] = json!(sender);
+    }
+    if let Some(time) = time {
+        entry["time"] = json!(time);
+    }
+    entry
+}
+
+pub(crate) fn render_quote(
+    id: &str,
+    mri: Option<&str>,
+    name: Option<&str>,
+    time: Option<i64>,
+    preview: &str,
+) -> TeamsQuote {
+    let mut html = format!(
+        "<blockquote itemscope=\"\" itemtype=\"{REPLY_ITEMTYPE}\" itemid=\"{}\">",
+        escape_html(id)
     );
-    let quoted_message = json!({
-        "messageId": record.message_id,
-        "sender": sender_mri,
-        "time": time,
-    });
-    Some(TeamsQuote {
+    if name.is_some() || mri.is_some() {
+        html.push_str("<strong itemprop=\"mri\"");
+        if let Some(mri) = mri {
+            html.push_str(&format!(" itemid=\"{}\"", escape_html(mri)));
+        }
+        html.push_str(&format!(
+            ">{}</strong>",
+            escape_html(name.unwrap_or_default())
+        ));
+    }
+    if let Some(time) = time {
+        html.push_str(&format!(
+            "<span itemprop=\"time\" itemid=\"{time}\"></span>"
+        ));
+    }
+    html.push_str(&format!(
+        "<p itemprop=\"preview\">{}</p></blockquote>",
+        escape_html(preview)
+    ));
+    TeamsQuote {
         html,
-        quoted_message,
-    })
+        quoted_message: quoted_entry(id, mri, time),
+    }
+}
+
+/// Render the edited chatsvc body and its matching `properties.qtdMsgs` JSON.
+pub fn chatsvc_kept_html(
+    kept: &[KeptAttachment],
+    body_html: &str,
+    user_prefix: &str,
+) -> (String, Option<String>) {
+    let mut html = String::new();
+    let mut quoted = Vec::new();
+    let mut seen = HashSet::new();
+    let mut text = body_html;
+    for (rest, quote, time) in crate::native::inline_quotes(body_html) {
+        text = rest;
+        let id = &quote.message_id;
+        if seen.insert(id.clone()) {
+            let rendered = render_quote(
+                id,
+                quote.sender_mri.as_deref(),
+                quote.sender_name.as_deref(),
+                time.or_else(|| id.parse().ok()),
+                &quote.preview,
+            );
+            html.push_str(&rendered.html);
+            quoted.push(rendered.quoted_message);
+        }
+    }
+    for attachment in kept {
+        let reference = if attachment.content_type.as_deref() == Some("messageReference") {
+            attachment.content.as_deref().and_then(|content| {
+                serde_json::from_str::<Value>(content)
+                    .inspect_err(|error| {
+                        log::warn!("cannot read edited message reference: {error}")
+                    })
+                    .ok()
+            })
+        } else {
+            None
+        };
+        let Some(content) = reference else {
+            html.push_str(&format!(
+                "<attachment id=\"{}\"></attachment>",
+                escape_html(&attachment.id)
+            ));
+            continue;
+        };
+        let id = content["messageId"].as_str().unwrap_or(&attachment.id);
+        if !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let sender = &content["messageSender"];
+        let (identity, prefix) = if sender["application"].is_object() {
+            (&sender["application"], BOT_PREFIX)
+        } else {
+            (&sender["user"], user_prefix)
+        };
+        let mri = identity["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(|id| prefixed_mri(id, prefix));
+        let quote = render_quote(
+            id,
+            mri.as_deref(),
+            identity["displayName"].as_str(),
+            id.parse().ok(),
+            content["messagePreview"].as_str().unwrap_or_default(),
+        );
+        html.push_str(&quote.html);
+        quoted.push(quote.quoted_message);
+    }
+    html.push_str(text);
+    (
+        html,
+        (!quoted.is_empty()).then(|| Value::Array(quoted).to_string()),
+    )
 }
 
 /// The `properties` Teams' `sendMessageInConv` writes; `None` when a mention has no chatsvc shape here.
@@ -78,7 +194,7 @@ pub(crate) fn mention_entries(mentions: &[OutgoingMention]) -> Option<Vec<Value>
 
 fn mention_entry(mention: &OutgoingMention) -> Option<Value> {
     let (mri, mention_type) = match &mention.target {
-        MentionTarget::User { user_id } => (user_mri(user_id), "person"),
+        MentionTarget::User { user_id } => (prefixed_mri(user_id, ORGID_PREFIX), "person"),
         MentionTarget::Everyone { chat_id } => (chat_id.clone(), "everyone"),
         MentionTarget::Channel { channel_id } => (channel_id.clone(), "channel"),
         MentionTarget::Team { .. } | MentionTarget::Tag { .. } => return None,
@@ -108,26 +224,145 @@ pub(crate) fn chatsvc_mention_html(html: &str, mentions: &[OutgoingMention]) -> 
 
 fn sender_mri(record: &MessageRecord) -> Option<String> {
     match (&record.sender_id, &record.sender_application_id) {
-        (Some(user_id), _) => Some(user_mri(user_id)),
-        (None, Some(application_id)) if application_id.contains(':') => {
-            Some(application_id.clone())
-        }
-        (None, Some(application_id)) => Some(format!("{BOT_PREFIX}{application_id}")),
+        (Some(user_id), _) => Some(prefixed_mri(user_id, ORGID_PREFIX)),
+        (None, Some(application_id)) => Some(prefixed_mri(application_id, BOT_PREFIX)),
         (None, None) => None,
     }
 }
 
-fn user_mri(user_id: &str) -> String {
+fn prefixed_mri(user_id: &str, prefix: &str) -> String {
     if user_id.contains(':') {
         user_id.to_owned()
+    } else if prefix == LIVE_PREFIX {
+        chatsvc::personal::mri_for_user_id(user_id)
     } else {
-        format!("{ORGID_PREFIX}{user_id}")
+        format!("{prefix}{user_id}")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reference(id: &str, sender: Value) -> graph::KeptAttachment {
+        graph::KeptAttachment {
+            id: id.into(),
+            content_type: Some("messageReference".into()),
+            content: Some(
+                json!({"messageId":id,"messageSender":sender,"messagePreview":"<ok> & yes"})
+                    .to_string(),
+            ),
+            name: None,
+            content_url: None,
+            teams_app_id: None,
+        }
+    }
+
+    #[test]
+    fn edited_references_round_trip_through_native_sync() {
+        for (sender, prefix, mri) in [
+            (
+                json!({"user":{"id":"ada","displayName":"A & B"}}),
+                ORGID_PREFIX,
+                "8:orgid:ada",
+            ),
+            (
+                json!({"application":{"id":"bot","displayName":"A & B"}}),
+                ORGID_PREFIX,
+                "28:bot",
+            ),
+            (
+                json!({"user":{"id":"28:bot","displayName":"A & B"}}),
+                ORGID_PREFIX,
+                "28:bot",
+            ),
+            (
+                json!({"user":{"id":"ada","displayName":"A & B"}}),
+                "8:live:",
+                "8:live:ada",
+            ),
+            (
+                json!({"user":{"id":"8:teamsvisitor:guest","displayName":"A & B"}}),
+                ORGID_PREFIX,
+                "8:teamsvisitor:guest",
+            ),
+            (
+                json!({"user":{"id":"8:live:.cid.abc","displayName":"A & B"}}),
+                ORGID_PREFIX,
+                "8:live:.cid.abc",
+            ),
+            (
+                json!({"user":{"id":"8:orgid:ada","displayName":"A & B"}}),
+                "8:live:",
+                "8:orgid:ada",
+            ),
+            (
+                json!({"user":{"id":"8:legacy.skype","displayName":"A & B"}}),
+                "8:live:",
+                "8:legacy.skype",
+            ),
+            (json!({"user":{"displayName":"A & B"}}), ORGID_PREFIX, ""),
+        ] {
+            let (html, quoted) = chatsvc_kept_html(&[reference("42", sender)], "", prefix);
+            let mut expected = json!({"messageId":"42","time":42});
+            if !mri.is_empty() {
+                expected["sender"] = json!(mri);
+                assert!(html.contains(&format!("itemid=\"{mri}\"")));
+            }
+            assert_eq!(
+                serde_json::from_str::<Value>(&quoted.unwrap()).unwrap(),
+                json!([expected])
+            );
+            assert!(html.contains("A &amp; B</strong>"));
+            assert!(html.contains("<span itemprop=\"time\" itemid=\"42\"></span>"));
+            assert!(html.contains("&lt;ok&gt; &amp; yes"));
+            let native = json!({"id":"43","messagetype":"RichText/Html","originalarrivaltime":"2026-10-01T00:00:00Z","content":html});
+            let message = crate::native::graph_message("chat", &native).unwrap();
+            let record = crate::message_record("chat", &message).unwrap();
+            let kept = crate::edit_preserved(&record).kept;
+            assert_eq!(chatsvc_kept_html(&kept, "", prefix).0, html);
+        }
+        chatsvc::personal::remember_mri("8:cached.skype.edit");
+        let (html, quoted) = chatsvc_kept_html(
+            &[reference(
+                "42",
+                json!({"user":{"id":"cached.skype.edit","displayName":"Cached"}}),
+            )],
+            "",
+            "8:live:",
+        );
+        assert!(html.contains(r#"itemid="8:cached.skype.edit""#));
+        assert_eq!(
+            serde_json::from_str::<Value>(&quoted.unwrap()).unwrap()[0]["sender"],
+            "8:cached.skype.edit"
+        );
+    }
+
+    #[test]
+    fn edit_keeps_inline_metadata_once_and_leaves_cards_alone() {
+        let inline = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="old"><strong itemprop="mri" itemid="8:live:ada">Ada</strong><span itemprop="time" itemid="30"></span><p itemprop="preview">hello</p></blockquote>"#;
+        let mut card = reference("card", Value::Null);
+        card.content_type = Some("application/vnd.microsoft.card.adaptive".into());
+        let (html, quoted) = chatsvc_kept_html(
+            &[
+                reference("old", Value::Null),
+                reference("other", Value::Null),
+                card,
+            ],
+            inline,
+            "8:live:",
+        );
+        assert!(html.starts_with(
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="old">"#
+        ));
+        assert_eq!(html.matches("<blockquote").count(), 2);
+        assert_eq!(html.matches("<strong").count(), 1);
+        assert!(html.ends_with(r#"<attachment id="card"></attachment>"#));
+        assert_eq!(
+            serde_json::from_str::<Value>(&quoted.unwrap()).unwrap(),
+            json!([{"messageId":"old","sender":"8:live:ada","time":30},{"messageId":"other"}])
+        );
+    }
 
     fn mention(id: u32, target: MentionTarget) -> OutgoingMention {
         OutgoingMention {

@@ -9,9 +9,10 @@ use store::MessageImportance;
 
 use super::{COMPOSER_BUTTON_INSET, COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
 use crate::delivery_options::{
-    DeliveryOption, URGENT_TOO_MANY_MEMBERS, UrgentAvailability, allowed_importance,
-    delivery_options, urgent_banner,
+    DeliveryOption, UrgentAvailability, allowed_importance, delivery_options, urgent_banner,
+    urgent_too_many_members,
 };
+use crate::i18n::tr;
 use crate::importance::importance_label;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::widgets::symbol;
@@ -139,13 +140,13 @@ impl Composer {
                             .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
-                            .child(option.header),
+                            .child(option.header_text()),
                     )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
-                            .child(option.content),
+                            .child(option.content_text()),
                     ),
             )
             .children(
@@ -154,7 +155,7 @@ impl Composer {
         if !enabled {
             return row
                 .opacity(DISABLED_OPACITY)
-                .tooltip(|window, cx| Tooltip::new(URGENT_TOO_MANY_MEMBERS).build(window, cx));
+                .tooltip(|window, cx| Tooltip::new(urgent_too_many_members()).build(window, cx));
         }
         let importance = option.importance;
         row.cursor_pointer()
@@ -235,7 +236,9 @@ impl Composer {
                         .rounded(px(6.))
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::red().opacity(BANNER_TINT)))
-                        .tooltip(|window, cx| Tooltip::new("Send as standard").build(window, cx))
+                        .tooltip(|window, cx| {
+                            Tooltip::new(tr("composer.delivery.send_as_standard")).build(window, cx)
+                        })
                         .child(symbol("close", BANNER_ICON_SIZE, theme::red_tint()))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.choose_importance(MessageImportance::Normal, window, cx)

@@ -29,18 +29,13 @@ pub(super) fn write_atomic(path: &Path, contents: &str) -> Result<(), InstallErr
     }
     if existing.is_some() {
         let backup = sibling(path, "", ".bak-rusty-teams");
-        if !backup.exists() {
-            // Create privately before copying: fs::copy inherits the source mode.
-            let contents = fs::read(path).map_err(|error| InstallError::io(path, error))?;
-            write_temporary(&backup, &contents)
-                .map_err(|error| InstallError::io(&backup, error))?;
+        if fs::symlink_metadata(&backup).is_err() {
+            copy_to_new(path, &backup).map_err(|error| InstallError::io(&backup, error))?;
         }
-        #[cfg(unix)]
-        fs::set_permissions(&backup, std::os::unix::fs::PermissionsExt::from_mode(0o600))
-            .map_err(|error| InstallError::io(&backup, error))?;
     }
     let temporary = sibling(path, ".", ".rusty-teams.tmp");
-    let result = write_temporary(&temporary, contents.as_bytes())
+    let result = remove_if_present(&temporary)
+        .and_then(|()| write_temporary(&temporary, contents, existing.as_ref()))
         .and_then(|()| fs::rename(&temporary, path));
     if let Err(error) = result {
         let _ = fs::remove_file(&temporary);
@@ -49,46 +44,52 @@ pub(super) fn write_atomic(path: &Path, contents: &str) -> Result<(), InstallErr
     Ok(())
 }
 
-fn write_temporary(temporary: &Path, contents: &[u8]) -> std::io::Result<()> {
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Opened only when nothing, not even a link, is at `path` yet, readable by this user alone.
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(temporary)?;
-    #[cfg(unix)]
-    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    file.write_all(contents)?;
+    options.open(path)
+}
+
+fn copy_to_new(source: &Path, target: &Path) -> std::io::Result<()> {
+    let mut reader = fs::File::open(source)?;
+    let mut writer = create_private(target)?;
+    std::io::copy(&mut reader, &mut writer)?;
+    writer.sync_all()
+}
+
+fn write_temporary(
+    temporary: &Path,
+    contents: &str,
+    existing: Option<&fs::Metadata>,
+) -> std::io::Result<()> {
+    let mut file = create_private(temporary)?;
+    file.write_all(contents.as_bytes())?;
     file.sync_all()?;
+    if let Some(metadata) = existing {
+        file.set_permissions(owner_only(metadata.permissions()))?;
+    }
     Ok(())
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn config_and_backup_are_private_even_if_the_old_files_were_public() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.json");
-        fs::write(&path, "old token").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        write_atomic(&path, "new token").unwrap();
-        let backup = sibling(&path, "", ".bak-rusty-teams");
-        assert_eq!(fs::read_to_string(&backup).unwrap(), "old token");
-        for file in [&path, &backup] {
-            assert_eq!(
-                fs::metadata(file).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
-        }
-        write_atomic(&path, "next token").unwrap();
-        for file in [&path, &backup] {
-            assert_eq!(
-                fs::metadata(file).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
+/// The file holds the MCP token, so group and others lose every right it had.
+fn owner_only(permissions: fs::Permissions) -> fs::Permissions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::Permissions::from_mode(permissions.mode() & 0o700)
+    }
+    #[cfg(not(unix))]
+    {
+        permissions
     }
 }

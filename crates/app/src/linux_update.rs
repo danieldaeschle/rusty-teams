@@ -162,7 +162,7 @@ fn ensure_state(cx: &mut App) {
 
 /// Starts the periodic check. Windows keeps its own quiet poll.
 pub fn start(cx: &mut App) {
-    if !checks_releases() || cfg!(windows) {
+    if !checks_releases() || (cfg!(windows) && app_base::release_signature::required()) {
         return;
     }
     ensure_state(cx);
@@ -193,6 +193,10 @@ pub fn start(cx: &mut App) {
 /// declined with "Not now" in this run and reports "up to date" and errors.
 pub fn check(manual: bool, cx: &mut App) {
     if !checks_releases() {
+        return;
+    }
+    if !app_base::release_signature::required() {
+        check_notice(manual, cx);
         return;
     }
     if cfg!(windows) {
@@ -362,7 +366,10 @@ fn restart(cx: &mut App) {
     let Some(paths) = updater::current_paths() else {
         return;
     };
-    match updater::install_and_relaunch(&paths) {
+    let open_link = cx
+        .try_global::<AppHandle>()
+        .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
+    match updater::install_and_relaunch(&paths, open_link.as_deref()) {
         Ok(()) => cx.quit(),
         Err(error) => set_stage(Stage::Failed(error), cx),
     }

@@ -12,18 +12,18 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::reaction_picker::{DoneHandler, PickHandler, ReactionPicker};
+use super::reaction_picker::{DoneHandler, Offer, PickHandler, ReactionPicker};
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
 use crate::emoticons::emoji_presentation;
-use crate::forward_selection::{FORWARD_LABEL, MULTIPLE_MESSAGES_LABEL, THIS_MESSAGE_LABEL};
+use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
+use crate::i18n::tr;
 use crate::post_follow::follow_label;
 use crate::rows::reaction_glyph;
-use crate::share_outlook::SHARE_TO_OUTLOOK_LABEL;
+use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
 
-const TRANSLATION_LABEL: &str = "Translation";
-const AGENTS_LABEL: &str = "Agents";
+pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 const BAR_BUTTON: f32 = 30.;
 const BAR_PADDING: f32 = 3.;
 const BAR_ICON: f32 = 16.;
@@ -71,6 +71,7 @@ pub struct MessageMenu {
     pub quick: Vec<String>,
     pub mine: HashSet<String>,
     pub done: DoneHandler,
+    pub offer: Offer,
 }
 
 fn element_id(prefix: &str, key: &str) -> ElementId {
@@ -120,6 +121,7 @@ pub struct ReactionAdder {
     pub done: DoneHandler,
     pub mine: HashSet<String>,
     pub pin: OpenChange,
+    pub offer: Offer,
 }
 
 impl MessageMenu {
@@ -131,6 +133,7 @@ impl MessageMenu {
             done: self.done.clone(),
             mine: self.mine.clone(),
             pin: self.pin.clone(),
+            offer: self.offer,
         }
     }
 }
@@ -148,6 +151,7 @@ fn picker_popover(
         done,
         mine,
         pin,
+        offer,
     } = adder;
     let picker_reset = picker.clone();
     Popover::new(element_id(prefix, &key))
@@ -161,8 +165,15 @@ fn picker_popover(
         })
         .content(move |_, _, cx| {
             let popover = cx.entity().downgrade();
-            picker.update(cx, |picker, _| {
-                picker.set_target(react.clone(), done.clone(), popover, mine.clone())
+            picker.update(cx, |picker, cx| {
+                picker.set_target(
+                    react.clone(),
+                    done.clone(),
+                    popover,
+                    mine.clone(),
+                    offer,
+                    cx,
+                )
             });
             picker.clone()
         })
@@ -250,6 +261,17 @@ impl MenuActions {
         }
     }
 
+    pub fn for_context_menu(menu: &MessageMenu, selection: Option<&str>) -> Self {
+        let mut actions = Self::of(menu);
+        if let Some(selection) = selection {
+            let text = selection.to_owned();
+            actions.copy = Rc::new(move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            });
+        }
+        actions
+    }
+
     /// The right-click menu adds Reply on top and the agent actions as a submenu; the toolbar has its own buttons for both.
     pub fn fill(
         &self,
@@ -262,7 +284,7 @@ impl MenuActions {
         if right_click {
             if let Some(reply) = self.reply.clone() {
                 popup = popup.item(
-                    PopupMenuItem::new("Reply")
+                    PopupMenuItem::new(tr("message_menu.reply"))
                         .icon(IconName::Reply)
                         .on_click(move |_, window, cx| reply(window, cx)),
                 );
@@ -271,7 +293,7 @@ impl MenuActions {
                 let (entries, manage_agents) = (self.delegate.clone(), self.manage_agents.clone());
                 popup = popup.submenu_with_icon(
                     Some(IconName::Bot.into()),
-                    AGENTS_LABEL,
+                    tr("message_menu.agents"),
                     window,
                     cx,
                     move |submenu, _, _| delegate_entries(submenu, &entries, manage_agents.clone()),
@@ -288,58 +310,62 @@ impl MenuActions {
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        let item = |label: &'static str, glyph: IconName, action: Action| {
+        fn item(label: impl Into<SharedString>, glyph: IconName, action: Action) -> PopupMenuItem {
             PopupMenuItem::new(label)
                 .icon(glyph)
                 .on_click(move |_, window, cx| action(window, cx))
-        };
+        }
         let mut popup = popup;
         match (self.forward.clone(), self.forward_multiple.clone()) {
             (Some(forward), Some(forward_multiple)) => {
                 popup = popup.submenu_with_icon(
                     Some(IconName::Forward.into()),
-                    FORWARD_LABEL,
+                    forward_label(),
                     window,
                     cx,
                     move |submenu, _, _| {
                         let (single, multiple) = (forward.clone(), forward_multiple.clone());
                         submenu
                             .item(
-                                PopupMenuItem::new(THIS_MESSAGE_LABEL)
+                                PopupMenuItem::new(this_message_label())
                                     .on_click(move |_, window, cx| single(window, cx)),
                             )
                             .item(
-                                PopupMenuItem::new(MULTIPLE_MESSAGES_LABEL)
+                                PopupMenuItem::new(multiple_messages_label())
                                     .on_click(move |_, window, cx| multiple(window, cx)),
                             )
                     },
                 );
             }
             (Some(forward), None) => {
-                popup = popup.item(item(FORWARD_LABEL, IconName::Forward, forward));
+                popup = popup.item(item(forward_label(), IconName::Forward, forward));
             }
             (None, _) => {}
         }
         if let Some(copy_link) = self.copy_link.clone() {
-            popup = popup.item(item("Copy link", IconName::Link, copy_link));
+            popup = popup.item(item(tr("common.copy_link"), IconName::Link, copy_link));
         }
-        popup = popup.item(item("Copy text", IconName::Copy, self.copy.clone()));
+        popup = popup.item(item(
+            tr("message_menu.copy_text"),
+            IconName::Copy,
+            self.copy.clone(),
+        ));
         if let Some(save) = self.save.clone() {
             popup = popup.item(if self.saved {
-                item("Unsave this message", IconName::BookmarkOff, save)
+                item(tr("message_menu.unsave"), IconName::BookmarkOff, save)
             } else {
-                item("Save this message", IconName::Bookmark, save)
+                item(tr("message_menu.save"), IconName::Bookmark, save)
             });
         }
         if let Some(toggle_pinned) = self.toggle_pinned.clone() {
             popup = popup.item(if self.pinned {
-                item("Unpin", IconName::PinOff, toggle_pinned)
+                item(tr("message_menu.unpin"), IconName::PinOff, toggle_pinned)
             } else {
-                item("Pin for everyone", IconName::Pin, toggle_pinned)
+                item(tr("message_menu.pin"), IconName::Pin, toggle_pinned)
             });
         }
         if let Some(edit) = self.edit.clone() {
-            popup = popup.item(item("Edit", IconName::Pencil, edit));
+            popup = popup.item(item(tr("message_menu.edit"), IconName::Pencil, edit));
         }
         if let Some(toggle_follow) = self.toggle_follow.clone() {
             popup = popup.item(if self.followed {
@@ -349,15 +375,23 @@ impl MenuActions {
             });
         }
         if let Some(refresh_card) = self.refresh_card.clone() {
-            popup = popup.item(item("Refresh card", IconName::RefreshCw, refresh_card));
+            popup = popup.item(item(
+                tr("message_menu.refresh_card"),
+                IconName::RefreshCw,
+                refresh_card,
+            ));
         }
         popup = popup.separator();
         if let Some(mark_unread) = self.mark_unread.clone() {
-            popup = popup.item(item("Mark as unread", IconName::EyeOff, mark_unread));
+            popup = popup.item(item(
+                tr("message_menu.mark_unread"),
+                IconName::EyeOff,
+                mark_unread,
+            ));
         }
         if let Some(share_to_outlook) = self.share_to_outlook.clone() {
             popup = popup.item(item(
-                SHARE_TO_OUTLOOK_LABEL,
+                share_to_outlook_label(),
                 IconName::Mail,
                 share_to_outlook,
             ));
@@ -366,7 +400,7 @@ impl MenuActions {
         if let Some(translate) = self.translate.clone() {
             popup = popup.submenu_with_icon(
                 Some(IconName::Languages.into()),
-                TRANSLATION_LABEL,
+                tr("message_menu.translation"),
                 window,
                 cx,
                 move |submenu, _, _| {
@@ -381,7 +415,7 @@ impl MenuActions {
         if let Some(delete) = self.delete.clone() {
             popup = popup
                 .separator()
-                .item(item("Delete", IconName::Trash, delete));
+                .item(item(tr("common.delete"), IconName::Trash, delete));
         }
         popup
     }
@@ -416,7 +450,7 @@ fn delegate_entries(
             PopupMenuItem::element(|_, _| {
                 div()
                     .text_color(theme::text_muted())
-                    .child("Manage actions...")
+                    .child(tr("message_menu.manage_actions"))
             })
             .on_click(move |_, window, cx| manage_agents(window, cx)),
         );
@@ -501,6 +535,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
     }
     children.push(more_button(&menu, cx));
     let bar = h_flex()
+        .debug_selector(|| MESSAGE_TOOLBAR_TAG.into())
         .h(px(TOOLBAR_HEIGHT))
         .px(px(BAR_PADDING))
         .gap(px(1.))

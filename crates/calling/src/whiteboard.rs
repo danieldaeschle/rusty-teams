@@ -79,9 +79,12 @@ pub async fn fetch_board(
     target: &MeetingTarget,
     meeting_title: &str,
 ) -> Result<String> {
+    let url = chatsvc::endpoints::resolve(session)
+        .await
+        .rewrite_url(&board_url(target, meeting_title));
     let request = Request {
         method: Method::Get,
-        ..Request::get(board_url(target, meeting_title))
+        ..Request::get(url)
     };
     let response = session
         .send(request, &Scope::new(SPACES, BOARD_SCOPE))
@@ -158,6 +161,7 @@ mod tests {
     fn the_board_request_names_the_meeting() {
         let target = MeetingTarget {
             thread_id: "19:meeting_x@thread.v2".into(),
+            message_id: None,
             tenant_id: "t-1".into(),
             organizer_id: "o-1".into(),
             meeting_data: None,

@@ -5,6 +5,7 @@ use gpui_kit::*;
 use teams_core::{CODE_HEADER_MARK, CODE_LANGUAGES, LineKind, PLAIN_LANGUAGE};
 
 use super::Composer;
+use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::draft_style::CODE_INDENT;
 use crate::views::widgets::symbol;
@@ -20,6 +21,15 @@ const MENU_HEIGHT: f32 = 280.;
 
 pub(super) fn is_code_header_token(token: &InlineToken) -> bool {
     token.id().starts_with(TOKEN_PREFIX)
+}
+
+/// Teams names the languages in English; only "Plain Text" is a word rather than a name.
+fn language_name(language: &teams_core::CodeLanguage) -> String {
+    if language.id == PLAIN_LANGUAGE {
+        tr("composer.code_plain_text")
+    } else {
+        language.name.to_owned()
+    }
 }
 
 impl Composer {
@@ -76,7 +86,7 @@ impl Composer {
         };
         let chosen = language.unwrap_or_else(|| PLAIN_LANGUAGE.to_owned());
         let name = teams_core::code_language(&chosen)
-            .map_or(chosen.clone(), |language| language.name.to_owned());
+            .map_or(chosen.clone(), |language| language_name(language));
         let open = self.code_language_menu == Some(line);
         let toggle = composer.clone();
         let button = h_flex()
@@ -135,7 +145,7 @@ impl Composer {
             .map_or(PLAIN_LANGUAGE, |language| language.id);
         let header = self.input.read(cx).range_to_bounds(&(at..at))?;
         let rows = CODE_LANGUAGES.iter().map(|language| {
-            let (id, name) = (language.id, language.name);
+            let (id, name) = (language.id, language_name(language));
             div()
                 .id(ElementId::Name(format!("code-language-{id}").into()))
                 .debug_selector(move || format!("{CODE_LANGUAGE_ROW_TAG}{id}"))

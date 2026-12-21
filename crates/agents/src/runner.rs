@@ -60,6 +60,23 @@ fn command_for(invocation: &Invocation) -> Command {
         command.current_dir(cwd);
     }
     prepend_user_bin(&mut command);
+    // The graphics drivers the app leaves out for itself (`app_base::linux_gpu`).
+    #[cfg(target_os = "linux")]
+    if std::env::var("VK_LOADER_DRIVERS_DISABLE")
+        .is_ok_and(|value| value.ends_with("rusty-teams-sleeping-gpu"))
+    {
+        command.env_remove("VK_LOADER_DRIVERS_DISABLE");
+    }
+    // Match the exact font list set by app_base::linux_fonts.
+    #[cfg(target_os = "linux")]
+    const OWN_FONT_FILE: &str = "RUSTY_TEAMS_FONTCONFIG_FILE";
+    #[cfg(target_os = "linux")]
+    if let Some(installed) = std::env::var_os(OWN_FONT_FILE) {
+        if std::env::var_os("FONTCONFIG_FILE").as_ref() == Some(&installed) {
+            command.env_remove("FONTCONFIG_FILE");
+        }
+        command.env_remove(OWN_FONT_FILE);
+    }
     command.kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);

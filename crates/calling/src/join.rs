@@ -32,6 +32,7 @@ pub fn target_from_answer(body: &Value, meeting_data: &Value) -> Result<MeetingT
     let not_found = || Error::Signaling("meeting not found".into());
     Ok(MeetingTarget {
         thread_id: chat_thread_id(body).ok_or_else(not_found)?,
+        message_id: answer_text(body, "/activeModalities/groupChat/messageId"),
         tenant_id: answer_text(body, "/meetingInfo/tenantId")
             .or_else(|| answer_text(body, "/tenantId"))
             .ok_or_else(not_found)?,
@@ -89,6 +90,16 @@ mod tests {
         assert_eq!(target.tenant_id, "tenant-1");
         assert_eq!(target.organizer_id, "organizer-1");
         assert_eq!(target.meeting_data, Some(meeting_data()));
+    }
+
+    #[test]
+    fn resolving_a_channel_meeting_keeps_the_post_that_hosts_its_chat() {
+        let body = json!({
+            "activeModalities": {"groupChat": {"threadId": "19:channel@thread.tacv2", "messageId": "12345"}},
+            "meetingInfo": {"tenantId": "tenant-1", "organizerId": "organizer-1"},
+        });
+        let target = target_from_answer(&body, &meeting_data()).unwrap();
+        assert_eq!(target.message_id.as_deref(), Some("12345"));
     }
 
     #[test]

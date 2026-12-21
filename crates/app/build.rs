@@ -10,10 +10,20 @@ fn main() {
             .filter(|output| output.status.success())
             .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
-    let commit = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
+    // Worktrees that share one CARGO_TARGET_DIR share this script's last run, and its
+    // rerun-if-changed paths point into whichever checkout ran it last. The build scripts pass the
+    // commit in, so a new commit always reruns this.
+    println!("cargo:rerun-if-env-changed=TEAMS_BUILD_COMMIT");
+    let commit = std::env::var("TEAMS_BUILD_COMMIT")
+        .ok()
+        .filter(|commit| !commit.is_empty())
+        .or_else(|| git(&["rev-parse", "--short", "HEAD"]))
+        .unwrap_or_else(|| "unknown".to_owned());
+    let stamped_revision = if commit == "unknown" { "HEAD" } else { &commit };
     let timestamp = git(&[
         "log",
         "-1",
+        stamped_revision,
         "--format=%cd",
         "--date=format-local:%Y%m%dT%H%M%SZ",
     ])

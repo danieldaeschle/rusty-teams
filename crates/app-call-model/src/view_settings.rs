@@ -20,9 +20,9 @@ pub enum CallLayout {
 impl CallLayout {
     pub fn label(self) -> &'static str {
         match self {
-            CallLayout::Gallery => "Gallery",
-            CallLayout::Speaker => "Speaker",
-            CallLayout::Content => "Focus on content",
+            CallLayout::Gallery => crate::i18n::tr_static("calls.model.layout_gallery"),
+            CallLayout::Speaker => crate::i18n::tr_static("calls.model.layout_speaker"),
+            CallLayout::Content => crate::i18n::tr_static("calls.model.layout_content"),
         }
     }
 

@@ -1,9 +1,10 @@
+use crate::i18n::{tr, tr_with};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use app_ui_kit::layout::SIDEBAR_WIDTH;
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -13,6 +14,7 @@ use gpui_kit::*;
 use store::Sidebar;
 
 use super::avatar::person_avatar;
+use super::image_memory::bounded;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::sidebar::SIDEBAR_SCROLL_DIVIDER;
 use super::widgets::{Corner, corner_badge, dot, icon, symbol};
@@ -22,12 +24,14 @@ use crate::agent_api::{
     pending::{PendingKind, PendingProposal, conversation_label as proposal_conversation_label},
 };
 use crate::app_state::{AppEvent, AppState, chat_title};
-use crate::chat_filter::{FEWER_FILTERS, MORE_FILTERS};
-use crate::data::is_one_on_one;
+use crate::chat_filter::{fewer_filters, more_filters};
+use crate::data::{Directory, ImageEntry, is_one_on_one};
 use crate::emoticons::emoji_presentation;
 use crate::format;
 use crate::people::resolve_names;
+use crate::rows::{custom_emoji_image, reaction_text};
 use crate::theme;
+use crate::views::shell::chat_list_resize::LiveChatListWidth;
 
 const AVATAR_SIZE: f32 = 32.;
 const KIND_MARKER_SIZE: f32 = 16.;
@@ -44,7 +48,6 @@ const EMPTY_HEIGHT: f32 = 84.;
 const FALLBACK_VIEWPORT: f32 = 900.;
 const VIEWPORT_MARGIN: f32 = 300.;
 const FILTER_KEY: &str = "activity_filter";
-const PROPOSALS_LABEL: &str = "Agent proposals";
 pub const ACTIVITY_PROPOSALS_TAG: &str = "shell/islands/sidebar/activity-proposals";
 
 pub enum ActivityPanelEvent {
@@ -53,6 +56,11 @@ pub enum ActivityPanelEvent {
         conversation_id: String,
         message_id: String,
         link: Option<String>,
+    },
+    /// A calendar item: Teams opens the event in its own calendar, not the link.
+    OpenEvent {
+        start: chrono::DateTime<chrono::Utc>,
+        subjects: Vec<String>,
     },
 }
 
@@ -64,7 +72,8 @@ pub struct ActivityPanel {
     scroll: ScrollHandle,
     resolved_names: HashMap<String, String>,
     looked_up: HashSet<String>,
-    _observations: [Subscription; 2],
+    waiting_images: HashSet<String>,
+    _observations: [Subscription; 3],
 }
 
 impl EventEmitter<ActivityPanelEvent> for ActivityPanel {}
@@ -93,12 +102,22 @@ impl ActivityPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let observations = [
-            cx.subscribe(&app, |_, _, event: &AppEvent, cx| {
-                if activity_event(event) {
+            cx.subscribe(&app, |this, _, event: &AppEvent, cx| {
+                let retry = match event {
+                    AppEvent::Images(keys) => {
+                        keys.iter().any(|key| this.waiting_images.contains(key))
+                    }
+                    // Cached activity can be visible before the account connects.
+                    AppEvent::Status => !this.waiting_images.is_empty(),
+                    _ => false,
+                };
+                if activity_event(event) || retry {
                     cx.notify();
                 }
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
+            // The rows wrap to the width the list has while its edge is dragged.
+            cx.observe_global::<LiveChatListWidth>(|_, cx| cx.notify()),
         ];
         let filter = app
             .read(cx)
@@ -116,6 +135,7 @@ impl ActivityPanel {
             scroll: ScrollHandle::new(),
             resolved_names: HashMap::new(),
             looked_up: HashSet::new(),
+            waiting_images: HashSet::new(),
             _observations: observations,
         }
     }
@@ -131,10 +151,16 @@ impl ActivityPanel {
                 .messages_by_id(&entry.conversation_id, std::slice::from_ref(reply_id))
                 .is_ok_and(|found| !found.is_empty())
         });
-        let event = ActivityPanelEvent::Open {
-            conversation_id: entry.conversation_id.clone(),
-            message_id: stored_reply.unwrap_or_else(|| entry.message_id.clone()),
-            link: entry.link.clone(),
+        let calendar_item = entry
+            .calendar_event()
+            .filter(|_| self.app.read(cx).calendar_available());
+        let event = match calendar_item {
+            Some((start, subjects)) => ActivityPanelEvent::OpenEvent { start, subjects },
+            None => ActivityPanelEvent::Open {
+                conversation_id: entry.conversation_id.clone(),
+                message_id: stored_reply.unwrap_or_else(|| entry.message_id.clone()),
+                link: entry.link.clone(),
+            },
         };
         self.activity
             .update(cx, |activity, cx| activity.mark_read(id, cx));
@@ -173,7 +199,11 @@ impl ActivityPanel {
 
     fn more_filters_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.more_filters_open;
-        let label = if open { FEWER_FILTERS } else { MORE_FILTERS };
+        let label = if open {
+            fewer_filters()
+        } else {
+            more_filters()
+        };
         div()
             .id("activity-filter-more")
             .size(px(24.))
@@ -185,7 +215,7 @@ impl ActivityPanel {
             .cursor_pointer()
             .bg(theme::surface_raised())
             .hover(|pill| pill.bg(theme::border_strong()))
-            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .child(icon(
                 if open {
                     IconName::ChevronUp
@@ -232,7 +262,7 @@ impl ActivityPanel {
                             .text_size(px(16.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text())
-                            .child("Activity"),
+                            .child(tr("rail.activity")),
                     )
                     .child(
                         div()
@@ -246,7 +276,7 @@ impl ActivityPanel {
                             .text_size(px(12.))
                             .text_color(theme::accent_text())
                             .hover(|button| button.bg(theme::surface_raised()))
-                            .child("Mark all as read")
+                            .child(tr("sidebar.mark_all_read"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.activity
                                     .update(cx, |activity, cx| activity.mark_all_read(cx));
@@ -284,7 +314,7 @@ impl ActivityPanel {
         entry: &Entry,
         text: &RowText,
         sidebar: &Sidebar,
-        directory: &crate::data::Directory,
+        images: &mut ReactionImages<'_>,
         today: NaiveDate,
         offset: app_base::format::Zone,
         panel: Entity<ActivityPanel>,
@@ -296,21 +326,28 @@ impl ActivityPanel {
             recap_tile().into_any_element()
         } else {
             person_avatar(
-                directory,
+                images.directory,
                 actor.and_then(|actor| actor.user_id.as_deref()),
                 actor.map_or("", |actor| actor.display_name(&self.resolved_names)),
                 AVATAR_SIZE,
             )
         };
         let group = SharedString::from(format!("activity-row-group-{id}"));
+        let (marker, detail) = match (entry.kind, entry.glyphs.first()) {
+            (Kind::Reaction, Some(glyph)) => images.render(glyph, detail(entry), group.clone()),
+            _ => (
+                kind_marker(entry, group.clone()),
+                detail_text(detail(entry)),
+            ),
+        };
         row_frame(RowParts {
             element_id: format!("activity-row-{id}"),
             avatar: avatar.into_any_element(),
-            marker: kind_marker(entry, group.clone()),
+            marker,
             group,
             headline: headline(entry, sidebar, &self.resolved_names),
             headline_wraps: text.headline_wraps,
-            detail: detail(entry),
+            detail,
             lines: text.lines.clone(),
             unread: !entry.read,
             time: format::list_time_label(entry.updated_at, today, offset),
@@ -327,6 +364,7 @@ impl ActivityPanel {
         &self,
         pending: &PendingProposal,
         sidebar: &Sidebar,
+        images: &mut ReactionImages<'_>,
         today: NaiveDate,
         offset: app_base::format::Zone,
         panel: Entity<ActivityPanel>,
@@ -335,14 +373,33 @@ impl ActivityPanel {
         let label = proposal_conversation_label(sidebar, &pending.conversation_id);
         let proposal_id = pending.id.clone();
         let opened = pending.clone();
+        let (marker, detail) = match &pending.kind {
+            PendingKind::Reaction { glyph, .. } => {
+                images.render(glyph, pending.detail(), group.clone())
+            }
+            PendingKind::Reply { .. } | PendingKind::Change { .. } => {
+                let marker_icon = match &pending.kind {
+                    PendingKind::Change {
+                        action: mcp::MessageAction::Delete,
+                        ..
+                    } => IconName::Trash,
+                    PendingKind::Change { .. } => IconName::Pencil,
+                    _ => IconName::MessageCircle,
+                };
+                (
+                    marker_frame(group.clone()).child(icon(marker_icon, 10., theme::text_muted())),
+                    detail_text(pending.detail()),
+                )
+            }
+        };
         row_frame(RowParts {
             element_id: format!("activity-proposal-{}", pending.id),
             avatar: agent_avatar().into_any_element(),
-            marker: proposal_marker(pending, group.clone()),
+            marker,
             group,
             headline: pending.headline(label.as_deref()),
             headline_wraps: false,
-            detail: pending.detail(),
+            detail,
             lines: Vec::new(),
             unread: !pending.seen,
             time: format::list_time_label(pending.created_at, today, offset),
@@ -369,7 +426,7 @@ struct RowParts {
     marker: Div,
     headline: String,
     headline_wraps: bool,
-    detail: String,
+    detail: Div,
     lines: Vec<String>,
     unread: bool,
     time: String,
@@ -441,17 +498,11 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                         })
                         .child(headline),
                 )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(if unread {
-                            theme::text_soft()
-                        } else {
-                            theme::text_muted()
-                        })
-                        .child(detail),
-                )
+                .child(detail.text_size(px(12.)).text_color(if unread {
+                    theme::text_soft()
+                } else {
+                    theme::text_muted()
+                }))
                 .children(lines.into_iter().map(|line| {
                     div()
                         .truncate()
@@ -530,7 +581,7 @@ fn status_slot(element_id: String, unread: bool, group: SharedString, mark_read:
                 .bg(theme::surface_raised())
                 .cursor_pointer()
                 .child(icon(IconName::Check, 12., theme::text()))
-                .tooltip(|window, cx| Tooltip::new("Mark as read").build(window, cx))
+                .tooltip(|window, cx| Tooltip::new(tr("activity.mark_read")).build(window, cx))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     mark_read(cx);
@@ -552,15 +603,72 @@ fn marker_frame(row_group: SharedString) -> Div {
         .text_size(px(10.))
 }
 
-fn proposal_marker(pending: &PendingProposal, row_group: SharedString) -> Div {
-    let marker = marker_frame(row_group);
-    match &pending.kind {
-        PendingKind::Reply { .. } => {
-            marker.child(icon(IconName::MessageCircle, 10., theme::text_muted()))
+fn detail_text(text: String) -> Div {
+    div().truncate().child(emoji_text(text))
+}
+
+struct ReactionImages<'a> {
+    directory: &'a Directory,
+    missing: HashMap<String, teams_core::ImageRef>,
+}
+
+impl<'a> ReactionImages<'a> {
+    fn lookup(&mut self, image: teams_core::ImageRef) -> Option<&'a ImageEntry> {
+        if let Some(entry) = self.directory.image(&image.url) {
+            return Some(entry);
         }
-        PendingKind::Reaction { glyph, .. } => marker
-            .font_family(theme::EMOJI_FONT_FAMILY)
-            .child(emoji_presentation(glyph)),
+        self.missing.entry(image.url.clone()).or_insert(image);
+        None
+    }
+
+    fn render(&mut self, glyph: &str, text: String, group: SharedString) -> (Div, Div) {
+        let marker = marker_frame(group).overflow_hidden();
+        let Some(image) = custom_emoji_image(glyph) else {
+            return (
+                marker
+                    .font_family(theme::EMOJI_FONT_FAMILY)
+                    .child(emoji_presentation(glyph)),
+                detail_text(text),
+            );
+        };
+        let heart = || icon(IconName::Heart, 10., theme::text_muted()).into_any_element();
+        let Some(entry) = self.lookup(image) else {
+            return (marker.child(heart()), detail_text(text));
+        };
+        let source = bounded(entry.path.clone());
+        let label = reaction_text(glyph);
+        // Replace only the leading reaction, never a matching shortcode in the message.
+        let line = match text.strip_prefix(&label) {
+            Some(rest) => h_flex()
+                .min_w_0()
+                .overflow_hidden()
+                .items_center()
+                .child(
+                    img(source.clone())
+                        .h(px(14.))
+                        .min_w(px(14.))
+                        .max_w(px(96.))
+                        .object_fit(ObjectFit::Contain)
+                        .with_fallback(move || {
+                            detail_text(label.clone())
+                                .debug_selector(|| "activity-reaction-name".into())
+                                .into_any_element()
+                        })
+                        .debug_selector(|| "activity-reaction-preview".into()),
+                )
+                .child(detail_text(rest.to_owned()).min_w_0().flex_1()),
+            None => detail_text(text),
+        };
+        (
+            marker.child(
+                img(source)
+                    .size(px(KIND_MARKER_SIZE - 4.))
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(heart)
+                    .debug_selector(|| "activity-reaction-badge".into()),
+            ),
+            line,
+        )
     }
 }
 
@@ -572,12 +680,7 @@ fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
             .text_color(theme::accent_text())
             .font_weight(FontWeight::BOLD)
             .child("@"),
-        Kind::Reaction => match entry.glyphs.first() {
-            Some(glyph) => marker
-                .font_family(theme::EMOJI_FONT_FAMILY)
-                .child(emoji_presentation(glyph)),
-            None => marker.child(muted_icon(IconName::Heart)),
-        },
+        Kind::Reaction => marker.child(muted_icon(IconName::Heart)),
         Kind::MissedCall => marker.child(icon(IconName::PhoneOff, 10., theme::red())),
         Kind::Reply => marker.child(muted_icon(IconName::Reply)),
         Kind::Call => marker.child(muted_icon(IconName::Phone)),
@@ -591,7 +694,14 @@ fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
 fn headline(entry: &Entry, sidebar: &Sidebar, resolved_names: &HashMap<String, String>) -> String {
     let actor = entry
         .latest_actor()
-        .map(|actor| actor.display_name(resolved_names).to_owned())
+        .map(|actor| {
+            let name = actor.display_name(resolved_names);
+            if name == crate::reaction_model::UNKNOWN_REACTOR {
+                tr("common.unknown")
+            } else {
+                name.to_owned()
+            }
+        })
         .unwrap_or_default();
     let names = if entry.count > 1 && matches!(entry.kind, Kind::Reaction | Kind::Reply) {
         format!("{actor} +{}", entry.count - 1)
@@ -600,32 +710,43 @@ fn headline(entry: &Entry, sidebar: &Sidebar, resolved_names: &HashMap<String, S
     };
     let channel = channel_of(sidebar, &entry.conversation_id);
     let verb = match (entry.kind, entry.subtype.as_str()) {
-        (Kind::Mention, "everyone") => format!("{names} mentioned Everyone"),
+        (Kind::Mention, "everyone") => tr_with("activity.mentioned_everyone", &[("names", &names)]),
         (Kind::Mention, "channel") => match channel {
-            Some((_, channel_name)) => format!("{names} mentioned {channel_name}"),
-            None => format!("{names} mentioned the channel"),
+            Some((_, channel_name)) => tr_with(
+                "activity.mentioned_name",
+                &[("names", &names), ("target", channel_name)],
+            ),
+            None => tr_with("activity.mentioned_channel", &[("names", &names)]),
         },
         (Kind::Mention, "team") => match channel {
-            Some((team_name, _)) => format!("{names} mentioned {team_name}"),
-            None => format!("{names} mentioned the team"),
+            Some((team_name, _)) => tr_with(
+                "activity.mentioned_name",
+                &[("names", &names), ("target", team_name)],
+            ),
+            None => tr_with("activity.mentioned_team", &[("names", &names)]),
         },
-        (Kind::Mention, _) => format!("{names} mentioned you"),
+        (Kind::Mention, _) => tr_with("activity.mentioned_you", &[("names", &names)]),
         (Kind::Reply, _) => reply_headline(entry, &names),
-        (Kind::Reaction, _) => format!("{names} reacted to your message"),
-        (Kind::MissedCall, _) => format!("Missed call from {actor}"),
-        (Kind::Call, "voicemail") => format!("Voicemail from {actor}"),
-        (Kind::Call, "missedMeetingNudge") => format!("{actor} asked you to join a meeting"),
+        (Kind::Reaction, _) => tr_with("activity.reacted", &[("names", &names)]),
+        (Kind::MissedCall, _) => tr_with("activity.missed_call_from", &[("actor", &actor)]),
+        (Kind::Call, "voicemail") => tr_with("activity.voicemail_from", &[("actor", &actor)]),
+        (Kind::Call, "missedMeetingNudge") => {
+            tr_with("activity.asked_join_meeting", &[("actor", &actor)])
+        }
         (Kind::Call, _) => actor,
-        (Kind::Posted, "channelReplyMessage") => format!("{names} replied"),
-        (Kind::Posted, _) => format!("{names} posted a new message"),
+        (Kind::Posted, "channelReplyMessage") => tr_with("activity.replied", &[("names", &names)]),
+        (Kind::Posted, _) => tr_with("activity.posted_new_message", &[("names", &names)]),
         (Kind::Team, "promotedToTeamAdmin") => {
-            return format!(
-                "{actor} made you an owner of {}",
-                team_label(entry, channel)
+            return tr_with(
+                "activity.made_owner",
+                &[("actor", &actor), ("team", &team_label(entry, channel))],
             );
         }
         (Kind::Team, _) => {
-            return format!("{actor} added you to {}", team_label(entry, channel));
+            return tr_with(
+                "activity.added_you",
+                &[("actor", &actor), ("team", &team_label(entry, channel))],
+            );
         }
         (Kind::App, _) => match &entry.title {
             Some(title) => return title.clone(),
@@ -641,21 +762,26 @@ where
     Zone::Offset: std::fmt::Display,
 {
     let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
-    let clock = crate::format::clock_format();
-    let dated = format!("%b %-d, {clock}");
-    let end_format = if end.date_naive() == start.date_naive() {
-        clock
-    } else {
-        dated.as_str()
+    let dated = |time: &DateTime<Zone>| {
+        format!(
+            "{}, {}",
+            crate::format::day_month_label(time.date_naive()),
+            crate::format::clock_label(time)
+        )
     };
-    format!("{} - {}", start.format(&dated), end.format(end_format))
+    let end_text = if end.date_naive() == start.date_naive() {
+        crate::format::clock_label(&end)
+    } else {
+        dated(&end)
+    };
+    format!("{} - {end_text}", dated(&start))
 }
 
 fn reply_headline(entry: &Entry, names: &str) -> String {
     match entry.activity_type.as_str() {
-        "reply" => format!("{names} replied to your post"),
-        "replyInChat" => format!("{names} replied to message"),
-        _ => format!("{names} replied"),
+        "reply" => tr_with("activity.replied_to_post", &[("names", names)]),
+        "replyInChat" => tr_with("activity.replied_to_message", &[("names", names)]),
+        _ => tr_with("activity.replied", &[("names", names)]),
     }
 }
 
@@ -663,7 +789,7 @@ fn team_label(entry: &Entry, channel: Option<(&str, &str)>) -> String {
     channel
         .map(|(team_name, _)| team_name.to_owned())
         .or_else(|| entry.source_label.clone())
-        .unwrap_or_else(|| "a team".to_owned())
+        .unwrap_or_else(|| tr("activity.a_team"))
 }
 
 fn channel_of<'a>(sidebar: &'a Sidebar, conversation_id: &str) -> Option<(&'a str, &'a str)> {
@@ -677,10 +803,25 @@ fn channel_of<'a>(sidebar: &'a Sidebar, conversation_id: &str) -> Option<(&'a st
 
 fn detail(entry: &Entry) -> String {
     match entry.kind {
-        Kind::Reaction if !entry.glyphs.is_empty() => {
-            format!("{} to: {}", entry.glyphs.join(" "), entry.preview)
-        }
-        Kind::MissedCall if entry.count > 1 => format!("{} missed calls", entry.count),
+        Kind::Reaction if !entry.glyphs.is_empty() => tr_with(
+            "activity.reaction_to",
+            &[
+                (
+                    "glyphs",
+                    &entry
+                        .glyphs
+                        .iter()
+                        .map(|glyph| reaction_text(glyph))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+                ("preview", &entry.preview),
+            ],
+        ),
+        Kind::MissedCall if entry.count > 1 => tr_with(
+            "activity.missed_calls",
+            &[("count", &entry.count.to_string())],
+        ),
         _ => entry.preview.clone(),
     }
 }
@@ -689,7 +830,10 @@ fn conversation_label(sidebar: &Sidebar, conversation_id: &str) -> Option<String
     if let Some(chat) = sidebar.chats.iter().find(|chat| chat.id == conversation_id) {
         return match (is_one_on_one(chat), chat.title.trim().is_empty()) {
             (true, _) => None,
-            (false, true) => Some(format!("Chat with {}", chat_title(chat))),
+            (false, true) => Some(tr_with(
+                "activity.chat_with",
+                &[("names", &chat_title(chat))],
+            )),
             (false, false) => Some(chat_title(chat)),
         };
     }
@@ -701,7 +845,7 @@ fn conversation_label(sidebar: &Sidebar, conversation_id: &str) -> Option<String
     })
 }
 
-fn group_header(label: &'static str) -> Div {
+fn group_header(label: impl Into<SharedString>) -> Div {
     div()
         .h(px(HEADER_HEIGHT - 4.))
         .mt(px(4.))
@@ -712,7 +856,7 @@ fn group_header(label: &'static str) -> Div {
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
-        .child(label)
+        .child(label.into())
 }
 
 struct RowText {
@@ -814,7 +958,7 @@ fn location_line(entry: &Entry, sidebar: &Sidebar) -> Option<String> {
 
 enum Slot<'a> {
     Proposals(Vec<PendingProposal>),
-    Header(&'static str),
+    Header(String),
     Row(&'a Entry, RowText),
     Empty,
 }
@@ -878,12 +1022,11 @@ impl Render for ActivityPanel {
             .read(cx)
             .feed()
             .sections(self.filter, today, offset);
-        let measured_width = f32::from(self.scroll.bounds().size.width);
-        let list_width = if measured_width > 1. {
-            measured_width
-        } else {
-            SIDEBAR_WIDTH
-        };
+        let list_width = cx
+            .try_global::<LiveChatListWidth>()
+            .and_then(|live| live.0)
+            .unwrap_or(state.chat_list_width)
+            .shown(f32::from(window.viewport_size().width));
         let text_width = list_width - ROW_CHROME_WIDTH;
         let mut slots: Vec<Slot> = Vec::new();
         let proposals: Vec<PendingProposal> = agent_api::pending_proposals(cx)
@@ -934,6 +1077,10 @@ impl Render for ActivityPanel {
                 .extend(resolve_names(state, &unresolved));
         }
         let mut rows: Vec<AnyElement> = Vec::new();
+        let mut images = ReactionImages {
+            directory: &state.directory,
+            missing: HashMap::new(),
+        };
         if visible.before > 0. {
             rows.push(div().h(px(visible.before)).flex_none().into_any_element());
         }
@@ -941,9 +1088,16 @@ impl Render for ActivityPanel {
             rows.push(match slot {
                 Slot::Proposals(proposals) => v_flex()
                     .debug_selector(|| ACTIVITY_PROPOSALS_TAG.into())
-                    .child(group_header(PROPOSALS_LABEL))
+                    .child(group_header(tr("activity.agent_proposals")))
                     .children(proposals.iter().map(|pending| {
-                        self.proposal_row(pending, &state.sidebar, today, offset, panel.clone())
+                        self.proposal_row(
+                            pending,
+                            &state.sidebar,
+                            &mut images,
+                            today,
+                            offset,
+                            panel.clone(),
+                        )
                     }))
                     .into_any_element(),
                 Slot::Header(label) => group_header(label).into_any_element(),
@@ -951,7 +1105,7 @@ impl Render for ActivityPanel {
                     entry,
                     text,
                     &state.sidebar,
-                    &state.directory,
+                    &mut images,
                     today,
                     offset,
                     panel.clone(),
@@ -967,6 +1121,11 @@ impl Render for ActivityPanel {
                     .child(self.filter.empty_label())
                     .into_any_element(),
             });
+        }
+        self.waiting_images = images.missing.keys().cloned().collect();
+        if !images.missing.is_empty() {
+            let requests = images.missing.into_values().collect();
+            cx.defer(move |cx| app.update(cx, |state, cx| state.request_images(requests, cx)));
         }
         if visible.after > 0. {
             rows.push(div().h(px(visible.after)).flex_none().into_any_element());
@@ -1001,7 +1160,7 @@ mod tests {
         visible_slots,
     };
     use crate::activity::{ActivityCenter, Actor, Entry, Filter, Kind};
-    use crate::app_state::{AppState, Mode};
+    use crate::app_state::{AppEvent, AppState, Mode};
 
     fn entry(kind: Kind, count: u32) -> Entry {
         Entry {
@@ -1062,6 +1221,14 @@ mod tests {
         assert_eq!(detail(&entry(Kind::Reaction, 1)), "A B to: hello");
         assert_eq!(detail(&entry(Kind::MissedCall, 3)), "3 missed calls");
         assert_eq!(detail(&entry(Kind::Reply, 2)), "hello");
+    }
+
+    #[test]
+    fn custom_reaction_fallback_keeps_the_name_and_message_without_the_object_id() {
+        let mut reaction = entry(Kind::Reaction, 2);
+        reaction.glyphs = vec!["party;0-demo-party".into(), "👍".into()];
+        reaction.preview = "Try :party:".into();
+        assert_eq!(detail(&reaction), ":party: 👍 to: Try :party:");
     }
 
     #[test]
@@ -1196,8 +1363,7 @@ mod tests {
         );
     }
 
-    #[gpui_kit::test]
-    fn row_sliding_under_a_resting_mouse_draws(cx: &mut TestAppContext) {
+    fn demo_app(cx: &mut TestAppContext) -> gpui_kit::Entity<AppState> {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
@@ -1207,13 +1373,80 @@ mod tests {
             demo_sync: None,
             ..Default::default()
         };
-        let app = cx.update(|cx| {
+        cx.update(|cx| {
             cx.new(|_| {
                 let mut state = AppState::new(store, mode);
                 crate::demo::seed_directory(&mut state);
                 state
             })
+        })
+    }
+
+    #[gpui_kit::test]
+    fn custom_reaction_appears_in_the_badge_and_preview_when_its_image_arrives(
+        cx: &mut TestAppContext,
+    ) {
+        let app = demo_app(cx);
+        let url = chatsvc::custom_emoji(crate::demo::CUSTOM_REACTIONS[1])
+            .unwrap()
+            .image_url();
+        let image = app.update(cx, |state, _| state.directory.images.remove(&url).unwrap());
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let mut panel = ActivityPanel::new(app.clone(), activity, cx);
+            panel.filter = Filter::Reactions;
+            panel
         });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("activity-row-demo-activity-2").is_some());
+        assert!(cx.debug_bounds("activity-reaction-preview").is_none());
+        assert!(cx.update(|_, cx| panel.read(cx).waiting_images.contains(&url)));
+        let notified = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&panel, move |_, _| notified.set(true))
+        });
+        cx.update(|_, cx| app.update(cx, |_, cx| cx.emit(AppEvent::Images(vec!["other".into()]))));
+        assert!(!notified.get());
+        cx.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.directory.images.insert(url.clone(), image);
+                cx.emit(AppEvent::Images(vec![url]));
+            })
+        });
+        assert!(notified.get());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("activity-reaction-badge").is_some());
+        assert!(cx.debug_bounds("activity-reaction-preview").is_some());
+        assert!(cx.update(|_, cx| panel.read(cx).waiting_images.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn unreadable_cached_reaction_shows_its_name(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        let url = chatsvc::custom_emoji(crate::demo::CUSTOM_REACTIONS[1])
+            .unwrap()
+            .image_url();
+        let broken = tempfile::NamedTempFile::new().unwrap();
+        app.update(cx, |state, _| {
+            state.directory.set_image(&url, broken.path())
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let mut panel = ActivityPanel::new(app, activity, cx);
+            panel.filter = Filter::Reactions;
+            panel
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let name = cx.debug_bounds("activity-reaction-name").unwrap();
+        assert!(name.size.width > gpui_kit::px(14.));
+    }
+
+    #[gpui_kit::test]
+    fn row_sliding_under_a_resting_mouse_draws(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
         let (panel, cx) = cx.add_window_view(|window, cx| {
             let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
             let mut panel = ActivityPanel::new(app.clone(), activity, cx);

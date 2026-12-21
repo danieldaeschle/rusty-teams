@@ -10,6 +10,7 @@ name = "teams-probe"
 path = "src/main.rs"
 
 [dependencies]
+chatsvc.workspace = true
 chrono.workspace = true
 clap.workspace = true
 graph.workspace = true

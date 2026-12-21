@@ -92,7 +92,6 @@ pub(super) async fn tear_down(
     if crate::noise_stage::overloaded() {
         timeline.record("noise suppression", "DeepFilterNet too slow, WebRTC only");
     }
-    crate::noise_stage::clear();
     // Stop keep-alive / broker first so Teams does not see us as still present.
     live.broker_running.store(false, Ordering::SeqCst);
     if let Some(broker) = live.broker.take() {

@@ -1,6 +1,9 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::{
     TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun, Theme,
@@ -67,6 +70,7 @@ pub struct SelectableRichText {
     pills: Vec<Pill>,
     inline_images: Vec<(Range<usize>, Resource)>,
     emoji_glyphs: Vec<Range<usize>>,
+    right_to_left: bool,
 }
 
 impl SelectableRichText {
@@ -84,7 +88,22 @@ impl SelectableRichText {
             pills: Vec::new(),
             inline_images: Vec::new(),
             emoji_glyphs: Vec::new(),
+            right_to_left: false,
         }
+    }
+
+    pub fn right_to_left(mut self, right_to_left: bool) -> Self {
+        self.right_to_left = right_to_left;
+        self
+    }
+
+    fn direction_alignment(&self, window: &Window) -> Option<TextStyleRefinement> {
+        (self.right_to_left && window.text_style().text_align == TextAlign::Left).then(|| {
+            TextStyleRefinement {
+                text_align: Some(TextAlign::Right),
+                ..Default::default()
+            }
+        })
     }
 
     pub fn links(mut self, links: Vec<(Range<usize>, String)>) -> Self {
@@ -129,33 +148,129 @@ fn paint_inline_images(
 ) -> Vec<Range<usize>> {
     let mut painted = Vec::new();
     let line_height = layout.line_height();
-    let left = layout.bounds().left();
     for (range, resource) in images {
-        let Some(line) = pill_lines(text, range.clone(), left, |index| {
-            layout.position_for_index(index)
-        })
-        .into_iter()
-        .next() else {
+        let Some(line) = range_lines(text, range.clone(), layout).into_iter().next() else {
             continue;
         };
-        let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
-            continue;
-        };
-        let side = line_height.min(px(INLINE_IMAGE_SIZE));
-        let center_x = line.left + (line.right - line.left) / 2.;
-        let origin = point(center_x - side / 2., line.top + (line_height - side) / 2.);
-        let image_bounds = Bounds::new(origin, size(side, side));
-        let _ = window.paint_image(
-            image_bounds,
-            image_bounds,
-            Corners::default(),
-            image,
-            0,
-            false,
-        );
-        painted.push(range.clone());
+        let top_center = point(line.left + (line.right - line.left) / 2., line.top);
+        if paint_inline_image(resource, top_center, line_height, window, cx) {
+            painted.push(range.clone());
+        }
     }
     painted
+}
+
+/// Paints the picture into a text line, centred below `top_center`. `false` until it has loaded.
+/// An animated picture (an org's GIF emoji) shows the frame its clock is at, and the view is
+/// woken for the next one. As GPUI's animated `img` (a GIF attachment beside the text), it holds
+/// still with reduced motion or while the window is not active; activation refreshes the window.
+pub fn paint_inline_image(
+    resource: &Resource,
+    top_center: Point<Pixels>,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
+        return false;
+    };
+    if image.frame_count() == 0 {
+        return false;
+    }
+    let mut frame = 0;
+    if image.frame_count() > 1 && !cx.reduce_motion() && window.is_window_active() {
+        let delays: Vec<Duration> = (0..image.frame_count())
+            .map(|frame| played_delay(Duration::from(image.delay(frame))))
+            .collect();
+        let epoch = animation_epoch();
+        let elapsed = epoch.elapsed();
+        let (shown, remaining) = shown_frame(&delays, elapsed);
+        frame = shown;
+        if let Some(remaining) = remaining {
+            // From the shared clock, so every picture and paint before the same frame boundary
+            // asks for the same instant and shares one timer.
+            wake_for_next_frame(epoch + elapsed + remaining, window, cx);
+        }
+    }
+    let side = line_height.min(px(INLINE_IMAGE_SIZE));
+    let origin = top_center + point(-side / 2., (line_height - side) / 2.);
+    let image_bounds = Bounds::new(origin, size(side, side));
+    let _ = window.paint_image(
+        image_bounds,
+        image_bounds,
+        Corners::default(),
+        image,
+        frame,
+        false,
+    );
+    true
+}
+
+/// One clock for every animated inline picture, so the same emoji plays in step wherever it shows.
+fn animation_epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+/// Browsers, where Teams shows these GIFs, play a frame of 10 ms or less for 100 ms.
+fn played_delay(delay: Duration) -> Duration {
+    if delay <= Duration::from_millis(10) {
+        Duration::from_millis(100)
+    } else {
+        delay
+    }
+}
+
+/// The frame shown `elapsed` into a looping animation, and how long it stays. A still picture
+/// has one frame and nothing to wait for.
+fn shown_frame(delays: &[Duration], elapsed: Duration) -> (usize, Option<Duration>) {
+    let total: Duration = delays.iter().sum();
+    if delays.len() < 2 || total.is_zero() {
+        return (0, None);
+    }
+    let mut into = Duration::from_nanos((elapsed.as_nanos() % total.as_nanos()) as u64);
+    for (frame, delay) in delays.iter().enumerate() {
+        if into < *delay {
+            return (frame, Some(*delay - into));
+        }
+        into -= *delay;
+    }
+    (0, Some(delays[0]))
+}
+
+thread_local! {
+    /// The one wake-up each view waits on, at its earliest frame boundary. An earlier one
+    /// replaces it, and dropping the replaced task cancels its timer.
+    static FRAME_WAKEUPS: RefCell<HashMap<EntityId, (Instant, Task<()>)>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Redraws the painting view when its next animation frame is due: a timer, not
+/// `request_animation_frame`, which would redraw the whole conversation at the display rate.
+/// Once no animated picture is painted (scrolled away, window closed), no new wake-up follows.
+fn wake_for_next_frame(due: Instant, window: &Window, cx: &App) {
+    let view = window.current_view();
+    let waiting =
+        FRAME_WAKEUPS.with_borrow(|wakeups| wakeups.get(&view).is_some_and(|(at, _)| *at <= due));
+    if waiting {
+        return;
+    }
+    let after = due.saturating_duration_since(Instant::now());
+    // Not tied to the window: a view shown in another window keeps animating if this one closes.
+    let task = cx.spawn(async move |cx| {
+        cx.background_executor().timer(after).await;
+        let own = FRAME_WAKEUPS.with_borrow_mut(|wakeups| match wakeups.get(&view) {
+            Some((at, _)) if *at == due => wakeups.remove(&view),
+            _ => None,
+        });
+        // This task's own handle: let it go without cancelling the task that is running.
+        if let Some((_, task)) = own {
+            task.detach();
+        }
+        cx.update(|cx| cx.notify(view));
+    });
+    let replaced = FRAME_WAKEUPS.with_borrow_mut(|wakeups| wakeups.insert(view, (due, task)));
+    drop(replaced);
 }
 
 /// How much larger an emoji glyph is drawn so one emoji is as wide as an inline image, from
@@ -179,7 +294,6 @@ fn paint_emoji_glyphs(
     cx: &mut App,
 ) {
     let line_height = layout.line_height();
-    let left = layout.bounds().left();
     let style = window.text_style();
     let font_size = style.font_size.to_pixels(window.rem_size());
     let side = line_height.min(px(INLINE_IMAGE_SIZE));
@@ -204,11 +318,7 @@ fn paint_emoji_glyphs(
             .shape_line(REFERENCE.into(), font_size, &[run(REFERENCE.len())], None);
     let scaled_size = font_size * emoji_scale(reference.width, side);
     for range in ranges {
-        let Some(line) = pill_lines(text, range.clone(), left, |index| {
-            layout.position_for_index(index)
-        })
-        .into_iter()
-        .next() else {
+        let Some(line) = range_lines(text, range.clone(), layout).into_iter().next() else {
             continue;
         };
         let emoji = SharedString::from(text[range.clone()].to_string());
@@ -224,12 +334,8 @@ fn paint_emoji_glyphs(
 
 fn paint_pills(pills: &[Pill], text: &str, layout: &TextLayout, window: &mut Window) {
     let line_height = layout.line_height();
-    let bounds = layout.bounds();
     for pill in pills {
-        let lines = pill_lines(text, pill.range.clone(), bounds.left(), |index| {
-            layout.position_for_index(index)
-        });
-        for line in lines {
+        for line in range_lines(text, pill.range.clone(), layout) {
             let line = Bounds::from_corners(
                 point(line.left - px(PILL_OUTSET), line.top + px(PILL_INSET_Y)),
                 point(
@@ -254,16 +360,35 @@ fn paint_pills(pills: &[Pill], text: &str, layout: &TextLayout, window: &mut Win
 }
 
 #[derive(Debug, PartialEq)]
-struct PillLine {
-    left: Pixels,
-    right: Pixels,
-    top: Pixels,
+pub(super) struct PillLine {
+    pub(super) left: Pixels,
+    pub(super) right: Pixels,
+    pub(super) top: Pixels,
+}
+
+pub(super) fn range_lines(text: &str, range: Range<usize>, layout: &TextLayout) -> Vec<PillLine> {
+    match layout.reordered_bounds_for_range(range.clone()) {
+        Some(stretches) => stretches
+            .into_iter()
+            .map(|bounds| PillLine {
+                left: bounds.left(),
+                right: bounds.right(),
+                top: bounds.top(),
+            })
+            .collect(),
+        None => pill_lines(
+            text,
+            range,
+            |index| layout.row_left_for_index(index),
+            |index| layout.position_for_index(index),
+        ),
+    }
 }
 
 fn pill_lines(
     text: &str,
     range: Range<usize>,
-    line_left: Pixels,
+    row_left: impl Fn(usize) -> Option<Pixels>,
     position: impl Fn(usize) -> Option<Point<Pixels>>,
 ) -> Vec<PillLine> {
     let mut lines: Vec<PillLine> = Vec::new();
@@ -272,7 +397,8 @@ fn pill_lines(
     };
     let mut before = position(range.start);
     for (offset, character) in slice.char_indices() {
-        let after = position(range.start + offset + character.len_utf8());
+        let after_index = range.start + offset + character.len_utf8();
+        let after = position(after_index);
         let (Some(start), Some(end)) = (before, after) else {
             before = after;
             continue;
@@ -282,7 +408,11 @@ fn pill_lines(
             continue;
         }
         // gpui places a wrap-boundary index at the end of the previous line.
-        let left = if start.y == end.y { start.x } else { line_left };
+        let left = if start.y == end.y {
+            start.x
+        } else {
+            row_left(after_index).unwrap_or(end.x)
+        };
         let right = if character.is_whitespace() {
             left
         } else {
@@ -310,6 +440,40 @@ fn link_at(
         .iter()
         .find(|(range, _)| range.contains(&index))
         .map(|(_, url)| url.clone())
+}
+
+fn selected_bounds(range: Range<usize>, layout: &TextLayout) -> Vec<Bounds<Pixels>> {
+    layout
+        .reordered_bounds_for_range(range.clone())
+        .or_else(|| {
+            let start = layout.position_for_index(range.start)?;
+            let end = layout.position_for_index(range.end)?;
+            Some(selection_quads(
+                start,
+                end,
+                layout.bounds(),
+                layout.line_height(),
+            ))
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn horizontal_stretches(
+    range: Range<usize>,
+    layout: &TextLayout,
+) -> Vec<(Pixels, Pixels)> {
+    if let Some(stretches) = layout.reordered_bounds_for_range(range.clone()) {
+        return stretches
+            .into_iter()
+            .map(|bounds| (bounds.left(), bounds.right()))
+            .collect();
+    }
+    layout
+        .position_for_index(range.start)
+        .zip(layout.position_for_index(range.end))
+        .map(|(start, end)| (start.x, end.x))
+        .into_iter()
+        .collect()
 }
 
 fn selection_quads(
@@ -385,8 +549,10 @@ impl Element for SelectableRichText {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let handle = &participant.handle;
-        self.styled_text
-            .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        window.with_text_style(self.direction_alignment(window), |window| {
+            self.styled_text
+                .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
+        });
         let slop = Edges {
             left: px(HIT_SLOP),
             right: px(HIT_SLOP),
@@ -415,7 +581,6 @@ impl Element for SelectableRichText {
         cx: &mut App,
     ) {
         let layout = self.styled_text.layout().clone();
-        let selected_before = TextSelection::selected_text(window, cx);
         let projection = participant.handle.update_runs(
             &[TextSelectionRun::new(
                 self.text.clone(),
@@ -424,9 +589,6 @@ impl Element for SelectableRichText {
             )],
             cx,
         );
-        if selected_before != TextSelection::selected_text(window, cx) {
-            window.refresh();
-        }
         paint_pills(&self.pills, &self.text, &layout, window);
         let color = Theme::global(cx).tokens.colors.selection;
         let content_end = self.text.trim_end_matches(TIME_ROOM).len();
@@ -441,26 +603,22 @@ impl Element for SelectableRichText {
                     .replace(CODE_PADDING, "")
                     .replace(EMOJI_PLACEHOLDER, ""),
             );
-            let (Some(start), Some(end)) = (
-                layout.position_for_index(range.start),
-                layout.position_for_index(end_index),
-            ) else {
-                continue;
-            };
-            for quad in selection_quads(start, end, layout.bounds(), layout.line_height()) {
+            for quad in selected_bounds(range.start..end_index, &layout) {
                 window.paint_quad(fill(quad, color));
             }
         }
         *participant.copied.borrow_mut() = copied;
-        self.styled_text.paint(
-            global_id,
-            inspector_id,
-            bounds,
-            &mut (),
-            &mut (),
-            window,
-            cx,
-        );
+        window.with_text_style(self.direction_alignment(window), |window| {
+            self.styled_text.paint(
+                global_id,
+                inspector_id,
+                bounds,
+                &mut (),
+                &mut (),
+                window,
+                cx,
+            );
+        });
         let pictured = paint_inline_images(&self.inline_images, &self.text, &layout, window, cx);
         // An emoji with a bundled picture is drawn from the font only until the picture loads.
         let glyphs: Vec<_> = self
@@ -540,16 +698,49 @@ mod tests {
     use gpui_kit::base::TextSelection;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Bounds, Context, FontWeight, HighlightStyle, IntoElement,
-        ParentElement as _, Point, Render, Styled as _, TestAppContext, Window, WindowBounds,
-        WindowOptions, div, point, px, size,
+        AnyView, AnyWindowHandle, AppContext as _, Bounds, Context, Entity, FontWeight,
+        HighlightStyle, IntoElement, ParentElement as _, Point, Render, StyleRefinement,
+        Styled as _, TestAppContext, TextAlign, Window, WindowBounds, WindowOptions, div, point,
+        px, size,
     };
 
-    use super::{PillLine, SelectableRichText, pill_lines};
+    use teams_core::Align;
+
+    use super::{PillLine, SelectableRichText, pill_lines, played_delay, shown_frame};
+    use crate::render::blocks::{Inline, Script, Segment, StyleFlags};
+    use crate::render::{Block, TableCell, render_blocks};
+    use std::time::Duration;
+
+    #[test]
+    fn an_animated_inline_picture_loops_through_its_frames() {
+        let ms = Duration::from_millis;
+        let delays = [ms(100), ms(50), ms(200)];
+        assert_eq!(shown_frame(&delays, ms(0)), (0, Some(ms(100))));
+        assert_eq!(shown_frame(&delays, ms(120)), (1, Some(ms(30))));
+        assert_eq!(shown_frame(&delays, ms(150)), (2, Some(ms(200))));
+        assert_eq!(shown_frame(&delays, ms(350 + 40)), (0, Some(ms(60))));
+        assert_eq!(shown_frame(&[ms(100)], ms(500)), (0, None));
+        assert_eq!(shown_frame(&[], ms(500)), (0, None));
+    }
+
+    #[test]
+    fn a_gif_frame_without_a_real_delay_plays_as_browsers_play_it() {
+        assert_eq!(played_delay(Duration::ZERO), Duration::from_millis(100));
+        assert_eq!(
+            played_delay(Duration::from_millis(10)),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            played_delay(Duration::from_millis(20)),
+            Duration::from_millis(20)
+        );
+    }
 
     const TEXT: &str = "plain bold link";
 
-    struct Message;
+    struct Message {
+        align: TextAlign,
+    }
 
     impl Render for Message {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -557,7 +748,7 @@ mod tests {
                 font_weight: Some(FontWeight::BOLD),
                 ..Default::default()
             };
-            div().w(px(400.)).child(
+            div().w(px(400.)).text_align(self.align).child(
                 SelectableRichText::new("message", TEXT, vec![(6..10, bold)])
                     .links(vec![(11..15, "https://example.com".to_owned())]),
             )
@@ -565,6 +756,10 @@ mod tests {
     }
 
     fn mount(cx: &mut TestAppContext) -> AnyWindowHandle {
+        mount_aligned(TextAlign::Left, cx)
+    }
+
+    fn mount_aligned(align: TextAlign, cx: &mut TestAppContext) -> AnyWindowHandle {
         cx.update(gpui_kit::init);
         cx.update(|cx| {
             let options = WindowOptions {
@@ -574,7 +769,7 @@ mod tests {
                 })),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Message))
+            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Message { align }))
                 .expect("open test window")
                 .0
         })
@@ -603,6 +798,150 @@ mod tests {
         assert_eq!(cx.opened_url(), None);
     }
 
+    /// Chat messages one below the other, each drawn the way the chat draws its text.
+    struct Messages(Vec<Vec<Block>>);
+
+    impl Render for Messages {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let messages = self.0.iter().enumerate().map(|(index, blocks)| {
+                render_blocks(blocks, &format!("message-{index}"), false, cx)
+            });
+            div().flex().flex_col().w(px(400.)).children(messages)
+        }
+    }
+
+    /// The messages in a cached view, as the shell shows a conversation.
+    struct Shell(Entity<Messages>);
+
+    impl Render for Shell {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let messages = AnyView::from(self.0.clone());
+            div()
+                .size_full()
+                .child(messages.cached(StyleRefinement::default().size_full()))
+        }
+    }
+
+    /// What a drag from the first message to below the last one copies, and the same drag upwards.
+    /// Each drag gets a fresh window, because the order was random per window. It is copied again
+    /// after a frame that replays the messages instead of drawing them.
+    fn copies_of_a_drag_over(messages: &[Vec<Block>], cx: &mut TestAppContext) -> Vec<String> {
+        let (top, bottom) = (point(px(1.), px(1.)), point(px(399.), px(599.)));
+        let mut copies = Vec::new();
+        for (from, to) in [(top, bottom), (bottom, top)] {
+            let (handle, shell) = cx.update(|cx| {
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(400.), px(600.)),
+                    })),
+                    ..Default::default()
+                };
+                let messages = cx.new(|_| Messages(messages.to_vec()));
+                let shell = cx.new(|_| Shell(messages));
+                let window = gpui_kit::open_window(options, cx, |_, _| shell.clone());
+                (window.expect("open test window").0, shell)
+            });
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.drag(from, to, cx);
+                window.render_frame(cx);
+                copies.push(TextSelection::selected_text(window, cx));
+            })
+            .unwrap();
+            shell.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| {
+                copies.push(TextSelection::selected_text(window, cx));
+                window.remove_window();
+            })
+            .unwrap();
+        }
+        copies
+    }
+
+    const FRESH_WINDOWS: usize = 20;
+
+    #[gpui_kit::test]
+    fn copied_messages_keep_the_chat_order(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let paragraph = |text: &str| vec![Block::Paragraph(Inline::plain(text))];
+        let messages = ["first", "second", "third"].map(paragraph);
+        for _ in 0..FRESH_WINDOWS {
+            for copied in copies_of_a_drag_over(&messages, cx) {
+                assert_eq!(copied, "first\nsecond\nthird");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn copied_blocks_keep_their_order_inside_a_message(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let paragraph = |text: &str| Block::Paragraph(Inline::plain(text));
+        let raised = |text: &str| {
+            Block::Paragraph(Inline {
+                text: text.to_owned(),
+                segments: vec![Segment {
+                    range: 0..text.len(),
+                    style: StyleFlags {
+                        script: Some(Script::Super),
+                        ..Default::default()
+                    },
+                    link: None,
+                    emoji: None,
+                }],
+            })
+        };
+        let cell = |text: &str| TableCell {
+            inline: Inline::plain(text),
+            images: Vec::new(),
+            align: Align::default(),
+        };
+        let messages = [
+            vec![paragraph("before")],
+            vec![
+                Block::Quote(vec![paragraph("quote"), raised("raised quote")]),
+                raised("raised"),
+                Block::List {
+                    ordered: false,
+                    start: 1,
+                    items: vec![vec![paragraph("one")], vec![paragraph("two")]],
+                },
+                Block::Code {
+                    language: None,
+                    code: "code".to_owned(),
+                },
+                Block::CodeLine {
+                    code: "code line".to_owned(),
+                },
+                Block::Table {
+                    header: true,
+                    rows: vec![vec![cell("a1"), cell("b1")], vec![cell("a2"), cell("b2")]],
+                },
+            ],
+        ];
+        let expected = [
+            "before",
+            "quote",
+            "raised quote",
+            "raised",
+            "one",
+            "two",
+            "code",
+            "code line",
+            "a1",
+            "b1",
+            "a2",
+            "b2",
+        ]
+        .join("\n");
+        for _ in 0..FRESH_WINDOWS {
+            for copied in copies_of_a_drag_over(&messages, cx) {
+                assert_eq!(copied, expected);
+            }
+        }
+    }
+
     #[gpui_kit::test]
     fn click_on_a_link_opens_it_but_plain_text_does_not(cx: &mut TestAppContext) {
         let handle = mount(cx);
@@ -623,6 +962,24 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/"));
     }
 
+    #[gpui_kit::test]
+    fn a_link_in_right_aligned_text_opens_where_it_is_drawn(cx: &mut TestAppContext) {
+        let handle = mount_aligned(TextAlign::Right, cx);
+        let click = |x: f32, cx: &mut TestAppContext| {
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.drag(point(px(x), px(8.)), point(px(x), px(8.)), cx);
+            })
+            .unwrap();
+        };
+        for empty_x in (2..200).step_by(6) {
+            click(empty_x as f32, cx);
+        }
+        assert_eq!(cx.opened_url(), None);
+        click(395., cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/"));
+    }
+
     #[test]
     fn pill_wrapped_whole_onto_next_line_paints_only_there() {
         let text = "the code";
@@ -634,7 +991,7 @@ mod tests {
             })
         };
         assert_eq!(
-            pill_lines(text, 4..8, px(0.), position),
+            pill_lines(text, 4..8, |_| Some(px(0.)), position),
             vec![PillLine {
                 left: px(0.),
                 right: px(40.),
@@ -654,7 +1011,7 @@ mod tests {
             })
         };
         assert_eq!(
-            pill_lines(text, 0..5, px(0.), position),
+            pill_lines(text, 0..5, |_| Some(px(0.)), position),
             vec![
                 PillLine {
                     left: px(0.),

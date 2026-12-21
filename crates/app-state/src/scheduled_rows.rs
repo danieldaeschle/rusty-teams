@@ -114,7 +114,10 @@ fn rows_where(
                 &scheduled_outgoing(&draft.html),
                 Delivery::Scheduled(state),
             );
-            row.time = format!("Scheduled {}", scheduled_label(draft.send_at, now));
+            row.time = app_base::ui_locale::tr_with(
+                "state.scheduled.row_time",
+                &[("when", &scheduled_label(draft.send_at, now))],
+            );
             row.reply_root = thread_root_of(&draft.inner_thread_id).map(str::to_owned);
             row
         })

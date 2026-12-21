@@ -439,7 +439,6 @@ pub struct AgentProposalMention {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentProposalRecord {
-    pub caller_session_id: Option<String>,
     pub id: String,
     pub conversation_id: String,
     pub reply_to_message_id: Option<String>,
@@ -448,6 +447,7 @@ pub struct AgentProposalRecord {
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub state: String,
@@ -472,10 +472,17 @@ pub struct AgentReactionRecord {
     pub id: String,
     pub conversation_id: String,
     pub message_id: String,
+    /// Empty for an edit or a delete.
     pub emoji: String,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub state: String,
     pub resolved_at: Option<DateTime<Utc>>,
+    /// "react", "unreact", "edit" or "delete".
+    pub action: String,
+    /// The new text of an edit.
+    pub text: Option<String>,
+    pub mentions: Vec<AgentProposalMention>,
 }

@@ -238,14 +238,23 @@ fn on_battery() -> bool {
 
 #[cfg(not(windows))]
 fn on_battery() -> bool {
-    std::fs::read_dir("/sys/class/power_supply")
+    on_battery_in(std::path::Path::new("/sys/class/power_supply"))
+}
+
+#[cfg(not(windows))]
+fn on_battery_in(supplies: &std::path::Path) -> bool {
+    std::fs::read_dir(supplies)
         .into_iter()
         .flatten()
         .flatten()
         .any(|supply| {
             let read =
                 |name: &str| std::fs::read_to_string(supply.path().join(name)).unwrap_or_default();
-            read("type").trim() == "Battery" && read("status").trim() == "Discharging"
+            // Wireless peripherals also report discharging batteries. Some laptop
+            // batteries have no scope attribute, so only exclude explicit devices.
+            read("type").trim() == "Battery"
+                && read("scope").trim() != "Device"
+                && read("status").trim() == "Discharging"
         })
 }
 
@@ -346,6 +355,28 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
+    fn a_wireless_peripheral_does_not_put_the_camera_in_battery_mode() {
+        let supplies = tempfile::tempdir().unwrap();
+        let battery = |name: &str| {
+            let path = supplies.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("type"), "Battery\n").unwrap();
+            std::fs::write(path.join("status"), "Discharging\n").unwrap();
+            path
+        };
+        std::fs::write(battery("mouse").join("scope"), "Device\n").unwrap();
+        assert!(!on_battery_in(supplies.path()));
+
+        let laptop = battery("BAT0");
+        assert!(on_battery_in(supplies.path()));
+        std::fs::write(laptop.join("scope"), "System\n").unwrap();
+        assert!(on_battery_in(supplies.path()));
+        std::fs::write(laptop.join("status"), "Charging\n").unwrap();
+        assert!(!on_battery_in(supplies.path()));
+    }
+
+    #[test]
     fn battery_missing_gpu_and_missing_onnx_runtime_shorten_the_ladder() {
         assert_eq!(
             rungs(true, true, true),
@@ -402,5 +433,40 @@ mod tests {
             tract.run(MEDIAPIPE.input(&mut frame())).unwrap().len(),
             MEDIAPIPE.width * MEDIAPIPE.height
         );
+    }
+
+    #[test]
+    fn gpu_accelerator_runs_modnet_rungs_when_available() {
+        if !runtime::gpu_available() {
+            return;
+        }
+        let mut src = frame();
+        for spec in [MEDIAPIPE, MODNET_SMALL, MODNET_LARGE] {
+            let input = spec.input(&mut src);
+            // Headless CI runners (e.g. Windows VMs with embedded DirectML DLL
+            // but no GPU adapter) can report `gpu_available() == true` while
+            // failing to initialize or run a hardware session; treat that as skip.
+            let Ok(mut gpu) = runtime::runner(&spec, Device::Gpu) else {
+                return;
+            };
+            let Ok(actual) = gpu.run(input.clone()) else {
+                return;
+            };
+            let mut cpu =
+                runtime::runner(&spec, Device::Cpu { threads: 2 }).expect("cpu model loads");
+            let expected = cpu.run(input).expect("cpu inference");
+            assert!(spec.mask(&actual).is_some(), "{}", spec.name);
+            let mean_diff: f32 = actual
+                .iter()
+                .zip(expected.iter())
+                .map(|(a, b)| (a - b).abs())
+                .sum::<f32>()
+                / actual.len() as f32;
+            assert!(
+                mean_diff < 0.02,
+                "{}: gpu/npu mask diverged from cpu (mean_diff={mean_diff})",
+                spec.name
+            );
+        }
     }
 }

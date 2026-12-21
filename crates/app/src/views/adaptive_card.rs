@@ -1,4 +1,5 @@
-use crate::views::image_memory::bounded;
+use crate::i18n::tr;
+use crate::views::image_memory::{bounded, cached_image};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -23,6 +24,7 @@ use super::card_table::table_view;
 use super::card_widgets::{
     badge_view, compound_button_view, leading, progress_bar_view, progress_ring_view,
 };
+use super::image_menu::{ImageShare, with_card_image_menu};
 use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
 use crate::card_state::{ActionPhase, CardScope, CardState};
@@ -40,7 +42,6 @@ const ACTION_GAP: f32 = 8.;
 const ACTION_RADIUS: f32 = 6.;
 const ACTION_TEXT_SIZE: f32 = 13.;
 const ACTION_DISABLED_OPACITY: f32 = 0.5;
-const ACTION_DISABLED_TOOLTIP: &str = "Not supported in this app";
 const ACTION_BUSY_OPACITY: f32 = 0.6;
 const ACTION_CHECK_SIZE: f32 = 14.;
 const ACTION_ICON_GAP: f32 = 4.;
@@ -62,7 +63,6 @@ const IMAGE_PENDING_HEIGHT: f32 = 16.;
 const IMAGE_MAX_AUTO_HEIGHT: f32 = CARD_FULL_WIDTH;
 const EXTERNAL_IMAGE_SCHEMES: [&str; 2] = ["https://", "http://"];
 const ACTION_OVERFLOW_LABEL: &str = "...";
-const ACTION_OVERFLOW_TOOLTIP: &str = "More actions";
 const OVERFLOW_PANEL_PADDING: f32 = 4.;
 const SELECT_TINT: f32 = 0.07;
 
@@ -72,6 +72,7 @@ pub(super) struct CardContext<'a> {
     pub(super) cx: &'a App,
     pub(super) scope: &'a CardScope,
     pub(super) state: &'a CardState,
+    share: Option<ImageShare>,
     root_key: String,
     initial_visibility: Rc<HashMap<String, bool>>,
     inputs: Vec<CardInput>,
@@ -79,11 +80,18 @@ pub(super) struct CardContext<'a> {
 }
 
 impl<'a> CardContext<'a> {
-    fn new(card: &AdaptiveCard, scope: &'a CardScope, cx: &'a App) -> Self {
+    fn new(
+        card: &AdaptiveCard,
+        scope: &'a CardScope,
+        share: Option<ImageShare>,
+        cx: &'a App,
+    ) -> Self {
+        let app = cx.global::<AppHandle>().0.read(cx);
         CardContext {
             cx,
             scope,
-            state: &cx.global::<AppHandle>().0.read(cx).cards,
+            state: &app.cards,
+            share: share.filter(|_| !app.mode.read_only),
             root_key: scope.card_key(),
             initial_visibility: Rc::new(card.element_visibility()),
             inputs: card.own_inputs(),
@@ -98,6 +106,7 @@ impl<'a> CardContext<'a> {
             cx: self.cx,
             scope: self.scope,
             state: self.state,
+            share: self.share.clone(),
             root_key: self.root_key.clone(),
             initial_visibility: self.initial_visibility.clone(),
             inputs,
@@ -119,6 +128,7 @@ pub fn cards_view(
     cards: &[AdaptiveCard],
     conversation_id: &str,
     message_id: &str,
+    share: Option<ImageShare>,
     cx: &App,
 ) -> Vec<AnyElement> {
     cards
@@ -126,7 +136,7 @@ pub fn cards_view(
         .enumerate()
         .map(|(index, card)| {
             let scope = CardScope::message(conversation_id, message_id, index);
-            card_view(card, &scope, cx)
+            card_view(card, &scope, share.clone(), cx)
         })
         .collect()
 }
@@ -165,8 +175,13 @@ pub fn request_card_refreshes(
     });
 }
 
-pub fn card_view(card: &AdaptiveCard, scope: &CardScope, cx: &App) -> AnyElement {
-    let context = CardContext::new(card, scope, cx);
+pub fn card_view(
+    card: &AdaptiveCard,
+    scope: &CardScope,
+    share: Option<ImageShare>,
+    cx: &App,
+) -> AnyElement {
+    let context = CardContext::new(card, scope, share, cx);
     let id = scope.card_key();
     let note = context.state.note(&id).map(str::to_owned);
     let select_handler = card
@@ -715,25 +730,36 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
             && state.loads_public_images()
             && !state.directory.image_failed(&image.url));
     let (source, natural, height) = match cached {
-        Some(entry) => (bounded(entry.path), entry.size, height),
+        Some(entry) => (ImageSource::from(entry.path), entry.size, height),
         None if engine_loads => return pending(width),
-        None => (bounded(image.url.clone()), None, height.or(Some(width))),
+        None => (
+            ImageSource::from(image.url.clone()),
+            None,
+            height.or(Some(width)),
+        ),
     };
     let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
-    let picture = img(source)
+    let pixels = cached_image(&source, context.cx);
+    let picture = img(bounded(source))
         .rounded(radius)
         .with_loading(move || image_placeholder(radius))
         .with_fallback(move || image_placeholder(radius));
-    image_frame(fit.width(), height, fit.unknown_size())
+    let frame = image_frame(fit.width(), height, fit.unknown_size())
         .id(ElementId::Name(id.to_owned().into()))
+        .debug_selector(|| id.to_owned())
         .rounded(radius)
         .when_some(image.background_color, |frame, color| frame.bg(rgba(color)))
         .when_some(alt_text, |frame, alt_text| {
             frame.tooltip(move |window, cx| Tooltip::new(alt_text.clone()).build(window, cx))
         })
-        .child(fit.apply(picture))
-        .into_any_element()
+        .child(fit.apply(picture));
+    match pixels {
+        Some(pixels) => {
+            with_card_image_menu(frame, pixels, context.share.clone()).into_any_element()
+        }
+        None => frame.into_any_element(),
+    }
 }
 
 /// How a card picture fills its box.
@@ -916,7 +942,7 @@ fn overflow_button(overflow_key: &str, open: bool, context: &CardContext) -> Sta
         .cursor_pointer()
         .hover(|button| button.bg(theme::row_hover()))
         .when(open, |button| button.bg(theme::row_hover()))
-        .popup_trigger_tooltip_text(open, ACTION_OVERFLOW_TOOLTIP)
+        .popup_trigger_tooltip_text(open, tr("card.more_actions"))
         .child(ACTION_OVERFLOW_LABEL)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
@@ -967,8 +993,10 @@ fn action_button(
     let button = action_frame(&button_id, border).child(label);
     if !action.is_clickable() {
         let hint = match action.kind {
-            CardActionKind::Unavailable(reason) if action.enabled => Some(reason.to_owned()),
-            _ if action.enabled => Some(ACTION_DISABLED_TOOLTIP.to_owned()),
+            CardActionKind::Unavailable(reason) if action.enabled => {
+                Some(unavailable_reason(reason))
+            }
+            _ if action.enabled => Some(tr("card.not_supported")),
             _ => action.tooltip.clone(),
         };
         return button
@@ -1094,6 +1122,14 @@ fn titled(action: &CardAction, text: String) -> AnyElement {
             .child(text)
             .into_any_element(),
         None => text.into_any_element(),
+    }
+}
+
+/// The core crate keeps English reasons; the known ones are translated here.
+fn unavailable_reason(reason: &str) -> String {
+    match reason {
+        "Adding apps is not supported" => tr("card.add_app_unavailable"),
+        other => other.to_owned(),
     }
 }
 

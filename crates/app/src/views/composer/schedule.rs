@@ -3,12 +3,13 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::NOTES_CHAT_ID;
+use teams_core::{NOTES_CHAT_ID, TIME_PLACEHOLDER};
 
 use super::{Composer, ComposerEvent};
+use crate::i18n::tr;
 use crate::schedule_time::{
-    DayChoice, Preset, PresetKind, ScheduleError, custom_time, day_choices, default_custom_time,
-    format_time, parse_time, presets, step_time, validate,
+    CustomDates, Preset, PresetKind, ScheduleError, custom_time, format_time, parse_time, presets,
+    step_time, validate,
 };
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::widgets::symbol;
@@ -19,7 +20,7 @@ const ROW_HEIGHT: f32 = 32.;
 const ICON_SIZE: f32 = 18.;
 const DISABLED_OPACITY: f32 = 0.4;
 const TIME_FIELD_WIDTH: f32 = 84.;
-const BAD_TIME: &str = "Enter a time like 14:30.";
+const BAD_TIME: &str = "composer.schedule.bad_time";
 
 pub(super) enum Stage {
     Menu,
@@ -27,7 +28,7 @@ pub(super) enum Stage {
 }
 
 pub(super) struct CustomForm {
-    day_index: usize,
+    dates: CustomDates,
     time_field: Entity<InputState>,
     _edits: Subscription,
 }
@@ -70,28 +71,28 @@ fn menu_row(id: ElementId, highlighted: bool) -> Stateful<Div> {
 }
 
 impl Composer {
-    pub(super) fn schedule_blocker(&self, cx: &App) -> Option<&'static str> {
+    pub(super) fn schedule_blocker(&self, cx: &App) -> Option<String> {
         let state = self.app.read(cx);
         let conversation_id = self.conversation_id.as_deref().unwrap_or_default();
         let outgoing = self.compose(cx);
         if state.mode.read_only && !state.mode.demo {
-            Some("Read-only mode")
+            Some(tr("composer.schedule.blocked_read_only"))
         } else if self.inline {
-            Some("Open the conversation to schedule a reply")
+            Some(tr("composer.schedule.blocked_reply"))
         } else if conversation_id == NOTES_CHAT_ID {
-            Some("Not available in your notes")
+            Some(tr("composer.schedule.blocked_notes"))
         } else if conversation_id.is_empty() {
-            Some("Not available in a new chat yet")
+            Some(tr("composer.schedule.blocked_new_chat"))
         } else if self.editing.is_some() {
-            Some("Can't schedule while editing")
+            Some(tr("composer.schedule.blocked_editing"))
         } else if !outgoing.mentions.is_empty() {
-            Some("Can't schedule messages with mentions yet")
+            Some(tr("composer.schedule.blocked_mentions"))
         } else if outgoing.has_attachments() || self.has_attachments(cx) {
-            Some("Can't schedule messages with images or files yet")
+            Some(tr("composer.schedule.blocked_files"))
         } else if self.reply.is_some() {
-            Some("Can't schedule replies yet")
+            Some(tr("composer.schedule.blocked_replies"))
         } else if self.current_draft(cx).is_blank() {
-            Some("Nothing to schedule yet")
+            Some(tr("composer.schedule.blocked_blank"))
         } else {
             None
         }
@@ -190,10 +191,11 @@ impl Composer {
     }
 
     fn expand_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let time = format_time(default_custom_time(Local::now()));
+        let (dates, time) = CustomDates::new(Local::now());
+        let time = format_time(time);
         let time_field = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("HH:MM")
+                .placeholder(TIME_PLACEHOLDER)
                 .default_value(time)
         });
         time_field.update(cx, |field, cx| {
@@ -207,7 +209,7 @@ impl Composer {
         });
         if let Some(popover) = self.schedule.as_mut() {
             popover.custom = Some(CustomForm {
-                day_index: 0,
+                dates,
                 time_field,
                 _edits: edits,
             });
@@ -229,18 +231,15 @@ impl Composer {
         field.update(cx, |field, cx| field.set_value(&stepped, window, cx));
     }
 
-    fn custom_choice(&self, cx: &App) -> Result<DateTime<Local>, &'static str> {
+    fn custom_choice(&self, cx: &App) -> Result<DateTime<Local>, String> {
         let custom = self
             .schedule
             .as_ref()
             .and_then(|popover| popover.custom.as_ref())
-            .ok_or(BAD_TIME)?;
+            .ok_or_else(|| tr(BAD_TIME))?;
         let now = Local::now();
-        let day = day_choices(now.date_naive())
-            .get(custom.day_index)
-            .map(|choice| choice.date)
-            .ok_or(BAD_TIME)?;
-        let at = custom_time(day, &custom.time_field.read(cx).value()).ok_or(BAD_TIME)?;
+        let at = custom_time(custom.dates.selected, &custom.time_field.read(cx).value())
+            .ok_or_else(|| tr(BAD_TIME))?;
         validate(at, now).map_err(ScheduleError::message)?;
         Ok(at)
     }
@@ -334,12 +333,12 @@ impl Composer {
         let blocker = self.schedule_blocker(cx);
         let row = menu_row("schedule-send-entry".into(), true)
             .child(symbol("schedule_send", ICON_SIZE, theme::text_soft()))
-            .child("Schedule send");
+            .child(tr("composer.schedule.send"));
         let row = match blocker {
             Some(reason) => row
                 .opacity(DISABLED_OPACITY)
                 .cursor_default()
-                .tooltip(move |window, cx| Tooltip::new(reason).build(window, cx)),
+                .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)),
             None => row.on_click(cx.listener(|this, _, _, cx| this.open_schedule_picker(cx))),
         };
         v_flex().child(row)
@@ -358,7 +357,7 @@ impl Composer {
                     ICON_SIZE,
                     theme::text_soft(),
                 ))
-                .child(div().flex_1().child(preset.label))
+                .child(div().flex_1().child(preset.label.clone()))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -384,7 +383,7 @@ impl Composer {
                     popover.highlighted == popover.custom_index() && popover.custom.is_none(),
                 )
                 .child(symbol("event", ICON_SIZE, theme::text_soft()))
-                .child("Custom...")
+                .child(tr("composer.schedule.custom"))
                 .on_click(cx.listener(|this, _, window, cx| this.expand_custom(window, cx))),
             );
         if let Some(custom) = popover.custom.as_ref() {
@@ -395,9 +394,10 @@ impl Composer {
 
     fn render_custom_form(&self, custom: &CustomForm, cx: &mut Context<Self>) -> Div {
         let choice = self.custom_choice(cx);
-        let days: Vec<DayChoice> = day_choices(Local::now().date_naive());
+        let days = custom.dates.days();
         let chips = days.into_iter().enumerate().map(|(index, day)| {
-            let selected = index == custom.day_index;
+            let selected = day.date == custom.dates.selected;
+            let date = day.date;
             div()
                 .id(ElementId::Name(format!("schedule-day-{index}").into()))
                 .h(px(26.))
@@ -422,7 +422,7 @@ impl Composer {
                         .as_mut()
                         .and_then(|popover| popover.custom.as_mut())
                     {
-                        form.day_index = index;
+                        form.dates.selected = date;
                     }
                     cx.notify();
                 }))
@@ -463,7 +463,7 @@ impl Composer {
                             .text_color(theme::on_accent())
                             .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Schedule")
+                            .child(tr("composer.schedule.confirm"))
                             .when(!valid, |button| button.opacity(DISABLED_OPACITY))
                             .when(valid, |button| {
                                 button.cursor_pointer().on_click(cx.listener(

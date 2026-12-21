@@ -14,6 +14,8 @@ pub const CALENDAR_PREFS_KEY: &str = "calendar.prefs";
 
 /// Groups in the calendar list are keyed by this id for Outlook.
 pub const OUTLOOK_GROUP: &str = "outlook";
+/// The Microsoft 365 group calendars under "Groups".
+pub const OUTLOOK_GROUPS: &str = "outlook-groups";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

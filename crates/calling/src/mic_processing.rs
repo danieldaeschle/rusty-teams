@@ -45,13 +45,6 @@ impl Default for MicSettings {
     }
 }
 
-/// WebRTC `AudioOptions` of a platform ADM device track. Echo cancellation is always on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DeviceTrackOptions {
-    pub noise_suppression: bool,
-    pub auto_gain_control: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApmConfig {
     pub echo_canceller: bool,
@@ -92,21 +85,10 @@ impl MicSettings {
 
     /// Everything but music mode uses the native WebRTC platform ADM device track on every
     /// desktop OS (WASAPI2/CoreAudio on Windows, Pulse/PipeWire on Linux, CoreAudio on macOS),
-    /// like Teams in the browser, whose getUserMedia constraints map onto WebRTC's own echo
-    /// cancellation, gain control and noise suppression. Music mode runs the software chain
-    /// (ADR 0027).
+    /// like Teams in the browser. WebRTC cancels the echo there, `noise_stage` adds gain control
+    /// and noise suppression (ADR 0046). Music mode runs the software chain (ADR 0027).
     pub fn uses_device_track(self) -> bool {
         !self.music_mode
-    }
-
-    /// WebRTC options of the device track. Gain control follows `auto_gain`. WebRTC noise
-    /// suppression runs under DeepFilterNet on Linux and macOS; Windows leaves it off so
-    /// DeepFilterNet runs alone on the capture hook.
-    pub fn device_track_options(self) -> DeviceTrackOptions {
-        DeviceTrackOptions {
-            noise_suppression: self.noise_suppression && !cfg!(windows),
-            auto_gain_control: self.auto_gain,
-        }
     }
 
     pub fn ml_noise_suppression(self) -> bool {
@@ -170,13 +152,6 @@ mod tests {
     fn gain_stays_on_when_noise_suppression_is_off() {
         let settings = mic(true, false, false);
         assert!(settings.uses_device_track());
-        assert_eq!(
-            settings.device_track_options(),
-            DeviceTrackOptions {
-                noise_suppression: false,
-                auto_gain_control: true
-            }
-        );
         assert!(!settings.ml_noise_suppression());
         assert_eq!(
             settings.apm_config(),
@@ -193,13 +168,6 @@ mod tests {
     fn both_off_keep_the_device_track_with_only_echo_cancellation() {
         let settings = mic(false, false, false);
         assert!(settings.uses_device_track());
-        assert_eq!(
-            settings.device_track_options(),
-            DeviceTrackOptions {
-                noise_suppression: false,
-                auto_gain_control: false
-            }
-        );
         assert_eq!(
             settings.apm_config(),
             ApmConfig {
@@ -218,21 +186,6 @@ mod tests {
             for noise_suppression in [false, true] {
                 assert!(mic(auto_gain, noise_suppression, false).uses_device_track());
                 assert!(!mic(auto_gain, noise_suppression, true).uses_device_track());
-            }
-        }
-    }
-
-    #[test]
-    fn device_track_options_follow_both_switches() {
-        for auto_gain in [false, true] {
-            for noise_suppression in [false, true] {
-                let options = mic(auto_gain, noise_suppression, false).device_track_options();
-                assert_eq!(options.auto_gain_control, auto_gain);
-                // Windows leaves WebRTC NS off so DeepFilterNet runs alone on the hook.
-                assert_eq!(
-                    options.noise_suppression,
-                    noise_suppression && !cfg!(windows)
-                );
             }
         }
     }

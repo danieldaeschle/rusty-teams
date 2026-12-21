@@ -26,7 +26,6 @@ fn message(conversation_id: &str, message_id: &str, minute: u32, html: &str) -> 
 
 fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord {
     AgentProposalRecord {
-        caller_session_id: None,
         id: id.to_owned(),
         conversation_id: conversation_id.to_owned(),
         reply_to_message_id: None,
@@ -36,6 +35,7 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         images: Vec::new(),
         agent: Some("claude".to_owned()),
         session_id: None,
+        writer: None,
         created_at: at(minute),
         state: "pending".to_owned(),
         resolved_at: None,
@@ -43,33 +43,14 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
 }
 
 #[test]
-fn proposal_caller_migration_preserves_legacy_rows() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("cache.sqlite3");
-    let legacy = proposal("legacy", "c1", 1);
-    {
-        let store = Store::open(&path).unwrap();
-        store.insert_agent_proposal(&legacy).unwrap();
-    }
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute_batch(
-            "ALTER TABLE agent_proposals DROP COLUMN caller_session_id; PRAGMA user_version = 36",
-        )
-        .unwrap();
-    let store = Store::open(&path).unwrap();
-    assert_eq!(store.pending_agent_proposals().unwrap(), [legacy]);
-    let authenticated = AgentProposalRecord {
-        caller_session_id: Some("run-session".to_owned()),
-        ..proposal("new", "c2", 2)
-    };
-    store.insert_agent_proposal(&authenticated).unwrap();
-    assert_eq!(store.pending_agent_proposals().unwrap()[1], authenticated);
-}
-
-#[test]
 fn search_in_filters_before_the_limit_applies() {
     let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&["c1", "c2"].map(|id| store::ChatRecord {
+            id: id.to_owned(),
+            ..Default::default()
+        }))
+        .unwrap();
     store
         .upsert_messages(&[
             message("c1", "m1", 1, "<p>budget one</p>"),
@@ -152,7 +133,6 @@ fn proposal_mentions_and_images_survive_a_restart_and_images_go_when_resolved() 
         height: None,
     };
     let rich = AgentProposalRecord {
-        caller_session_id: Some("authenticated-session".to_owned()),
         mentions: vec![AgentProposalMention {
             user_id: "u1".to_owned(),
             name: "Ada Example".to_owned(),
@@ -187,9 +167,13 @@ fn reaction(id: &str, message_id: &str, minute: u32) -> AgentReactionRecord {
         emoji: "\u{1F44D}".to_owned(),
         agent: None,
         session_id: None,
+        writer: None,
         created_at: at(minute),
         state: "pending".to_owned(),
         resolved_at: None,
+        action: "react".to_owned(),
+        text: None,
+        mentions: Vec::new(),
     }
 }
 
@@ -306,4 +290,21 @@ fn conversation_people_only_scans_the_newest_messages() {
         store.conversation_people("c1", 1).unwrap(),
         [("new".to_owned(), "new".to_owned())]
     );
+}
+
+#[test]
+fn an_edit_proposal_keeps_its_text_and_mentions() {
+    let store = Store::open_in_memory().unwrap();
+    let edit = AgentReactionRecord {
+        emoji: String::new(),
+        action: "edit".to_owned(),
+        text: Some("Fixed: @Mara the build is green".to_owned()),
+        mentions: vec![AgentProposalMention {
+            user_id: "8:orgid:mara".to_owned(),
+            name: "Mara".to_owned(),
+        }],
+        ..reaction("e1", "m1", 1)
+    };
+    store.insert_agent_reaction(&edit).unwrap();
+    assert_eq!(store.pending_agent_reactions().unwrap(), [edit]);
 }

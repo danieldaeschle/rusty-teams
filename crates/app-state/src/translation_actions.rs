@@ -118,10 +118,15 @@ impl AppState {
                 return;
             };
             this.update(cx, |state, cx| {
-                if let Ok(settings) = settings {
-                    state.translation.settings = Some(settings);
-                    state.apply_regional_format();
-                    state.save_translation_settings();
+                match settings {
+                    Ok(settings) => {
+                        state.translation.settings = Some(settings);
+                        state.apply_regional_format();
+                        state.save_translation_settings();
+                    }
+                    Err(error) => app_base::diagnostics::record(format!(
+                        "translation settings: read failed: {error}"
+                    )),
                 }
                 if let Some(languages) = languages.filter(|languages| !languages.is_empty()) {
                     state.translation.languages = languages;
@@ -334,9 +339,25 @@ impl AppState {
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
-                Ok(Ok(translations)) => Ok(translations),
-                Ok(Err(error)) => Err(short_error(&error)),
-                Err(_) => Err("cancelled".to_owned()),
+                Ok(Ok(translations)) => {
+                    for translation in &translations {
+                        if !matches!(
+                            translation.status,
+                            TranslationStatus::Done | TranslationStatus::NotNeeded
+                        ) {
+                            app_base::diagnostics::record(format!(
+                                "translation: message not translated: {:?}",
+                                translation.status
+                            ));
+                        }
+                    }
+                    Ok(translations)
+                }
+                Ok(Err(error)) => {
+                    app_base::diagnostics::record(format!("translation: request failed: {error}"));
+                    Err(short_error(&error))
+                }
+                Err(_) => Err(app_base::ui_locale::tr("state.cancelled")),
             };
             this.update(cx, |state, cx| {
                 state.apply_translations(&conversation_id, &items, &target, outcome, cx)
@@ -380,7 +401,12 @@ impl AppState {
         };
         let mut updated = settings.clone();
         updated.target_locale = Some(code.to_owned());
-        self.update_language_settings("Translation language", updated, target_patch(code), cx);
+        self.update_language_settings(
+            app_base::ui_locale::tr("state.label.translation_language"),
+            updated,
+            target_patch(code),
+            cx,
+        );
     }
 
     pub fn set_translation_behavior(
@@ -398,7 +424,12 @@ impl AppState {
             .as_object()
             .cloned()
             .unwrap_or_default();
-        self.update_language_settings("Translation setting", updated, patch, cx);
+        self.update_language_settings(
+            app_base::ui_locale::tr("state.label.translation_setting"),
+            updated,
+            patch,
+            cx,
+        );
     }
 
     pub fn never_translate_language(&mut self, code: &str, cx: &mut Context<Self>) {
@@ -426,12 +457,17 @@ impl AppState {
         let patch = authoring_patch(&locales);
         let mut updated = settings;
         updated.authoring_locales = locales;
-        self.update_language_settings("Translation setting", updated, patch, cx);
+        self.update_language_settings(
+            app_base::ui_locale::tr("state.label.translation_setting"),
+            updated,
+            patch,
+            cx,
+        );
     }
 
     fn update_language_settings(
         &mut self,
-        label: &'static str,
+        label: String,
         updated: LanguageSettings,
         patch: Value,
         cx: &mut Context<Self>,

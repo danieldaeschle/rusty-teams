@@ -239,6 +239,11 @@ impl AppState {
         moved: calling::BreakoutMove,
         cx: &mut Context<Self>,
     ) {
+        // First transition wins: a confirmed Join or Resume already owns this
+        // call until its hold acknowledgement. Treat it as parked for moves.
+        if self.meeting_switch.is_some() {
+            return;
+        }
         let Some(call) = self
             .call
             .as_mut()
@@ -274,9 +279,12 @@ impl AppState {
             }
         };
         let notice = if moved.returning {
-            "Moving you back to the main meeting".to_owned()
+            app_base::ui_locale::tr("calls.notice.moving_main")
         } else {
-            format!("Moving you to {}", moved.room_name)
+            app_base::ui_locale::tr_with(
+                "calls.notice.moving_room",
+                &[("room", moved.room_name.as_str())],
+            )
         };
         call.pending_move = Some(pending);
         self.raise_notice(notice, None, cx);
@@ -309,9 +317,12 @@ impl AppState {
             lobby: false,
             organizer: false,
         };
-        let Some(handle) =
-            self.place_call(CallSpec::Meeting(moved.target.clone()), demo, false, cx)
-        else {
+        let Some(handle) = self.place_call(
+            CallSpec::Meeting(moved.target.clone()),
+            demo,
+            calling::camera::CameraStart::Off,
+            cx,
+        ) else {
             return;
         };
         let mut model = CallModel::meeting(&moved.title, false);

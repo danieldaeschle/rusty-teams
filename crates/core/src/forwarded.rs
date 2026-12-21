@@ -114,10 +114,21 @@ impl ForwardInfo {
             .unwrap_or_default();
         let content = match self.state {
             ForwardState::Ready => MENTION_ID.replace_all(&self.content_html, "<at>"),
-            ForwardState::Loading => format!("<p><em>{FORWARD_LOADING_TEXT}</em></p>").into(),
-            ForwardState::Unavailable => {
-                format!("<p><em>{FORWARD_UNAVAILABLE_TEXT}</em></p>").into()
-            }
+            ForwardState::Loading => format!(
+                "<p><em>{}</em></p>",
+                escape_html(header.loading.as_deref().unwrap_or(FORWARD_LOADING_TEXT))
+            )
+            .into(),
+            ForwardState::Unavailable => format!(
+                "<p><em>{}</em></p>",
+                escape_html(
+                    header
+                        .unavailable
+                        .as_deref()
+                        .unwrap_or(FORWARD_UNAVAILABLE_TEXT)
+                )
+            )
+            .into(),
         };
         format!(
             "<blockquote itemscope=\"\" itemtype=\"http://{FORWARD_ITEMTYPE}\" itemid=\"{}\">{sender}{time}{content}</blockquote>",
@@ -131,6 +142,8 @@ impl ForwardInfo {
 pub struct ForwardHeader {
     pub sender: Option<String>,
     pub time: Option<String>,
+    pub loading: Option<String>,
+    pub unavailable: Option<String>,
 }
 
 pub fn forwards(record: &MessageRecord) -> Vec<ForwardInfo> {
@@ -261,6 +274,7 @@ mod tests {
             sender: (forward.sender_id.as_deref() == Some(ORIGINAL_SENDER_ID))
                 .then(|| "Ada Original".to_owned()),
             time: Some("13:11".to_owned()),
+            ..ForwardHeader::default()
         });
         let [Span::BlockQuote(children)] = spans.as_slice() else {
             panic!("expected one forward blockquote, got {spans:?}");

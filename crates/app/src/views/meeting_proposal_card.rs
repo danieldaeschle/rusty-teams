@@ -7,7 +7,7 @@ use mcp::MeetingProposal;
 
 use super::proposal_card::{CardAction, age_label, card_button};
 use crate::agent_api::{self, meetings};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 pub const MEETING_PROPOSAL_CARD: &str = "calendar/meeting-proposal";
@@ -19,14 +19,17 @@ const DESCRIPTION_LINES: usize = 3;
 
 pub fn when_label(start: DateTime<Utc>, end: DateTime<Utc>) -> String {
     let (start, end) = (start.with_timezone(&Local), end.with_timezone(&Local));
-    let clock = crate::format::clock_format();
     let day = |time: DateTime<Local>| crate::format::weekday_date_label(time.date_naive());
     let end_text = if end.date_naive() == start.date_naive() {
-        end.format(clock).to_string()
+        crate::format::clock_label(&end)
     } else {
-        format!("{} {}", day(end), end.format(clock))
+        format!("{} {}", day(end), crate::format::clock_label(&end))
     };
-    format!("{} {} - {end_text}", day(start), start.format(clock))
+    format!(
+        "{} {} - {end_text}",
+        day(start),
+        crate::format::clock_label(&start)
+    )
 }
 
 fn description_excerpt(description: &str) -> Option<String> {
@@ -64,9 +67,12 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
             div()
                 .text_size(px(12.))
                 .text_color(theme::accent_text())
-                .child(format!(
-                    "{agent} proposes a meeting - {}",
-                    age_label(proposal.created_at, now)
+                .child(tr_with(
+                    "meeting_proposal.proposes",
+                    &[
+                        ("agent", &agent),
+                        ("age", &age_label(proposal.created_at, now)),
+                    ],
                 )),
         )
         .child(
@@ -84,7 +90,10 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
             div()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child(format!("Invites {}", draft.attendees.join(", "))),
+                .child(tr_with(
+                    "meeting_proposal.invites",
+                    &[("names", &draft.attendees.join(", "))],
+                )),
         )
         .children(description_excerpt(&draft.description).map(|excerpt| {
             div()

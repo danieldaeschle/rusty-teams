@@ -4,7 +4,10 @@ use chatsvc::sounds::CallTone;
 use super::model::{ActiveCall, CallKind};
 
 const ORGID_PREFIX: &str = "8:orgid:";
-pub const DISMISS_LABEL: &str = "Dismiss";
+
+pub fn dismiss_label() -> &'static str {
+    crate::i18n::tr_static("calls.model.dismiss")
+}
 
 pub fn end_tone(kind: CallKind, moving_rooms: bool) -> Option<CallTone> {
     if moving_rooms {
@@ -80,31 +83,35 @@ impl CallEndScreen {
 
     pub fn heading(&self) -> &'static str {
         match (self.cause, self.kind) {
-            (EndCause::Removed, CallKind::Meeting) => "Removed from the meeting",
-            (EndCause::Removed, _) => "Removed from the call",
-            (EndCause::Dropped, _) => "Call dropped",
+            (EndCause::Removed, CallKind::Meeting) => {
+                crate::i18n::tr_static("calls.model.end_removed_meeting")
+            }
+            (EndCause::Removed, _) => crate::i18n::tr_static("calls.model.end_removed_call"),
+            (EndCause::Dropped, _) => crate::i18n::tr_static("calls.model.end_dropped"),
         }
     }
 
     pub fn description(&self) -> &'static str {
         match self.cause {
             EndCause::Removed if self.kind == CallKind::Meeting => {
-                "Someone just removed you from the meeting. You can try to rejoin."
+                crate::i18n::tr_static("calls.model.end_removed_meeting_detail")
             }
-            EndCause::Removed => "Someone just removed you from the call. You can try to rejoin.",
+            EndCause::Removed => crate::i18n::tr_static("calls.model.end_removed_call_detail"),
             EndCause::Dropped if self.is_two_party() => {
-                "Sorry we couldn't reconnect your call. Make sure you have an internet connection and try calling back."
+                crate::i18n::tr_static("calls.model.end_dropped_call_detail")
             }
-            EndCause::Dropped => {
-                "Sorry we couldn't get you back into the meeting. Make sure you have an internet connection and try to rejoin."
-            }
+            EndCause::Dropped => crate::i18n::tr_static("calls.model.end_dropped_meeting_detail"),
         }
     }
 
     pub fn retry_label(&self) -> &'static str {
         match self.cause {
-            EndCause::Dropped if self.is_two_party() => "Call back",
-            EndCause::Removed | EndCause::Dropped => "Rejoin",
+            EndCause::Dropped if self.is_two_party() => {
+                crate::i18n::tr_static("calls.model.end_call_back")
+            }
+            EndCause::Removed | EndCause::Dropped => {
+                crate::i18n::tr_static("calls.model.end_rejoin")
+            }
         }
     }
 
@@ -194,6 +201,7 @@ mod tests {
         assert!(!meeting.can_retry());
         meeting.meeting_target = Some(MeetingTarget {
             thread_id: "19:meeting".to_owned(),
+            message_id: None,
             tenant_id: "tenant".to_owned(),
             organizer_id: "organizer".to_owned(),
             meeting_data: None,

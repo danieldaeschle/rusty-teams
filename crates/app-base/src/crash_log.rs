@@ -1,7 +1,6 @@
 use std::backtrace::Backtrace;
-use std::fs;
 use std::panic::PanicHookInfo;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub const CRASH_LOG_FILE: &str = "crash.log";
@@ -30,15 +29,6 @@ pub fn read_merged(max_bytes: u64) -> String {
         return String::new();
     };
     crate::diagnostics::read_ring_merged(path, RING_SLOTS, max_bytes.min(MERGE_CAP_BYTES).max(1))
-}
-
-pub fn clear_files(root: &Path) {
-    for name in [CRASH_LOG_FILE, &format!("{CRASH_LOG_FILE}.1")] {
-        let path = root.join(name);
-        if path.exists() {
-            let _ = fs::remove_file(path);
-        }
-    }
 }
 
 fn entry(info: &PanicHookInfo<'_>, backtrace: &str) -> String {

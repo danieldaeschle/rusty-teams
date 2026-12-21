@@ -27,30 +27,31 @@ pub struct StatusBox {
 
 pub fn status_line(availability: &str, local_time: Option<&str>) -> String {
     match (availability.is_empty(), local_time) {
-        (false, Some(time)) => format!("{availability} - {time} local time"),
+        (false, Some(time)) => app_base::ui_locale::tr_with(
+            "state.profile.status_local_time",
+            &[("availability", availability), ("time", time)],
+        ),
         (false, None) => availability.to_owned(),
-        (true, Some(time)) => format!("{time} local time"),
+        (true, Some(time)) => {
+            app_base::ui_locale::tr_with("state.profile.local_time", &[("time", time)])
+        }
         (true, None) => String::new(),
     }
 }
 
 pub fn local_time_label(profile: &PersonProfile, now: DateTime<Utc>) -> Option<String> {
     let zone = profile.time_zone.as_deref()?;
-    Some(
-        local_time(zone, now)?
-            .format(app_base::format::clock_format())
-            .to_string(),
-    )
+    Some(app_base::format::clock_label(&local_time(zone, now)?))
 }
 
-pub fn work_location_label(location: WorkLocation) -> &'static str {
+pub fn work_location_label(location: WorkLocation) -> String {
     crate::own_status::work_location_label(Some(location))
 }
 
 pub fn status_box(profile: &PersonProfile) -> Option<StatusBox> {
     if let Some(text) = &profile.out_of_office {
         let text = match text.trim() {
-            "" => "Out of office".to_owned(),
+            "" => app_base::ui_locale::tr("state.presence.out_of_office"),
             text => text.to_owned(),
         };
         return Some(StatusBox {

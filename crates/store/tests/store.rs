@@ -271,6 +271,52 @@ fn an_upsert_without_links_keeps_the_stored_links() {
 }
 
 #[test]
+fn an_older_page_does_not_replace_a_newer_version() {
+    let store = Store::open_in_memory().unwrap();
+    let edited = MessageRecord {
+        edited_at: Some(at(30)),
+        body_html: "<p>edited</p>".to_owned(),
+        ..message("c1", "m1", 1)
+    };
+    let deleted = MessageRecord {
+        deleted: true,
+        body_html: String::new(),
+        ..message("c1", "m2", 2)
+    };
+    store.upsert_messages(&[edited, deleted]).unwrap();
+
+    // The older page still lists the original versions, plus one message new to the store.
+    let kept = store
+        .upsert_older_messages(&[
+            message("c1", "m1", 1),
+            message("c1", "m2", 2),
+            message("c1", "m3", 3),
+        ])
+        .unwrap();
+    let mut kept: Vec<String> = kept.into_iter().collect();
+    kept.sort();
+    assert_eq!(kept, ["m1", "m2"]);
+    let ids_asked = ["m1".to_owned(), "m2".to_owned(), "m3".to_owned()];
+    let found = store.messages_by_id("c1", &ids_asked).unwrap();
+    assert_eq!(found["m1"].body_html, "<p>edited</p>");
+    assert!(found["m2"].deleted);
+    assert_eq!(found["m3"].body_html, "<p>message m3</p>");
+
+    // A later edit on an older page still lands, and the plain upsert replaces as before.
+    let later = MessageRecord {
+        edited_at: Some(at(40)),
+        body_html: "<p>edited again</p>".to_owned(),
+        ..message("c1", "m1", 1)
+    };
+    assert!(store.upsert_older_messages(&[later]).unwrap().is_empty());
+    let found = store.messages_by_id("c1", &ids_asked).unwrap();
+    assert_eq!(found["m1"].body_html, "<p>edited again</p>");
+    store.upsert_messages(&[message("c1", "m1", 1)]).unwrap();
+    let found = store.messages_by_id("c1", &ids_asked).unwrap();
+    assert_eq!(found["m1"].body_html, "<p>message m1</p>");
+}
+
+#[test]
 fn new_messages_start_without_links() {
     let store = Store::open_in_memory().unwrap();
     store.upsert_messages(&[message("c1", "m1", 1)]).unwrap();
@@ -634,6 +680,9 @@ fn pruning_removes_departed_teams_and_channels() {
     store
         .upsert_channels(&[channel("c1"), channel("c2")])
         .unwrap();
+    store
+        .upsert_messages(&[message("c1", "kept", 1), message("c2", "removed", 2)])
+        .unwrap();
     assert_eq!(
         store
             .remove_channels_except("t1", &["c1".to_owned()])
@@ -644,6 +693,10 @@ fn pruning_removes_departed_teams_and_channels() {
     let sidebar = store.sidebar().unwrap();
     assert_eq!(sidebar.teams.len(), 1);
     assert_eq!(sidebar.teams[0].channels.len(), 1);
+    assert_eq!(
+        ids_of(&store.search_messages("message", None, 1).unwrap()),
+        ["kept"]
+    );
 }
 
 #[test]
@@ -685,7 +738,7 @@ fn old_schema_is_upgraded_in_place() {
     let path = directory.path().join("cache.sqlite3");
     drop(Store::open(&path).unwrap());
     let connection = rusqlite_open(&path);
-    connection.execute_batch("ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; DROP TABLE messages; DROP TABLE sync_state; DROP TABLE chats; DROP TABLE chat_members; DROP TABLE channels; DROP TABLE teams; DROP TABLE meta; DROP TABLE avatars; DROP TABLE folder_items; DROP TABLE folders; DROP TABLE pinned_channels; DROP TABLE images; DROP TABLE search_keys; DROP TABLE message_search; DROP TABLE title_search; DROP TABLE team_layout; DROP TABLE channel_layout; DROP TABLE channel_tabs; DROP TABLE presence; DROP TABLE activity; DROP TABLE outbox; DROP TABLE drafts; DROP TABLE attachment_images; DROP TABLE agent_reaction_proposals; DROP TABLE agent_proposals; PRAGMA user_version = 0").unwrap();
+    connection.execute_batch("ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; DROP TABLE messages; DROP TABLE sync_state; DROP TABLE chats; DROP TABLE chat_members; DROP TABLE channels; DROP TABLE teams; DROP TABLE meta; DROP TABLE avatars; DROP TABLE folder_items; DROP TABLE folders; DROP TABLE pinned_channels; DROP TABLE images; DROP TABLE search_keys; DROP TABLE message_search; DROP TABLE title_search; DROP TABLE team_layout; DROP TABLE channel_layout; DROP TABLE channel_tabs; DROP TABLE presence; DROP TABLE activity; DROP TABLE outbox; DROP TABLE drafts; DROP TABLE attachment_images; DROP TABLE agent_reaction_proposals; DROP TABLE agent_proposals; PRAGMA user_version = 0").unwrap();
     drop(connection);
     let store = Store::open(&path).unwrap();
     assert_eq!(store.schema_version().unwrap(), store::latest_version());
@@ -805,7 +858,10 @@ fn migration_to_v13_clears_channel_delta_links_only() {
 #[test]
 fn preview_updates_only_for_newer_messages() {
     let store = Store::open_in_memory().unwrap();
-    store.upsert_chats(&[chat("a", "A", Some(at(5)))]).unwrap();
+    // As listed: a line that is not kept has the time of the listed message.
+    let mut listed = chat("a", "A", Some(at(5)));
+    listed.preview_at = Some(at(5));
+    store.upsert_chats(&[listed]).unwrap();
     let preview = |text| ChatPreview {
         text: Some(text),
         sender_id: Some("user-ada"),
@@ -814,12 +870,12 @@ fn preview_updates_only_for_newer_messages() {
     };
     assert!(
         !store
-            .update_chat_preview("a", at(4), &preview("older"))
+            .update_chat_preview("a", at(4), &preview("older"), false)
             .unwrap()
     );
     assert!(
         store
-            .update_chat_preview("a", at(6), &preview("newer"))
+            .update_chat_preview("a", at(6), &preview("newer"), false)
             .unwrap()
     );
     let record = store.chat("a").unwrap().unwrap();
@@ -830,6 +886,353 @@ fn preview_updates_only_for_newer_messages() {
     );
     assert_eq!(record.last_message_at, Some(at(6)));
     assert!(!record.last_message_deleted);
+}
+
+#[test]
+fn a_listed_line_that_cannot_be_read_keeps_a_known_line_of_the_same_message() {
+    let store = Store::open_in_memory().unwrap();
+    let unreadable = |id: &str, minute: u32| chat(id, id, Some(at(minute)));
+    let mut read = chat("read", "Read", Some(at(5)));
+    read.last_message_preview = Some("Sent a file".to_owned());
+    read.preview_at = Some(at(5));
+    let mut empty = chat("empty", "Empty", Some(at(5)));
+    empty.preview_at = Some(at(5));
+    let mut newer = chat("newer", "Newer", Some(at(8)));
+    newer.last_message_preview = Some("Later".to_owned());
+    newer.preview_at = Some(at(8));
+    store.upsert_chats(&[read, empty, newer]).unwrap();
+
+    store
+        .upsert_chats(&[
+            unreadable("read", 5),
+            unreadable("empty", 5),
+            unreadable("newer", 6),
+        ])
+        .unwrap();
+    let read = store.chat("read").unwrap().unwrap();
+    assert_eq!(read.last_message_preview.as_deref(), Some("Sent a file"));
+    assert_eq!(read.preview_at, Some(at(5)));
+    // A line known to be empty stays known for the same listed message.
+    let empty = store.chat("empty").unwrap().unwrap();
+    assert_eq!(empty.preview_at, Some(at(5)));
+    let newer = store.chat("newer").unwrap().unwrap();
+    assert_eq!(newer.last_message_preview.as_deref(), Some("Later"));
+    assert_eq!(newer.last_message_at, Some(at(8)));
+    assert!(store.chats_with_unknown_line(50).unwrap().is_empty());
+
+    // A newer listed message the listing cannot read leaves the line unknown.
+    store
+        .upsert_chats(&[unreadable("read", 9), unreadable("empty", 9)])
+        .unwrap();
+    let read = store.chat("read").unwrap().unwrap();
+    assert_eq!(read.last_message_preview, None);
+    assert_eq!(read.preview_at, None);
+    assert_eq!(read.last_message_at, Some(at(9)));
+    assert_eq!(
+        store.chats_with_unknown_line(50).unwrap(),
+        vec![("empty".to_owned(), at(9)), ("read".to_owned(), at(9))]
+    );
+}
+
+#[test]
+fn unknown_lines_are_listed_newest_first_until_known_or_listed_empty() {
+    let store = Store::open_in_memory().unwrap();
+    let unknown = |id: &str, minute: u32| {
+        let mut record = chat(id, id, Some(at(minute)));
+        record.keeps_stored_preview = true;
+        record
+    };
+    let mut known = chat("known", "Known", Some(at(8)));
+    known.last_message_preview = Some("Hi".to_owned());
+    known.preview_at = Some(at(8));
+    let mut deleted = chat("deleted", "Deleted", Some(at(7)));
+    deleted.last_message_deleted = true;
+    deleted.preview_at = Some(at(7));
+    store
+        .upsert_chats(&[unknown("older", 3), unknown("newer", 6), known, deleted])
+        .unwrap();
+    assert_eq!(
+        store.chats_with_unknown_line(50).unwrap(),
+        vec![("newer".to_owned(), at(6)), ("older".to_owned(), at(3))]
+    );
+
+    // The listing names a message known to have no line (its line time set, no text).
+    let mut empty = chat("newer", "newer", Some(at(6)));
+    empty.preview_at = Some(at(6));
+    store.upsert_chats(&[empty]).unwrap();
+    let newer = store.chat("newer").unwrap().unwrap();
+    assert_eq!(newer.preview_at, Some(at(6)));
+    assert_eq!(newer.last_message_preview, None);
+    assert_eq!(
+        store.chats_with_unknown_line(50).unwrap(),
+        vec![("older".to_owned(), at(3))]
+    );
+    // A later message fills a line known to be empty.
+    let preview = ChatPreview {
+        text: Some("Back again"),
+        sender_id: None,
+        sender_name: None,
+        deleted: false,
+    };
+    assert!(
+        store
+            .update_chat_preview("newer", at(9), &preview, false)
+            .unwrap()
+    );
+}
+
+#[test]
+fn unknown_lines_are_looked_up_only_in_the_first_rows_of_the_chat_list() {
+    let store = Store::open_in_memory().unwrap();
+    let unknown = |id: &str, minute: u32| {
+        let mut record = chat(id, id, Some(at(minute)));
+        record.keeps_stored_preview = true;
+        record
+    };
+    let mut known = chat("known", "Known", Some(at(9)));
+    known.last_message_preview = Some("Hi".to_owned());
+    known.preview_at = Some(at(9));
+    store
+        .upsert_chats(&[
+            known,
+            unknown("second", 8),
+            unknown("third", 7),
+            unknown("fourth", 6),
+        ])
+        .unwrap();
+    // A known line still takes a row: the cap counts chat list rows, not unknown lines.
+    assert_eq!(
+        store.chats_with_unknown_line(3).unwrap(),
+        vec![("second".to_owned(), at(8)), ("third".to_owned(), at(7))]
+    );
+    assert!(store.chats_with_unknown_line(1).unwrap().is_empty());
+}
+
+#[test]
+fn a_filled_line_writes_only_the_line_and_only_when_the_read_reaches_the_last_message() {
+    let store = Store::open_in_memory().unwrap();
+    let mut listed = chat("a", "A", Some(at(10)));
+    listed.keeps_stored_preview = true;
+    listed.unread = false;
+    store.upsert_chats(&[listed]).unwrap();
+    let preview = |text| ChatPreview {
+        text: Some(text),
+        sender_id: Some("user-ada"),
+        sender_name: Some("Ada"),
+        deleted: false,
+    };
+
+    // A read that ends before the listed last message would store an older line behind it.
+    assert!(
+        !store
+            .fill_chat_line("a", at(9), at(8), &preview("stale"))
+            .unwrap()
+    );
+    // A line newer than the listed last message is not this listing's line.
+    assert!(
+        !store
+            .fill_chat_line("a", at(12), at(11), &preview("later"))
+            .unwrap()
+    );
+    assert!(
+        store
+            .fill_chat_line("a", at(10), at(7), &preview("before the call"))
+            .unwrap()
+    );
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.preview_at, Some(at(7)));
+    assert_eq!(record.last_message_at, Some(at(10)));
+    assert!(!record.unread);
+    // The same line again changes nothing; an older one does not replace it.
+    assert!(
+        !store
+            .fill_chat_line("a", at(10), at(7), &preview("before the call"))
+            .unwrap()
+    );
+    assert!(
+        !store
+            .fill_chat_line("a", at(10), at(6), &preview("older"))
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_line_never_known_behind_a_call_is_filled_from_an_older_message() {
+    let store = Store::open_in_memory().unwrap();
+    let mut call = chat("a", "A", Some(at(9)));
+    call.keeps_stored_preview = true;
+    call.last_event_system = true;
+    store.upsert_chats(&[call]).unwrap();
+    let preview = |text| ChatPreview {
+        text: Some(text),
+        sender_id: Some("user-ada"),
+        sender_name: Some("Ada Example"),
+        deleted: false,
+    };
+    assert!(
+        store
+            .update_chat_preview("a", at(5), &preview("See you there"), true)
+            .unwrap()
+    );
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("See you there")
+    );
+    assert_eq!(record.preview_at, Some(at(5)));
+    assert_eq!(record.last_message_at, Some(at(9)));
+    assert!(
+        !store
+            .update_chat_preview("a", at(5), &preview("See you there"), true)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .update_chat_preview("a", at(3), &preview("older"), true)
+            .unwrap()
+    );
+    assert!(
+        store
+            .update_chat_preview("a", at(7), &preview("between"), true)
+            .unwrap()
+    );
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.last_message_preview.as_deref(), Some("between"));
+    assert_eq!(record.last_message_at, Some(at(9)));
+}
+
+#[test]
+fn a_line_known_to_be_empty_is_not_replaced_by_an_older_message() {
+    let store = Store::open_in_memory().unwrap();
+    let mut empty = chat("a", "A", Some(at(9)));
+    empty.preview_at = Some(at(9));
+    store.upsert_chats(&[empty]).unwrap();
+    let preview = |text| ChatPreview {
+        text: Some(text),
+        sender_id: None,
+        sender_name: None,
+        deleted: false,
+    };
+    assert!(
+        !store
+            .update_chat_preview("a", at(5), &preview("older"), true)
+            .unwrap()
+    );
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.preview_at, Some(at(9)));
+    assert!(
+        store
+            .update_chat_preview("a", at(10), &preview("newer"), true)
+            .unwrap()
+    );
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.last_message_preview.as_deref(), Some("newer"));
+    assert_eq!(record.preview_at, Some(at(10)));
+}
+
+#[test]
+fn a_lagging_listing_keeps_the_newer_line() {
+    let store = Store::open_in_memory().unwrap();
+    let listed = |minute: u32, text: &str| {
+        let mut record = chat("a", "A", Some(at(minute)));
+        record.preview_at = Some(at(minute));
+        record.last_message_preview = Some(text.to_owned());
+        record
+    };
+    store.upsert_chats(&[listed(9, "newer")]).unwrap();
+    store.upsert_chats(&[listed(6, "older")]).unwrap();
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.preview_at, Some(at(9)));
+    // The kept line keeps its time too, so the chat does not sort below its own line.
+    assert_eq!(record.last_message_at, Some(at(9)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("newer"));
+    let between = ChatPreview {
+        text: Some("between"),
+        sender_id: None,
+        sender_name: None,
+        deleted: false,
+    };
+    assert!(
+        !store
+            .update_chat_preview("a", at(7), &between, true)
+            .unwrap()
+    );
+
+    store.upsert_chats(&[listed(12, "newest")]).unwrap();
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.last_message_at, Some(at(12)));
+    assert_eq!(record.preview_at, Some(at(12)));
+    assert_eq!(record.last_message_preview.as_deref(), Some("newest"));
+}
+
+#[test]
+fn a_lagging_listing_keeps_the_chat_unread_for_the_kept_line() {
+    let store = Store::open_in_memory().unwrap();
+    let listed = |minute: u32, read: u32, unread: bool| {
+        let mut record = chat("a", "A", Some(at(minute)));
+        record.preview_at = Some(at(minute));
+        record.last_read_at = Some(at(read));
+        record.unread = unread;
+        record
+    };
+    store.upsert_chats(&[listed(9, 7, true)]).unwrap();
+    // The listing lags behind the message at 9: its newest message is older than the last read.
+    store.upsert_chats(&[listed(6, 7, true)]).unwrap();
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.last_message_at, Some(at(9)));
+    assert!(
+        record.unread,
+        "the kept message at 9 is after the last read at 7"
+    );
+
+    // Read on another device past the kept line: the chat is read.
+    store.upsert_chats(&[listed(6, 10, false)]).unwrap();
+    assert!(!store.chat("a").unwrap().unwrap().unread);
+}
+
+#[test]
+fn a_lagging_unreadable_listing_keeps_the_time_and_unread_of_a_known_empty_line() {
+    let store = Store::open_in_memory().unwrap();
+    let mut empty = chat("a", "A", Some(at(9)));
+    empty.preview_at = Some(at(9));
+    empty.last_read_at = Some(at(7));
+    empty.unread = true;
+    store.upsert_chats(&[empty]).unwrap();
+    // A delayed listing names an older message it cannot read: no line time, not a kept line.
+    let mut lagging = chat("a", "A", Some(at(6)));
+    lagging.last_read_at = Some(at(7));
+    lagging.unread = false;
+    store.upsert_chats(&[lagging]).unwrap();
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.preview_at, Some(at(9)));
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.last_message_at, Some(at(9)));
+    assert!(
+        record.unread,
+        "the known-empty line at 9 is after the last read at 7"
+    );
+}
+
+#[test]
+fn a_deleted_last_message_is_not_replaced_by_an_older_line() {
+    let store = Store::open_in_memory().unwrap();
+    let mut deleted = chat("a", "A", Some(at(9)));
+    deleted.last_message_deleted = true;
+    deleted.preview_at = Some(at(9));
+    store.upsert_chats(&[deleted]).unwrap();
+    let older = ChatPreview {
+        text: Some("older"),
+        sender_id: None,
+        sender_name: None,
+        deleted: false,
+    };
+    assert!(!store.update_chat_preview("a", at(5), &older, true).unwrap());
+    assert!(store.chat("a").unwrap().unwrap().last_message_deleted);
 }
 
 #[test]
@@ -970,9 +1373,17 @@ fn html_message(
     }
 }
 
+fn search_store() -> Store {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("c1", "Alpha", None), chat("c2", "Beta", None)])
+        .unwrap();
+    store
+}
+
 #[test]
 fn fts5_is_available_and_matches_prefixes_with_highlights() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[
             html_message(
@@ -1008,8 +1419,37 @@ fn ids_of(hits: &[store::SearchHit]) -> Vec<&str> {
 }
 
 #[test]
+fn search_skips_removed_chats_before_the_limit_and_recovers_on_return() {
+    let store = search_store();
+    store
+        .upsert_messages(&[message("c1", "new", 2), message("c2", "old", 1)])
+        .unwrap();
+    let scope = ["c1".to_owned(), "c2".to_owned()];
+    let newest = || store.search_messages("message", None, 1).unwrap();
+    assert_eq!(ids_of(&newest()), ["new"]);
+
+    store.remove_chats(&scope[..1]).unwrap();
+    assert_eq!(ids_of(&newest()), ["old"]);
+    assert!(
+        store
+            .search_messages("message", Some("c1"), 1)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        ids_of(&store.search_messages_in("message", &scope, 1).unwrap()),
+        ["old"]
+    );
+
+    store.remove_chats_except(&[]).unwrap();
+    assert!(newest().is_empty());
+    store.upsert_chats(&[chat("c1", "Alpha", None)]).unwrap();
+    assert_eq!(ids_of(&newest()), ["new"]);
+}
+
+#[test]
 fn search_filters_by_sender_and_ignores_unsearchable_input() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[
             html_message("c1", "m1", 1, "Ada Example", "<p>report</p>"),
@@ -1027,7 +1467,7 @@ fn search_filters_by_sender_and_ignores_unsearchable_input() {
 
 #[test]
 fn search_follows_edits_and_deletes() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[html_message("c1", "m1", 1, "Ada", "<p>alpha</p>")])
         .unwrap();
@@ -1660,7 +2100,7 @@ fn migration_to_v20_adds_the_call_event_column() {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE messages DROP COLUMN call_event_json; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN caller_session_id; PRAGMA user_version = 19",
+                "ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE messages DROP COLUMN call_event_json; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 19",
             )
             .unwrap();
     }
@@ -1711,7 +2151,7 @@ fn migration_to_v21_refetches_chats_and_channels_for_recordings() {
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN caller_session_id; PRAGMA user_version = 20")
+            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 20")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -1741,7 +2181,7 @@ fn migration_to_v22_adds_read_horizons_that_survive_a_reopen() {
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; DROP TABLE read_horizons; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN caller_session_id; PRAGMA user_version = 21")
+            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; DROP TABLE read_horizons; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 21")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -1830,7 +2270,7 @@ fn migration_to_v25_drops_copies_stored_under_a_float_id() {
         drop(store);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN caller_session_id; PRAGMA user_version = 24")
+            .execute_batch("ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channels DROP COLUMN read_until; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 24")
             .unwrap();
     }
     let store = Store::open(&path).unwrap();
@@ -1891,7 +2331,7 @@ fn migration_to_v29_names_departed_people_from_their_messages() {
                  DELETE FROM chat_members;
                  INSERT INTO chat_members VALUES ('c', 0, 'user-me', 'Me'), ('c', 1, 'user-ada', '?');
                  INSERT INTO chat_members VALUES ('gone', 0, 'user-me', 'Me'), ('gone', 1, 'user-zed', '?');
-                 ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN caller_session_id; PRAGMA user_version = 28",
+                 ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 28",
             )
             .unwrap();
     }
@@ -1903,6 +2343,169 @@ fn migration_to_v29_names_departed_people_from_their_messages() {
         store.chat("gone").unwrap().unwrap().title,
         UNKNOWN_USER_NAME
     );
+}
+
+#[test]
+fn migration_to_v37_asks_again_for_chats_completed_without_an_older_page_link() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.sqlite3");
+    let complete = SyncState {
+        newest_seen: Some(at(9)),
+        oldest_loaded: Some(at(9)),
+        has_more: false,
+        older_cursor: None,
+        delta_link: None,
+    };
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .upsert_chats(&[chat("chat", "A", Some(at(9)))])
+            .unwrap();
+        store.set_sync_state("chat", &complete).unwrap();
+        store.set_sync_state("48:notes", &complete).unwrap();
+        store
+            .set_sync_state("19:channel@thread.tacv2", &complete)
+            .unwrap();
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 36")
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let chat = store.sync_state("chat").unwrap().unwrap();
+    assert!(chat.has_more);
+    assert_eq!(chat.older_cursor, None);
+    assert_eq!(chat.oldest_loaded, Some(at(9)));
+    assert!(store.sync_state("48:notes").unwrap().unwrap().has_more);
+    let channel = store
+        .sync_state("19:channel@thread.tacv2")
+        .unwrap()
+        .unwrap();
+    assert!(!channel.has_more);
+    assert_eq!(channel.oldest_loaded, Some(at(9)));
+}
+
+#[test]
+fn a_chat_keeps_the_older_page_link_of_the_chat_service() {
+    let store = Store::open_in_memory().unwrap();
+    let link = "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/conversations/19%3Aa%40thread.v2/messages?startTime=1&syncState=c29tZQ%3D%3D&pageSize=50";
+    let state = SyncState {
+        newest_seen: Some(at(9)),
+        oldest_loaded: Some(at(5)),
+        has_more: true,
+        older_cursor: Some(link.to_owned()),
+        delta_link: None,
+    };
+    store.set_sync_state("19:a@thread.v2", &state).unwrap();
+    assert_eq!(store.sync_state("19:a@thread.v2").unwrap(), Some(state));
+}
+
+#[test]
+fn migration_to_v39_forgets_outsiders_and_the_caches_that_would_skip_relearning_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .upsert_external_people(&[("ann".to_owned(), Some("Other Corp".to_owned()))])
+            .unwrap();
+        for key in [
+            "chats_full_refreshed_at",
+            "native_profiles",
+            "native_rosters",
+            "kept",
+        ] {
+            store.set_meta(key, "{}").unwrap();
+        }
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE agent_proposals DROP COLUMN writer;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN writer;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN action;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN text;
+                 ALTER TABLE agent_reaction_proposals DROP COLUMN mentions;
+                 PRAGMA user_version = 38;",
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert!(store.external_people().unwrap().is_empty());
+    for key in [
+        "chats_full_refreshed_at",
+        "native_profiles",
+        "native_rosters",
+    ] {
+        assert_eq!(store.meta(key).unwrap(), None, "{key}");
+    }
+    assert_eq!(store.meta("kept").unwrap().as_deref(), Some("{}"));
+}
+
+#[test]
+fn migration_to_v38_forgets_the_time_of_lines_older_code_could_not_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.sqlite3");
+    {
+        let store = Store::open(&path).unwrap();
+        let mut empty = chat("empty", "A", Some(at(9)));
+        empty.preview_at = Some(at(9));
+        let mut deleted = chat("deleted", "B", Some(at(9)));
+        deleted.preview_at = Some(at(9));
+        deleted.last_message_deleted = true;
+        let mut line = chat("line", "C", Some(at(9)));
+        line.preview_at = Some(at(9));
+        line.last_message_preview = Some("See you there".to_owned());
+        store.upsert_chats(&[empty, deleted, line]).unwrap();
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; PRAGMA user_version = 37")
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.chat("empty").unwrap().unwrap().preview_at, None);
+    let deleted = store.chat("deleted").unwrap().unwrap();
+    assert!(deleted.last_message_deleted);
+    assert_eq!(deleted.preview_at, Some(at(9)));
+    let line = store.chat("line").unwrap().unwrap();
+    assert_eq!(line.preview_at, Some(at(9)));
+    assert_eq!(line.last_message_preview.as_deref(), Some("See you there"));
+
+    let older = ChatPreview {
+        text: Some("before the departure"),
+        sender_id: None,
+        sender_name: None,
+        deleted: false,
+    };
+    // An older page never fills it; the newest messages of the chat do.
+    assert!(
+        !store
+            .update_chat_preview("empty", at(5), &older, false)
+            .unwrap()
+    );
+    assert!(
+        store
+            .update_chat_preview("empty", at(5), &older, true)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .update_chat_preview("deleted", at(5), &older, true)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .update_chat_preview("line", at(5), &older, true)
+            .unwrap()
+    );
+    let filled = store.chat("empty").unwrap().unwrap();
+    assert_eq!(
+        filled.last_message_preview.as_deref(),
+        Some("before the departure")
+    );
+    assert_eq!(filled.last_message_at, Some(at(9)));
 }
 
 #[test]
