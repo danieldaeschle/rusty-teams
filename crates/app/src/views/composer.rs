@@ -1454,7 +1454,8 @@ impl Composer {
             let token = InlineToken::new(token_id.clone(), text[range.clone()].to_owned());
             if let Ok(next) = content.clone().with_token(range.clone(), token) {
                 content = next;
-                self.mention_inputs.insert(token_id, mention.clone());
+                self.mention_inputs
+                    .insert(token_id, mention.clone().without_occurrence());
                 cursor = range.end;
             }
         }

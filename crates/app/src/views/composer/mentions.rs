@@ -271,6 +271,9 @@ impl Composer {
     }
 
     pub(super) fn shorten_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.input.focus_handle(cx).is_focused(window) {
+            return false;
+        }
         let state = self.input.read(cx);
         let selection = state.selected_range();
         if !selection.is_empty() {
