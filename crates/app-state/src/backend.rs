@@ -30,6 +30,11 @@ const LINE_FILL_PAUSE: Duration = Duration::from_millis(500);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 /// Personal accounts stay on the stop message. A later work sign-in in the same browser is picked up without a restart, and without the 8s sign-in loop.
 const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
+/// How long the work path waits to read the signed-in personal account before declining an
+/// automatic handoff that could otherwise open a different profile.
+const PERSONAL_ACCOUNT_WAIT: Duration = Duration::from_secs(10);
+/// How often that wait looks again while the Teams Free tab or its account metadata is still loading.
+const PERSONAL_ACCOUNT_POLL: Duration = Duration::from_millis(250);
 /// How often the chat list and the folders are read again while live updates are off or failing,
 /// and how soon a failed read is tried again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
@@ -101,6 +106,7 @@ pub enum BackendEvent {
     Engine(Arc<Engine>),
     // Registration stays at home; conversation metadata belongs to this org.
     Calls(Arc<CallLauncher>, Arc<Session>),
+    CallPresence(crate::call::actions::CallPresenceHandle),
     Calendar(Vec<CalendarEvent>),
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
@@ -124,8 +130,12 @@ pub enum BackendEvent {
         org_id: String,
         needed: bool,
     },
-    /// Work path refused a personal MSA; the UI should relaunch into the personal profile.
-    SwitchToPersonal,
+    /// Work path refused a personal MSA; the UI should persist the personal context and
+    /// relaunch into the personal profile. `account` is the consumer account name when the
+    /// work sign-in window resolved it.
+    SwitchToPersonal {
+        account: Option<String>,
+    },
     /// Work path refused a consumer token once; the UI should relaunch the work window with
     /// OS single sign-on off, so the account picker shows (issue #350).
     RetryWithoutOsSso,
@@ -141,6 +151,7 @@ impl BackendEvent {
             BackendEvent::SignInHost(_) => "SignInHost".into(),
             BackendEvent::Engine(_) => "Engine".into(),
             BackendEvent::Calls(..) => "Calls".into(),
+            BackendEvent::CallPresence(_) => "CallPresence".into(),
             BackendEvent::Calendar(_) => "Calendar".into(),
             BackendEvent::CalendarNudge(_) => "CalendarNudge".into(),
             BackendEvent::Ring(_) => "Ring".into(),
@@ -161,7 +172,7 @@ impl BackendEvent {
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
             BackendEvent::OrgSignIn { .. } => "OrgSignIn".into(),
             BackendEvent::OrgGone(_) => "OrgGone".into(),
-            BackendEvent::SwitchToPersonal => "SwitchToPersonal".into(),
+            BackendEvent::SwitchToPersonal { .. } => "SwitchToPersonal".into(),
             BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),
         }
@@ -230,32 +241,65 @@ fn core_error_state(error: &teams_core::Error, renewal: &RenewalWait) -> Connect
 /// follow it into the personal path as before.
 async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     let account = &refusal.account;
-    if refusal.handled.set(()).is_ok() {
+    if refusal.handled.get().is_none() {
         match consumer_refusal(app_base::account_context::os_sso_refused(account)) {
             ConsumerRefusal::FollowPersonal => {
-                app_base::account_context::adopt_personal(account, "");
-                let _ = events.send(BackendEvent::SwitchToPersonal);
+                if follow_personal_account(refusal, events).await {
+                    let _ = refusal.handled.set(());
+                }
             }
             ConsumerRefusal::RetryWithoutOsSso
                 if app_base::account_context::mark_os_sso_refused(account) =>
             {
+                let _ = refusal.handled.set(());
                 let _ = events.send(BackendEvent::RetryWithoutOsSso);
             }
             // No marker on disk: a retry would repeat on every start, so follow the account.
             ConsumerRefusal::RetryWithoutOsSso => {
-                app_base::account_context::adopt_personal(account, "");
-                let _ = events.send(BackendEvent::SwitchToPersonal);
+                if follow_personal_account(refusal, events).await {
+                    let _ = refusal.handled.set(());
+                }
             }
         }
     }
     std::future::pending::<()>().await;
 }
 
-/// One decision per session: the sync and realtime loops can refuse at the same time, and a
-/// second look at the marker (already written) would wrongly adopt the personal context.
+/// Switches only when the signed-in personal account is ready and can be named; an unnamed
+/// destination could be another account in an existing Teams Free profile, so leave the stop banner up.
+async fn follow_personal_account(refusal: &RefusalOnce, events: &EventSender) -> bool {
+    let deadline = Instant::now() + PERSONAL_ACCOUNT_WAIT;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, refusal.transport.personal_account()).await {
+            Ok(Some(account)) if !account.trim().is_empty() => {
+                let _ = events.send(BackendEvent::SwitchToPersonal {
+                    account: Some(account),
+                });
+                return true;
+            }
+            Ok(_) if Instant::now() < deadline => {
+                tokio::time::sleep(PERSONAL_ACCOUNT_POLL).await;
+            }
+            Ok(_) | Err(_) => break,
+        }
+    }
+    app_base::diagnostics::record(
+        "connection: personal account refusal without a ready account name; staying on sign-in",
+    );
+    false
+}
+
+/// One decision per session: the sync and realtime loops and the call engine can refuse at the
+/// same time, and a second look at the marker (already written) would wrongly adopt the personal
+/// context.
 #[derive(Clone)]
 struct RefusalOnce {
     account: Account,
+    transport: Arc<dyn Transport>,
     handled: Arc<std::sync::OnceLock<()>>,
 }
 
@@ -351,6 +395,7 @@ pub fn start(
         ringable,
         activity,
         TeamsContext::Work,
+        None,
         presence,
     )
 }
@@ -363,6 +408,7 @@ pub fn start_with_context(
     ringable: bool,
     activity: watch::Receiver<bool>,
     context: TeamsContext,
+    personal_account: Option<String>,
     presence: presence_link::Unregister,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
@@ -370,7 +416,15 @@ pub fn start_with_context(
         crate::runtime::handle().spawn(request_count_loop());
     }
     crate::runtime::handle().spawn(supervise(
-        account, store, transport, ringable, activity, context, presence, sender,
+        account,
+        store,
+        transport,
+        ringable,
+        activity,
+        context,
+        personal_account,
+        presence,
+        sender,
     ));
     receiver
 }
@@ -382,12 +436,13 @@ async fn supervise(
     ringable: bool,
     activity: watch::Receiver<bool>,
     context: TeamsContext,
+    personal_account: Option<String>,
     presence: presence_link::Unregister,
     events: EventSender,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     if matches!(context, TeamsContext::Personal) {
-        crate::personal_sync::supervise_personal(store, transport, events).await;
+        crate::personal_sync::supervise_personal(store, transport, events, personal_account).await;
         return;
     }
     let home = Home::connect(account, transport, &events).await;
@@ -401,13 +456,29 @@ async fn supervise(
     let org = OrgBackend::open(&home, None, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
-    let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
-        let _ = ring_events.send(BackendEvent::Ring(event));
-    });
+    // The engine may be the only one to see the refusal: once Microsoft sends the tab to
+    // teams.live.com, sync and live only find no Teams tab, and the engine retries on its own
+    // schedule (issue #924).
+    let refusal = home.refusal.clone();
+    let refusal_events = events.clone();
+    let launcher = CallLauncher::start(
+        home.transport.clone(),
+        ringable,
+        move |event| {
+            let _ = ring_events.send(BackendEvent::Ring(event));
+        },
+        async move {
+            let state = ConnectionState::UnsupportedAccount;
+            let _ = refusal_events.send(BackendEvent::Connection(state));
+            refuse_consumer_token(&refusal, &refusal_events).await;
+        },
+    );
     let _ = events.send(BackendEvent::Calls(
         launcher.clone(),
         Arc::new(org.session.clone()),
     ));
+    let (call_presence, call_presence_rx) = crate::call::actions::CallPresenceHandle::new();
+    let _ = events.send(BackendEvent::CallPresence(call_presence));
     let _ = events.send(BackendEvent::Opener(OrgOpener {
         home: home.clone(),
         launcher,
@@ -415,7 +486,7 @@ async fn supervise(
         presence: presence.clone(),
         watches,
     }));
-    org.run(activity, presence, events).await;
+    org.run(activity, call_presence_rx, presence, events).await;
 }
 
 /// Opens a guest org of a signed-in account on its home session, with the org's own cache and
@@ -438,8 +509,11 @@ impl OrgOpener {
             self.launcher.clone(),
             Arc::new(org.session.clone()),
         ));
+        let (call_presence, call_presence_rx) = crate::call::actions::CallPresenceHandle::new();
+        let _ = events.send(BackendEvent::CallPresence(call_presence));
         let task = crate::runtime::handle().spawn(org.run(
             self.activity.clone(),
+            call_presence_rx,
             self.presence.clone(),
             events,
         ));
@@ -513,6 +587,7 @@ impl Home {
     ) -> Home {
         let refusal = RefusalOnce {
             account: account.clone(),
+            transport: transport.clone(),
             handled: Arc::default(),
         };
         let renewal = Arc::new(RenewalWait::default());
@@ -597,6 +672,7 @@ impl OrgBackend {
     async fn run(
         self,
         activity: watch::Receiver<bool>,
+        call_presence: watch::Receiver<chatsvc::EndpointPresence>,
         presence: presence_link::Unregister,
         events: EventSender,
     ) {
@@ -612,7 +688,13 @@ impl OrgBackend {
         tasks.spawn(forward_core_events(engine.clone(), events.clone()));
         let (nudge, nudges) = mpsc::unbounded_channel();
         let resend = Arc::new(Notify::new());
-        let link = presence_link::start(&session, activity.clone(), resend.clone(), &presence);
+        let link = presence_link::start(
+            &session,
+            activity.clone(),
+            call_presence,
+            resend.clone(),
+            &presence,
+        );
         let live_retry = Arc::new(Notify::new());
         let live_refused = Arc::new(AtomicBool::new(false));
         let live = Arc::new(AtomicBool::new(false));
@@ -1961,5 +2043,117 @@ mod tests {
         );
         assert_eq!(link_signal_for(StatusKind::MessageLoss), None);
         assert_eq!(link_signal_for(StatusKind::Error), None);
+    }
+
+    struct AccountTransport(Option<&'static str>);
+
+    impl Transport for AccountTransport {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+
+        fn personal_account(&self) -> session::BoxFuture<'_, Option<String>> {
+            Box::pin(async move { self.0.map(str::to_owned) })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_without_an_account_does_not_start_personal_sync() {
+        let (events, mut receiver) = mpsc::unbounded_channel();
+        let refusal = RefusalOnce {
+            account: Account::default(),
+            transport: Arc::new(AccountTransport(None)),
+            handled: Arc::default(),
+        };
+        assert!(!follow_personal_account(&refusal, &events).await);
+        assert!(receiver.try_recv().is_err());
+
+        let refusal = RefusalOnce {
+            account: Account::default(),
+            transport: Arc::new(AccountTransport(Some("ada@example.test"))),
+            handled: Arc::default(),
+        };
+        assert!(follow_personal_account(&refusal, &events).await);
+        match receiver.try_recv() {
+            Ok(BackendEvent::SwitchToPersonal { account }) => {
+                assert_eq!(account.as_deref(), Some("ada@example.test"));
+            }
+            _ => panic!("expected a named personal switch"),
+        }
+    }
+
+    struct LateAccountTransport {
+        remaining_empty: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Transport for LateAccountTransport {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+
+        fn personal_account(&self) -> session::BoxFuture<'_, Option<String>> {
+            Box::pin(async move {
+                if self
+                    .remaining_empty
+                    .fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+                    > 0
+                {
+                    None
+                } else {
+                    Some("ada@example.test".to_owned())
+                }
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_account_name_still_starts_the_personal_handoff() {
+        let (events, mut receiver) = mpsc::unbounded_channel();
+        let refusal = RefusalOnce {
+            account: Account::default(),
+            transport: Arc::new(LateAccountTransport {
+                remaining_empty: std::sync::atomic::AtomicUsize::new(2),
+            }),
+            handled: Arc::default(),
+        };
+        assert!(follow_personal_account(&refusal, &events).await);
+        match receiver.try_recv() {
+            Ok(BackendEvent::SwitchToPersonal { account }) => {
+                assert_eq!(account.as_deref(), Some("ada@example.test"));
+            }
+            _ => panic!("expected a named personal switch"),
+        }
     }
 }

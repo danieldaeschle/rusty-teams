@@ -147,8 +147,7 @@ async fn profile_image_uri(session: &Session, mri: &str) -> Result<Option<String
     });
     let answer = session
         .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args)
-        .await
-        .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
+        .await?;
     let answer = skype_fetch_answer(answer);
     if matches!(answer.status, 400 | 404) {
         return Ok(None);
@@ -180,8 +179,7 @@ async fn download_avatar_mri(
     fetch_image_view(&target, || async {
         let answer = session
             .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args)
-            .await
-            .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
+            .await?;
         Ok(skype_fetch_answer(answer))
     })
     .await
@@ -205,8 +203,7 @@ pub async fn download_image(session: &Session, url: &str) -> Result<LinkImage> {
     fetch_image_view(&target, || async {
         let answer = session
             .run_page_script(App::Personal, PERSONAL_COOKIE_FETCH, &args)
-            .await
-            .map_err(|error| Error::UnexpectedAnswer(error.to_string()))?;
+            .await?;
         Ok(skype_fetch_answer(answer))
     })
     .await

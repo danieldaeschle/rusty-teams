@@ -126,6 +126,31 @@ impl ChatApp {
         task_url_allowed(&self.valid_domains, url)
     }
 
+    /// The manifest's SSO resource, only when it names this app: its own bot (`api://botid-<id>`) or
+    /// the host of the dialog page or one of its valid domains (`api://<host>/…`). Another app's
+    /// resource would hand that app's token to this app's page.
+    pub fn own_sso_resource(&self, task_url: &str) -> Option<String> {
+        let resource = self.web_application_resource.as_deref()?;
+        let rest = resource.strip_prefix("api://")?;
+        if let Some(bot) = rest.strip_prefix("botid-") {
+            let bot = bot.trim_end_matches('/');
+            return self.has_bot(bot).then(|| resource.to_owned());
+        }
+        let host = url::Url::parse(resource)
+            .ok()?
+            .host_str()?
+            .to_ascii_lowercase();
+        let page_host = url::Url::parse(task_url)
+            .ok()
+            .and_then(|page| page.host_str().map(str::to_ascii_lowercase));
+        let named = page_host.as_deref() == Some(host.as_str())
+            || self
+                .valid_domains
+                .iter()
+                .any(|domain| domain_allows(domain, &host));
+        named.then(|| resource.to_owned())
+    }
+
     pub fn has_bot(&self, bot_id: &str) -> bool {
         self.bot_ids
             .iter()
@@ -433,6 +458,36 @@ fn parse_app(definition: &Value) -> Option<ChatApp> {
 
 #[cfg(test)]
 mod tests {
+    use super::ChatApp;
+
+    #[test]
+    fn only_the_apps_own_sso_resource_is_offered() {
+        let app = |resource: &str| ChatApp {
+            app_id: "a".into(),
+            name: "Bot".into(),
+            bot_ids: vec!["28:11111111-2222-3333-4444-555555555555".into()],
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: Some(resource.into()),
+            valid_domains: vec!["*.bot.example".into()],
+        };
+        let page = "https://tasks.bot.example/dialog";
+        for own in [
+            "api://tasks.bot.example/app-1",
+            "api://sso.bot.example/app-1",
+            "api://botid-11111111-2222-3333-4444-555555555555",
+        ] {
+            assert_eq!(app(own).own_sso_resource(page).as_deref(), Some(own));
+        }
+        for foreign in [
+            "api://other.example/app-2",
+            "api://botid-99999999-2222-3333-4444-555555555555",
+            "https://graph.microsoft.com",
+        ] {
+            assert_eq!(app(foreign).own_sso_resource(page), None, "{foreign}");
+        }
+    }
+
     use std::sync::Mutex;
 
     use session::IC3;

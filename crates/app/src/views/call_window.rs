@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use super::actions::ToggleCallMute;
 use super::call_end_view::render_call_end;
-use super::call_pop_out::zoom_listener;
+use super::call_pop_out::on_share_view_keys;
 use super::call_stage::{StageMode, render_stage_overlay, share_stage_size_changed};
 use super::call_view::render_call_view;
 use super::conversation::{CallChat, ConversationView, hosted_conversation};
@@ -13,11 +13,10 @@ use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
     HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
-    ToggleCallShare, ZoomShareIn, ZoomShareOut, ZoomShareReset,
+    ToggleCallShare, push_to_talk_modifier_held,
 };
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::AppState;
-use crate::call::ZoomStep;
 use crate::i18n::tr;
 use crate::theme;
 use crate::window_corners::WindowCorners as _;
@@ -84,6 +83,9 @@ impl CallWindowView {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // A focused call button can vanish; the call shortcuts then still need the window.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
+            .detach();
         let viewer_app = app.clone();
         let viewer_focus = Some(focus.clone());
         let image_viewer =
@@ -376,7 +378,7 @@ impl Render for CallWindowView {
         let release_app = self.app.clone();
         let modifier_app = self.app.clone();
         let escape_app = self.app.clone();
-        v_flex()
+        let root = v_flex()
             .id(CALL_WINDOW_TAG)
             .debug_selector(|| CALL_WINDOW_TAG.into())
             .key_context(KEY_CONTEXT)
@@ -386,7 +388,8 @@ impl Render for CallWindowView {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.))
+            .text_size(px(14.));
+        on_share_view_keys(root, &self.app)
             .on_action(call_action::<ToggleCallMute>(
                 &self.app,
                 AppState::toggle_call_mute,
@@ -416,9 +419,6 @@ impl Render for CallWindowView {
                 &self.app,
                 AppState::toggle_call_fullscreen,
             ))
-            .on_action(zoom_listener::<ZoomShareIn>(&self.app, ZoomStep::In))
-            .on_action(zoom_listener::<ZoomShareOut>(&self.app, ZoomStep::Out))
-            .on_action(zoom_listener::<ZoomShareReset>(&self.app, ZoomStep::Reset))
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     escape_app.update(cx, |state, cx| state.escape_call_fullscreen(cx));
@@ -430,7 +430,7 @@ impl Render for CallWindowView {
                 }
             })
             .on_modifiers_changed(move |event: &ModifiersChangedEvent, _, cx| {
-                if !event.modifiers.control {
+                if !push_to_talk_modifier_held(&event.modifiers) {
                     modifier_app.update(cx, |state, cx| state.release_push_to_talk(cx));
                 }
             })
