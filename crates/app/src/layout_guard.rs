@@ -6440,7 +6440,7 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
-    fn compact_density_aligns_own_and_other_messages_left(cx: &mut TestAppContext) {
+    fn compact_density_keeps_own_messages_on_the_right(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         let window_size = size(px(1280.), px(800.));
@@ -6507,20 +6507,13 @@ pub(crate) mod frames {
             compact.len() >= 2,
             "expected own and other bubbles in compact"
         );
-        let left_delta = (f32::from(compact[0].left()) - f32::from(compact[1].left())).abs();
-        assert!(
-            left_delta <= TOLERANCE,
-            "compact aligns own and other messages on the same left edge: own {:?} other {:?}",
-            compact[0],
-            compact[1]
-        );
         let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
         assert!(
-            compact[0].right() < comfy[0].right()
-                && compact[0].right() < timeline.right() - px(100.),
-            "compact moves own bubble from the right edge to the left: comfy {:?} compact {:?} timeline {:?}",
-            comfy[0],
+            compact[0].right() >= timeline.right() - px(100.)
+                && compact[0].left() > compact[1].left(),
+            "compact keeps the own bubble on the right edge, the other one on the left: own {:?} other {:?} timeline {:?}",
             compact[0],
+            compact[1],
             timeline
         );
         visual.simulate_mouse_move(compact[0].center(), None, Default::default());

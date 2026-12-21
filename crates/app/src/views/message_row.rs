@@ -243,8 +243,10 @@ pub fn on_right_click<E: InteractiveElement>(
         })
 }
 
-pub fn is_right_aligned(own: bool, compact: bool) -> bool {
-    own && !compact
+/// Own messages sit on the right in both densities. Compact density (a Teams account setting)
+/// only tightens the spacing and names the own sender; it does not move the bubbles left.
+pub fn is_right_aligned(own: bool, _compact: bool) -> bool {
+    own
 }
 
 pub fn row_bubble_corners(own: bool, compact: bool, series: Series) -> Corners {
@@ -1199,25 +1201,24 @@ mod density_tests {
     }
 
     #[test]
-    fn compact_density_aligns_own_messages_and_series_corners_left() {
-        assert!(is_right_aligned(true, false));
-        assert!(!is_right_aligned(false, false));
-        assert!(!is_right_aligned(true, true));
-        assert!(!is_right_aligned(false, true));
+    fn own_messages_align_right_in_every_density() {
+        for compact in [false, true] {
+            assert!(is_right_aligned(true, compact));
+            assert!(!is_right_aligned(false, compact));
+        }
 
         let series = Series {
             has_prev: true,
             has_next: true,
         };
-        let comfy_own = row_bubble_corners(true, false, series);
-        assert!(comfy_own.top_right < comfy_own.top_left);
-        assert!(comfy_own.bottom_right < comfy_own.bottom_left);
-
-        let compact_own = row_bubble_corners(true, true, series);
-        let compact_other = row_bubble_corners(false, true, series);
-        assert_eq!(compact_own, compact_other);
-        assert!(compact_own.top_left < compact_own.top_right);
-        assert!(compact_own.bottom_left < compact_own.bottom_right);
+        for compact in [false, true] {
+            let own = row_bubble_corners(true, compact, series);
+            assert!(own.top_right < own.top_left);
+            assert!(own.bottom_right < own.bottom_left);
+            let other = row_bubble_corners(false, compact, series);
+            assert!(other.top_left < other.top_right);
+            assert!(other.bottom_left < other.bottom_right);
+        }
     }
 
     #[test]
