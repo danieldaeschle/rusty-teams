@@ -271,6 +271,7 @@ impl CameraInventory {
 pub fn list_camera_inventory() -> CameraInventory {
     let media_foundation_infos = try_query_camera_infos();
     let media_foundation_ok = media_foundation_infos.is_some();
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cameras: Vec<CameraDevice> = media_foundation_infos
         .unwrap_or_default()
         .into_iter()
