@@ -420,6 +420,23 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_pasted_image_with_its_source_url_stays_an_image(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.cx.write_to_clipboard(gpui_kit::ClipboardItem {
+            entries: vec![
+                gpui_kit::ClipboardEntry::from("https://example.test/image.png".to_owned()),
+                gpui_kit::ClipboardEntry::Image(gpui_kit::Image::from_bytes(
+                    gpui_kit::ImageFormat::Png,
+                    png_bytes(2),
+                )),
+            ],
+        });
+        typist.press("secondary-v");
+        assert_eq!(typist.value(), "\u{FFFC}");
+        assert_eq!(typist.outgoing().images.len(), 1);
+    }
+
+    #[gpui_kit::test]
     fn a_pasted_image_sits_at_the_cursor_and_is_sent_there(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("ab");
