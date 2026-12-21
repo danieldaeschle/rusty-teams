@@ -52,13 +52,13 @@ impl PresenceLookup {
         for chunk in user_ids.chunks(MAX_PRESENCE_IDS) {
             let answer = match self.read(&endpoint, chunk).await {
                 Err(error @ session::Error::Api { status: 401, .. }) => {
-                    match base::proxy_refused(&self.session, &endpoint).await {
-                        Some(direct) => {
-                            endpoint = direct;
-                            self.read(&endpoint, chunk).await?
-                        }
-                        None => return Err(error.into()),
-                    }
+                    let Some(direct) = base::direct_after_refusal(&endpoint) else {
+                        return Err(error.into());
+                    };
+                    let answer = self.read(&direct, chunk).await?;
+                    base::keep_direct(&self.session, &endpoint, direct.clone()).await;
+                    endpoint = direct;
+                    answer
                 }
                 answer => answer?,
             };

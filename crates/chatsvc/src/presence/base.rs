@@ -41,20 +41,21 @@ pub async fn resolve(session: &Session) -> PresenceEndpoint {
 }
 
 /// The ups proxy can answer 401 (40102) on reads where the presence host itself takes the
-/// same token, seen on ups/emea even with teams own token. Then this tenant goes straight to
-/// the host, as before the proxy, until the app restarts. `None` when it already went direct.
-pub async fn proxy_refused(
-    session: &Session,
-    refused: &PresenceEndpoint,
-) -> Option<PresenceEndpoint> {
-    let direct = direct(refused)?;
-    crate::endpoints::pin_presence(session, direct.clone()).await;
+/// same token, seen on ups/emea even with teams own token. The host to try then, `None` when it
+/// already went direct.
+pub fn direct_after_refusal(refused: &PresenceEndpoint) -> Option<PresenceEndpoint> {
+    direct(refused)
+}
+
+/// The host answered where the proxy refused: this tenant goes straight to the host, as before
+/// the proxy, until the app restarts. Only after a answer, a dead login must not move the route
+pub async fn keep_direct(session: &Session, refused: &PresenceEndpoint, direct: PresenceEndpoint) {
     log::warn!(
         "presence: proxy {} answers 401, going to {} directly",
         refused.base,
         direct.base
     );
-    Some(direct)
+    crate::endpoints::pin_presence(session, direct).await;
 }
 
 fn direct(endpoint: &PresenceEndpoint) -> Option<PresenceEndpoint> {
