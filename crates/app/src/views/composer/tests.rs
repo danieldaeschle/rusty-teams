@@ -495,6 +495,20 @@ mod keys {
         assert_eq!(typist.value(), "hello\u{FFFC} @Mara Lindqvist ");
 
         let outgoing = typist.outgoing();
+        typist.press("backspace");
+        let shortened = typist.outgoing();
+        assert_eq!(shortened.mentions[0].target, outgoing.mentions[0].target);
+        let (html, _) = teams_core::apply_mentions(&shortened.html(), &shortened.mentions);
+        assert_eq!(
+            html,
+            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at>"
+        );
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "hello\u{FFFC} @Mara Lindqvist ");
+        assert_eq!(typist.outgoing().mentions, outgoing.mentions);
+        typist.press(REDO);
+        assert_eq!(typist.value(), "hello\u{FFFC} @Mara");
+        assert_eq!(typist.outgoing().mentions, shortened.mentions);
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx))
         });
@@ -1012,6 +1026,204 @@ mod keys {
             });
         });
         loaded
+    }
+
+    #[gpui_kit::test]
+    fn subject_backspace_leaves_the_body_mention_alone(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::InputState;
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-channel-1-1", window, cx);
+                composer.set_post_layout(Some(subject), cx);
+            });
+        });
+        typist.type_text("@Mara");
+        typist.press("tab");
+        assert_eq!(typist.value(), "@Mara Lindqvist ");
+        typist.act(|window, cx| {
+            let subject = composer.read(cx).post_subject.clone().unwrap();
+            subject.update(cx, |state, cx| state.focus(window, cx));
+        });
+        typist.type_text("Plan");
+        typist.press("backspace");
+        assert_eq!(typist.value(), "@Mara Lindqvist ");
+        assert_eq!(typist.outgoing().subject.as_deref(), Some("Pla"));
+    }
+
+    fn shortened_after_literal(cx: &mut TestAppContext) -> Typist<'_> {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                composer.set_text("@Mara asked", window, cx);
+            });
+        });
+        typist.press("end");
+        typist.type_text(" @Mara");
+        typist.press("tab backspace");
+        assert_eq!(typist.value(), "@Mara asked @Mara");
+        typist
+    }
+
+    #[gpui_kit::test]
+    fn shortened_mention_survives_draft_and_outbox_storage(cx: &mut TestAppContext) {
+        use crate::stored_outgoing::{decode, encode};
+        let mut typist = shortened_after_literal(cx);
+        let stored = encode(&typist.outgoing()).unwrap();
+        let restored = decode(&stored.payload, &stored.images).unwrap();
+        let expected = r#"@Mara asked <at id="0">Mara</at>"#;
+        assert_eq!(
+            teams_core::apply_mentions(&restored.html(), &restored.mentions).0,
+            expected
+        );
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&restored, window, cx));
+        });
+        let draft = typist.outgoing();
+        assert_eq!(
+            teams_core::apply_mentions(&draft.html(), &draft.mentions).0,
+            expected
+        );
+    }
+
+    #[gpui_kit::test]
+    fn shortened_mention_moves_after_cancelling_an_edit(cx: &mut TestAppContext) {
+        let mut typist = shortened_after_literal(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let mut edit = super::outgoing_with("old body", vec![]);
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "reply".into(),
+                    excerpt: edit.text(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.begin_edit(edit, window, cx);
+                composer.cancel_edit(window, cx);
+                composer.input.update(cx, |state, cx| {
+                    state.set_selected_range(0.."@Mara asked ".len(), cx)
+                });
+            });
+        });
+        typist.press("backspace");
+        assert_eq!(typist.value(), "@Mara");
+        let outgoing = typist.outgoing();
+        assert_eq!(
+            teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions).0,
+            r#"<at id="0">Mara</at>"#
+        );
+    }
+
+    #[gpui_kit::test]
+    fn shortening_skips_a_literal_name_and_keeps_the_next_word_separate(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                composer.set_text("@Mara asked", window, cx);
+            });
+        });
+        typist.press("end");
+        typist.type_text(" @Mara");
+        typist.press("tab");
+        typist.type_text("hello");
+        typist.press("left left left left left backspace");
+        assert_eq!(typist.value(), "@Mara asked @Mara hello");
+        let outgoing = typist.outgoing();
+        let (html, _) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"@Mara asked <at id="0">Mara</at> hello"#);
+    }
+
+    #[gpui_kit::test]
+    fn undo_restores_the_mention_when_plain_text_repeats_the_surname(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.load_proposal(
+                    "@Mara Lindqvist Lindqvist",
+                    &[teams_core::MentionInput::user("u1", "Mara Lindqvist")],
+                    Vec::new(),
+                    window,
+                    cx,
+                )
+            });
+        });
+        typist.press("home right backspace");
+        assert_eq!(typist.value(), "@Mara Lindqvist");
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara");
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Mara Lindqvist Lindqvist");
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara Lindqvist");
+        typist.press(REDO);
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara");
+    }
+
+    #[gpui_kit::test]
+    fn backspace_shortens_a_person_mention_one_word_at_a_time(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.load_proposal(
+                    "Hi @Zoë M. Example",
+                    &[teams_core::MentionInput::user("u1", "Zoë M. Example")],
+                    Vec::new(),
+                    window,
+                    cx,
+                )
+            });
+        });
+        typist.press("end");
+        for (key, name) in [
+            ("backspace", "Zoë M."),
+            ("backspace", "Zoë"),
+            ("secondary-z", "Zoë M."),
+            ("secondary-z", "Zoë M. Example"),
+            (REDO, "Zoë M."),
+            (REDO, "Zoë"),
+        ] {
+            typist.press(key);
+            assert_eq!(typist.value(), format!("Hi @{name}"));
+            assert_eq!(
+                typist.outgoing().mentions,
+                [teams_core::MentionInput::user("u1", name)]
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn backspace_shortens_then_removes_a_person_mention(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+            });
+        });
+        typist.type_text("Hi @Mara");
+        typist.press("tab");
+        let original = typist.outgoing();
+        assert_eq!(typist.value(), "Hi @Mara Lindqvist ");
+
+        typist.press("backspace");
+        assert_eq!(typist.value(), "Hi @Mara");
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.mentions[0].target, original.mentions[0].target);
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"Hi <at id="0">Mara</at>"#);
+        assert_eq!(placed.len(), 1);
+
+        typist.press("backspace");
+        assert_eq!(typist.value(), "Hi ");
+        assert!(typist.outgoing().mentions.is_empty());
     }
 
     #[gpui_kit::test]
