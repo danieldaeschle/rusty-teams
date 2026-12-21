@@ -7,6 +7,10 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::line_layout::{LineLayout, ShapedGlyph, ShapedRun, WrapBoundary, wrap_points};
 use crate::{FontId, Pixels, point, px};
 
+/// `gpui-pre-wgpu`, the shaper on Linux, puts the marks of a letter after it. A mark further left
+/// than its letter then does not move the edge of the letter. Other shapers can put it before.
+const LETTER_BEFORE_MARKS: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+
 struct ReadingGlyph<'a> {
     font_id: FontId,
     glyph: &'a ShapedGlyph,
@@ -47,6 +51,55 @@ pub(crate) struct RowSpan {
 impl GlyphBoxes {
     pub(super) fn row_start(&self, row: usize) -> Option<usize> {
         self.row_starts.get(row).copied()
+    }
+
+    /// Gives each letter of a ligature, like the two of لا, an equal part of its box.
+    fn split_ligatures(&mut self, text: &str) {
+        let mut box_starts: Vec<usize> = self.visual.iter().map(|glyph| glyph.index).collect();
+        box_starts.sort_unstable();
+        let mut letters: Vec<(usize, usize)> = text
+            .grapheme_indices(true)
+            .map(|(index, _)| {
+                let following = box_starts.partition_point(|start| *start <= index);
+                (
+                    following.checked_sub(1).map_or(index, |ix| box_starts[ix]),
+                    index,
+                )
+            })
+            .collect();
+        if letters.len() == self.visual.len() {
+            return;
+        }
+        letters.sort_unstable();
+        self.visual = std::mem::take(&mut self.visual)
+            .into_iter()
+            .flat_map(|glyph| {
+                let start = letters.partition_point(|(owner, _)| *owner < glyph.index);
+                let end = letters.partition_point(|(owner, _)| *owner <= glyph.index);
+                let mut parts: Vec<usize> = letters[start..end].iter().map(|(_, ix)| *ix).collect();
+                if parts.is_empty() {
+                    parts.push(glyph.index);
+                }
+                if glyph.rtl {
+                    parts.reverse();
+                }
+                let count = parts.len();
+                let width = (glyph.right - glyph.left) / count as f32;
+                parts
+                    .into_iter()
+                    .enumerate()
+                    .map(move |(place, index)| GlyphBox {
+                        index,
+                        left: glyph.left + width * place as f32,
+                        right: if place + 1 == count {
+                            glyph.right
+                        } else {
+                            glyph.left + width * (place + 1) as f32
+                        },
+                        ..glyph.clone()
+                    })
+            })
+            .collect();
     }
 
     fn row_end(&self, row: usize) -> usize {
@@ -140,6 +193,130 @@ impl GlyphBoxes {
     }
 }
 
+/// Caret positions and selection of one unwrapped line that holds right-to-left text.
+#[derive(Debug, Clone)]
+pub struct ReorderedLine {
+    glyph_boxes: GlyphBoxes,
+    /// The x position of a caret at each letter and at the end, in the order of the text.
+    caret_stops: Vec<(Pixels, usize)>,
+}
+
+impl ReorderedLine {
+    pub(super) fn new(layout: &LineLayout, text: &str) -> Option<Self> {
+        if text.is_ascii() || text.len() != layout.len || !text.chars().any(is_right_to_left) {
+            return None;
+        }
+        let mut glyph_boxes = wrap_in_reading_order(layout, text, None, None).glyph_boxes;
+        glyph_boxes.split_ligatures(text);
+        let caret_stops = caret_stops(&glyph_boxes, text);
+        Some(Self {
+            glyph_boxes,
+            caret_stops,
+        })
+    }
+
+    /// Whether the line is read from its right edge.
+    pub fn starts_right(&self) -> bool {
+        self.glyph_boxes.starts_right
+    }
+
+    /// The x position of a caret at each letter, and the index of the letter.
+    pub fn caret_stops(&self) -> impl Iterator<Item = (Pixels, usize)> {
+        let letters = self.caret_stops.len().saturating_sub(1);
+        self.caret_stops[..letters].iter().copied()
+    }
+
+    /// The x position of a caret at the given index.
+    pub fn caret_x(&self, index: usize) -> Pixels {
+        let following = self.caret_stops.partition_point(|(_, stop)| *stop <= index);
+        let stop = following.saturating_sub(1);
+        self.caret_stops.get(stop).map_or(px(0.), |(x, _)| *x)
+    }
+
+    /// The caret index drawn closest to the given x coordinate. Beside the line it is the
+    /// start or the end of the text, also where a word of the other direction is drawn there.
+    pub fn caret_index(&self, x: Pixels) -> usize {
+        let boxes = &self.glyph_boxes.visual;
+        let is_left = boxes.first().is_none_or(|first| x < first.left);
+        if is_left || boxes.last().is_none_or(|last| x >= last.right) {
+            return self.glyph_boxes.caret_index(0, x);
+        }
+        self.caret_stops
+            .iter()
+            .min_by_key(|(stop, _)| (*stop - x).abs())
+            .map_or(0, |(_, index)| *index)
+    }
+
+    /// The index of the character at the given x coordinate.
+    pub fn index_at(&self, x: Pixels) -> Option<usize> {
+        self.glyph_boxes
+            .row(0)
+            .find(|glyph| (glyph.left..glyph.right).contains(&x))
+            .map(|glyph| glyph.index)
+    }
+
+    /// The stretches that the characters of a range take, from left to right.
+    pub fn spans(&self, range: Range<usize>) -> Vec<Range<Pixels>> {
+        self.glyph_boxes
+            .spans(range)
+            .into_iter()
+            .map(|span| span.left..span.right)
+            .collect()
+    }
+}
+
+/// Where two directions meet, the end of one letter and the start of the next are drawn apart.
+/// The caret stands at the letter of the embedded text, like the English word in a Persian
+/// line: both ends of the word then have a place of their own.
+fn caret_stops(glyph_boxes: &GlyphBoxes, text: &str) -> Vec<(Pixels, usize)> {
+    let bidi = BidiInfo::new(text, None);
+    let levels: Vec<_> = bidi
+        .paragraphs
+        .iter()
+        .flat_map(|paragraph| {
+            let range = paragraph.range.clone();
+            bidi.reordered_levels(paragraph, range.clone())[range].to_vec()
+        })
+        .collect();
+    let start_of = |glyph: &GlyphBox| if glyph.rtl { glyph.right } else { glyph.left };
+    let end_of = |glyph: &GlyphBox| if glyph.rtl { glyph.left } else { glyph.right };
+    let mut letters: Vec<_> = glyph_boxes.visual.iter().collect();
+    letters.sort_unstable_by_key(|glyph| glyph.index);
+    let mut stops = Vec::with_capacity(letters.len() + 1);
+    let mut previous: Option<&GlyphBox> = None;
+    for glyph in letters {
+        let x = match previous {
+            Some(previous) if levels[previous.index] > levels[glyph.index] => end_of(previous),
+            _ => start_of(glyph),
+        };
+        stops.push((x, glyph.index));
+        previous = Some(glyph);
+    }
+    stops.push((previous.map_or(px(0.), end_of), text.len()));
+    stops
+}
+
+/// Whether text with these characters is read from the right, by its first letter that has a
+/// direction. `None` without such a letter.
+pub fn reads_from_right(characters: impl IntoIterator<Item = char>) -> Option<bool> {
+    use unicode_bidi::BidiClass::{AL, L, R};
+    characters
+        .into_iter()
+        .find_map(|character| match unicode_bidi::bidi_class(character) {
+            L => Some(false),
+            R | AL => Some(true),
+            _ => None,
+        })
+}
+
+fn is_right_to_left(character: char) -> bool {
+    use unicode_bidi::BidiClass::{AL, R, RLE, RLI, RLO};
+    matches!(
+        unicode_bidi::bidi_class(character),
+        R | AL | RLE | RLI | RLO
+    )
+}
+
 pub(super) fn wrap_in_reading_order(
     unwrapped: &LineLayout,
     text: &str,
@@ -197,9 +374,13 @@ fn row_starts(
     max_lines: Option<usize>,
 ) -> SmallVec<[usize; 1]> {
     let mut next_x = px(0.);
+    let mut previous_index = None;
     let positions = glyphs.iter().filter_map(|reading| {
         let x = next_x;
         next_x += reading.advance;
+        if previous_index.replace(reading.glyph.index) == Some(reading.glyph.index) {
+            return None;
+        }
         cluster_starts.binary_search(&reading.glyph.index).ok()?;
         let character = text[reading.glyph.index..].chars().next()?;
         Some((reading.glyph.index, character, x))
@@ -383,7 +564,7 @@ impl RowBuilder {
         match self.glyph_boxes.visual.as_mut_slice() {
             [before @ .., cluster] if cluster.row == row && cluster.index == index => {
                 cluster.right = right;
-                if left < cluster.left {
+                if !LETTER_BEFORE_MARKS && left < cluster.left {
                     cluster.left = left;
                     if let Some(neighbor) = before.last_mut().filter(|other| other.row == row) {
                         neighbor.right = left;

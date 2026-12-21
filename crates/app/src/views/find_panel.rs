@@ -692,6 +692,7 @@ mod tests {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let channel = "19:reviews@thread.tacv2";
+        crate::views::attachment_tray::tests::add_channel(&store, channel);
         store
             .upsert_messages(&[store::MessageRecord {
                 conversation_id: channel.into(),

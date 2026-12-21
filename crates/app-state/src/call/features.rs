@@ -160,6 +160,18 @@ impl AppState {
         self.set_call_effects(effects, cx);
     }
 
+    pub fn open_call_content_share(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self
+            .call
+            .as_ref()
+            .filter(|call| call.model.is_live() && !call.model.lobby)
+            .and_then(|call| call.model.content_share_url())
+        else {
+            return;
+        };
+        app_base::open_link::open_url(cx, url);
+    }
+
     pub fn open_call_whiteboard(&mut self, cx: &mut Context<Self>) {
         let Some(call) = self
             .call

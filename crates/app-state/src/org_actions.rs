@@ -122,7 +122,7 @@ impl AppState {
     /// or cannot be shown, so the window goes back to the home org and says so.
     /// A running call is not cut: the backend repeats the event, and the window leaves once the call ended.
     pub(crate) fn leave_refused_guest_org(&mut self, tenant_id: &str, cx: &mut Context<Self>) {
-        if self.call.is_some() {
+        if self.in_call() {
             return;
         }
         cx.emit(AppEvent::Org(OrgRequest::Refused(tenant_id.to_owned())));

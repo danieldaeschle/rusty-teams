@@ -45,7 +45,9 @@ pub enum CallCommand {
         source: ShareSource,
         generation: u64,
     },
-    AbandonPortalShare,
+    AbandonPortalShare {
+        generation: u64,
+    },
     StopShare,
     SetShareSound(bool),
     SetShareMotion(bool),

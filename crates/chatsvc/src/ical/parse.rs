@@ -1,8 +1,33 @@
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
 use chrono_tz::Tz;
 
 use super::join::teams_join_url;
 use super::timezone::resolve_tzid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OccurrenceSlot {
+    pub(super) instant: DateTime<Utc>,
+    pub(super) wall_time: Option<(Tz, NaiveDateTime)>,
+}
+
+impl OccurrenceSlot {
+    pub(super) fn absolute(instant: DateTime<Utc>) -> Self {
+        Self {
+            instant,
+            wall_time: None,
+        }
+    }
+
+    pub(super) fn is_targeted_by(self, exception: Self) -> bool {
+        if let (Some((zone, at)), Some((exception_zone, local))) =
+            (self.wall_time, exception.wall_time)
+            && zone == exception_zone
+        {
+            return (at - local).num_seconds().abs() < 60;
+        }
+        (self.instant - exception.instant).num_seconds().abs() < 60
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedEvent {
@@ -12,6 +37,8 @@ pub struct ParsedEvent {
     pub start: DateTime<Utc>,
     /// The zone of a DTSTART given with a TZID, so a series repeats on that zone's wall clock.
     pub start_zone: Option<Tz>,
+    /// Original DTSTART wall time, including a time skipped by a clock change.
+    pub start_wall_time: Option<NaiveDateTime>,
     pub end: DateTime<Utc>,
     pub all_day: bool,
     pub cancelled: bool,
@@ -23,9 +50,9 @@ pub struct ParsedEvent {
     pub attendees: Vec<ParsedAttendee>,
     pub reminders_minutes: Vec<u32>,
     pub rrule: Option<String>,
-    pub rdates: Vec<DateTime<Utc>>,
-    pub exdates: Vec<DateTime<Utc>>,
-    pub recurrence_id: Option<DateTime<Utc>>,
+    pub rdates: Vec<OccurrenceSlot>,
+    pub exdates: Vec<OccurrenceSlot>,
+    pub recurrence_id: Option<OccurrenceSlot>,
     pub sequence: u32,
     pub status: Option<String>,
 }
@@ -89,7 +116,9 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     let mut skype = None;
     let mut start = None;
     let mut start_zone = None;
+    let mut start_wall_time = None;
     let mut end = None;
+    let mut end_wall_time = None;
     let mut duration = None;
     let mut all_day = false;
     let mut cancelled = false;
@@ -136,11 +165,15 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
                 start_zone = (!day && !value.ends_with('Z'))
                     .then(|| param(&params, "TZID").and_then(resolve_tzid))
                     .flatten();
+                start_wall_time = start_zone.and_then(|_| parse_local_datetime(&value));
             }
             "DTEND" => {
                 let (dt, day) = parse_date_value(&params, &value)?;
                 // All-day DTEND is exclusive.
-                end = Some(if day { dt } else { dt });
+                end = Some(dt);
+                end_wall_time = param(&params, "TZID")
+                    .and_then(resolve_tzid)
+                    .zip(parse_local_datetime(&value));
                 if day {
                     all_day = true;
                 }
@@ -157,8 +190,8 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
             "RDATE" => rdates.extend(parse_multi_dates(&params, &value)),
             "EXDATE" => exdates.extend(parse_multi_dates(&params, &value)),
             "RECURRENCE-ID" => {
-                if let Some((dt, _)) = parse_date_value(&params, &value) {
-                    recurrence_id = Some(dt);
+                if let Some(slot) = parse_slot(&params, &value) {
+                    recurrence_id = Some(slot);
                 }
             }
             "SEQUENCE" => sequence = value.parse().unwrap_or(0),
@@ -169,15 +202,27 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     }
 
     let start = start?;
+    if let Some(at) = end
+        && at <= start
+        && let Some((zone, local_end)) = end_wall_time
+        && start_zone == Some(zone)
+        && let Some(local_start) = start_wall_time
+        && local_end > local_start
+    {
+        // A start moved forward across a DST gap can reach or pass its end.
+        end = start.checked_add_signed(local_end - local_start).or(end);
+    }
     let end = end
-        .or_else(|| duration.map(|d| start + d))
-        .unwrap_or_else(|| {
-            if all_day {
-                start + Duration::days(1)
+        .or_else(|| duration.and_then(|d| start.checked_add_signed(d)))
+        .or_else(|| {
+            start.checked_add_signed(if all_day {
+                Duration::days(1)
             } else {
-                start + Duration::hours(1)
-            }
-        });
+                Duration::hours(1)
+            })
+        })
+        .unwrap_or(start)
+        .max(start);
     let join = teams_join_url(
         skype.as_deref(),
         url.as_deref(),
@@ -190,6 +235,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
         summary,
         start,
         start_zone,
+        start_wall_time,
         end,
         all_day,
         cancelled,
@@ -283,9 +329,7 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     let naive = if value.ends_with('Z') {
         NaiveDateTime::parse_from_str(value.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok()?
     } else {
-        NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
-            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S%.f"))
-            .ok()?
+        parse_local_datetime(value)?
     };
     if value.ends_with('Z') {
         return Some((Utc.from_utc_datetime(&naive), false));
@@ -293,13 +337,7 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     if let Some(tzid) = tzid
         && let Some(tz) = resolve_tzid(tzid)
     {
-        return Some((
-            tz.from_local_datetime(&naive)
-                .single()
-                .or_else(|| tz.from_local_datetime(&naive).earliest())?
-                .with_timezone(&Utc),
-            false,
-        ));
+        return Some((zoned_instant(tz, naive)?, false));
     }
     if floating {
         // Treat floating as local wall time interpreted via host offset later; store as UTC naive.
@@ -308,10 +346,44 @@ fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTim
     Some((Utc.from_utc_datetime(&naive), false))
 }
 
-fn parse_multi_dates(params: &[(String, String)], value: &str) -> Vec<DateTime<Utc>> {
+fn parse_local_datetime(value: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
+        .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S%.f"))
+        .ok()
+}
+
+/// RFC 5545 3.3.5: a time in a DST gap (02:30 on a spring-forward day) is read with the
+/// offset from before the gap; an ambiguous one takes the earlier instant.
+pub(super) fn zoned_instant(tz: chrono_tz::Tz, naive: NaiveDateTime) -> Option<DateTime<Utc>> {
+    if let Some(instant) = tz.from_local_datetime(&naive).earliest() {
+        return Some(instant.with_timezone(&Utc));
+    }
+    let day_before = naive.checked_sub_signed(Duration::days(1))?;
+    let before_gap = tz
+        .from_local_datetime(&day_before)
+        .earliest()?
+        .offset()
+        .fix();
+    let utc = naive.checked_sub_signed(Duration::seconds(before_gap.local_minus_utc().into()))?;
+    Some(Utc.from_utc_datetime(&utc))
+}
+
+fn parse_slot(params: &[(String, String)], value: &str) -> Option<OccurrenceSlot> {
+    let (instant, all_day) = parse_date_value(params, value)?;
+    let wall_time = if all_day || value.ends_with('Z') {
+        None
+    } else {
+        param(params, "TZID")
+            .and_then(resolve_tzid)
+            .zip(parse_local_datetime(value))
+    };
+    Some(OccurrenceSlot { instant, wall_time })
+}
+
+fn parse_multi_dates(params: &[(String, String)], value: &str) -> Vec<OccurrenceSlot> {
     value
         .split(',')
-        .filter_map(|part| parse_date_value(params, part.trim()).map(|(dt, _)| dt))
+        .filter_map(|part| parse_slot(params, part.trim()))
         .collect()
 }
 
@@ -326,15 +398,13 @@ fn parse_duration(value: &str) -> Option<Duration> {
         return None;
     }
     rest = &rest[1..];
-    let mut total = Duration::zero();
-    if let Some((date, time)) = rest.split_once('T') {
-        total += parse_duration_date(date)?;
-        total += parse_duration_time(time)?;
+    let total = if let Some((date, time)) = rest.split_once('T') {
+        parse_duration_date(date)?.checked_add(&parse_duration_time(time)?)?
     } else if rest.contains('T') {
-        total += parse_duration_time(rest.trim_start_matches('T'))?;
+        parse_duration_time(rest.trim_start_matches('T'))?
     } else {
-        total += parse_duration_date(rest)?;
-    }
+        parse_duration_date(rest)?
+    };
     Some(if negative { -total } else { total })
 }
 
@@ -351,11 +421,12 @@ fn parse_duration_date(value: &str) -> Option<Duration> {
         }
         let n: i64 = num.parse().ok()?;
         num.clear();
-        total += match ch {
-            'D' => Duration::days(n),
-            'W' => Duration::weeks(n),
+        let part = match ch {
+            'D' => Duration::try_days(n)?,
+            'W' => Duration::try_weeks(n)?,
             _ => return None,
         };
+        total = total.checked_add(&part)?;
     }
     Some(total)
 }
@@ -370,20 +441,20 @@ fn parse_duration_time(value: &str) -> Option<Duration> {
         }
         let n: i64 = num.parse().ok()?;
         num.clear();
-        total += match ch {
-            'H' => Duration::hours(n),
-            'M' => Duration::minutes(n),
-            'S' => Duration::seconds(n),
+        let part = match ch {
+            'H' => Duration::try_hours(n)?,
+            'M' => Duration::try_minutes(n)?,
+            'S' => Duration::try_seconds(n)?,
             _ => return None,
         };
+        total = total.checked_add(&part)?;
     }
     Some(total)
 }
 
 fn parse_trigger_minutes(value: &str) -> Option<u32> {
     let duration = parse_duration(value)?;
-    let minutes = duration.num_minutes().unsigned_abs() as u32;
-    Some(minutes)
+    u32::try_from(duration.num_minutes().unsigned_abs()).ok()
 }
 
 fn parse_cal_address(params: &[(String, String)], value: &str) -> (String, Option<String>) {
@@ -433,6 +504,24 @@ fn unescape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_too_large_for_a_date_are_ignored_instead_of_panicking() {
+        for duration in [
+            "DURATION:P99999999999W",
+            "DURATION:PT9999999999999999H",
+            "DURATION:PT9223372036854775807S1S",
+            "DURATION:P100000000D",
+            "DURATION:P99999999999DT99999999999H",
+        ] {
+            let ics = format!(
+                "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\n{duration}\nBEGIN:VALARM\nTRIGGER:-P99999999999W\nEND:VALARM\nEND:VEVENT\n"
+            );
+            let events = parse_calendar(&ics);
+            assert_eq!(events.len(), 1, "{duration}");
+            assert!(events[0].end >= events[0].start, "{duration}");
+        }
+    }
 
     #[test]
     fn unfolds_and_parses_all_day_exclusive_end() {
@@ -504,5 +593,28 @@ mod tests {
     fn a_stray_quote_before_a_quoted_value_keeps_the_whole_value() {
         let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY;X-LABEL=O\"Brien:Review \"draft\": final\nDTSTART:20260105T100000Z\nEND:VEVENT\n";
         assert_eq!(parse_calendar(ics)[0].summary, "Review \"draft\": final");
+    }
+
+    #[test]
+    fn a_start_in_the_spring_forward_gap_keeps_the_event() {
+        // 02:30 does not exist in Berlin on 29 March 2026: read with the offset before the gap.
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Early\nDTSTART;TZID=Europe/Berlin:20260329T023000\nDTEND;TZID=Europe/Berlin:20260329T040000\nEND:VEVENT\n";
+        let events = parse_calendar(ics);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].start,
+            Utc.with_ymd_and_hms(2026, 3, 29, 1, 30, 0).unwrap()
+        );
+        assert_eq!(
+            events[0].end,
+            Utc.with_ymd_and_hms(2026, 3, 29, 2, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_end_inside_the_skipped_hour_never_comes_before_the_start() {
+        let ics = "BEGIN:VEVENT\nUID:1\nSUMMARY:Gap\nDTSTART;TZID=Europe/Berlin:20260329T023000\nDTEND;TZID=Europe/Berlin:20260329T030000\nEND:VEVENT\n";
+        let event = &parse_calendar(ics)[0];
+        assert!(event.end >= event.start);
     }
 }

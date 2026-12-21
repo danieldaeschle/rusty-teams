@@ -1150,10 +1150,11 @@ impl Remote for Graph {
                         users.extend(found);
                     }
                 }
-                Err(_) => {
-                    if let Some(error) = directory_error {
-                        return Err(error.into());
+                Err(error) => {
+                    if let Some(directory_error) = directory_error {
+                        return Err(directory_error.into());
                     }
+                    return Err(error.into());
                 }
             }
         }
