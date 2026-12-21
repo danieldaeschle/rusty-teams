@@ -1,10 +1,10 @@
-//! Accent presets for the Rusty Teams theme. A preset replaces the accent roles of the
-//! hand-tuned palette and leaves its surfaces and text alone.
+//! Accent presets of the Rusty Teams scheme. Each preset is a scheme of its own, Rusty Teams
+//! with the accent roles replaced; surfaces and text stay as they are.
 
 use std::sync::OnceLock;
 
 use super::color_math::{contrast, oklch, readable};
-use super::schemes::{Palette, RUSTY_TEAMS, Shade};
+use super::schemes::{ColorScheme, Palette, RUSTY_TEAMS, Shade};
 
 const NEAR_BLACK: u32 = 0x0f0f10;
 const WHITE: u32 = 0xffffff;
@@ -13,9 +13,8 @@ const DARK_SELECTION_ALPHA: u32 = 0x66;
 const LIGHT_SELECTION_ALPHA: u32 = 0x40;
 const AA: f64 = 4.5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccentPreset {
-    #[default]
     Rust,
     Amber,
     Emerald,
@@ -51,55 +50,87 @@ impl AccentPreset {
         }
     }
 
-    pub fn from_key(key: &str) -> Option<AccentPreset> {
+    /// The preset a scheme is, if it is Rusty Teams or one of its presets.
+    pub fn of(scheme: &ColorScheme) -> Option<AccentPreset> {
         AccentPreset::ALL
             .into_iter()
-            .find(|preset| preset.key() == key)
+            .find(|preset| preset.scheme().id == scheme.id)
     }
 
-    /// OKLCH chroma and hue of the preset. `Rust` keeps the hand-tuned palette.
-    fn seed(self) -> Option<(f64, f64)> {
-        match self {
-            AccentPreset::Rust => None,
-            AccentPreset::Amber => Some((0.16, 75.)),
-            AccentPreset::Emerald => Some((0.15, 160.)),
-            AccentPreset::Cyan => Some((0.12, 215.)),
-            AccentPreset::Blue => Some((0.16, 255.)),
-            AccentPreset::Violet => Some((0.17, 295.)),
-            AccentPreset::Pink => Some((0.17, 350.)),
-            AccentPreset::Red => Some((0.19, 25.)),
-        }
-    }
-
-    pub(super) fn index(self) -> usize {
-        AccentPreset::ALL
+    /// The scheme of this preset. `Rust` is Rusty Teams itself.
+    pub fn scheme(self) -> &'static ColorScheme {
+        static SCHEMES: OnceLock<Vec<ColorScheme>> = OnceLock::new();
+        let schemes = SCHEMES.get_or_init(|| {
+            DERIVED
+                .iter()
+                .map(|&(_, id, name, chroma, hue)| ColorScheme {
+                    id,
+                    name,
+                    dark: derive(&RUSTY_TEAMS.dark, chroma, hue),
+                    light: derive(&RUSTY_TEAMS.light, chroma, hue),
+                    locked_shade: None,
+                })
+                .collect()
+        });
+        DERIVED
             .iter()
-            .position(|preset| *preset == self)
-            .unwrap_or(0)
-    }
-
-    pub(super) fn from_index(index: u8) -> AccentPreset {
-        AccentPreset::ALL
-            .get(usize::from(index))
-            .copied()
-            .unwrap_or_default()
-    }
-
-    /// The Rusty Teams palette of `shade` in this accent. High contrast never changes.
-    pub fn palette(self, shade: Shade) -> &'static Palette {
-        static DARK: [OnceLock<Palette>; 8] = [const { OnceLock::new() }; 8];
-        static LIGHT: [OnceLock<Palette>; 8] = [const { OnceLock::new() }; 8];
-        let (base, cache) = match shade {
-            Shade::Dark => (&RUSTY_TEAMS.dark, &DARK),
-            Shade::Light => (&RUSTY_TEAMS.light, &LIGHT),
-            Shade::HighContrast => return RUSTY_TEAMS.palette(shade),
-        };
-        let Some((chroma, hue)) = self.seed() else {
-            return base;
-        };
-        cache[self.index()].get_or_init(|| derive(base, chroma, hue))
+            .position(|(preset, ..)| *preset == self)
+            .map_or(&RUSTY_TEAMS, |index| &schemes[index])
     }
 }
+
+/// The presets derived from Rusty Teams: scheme id, name, OKLCH chroma and hue of the accent.
+const DERIVED: [(AccentPreset, &str, &str, f64, f64); 7] = [
+    (
+        AccentPreset::Amber,
+        "rusty-teams-amber",
+        "Rusty Teams Amber",
+        0.16,
+        75.,
+    ),
+    (
+        AccentPreset::Emerald,
+        "rusty-teams-emerald",
+        "Rusty Teams Emerald",
+        0.15,
+        160.,
+    ),
+    (
+        AccentPreset::Cyan,
+        "rusty-teams-cyan",
+        "Rusty Teams Cyan",
+        0.12,
+        215.,
+    ),
+    (
+        AccentPreset::Blue,
+        "rusty-teams-blue",
+        "Rusty Teams Blue",
+        0.16,
+        255.,
+    ),
+    (
+        AccentPreset::Violet,
+        "rusty-teams-violet",
+        "Rusty Teams Violet",
+        0.17,
+        295.,
+    ),
+    (
+        AccentPreset::Pink,
+        "rusty-teams-pink",
+        "Rusty Teams Pink",
+        0.17,
+        350.,
+    ),
+    (
+        AccentPreset::Red,
+        "rusty-teams-red",
+        "Rusty Teams Red",
+        0.19,
+        25.,
+    ),
+];
 
 /// A solid accent and the label that stays readable on it, nudging the accent if neither
 /// white nor near-black reaches AA.
@@ -177,24 +208,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rust_is_the_hand_tuned_palette() {
-        assert_eq!(AccentPreset::Rust.palette(Shade::Dark), &RUSTY_TEAMS.dark);
-        assert_eq!(AccentPreset::Rust.palette(Shade::Light), &RUSTY_TEAMS.light);
+    fn rust_is_the_hand_tuned_scheme() {
+        assert_eq!(AccentPreset::Rust.scheme(), &RUSTY_TEAMS);
+        assert_eq!(AccentPreset::of(&RUSTY_TEAMS), Some(AccentPreset::Rust));
     }
 
     #[test]
-    fn keys_round_trip() {
+    fn every_preset_is_its_own_scheme() {
         for preset in AccentPreset::ALL {
-            assert_eq!(AccentPreset::from_key(preset.key()), Some(preset));
+            assert_eq!(AccentPreset::of(preset.scheme()), Some(preset));
         }
-        assert_eq!(AccentPreset::from_key("mauve"), None);
+        let ids: std::collections::HashSet<_> =
+            AccentPreset::ALL.map(|preset| preset.scheme().id).into();
+        assert_eq!(ids.len(), AccentPreset::ALL.len());
+        assert_eq!(AccentPreset::of(&super::super::schemes::TEAMS), None);
     }
 
     #[test]
     fn every_preset_keeps_text_readable_in_both_modes() {
         for preset in AccentPreset::ALL {
             for shade in [Shade::Dark, Shade::Light] {
-                let palette = preset.palette(shade);
+                let palette = preset.scheme().palette(shade);
                 let chrome = [
                     palette.background,
                     palette.surface,
@@ -228,10 +262,14 @@ mod tests {
     }
 
     #[test]
-    fn presets_leave_surfaces_alone() {
-        let palette = AccentPreset::Blue.palette(Shade::Dark);
-        assert_eq!(palette.surface, RUSTY_TEAMS.dark.surface);
-        assert_eq!(palette.foreground, RUSTY_TEAMS.dark.foreground);
-        assert_ne!(palette.accent, RUSTY_TEAMS.dark.accent);
+    fn presets_leave_surfaces_and_high_contrast_alone() {
+        let blue = AccentPreset::Blue.scheme();
+        assert_eq!(blue.dark.surface, RUSTY_TEAMS.dark.surface);
+        assert_eq!(blue.dark.foreground, RUSTY_TEAMS.dark.foreground);
+        assert_ne!(blue.dark.accent, RUSTY_TEAMS.dark.accent);
+        assert_eq!(
+            blue.palette(Shade::HighContrast),
+            RUSTY_TEAMS.palette(Shade::HighContrast)
+        );
     }
 }

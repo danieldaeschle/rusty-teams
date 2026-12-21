@@ -401,8 +401,8 @@ impl VideoViewer {
                     .cursor_pointer()
                     .hover(|button| button.opacity(0.9))
                     .text_size(theme::text_label())
-                    .text_color(white())
-                    .child(symbol("open_in_new", 16., white()))
+                    .text_color(theme::on_accent())
+                    .child(symbol("open_in_new", 16., theme::on_accent()))
                     .child(tr("video_viewer.open_externally"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();

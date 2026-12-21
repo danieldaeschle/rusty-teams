@@ -1,8 +1,7 @@
 use std::ops::Range;
-use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -17,8 +16,6 @@ const PANEL_WIDTH: f32 = 360.;
 const PANEL_GAP: f32 = 4.;
 const PANEL_RADIUS: f32 = 10.;
 const WINDOW_MARGIN: f32 = 8.;
-/// A click on the button that opened the list closes it first, then arrives as a toggle.
-const REOPEN_GUARD: Duration = Duration::from_millis(300);
 const LIST_MAX_HEIGHT: f32 = 240.;
 const ROW_HEIGHT: f32 = 32.;
 const ROW_RADIUS: f32 = 6.;
@@ -29,6 +26,19 @@ const CHECK_SIZE: f32 = 16.;
 pub enum FontTarget {
     Interface,
     Code,
+}
+
+impl FontTarget {
+    /// The font picked for this target, or `None` for the default. A picked font that is not
+    /// installed counts as the default, since that is what the app shows instead.
+    pub fn chosen(self, cx: &App) -> Option<SharedString> {
+        let current = active_appearance::current(cx);
+        let (picked, in_use) = match self {
+            FontTarget::Interface => (current.ui_font, theme::font_family()),
+            FontTarget::Code => (current.code_font, cx.theme().mono_font_family.clone()),
+        };
+        picked.filter(|font| *font == in_use)
+    }
 }
 
 #[derive(Clone)]
@@ -44,7 +54,9 @@ pub struct FontPicker {
     /// Takes the focus back when the list closes, so Escape still reaches the dialog.
     dialog_focus: FocusHandle,
     target: Option<FontTarget>,
-    dismissed: Option<(FontTarget, Instant)>,
+    /// The press that closed the list from outside. When it was on the button that opened the
+    /// list, the click it ends arrives as a toggle and must not open the list again.
+    dismissed: Option<(FontTarget, Point<Pixels>)>,
     items: Vec<Item>,
     highlighted: usize,
     search: Entity<InputState>,
@@ -91,21 +103,33 @@ impl FontPicker {
         std::iter::once(default).chain(fonts).collect()
     }
 
-    pub fn toggle(&mut self, target: FontTarget, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the list for `target`, or closes it. `click` is the button click that asks.
+    pub fn toggle(
+        &mut self,
+        target: FontTarget,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.target == Some(target) {
             self.close(cx);
             return;
         }
-        let just_dismissed = self
+        let press = match click {
+            ClickEvent::Mouse(click) => Some(click.down.position),
+            ClickEvent::Touch(tap) => Some(tap.position),
+            ClickEvent::Keyboard(_) => None,
+        };
+        let dismissed_by_this_click = self
             .dismissed
             .take()
-            .is_some_and(|(dismissed, at)| dismissed == target && at.elapsed() < REOPEN_GUARD);
-        if just_dismissed {
+            .is_some_and(|dismissed| Some(dismissed) == press.map(|press| (target, press)));
+        if dismissed_by_this_click {
             return;
         }
         self.items = Self::font_items(cx);
         self.target = Some(target);
-        self.highlighted = 0;
+        self.reset_highlight();
         self.search.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -118,9 +142,15 @@ impl FontPicker {
         cx.notify();
     }
 
-    fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.dismissed = self.target.map(|target| (target, Instant::now()));
+    fn dismiss(&mut self, press: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismissed = self.target.map(|target| (target, press));
         self.close(cx);
+        window.focus(&self.dialog_focus, cx);
+    }
+
+    fn reset_highlight(&mut self) {
+        self.highlighted = 0;
+        self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
     }
 
     fn visible(&self, cx: &App) -> Vec<Item> {
@@ -142,7 +172,7 @@ impl FontPicker {
     ) {
         match event {
             InputEvent::Change => {
-                self.highlighted = 0;
+                self.reset_highlight();
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
@@ -236,12 +266,7 @@ impl Render for FontPicker {
         let Some(target) = self.target else {
             return div().into_any_element();
         };
-        let current = active_appearance::current(cx);
-        let chosen = match target {
-            FontTarget::Interface => current.ui_font,
-            FontTarget::Code => current.code_font,
-        }
-        .unwrap_or_default();
+        let chosen = target.chosen(cx).unwrap_or_default();
         let visible = self.visible(cx);
         let count = visible.len();
         let list_height = (count as f32 * ROW_HEIGHT).min(LIST_MAX_HEIGHT);
@@ -270,7 +295,9 @@ impl Render for FontPicker {
             .flyout_surface()
             .occlude()
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_down_out(cx.listener(|picker, _, _, cx| picker.dismiss(cx)))
+            .on_mouse_down_out(cx.listener(|picker, event: &MouseDownEvent, window, cx| {
+                picker.dismiss(event.position, window, cx)
+            }))
             .child(Input::new(&self.search))
             .child(rows)
             .children(empty.map(|text| {

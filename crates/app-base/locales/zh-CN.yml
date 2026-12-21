@@ -114,6 +114,7 @@ settings:
     open_logs: 日志文件夹
     open_logs_detail: diagnostics.log 和通话转储文件
   caption:
+    text: "文本"
     system: 系统
     browser: 浏览器
     compose_box: 撰写框
@@ -301,6 +302,23 @@ settings:
   appearance:
     color_scheme: 配色方案
     color_scheme_detail: Rusty Teams 使用的颜色
+    search: "搜索"
+    ui_font: "界面字体"
+    ui_font_detail: "此设备上安装的任意字体"
+    code_font: "代码字体"
+    code_font_detail: "用于代码块和行内代码"
+    default_font: "默认"
+    no_matching_fonts: "没有匹配的字体"
+    accent: "Rusty Teams 强调色"
+    accent_preset:
+      rust: "铁锈"
+      amber: "琥珀"
+      emerald: "翡翠"
+      cyan: "青色"
+      blue: "蓝色"
+      violet: "紫色"
+      pink: "粉色"
+      red: "红色"
     color_scheme_detail_custom: "Rusty Teams 使用的颜色。也可在 %{path} 中添加自己的 .toml 文件"
     theme: 主题
     theme_detail: Teams 使用的主题

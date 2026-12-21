@@ -1,11 +1,10 @@
 use gpui_kit::SharedString;
 use store::Store;
 
-use crate::theme::{self, AccentPreset, ColorScheme, Shade};
+use crate::theme::{self, ColorScheme, Shade};
 
 const META_KEY: &str = "appearance.settings";
 const COLOR_SCHEME_KEY: &str = "color_scheme";
-const ACCENT_KEY: &str = "accent";
 const UI_FONT_KEY: &str = "ui_font";
 const CODE_FONT_KEY: &str = "code_font";
 const APP_ICON_KEY: &str = "app_icon";
@@ -154,7 +153,6 @@ pub struct SystemTheme {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppearanceSettings {
     pub color_scheme: &'static ColorScheme,
-    pub accent: AccentPreset,
     pub ui_font: Option<SharedString>,
     pub code_font: Option<SharedString>,
     /// The saved scheme from a theme file that is not there (yet). It is written back as it was,
@@ -170,7 +168,6 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         AppearanceSettings {
             color_scheme: theme::default_scheme(),
-            accent: AccentPreset::default(),
             ui_font: None,
             code_font: None,
             pending_scheme: None,
@@ -249,9 +246,8 @@ pub fn save(store: &Store, settings: &AppearanceSettings) {
 
 fn serialize(settings: &AppearanceSettings) -> String {
     format!(
-        "{COLOR_SCHEME_KEY}={}\n{ACCENT_KEY}={}\n{UI_FONT_KEY}={}\n{CODE_FONT_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{FONT_KEY}={}",
+        "{COLOR_SCHEME_KEY}={}\n{UI_FONT_KEY}={}\n{CODE_FONT_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{FONT_KEY}={}",
         settings.pending_scheme.unwrap_or(settings.color_scheme.id),
-        settings.accent.key(),
         settings.ui_font.as_deref().unwrap_or_default(),
         settings.code_font.as_deref().unwrap_or_default(),
         settings.app_icon.key(),
@@ -274,11 +270,6 @@ fn parse(text: &str) -> AppearanceSettings {
                     settings.color_scheme = scheme;
                 } else if theme::custom::is_custom_id(value) {
                     settings.pending_scheme = Some(Box::leak(value.to_owned().into_boxed_str()));
-                }
-            }
-            Some((ACCENT_KEY, value)) => {
-                if let Some(accent) = AccentPreset::from_key(value) {
-                    settings.accent = accent;
                 }
             }
             Some((UI_FONT_KEY, value)) => settings.ui_font = font_name(value),
@@ -326,7 +317,6 @@ mod tests {
     fn round_trips_every_field() {
         let settings = AppearanceSettings {
             color_scheme: theme::SCHEMES[1],
-            accent: AccentPreset::Emerald,
             ui_font: Some("Inter".into()),
             code_font: Some("JetBrains Mono".into()),
             pending_scheme: None,
@@ -336,6 +326,17 @@ mod tests {
             font: FontChoice::System,
         };
         assert_eq!(parse(&serialize(&settings)), settings);
+    }
+
+    #[test]
+    fn an_accent_preset_is_saved_as_its_scheme() {
+        let blue = theme::AccentPreset::Blue.scheme();
+        let settings = AppearanceSettings {
+            color_scheme: blue,
+            ..AppearanceSettings::default()
+        };
+        assert!(serialize(&settings).starts_with("color_scheme=rusty-teams-blue\n"));
+        assert_eq!(parse(&serialize(&settings)).color_scheme, blue);
     }
 
     #[test]

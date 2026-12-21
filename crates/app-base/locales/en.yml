@@ -309,8 +309,7 @@ settings:
     code_font_detail: Used for code blocks and inline code
     default_font: Default
     no_matching_fonts: No matching fonts
-    accent: Accent color
-    accent_detail: Used by the Rusty Teams color scheme
+    accent: Rusty Teams accent
     accent_preset:
       rust: Rust
       amber: Amber

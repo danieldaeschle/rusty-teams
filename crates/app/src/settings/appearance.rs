@@ -68,26 +68,36 @@ pub fn render(app: &Entity<AppState>, picker: &Entity<FontPicker>, cx: &App) -> 
         })
         .collect();
     let chosen_shade = active_appearance::chosen_shade(cx);
+    let current_preset = AccentPreset::of(current.color_scheme);
     let scheme_tiles = theme::schemes().into_iter().map(|scheme| {
         let app = app.clone();
+        // The Rusty Teams tile stands for all its accent presets and shows the one picked.
+        let (shown, selected) = match (AccentPreset::of(scheme), current_preset) {
+            (Some(_), Some(preset)) => (preset.scheme(), true),
+            _ => (scheme, scheme.id == current.color_scheme.id),
+        };
         tile(
             SharedString::from(format!("settings-color-scheme-{}", scheme.id)),
             scheme.name,
-            scheme.id == current.color_scheme.id,
-            scheme_preview(scheme.palette(scheme.effective_shade(chosen_shade))),
+            selected,
+            scheme_preview(shown.palette(shown.effective_shade(chosen_shade))),
         )
         .on_click(move |_, _, cx| {
             let store = app.read(cx).store.clone();
-            active_appearance::set_color_scheme(scheme, &store, cx);
+            active_appearance::set_color_scheme(shown, &store, cx);
         })
     });
-    let uses_accent = current.color_scheme.id == theme::default_scheme().id
-        && theme::shade() != Shade::HighContrast;
+    // High contrast has no accents of its own to show, so the swatches show the dark ones.
+    let swatch_shade = match chosen_shade {
+        Shade::HighContrast => Shade::Dark,
+        shade => shade,
+    };
     let accent_swatches = AccentPreset::ALL.into_iter().map(|preset| {
         let app = app.clone();
-        accent_swatch(preset, preset == current.accent).on_click(move |_, _, cx| {
+        let palette = preset.scheme().palette(swatch_shade);
+        accent_swatch(preset, palette, current_preset == Some(preset)).on_click(move |_, _, cx| {
             let store = app.read(cx).store.clone();
-            active_appearance::set_accent(preset, &store, cx);
+            active_appearance::set_color_scheme(preset.scheme(), &store, cx);
         })
     });
     let theme_detail = match current.color_scheme.locked_shade {
@@ -165,27 +175,36 @@ pub fn render(app: &Entity<AppState>, picker: &Entity<FontPicker>, cx: &App) -> 
         .when(cfg!(target_os = "linux"), |page| {
             page.child(system_font_row)
         })
-        .child(choice_group(
-            tr("settings.appearance.color_scheme"),
-            scheme_detail,
-            scheme_tiles,
-        ))
-        .when(uses_accent, |column| {
-            column.child(control_row(
-                tr("settings.appearance.accent"),
-                tr("settings.appearance.accent_detail"),
+        .child(
+            choice_group(
+                tr("settings.appearance.color_scheme"),
+                scheme_detail,
+                scheme_tiles,
+            )
+            .child(
                 h_flex()
-                    .flex_none()
-                    .gap(px(SWATCH_GAP))
-                    .children(accent_swatches),
-            ))
-        })
+                    .gap(px(TILE_GAP))
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(theme::text_label())
+                            .text_color(theme::text_muted())
+                            .child(tr("settings.appearance.accent")),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap(px(SWATCH_GAP))
+                            .children(accent_swatches),
+                    ),
+            ),
+        )
         .child(caption(tr("settings.caption.text")))
         .child(font_row(
             FontTarget::Interface,
             tr("settings.appearance.ui_font"),
             tr("settings.appearance.ui_font_detail"),
-            current.ui_font.clone(),
+            FontTarget::Interface.chosen(cx),
             picker,
             cx,
         ))
@@ -193,7 +212,7 @@ pub fn render(app: &Entity<AppState>, picker: &Entity<FontPicker>, cx: &App) -> 
             FontTarget::Code,
             tr("settings.appearance.code_font"),
             tr("settings.appearance.code_font_detail"),
-            current.code_font.clone(),
+            FontTarget::Code.chosen(cx),
             picker,
             cx,
         ))
@@ -214,8 +233,8 @@ fn font_row(
     let label = font.unwrap_or_else(|| tr("settings.appearance.default_font").into());
     let open_list = {
         let picker = picker.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            picker.update(cx, |picker, cx| picker.toggle(target, window, cx));
+        move |click: &ClickEvent, window: &mut Window, cx: &mut App| {
+            picker.update(cx, |picker, cx| picker.toggle(target, click, window, cx));
         }
     };
     control_row(
@@ -288,8 +307,7 @@ fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> 
         )
 }
 
-fn accent_swatch(preset: AccentPreset, selected: bool) -> Stateful<Div> {
-    let palette = preset.palette(theme::shade());
+fn accent_swatch(preset: AccentPreset, palette: &Palette, selected: bool) -> Stateful<Div> {
     let label: SharedString = accent_label(preset).into();
     div()
         .id(SharedString::from(format!(

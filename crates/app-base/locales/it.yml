@@ -114,6 +114,7 @@ settings:
     open_logs: Cartella dei log
     open_logs_detail: diagnostics.log e dump delle chiamate
   caption:
+    text: "TESTO"
     system: SISTEMA
     browser: BROWSER
     compose_box: CASELLA DI COMPOSIZIONE
@@ -301,6 +302,23 @@ settings:
   appearance:
     color_scheme: Combinazione di colori
     color_scheme_detail: I colori da usare per Rusty Teams
+    search: "Cerca"
+    ui_font: "Carattere dell’interfaccia"
+    ui_font_detail: "Qualsiasi carattere installato su questo dispositivo"
+    code_font: "Carattere del codice"
+    code_font_detail: "Per i blocchi di codice e il codice in linea"
+    default_font: "Predefinito"
+    no_matching_fonts: "Nessun carattere corrispondente"
+    accent: "Accento di Rusty Teams"
+    accent_preset:
+      rust: "Ruggine"
+      amber: "Ambra"
+      emerald: "Smeraldo"
+      cyan: "Ciano"
+      blue: "Blu"
+      violet: "Viola"
+      pink: "Rosa"
+      red: "Rosso"
     color_scheme_detail_custom: "I colori da usare per Rusty Teams. Aggiungi i tuoi come file .toml in %{path}"
     theme: Tema
     theme_detail: Il tema da usare per Teams

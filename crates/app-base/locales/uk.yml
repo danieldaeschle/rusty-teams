@@ -114,6 +114,7 @@ settings:
     open_logs: Папка журналів
     open_logs_detail: diagnostics.log і дампи викликів
   caption:
+    text: "ТЕКСТ"
     system: СИСТЕМА
     browser: БРАУЗЕР
     compose_box: ПОЛЕ ВВЕДЕННЯ
@@ -301,6 +302,23 @@ settings:
   appearance:
     color_scheme: Колірна схема
     color_scheme_detail: Кольори для Rusty Teams
+    search: "Пошук"
+    ui_font: "Шрифт інтерфейсу"
+    ui_font_detail: "Будь-який шрифт, встановлений на цьому пристрої"
+    code_font: "Шрифт коду"
+    code_font_detail: "Для блоків коду та коду в тексті"
+    default_font: "Типовий"
+    no_matching_fonts: "Немає відповідних шрифтів"
+    accent: "Акцент Rusty Teams"
+    accent_preset:
+      rust: "Іржа"
+      amber: "Бурштин"
+      emerald: "Смарагд"
+      cyan: "Блакитний"
+      blue: "Синій"
+      violet: "Фіолетовий"
+      pink: "Рожевий"
+      red: "Червоний"
     color_scheme_detail_custom: "Кольори для Rusty Teams. Власні схеми додайте як файли .toml у %{path}"
     theme: Тема
     theme_detail: Тема для Teams

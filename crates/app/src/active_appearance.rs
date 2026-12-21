@@ -4,7 +4,7 @@ use gpui_kit::*;
 use store::Store;
 
 use crate::appearance::{self, AppearanceSettings, FontChoice, SystemTheme, ThemeChoice};
-use crate::theme::{self, AccentPreset, ColorScheme};
+use crate::theme::{self, ColorScheme};
 use crate::zoom;
 
 #[derive(Default)]
@@ -40,7 +40,6 @@ pub fn install(store: &Store, cx: &mut App) {
     let settings = appearance::load(store);
     let system = system_theme(cx.window_appearance());
     theme::activate_scheme(settings.color_scheme);
-    theme::set_active_accent(settings.accent);
     theme::set_active_shade(settings.theme.shade(system));
     theme::set_chosen_fonts(settings.ui_font.clone(), settings.code_font.clone());
     apply_font_choice(settings.font, cx);
@@ -89,7 +88,6 @@ fn restyle(cx: &mut App) {
     let active = cx.global::<ActiveAppearance>();
     let shade = active.settings.theme.shade(active.system);
     theme::activate_scheme(active.settings.color_scheme);
-    theme::set_active_accent(active.settings.accent);
     theme::set_active_shade(shade);
     theme::apply(cx);
     cx.refresh_windows();
@@ -151,6 +149,11 @@ pub fn set_color_scheme(scheme: &'static ColorScheme, store: &Store, cx: &mut Ap
 fn apply_fonts(settings: AppearanceSettings, store: &Store, cx: &mut App) {
     theme::set_chosen_fonts(settings.ui_font.clone(), settings.code_font.clone());
     store_settings(settings, store, cx);
+    refont(cx);
+}
+
+/// Applies the fonts in use and has views measure their text again.
+fn refont(cx: &mut App) {
     theme::apply(cx);
     let revision = cx
         .try_global::<TextMetricsRevision>()
@@ -177,15 +180,6 @@ pub fn set_code_font(font: Option<SharedString>, store: &Store, cx: &mut App) {
     apply_fonts(settings, store, cx);
 }
 
-pub fn set_accent(accent: AccentPreset, store: &Store, cx: &mut App) {
-    let settings = AppearanceSettings {
-        accent,
-        ..current(cx)
-    };
-    store_settings(settings, store, cx);
-    restyle(cx);
-}
-
 pub fn set_font(choice: FontChoice, store: &Store, cx: &mut App) {
     let settings = AppearanceSettings {
         font: choice,
@@ -193,8 +187,7 @@ pub fn set_font(choice: FontChoice, store: &Store, cx: &mut App) {
     };
     store_settings(settings, store, cx);
     apply_font_choice(choice, cx);
-    theme::apply(cx);
-    cx.refresh_windows();
+    refont(cx);
 }
 
 pub fn set_theme(choice: ThemeChoice, store: &Store, cx: &mut App) {

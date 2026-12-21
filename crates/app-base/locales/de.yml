@@ -309,8 +309,7 @@ settings:
     code_font_detail: Für Codeblöcke und Inline-Code
     default_font: Standard
     no_matching_fonts: Keine passenden Schriften
-    accent: Akzentfarbe
-    accent_detail: Gilt für das Farbschema Rusty Teams
+    accent: Rusty-Teams-Akzent
     accent_preset:
       rust: Rost
       amber: Bernstein
