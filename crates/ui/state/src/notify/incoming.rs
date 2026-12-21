@@ -202,10 +202,10 @@ pub fn build_incoming(
     let chat = chat_signals(store, sidebar, &record.conversation_id, my_user_id);
     let muted = is_muted_chat(sidebar, &record.conversation_id);
     // A muted chat notifies for personal mentions only, not for @everyone, as in Teams (MC793965).
-    let mentions_me = mentions_me(record, my_user_id)
-        || (!muted
-            && !matches!(kind, ChatKind::Channel { .. })
-            && teams_core::mentions_whole_chat(record));
+    let personal = mentions_me(record, my_user_id);
+    let everyone = !muted
+        && !matches!(kind, ChatKind::Channel { .. })
+        && teams_core::mentions_whole_chat(record);
     Some(Incoming {
         conversation_id: record.conversation_id.clone(),
         message_id: record.message_id.clone(),
@@ -214,7 +214,9 @@ pub fn build_incoming(
         sender_id: record.sender_id.clone(),
         sender_name: record.sender_name.clone().unwrap_or_default(),
         preview: preview_of(record),
-        mentions_me,
+        mentions_me: personal || everyone,
+        everyone_only: everyone && !personal,
+        mentions_everyone: everyone,
         muted,
         signals,
         chat,
@@ -833,6 +835,24 @@ mod tests {
             decision_with(&personal, &muted, DesktopNotifications::Off),
             silent
         );
+        // Only an @everyone without a personal mention follows "Everyone in chat @mentions".
+        let everyone_only = |message: &MessageRecord| {
+            build_incoming(message, &store, &sidebar(), Some("me"))
+                .unwrap()
+                .everyone_only
+        };
+        assert!(everyone_only(&everyone));
+        assert!(!everyone_only(&both));
+        assert!(!everyone_only(&personal));
+        assert!(!everyone_only(&plain));
+        let mentions_everyone = |message: &MessageRecord| {
+            build_incoming(message, &store, &sidebar(), Some("me"))
+                .unwrap()
+                .mentions_everyone
+        };
+        assert!(mentions_everyone(&everyone));
+        assert!(mentions_everyone(&both));
+        assert!(!mentions_everyone(&personal));
     }
 
     #[test]
