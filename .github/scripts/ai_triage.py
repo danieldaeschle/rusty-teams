@@ -132,6 +132,8 @@ def parse_suggestion(text: str, known_areas: set[str], model: str = "") -> Sugge
     missing = data.get("missing") if isinstance(data.get("missing"), list) else []
     if suggestion.issue_type == "Bug":
         suggestion.missing = [key for key in MISSING if key in missing]
+    if not (suggestion.issue_type or suggestion.areas or suggestion.priority):
+        return None
     reason = data.get("reason")
     # Printed to the Actions log: no newlines or control characters, so it cannot start a workflow command.
     suggestion.reason = re.sub(r"[\x00-\x1f\x7f]+", " ", reason)[:200].replace("::", ": :") if isinstance(reason, str) else ""
@@ -189,7 +191,8 @@ def suggest(title: str, body: str, known_areas: set[str], token: str, models=MOD
 
 
 def priority_set_by_bot(get, number: int) -> bool:
-    """Once the bot sets priorities, comparing with them would compare the model with itself."""
+    """Once the bot sets priorities, comparing with them would compare the model with itself.
+    Areas and types are not filtered: the rule-based bot set them before the model existed."""
     events = get(f"/issues/{number}/timeline?per_page=100")
     actors = [
         (event.get("actor") or {}).get("type")
@@ -265,7 +268,10 @@ def evaluate(repository: str, token: str, copilot_token: str, count: int) -> int
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(text + "\n")
-    if issues and not hits["answered"]:
+    if not issues:
+        print("::error::no triaged issue to compare with")
+        return 1
+    if not hits["answered"]:
         print("::error::no model answered; check COPILOT_GITHUB_TOKEN")
         return 1
     return 0

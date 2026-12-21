@@ -11,6 +11,13 @@ AREAS = {"area: chat", "area: calls", "area: sign-in"}
 KNOWN = AREAS | {"priority: P1", "priority: P2", "priority: P3", "priority: P0", "status: accepted", triage.LABEL_NEEDS_INFO}
 
 
+def fake_github(fresh: dict):
+    github = mock.Mock()
+    github.paged.return_value = [{"name": name} for name in KNOWN]
+    github.request.return_value = fresh
+    return github
+
+
 class ParseTests(unittest.TestCase):
     def test_keeps_only_listed_values(self):
         text = json.dumps({
@@ -31,6 +38,9 @@ class ParseTests(unittest.TestCase):
 
     def test_json_inside_text(self):
         self.assertEqual(parse_suggestion('Sure: {"type": "Task"} done', AREAS).issue_type, "Task")
+
+    def test_answer_without_usable_values_is_no_answer(self):
+        self.assertIsNone(parse_suggestion('{"type": "Story", "areas": ["made-up"], "priority": "P0"}', AREAS))
 
     def test_not_json(self):
         self.assertIsNone(parse_suggestion("no idea", AREAS))
@@ -80,7 +90,7 @@ class FallbackTests(unittest.TestCase):
             self.assertEqual(ai_triage.suggest("t", "b", AREAS, "token", models=("a", "b", "c")).issue_type, "Bug")
 
     def test_reason_cannot_start_a_workflow_command(self):
-        suggestion = parse_suggestion(json.dumps({"reason": "ok\n::add-mask::secret"}), AREAS)
+        suggestion = parse_suggestion(json.dumps({"type": "Bug", "reason": "ok\n::add-mask::secret"}), AREAS)
         self.assertNotIn("\n", suggestion.reason)
         self.assertNotIn("::", suggestion.reason)
 
@@ -151,20 +161,39 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(decision.add, ["priority: P1"])
 
     def test_model_bug_type_runs_the_environment_check(self):
-        github = mock.Mock()
-        github.token = "token"
-        github.paged.return_value = [{"name": name} for name in KNOWN]
-        raw = {"title": "Calls drop when the camera starts", "body": "It drops.", "labels": [], "type": None}
+        raw = {"number": 1, "title": "Calls drop when the camera starts", "body": "It drops.", "labels": [], "type": None}
+        github = fake_github(raw)
         rules = triage.decide(raw["title"], raw["body"], [], False, known=KNOWN)
         self.assertEqual(rules.missing, [])
         with mock.patch.object(ai_triage, "suggest", return_value=Suggestion("m", "Bug", [], "P2")):
-            _, decision = triage.with_suggestion(github, raw, [], rules)
+            _, decision, _ = triage.with_suggestion(github, raw, [], rules)
         self.assertEqual(decision.issue_type, "Bug")
         self.assertIn("app", decision.missing)
         self.assertIn(triage.LABEL_NEEDS_INFO, decision.add)
 
     def test_p0_comment_names_the_owner(self):
-        self.assertTrue(triage.p0_comment("someone/repo").startswith("@someone "))
+        self.assertTrue(triage.p0_comment("someone/repo", True).startswith("@someone "))
+        self.assertIn("kept the priority", triage.p0_comment("someone/repo", False))
+
+    def test_labels_a_maintainer_set_while_the_model_ran_win(self):
+        raw = {"number": 1, "title": "Something", "body": "text", "labels": [], "type": None}
+        fresh = dict(raw, labels=[{"name": "priority: P3"}, {"name": "area: chat"}], type={"name": "Feature"})
+        github = fake_github(fresh)
+        with mock.patch.object(ai_triage, "suggest", return_value=Suggestion("m", "Bug", ["area: calls"], "P1")):
+            _, decision, labels = triage.with_suggestion(github, raw, [], triage.Decision())
+        self.assertIsNone(decision.issue_type)
+        self.assertEqual(decision.add, [])
+        self.assertIn("priority: P3", labels)
+
+    def test_no_model_request_on_a_maintainer_issue(self):
+        decision = triage.Decision()
+        triage.merge_suggestion(decision, Suggestion("m", "Bug", missing=["steps"]), [], None, KNOWN, maintainer=True)
+        self.assertEqual((decision.missing, decision.add), ([], []))
+
+    def test_needs_info_set_by_a_maintainer_stays_theirs(self):
+        decision = triage.Decision()
+        triage.merge_suggestion(decision, Suggestion("m", "Bug", missing=["steps"]), [triage.LABEL_NEEDS_INFO], None, KNOWN)
+        self.assertEqual(decision.missing, [])
 
 
 if __name__ == "__main__":
