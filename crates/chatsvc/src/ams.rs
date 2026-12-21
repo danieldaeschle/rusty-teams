@@ -441,24 +441,28 @@ impl Ams {
         {
             return Ok(token.clone());
         }
-        let started = SKYPE_GENERATION.load(Ordering::SeqCst);
         let authz = crate::endpoints::resolve(&self.session).await.authz_url();
-        let answer = self
-            .session
-            .request(Method::Post, &authz, &Scope::new(SPACES, AUTHZ_SCOPE), None)
-            .await?;
-        let (token, lifetime) = skype_token_of(&answer.body)?;
-        let now = Instant::now();
-        let mut tokens = SKYPE_TOKENS.lock().expect("skype tokens");
-        // tokens of old connections go when they ran out, the map does not grow
-        tokens.retain(|_, (_, until)| *until > now);
-        // a sign-in ended while authz ran: that token is of the old user, not for this upload
-        if !keep_skype_token(&mut tokens, started, key, &token, now + lifetime) {
-            return Err(Error::UnexpectedAnswer(
-                "ams: sign-in changed while the skype token was asked".into(),
-            ));
+        // a forget can come from a other org (a guest that needs a sign-in), so one more try
+        // with the actual login before the upload fails
+        for _ in 0..2 {
+            let started = SKYPE_GENERATION.load(Ordering::SeqCst);
+            let answer = self
+                .session
+                .request(Method::Post, &authz, &Scope::new(SPACES, AUTHZ_SCOPE), None)
+                .await?;
+            let (token, lifetime) = skype_token_of(&answer.body)?;
+            let now = Instant::now();
+            let mut tokens = SKYPE_TOKENS.lock().expect("skype tokens");
+            // tokens of old connections go when they ran out, the map does not grow
+            tokens.retain(|_, (_, until)| *until > now);
+            // a sign-in ended while authz ran: that token can be of the old user
+            if keep_skype_token(&mut tokens, started, key.clone(), &token, now + lifetime) {
+                return Ok(token);
+            }
         }
-        Ok(token)
+        Err(Error::UnexpectedAnswer(
+            "ams: sign-in changed while the skype token was asked".into(),
+        ))
     }
 }
 
