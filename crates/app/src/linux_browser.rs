@@ -759,8 +759,17 @@ impl crate::browser_control::BrowserControl for BrowserHost {
                 app_base::diagnostics::record(
                     "browser_sign_in: personal session handoff timed out",
                 );
-                if live.stop_personal().await {
+                let stopped = live.stop_personal().await;
+                if stopped {
                     host.restore_failed_carry(&live).await;
+                } else if let Some(personal) = live.personal_browser() {
+                    // The copy browser is still up, so restore on that instance instead of
+                    // leaving a partial write in place.
+                    let restored = host.restore_personal_cookies(&personal, &live).await;
+                    let stopped = live.stop_personal().await;
+                    if stopped && !restored && !live.profile_existed.load(Ordering::SeqCst) {
+                        live.discard_if_written();
+                    }
                 }
             }
         })
@@ -812,6 +821,13 @@ impl CarryLive {
                 .take();
         }
         stopped
+    }
+
+    fn personal_browser(&self) -> Option<browser::Browser> {
+        self.personal
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
     }
 
     fn discard_if_written(&self) {
@@ -1006,7 +1022,10 @@ impl BrowserHost {
             }
             return;
         }
-        let restored = self.restore_personal_cookies(&personal, live).await;
+        let mut restored = self.restore_personal_cookies(&personal, live).await;
+        if !restored {
+            restored = self.restore_personal_cookies(&personal, live).await;
+        }
         let stopped = live.stop_personal().await;
         if stopped && !restored && !live.profile_existed.load(Ordering::SeqCst) {
             live.discard_if_written();

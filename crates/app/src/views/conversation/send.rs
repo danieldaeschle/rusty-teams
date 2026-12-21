@@ -316,6 +316,8 @@ impl ConversationView {
             thread_root_id.clone(),
             cx,
         );
+        self.app
+            .update(cx, |state, _| state.begin_outbox_compose(id.clone()));
         if let Some(record) = outbox_record(
             &id,
             &conversation_id,
@@ -995,8 +997,10 @@ impl ConversationView {
                 }
             }
         }
-        self.app
-            .update(cx, |state, cx| state.refresh_local_previews(cx));
+        self.app.update(cx, |state, cx| {
+            state.refresh_local_previews(cx);
+            state.end_outbox_compose(key, cx);
+        });
         self.rebuild(false, cx);
     }
     pub(super) fn keep_sent_previews(&mut self, pending_key: &str, message_id: &str) {
@@ -1096,6 +1100,7 @@ fn settle_outbox_row(
                 .ok(),
         };
         state.outbox_changed(conversation_id, cx);
+        state.end_outbox_compose(id, cx);
     });
 }
 

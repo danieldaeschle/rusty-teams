@@ -723,6 +723,8 @@ impl Session {
         self.ensure_live()?;
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
+                // A revoke during open must stay LoginRequired, not look like a missing tab.
+                self.ensure_live()?;
                 return Ok(None);
             };
             *slot = Some(control);

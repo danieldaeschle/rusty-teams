@@ -139,8 +139,15 @@ impl AccountContext {
 
     pub fn load(path: &Path) -> AccountContext {
         recover_interrupted_save(path);
-        read_context(path)
-            .or_else(|| read_context(&path.with_extension("json.tmp")))
+        if let Some(context) = read_context(path) {
+            return context;
+        }
+        // Switch account asked for the email prompt. A leftover staging file must not
+        // bring the previous choice back.
+        if skip_profile_detection_marker(path).is_file() {
+            return AccountContext::default();
+        }
+        read_context(&path.with_extension("json.tmp"))
             .or_else(|| read_context(&path.with_extension("json.bak")))
             .unwrap_or_default()
     }
@@ -377,8 +384,13 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
         Err(error) => {
             let _ = std::fs::remove_file(&marker);
             crate::diagnostics::record(format!("switch account: cannot clear context: {error}"));
+            return;
         }
     }
+    // An interrupted replace leaves these beside the live file. Startup would otherwise
+    // promote one of them and ignore the switch marker.
+    let _ = std::fs::remove_file(context_path.with_extension("json.tmp"));
+    let _ = std::fs::remove_file(context_path.with_extension("json.bak"));
 }
 
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
@@ -414,7 +426,7 @@ fn read_context(path: &Path) -> Option<AccountContext> {
 }
 
 fn recover_interrupted_save(path: &Path) {
-    if path.is_file() {
+    if path.is_file() || skip_profile_detection_marker(path).is_file() {
         return;
     }
     // A Windows replace moves the live file aside before the new one lands. If that stops
@@ -447,14 +459,14 @@ fn load_or_detect_existing_in(
     profile_root: Option<&Path>,
     account: Option<&str>,
 ) -> Option<AccountContext> {
+    if skip_profile_detection_marker(context_path).is_file() {
+        return None;
+    }
     if context_path.is_file()
         || context_path.with_extension("json.tmp").is_file()
         || context_path.with_extension("json.bak").is_file()
     {
         return Some(AccountContext::load(context_path));
-    }
-    if skip_profile_detection_marker(context_path).is_file() {
-        return None;
     }
     let has_work_profile = profile_root
         .map(|root| has_work_profile(root, account))
@@ -754,6 +766,28 @@ mod tests {
         assert_eq!(
             saved.personal_account.as_deref(),
             Some("ada@contoso.example")
+        );
+    }
+
+    #[test]
+    fn switch_account_does_not_revive_an_interrupted_replace() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let previous = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: String::new(),
+            personal_account: Some("ada@example.test".to_owned()),
+        };
+        previous.save(&context_path).unwrap();
+        std::fs::rename(&context_path, context_path.with_extension("json.bak")).unwrap();
+
+        clear_and_skip_profile_detection_in(&context_path);
+
+        assert!(!context_path.with_extension("json.bak").is_file());
+        assert_eq!(load_or_detect_existing_in(&context_path, None, None), None);
+        assert_eq!(
+            AccountContext::load(&context_path),
+            AccountContext::default()
         );
     }
 

@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chatsvc::ams::AmsImage;
@@ -568,6 +568,20 @@ fn resend_cutoff(now: DateTime<Utc>) -> DateTime<Utc> {
     now.trunc_subsecs(3)
 }
 
+/// A copied row is replayed only while compose does not still own it and the store still has it
+/// as sending. Compose deletes the row after its own post succeeds.
+fn replay_row(store: &Store, held: &Mutex<HashSet<String>>, id: &str) -> bool {
+    let owned = held
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains(id);
+    !owned
+        && store
+            .sending_outbox()
+            .ok()
+            .is_some_and(|rows| rows.iter().any(|row| row.id == id))
+}
+
 /// The rows saved before `cutoff`, by conversation in first-seen order.
 fn saved_before(
     records: Vec<OutboxRecord>,
@@ -610,16 +624,24 @@ impl AppState {
         self.outbox_resending = true;
         let store = self.store.clone();
         let cutoff = resend_cutoff(Utc::now());
+        let held = self.outbox_compose.clone();
         let (finished, finished_conversations) = tokio::sync::mpsc::unbounded_channel();
         runtime::handle().spawn(async move {
             let Ok(records) = store.sending_outbox() else {
                 return;
             };
             for (conversation_id, records) in saved_before(records, cutoff) {
-                let (engine, finished) = (engine.clone(), finished.clone());
+                let (engine, store, held, finished) = (
+                    engine.clone(),
+                    store.clone(),
+                    held.clone(),
+                    finished.clone(),
+                );
                 runtime::handle().spawn(async move {
                     for record in records {
-                        resend_record(&engine, record).await;
+                        if replay_row(&store, &held, &record.id) {
+                            resend_record(&engine, record).await;
+                        }
                         let _ = finished.send(conversation_id.clone());
                     }
                 });
@@ -635,6 +657,7 @@ impl AppState {
         let pass_session = session.clone();
         let store = self.store.clone();
         let cutoff = resend_cutoff(Utc::now());
+        let held = self.outbox_compose.clone();
         let display_name = {
             let name = my_display_name(&store);
             // chatsvc still wants imdisplayname; sync may not have recorded it yet.
@@ -650,9 +673,10 @@ impl AppState {
                 return;
             };
             for (conversation_id, records) in saved_before(records, cutoff) {
-                let (session, store, display_name, finished) = (
+                let (session, store, held, display_name, finished) = (
                     session.clone(),
                     store.clone(),
+                    held.clone(),
                     display_name.clone(),
                     finished.clone(),
                 );
@@ -660,8 +684,16 @@ impl AppState {
                 runtime::handle().spawn(async move {
                     let messages = chatsvc::personal::messages(&session);
                     for record in records {
-                        personal_resend_record(&session, &messages, &store, record, &display_name)
+                        if replay_row(&store, &held, &record.id) {
+                            personal_resend_record(
+                                &session,
+                                &messages,
+                                &store,
+                                record,
+                                &display_name,
+                            )
                             .await;
+                        }
                         let _ = finished.send(conversation_id.clone());
                     }
                 });
@@ -687,12 +719,12 @@ impl AppState {
             }
             this.update(cx, |state, cx| {
                 state.outbox_resending = false;
-                if withdrawn.as_ref().is_some_and(session::Session::is_revoked)
+                let successor = withdrawn.as_ref().is_some_and(session::Session::is_revoked)
                     && state
                         .personal_session
                         .as_ref()
-                        .is_some_and(|session| !session.is_revoked())
-                {
+                        .is_some_and(|session| !session.is_revoked());
+                if successor || std::mem::take(&mut state.outbox_resend_again) {
                     state.resend_outbox(cx);
                 }
             })
@@ -704,6 +736,35 @@ impl AppState {
     pub fn outbox_changed(&mut self, conversation_id: String, cx: &mut Context<Self>) {
         self.refresh_local_previews(cx);
         cx.emit(AppEvent::Outbox(conversation_id));
+    }
+
+    /// Marks a row as owned by the compose send that is about to post it.
+    pub fn begin_outbox_compose(&mut self, id: String) {
+        self.outbox_compose
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(id);
+    }
+
+    /// Compose settled. A row it left queued is replayed now, or when the current pass ends.
+    pub fn end_outbox_compose(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.outbox_compose
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(id);
+        let still_sending = self
+            .store
+            .sending_outbox()
+            .ok()
+            .is_some_and(|rows| rows.iter().any(|row| row.id == id));
+        if !still_sending {
+            return;
+        }
+        if self.outbox_resending {
+            self.outbox_resend_again = true;
+        } else {
+            self.resend_outbox(cx);
+        }
     }
 }
 
@@ -820,6 +881,19 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let html = with_personal_quote(&store, &sending("a", "a", 0), &outgoing, body.clone());
         assert!(html.ends_with(&body) && html.contains("earlier"));
+    }
+
+    #[test]
+    fn a_compose_send_is_not_replayed_while_its_row_is_still_sending() {
+        let store = Store::open_in_memory().unwrap();
+        let row = sending("live", "c", 1);
+        store.put_outbox(&row).unwrap();
+        let held = Mutex::new(HashSet::from(["live".to_owned()]));
+        assert!(!replay_row(&store, &held, "live"));
+        held.lock().unwrap().clear();
+        assert!(replay_row(&store, &held, "live"));
+        store.delete_outbox("live").unwrap();
+        assert!(!replay_row(&store, &held, "live"));
     }
 
     #[test]

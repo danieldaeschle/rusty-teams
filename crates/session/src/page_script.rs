@@ -157,6 +157,8 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::session::SessionConfig;
     use crate::test_tab::ScriptedTab;
@@ -197,6 +199,72 @@ mod tests {
             .run_page_script(App::Personal, "", &json!({}))
             .await;
         assert!(matches!(outcome, Err(Error::NoAppTab)), "{outcome:?}");
+    }
+
+    struct MissingAfterRevoke {
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    impl crate::transport::Transport for MissingAfterRevoke {
+        fn check(&self) -> crate::transport::BoxFuture<'_, crate::error::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _app: App,
+            _with_events: bool,
+        ) -> crate::transport::BoxFuture<
+            '_,
+            crate::error::Result<Option<crate::transport::OpenedTab>>,
+        > {
+            let entered = self.entered.clone();
+            let release = self.release.clone();
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                Ok(None)
+            })
+        }
+
+        fn wake(&self, _app: App) -> crate::transport::BoxFuture<'_, crate::error::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+        ) -> crate::transport::BoxFuture<'_, crate::error::Result<crate::transport::Diagnosis>>
+        {
+            Box::pin(async { Ok(crate::transport::Diagnosis::default()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_revoke_while_the_tab_is_missing_stays_a_withdrawn_session() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let session = Session::with_transport(
+            Arc::new(MissingAfterRevoke {
+                entered: entered.clone(),
+                release: release.clone(),
+            }),
+            SessionConfig::default(),
+        )
+        .await
+        .unwrap();
+        let pending = {
+            let session = session.clone();
+            tokio::spawn(async move { session.run_page_script(App::Teams, "", &json!({})).await })
+        };
+        entered.notified().await;
+        session.revoke();
+        release.notify_one();
+        let outcome = pending.await.unwrap();
+        assert!(
+            matches!(&outcome, Err(Error::LoginRequired(detail)) if detail == crate::PERSONAL_SESSION_WITHDRAWN),
+            "{outcome:?}"
+        );
     }
 
     #[tokio::test]

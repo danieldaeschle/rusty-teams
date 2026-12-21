@@ -194,6 +194,11 @@ pub struct AppState {
     pub(crate) pictures_in_flight: HashSet<String>,
     /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
     pub(crate) outbox_resending: bool,
+    /// Compose still owns these outbox rows. A resend must not post a copied row while that send
+    /// can still succeed and delete it.
+    pub(crate) outbox_compose: Arc<Mutex<HashSet<String>>>,
+    /// A compose send left a row queued while a resend was running. Replay it when that pass ends.
+    pub(crate) outbox_resend_again: bool,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub sign_in_host: Option<String>,
@@ -499,6 +504,8 @@ impl AppState {
             new_chat_people: Vec::new(),
             pictures_in_flight: HashSet::new(),
             outbox_resending: false,
+            outbox_compose: Arc::new(Mutex::new(HashSet::new())),
+            outbox_resend_again: false,
             connection: if mode.demo {
                 ConnectionState::Online
             } else {
@@ -1836,17 +1843,24 @@ impl AppState {
         // Read up to what the receipt says, not now: a message the receipt misses stays unread.
         let _ = self.store.mark_chat_read(conversation_id, last_message_at);
         self.reload_sidebar(cx);
-        if let Some(session) = self.personal_session.clone() {
+        if self.engine.is_none() {
+            let session = self
+                .personal_session
+                .clone()
+                .filter(|session| !session.is_revoked());
             // A chat that already looked read has no new receipt, but a receipt that failed on
             // an earlier open is still pending. Keep the server value untouched otherwise.
+            // A withdrawn session still records the horizon: the successor retries what is pending.
             let horizon = if was_unread {
                 Some(chatsvc::read_horizon::read_up_to(last_message_at, now))
-            } else {
+            } else if session.is_some() {
                 let mut pending = self
                     .pending_receipts
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
                 pending.remove(conversation_id)
+            } else {
+                None
             };
             let Some(horizon) = horizon else {
                 return;
@@ -1857,6 +1871,9 @@ impl AppState {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .insert(conversation_id.clone(), horizon.clone());
+            let Some(session) = session else {
+                return;
+            };
             drop(crate::runtime::spawn(async move {
                 if session.is_revoked() {
                     return;
@@ -1868,12 +1885,7 @@ impl AppState {
                 )
                 .await
                 {
-                    Ok(()) => {
-                        pending
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner())
-                            .remove(&conversation_id);
-                    }
+                    Ok(()) => forget_pending_receipt(&pending, &conversation_id, &horizon),
                     Err(error) => {
                         // The badge already cleared locally; the receipt stays pending and is
                         // retried on the next open or when the personal session reconnects.
@@ -1918,12 +1930,7 @@ impl AppState {
                 )
                 .await
                 {
-                    Ok(()) => {
-                        pending
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner())
-                            .remove(&conversation_id);
-                    }
+                    Ok(()) => forget_pending_receipt(&pending, &conversation_id, &horizon),
                     Err(error) => {
                         app_base::diagnostics::record(format!(
                             "personal read horizon retry: {error}"
@@ -2519,6 +2526,19 @@ impl AppState {
     }
 }
 
+/// Drops a pending receipt only when this success still matches the horizon that was sent.
+/// A newer horizon written after the request left stays pending for its own retry.
+fn forget_pending_receipt(
+    pending: &Mutex<HashMap<String, String>>,
+    conversation_id: &str,
+    horizon: &str,
+) {
+    let mut pending = pending.lock().unwrap_or_else(|error| error.into_inner());
+    if pending.get(conversation_id).map(String::as_str) == Some(horizon) {
+        pending.remove(conversation_id);
+    }
+}
+
 impl AppState {
     fn relaunch_once(
         &mut self,
@@ -2724,7 +2744,8 @@ fn personal_image_extension(content_type: &str, bytes: &[u8]) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
 
     use chatsvc::TypingEvent;
     use chrono::{Duration, Utc};
@@ -2737,7 +2758,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
-    use super::{AppEvent, AppState, Mode, Selection, chat_title, selection_for, selection_title};
+    use super::{
+        AppEvent, AppState, Mode, Selection, chat_title, forget_pending_receipt, selection_for,
+        selection_title,
+    };
     use crate::backend::BackendEvent;
     use crate::data::Person;
     use store::Sidebar;
@@ -3006,6 +3030,38 @@ mod tests {
             store.presences().unwrap(),
             vec![("alice".to_owned(), "Available".to_owned())]
         );
+    }
+
+    #[test]
+    fn an_older_receipt_success_leaves_a_newer_horizon_pending() {
+        let pending = Mutex::new(HashMap::from([("c1".to_owned(), "newer".to_owned())]));
+        forget_pending_receipt(&pending, "c1", "older");
+        assert_eq!(
+            pending.lock().unwrap().get("c1").map(String::as_str),
+            Some("newer")
+        );
+        forget_pending_receipt(&pending, "c1", "newer");
+        assert!(pending.lock().unwrap().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_read_during_a_withdrawn_personal_session_stays_pending(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut unread = chat("c1", "First", true);
+        unread.last_message_at = Some(Utc::now());
+        store.upsert_chats(&[unread]).unwrap();
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mark_chat_read("c1", cx);
+                assert!(
+                    state.pending_receipts.lock().unwrap().contains_key("c1"),
+                    "the successor must still owe the server receipt"
+                );
+            });
+        });
+        assert!(!store.chat("c1").unwrap().unwrap().unread);
     }
 
     #[test]
