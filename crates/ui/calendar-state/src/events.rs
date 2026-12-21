@@ -34,25 +34,33 @@ impl CalendarState {
         cx.notify();
     }
 
-    fn set_event_response(
+    /// Sets answers on the loaded copies: `week_changes` on the grid's lists, `agenda_changes` on
+    /// the agenda. With `only_from`, only on the copies that still show that answer.
+    fn set_event_responses(
         &mut self,
-        selected: &CalendarEvent,
-        response: ResponseType,
+        week_changes: &[(CalendarEvent, ResponseType)],
+        agenda_changes: &[(CalendarEvent, ResponseType)],
+        only_from: Option<ResponseType>,
         cx: &mut Context<Self>,
     ) {
         let week = &mut self.calendar_week;
-        for event in week
-            .events
-            .iter_mut()
-            .chain(week.source_events.iter_mut())
-            .chain(week.restored_events.iter_mut())
-            .filter(|event| same_source_event(event, selected))
-        {
-            event.response = response;
+        for (selected, response) in week_changes {
+            for event in week
+                .events
+                .iter_mut()
+                .chain(week.source_events.iter_mut())
+                .chain(week.restored_events.iter_mut())
+                .filter(|event| {
+                    same_source_event(event, selected)
+                        && only_from.is_none_or(|from| event.response == from)
+                })
+            {
+                event.response = *response;
+            }
         }
         self.save_calendar_cache();
         self.update_app(cx, |state, cx| {
-            state.set_agenda_response(selected, response, cx)
+            state.set_agenda_responses(agenda_changes, only_from, cx)
         });
         self.report_grid(cx);
         cx.notify();
@@ -318,19 +326,120 @@ impl CalendarState {
         comment: &str,
         cx: &mut Context<Self>,
     ) {
+        let event = self.event(event_key, cx);
+        self.reply_to_event(event, None, reply, comment, cx);
+    }
+
+    /// Answers the whole series of `occurrence`, the copy the user opened: its master and the
+    /// calendar it lives in say where the answer goes. The lists hold occurrences, rarely the
+    /// master.
+    pub fn respond_to_series(
+        &mut self,
+        occurrence: &CalendarEvent,
+        reply: Reply,
+        comment: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let master = occurrence.series_master_id.clone();
+        let occurrence = master.is_some().then(|| occurrence.clone());
+        self.reply_to_event(occurrence, master, reply, comment, cx);
+    }
+
+    /// Shows `answer` on every loaded copy that `answered` picks, and returns what puts them back.
+    fn show_reply(
+        &mut self,
+        answered: impl Fn(&CalendarEvent) -> bool,
+        answer: ResponseType,
+        cx: &mut Context<Self>,
+    ) -> ReplyShown {
+        let in_agenda: Answers = self
+            .app
+            .upgrade()
+            .map(|app| {
+                app.read(cx)
+                    .calendar_events
+                    .iter()
+                    .filter(|other| answered(other))
+                    .map(|other| (other.clone(), other.response))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let week = &self.calendar_week;
+        let in_grid: Answers = week
+            .events
+            .iter()
+            .chain(&week.source_events)
+            .chain(&week.restored_events)
+            .filter(|other| answered(other))
+            .map(|other| (other.clone(), other.response))
+            .collect();
+        let changes: Answers = in_agenda
+            .iter()
+            .chain(&in_grid)
+            .map(|(other, _)| (other.clone(), answer))
+            .collect();
+        self.set_event_responses(&changes, &changes, None, cx);
+        let (week_back, agenda_back) = earlier_answers(&in_agenda, &in_grid);
+        self.replies_started += 1;
+        ReplyShown {
+            number: self.replies_started,
+            answer,
+            week_back,
+            agenda_back,
+        }
+    }
+
+    /// A reply failed: the grid's lists and the agenda each go back to their own earlier answers,
+    /// on the copies that still show this reply's. A reply started since may show the same answer,
+    /// which no copy tells apart from this one's: then the calendar loads again instead, and the
+    /// server's answers settle it.
+    fn reply_failed(&mut self, shown: ReplyShown, cx: &mut Context<Self>) {
+        if shown.number == self.replies_started {
+            self.set_event_responses(&shown.week_back, &shown.agenda_back, Some(shown.answer), cx);
+        } else {
+            self.refresh_calendar(cx);
+        }
+        self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
+    }
+
+    /// Sends `reply` for `event`, or for its series when `master` names it. No event says the
+    /// reply failed.
+    fn reply_to_event(
+        &mut self,
+        event: Option<CalendarEvent>,
+        master: Option<String>,
+        reply: Reply,
+        comment: &str,
+        cx: &mut Context<Self>,
+    ) {
         if self.mode.read_only {
             self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
             return;
         }
-        let Some(event) = self.event(event_key, cx) else {
+        let Some(event) = event else {
+            self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
             return;
         };
-        let previous = event.response;
-        let (event_id, ical_uid) = (event.object_id.clone(), event.ical_uid.clone());
+        let event_id = master.clone().unwrap_or_else(|| event.object_id.clone());
+        // The 404 retry looks the iCalUId up among masters and single events, never
+        // occurrences, so for a series it finds the master or nothing.
+        let ical_uid = event.ical_uid.clone();
         let source = event.source;
         let account_id = event.account_id.clone();
         let calendar_id = event.calendar_id.clone();
-        self.set_event_response(&event, response_for(reply), cx);
+        // A series reply answers its master and every occurrence loaded from the same calendar;
+        // the same series in another account's calendar is that account's to answer.
+        let answered = |other: &CalendarEvent| match &master {
+            Some(master) => {
+                other.source == source
+                    && other.account_id == account_id
+                    && other.calendar_id == calendar_id
+                    && (other.object_id == *master
+                        || other.series_master_id.as_ref() == Some(master))
+            }
+            None => same_source_event(other, &event),
+        };
+        let shown = self.show_reply(answered, response_for(reply), cx);
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
             return;
@@ -405,13 +514,41 @@ impl CalendarState {
                     state.refresh_calendar(cx);
                     return;
                 }
-                state.set_event_response(&event, previous, cx);
-                state.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
+                state.reply_failed(shown, cx);
             })
             .ok();
         })
         .detach();
     }
+}
+
+type Answers = Vec<(CalendarEvent, ResponseType)>;
+
+/// What a reply changed on screen, to put back if it fails.
+struct ReplyShown {
+    /// Its place among the replies started.
+    number: u64,
+    answer: ResponseType,
+    week_back: Answers,
+    agenda_back: Answers,
+}
+
+/// What a failed reply puts back: the grid's lists from the grid's earlier copies, the agenda from
+/// the agenda's, and a copy that only the other side held from that side's.
+fn earlier_answers(
+    in_agenda: &[(CalendarEvent, ResponseType)],
+    in_grid: &[(CalendarEvent, ResponseType)],
+) -> (Answers, Answers) {
+    let side =
+        |own: &[(CalendarEvent, ResponseType)], other: &[(CalendarEvent, ResponseType)]| {
+            own.iter()
+                .chain(other.iter().filter(|(event, _)| {
+                    !own.iter().any(|(mine, _)| same_source_event(mine, event))
+                }))
+                .cloned()
+                .collect::<Answers>()
+        };
+    (side(in_grid, in_agenda), side(in_agenda, in_grid))
 }
 
 #[cfg(test)]
@@ -471,7 +608,8 @@ mod tests {
             |cx: &mut TestAppContext| app.read_with(cx, |state, _| state.calendar_events.clone());
 
         calendar.update(cx, |state, cx| {
-            state.set_event_response(&selected, ResponseType::Accepted, cx);
+            let accepted = [(selected.clone(), ResponseType::Accepted)];
+            state.set_event_responses(&accepted, &accepted, None, cx);
             assert_eq!(
                 state.calendar_week.events[0].response,
                 ResponseType::Accepted
@@ -495,6 +633,218 @@ mod tests {
             assert!(state.calendar_week.source_events.contains(&other));
         });
         assert_eq!(agenda(cx), [selected]);
+    }
+
+    #[gpui_kit::test]
+    fn a_series_reply_answers_the_loaded_occurrences(cx: &mut TestAppContext) {
+        // Google copies: two connected accounts can hold the same series.
+        let occurrence = |id: &str, master: Option<&str>| CalendarEvent {
+            object_id: id.into(),
+            series: master.is_some(),
+            series_master_id: master.map(str::to_owned),
+            response: ResponseType::Tentative,
+            source: CalendarSource::Google,
+            account_id: Some("me".into()),
+            calendar_id: Some("primary".into()),
+            ..Default::default()
+        };
+        let in_account = |account: &str, event: CalendarEvent| CalendarEvent {
+            account_id: Some(account.into()),
+            ..event
+        };
+        // The agenda's copy of Monday lacks the master; the opened copy in the grid names it.
+        let (app, calendar) = in_agenda_and_grid(
+            &[occurrence("monday", None), occurrence("single", None)],
+            &[
+                occurrence("tuesday", Some("master")),
+                occurrence("monday", Some("master")),
+            ],
+            cx,
+        );
+        let responses = |cx: &mut TestAppContext| -> Vec<(String, ResponseType)> {
+            let agenda = app.read_with(cx, |state, _| state.calendar_events.clone());
+            let grid = calendar.read_with(cx, |state, _| state.calendar_week.events.clone());
+            agenda
+                .iter()
+                .chain(&grid)
+                .map(|event| (event.object_id.clone(), event.response))
+                .collect()
+        };
+        let notice = |cx: &mut TestAppContext| app.read_with(cx, |state, _| state.notice.is_some());
+        let answers = |list: &[(&str, ResponseType)]| -> Vec<(String, ResponseType)> {
+            list.iter()
+                .map(|(id, response)| ((*id).to_owned(), *response))
+                .collect()
+        };
+        use ResponseType::{Accepted, Declined, Tentative};
+
+        let monday = calendar.read_with(cx, |state, _| state.calendar_week.events[1].clone());
+        calendar.update(cx, |state, cx| {
+            state.respond_to_series(&monday, Reply::Accept, "", cx)
+        });
+        assert_eq!(
+            responses(cx),
+            answers(&[
+                ("monday", Accepted),
+                ("single", Tentative),
+                ("tuesday", Accepted),
+                ("monday", Accepted),
+            ])
+        );
+        assert!(!notice(cx));
+
+        // A loaded master answers with its occurrences; the same series in another account's
+        // calendar is that account's to answer.
+        app.update(cx, |state, _| {
+            state.calendar_events.push(occurrence("master", None))
+        });
+        calendar.update(cx, |state, _| {
+            state
+                .calendar_week
+                .events
+                .push(in_account("other", occurrence("other", Some("master"))))
+        });
+        let tuesday = calendar.read_with(cx, |state, _| state.calendar_week.events[0].clone());
+        calendar.update(cx, |state, cx| {
+            state.respond_to_series(&tuesday, Reply::Decline, "", cx)
+        });
+        assert_eq!(
+            responses(cx),
+            answers(&[
+                ("monday", Declined),
+                ("single", Tentative),
+                ("master", Declined),
+                ("tuesday", Declined),
+                ("monday", Declined),
+                ("other", Tentative),
+            ])
+        );
+
+        // The other account's copy of the series answers only that account's.
+        let other = calendar.read_with(cx, |state, _| state.calendar_week.events[2].clone());
+        calendar.update(cx, |state, cx| {
+            state.respond_to_series(&other, Reply::Accept, "", cx)
+        });
+        assert_eq!(responses(cx)[5], ("other".to_owned(), Accepted));
+        assert_eq!(
+            responses(cx)[..5]
+                .iter()
+                .filter(|(_, r)| *r == Accepted)
+                .count(),
+            0
+        );
+
+        // A recurring occurrence that names no master says the reply failed.
+        let before = responses(cx);
+        let lost = CalendarEvent {
+            series: true,
+            ..occurrence("monday", None)
+        };
+        calendar.update(cx, |state, cx| {
+            state.respond_to_series(&lost, Reply::Accept, "", cx)
+        });
+        assert!(notice(cx));
+        assert_eq!(responses(cx), before);
+    }
+
+    fn reply_test_lists(cx: &mut TestAppContext) -> (Entity<AppState>, Entity<CalendarState>) {
+        let copy = |id: &str, response| CalendarEvent {
+            response,
+            ..event(id, "account-a")
+        };
+        // The agenda's copy of Monday is older than the grid's.
+        in_agenda_and_grid(
+            &[
+                copy("monday", ResponseType::Tentative),
+                copy("single", ResponseType::Declined),
+            ],
+            &[
+                copy("monday", ResponseType::NotResponded),
+                copy("tuesday", ResponseType::NotResponded),
+            ],
+            cx,
+        )
+    }
+
+    fn shown_answers(
+        app: &Entity<AppState>,
+        calendar: &Entity<CalendarState>,
+        cx: &mut TestAppContext,
+    ) -> [Vec<(String, ResponseType)>; 3] {
+        let answers = |list: &[CalendarEvent]| -> Vec<(String, ResponseType)> {
+            list.iter()
+                .map(|event| (event.object_id.clone(), event.response))
+                .collect()
+        };
+        let agenda = app.read_with(cx, |state, _| answers(&state.calendar_events));
+        let (grid, sources) = calendar.read_with(cx, |state, _| {
+            let week = &state.calendar_week;
+            (answers(&week.events), answers(&week.source_events))
+        });
+        [agenda, grid, sources]
+    }
+
+    fn answers(list: &[(&str, ResponseType)]) -> Vec<(String, ResponseType)> {
+        list.iter()
+            .map(|(id, response)| ((*id).to_owned(), *response))
+            .collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_puts_each_list_back_from_its_own_copies(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, Declined, NotResponded, Tentative};
+        let (app, calendar) = reply_test_lists(cx);
+        // A copy the grid keeps only among its sources, with its own answer.
+        let wednesday = |response| CalendarEvent {
+            response,
+            ..event("wednesday", "account-a")
+        };
+        app.update(cx, |state, _| {
+            state.calendar_events.push(wednesday(Declined))
+        });
+        calendar.update(cx, |state, _| {
+            state.calendar_week.source_events.push(wednesday(Tentative))
+        });
+        calendar.update(cx, |state, cx| {
+            let shown = state.show_reply(|_| true, Accepted, cx);
+            state.reply_failed(shown, cx);
+        });
+        let [agenda, grid, sources] = shown_answers(&app, &calendar, cx);
+        let monday_and_tuesday = [("monday", NotResponded), ("tuesday", NotResponded)];
+        assert_eq!(
+            agenda,
+            answers(&[
+                ("monday", Tentative),
+                ("single", Declined),
+                ("wednesday", Declined)
+            ])
+        );
+        assert_eq!(grid, answers(&monday_and_tuesday));
+        assert_eq!(
+            sources,
+            answers(&[
+                monday_and_tuesday[0],
+                monday_and_tuesday[1],
+                ("wednesday", Tentative)
+            ])
+        );
+        assert!(app.read_with(cx, |state, _| state.notice.is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_reply_leaves_a_later_reply_to_the_server(cx: &mut TestAppContext) {
+        use ResponseType::Accepted;
+        let (app, calendar) = reply_test_lists(cx);
+        calendar.update(cx, |state, cx| {
+            let first = state.show_reply(|event| event.object_id == "monday", Accepted, cx);
+            // A second reply with the same answer, which may reach the server.
+            let _second = state.show_reply(|event| event.object_id == "monday", Accepted, cx);
+            state.reply_failed(first, cx);
+        });
+        let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
+        assert_eq!(agenda[0], ("monday".to_owned(), Accepted));
+        assert_eq!(grid[0], ("monday".to_owned(), Accepted));
+        assert!(app.read_with(cx, |state, _| state.notice.is_some()));
     }
 
     #[gpui_kit::test]

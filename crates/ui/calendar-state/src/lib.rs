@@ -50,6 +50,8 @@ pub struct CalendarState {
     google_connect_generation: u64,
     /// Replies and cancellations tell the other people.
     pub rsvp_send_response: bool,
+    /// Counts the replies sent, so a failed one knows whether another started meanwhile.
+    replies_started: u64,
     pub calendar_week: CalendarWeek,
     pub calendar_prefs: CalendarPrefs,
     /// Month the mini month shows after the user moved it; `None` follows the grid.
@@ -103,6 +105,7 @@ impl CalendarState {
             google_connect_pending: None,
             google_connect_generation: 0,
             rsvp_send_response: true,
+            replies_started: 0,
             calendar_week: CalendarWeek::with_span(calendar_prefs.initial_span()),
             calendar_prefs,
             calendar_mini_month: None,

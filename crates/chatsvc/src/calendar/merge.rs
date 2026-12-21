@@ -62,7 +62,8 @@ pub fn merge_calendar_events(
             if event.series {
                 existing.series = true;
             }
-            if existing.series_master_id.is_none() {
+            // A series master id names an event of its own source and calendar.
+            if existing.series_master_id.is_none() && same_calendar(existing, &event) {
                 existing.series_master_id = event.series_master_id.clone();
             }
             if prefers_incoming(existing, &event, home) {
@@ -108,11 +109,17 @@ fn matches_home(event: &CalendarEvent, home: HomeCalendar<'_>) -> bool {
         && event.calendar_id.as_deref() == Some(home.calendar_id)
 }
 
+fn same_calendar(a: &CalendarEvent, b: &CalendarEvent) -> bool {
+    a.source == b.source && a.account_id == b.account_id && a.calendar_id == b.calendar_id
+}
+
 fn take_identity(existing: &mut CalendarEvent, incoming: &CalendarEvent) {
     existing.object_id = incoming.object_id.clone();
     existing.source = incoming.source;
     existing.account_id = incoming.account_id.clone();
     existing.calendar_id = incoming.calendar_id.clone();
+    // A series master id names an event of the source that issued it.
+    existing.series_master_id = incoming.series_master_id.clone();
     existing.response = incoming.response;
     existing.show_as = incoming.show_as;
 }
@@ -202,6 +209,27 @@ mod tests {
         assert_eq!(merged[0].sources.len(), 2);
         assert_eq!(merged[0].object_id, "o1");
         assert!(merged[0].join_url.is_some());
+    }
+
+    #[test]
+    fn the_preferred_copy_brings_its_own_series_master() {
+        let mut google = event("g1", CalendarSource::Google, Some("uid"), None);
+        google.series_master_id = Some("google-master".into());
+        let outlook = event("o1", CalendarSource::Outlook, Some("uid"), None);
+        let mut with_master = outlook.clone();
+        with_master.series_master_id = Some("outlook-master".into());
+        let merged = merge_calendar_events(vec![google.clone(), with_master], None);
+        assert_eq!(merged[0].object_id, "o1");
+        assert_eq!(
+            merged[0].series_master_id.as_deref(),
+            Some("outlook-master")
+        );
+        let merged = merge_calendar_events(vec![google.clone(), outlook.clone()], None);
+        assert_eq!(merged[0].series_master_id, None);
+        // Kept first, the Outlook copy does not take the Google master either.
+        let merged = merge_calendar_events(vec![outlook, google], None);
+        assert_eq!(merged[0].object_id, "o1");
+        assert_eq!(merged[0].series_master_id, None);
     }
 
     #[test]

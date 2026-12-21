@@ -75,18 +75,21 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn set_agenda_response(
+    /// Sets each event's answer on its agenda copies; with `only_from`, only on the copies that
+    /// still show that answer.
+    pub fn set_agenda_responses(
         &mut self,
-        selected: &CalendarEvent,
-        response: ResponseType,
+        changes: &[(CalendarEvent, ResponseType)],
+        only_from: Option<ResponseType>,
         cx: &mut Context<Self>,
     ) {
-        for event in self
-            .calendar_events
-            .iter_mut()
-            .filter(|event| same_source_event(event, selected))
-        {
-            event.response = response;
+        for (selected, response) in changes {
+            for event in self.calendar_events.iter_mut().filter(|event| {
+                same_source_event(event, selected)
+                    && only_from.is_none_or(|from| event.response == from)
+            }) {
+                event.response = *response;
+            }
         }
         self.meeting_toasts.recheck();
         self.calls_list.invalidate();
