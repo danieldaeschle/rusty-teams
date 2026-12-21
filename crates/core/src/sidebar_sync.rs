@@ -297,11 +297,12 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// Folder membership is independent of the recent-chat paging cursor.
-    pub async fn fill_folder_chats(&self) -> Result<()> {
+    /// Returns false while an older history page still has to be searched for a missing chat.
+    pub async fn fill_folder_chats(&self) -> Result<bool> {
         use futures_util::{StreamExt, stream};
         let candidates = self.folder_chat_ids()?;
         if candidates.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let candidate_list: Vec<String> = candidates.iter().cloned().collect();
         let existing = self.store.existing_chat_ids(&candidate_list)?;
@@ -311,7 +312,7 @@ impl<R: Remote> SyncEngine<R> {
             .filter(|id| !existing.contains(id) && !misses.contains(id))
             .collect();
         if missing.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let me = self.my_user_id().await?;
         let mut requests = stream::iter(missing)
@@ -366,11 +367,15 @@ impl<R: Remote> SyncEngine<R> {
                 self.store_older_page(&me, &page)?;
                 let _ = self.events.send(CoreEvent::SidebarChanged);
             }
+            // A chat hidden in Teams is dropped on store; asking again gives the same answer.
+            let stored = self.store.existing_chat_ids(&fetched_ids)?;
+            permanent_misses.extend(fetched_ids.into_iter().filter(|id| !stored.contains(id)));
         }
         // A 404 may sit on a later history page. Read one page per pass, and remember
         // the id only once that walk is finished. A page already in flight has not
         // been checked, so those ids stay eligible.
         let mut fallback_error = None;
+        let mut searched = true;
         if !unresolved.is_empty() {
             let now_existing = self.store.existing_chat_ids(&unresolved)?;
             let mut still_missing: Vec<String> = unresolved
@@ -387,7 +392,11 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             if self.history_search_finished() {
+                let stored = self.store.existing_chat_ids(&still_missing)?;
+                still_missing.retain(|id| !stored.contains(id));
                 permanent_misses.extend(still_missing);
+            } else {
+                searched = still_missing.is_empty() || !self.history_search_can_continue();
             }
         }
         if !permanent_misses.is_empty() {
@@ -399,7 +408,7 @@ impl<R: Remote> SyncEngine<R> {
         if let Some(error) = first_error.or(fallback_error) {
             return Err(error);
         }
-        Ok(())
+        Ok(searched)
     }
 
     pub fn has_older_chats(&self) -> bool {
@@ -420,6 +429,13 @@ impl<R: Remote> SyncEngine<R> {
             })
     }
 
+    fn history_search_can_continue(&self) -> bool {
+        [&self.chat_paging, &self.folder_chat_paging]
+            .into_iter()
+            .any(|paging| paging.lock().unwrap().is_loading())
+            || self.folder_chat_paging.lock().unwrap().has_more()
+    }
+
     async fn load_folder_history_page(&self) -> Result<()> {
         let Some((link, epoch)) = self.folder_chat_paging.lock().unwrap().begin() else {
             return Ok(());
@@ -436,8 +452,11 @@ impl<R: Remote> SyncEngine<R> {
             let _ = self.events.send(CoreEvent::SidebarChanged);
             Ok(())
         });
-        if result.is_err() {
-            paging.fail(epoch);
+        match &result {
+            // An expired link never works again; the next full refresh brings a new one.
+            Err(error) if crate::engine::is_stale_link(error) => paging.fail(epoch),
+            Err(_) => paging.keep_for_retry(),
+            Ok(()) => {}
         }
         result
     }

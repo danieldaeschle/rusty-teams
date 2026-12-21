@@ -1295,7 +1295,7 @@ async fn folder_chat_on_a_later_page_is_not_forgotten_after_the_first_page() {
             &[],
         )
         .unwrap();
-    engine.fill_folder_chats().await.unwrap();
+    assert!(!engine.fill_folder_chats().await.unwrap());
     assert!(engine.store().chat(id).unwrap().is_none());
     assert_eq!(*fake.single_chat_calls.lock().unwrap(), 1);
     engine.fill_folder_chats().await.unwrap();
@@ -1390,4 +1390,40 @@ async fn a_generic_folder_chat_403_is_retried_once_it_clears() {
     engine.fill_folder_chats().await.unwrap();
     assert!(engine.store().chat(id).unwrap().is_some());
     assert_eq!(*fake.single_chat_calls.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_folder_history_page_is_read_again() {
+    let fake = Arc::new(Fake::default());
+    let id = "19:older@unq.gbl.spaces";
+    let mut chats = numbered_chats(15);
+    chats[8].id = id.into();
+    *fake.chats.lock().unwrap() = chats;
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_limit: 5,
+            chat_page_size: 5,
+            ..Default::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+    engine
+        .store()
+        .replace_folders(
+            &[store::FolderRecord {
+                id: "folder".into(),
+                name: "Folder".into(),
+                kind: "UserCreated".into(),
+                expanded: true,
+                conversation_ids: vec![id.into()],
+            }],
+            &[],
+        )
+        .unwrap();
+    *fake.chats_fail.lock().unwrap() = true;
+    assert!(engine.fill_folder_chats().await.is_err());
+    *fake.chats_fail.lock().unwrap() = false;
+    assert!(engine.fill_folder_chats().await.unwrap());
+    assert!(engine.store().chat(id).unwrap().is_some());
 }

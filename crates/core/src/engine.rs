@@ -947,7 +947,7 @@ impl<R: Remote> SyncEngine<R> {
 /// The service no longer answers an older-page link, so asking again cannot help: a link this
 /// client no longer follows, a page without messages, or 400, 404 or 410. Not other client errors
 /// (a 403 can pass, and must not throw a good link away), nor a network failure.
-fn is_stale_link(error: &Error) -> bool {
+pub(crate) fn is_stale_link(error: &Error) -> bool {
     matches!(error, Error::StaleOlderLink)
         || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }

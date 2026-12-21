@@ -999,7 +999,7 @@ async fn refresh_loop(
                     resync,
                     started,
                     true,
-                    folders.is_ok() && folder_chats.is_ok(),
+                    folders.is_ok() && matches!(folder_chats, Ok(true)),
                 );
                 if let Err(error) = folders {
                     crate::diagnostics::record(format!(
