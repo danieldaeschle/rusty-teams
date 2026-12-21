@@ -502,9 +502,26 @@ fn firefox_bundle(executable: &Path) -> Option<&Path> {
 
 #[cfg(any(test, target_os = "macos"))]
 fn ps_lists_executable(listing: &[u8], executable: &Path) -> bool {
-    listing
-        .split(|&byte| byte == b'\n')
-        .any(|line| line == executable.as_os_str().as_encoded_bytes())
+    let wanted = executable.as_os_str().as_encoded_bytes();
+    let base = executable.file_name().map(|name| name.as_encoded_bytes());
+    listing.split(|&byte| byte == b'\n').any(|line| {
+        let line = trim_ascii(line);
+        line == wanted || base.is_some_and(|name| line == name)
+    })
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn trim_ascii(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())
+        .map(|index| index + 1)
+        .unwrap_or(start);
+    &bytes[start..end]
 }
 
 // A reused session counts as a start too. Never reopen the personal browser when the
@@ -514,7 +531,7 @@ pub(crate) static FIRST_FIREFOX_START: std::sync::Once = std::sync::Once::new();
 
 /// How long the personal Firefox has to appear after `open -gj` before the session starts.
 #[cfg(target_os = "macos")]
-const FIREFOX_FIRST_WAIT: Duration = Duration::from_secs(3);
+const FIREFOX_FIRST_WAIT: Duration = Duration::from_secs(8);
 
 /// Starts the user's Firefox-family app in the background when it is closed, so a later Dock
 /// click opens that app instead of the windowless Teams session. Runs for a visible sign-in
@@ -540,6 +557,10 @@ fn start_firefox_first(executable: &Path) {
             }
             std::thread::sleep(CHILD_POLL);
         }
+        log::warn!(
+            "personal {} did not start before the Teams session browser",
+            executable.display()
+        );
     });
 }
 
@@ -828,6 +849,7 @@ mod tests {
         let firefox = Path::new("/Applications/Firefox.app/Contents/MacOS/firefox");
         let listing = b"/sbin/launchd\n/Applications/Firefox.app/Contents/MacOS/firefox\n";
         assert!(ps_lists_executable(listing, firefox));
+        assert!(ps_lists_executable(b"  firefox  \n", firefox));
         assert!(!ps_lists_executable(
             b"/Applications/Firefox.app/Contents/MacOS/firefox-bin\n",
             firefox
