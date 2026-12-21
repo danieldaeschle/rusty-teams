@@ -71,9 +71,19 @@ pub(super) async fn promote_escalation(
     {
         take_share_stop_retry(&mut s.deferred_changes, false);
         s.share_stop_dispatch_retry = None;
-        if !commands::try_offer_share_stop(s, timeline).await && !retry_dispatch {
-            // Retry a failed dispatch once. A submitted offer is settled by its own answer path.
-            s.share_stop_dispatch_retry = Some(Instant::now() + Duration::from_secs(1));
+        match commands::try_offer_share_stop(s, timeline, Some(control)).await {
+            Ok(()) => {}
+            Err(Error::Cancelled) if control.end_meeting_next() => return Ok(DriveStep::Stay),
+            Err(Error::Cancelled) => {
+                return Ok(commands::hangup(s, live, control, timeline, state).await);
+            }
+            Err(error) => {
+                timeline.record("share offer failed", error.to_string());
+                if !retry_dispatch {
+                    // Only a failed dispatch gets a second attempt.
+                    s.share_stop_dispatch_retry = Some(Instant::now() + Duration::from_secs(1));
+                }
+            }
         }
     }
     if start_camera {

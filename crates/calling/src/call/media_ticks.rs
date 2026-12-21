@@ -639,7 +639,7 @@ pub(super) async fn on_glare(
             &s.media_links,
             &mut s.negotiator,
             (s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume))
-                .then_some(&mut *control),
+                .then_some(CancellableOffer::MeetingHold(control)),
         )
         .await
         {

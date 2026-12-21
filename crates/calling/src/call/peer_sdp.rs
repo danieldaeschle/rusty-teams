@@ -701,6 +701,11 @@ pub(super) fn peer_transceiver(peer: &PeerConnection, mid: &str) -> Option<RtpTr
         .find(|transceiver| transceiver.mid().as_deref() == Some(mid))
 }
 
+pub(super) enum CancellableOffer<'a> {
+    MeetingHold(&'a mut CallControl),
+    ShareStopRecovery(&'a mut CallControl),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn offer_same_peer(
     session: &PeerSession,
@@ -716,7 +721,7 @@ pub(super) async fn offer_same_peer(
     media_leg_id: &str,
     media_links: &BTreeMap<String, String>,
     negotiator: &mut MediaNegotiator,
-    meeting_hold_control: Option<&mut CallControl>,
+    control: Option<CancellableOffer<'_>>,
 ) -> Result<(String, SignaledOffer, Vec<String>)> {
     let direct = layout == Layout::OneToOne && negotiator.path() == MediaPath::Direct;
     let url = media_links
@@ -759,7 +764,7 @@ pub(super) async fn offer_same_peer(
         direct,
     );
     let reply_tags = offer_reply_tags(&body);
-    let meeting_hold = meeting_hold_control.is_some();
+    let meeting_hold = matches!(control, Some(CancellableOffer::MeetingHold(_)));
     let post = async {
         if meeting_hold {
             remote.signaling.post_meeting_offer(&url, body).await
@@ -770,20 +775,22 @@ pub(super) async fn offer_same_peer(
                 .await
         }
     };
-    dispatch_offer(&session.peer, negotiator, meeting_hold_control, post).await?;
+    dispatch_offer(&session.peer, negotiator, control, post).await?;
     Ok((text, signaled, reply_tags))
 }
 
 async fn dispatch_offer(
     peer: &PeerConnection,
     negotiator: &mut MediaNegotiator,
-    meeting_hold_control: Option<&mut CallControl>,
+    control: Option<CancellableOffer<'_>>,
     post: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
     // The answer deadline starts after the POST. Both terminal commands
     // must interrupt it and roll back just like a failed dispatch.
-    let posted = match meeting_hold_control {
-        Some(control) => control
+    let posted = match control {
+        Some(
+            CancellableOffer::MeetingHold(control) | CancellableOffer::ShareStopRecovery(control),
+        ) => control
             .until_meeting_terminal(post)
             .await
             .and_then(|result| result),
@@ -1792,7 +1799,13 @@ mod re_offer_tests {
                 "websocket connect failed".into(),
             )))
         };
-        let result = dispatch_offer(&call.peer, &mut negotiator, Some(&mut control), failed).await;
+        let result = dispatch_offer(
+            &call.peer,
+            &mut negotiator,
+            Some(CancellableOffer::MeetingHold(&mut control)),
+            failed,
+        )
+        .await;
         assert!(matches!(
             result,
             Err(Error::Session(session::Error::Cdp(_)))
@@ -1823,7 +1836,12 @@ mod re_offer_tests {
         };
         let result = tokio::time::timeout(
             Duration::from_secs(5),
-            dispatch_offer(&call.peer, &mut negotiator, Some(&mut control), stalled),
+            dispatch_offer(
+                &call.peer,
+                &mut negotiator,
+                Some(CancellableOffer::MeetingHold(&mut control)),
+                stalled,
+            ),
         )
         .await
         .expect("a terminal command must interrupt the POST");
@@ -2199,6 +2217,48 @@ mod re_offer_tests {
         call.accept(&browser, &next).await;
         call.assert_sharing("after a rejected stop");
         call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn hangup_cancels_share_stop_recovery_before_or_during_the_post() {
+        for queued in [true, false] {
+            let mut call = IncomingDirectCall::answered().await;
+            let (browser, signaled) = call.share().await;
+            call.accept(&browser, &signaled).await;
+            call.local_video.stop_share();
+            call.hold_offer(false, false).await;
+            assert!(reject_share_stop(&mut call).await);
+
+            let mut negotiator = MediaNegotiator::default();
+            assert!(negotiator.begin_same_peer_offer());
+            call.hold_offer(false, false).await;
+            assert_eq!(call.peer.signaling_state(), SignalingState::HaveLocalOffer);
+            let (handle, mut control) = crate::control::call_channel();
+            if queued {
+                handle.commands.send(CallCommand::Hangup).unwrap();
+                assert!(!control.camera_start_waits());
+            }
+            let stalled = async {
+                assert!(!queued, "a queued hangup must prevent the POST");
+                handle.commands.send(CallCommand::Hangup).unwrap();
+                std::future::pending().await
+            };
+            let result = tokio::time::timeout(
+                Duration::from_secs(5),
+                dispatch_offer(
+                    &call.peer,
+                    &mut negotiator,
+                    Some(CancellableOffer::ShareStopRecovery(&mut control)),
+                    stalled,
+                ),
+            )
+            .await
+            .expect("hangup must interrupt share-stop recovery");
+            assert!(matches!(result, Err(Error::Cancelled)));
+            assert_eq!(call.peer.signaling_state(), SignalingState::Stable);
+            assert!(negotiator.begin_same_peer_offer());
+            call.peer.close();
+        }
     }
 
     #[tokio::test]

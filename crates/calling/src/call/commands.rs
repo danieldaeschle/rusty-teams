@@ -162,7 +162,8 @@ async fn offer_hold(
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-        s.is_meeting.then_some(&mut *control),
+        s.is_meeting
+            .then_some(CancellableOffer::MeetingHold(control)),
     )
     .await
     {
@@ -193,11 +194,17 @@ async fn offer_hold(
 }
 
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
-    try_offer_share_stop(s, timeline).await;
+    if let Err(error) = try_offer_share_stop(s, timeline, None).await {
+        timeline.record("share offer failed", error.to_string());
+    }
 }
 
-pub(super) async fn try_offer_share_stop(s: &mut DriveState, timeline: &Timeline) -> bool {
-    match offer_same_peer(
+pub(super) async fn try_offer_share_stop(
+    s: &mut DriveState,
+    timeline: &Timeline,
+    recovery_control: Option<&mut CallControl>,
+) -> Result<()> {
+    let (browser_offer, signaled, reply_tags) = offer_same_peer(
         &s.current,
         s.local_video.share_mid(),
         &s.layout_plan,
@@ -211,27 +218,19 @@ pub(super) async fn try_offer_share_stop(s: &mut DriveState, timeline: &Timeline
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
-        None,
+        recovery_control.map(CancellableOffer::ShareStopRecovery),
     )
-    .await
-    {
-        Ok((browser_offer, signaled, reply_tags)) => {
-            timeline.record_sdp("local offer", &signaled.sdp);
-            s.same_peer = Some(SamePeerOffer {
-                browser_offer,
-                signaled,
-                change: Change::Share(false),
-                reply_tags,
-            });
-            s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
-            s.same_peer_grace_until = None;
-            true
-        }
-        Err(error) => {
-            timeline.record("share offer failed", error.to_string());
-            false
-        }
-    }
+    .await?;
+    timeline.record_sdp("local offer", &signaled.sdp);
+    s.same_peer = Some(SamePeerOffer {
+        browser_offer,
+        signaled,
+        change: Change::Share(false),
+        reply_tags,
+    });
+    s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
+    s.same_peer_grace_until = None;
+    Ok(())
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
