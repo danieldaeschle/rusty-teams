@@ -358,6 +358,8 @@ pub struct AppState {
     pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
+    /// A mailbox setting (work hours, shorten events, categories) failed to load; read them again once online.
+    pub(crate) mailbox_settings_failed: bool,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
@@ -650,6 +652,7 @@ impl AppState {
             } else {
                 HashMap::new()
             },
+            mailbox_settings_failed: false,
             calendar_scroll_to_now: 0,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()
@@ -2224,6 +2227,11 @@ impl AppState {
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
                     app_base::account_context::clear_os_sso_refused(&self.account);
+                    if std::mem::take(&mut self.mailbox_settings_failed) {
+                        self.load_work_hours(cx);
+                        self.load_shorten_events(cx);
+                        self.load_categories(cx);
+                    }
                 }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
