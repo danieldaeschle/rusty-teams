@@ -1515,6 +1515,9 @@ impl AppState {
     /// Personal Teams Free has no Graph engine, so Trouter presence writes straight to the
     /// directory with the same value mapping the work path uses.
     fn apply_personal_presence(&mut self, updates: Vec<PresenceUpdate>, cx: &mut Context<Self>) {
+        if self.personal_session.is_none() {
+            return;
+        }
         let received = updates.len();
         let mut changed = Vec::new();
         for update in updates {
@@ -2095,6 +2098,11 @@ impl AppState {
     pub fn apply(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::Connection(connection) => {
+                if matches!(connection, ConnectionState::LoginRequired) {
+                    // A stored Teams Free session would keep sending through a tab that no
+                    // longer matches the expected account.
+                    self.personal_session = None;
+                }
                 // A later "sign in again" from another scope must not hide the personal-account stop.
                 if matches!(
                     self.connection,
@@ -2318,7 +2326,7 @@ impl AppState {
                 );
                 match app_base::account_context::try_adopt_personal_handoff(&self.account, account)
                 {
-                    Ok(_) => self.relaunch_once(cx, "personal path", true),
+                    Ok(_) => self.relaunch_once(cx, "personal path", true, true),
                     Err(error) => {
                         if let Some(browser) = &self.browser {
                             browser.personal_handoff_failed();
@@ -2339,7 +2347,7 @@ impl AppState {
                 app_base::diagnostics::record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
-                self.relaunch_once(cx, "os sso refused", true);
+                self.relaunch_once(cx, "os sso refused", true, false);
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
@@ -2401,7 +2409,7 @@ impl AppState {
             }
         };
         match adopted {
-            Ok(_) => self.relaunch_process(cx, "cold start email", true),
+            Ok(_) => self.relaunch_process(cx, "cold start email", true, true),
             Err(error) => {
                 self.relaunch_failed(cx, "cold start email", &error.to_string());
             }
@@ -2410,11 +2418,17 @@ impl AppState {
 }
 
 impl AppState {
-    fn relaunch_once(&mut self, cx: &mut Context<Self>, reason: &'static str, keep_endpoint: bool) {
+    fn relaunch_once(
+        &mut self,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+        keep_endpoint: bool,
+        drop_database: bool,
+    ) {
         if std::mem::replace(&mut self.relaunching, true) {
             return;
         }
-        self.relaunch_process(cx, reason, keep_endpoint);
+        self.relaunch_process(cx, reason, keep_endpoint, drop_database);
     }
 
     /// «Switch account» (banner/settings action): clears the persisted context and relaunches
@@ -2425,19 +2439,20 @@ impl AppState {
         }
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
         app_base::account_context::clear_and_skip_profile_detection(&self.account);
-        self.relaunch_process(cx, "switch account", false);
+        self.relaunch_process(cx, "switch account", false, true);
     }
 
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever
     /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
     /// caller before this runs). Normal process flags (`--read-only`, and `--endpoint` on an
-    /// automatic switch) are kept; `--personal` and `--database` are not, because `--personal`
-    /// would override the persisted context and a Work database must not follow Teams Free.
+    /// automatic switch) are kept; `--personal` is not, because it would override the persisted
+    /// context. `--database` is dropped only when the relaunch changes the cache context.
     fn relaunch_process(
         &mut self,
         cx: &mut Context<Self>,
         reason: &'static str,
         keep_endpoint: bool,
+        drop_database: bool,
     ) {
         let executable = match std::env::current_exe() {
             Ok(executable) => executable,
@@ -2452,6 +2467,7 @@ impl AppState {
         let mut command = std::process::Command::new(executable);
         command.args(app_base::start_flags::current_context_switch_arguments(
             keep_endpoint,
+            drop_database,
         ));
         if let Some(link) = self.pending_link_to_keep() {
             command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);

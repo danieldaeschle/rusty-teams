@@ -61,10 +61,13 @@ pub fn current_restart_arguments() -> Vec<OsString> {
 /// `--personal` is dropped because it would override that context. One-shot flags and their
 /// values are dropped here. `--endpoint` is kept only when the switch continues an automatic
 /// account handoff on the browser the user pointed the app at; an explicit "switch account"
-/// drops it so the cold-start email prompt is not bypassed.
+/// drops it so the cold-start email prompt is not bypassed. `--database` is dropped only when
+/// `drop_database` is set: Work and Personal keep separate caches, but a same-context retry
+/// such as turning OS single sign-on off must keep the file the user named.
 pub fn context_switch_arguments(
     current: impl IntoIterator<Item = OsString>,
     keep_endpoint: bool,
+    drop_database: bool,
 ) -> Vec<OsString> {
     let mut arguments = Vec::new();
     let mut current = current.into_iter();
@@ -82,7 +85,13 @@ pub fn context_switch_arguments(
         // Work and Personal keep separate caches. A custom Work database must not follow the
         // automatic Personal successor, or Teams Free would write into the Work file.
         if argument == "--database" {
-            current.next();
+            let value = current.next();
+            if !drop_database {
+                arguments.push(argument);
+                if let Some(value) = value {
+                    arguments.push(value);
+                }
+            }
             continue;
         }
         if argument == "--endpoint" {
@@ -108,8 +117,8 @@ pub fn context_switch_arguments(
 }
 
 /// [`context_switch_arguments`] for this process.
-pub fn current_context_switch_arguments(keep_endpoint: bool) -> Vec<OsString> {
-    context_switch_arguments(std::env::args_os().skip(1), keep_endpoint)
+pub fn current_context_switch_arguments(keep_endpoint: bool, drop_database: bool) -> Vec<OsString> {
+    context_switch_arguments(std::env::args_os().skip(1), keep_endpoint, drop_database)
 }
 
 /// Restart arguments, plus a message link still waiting for its chat.
@@ -169,7 +178,7 @@ mod tests {
             "standup",
         ]);
         assert_eq!(
-            context_switch_arguments(current.clone(), true),
+            context_switch_arguments(current.clone(), true, true),
             arguments(&[
                 "--account",
                 "work",
@@ -179,8 +188,40 @@ mod tests {
             ])
         );
         assert_eq!(
-            context_switch_arguments(current, false),
+            context_switch_arguments(current, false, true),
             arguments(&["--account", "work", "--read-only",])
+        );
+    }
+
+    #[test]
+    fn a_same_context_retry_keeps_the_custom_database() {
+        let current = arguments(&[
+            "--account",
+            "work",
+            "--database",
+            "/tmp/cache.sqlite3",
+            "--endpoint",
+            "http://127.0.0.1:9222",
+        ]);
+        assert_eq!(
+            context_switch_arguments(current, true, false),
+            arguments(&[
+                "--account",
+                "work",
+                "--database",
+                "/tmp/cache.sqlite3",
+                "--endpoint",
+                "http://127.0.0.1:9222",
+            ])
+        );
+        // Keeping --database still binds an option-looking path as its value.
+        assert_eq!(
+            context_switch_arguments(
+                arguments(&["--database", "--personal", "--read-only"]),
+                true,
+                false
+            ),
+            arguments(&["--database", "--personal", "--read-only"])
         );
     }
 
@@ -196,7 +237,7 @@ mod tests {
             "--personal",
         ]);
         assert_eq!(
-            context_switch_arguments(current, true),
+            context_switch_arguments(current, true, true),
             arguments(&["--read-only", "--demo-sync", "--personal",])
         );
         // Dropping --database at the switch still consumes its value, even when that value
@@ -209,7 +250,8 @@ mod tests {
                     "--endpoint",
                     "http://127.0.0.1:9222"
                 ]),
-                false
+                false,
+                true
             ),
             arguments(&[])
         );
