@@ -937,22 +937,37 @@ impl AgentHub {
         if revision.delivered {
             return None;
         }
-        self.lock()
+        let state = self.lock();
+        let writer = scoped_writer(
+            &state,
+            revision.writer.as_deref(),
+            revision.session_id.as_deref(),
+        )?;
+        state
             .outcomes
-            .deadline(revision.writer.as_deref()?)
+            .deadline(&writer)
             .filter(|deadline| *deadline > Instant::now())
+    }
+
+    /// The writer a revision belongs to, also for one saved before writers were stored.
+    pub fn revision_writer(&self, revision: &Revision) -> Option<String> {
+        scoped_writer(
+            &self.lock(),
+            revision.writer.as_deref(),
+            revision.session_id.as_deref(),
+        )
     }
 
     /// Notes that these writers called in, and hands them what became of their earlier writes.
     pub fn take_outcomes(&self, writers: &[String]) -> Vec<UnseenOutcome> {
-        self.take_readable_outcomes(writers, |_| true)
+        self.take_readable_outcomes(writers, |_, _| true)
     }
 
     /// As `take_outcomes`, but only for conversations `readable` still allows by their actual kind.
     pub fn take_readable_outcomes(
         &self,
         writers: &[String],
-        readable: impl Fn(&str) -> bool,
+        readable: impl Fn(&AgentPolicy, &str) -> bool,
     ) -> Vec<UnseenOutcome> {
         let mut state = self.lock();
         let now = Instant::now();
@@ -975,7 +990,7 @@ impl AgentHub {
         let visible = state.outcomes.take(writers, |outcome| {
             policy.enabled
                 && policy.can_read_any_kind(&outcome.conversation_id)
-                && readable(&outcome.conversation_id)
+                && readable(&policy, &outcome.conversation_id)
         });
         if !visible.is_empty() {
             self.save_outcomes(&state);
@@ -2222,8 +2237,8 @@ mod tests {
         let proposal = write_as(&hub, "c1", "connection:a");
         assert!(hub.resolve(&proposal.id, Outcome::Sent));
         let mine = ["connection:a".to_owned()];
-        assert!(hub.take_readable_outcomes(&mine, |_| false).is_empty());
-        assert_eq!(hub.take_readable_outcomes(&mine, |_| true).len(), 1);
+        assert!(hub.take_readable_outcomes(&mine, |_, _| false).is_empty());
+        assert_eq!(hub.take_readable_outcomes(&mine, |_, _| true).len(), 1);
     }
 
     #[test]

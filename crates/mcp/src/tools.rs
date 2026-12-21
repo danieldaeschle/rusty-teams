@@ -1480,9 +1480,13 @@ impl TeamsTools {
         let Ok(store) = self.store() else {
             return Vec::new();
         };
-        self.hub.take_readable_outcomes(writers, |conversation_id| {
-            self.readable_kind(&store, conversation_id).is_ok()
-        })
+        self.hub
+            .take_readable_outcomes(writers, |policy, conversation_id| {
+                conversation_kind(&store, conversation_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|kind| policy.can_read(kind, conversation_id))
+            })
     }
 
     fn readable_kind(

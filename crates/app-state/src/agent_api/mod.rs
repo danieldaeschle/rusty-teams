@@ -619,13 +619,14 @@ pub fn clear_captions(meeting_chat_id: &str, call_id: u64, cx: &App) {
     }
 }
 
-fn forward_revision(revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
+fn forward_revision(hub: &AgentHub, revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
     let (Some(session_id), Some(runs)) =
         (revision.session_id.clone(), crate::agents::runs_handle(cx))
     else {
         return;
     };
-    if revision.writer.as_deref() != Some(format!("session:{session_id}").as_str()) {
+    let writer = hub.revision_writer(revision);
+    if writer.as_deref() != Some(format!("session:{session_id}").as_str()) {
         return;
     }
     let prompt = format!(
@@ -794,7 +795,7 @@ impl AgentApi {
     ) {
         if let mcp::UiEvent::RevisionRequested(revision) = &event {
             self.revision_watchers.remove(&revision.conversation_id);
-            forward_revision(revision, cx);
+            forward_revision(&self.hub, revision, cx);
             self.watch_listening(revision.conversation_id.clone(), cx);
         }
         if let mcp::UiEvent::AgentListening { conversation_id } = &event {
