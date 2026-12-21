@@ -2497,14 +2497,26 @@ two https://c.d"
                 .debug_bounds("composer/table-selected-cell-0-1")
                 .is_none()
         );
-        let focused = visual
-            .debug_bounds("composer/table-selected-cell-1-1")
+        let other_cell = visual
+            .debug_bounds("composer/table-selected-cell-1-0")
             .unwrap();
-        visual.simulate_mouse_down(
-            gpui_kit::point(focused.left() + gpui_kit::px(6.), focused.center().y),
-            gpui_kit::MouseButton::Right,
-            Default::default(),
-        );
+        let position = gpui_kit::point(other_cell.left() + gpui_kit::px(6.), other_cell.center().y);
+        let right = gpui_kit::MouseButton::Right;
+        visual.simulate_mouse_move(position, None, Default::default());
+        visual.simulate_mouse_up(position, right, Default::default());
+        let column =
+            visual.update(|_, cx| composer.read(cx).active_cell.as_ref().unwrap().1.column);
+        assert_eq!(column, 1);
+        visual.simulate_mouse_down(position, right, Default::default());
+        visual.simulate_mouse_up(position, right, Default::default());
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let (id, cell) = composer.active_cell.clone().unwrap();
+                assert_eq!(cell.column, 0);
+                assert!(composer.table_selection.is_some());
+                composer.focus_cell(&id, teams_core::Cell::new(1, 1), window, cx);
+            });
+        });
         visual.simulate_keystrokes("secondary-c");
         assert_eq!(
             visual
