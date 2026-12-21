@@ -316,7 +316,7 @@ impl Session {
             let unauthorized_first_try =
                 attempt == 0 && answers.iter().any(|answer| answer.status == 401);
             if unauthorized_first_try {
-                let reload = reload_helps(scope);
+                let reload = reload_helps(scope) && uses_page_token(&batch);
                 log::info!(
                     "session: 401 from {} ({}), {}",
                     unauthorized_places(&batch, &answers),
@@ -827,6 +827,12 @@ impl Session {
 /// token there. So a new token is enough, a reload of all tabs would only disturb the rest.
 fn reload_helps(scope: &Scope) -> bool {
     !crate::trusted_url::is_presence_host(&scope.resource)
+}
+
+/// Anonymous requests carry they own token (ams with a skype token), a 401 there is that
+/// token. The caller gets a new one itself, reloading the tabs only costs it time
+fn uses_page_token(batch: &[&Request]) -> bool {
+    batch.iter().any(|request| !request.anonymous)
 }
 
 /// Host and first two path parts of the requests that got a 401, for the log. Not the
@@ -1471,6 +1477,16 @@ mod tests {
             forced_in(&expressions[1]),
             "the retry still takes a new token"
         );
+    }
+
+    #[test]
+    fn anonymous_requests_skip_the_reload() {
+        let mut skype = Request::get("https://de-prod.asyncgw.teams.microsoft.com/v1/objects/");
+        skype.anonymous = true;
+        let page = Request::get("https://teams.cloud.microsoft/api/csa/emea/api/v1/teams/users/me");
+        assert!(!uses_page_token(&[&skype]));
+        assert!(uses_page_token(&[&skype, &page]));
+        assert!(uses_page_token(&[&page]));
     }
 
     #[test]
