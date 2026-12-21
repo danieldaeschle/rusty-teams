@@ -66,6 +66,10 @@ impl GuestSetup {
             }
             #[cfg(windows)]
             {
+                state.browser = self
+                    .task_dialog_host
+                    .clone()
+                    .map(crate::webview_sign_in::WebViewSignIn::control);
                 state.task_dialog_host = self.task_dialog_host.clone();
             }
             state
@@ -273,6 +277,11 @@ impl LoadedOrgs {
                 open.events.take(),
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 self.setup.browser.clone(),
+                #[cfg(windows)]
+                self.setup
+                    .task_dialog_host
+                    .clone()
+                    .map(crate::webview_sign_in::WebViewSignIn::control),
             ) {
                 events.forward(guest.state.clone(), cx);
             }

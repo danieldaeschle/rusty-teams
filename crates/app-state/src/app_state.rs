@@ -160,7 +160,8 @@ pub struct AppState {
     pub account: Account,
     /// The cache the `--database` flag names. Such a run is not held to one instance per account.
     pub database: Option<std::path::PathBuf>,
-    /// The session's managed sign-in browser on Linux and macOS.
+    /// The session's sign-in browser: managed Chrome or Firefox on Linux and macOS, WebView2
+    /// on Windows. `--endpoint` and the demo have none.
     pub browser: Option<Arc<dyn BrowserControl>>,
     /// The session's WebView2 sign-in host, which also hosts task module dialogs.
     #[cfg(windows)]

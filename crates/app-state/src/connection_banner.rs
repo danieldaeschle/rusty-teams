@@ -103,17 +103,11 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
                 BannerKind::SignInLost => "auth.banner.offline",
                 _ => "auth.banner.personal_account_unsupported",
             };
-            #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(unused_mut))]
             let mut banner = text(key);
             if kind == BannerKind::SignInLost {
                 banner.detail = last_sync_detail(last_sync);
             }
-            // Windows signs in through the embedded view. The managed window exists
-            // only on Linux and macOS, so other platforms get no button.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            {
-                banner.action = Some(app_base::ui_locale::tr("auth.sign_in"));
-            }
+            banner.action = Some(app_base::ui_locale::tr("auth.sign_in"));
             banner
         }
         BannerKind::LiveUnavailable => BannerText {
@@ -497,16 +491,12 @@ mod tests {
                 .is_some()
         );
         assert!(banner_text(BannerKind::Reconnecting, None).action.is_some());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(banner_text(BannerKind::SignIn, None).action.is_some());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(
             banner_text(BannerKind::UnsupportedAccount, None)
                 .action
                 .is_some()
         );
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        assert!(banner_text(BannerKind::SignIn, None).action.is_none());
         assert!(banner_text(BannerKind::Offline, None).action.is_none());
     }
 
@@ -564,10 +554,7 @@ mod tests {
         let lost = banner_text(BannerKind::SignInLost, Some(Utc::now()));
         assert_eq!(lost.text, banner_text(BannerKind::Offline, None).text);
         assert!(lost.detail.is_some());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert_eq!(lost.action, Some(app_base::ui_locale::tr("auth.sign_in")));
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        assert!(lost.action.is_none());
     }
 
     #[test]
