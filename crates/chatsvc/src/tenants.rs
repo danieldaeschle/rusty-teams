@@ -59,8 +59,9 @@ pub fn home_is_ambiguous(tenants: &[Tenant]) -> bool {
     tenants.iter().filter(|tenant| tenant.home).count() > 1
 }
 
-/// Lists the home tenant first. An ambiguous list stays unresolved until one member
-/// matches the account's home user id.
+/// Lists the home tenant first. An ambiguous list stays unresolved without the account's home
+/// user id. When no member carries that id, the first one listed without an id is home, or else
+/// the first member: without a home tenant the app has no orgs, links or search.
 pub fn settle_home(mut tenants: Vec<Tenant>, home_user_id: Option<&str>) -> Vec<Tenant> {
     let candidates = || tenants.iter().enumerate().filter(|(_, tenant)| tenant.home);
     let home = if home_is_ambiguous(&tenants) {
@@ -71,6 +72,11 @@ pub fn settle_home(mut tenants: Vec<Tenant>, home_user_id: Option<&str>) -> Vec<
                     .as_deref()
                     .is_some_and(|user_id| user_id.eq_ignore_ascii_case(home_user_id))
             }))
+            .or_else(|| {
+                candidates()
+                    .min_by_key(|(_, tenant)| tenant.user_id.is_some())
+                    .map(|(index, _)| index)
+            })
         })
     } else {
         unique_index(candidates())
@@ -158,15 +164,14 @@ mod tests {
                 .iter()
                 .all(|tenant| !tenant.home)
         );
-        assert!(
-            settle_home(tenants, Some("unmatched"))
-                .iter()
-                .all(|tenant| !tenant.home)
+        assert_eq!(
+            homes(&settle_home(tenants, Some("unmatched")))[0],
+            ("aaaa-other", true)
         );
     }
 
     #[test]
-    fn a_missing_member_id_does_not_identify_the_home_tenant() {
+    fn an_unmatched_home_user_id_falls_back_to_the_member_without_an_id() {
         let body = json!([
             member("aaaa-other", Some("11-aa")),
             member("bbbb-home", None)
@@ -174,7 +179,7 @@ mod tests {
         let settled = settle_home(parse_tenants(&body).unwrap(), Some("99"));
         assert_eq!(
             homes(&settled),
-            [("aaaa-other", false), ("bbbb-home", false)]
+            [("bbbb-home", true), ("aaaa-other", false)]
         );
     }
 
