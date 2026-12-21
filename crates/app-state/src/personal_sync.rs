@@ -405,6 +405,9 @@ async fn sync_once(
         fetch_all_conversations(&lanes[1], max_pages),
         folders_fut
     );
+    if folders_result.is_some() {
+        cache.last_folders_sync = Some(Instant::now());
+    }
     let mut name_hints = HashMap::new();
     let updates = match csa_result {
         Ok(updates) => {
@@ -438,7 +441,6 @@ async fn sync_once(
     let (updates, conversations) = conversations;
     let mut folders_changed = false;
     if let Some(result) = folders_result {
-        cache.last_folders_sync = Some(Instant::now());
         match result {
             Ok(folders) => {
                 folders_changed = store_personal_folders(store, &folders);
