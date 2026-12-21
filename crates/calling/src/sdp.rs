@@ -2129,6 +2129,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_offer_with_a_huge_multi_stream_count_is_refused() {
+        let offer = |count: u64| {
+            let folded = format!(
+                "m=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:102 H264/90000\r\na=mid:3\r\na=sendrecv\r\na=x-multi-stream:{count} 1 1 1\r\n"
+            );
+            format!(
+                "{}{folded}",
+                ONE_TO_ONE_VIDEO_OFFER.replace("BUNDLE 0 1 2", "BUNDLE 0 1 2 3")
+            )
+        };
+        assert!(from_teams_offer(&offer(49)).is_ok());
+        assert!(from_teams_offer(&offer(1 << 40)).is_err());
+    }
+
     /// Mid 2 is already taken, so mid 3 with x-multi-stream:2 folds to 3-0 + 3 (as in the Hyprland 1:1 call report).
     fn folded_carrier_neighbor_taken(label: &str) -> String {
         format!(
