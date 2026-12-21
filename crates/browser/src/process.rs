@@ -161,6 +161,43 @@ fn profile_browser_by_command_line(platform: Platform, profile: &str) -> Option<
     main_browser_of_profile(&listing, profile)
 }
 
+/// PIDs whose command line runs `profile`, Chromium or Firefox.
+fn pids_holding_profile(listing: &str, profile: &str) -> Vec<String> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
+            let holds = (command_runs_chromium_profile(command, profile)
+                && !command
+                    .split(' ')
+                    .any(|argument| argument.starts_with("--type=")))
+                || command_runs_firefox_profile(command, profile);
+            (holds && pid.parse::<u32>().is_ok()).then(|| pid.to_owned())
+        })
+        .collect()
+}
+
+/// Stops every browser of this user that still holds `profile`. Sign-out deletes profiles the
+/// current browser selection no longer names, so a leftover holder has to be stopped first.
+pub fn stop_browsers_holding(platform: Platform, profile: &str) -> Result<(), BrowserError> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
+        return Ok(());
+    }
+    let listing = run("ps", &["-x", "-ww", "-o", "pid=,command="])?;
+    let mut errors = Vec::new();
+    for pid in pids_holding_profile(&listing, profile) {
+        let now = Instant::now();
+        if let Err(error) = stop_pid(platform, &pid, now, now + EXIT_WAIT) {
+            errors.push(error.to_string());
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(BrowserError::Cdp(errors.join("; ")))
+    }
+}
+
 fn main_browser_of_profile(listing: &str, profile: &str) -> Option<String> {
     listing.lines().find_map(|line| {
         let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
@@ -569,6 +606,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(profile_lock_pid(profile), Some(363277));
+    }
+
+    #[test]
+    fn a_listing_names_the_browser_that_holds_a_profile() {
+        let profile = "/home/joe/snap/firefox/common/rusty-teams-firefox";
+        let listing = format!(
+            "  11 /usr/bin/firefox --profile {profile} --no-remote\n  12 /usr/bin/firefox --profile {profile}-personal\n  13 sleep 30\n"
+        );
+        assert_eq!(
+            pids_holding_profile(&listing, profile),
+            vec!["11".to_owned()]
+        );
     }
 
     #[test]

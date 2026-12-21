@@ -216,7 +216,8 @@ fn remove_account(account: &Account, data_dir: &Path) -> Vec<String> {
     let _ = account;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let running = stop_sign_in_browsers(account);
+        let mut running = stop_sign_in_browsers(account);
+        running.extend(stop_leftover_profile_browsers(account));
         if !running.is_empty() {
             // A running browser keeps the old session and signs the app back in, so removing
             // the caches now would only lose them again: leave everything for the next start.
@@ -388,6 +389,38 @@ fn stop_sign_in_browsers(account: &Account) -> Vec<String> {
         });
         if let Err(error) = result {
             errors.push(error);
+        }
+    }
+    errors
+}
+
+/// Stops a browser still holding a Flatpak or snap profile that the current selection no longer
+/// names. Sign-out deletes those profiles too, and a live holder would keep the session.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn stop_leftover_profile_browsers(account: &Account) -> Vec<String> {
+    use app_base::account_context::TeamsContext;
+    let Some(base) = directories::BaseDirs::new() else {
+        return Vec::new();
+    };
+    let mut folders = browser::flatpak_profile_folders(base.home_dir());
+    folders.extend(browser::snap_profile_folders(base.home_dir()));
+    let platform = browser::Platform::detect();
+    let names = [
+        TeamsContext::Work.firefox_profile_name(),
+        TeamsContext::Personal.firefox_profile_name(),
+        TeamsContext::Work.chrome_profile_name(),
+        TeamsContext::Personal.chrome_profile_name(),
+    ];
+    let mut errors = Vec::new();
+    for folder in folders {
+        for name in names {
+            let path = folder.join(account.scoped(name).into_owned());
+            if !path.is_dir() {
+                continue;
+            }
+            if let Err(error) = browser::stop_browsers_holding(platform, &path.to_string_lossy()) {
+                errors.push(error.to_string());
+            }
         }
     }
     errors

@@ -37,6 +37,7 @@ pub use launch::{
 };
 pub use pipe::PipeConnection;
 pub use pipe_transport::PipeTransport;
+pub use process::stop_browsers_holding;
 pub use session::PersonalSignIn;
 pub use sign_in_choice::{InstalledBrowser, SignInBrowser, automatic_browser, installed_browsers};
 pub use targets::{APPS, App, LoginState, Mode, PERSONAL_APPS, Tab};
