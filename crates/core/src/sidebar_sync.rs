@@ -156,7 +156,18 @@ impl<R: Remote> SyncEngine<R> {
             .filter(|state| state.hidden_at_ms.is_some())
             .map(|state| state.id.clone())
             .collect();
-        let cached_times = self.store.chat_last_message_times(&timed_ids)?;
+        let cached_times = self
+            .store
+            .chat_last_message_times(&timed_ids)
+            .unwrap_or_else(|_| {
+                // Preserve the best-effort per-chat lookup on a bulk read failure.
+                // Explicit server hide flags must still be applied.
+                timed_ids
+                    .iter()
+                    .filter_map(|id| self.store.chat(id).ok().flatten())
+                    .map(|chat| (chat.id, chat.last_message_at))
+                    .collect()
+            });
         let hidden_by_time: Vec<&str> = states
             .iter()
             .filter(|state| {

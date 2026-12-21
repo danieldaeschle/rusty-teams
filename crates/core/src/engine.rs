@@ -869,22 +869,10 @@ impl<R: Remote> SyncEngine<R> {
             let kept = self.store.upsert_older_messages(&records)?;
             records.retain(|record| !kept.contains(&record.message_id));
         } else {
-            // A round can carry a message more than once: the last copy decides.
-            let last_copies: HashMap<&str, &MessageRecord> = records
-                .iter()
-                .map(|record| (record.message_id.as_str(), record))
-                .collect();
-            let to_upsert: Vec<MessageRecord> = records
-                .iter()
-                .filter(|record| {
-                    existing.get(&record.message_id)
-                        != last_copies.get(record.message_id.as_str()).copied()
-                })
-                .cloned()
-                .collect();
-            if !to_upsert.is_empty() {
-                self.store.upsert_messages(&to_upsert)?;
-            }
+            // The Store compares and writes these rows under one transaction. Skipping a
+            // copy that matched the earlier read could miss a concurrent write, and a
+            // later sparse copy must not discard metadata supplied by an earlier one.
+            self.store.upsert_messages(&records)?;
         }
         self.update_chat_preview(&records, fill_unknown)?;
         let mut delta = Delta::default();

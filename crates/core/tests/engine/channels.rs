@@ -345,6 +345,43 @@ async fn channel_delta_picks_up_new_and_edited_posts_and_stores_the_link() {
         Some("delta:2")
     );
 }
+#[tokio::test]
+async fn channel_delta_preserves_metadata_from_a_reply_before_an_unchanged_copy() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    let root = thread(30, 30, 1);
+    let unchanged = root.replies[0].clone();
+    let cached = engine
+        .store()
+        .messages_by_id(CHANNEL, &[unchanged.id.clone()])
+        .unwrap();
+    assert_eq!(cached[&unchanged.id].subject, None);
+    assert_eq!(
+        cached[&unchanged.id].importance,
+        store::MessageImportance::Normal
+    );
+
+    let mut enriched = unchanged.clone();
+    enriched.subject = Some("Important reply".to_owned());
+    enriched.importance = Some("high".to_owned());
+
+    // The delta carries the richer reply, then fetching all replies of its root
+    // appends an otherwise identical copy without these optional properties.
+    *fake.delta_items.lock().unwrap() = vec![root, enriched];
+    *fake.thread_replies.lock().unwrap() = vec![unchanged.clone()];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    let stored = engine
+        .store()
+        .messages_by_id(CHANNEL, &[unchanged.id.clone()])
+        .unwrap();
+    let record = &stored[&unchanged.id];
+    assert_eq!(record.subject.as_deref(), Some("Important reply"));
+    assert_eq!(record.importance, store::MessageImportance::High);
+}
+
 /// Post `id` is created and last changed `id` minutes after this time yesterday.
 fn dated_post(id: u32) -> Message {
     let time = chrono::Utc::now() - Duration::days(1) + Duration::minutes(i64::from(id));
