@@ -88,3 +88,28 @@ async fn marking_unread_drops_the_confirmed_read() {
 
     assert!(stored_unread(&engine));
 }
+
+#[tokio::test]
+async fn a_failed_read_mark_leaves_the_channel_unread() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine
+        .store()
+        .apply_channel_read_states(&[store::ChannelReadState {
+            channel_id: CHANNEL.into(),
+            unread: true,
+            last_message_at: None,
+            read_until: None,
+        }])
+        .unwrap();
+    let unread = || engine.store().channel(CHANNEL).unwrap().unwrap().unread;
+    assert!(unread());
+
+    *fake.read_horizon_fails.lock().unwrap() = true;
+    assert!(engine.mark_read(CHANNEL).await.is_err());
+    assert!(unread());
+
+    *fake.read_horizon_fails.lock().unwrap() = false;
+    engine.mark_read(CHANNEL).await.unwrap();
+    assert!(!unread());
+}

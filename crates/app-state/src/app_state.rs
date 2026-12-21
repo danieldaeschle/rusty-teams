@@ -1916,20 +1916,26 @@ impl AppState {
         }
     }
 
-    /// The server is the source of truth for read state: on a work account a chat or channel
-    /// only shows as read once Teams has the read mark (`mark_read` stores it then). Without a
-    /// working connection nothing is sent; the open conversation is read again when it is back.
+    /// The badge goes at once, as in Teams, but the store keeps the conversation unread until
+    /// Teams has the read mark (`mark_read` stores it then), so a failed one brings the badge
+    /// back. Without a connection nothing is sent; the open conversation is read again when it
+    /// is back.
     fn send_work_read_mark(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        if self.connection != ConnectionState::Online
-            || !self
-                .work_read_marks
-                .begin(conversation_id, std::time::Instant::now())
+        if matches!(
+            self.connection,
+            ConnectionState::Connecting | ConnectionState::NoBrowser
+        ) || !self
+            .work_read_marks
+            .begin(conversation_id, std::time::Instant::now())
         {
             return;
         }
+        self.clear_badges_of_read_marks_on_their_way();
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
         let conversation_id = conversation_id.to_owned();
         let request_id = conversation_id.clone();
         let done = crate::runtime::spawn(async move {
@@ -1946,8 +1952,9 @@ impl AppState {
                 state
                     .work_read_marks
                     .finish(&conversation_id, sent, std::time::Instant::now());
+                state.reload_sidebar(cx);
                 match result {
-                    Ok(Ok(Ok(()))) => state.reload_sidebar(cx),
+                    Ok(Ok(Ok(()))) => {}
                     Ok(Ok(Err(error))) => log::warn!(
                         "read mark not sent, the conversation stays unread: {}",
                         crate::read_receipt::failure_kind(&error)
@@ -1961,6 +1968,20 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    fn clear_badges_of_read_marks_on_their_way(&mut self) {
+        let marks = &self.work_read_marks;
+        for chat in &mut self.sidebar.chats {
+            chat.unread &= !marks.is_on_its_way(&chat.id);
+        }
+        for team in &mut self.sidebar.teams {
+            for channel in &mut team.channels {
+                channel.unread &= !marks.is_on_its_way(&channel.id);
+            }
+            team.mentions
+                .retain(|channel_id, _| !marks.is_on_its_way(channel_id));
+        }
     }
 
     /// Retry receipts that failed while the personal session was unavailable.
@@ -2200,6 +2221,7 @@ impl AppState {
         self.sidebar_load.local_change();
         if let Ok(sidebar) = self.store.sidebar() {
             self.sidebar = sidebar;
+            self.clear_badges_of_read_marks_on_their_way();
             self.apply_bot_titles();
         }
         self.calls_list.invalidate();
@@ -2217,6 +2239,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.sidebar = loaded.sidebar;
+        self.clear_badges_of_read_marks_on_their_way();
         self.apply_bot_titles();
         self.calls_list.invalidate();
         let mut presence_changed = false;
@@ -3208,6 +3231,65 @@ mod tests {
 
         assert!(store.chat("c1").unwrap().unwrap().unread);
         assert!(cx.update(|cx| app.read(cx).sidebar.chats[0].unread));
+    }
+
+    #[gpui_kit::test]
+    fn the_badge_goes_while_the_read_mark_is_on_its_way_and_returns_when_it_fails(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut unread = chat("c1", "First", true);
+        unread.last_message_at = Some(Utc::now());
+        store.upsert_chats(&[unread]).unwrap();
+        store
+            .upsert_teams(&[store::TeamRecord {
+                id: "team".into(),
+                name: "Team".into(),
+            }])
+            .unwrap();
+        store
+            .upsert_channels(&[store::ChannelRecord {
+                id: "channel".into(),
+                team_id: "team".into(),
+                name: "General".into(),
+                membership_type: None,
+                last_message_at: Some(Utc::now()),
+                unread: true,
+            }])
+            .unwrap();
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let badges = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    state.reload_sidebar(cx);
+                    (
+                        state.sidebar.chats[0].unread,
+                        state.sidebar.teams[0].channels[0].unread,
+                    )
+                })
+            })
+        };
+        assert_eq!(badges(cx), (true, true));
+
+        let now = std::time::Instant::now();
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                assert!(state.work_read_marks.begin("c1", now));
+                assert!(state.work_read_marks.begin("channel", now));
+            })
+        });
+        assert_eq!(badges(cx), (false, false));
+        assert!(store.chat("c1").unwrap().unwrap().unread);
+        assert!(store.channel("channel").unwrap().unwrap().unread);
+
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                state.work_read_marks.finish("c1", false, now);
+                state.work_read_marks.finish("channel", false, now);
+            })
+        });
+        assert_eq!(badges(cx), (true, true));
     }
 
     #[gpui_kit::test]

@@ -1652,6 +1652,27 @@ fn a_server_read_mark_replaces_the_local_one() {
 }
 
 #[test]
+fn an_older_server_listing_does_not_replace_a_newer_read_mark() {
+    let store = Store::open_in_memory().unwrap();
+    let mut current = chat("chat-1", "Planning", Some(at(10)));
+    current.preview_at = Some(at(10));
+    current.last_read_at = Some(at(10));
+    current.read_from_server = true;
+    store.upsert_chats(&[current.clone()]).unwrap();
+
+    let mut older = current;
+    older.last_message_at = Some(at(5));
+    older.preview_at = Some(at(5));
+    older.last_read_at = Some(at(2));
+    older.unread = true;
+    store.upsert_chats(&[older]).unwrap();
+
+    let kept = store.chat("chat-1").unwrap().unwrap();
+    assert!(!kept.unread);
+    assert_eq!(kept.last_read_at, Some(at(10)));
+}
+
+#[test]
 fn a_listing_without_a_read_mark_makes_a_locally_read_chat_unread() {
     let store = Store::open_in_memory().unwrap();
     store

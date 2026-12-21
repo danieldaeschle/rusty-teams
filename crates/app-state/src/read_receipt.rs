@@ -40,6 +40,10 @@ impl WorkReadMarks {
         }
     }
 
+    pub(crate) fn is_on_its_way(&self, conversation_id: &str) -> bool {
+        self.in_flight.contains(conversation_id)
+    }
+
     /// A connection that is back may take the read marks that failed without it.
     pub(crate) fn connection_back(&mut self) {
         self.failed_at.clear();
@@ -82,8 +86,10 @@ mod tests {
         let mut marks = WorkReadMarks::default();
         assert!(marks.begin("c1", now));
         assert!(!marks.begin("c1", now));
+        assert!(marks.is_on_its_way("c1"));
         assert!(marks.begin("c2", now));
         marks.finish("c1", true, now);
+        assert!(!marks.is_on_its_way("c1"));
         assert!(marks.begin("c1", now));
     }
 
