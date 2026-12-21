@@ -1664,13 +1664,17 @@ impl AppState {
         &mut self,
         conversation_id: &str,
         target_conversation_id: &str,
+        edge: data::DropEdge,
         folder_id: &str,
         cx: &mut Context<Self>,
     ) {
         if conversation_id == target_conversation_id {
             return;
         }
-        let Some(slot) = self.directory.slot_of(folder_id, target_conversation_id) else {
+        let Some(slot) =
+            self.directory
+                .drop_slot(folder_id, conversation_id, target_conversation_id, edge)
+        else {
             return;
         };
         self.place_chat(conversation_id, Some(folder_id), Some(slot), cx);
