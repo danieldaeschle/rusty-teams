@@ -776,6 +776,59 @@ impl PartFile {
         self.file.write_all(bytes)
     }
 
+    /// Library downloads never offer replacement. Publish without a separate empty
+    /// claim followed by an overwriting rename, and retry only a name collision.
+    /// The tempfile API still works by pathname: this does not protect against
+    /// directory or staging-file swaps, nor guarantee cleanup on every filesystem.
+    pub fn finish_library(self) -> std::io::Result<PathBuf> {
+        let Self {
+            mut file,
+            target,
+            replacement,
+        } = self;
+        if replacement.is_some() {
+            return Err(std::io::Error::other(
+                "library download cannot replace a file",
+            ));
+        }
+        file.flush()?;
+        #[cfg(windows)]
+        let publish_target = {
+            let directory = target_directory(&target).canonicalize()?;
+            if file.path().parent() != Some(directory.as_path()) {
+                return Err(std::io::Error::other("the download folder changed"));
+            }
+            directory.join(target.file_name().unwrap())
+        };
+        #[cfg(not(windows))]
+        let publish_target = &target;
+        let file_name = publish_target
+            .file_name()
+            .and_then(OsStr::to_str)
+            .ok_or_else(|| std::io::Error::other("invalid library file name"))?;
+        for number in 0..10_000 {
+            // Apply the original library name budget to every candidate, including zero.
+            let numbered = numbered_name(file_name, number);
+            let candidate = publish_target.with_file_name(&numbered);
+            // Skip existing directories, which some filesystems report as access denied.
+            // This is advisory only: publication must still refuse late collisions.
+            match std::fs::symlink_metadata(&candidate) {
+                Ok(metadata) if metadata.is_dir() => continue,
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            match file.persist_noclobber(&candidate) {
+                Ok(_) => return Ok(target.with_file_name(numbered)),
+                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    file = error.file;
+                }
+                Err(error) => return Err(error.error),
+            }
+        }
+        Err(std::io::Error::other("no free file name"))
+    }
+
     /// Returns the path actually written. A target that did not exist at `create_at` is claimed
     /// with create_new, so a download that finished first is never overwritten: this one moves
     /// to the next numbered name.
@@ -845,6 +898,13 @@ pub fn write_demo_file(
     let mut part = PartFile::create_at(target, replacement)?;
     part.write(DEMO_CONTENT)?;
     part.finish()
+}
+
+/// The fictional library download uses the same no-replacement publication path.
+pub fn write_library_demo_file(target: &Path) -> std::io::Result<PathBuf> {
+    let mut part = PartFile::create_at(target, None)?;
+    part.write(DEMO_CONTENT)?;
+    part.finish_library()
 }
 
 #[cfg(test)]
@@ -1325,6 +1385,97 @@ mod tests {
         assert_eq!(std::fs::read(&numbered).unwrap(), b"second");
         assert_eq!(std::fs::read(&theirs).unwrap(), b"mine");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn library_download_never_overwrites_a_late_destination() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        let numbered = directory.path().join("a (1).txt");
+        let next = directory.path().join("a (2).txt");
+        let theirs = directory.path().join("a.txt.part");
+        let mut part = PartFile::create_at(&target, None).unwrap();
+        part.write(b"download").unwrap();
+        // Both candidate names were free when staging began.
+        std::fs::write(&target, b"").unwrap();
+        std::fs::write(&numbered, b"existing").unwrap();
+        std::fs::write(&theirs, b"untouched").unwrap();
+        assert_eq!(part.finish_library().unwrap(), next);
+        assert_eq!(std::fs::read(&target).unwrap(), b"");
+        assert_eq!(std::fs::read(&numbered).unwrap(), b"existing");
+        assert_eq!(std::fs::read(&next).unwrap(), b"download");
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"untouched");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 4);
+    }
+
+    #[test]
+    fn library_download_two_staged_files_keep_both() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        let mut first = PartFile::create_at(&target, None).unwrap();
+        let mut second = PartFile::create_at(&target, None).unwrap();
+        first.write(b"first").unwrap();
+        second.write(b"second").unwrap();
+        assert_eq!(first.finish_library().unwrap(), target);
+        let numbered = directory.path().join("a (1).txt");
+        assert_eq!(second.finish_library().unwrap(), numbered);
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        assert_eq!(std::fs::read(&numbered).unwrap(), b"second");
+        assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[test]
+    fn library_download_bounds_long_unicode_names_and_numbered_alternatives() {
+        let directory = tempfile::tempdir().unwrap();
+        let name = format!("{}.pdf", "é".repeat(300));
+        let target = directory.path().join(&name);
+        let mut first = PartFile::create_at(&target, None).unwrap();
+        let mut second = PartFile::create_at(&target, None).unwrap();
+        first.write(b"first").unwrap();
+        second.write(b"second").unwrap();
+        let saved = first.finish_library().unwrap();
+        let numbered = second.finish_library().unwrap();
+        assert_eq!(saved, directory.path().join(numbered_name(&name, 0)));
+        assert_eq!(numbered, directory.path().join(numbered_name(&name, 1)));
+        assert_ne!(saved, numbered);
+        for path in [&saved, &numbered] {
+            let leaf = path.file_name().unwrap().to_str().unwrap();
+            assert!(leaf.ends_with(".pdf"));
+            #[cfg(unix)]
+            assert!(leaf.len() <= 255);
+            #[cfg(windows)]
+            assert!(leaf.encode_utf16().count() <= 255);
+        }
+        assert_eq!(std::fs::read(&saved).unwrap(), b"first");
+        assert_eq!(std::fs::read(&numbered).unwrap(), b"second");
+        assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[test]
+    fn library_download_skips_an_existing_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::create_dir(&target).unwrap();
+        let mut part = PartFile::create_at(&target, None).unwrap();
+        part.write(b"new").unwrap();
+        let numbered = directory.path().join("a (1).txt");
+        assert_eq!(part.finish_library().unwrap(), numbered);
+        assert!(target.is_dir());
+        assert_eq!(std::fs::read(&numbered).unwrap(), b"new");
+        assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[test]
+    fn library_download_rejects_replacement_confirmation() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::write(&target, b"old").unwrap();
+        let confirmed = Replacement::confirm(&target).unwrap();
+        let mut part = PartFile::create_at(&target, Some(confirmed)).unwrap();
+        part.write(b"new").unwrap();
+        assert!(part.finish_library().is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     #[test]

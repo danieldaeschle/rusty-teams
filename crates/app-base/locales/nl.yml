@@ -835,6 +835,38 @@ regional:
     se: Zweden
     us: Verenigde Staten
 shared_tab:
+  upload_files: "Bestanden uploaden"
+  upload_folder: "Map uploaden"
+  upload_remaining: "Overdracht voorbereiden — %{count} resterend"
+  upload_progress: "Uploaden: %{percent}% · %{sent} / %{total} · %{speed}/s · %{count} resterend"
+  upload_tree_failed: "De map of het bestand kan niet veilig worden gelezen, of de structuur is te groot."
+  upload_missing: "Geen bestand ‘%{name}’ gevonden. Een nieuwe upload starten?"
+  batch_result: "Upload voltooid: %{failed} mislukt, %{skipped} overgeslagen."
+  move_to: "Verplaatsen naar"
+  copy_to: "Kopiëren naar"
+  move_here: "Hierheen verplaatsen"
+  copy_here: "Hierheen kopiëren"
+  destination_channel: "Dit kanaal"
+  destination_onedrive: "Mijn OneDrive"
+  destination_loading: "Mappen laden…"
+  destination_empty: "Geen submappen"
+  transfer_progress: "Items overbrengen…"
+  transfer_result: "Overgebracht: %{done}; mislukt of onbevestigd: %{failed}"
+  download_progress: "Items downloaden…"
+  download_result: "Gedownload: %{done}; mislukt: %{failed}"
+  rename: "Naam wijzigen"
+  refresh: "Vernieuwen"
+  delete_one: "‘%{name}’ verwijderen? Het item en de mapinhoud gaan naar de prullenbak."
+  delete_many: "%{count} items verwijderen? De items en mapinhoud gaan naar de prullenbak."
+  delete_failed: "%{count} items konden niet worden verwijderd. Vernieuw en controleer je machtigingen."
+  change_failed: "De bibliotheekwijziging kon niet worden voltooid."
+  replace: "Vervangen"
+  keep_both: "Beide behouden"
+  upload_conflict: "‘%{name}’ bestaat al in deze map. Kies een actie."
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+errors:
+  graph:
+    library_conflict_changed: "het bestaande bestand is gewijzigd; kies opnieuw"
+    library_operation: "bibliotheekbewerking mislukt: %{error}"

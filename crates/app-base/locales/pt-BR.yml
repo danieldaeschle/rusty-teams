@@ -866,6 +866,38 @@ text_viewer:
   cant_preview: Não é possível visualizar este arquivo.
   failed: "Não foi possível carregar o arquivo: %{detail}"
 shared_tab:
+  upload_files: "Carregar arquivos"
+  upload_folder: "Carregar pasta"
+  upload_remaining: "Preparando transferência — %{count} restantes"
+  upload_progress: "Carregando: %{percent}% · %{sent} / %{total} · %{speed}/s · %{count} restantes"
+  upload_tree_failed: "Não foi possível ler a pasta ou o arquivo com segurança, ou a estrutura é muito grande."
+  upload_missing: "Nenhum arquivo “%{name}” encontrado. Iniciar um novo carregamento?"
+  batch_result: "Carregamento concluído: %{failed} falhas, %{skipped} ignorados."
+  move_to: "Mover para"
+  copy_to: "Copiar para"
+  move_here: "Mover aqui"
+  copy_here: "Copiar aqui"
+  destination_channel: "Este canal"
+  destination_onedrive: "Meu OneDrive"
+  destination_loading: "Carregando pastas…"
+  destination_empty: "Nenhuma subpasta"
+  transfer_progress: "Transferindo itens…"
+  transfer_result: "Transferidos: %{done}; falhas ou não confirmados: %{failed}"
+  download_progress: "Baixando itens…"
+  download_result: "Baixados: %{done}; falhas: %{failed}"
+  rename: "Renomear"
+  refresh: "Atualizar"
+  delete_one: "Excluir “%{name}”? O item e o conteúdo da pasta serão movidos para a lixeira."
+  delete_many: "Excluir %{count} itens? Os itens e o conteúdo das pastas serão movidos para a lixeira."
+  delete_failed: "Não foi possível excluir %{count} itens. Atualize e verifique suas permissões."
+  change_failed: "Não foi possível concluir a alteração na biblioteca."
+  replace: "Substituir"
+  keep_both: "Manter ambos"
+  upload_conflict: "“%{name}” já existe nesta pasta. Escolha uma ação."
   copy_links: "Copiar links (%{count})"
 attachments:
   files_external: Não é possível enviar arquivos em chats com pessoas de fora da sua organização.
+errors:
+  graph:
+    library_conflict_changed: "o arquivo existente foi alterado; escolha novamente"
+    library_operation: "falha na operação da biblioteca: %{error}"

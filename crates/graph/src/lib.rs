@@ -23,7 +23,9 @@ pub use files::{
     UploadDestination, UploadedFile, chunk_range_at, chunk_ranges, download_ranges, etag_guid,
     next_expected_start, percent_done, share_id,
 };
-pub use library::DriveEntry;
+pub use library::{
+    DriveEntry, LibraryConflict, LibraryTransfer, LibraryUpload, LibraryUploadEvent,
+};
 pub use mailbox::{
     MailboxWorkingHours, OutlookCategory, parse_master_categories, parse_working_hours,
     working_hours_body,

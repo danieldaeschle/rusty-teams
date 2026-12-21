@@ -56,6 +56,18 @@ pub fn is_trusted_https_url(raw: &str, rules: &[HostRule]) -> bool {
     trusted_https_url(raw, rules).is_some()
 }
 
+/// Graph's async driveItem copy returns a service-issued monitor URL. Poll it anonymously;
+/// keep this allowlist separate from the hosts permitted to carry credentials.
+pub fn copy_monitor_url(raw: &str) -> Option<Url> {
+    const COPY_MONITOR_HOSTS: [HostRule; 4] = [
+        HostRule::Domain("sharepoint.com"),
+        HostRule::Domain("onedrive.com"),
+        HostRule::Domain("microsoft.com"),
+        HostRule::Domain("1drv.com"),
+    ];
+    trusted_https_url(raw, &COPY_MONITOR_HOSTS)
+}
+
 pub fn may_carry_credentials(raw: &str) -> bool {
     is_trusted_https_url(raw, &MICROSOFT_HOSTS) || is_websocket_to(raw, &MICROSOFT_HOSTS)
 }
@@ -173,6 +185,29 @@ mod tests {
             "https://graph.microsoft.com/v1.0/me",
         ] {
             assert!(!redirect_may_carry_credentials(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn copy_monitor_requires_an_allowed_https_host() {
+        for raw in [
+            "https://contoso.sharepoint.com/_api/v2.0/monitor/demo",
+            "https://api.onedrive.com/monitor/demo",
+            "https://graph.microsoft.com/v1.0/monitor/demo",
+            "https://example.1drv.com/monitor/demo",
+        ] {
+            assert_eq!(copy_monitor_url(raw).unwrap().as_str(), raw);
+        }
+        for raw in [
+            "https://sharepoint.com.evil.example/monitor/demo",
+            "https://evilsharepoint.com/monitor/demo",
+            "https://user@contoso.sharepoint.com/monitor/demo",
+            "https://contoso.sharepoint.com:8443/monitor/demo",
+            "http://contoso.sharepoint.com/monitor/demo",
+            "https://teams.cloud.microsoft/monitor/demo",
+            "https://evil.example/monitor/demo",
+        ] {
+            assert!(copy_monitor_url(raw).is_none(), "{raw}");
         }
     }
 

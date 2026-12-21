@@ -2143,7 +2143,13 @@ impl Render for ConversationView {
             .current
             .as_ref()
             .is_some_and(|current| current.sync.failed);
-        if let Some(notice) = &self.notice {
+        for (notice, retry) in [
+            (self.notice.as_ref(), sync_failed),
+            (self.library_notice(), false),
+        ] {
+            let Some(notice) = notice else {
+                continue;
+            };
             root = root.child(
                 h_flex()
                     .px(px(20.))
@@ -2154,7 +2160,7 @@ impl Render for ConversationView {
                     .bg(theme::amber().opacity(0.15))
                     .text_color(theme::amber())
                     .child(div().flex_1().min_w_0().child(notice.clone()))
-                    .when(sync_failed, |bar| {
+                    .when(retry, |bar| {
                         bar.child(
                             Button::new("retry-fetch")
                                 .ghost()

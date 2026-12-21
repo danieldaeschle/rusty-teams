@@ -2558,6 +2558,34 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  upload_files: "Dosyaları karşıya yükle"
+  upload_folder: "Klasör yükle"
+  upload_remaining: "Aktarım hazırlanıyor — %{count} kaldı"
+  upload_progress: "Yükleniyor: %{percent}% · %{sent} / %{total} · %{speed}/sn · %{count} kaldı"
+  upload_tree_failed: "Klasör veya dosya güvenli şekilde okunamadı ya da yapı çok büyük."
+  upload_missing: "“%{name}” adlı dosya bulunamadı. Yeni yükleme başlatılsın mı?"
+  batch_result: "Yükleme tamamlandı: %{failed} başarısız, %{skipped} atlandı."
+  move_to: "Taşı"
+  copy_to: "Şuraya kopyala"
+  move_here: "Buraya taşı"
+  copy_here: "Buraya kopyala"
+  destination_channel: "Bu kanal"
+  destination_onedrive: "OneDrive'ım"
+  destination_loading: "Klasörler yükleniyor…"
+  destination_empty: "Alt klasör yok"
+  transfer_progress: "Öğeler aktarılıyor…"
+  transfer_result: "Aktarılan: %{done}; başarısız veya doğrulanmamış: %{failed}"
+  download_progress: "Öğeler indiriliyor…"
+  download_result: "İndirilen: %{done}; başarısız: %{failed}"
+  rename: "Yeniden adlandır"
+  refresh: "Yenile"
+  delete_one: "“%{name}” silinsin mi? Öğe ve klasör içeriği geri dönüşüm kutusuna taşınacak."
+  delete_many: "%{count} öğe silinsin mi? Öğeler ve klasör içerikleri geri dönüşüm kutusuna taşınacak."
+  delete_failed: "%{count} öğe silinemedi. Yenileyin ve izinlerinizi kontrol edin."
+  change_failed: "Kitaplık değişikliği tamamlanamadı."
+  replace: "Değiştir"
+  keep_both: "İkisini de sakla"
+  upload_conflict: "“%{name}” bu klasörde zaten var. Bir işlem seçin."
   copy_links: "Bağlantıları kopyala (%{count})"
   create_hint: Oluşturmak için Enter, iptal için Esc
   empty_library: Henüz dosya yok. Dosyaları buraya yükleyin veya bırakın.
@@ -2706,6 +2734,8 @@ errors:
     decode: "ikili yanıt çözümlenemiyor: %{error}"
     not_a_member: bu sohbetin üyesi değilsiniz
     empty_upload: boş bir dosya yüklenemez
+    library_conflict_changed: "mevcut dosya değiştirildi; yeniden seçim yapın"
+    library_operation: "kitaplık işlemi başarısız oldu: %{error}"
     upload: "karşıya yükleme başarısız oldu: %{error}"
     members_not_loaded: Sohbet üyeleri henüz yüklenmedi.
     sharing_denied: "paylaşım reddedildi: %{error}"

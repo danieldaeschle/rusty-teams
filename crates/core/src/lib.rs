@@ -170,11 +170,13 @@ pub use forwarded::{
     ForwardInfo, ForwardState, forwarded_texts, forwards, is_forwarded,
 };
 pub use graph::{
-    CloudFile, DriveEntry, DriveFolder, FileReference, HostedImage, KeptAttachment, MentionTarget,
+    CloudFile, DriveEntry, DriveFolder, FileReference, HostedImage, KeptAttachment,
+    LibraryConflict, LibraryTransfer, LibraryUpload, LibraryUploadEvent, MentionTarget,
     MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
 };
 pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
+pub use library::{is_library_upload_conflict, is_library_upload_missing, library_error_status};
 pub use links::{LinkPreview, first_public_link, is_public_link, link_preview, public_links};
 pub use mapping::{chat_record, message_record};
 pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_text_to_html};
