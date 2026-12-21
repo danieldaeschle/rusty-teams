@@ -5,6 +5,8 @@
 //! without these cookies the user would sign in a second time. The profiles stay separate: only
 //! the live-session cookies move, and session cookies get an expiry so they survive the relaunch.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value, json};
 
 use crate::personal_account::personal_accounts_match;
@@ -98,6 +100,72 @@ fn kept_expiry(cookie: &Value, now_secs: u64, fallback: u64) -> u64 {
     }
 }
 
+fn cookie_key(cookie: &Value) -> Option<(String, String, String)> {
+    Some((
+        cookie["name"].as_str()?.to_owned(),
+        cookie["domain"].as_str()?.to_ascii_lowercase(),
+        cookie["path"].as_str().unwrap_or("/").to_owned(),
+    ))
+}
+
+fn expired_cookie_param(cookie: &Value) -> Option<Value> {
+    let domain = cookie["domain"].as_str()?;
+    let path = cookie["path"].as_str().unwrap_or("/");
+    let mut param = Map::new();
+    param.insert("name".into(), cookie.get("name")?.clone());
+    param.insert("value".into(), json!(""));
+    param.insert("path".into(), json!(path));
+    param.insert("expires".into(), json!(0));
+    if domain.starts_with('.') {
+        param.insert("domain".into(), Value::String(domain.to_owned()));
+    } else {
+        param.insert(
+            "url".into(),
+            Value::String(format!("https://{domain}{path}")),
+        );
+    }
+    Some(Value::Object(param))
+}
+
+/// `Storage.setCookies` parameters that put a personal profile back after a failed carry.
+/// Snapshot cookies are written again, and Teams Free cookies the copy added are expired.
+/// Other profile cookies stay untouched.
+pub fn cookies_restored_after_failed_carry(
+    before: &Value,
+    after: &Value,
+    now_secs: u64,
+) -> Option<Value> {
+    let before_cookies = before["cookies"].as_array()?;
+    let after_cookies = after["cookies"].as_array().cloned().unwrap_or_default();
+    let before_keys: HashSet<_> = before_cookies.iter().filter_map(cookie_key).collect();
+    let mut cookies = Vec::new();
+    for cookie in before_cookies {
+        if cookie_host(cookie).is_some_and(personal_session_host)
+            && let Some(param) = cookie_param(
+                cookie,
+                now_secs,
+                now_secs.saturating_add(SESSION_LIFETIME_SECS),
+            )
+        {
+            cookies.push(param);
+        }
+    }
+    for cookie in &after_cookies {
+        let Some(key) = cookie_key(cookie) else {
+            continue;
+        };
+        if before_keys.contains(&key) {
+            continue;
+        }
+        if cookie_host(cookie).is_some_and(personal_session_host)
+            && let Some(param) = expired_cookie_param(cookie)
+        {
+            cookies.push(param);
+        }
+    }
+    (!cookies.is_empty()).then(|| json!({ "cookies": cookies }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +230,31 @@ mod tests {
         ));
         assert!(!carry_session_for_account(Some("ada@example.test"), None));
         assert!(!carry_session_for_account(None, Some("ada@example.test")));
+    }
+
+    #[test]
+    fn a_failed_carry_restores_the_previous_live_cookies() {
+        let before = json!({"cookies": [
+            {"name": "MSPAuth", "value": "old", "domain": ".live.com", "path": "/",
+             "expires": -1, "httpOnly": true, "secure": true}
+        ]});
+        let after = json!({"cookies": [
+            {"name": "MSPAuth", "value": "new", "domain": ".live.com", "path": "/",
+             "expires": NOW + 60, "httpOnly": true, "secure": true},
+            {"name": "esctx", "value": "ctx", "domain": "login.microsoftonline.com", "path": "/",
+             "expires": NOW + 60, "httpOnly": true, "secure": true},
+            {"name": "theme", "value": "dark", "domain": "teams.live.com", "path": "/",
+             "expires": NOW + 60}
+        ]});
+        let params = cookies_restored_after_failed_carry(&before, &after, NOW).unwrap();
+        let cookies = params["cookies"].as_array().unwrap();
+        assert_eq!(cookies.len(), 3);
+        assert_eq!(cookies[0]["name"], "MSPAuth");
+        assert_eq!(cookies[0]["value"], "old");
+        assert_eq!(cookies[0]["expires"], NOW + SESSION_LIFETIME_SECS);
+        assert_eq!(cookies[1]["name"], "esctx");
+        assert_eq!(cookies[1]["expires"], 0);
+        assert_eq!(cookies[2]["name"], "theme");
+        assert_eq!(cookies[2]["expires"], 0);
     }
 }

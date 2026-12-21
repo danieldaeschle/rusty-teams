@@ -19,6 +19,9 @@ use crate::transport::{CdpTransport, Transport};
 use crate::trusted_url::may_carry_credentials;
 
 pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:9222";
+/// Detail of the [`Error::LoginRequired`] a revoked personal session returns.
+pub const PERSONAL_SESSION_WITHDRAWN: &str =
+    "the personal session no longer matches the expected account";
 pub const UNSEAL_SCRIPT: &str = include_str!("../assets/unseal.js");
 /// Page function: true when Teams web asks the active account to sign in again.
 pub const ASKS_FOR_SIGN_IN_SCRIPT: &str = include_str!("../assets/asks_for_sign_in.js");
@@ -153,9 +156,7 @@ impl Session {
 
     pub(crate) fn ensure_live(&self) -> Result<()> {
         if self.is_revoked() {
-            Err(Error::LoginRequired(
-                "the personal session no longer matches the expected account".into(),
-            ))
+            Err(Error::LoginRequired(PERSONAL_SESSION_WITHDRAWN.into()))
         } else {
             Ok(())
         }
@@ -718,12 +719,15 @@ impl Session {
         has_write: bool,
     ) -> Result<Option<Value>> {
         let mut slot = self.tabs[&app].lock().await;
+        // Recheck after the queue wait: a revoke can land while this call is blocked.
+        self.ensure_live()?;
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
                 return Ok(None);
             };
             *slot = Some(control);
         }
+        self.ensure_live()?;
         let control = slot.as_ref().expect("connection set above");
         let outcome = control
             .evaluate_request(expression, self.config.evaluate_timeout + extra, has_write)

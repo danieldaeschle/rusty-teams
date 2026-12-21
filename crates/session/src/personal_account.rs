@@ -65,7 +65,8 @@ pub const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
     ? accounts.find((entry) => entry.home === home)
     : (accounts.length === 1 ? accounts[0] : null);
   if (accounts.length > 1 && !named) return {ready: false, account: null};
-  const ready = tokens.some((tokenHome) => !home || !tokenHome || tokenHome === home);
+  // A token without a home account id does not prove the named account is ready.
+  const ready = tokens.some((tokenHome) => (home ? tokenHome === home : !tokenHome));
   return {ready, account: named ? named.name : null};
 })()"#;
 
@@ -386,6 +387,34 @@ mod tests {
                 ready: false,
                 account: None
             }
+        );
+
+        // No active-account record, one named account, and a fresh token with no home id.
+        let unkeyed = report(&format!(
+            r#"[
+              ["token", {}],
+              ["account-a", {}]
+            ]"#,
+            serde_json::to_string(&serde_json::json!({
+                "credentialType": "AccessToken",
+                "tokenType": "Bearer",
+                "secret": "t",
+                "expiresOn": fresh,
+                "target": "https://auth.fl.teams.microsoft.com"
+            }))
+            .unwrap(),
+            serde_json::to_string(&account("ada@example.test", "home-a")).unwrap(),
+        ));
+        assert_eq!(
+            unkeyed,
+            PersonalSignIn {
+                ready: false,
+                account: Some("ada@example.test".into())
+            }
+        );
+        assert_eq!(
+            check_personal_account(Some("ada@example.test"), &unkeyed),
+            PersonalAccountCheck::Unverified
         );
     }
 }

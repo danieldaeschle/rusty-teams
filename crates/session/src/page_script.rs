@@ -199,6 +199,41 @@ mod tests {
         assert!(matches!(outcome, Err(Error::NoAppTab)), "{outcome:?}");
     }
 
+    #[tokio::test]
+    async fn a_revoked_session_does_not_dispatch_queued_page_work() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let first = {
+            let session = session.clone();
+            tokio::spawn(async move { session.run_page_script(App::Teams, "", &json!({})).await })
+        };
+        let started = tokio::time::Instant::now();
+        while tab.expressions().is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "the first page script never reached the tab"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let second = {
+            let session = session.clone();
+            tokio::spawn(async move { session.run_page_script(App::Teams, "", &json!({})).await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        session.revoke();
+        tab.push(json!({}));
+        let first = first.await.unwrap();
+        let second = second.await.unwrap();
+        assert!(first.is_ok(), "{first:?}");
+        assert!(
+            matches!(&second, Err(Error::LoginRequired(detail)) if detail == crate::PERSONAL_SESSION_WITHDRAWN),
+            "{second:?}"
+        );
+        assert_eq!(tab.expressions().len(), 1);
+    }
+
     #[test]
     fn acquirer_script_returns_the_acquire_function_before_any_request_runs() {
         let script = token_acquirer_script();

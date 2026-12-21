@@ -1040,14 +1040,15 @@ fn right_click_drops_quote(quoted: Option<&str>, editing: bool, clicked: &str) -
 
 type SendResult = Result<teams_core::Result<Delivered>, tokio::sync::oneshot::error::RecvError>;
 
-/// A withdrawn personal session fails the page fetch with LoginRequired. Leave the row Sending so
-/// the next verified session resends it instead of parking it as Failed.
+/// A withdrawn personal session fails the page fetch with its revoke detail. Leave the row
+/// Sending so the next verified session resends it. Other LoginRequired errors, including a
+/// work-account grant or sign-in failure, still fail the row.
 fn send_left_queued(result: &SendResult) -> bool {
     matches!(
         result,
         Ok(Err(teams_core::Error::Graph(graph::Error::Session(
-            session::Error::LoginRequired(_)
-        ))))
+            session::Error::LoginRequired(detail)
+        )))) if detail == session::PERSONAL_SESSION_WITHDRAWN
     )
 }
 
@@ -1244,6 +1245,7 @@ mod tests {
         store.put_outbox(&row("sent")).unwrap();
         store.put_outbox(&row("refused")).unwrap();
         store.put_outbox(&row("withdrawn")).unwrap();
+        store.put_outbox(&row("work-login")).unwrap();
         let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
         let delivered = Ok(Ok(Delivered::Complete { message_id: None }));
         settle_outbox_row(&app, "sent", "19:chat".to_owned(), delivered, cx);
@@ -1255,11 +1257,21 @@ mod tests {
             ),
         ))));
         settle_outbox_row(&app, "withdrawn", "19:chat".to_owned(), withdrawn, cx);
+        let work_login = Ok(Err(teams_core::Error::Graph(graph::Error::Session(
+            session::Error::LoginRequired(
+                "the Teams web app is not granted https://graph.microsoft.com/User.Read".into(),
+            ),
+        ))));
+        settle_outbox_row(&app, "work-login", "19:chat".to_owned(), work_login, cx);
         let left = store.outbox_for_conversation("19:chat").unwrap();
-        assert_eq!(left.len(), 2);
+        assert_eq!(left.len(), 3);
         assert!(
             left.iter()
                 .any(|row| { row.id == "refused" && row.state == OutboxState::Failed })
+        );
+        assert!(
+            left.iter()
+                .any(|row| { row.id == "work-login" && row.state == OutboxState::Failed })
         );
         assert!(
             left.iter()

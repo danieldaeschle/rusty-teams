@@ -625,13 +625,14 @@ impl AppState {
                 });
             }
         });
-        self.watch_outbox_resend(finished_conversations, cx);
+        self.watch_outbox_resend(finished_conversations, None, cx);
     }
 
     /// Personal path (ADR 0031): no Engine/SyncEngine, sends through the page-fetch session. Read
     /// off the UI thread with the same cutoff as the engine path.
     fn resend_outbox_via_personal(&mut self, session: session::Session, cx: &mut Context<Self>) {
         self.outbox_resending = true;
+        let pass_session = session.clone();
         let store = self.store.clone();
         let cutoff = resend_cutoff(Utc::now());
         let display_name = {
@@ -666,13 +667,17 @@ impl AppState {
                 });
             }
         });
-        self.watch_outbox_resend(finished_conversations, cx);
+        self.watch_outbox_resend(finished_conversations, Some(pass_session), cx);
     }
 
     /// Refreshes each conversation as its rows finish; the resend ends when every sender is done.
+    /// A personal pass that skipped a withdrawn session starts again when a live successor is
+    /// already connected: that successor's `PersonalSession` event arrived while this pass held
+    /// `outbox_resending`.
     fn watch_outbox_resend(
         &self,
         mut finished_conversations: tokio::sync::mpsc::UnboundedReceiver<String>,
+        withdrawn: Option<session::Session>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
@@ -680,8 +685,18 @@ impl AppState {
                 this.update(cx, |state, cx| state.outbox_changed(conversation_id, cx))
                     .ok();
             }
-            this.update(cx, |state, _| state.outbox_resending = false)
-                .ok();
+            this.update(cx, |state, cx| {
+                state.outbox_resending = false;
+                if withdrawn.as_ref().is_some_and(session::Session::is_revoked)
+                    && state
+                        .personal_session
+                        .as_ref()
+                        .is_some_and(|session| !session.is_revoked())
+                {
+                    state.resend_outbox(cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }

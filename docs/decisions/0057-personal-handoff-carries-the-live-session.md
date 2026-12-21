@@ -17,7 +17,7 @@ Options: start every `Unknown` address on the personal path; copy the whole work
 - Keep `Unknown` on the work path. A later work sign-in still belongs there.
 - Keep the work and personal browser profiles separate. Do not copy either profile directory.
 - Before the personal relaunch, read the work browser's cookies, keep the `live.com` and `login.microsoftonline.com` session, and write those cookies into the personal profile. Copy only while the work Teams Free page still names the account saved at the handoff. Session cookies get an expiry so they survive that restart. The cookies stay in the two browser profiles. Rust still does not hold consumer tokens (ADR 0031 decision 6).
-- If the copy fails, drop the personal profile cookies that were written and the personal start asks for sign-in as before.
+- If the copy fails, put the personal profile cookies back to the snapshot taken before the write. A profile this copy created is dropped only when that restore cannot run. The personal start then asks for sign-in as before.
 
 ## Consequences
 

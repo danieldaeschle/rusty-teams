@@ -138,9 +138,10 @@ impl AccountContext {
     }
 
     pub fn load(path: &Path) -> AccountContext {
-        std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        recover_interrupted_save(path);
+        read_context(path)
+            .or_else(|| read_context(&path.with_extension("json.tmp")))
+            .or_else(|| read_context(&path.with_extension("json.bak")))
             .unwrap_or_default()
     }
 
@@ -407,8 +408,34 @@ pub fn load_or_assume_work_for_external_endpoint(account: &Account) -> AccountCo
     }
 }
 
+fn read_context(path: &Path) -> Option<AccountContext> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn recover_interrupted_save(path: &Path) {
+    if path.is_file() {
+        return;
+    }
+    // A Windows replace moves the live file aside before the new one lands. If that stops
+    // halfway, the next start would otherwise read a missing file as the default Work context.
+    for candidate in [
+        path.with_extension("json.tmp"),
+        path.with_extension("json.bak"),
+    ] {
+        if read_context(&candidate).is_none() {
+            continue;
+        }
+        let _ = std::fs::rename(&candidate, path);
+        return;
+    }
+}
+
 fn load_or_assume_work_in(context_path: &Path) -> AccountContext {
-    if context_path.is_file() {
+    if context_path.is_file()
+        || context_path.with_extension("json.tmp").is_file()
+        || context_path.with_extension("json.bak").is_file()
+    {
         AccountContext::load(context_path)
     } else {
         AccountContext::default()
@@ -420,7 +447,10 @@ fn load_or_detect_existing_in(
     profile_root: Option<&Path>,
     account: Option<&str>,
 ) -> Option<AccountContext> {
-    if context_path.is_file() {
+    if context_path.is_file()
+        || context_path.with_extension("json.tmp").is_file()
+        || context_path.with_extension("json.bak").is_file()
+    {
         return Some(AccountContext::load(context_path));
     }
     if skip_profile_detection_marker(context_path).is_file() {
@@ -724,6 +754,26 @@ mod tests {
         assert_eq!(
             saved.personal_account.as_deref(),
             Some("ada@contoso.example")
+        );
+    }
+
+    #[test]
+    fn an_interrupted_replace_keeps_the_saved_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join(CONTEXT_FILE);
+        let previous = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: String::new(),
+            personal_account: Some("ada@example.test".to_owned()),
+        };
+        previous.save(&context_path).unwrap();
+        std::fs::rename(&context_path, context_path.with_extension("json.bak")).unwrap();
+
+        assert_eq!(AccountContext::load(&context_path), previous);
+        assert!(context_path.is_file());
+        assert_eq!(
+            load_or_detect_existing_in(&context_path, None, None),
+            Some(previous)
         );
     }
 }
