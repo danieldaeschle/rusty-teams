@@ -358,36 +358,40 @@ pub(crate) fn coefficients(
     width: usize,
     height: usize,
 ) -> Coefficients {
-    let len = person.len();
+    let length = person.len();
     let mut scratch = BoxScratch::default();
-    let mut product = vec![0f32; len];
-    let mut mean_into = |values: &[f32], out: &mut [f32]| {
-        box_filter_into(values, out, &mut scratch, width, height, FILTER_RADIUS);
+    let mut product = vec![0f32; length];
+    let mut mean_into = |values: &[f32], output: &mut [f32]| {
+        box_filter_into(values, output, &mut scratch, width, height, FILTER_RADIUS);
     };
-    let mut mean_guide: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; len]);
+    let mut mean_guide: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
     for channel in 0..CHANNELS {
         mean_into(&guide[channel], &mut mean_guide[channel]);
     }
-    let mut mean_person = vec![0f32; len];
+    let mut mean_person = vec![0f32; length];
     mean_into(person, &mut mean_person);
-    let mut mean_product: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; len]);
+    let mut mean_product: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
     for channel in 0..CHANNELS {
-        for ((dst, &g), &p) in product.iter_mut().zip(&guide[channel]).zip(person) {
-            *dst = g * p;
+        for ((destination, &guide_value), &person_value) in
+            product.iter_mut().zip(&guide[channel]).zip(person)
+        {
+            *destination = guide_value * person_value;
         }
         mean_into(&product, &mut mean_product[channel]);
     }
     let pairs = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)];
-    let mut mean_pair: [Vec<f32>; 6] = std::array::from_fn(|_| vec![0f32; len]);
+    let mut mean_pair: [Vec<f32>; 6] = std::array::from_fn(|_| vec![0f32; length]);
     for (pair_index, &(first, second)) in pairs.iter().enumerate() {
-        for ((dst, &a), &b) in product.iter_mut().zip(&guide[first]).zip(&guide[second]) {
-            *dst = a * b;
+        for ((destination, &first_value), &second_value) in
+            product.iter_mut().zip(&guide[first]).zip(&guide[second])
+        {
+            *destination = first_value * second_value;
         }
         mean_into(&product, &mut mean_pair[pair_index]);
     }
-    let mut slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; len]);
-    let mut offset = vec![0f32; len];
-    for index in 0..len {
+    let mut slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
+    let mut offset = vec![0f32; length];
+    for index in 0..length {
         let mut covariance = [[0f32; CHANNELS]; CHANNELS];
         for (&(first, second), pair) in pairs.iter().zip(&mean_pair) {
             let value = pair[index] - mean_guide[first][index] * mean_guide[second][index]
@@ -407,11 +411,11 @@ pub(crate) fn coefficients(
             slope[channel][index] = solution[channel];
         }
     }
-    let mut smooth_slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; len]);
+    let mut smooth_slope: [Vec<f32>; CHANNELS] = std::array::from_fn(|_| vec![0f32; length]);
     for channel in 0..CHANNELS {
         mean_into(&slope[channel], &mut smooth_slope[channel]);
     }
-    let mut smooth_offset = vec![0f32; len];
+    let mut smooth_offset = vec![0f32; length];
     mean_into(&offset, &mut smooth_offset);
     Coefficients {
         slope: smooth_slope,

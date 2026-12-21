@@ -119,46 +119,48 @@ impl Level<'_> {
         &self,
         left: usize,
         top: usize,
-        ref_left: usize,
-        ref_top: usize,
+        reference_left: usize,
+        reference_top: usize,
     ) -> (f32, f32, f32) {
-        let cur_w = self.current.width;
-        let ref_w = self.reference.width;
+        let current_width = self.current.width;
+        let reference_width = self.reference.width;
         let (mut plain, mut weighted, mut weight) = (0f32, 0f32, 0f32);
         match self.person {
             Some(person) => {
                 for row in 0..N {
-                    let cur_start = (top + row) * cur_w + left;
-                    let ref_start = (ref_top + row) * ref_w + ref_left;
-                    let now: &[f32; N] = self.current.values[cur_start..cur_start + N]
+                    let current_start = (top + row) * current_width + left;
+                    let reference_start = (reference_top + row) * reference_width + reference_left;
+                    let now: &[f32; N] = self.current.values[current_start..current_start + N]
                         .try_into()
                         .expect("fixed block row");
-                    let before: &[f32; N] = self.reference.values[ref_start..ref_start + N]
+                    let before: &[f32; N] = self.reference.values
+                        [reference_start..reference_start + N]
                         .try_into()
                         .expect("fixed block row");
-                    let shares: &[f32; N] = person.values[ref_start..ref_start + N]
+                    let shares: &[f32; N] = person.values[reference_start..reference_start + N]
                         .try_into()
                         .expect("fixed block row");
-                    for i in 0..N {
-                        let difference = (now[i] - before[i]).abs();
+                    for column in 0..N {
+                        let difference = (now[column] - before[column]).abs();
                         plain += difference;
-                        weighted += difference * shares[i];
-                        weight += shares[i];
+                        weighted += difference * shares[column];
+                        weight += shares[column];
                     }
                 }
             }
             None => {
                 for row in 0..N {
-                    let cur_start = (top + row) * cur_w + left;
-                    let ref_start = (ref_top + row) * ref_w + ref_left;
-                    let now: &[f32; N] = self.current.values[cur_start..cur_start + N]
+                    let current_start = (top + row) * current_width + left;
+                    let reference_start = (reference_top + row) * reference_width + reference_left;
+                    let now: &[f32; N] = self.current.values[current_start..current_start + N]
                         .try_into()
                         .expect("fixed block row");
-                    let before: &[f32; N] = self.reference.values[ref_start..ref_start + N]
+                    let before: &[f32; N] = self.reference.values
+                        [reference_start..reference_start + N]
                         .try_into()
                         .expect("fixed block row");
-                    for i in 0..N {
-                        plain += (now[i] - before[i]).abs();
+                    for column in 0..N {
+                        plain += (now[column] - before[column]).abs();
                     }
                 }
             }
@@ -367,16 +369,16 @@ fn band_offsets(
                 }
             }
             let mut best = ((0isize, 0isize), zero_cost);
-            for s_idx in 0..start_count {
-                let start = starts[s_idx];
+            for start_index in 0..start_count {
+                let start = starts[start_index];
                 for down in start.1 - FINE_REACH..=start.1 + FINE_REACH {
                     for across in start.0 - FINE_REACH..=start.0 + FINE_REACH {
                         if (across, down) == (0, 0) {
                             continue;
                         }
-                        if starts[..s_idx].iter().any(|prev| {
-                            (across - prev.0).abs() <= FINE_REACH
-                                && (down - prev.1).abs() <= FINE_REACH
+                        if starts[..start_index].iter().any(|previous| {
+                            (across - previous.0).abs() <= FINE_REACH
+                                && (down - previous.1).abs() <= FINE_REACH
                         }) {
                             continue;
                         }
@@ -604,11 +606,11 @@ mod tests {
         let mut noisy = reference.clone();
         for row in 0..HEIGHT as isize {
             for column in 0..WIDTH as isize {
-                let n = ((column.wrapping_mul(1_103_515_245) ^ row.wrapping_mul(12_345)) & 3)
+                let noise = ((column.wrapping_mul(1_103_515_245) ^ row.wrapping_mul(12_345)) & 3)
                     as f32
                     - 1.5;
-                let idx = row as usize * WIDTH + column as usize;
-                noisy.values[idx] = (noisy.values[idx] + n).clamp(0., 255.);
+                let index = row as usize * WIDTH + column as usize;
+                noisy.values[index] = (noisy.values[index] + noise).clamp(0., 255.);
             }
         }
         let flow = estimate(&reference, &noisy, &mask).expect("same size");
