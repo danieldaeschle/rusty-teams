@@ -316,22 +316,30 @@ impl Session {
             let unauthorized_first_try =
                 attempt == 0 && answers.iter().any(|answer| answer.status == 401);
             if unauthorized_first_try {
+                let reload = reload_helps(scope);
                 log::info!(
-                    "session: 401 from {} ({}), reloading the tabs",
+                    "session: 401 from {} ({}), {}",
                     unauthorized_places(&batch, &answers),
-                    if path == Path::Page { "page" } else { "native" }
+                    if path == Path::Page { "page" } else { "native" },
+                    if reload {
+                        "reloading the tabs"
+                    } else {
+                        "new token only"
+                    }
                 );
                 // A CAE-revoked token stays unexpired in the app cache, so only a refresh-token grant replaces it.
                 forced.arm();
-                if let Some(trace) = trace {
-                    trace.record(format!(
-                        "401: reload + {} s",
-                        seconds(self.config.unauthorized_reload_wait)
-                    ));
+                if reload {
+                    if let Some(trace) = trace {
+                        trace.record(format!(
+                            "401: reload + {} s",
+                            seconds(self.config.unauthorized_reload_wait)
+                        ));
+                    }
+                    self.reload_all().await;
+                    sleep(self.config.unauthorized_reload_wait).await;
+                    self.drop_all().await;
                 }
-                self.reload_all().await;
-                sleep(self.config.unauthorized_reload_wait).await;
-                self.drop_all().await;
             }
             let mut retry = Vec::new();
             let mut throttled_any = false;
@@ -813,6 +821,12 @@ impl Session {
             let _ = self.transport.wake(app).await;
         }
     }
+}
+
+/// A 401 of presence says nothing about the teams page: its proxy refused even teams own
+/// token there. So a new token is enough, a reload of all tabs would only disturb the rest.
+fn reload_helps(scope: &Scope) -> bool {
+    !crate::trusted_url::is_presence_host(&scope.resource)
 }
 
 /// Host and first two path parts of the requests that got a 401, for the log. Not the
@@ -1429,6 +1443,51 @@ mod tests {
         let expressions = tab.expressions();
         assert_eq!(expressions.len(), 2);
         assert!(!forced_in(&expressions[1]), "the next request still forces");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_presence_401_gets_a_new_token_without_reloading_the_tabs() {
+        let tab = ScriptedTab::answering(vec![page_result(401, None), page_result(200, None)]);
+        let config = SessionConfig {
+            unauthorized_reload_wait: Duration::from_secs(30),
+            ..SessionConfig::default()
+        };
+        let session = Session::with_transport(tab.clone(), config).await.unwrap();
+        let request =
+            Request::get("https://teams.cloud.microsoft/ups/emea/v1/presence/getpresence/");
+        let scope = Scope::new("https://presence.teams.microsoft.com", "user_impersonation");
+        // the reload path waits 30 s, so it would not be done in 10
+        let answers = tokio::time::timeout(
+            Duration::from_secs(10),
+            session.batch(std::slice::from_ref(&request), &scope),
+        )
+        .await
+        .expect("no reload wait for presence")
+        .unwrap();
+        assert_eq!(answers[0].status, 200);
+        let expressions = tab.expressions();
+        assert_eq!(expressions.len(), 2);
+        assert!(
+            forced_in(&expressions[1]),
+            "the retry still takes a new token"
+        );
+    }
+
+    #[test]
+    fn only_presence_skips_the_reload() {
+        assert!(!reload_helps(&Scope::new(
+            "https://presence.teams.microsoft.com",
+            "user_impersonation"
+        )));
+        assert!(!reload_helps(&Scope::new(
+            "https://noam.presence.teams.microsoft.com",
+            "user_impersonation"
+        )));
+        assert!(reload_helps(&Scope::graph("User.Read")));
+        assert!(reload_helps(&Scope::new(
+            "https://api.spaces.skype.com",
+            "user_impersonation"
+        )));
     }
 
     #[tokio::test(start_paused = true)]

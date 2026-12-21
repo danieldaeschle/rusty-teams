@@ -280,6 +280,16 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     endpoints
 }
 
+/// Sets the presence route of this tenant, used when the proxy refuses and presence goes to
+/// its host direct. merge_over keeps it pinned, so a later rediscovery dont bring the proxy back
+pub async fn pin_presence(session: &Session, presence: PresenceEndpoint) {
+    let tenant = session.tenant().map(str::to_owned);
+    if let Some(known) = ENDPOINTS.lock().await.get_mut(&tenant) {
+        known.fields.presence = Some(presence.clone());
+        known.endpoints.presence = presence;
+    }
+}
+
 async fn discover(session: &Session) -> Option<DiscoveredFields> {
     let scope = Scope::new("https://api.spaces.skype.com", "authorization.readwrite");
     let answer = session
