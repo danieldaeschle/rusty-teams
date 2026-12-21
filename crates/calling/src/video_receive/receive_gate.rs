@@ -20,7 +20,7 @@ impl ReceiveGate {
         if due.saturating_duration_since(now) > self.period / 3 {
             return false;
         }
-        let anchor = if now.saturating_duration_since(due) > self.period / 3 {
+        let anchor = if now.saturating_duration_since(due) >= self.period {
             now
         } else {
             due
