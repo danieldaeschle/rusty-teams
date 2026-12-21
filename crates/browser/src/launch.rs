@@ -506,7 +506,13 @@ fn ps_lists_executable(listing: &[u8], executable: &Path) -> bool {
     let base = executable.file_name().map(|name| name.as_encoded_bytes());
     listing.split(|&byte| byte == b'\n').any(|line| {
         let line = trim_ascii(line);
-        line == wanted || base.is_some_and(|name| line == name)
+        if line == wanted || base.is_some_and(|name| line == name) {
+            return true;
+        }
+        // Firefox used to exec Contents/MacOS/firefox-bin; `ps` may still list that name.
+        base.is_some_and(|name| {
+            line.len() == name.len() + 4 && line.starts_with(name) && line.ends_with(b"-bin")
+        })
     })
 }
 
@@ -850,10 +856,8 @@ mod tests {
         let listing = b"/sbin/launchd\n/Applications/Firefox.app/Contents/MacOS/firefox\n";
         assert!(ps_lists_executable(listing, firefox));
         assert!(ps_lists_executable(b"  firefox  \n", firefox));
-        assert!(!ps_lists_executable(
-            b"/Applications/Firefox.app/Contents/MacOS/firefox-bin\n",
-            firefox
-        ));
+        assert!(ps_lists_executable(b"firefox-bin\n", firefox));
+        assert!(!ps_lists_executable(b"firefox-bin-helper\n", firefox));
         assert!(!ps_lists_executable(b"", firefox));
     }
 
