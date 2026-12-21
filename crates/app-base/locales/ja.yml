@@ -1471,6 +1471,7 @@ regional:
     "no": ノルウェー
     pl: ポーランド
     se: スウェーデン
+    tw: 台湾
     us: アメリカ合衆国
 text_viewer:
   too_large: "このファイルは大きすぎるため (%{size} 超)、プレビューできません。"

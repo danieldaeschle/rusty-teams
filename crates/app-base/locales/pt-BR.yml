@@ -858,6 +858,7 @@ regional:
     "no": Noruega
     pl: Polônia
     se: Suécia
+    tw: Taiwan
     us: Estados Unidos
 text_viewer:
   too_large: "Este arquivo é muito grande para visualizar (mais de %{size})."

@@ -1537,6 +1537,7 @@ regional:
     "no": Norvegia
     pl: Polonia
     se: Svezia
+    tw: Taiwan
     us: Stati Uniti
 text_viewer:
   too_large: "Questo file è troppo grande per l'anteprima (oltre %{size})."
