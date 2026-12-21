@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -105,6 +105,15 @@ static NEXT_CACHE_ID: AtomicU64 = AtomicU64::new(1);
 
 fn next_cache_id() -> u64 {
     NEXT_CACHE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionLifetime(Weak<AtomicU64>);
+
+impl SessionLifetime {
+    pub fn ended(&self) -> bool {
+        self.0.strong_count() == 0
+    }
 }
 
 #[derive(Clone)]
@@ -222,6 +231,11 @@ impl Session {
     /// and [`Session::in_tenant`], and bumped on [`Session::end_token_cooldowns`] / [`Session::close`].
     pub fn cache_key(&self) -> (u64, u64) {
         (self.cache_id, self.cache_epoch.load(Ordering::Acquire))
+    }
+
+    /// Ends with the last clone of this session, so a cache can drop what it holds for it.
+    pub fn lifetime(&self) -> SessionLifetime {
+        SessionLifetime(Arc::downgrade(&self.cache_epoch))
     }
 
     pub async fn request(
@@ -1057,6 +1071,14 @@ mod tests {
         let before_close = first.cache_key();
         first.close().await;
         assert_ne!(before_close, first.cache_key());
+
+        let guest = first.in_tenant("guest-tenant");
+        let (clone, lifetime) = (guest.clone(), guest.lifetime());
+        drop(guest);
+        assert!(!lifetime.ended());
+        drop(clone);
+        assert!(lifetime.ended());
+        assert!(!first.lifetime().ended());
 
         let personal = Session::with_transport(
             Arc::new(HoldRecorder::default()),

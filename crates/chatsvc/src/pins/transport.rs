@@ -121,10 +121,11 @@ impl SkypeTokenTransport {
             }
             // Both attempts attach the CSA bearer on an anonymous request. A 401 may be the
             // Skype token or the CSA bearer; Session must not treat the second rejection as a
-            // shared CSA failure and reload tabs used by other work on this Session.
+            // shared CSA failure and reload tabs used by other work on this Session. The second
+            // attempt replaces a CSA bearer the server revoked before it expired.
             let csa_token = self
                 .session
-                .access_token(App::Teams, &self.scope, false)
+                .access_token(App::Teams, &self.scope, attempt > 0)
                 .await?;
             prepared
                 .headers

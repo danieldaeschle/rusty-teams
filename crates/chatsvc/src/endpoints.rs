@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use session::trusted_url::{HostRule, trusted_https_url};
-use session::{App, Method, Request, Scope, Session};
+use session::{App, Method, Request, Scope, Session, SessionLifetime};
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -258,6 +258,7 @@ struct Known {
     fields: DiscoveredFields,
     endpoints: ServiceEndpoints,
     retry_at: Option<Instant>,
+    session: SessionLifetime,
 }
 
 /// Discovery is per session and tenant. Home sessions all have `tenant == None`, so a
@@ -286,12 +287,14 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     {
         return known.endpoints.clone();
     }
-    let lock = DISCOVER_LOCKS
-        .lock()
-        .await
-        .entry(key.clone())
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone();
+    let lock = {
+        let mut locks = DISCOVER_LOCKS.lock().await;
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        locks
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
     let _guard = lock.lock().await;
     if let Some(known) = ENDPOINTS.lock().await.get(&key)
         && known
@@ -302,6 +305,7 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     }
     let discovered = discover(session).await;
     let mut cache = ENDPOINTS.lock().await;
+    cache.retain(|_, known| !known.session.ended());
     let merged = match (discovered, cache.get(&key)) {
         (Some(found), Some(existing)) => found.merge_over(&existing.fields),
         (Some(found), None) => found,
@@ -316,6 +320,7 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
             fields: merged,
             endpoints: endpoints.clone(),
             retry_at,
+            session: session.lifetime(),
         },
     );
     endpoints
