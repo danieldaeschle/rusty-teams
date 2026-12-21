@@ -289,11 +289,14 @@ impl AppState {
         Some(banner)
     }
 
-    /// The banner the current state asks for. The plain sign-in window signs in to the home
-    /// org only, so a guest org that lost its tab keeps the offline banner and its way home.
+    /// The banner the current state asks for. Sign in needs the managed browser (none with
+    /// `--endpoint`), and its plain window signs in to the home org only, so a guest org that
+    /// lost its tab keeps the offline banner and its way home.
     fn wanted_banner(&self) -> Option<BannerKind> {
         let kind = banner_kind(&self.connection, self.live, &self.browser_sign_in);
-        if kind == Some(BannerKind::SignInLost) && self.orgs.active_guest().is_some() {
+        if kind == Some(BannerKind::SignInLost)
+            && (self.browser.is_none() || self.orgs.active_guest().is_some())
+        {
             return Some(BannerKind::Offline);
         }
         kind
