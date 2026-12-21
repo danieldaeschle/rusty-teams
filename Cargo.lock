@@ -11024,7 +11024,6 @@ dependencies = [
 name = "webview"
 version = "0.11.0"
 dependencies = [
- "app-base",
  "serde_json",
  "session",
  "tokio",
