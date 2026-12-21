@@ -243,18 +243,23 @@ impl Outgoing {
     }
 }
 
-/// On Linux, screen share asks for the software encoder. The share parameters assume OpenH264 in
-/// screen-content mode; the automatic choice takes a hardware encoder first (VA-API or NVENC),
-/// which has no screen-content mode, and receivers saw text turn into 8x8 and 16x16 blocks at
-/// screen-share bitrates. libwebrtc still creates the first encoder automatically and switches to
-/// the software one at the first bitrate or resolution update, so the first frames of a share may
-/// come from the hardware.
+/// On Linux, screen share defaults to the software encoder (OpenH264 in screen-content mode) so
+/// shared text stays sharp instead of turning into 8x8 and 16x16 blocks under VA-API or NVENC at
+/// screen-share bitrates (#919). Setting `LK_ENABLE_VAAPI_DMABUF=1` on Wayland when VA-API and
+/// PipeWire are available keeps the automatic hardware encoder so PipeWire DMA-BUF frames stay
+/// zero-copy through VA-API VPP and H.264 encode (`LK_DISABLE_VAAPI_DMABUF=1` overrides it).
+/// libwebrtc still creates the first encoder automatically and switches to the software one at the
+/// first bitrate or resolution update, so the first frames of a default share may come from the
+/// hardware.
 ///
 /// Only Linux: nobody has seen blocks from the native encoders on Windows (Media Foundation) or
 /// macOS (VideoToolbox), and OpenH264 there would cost CPU and battery without evidence. Those
 /// platforms keep the automatic choice.
 #[cfg(target_os = "linux")]
 pub(crate) fn prefer_share_encoder(sender: &RtpSender) {
+    if crate::wayland_dmabuf::should_use_vaapi_share_encoder() {
+        return;
+    }
     sender.set_video_encoder_backend(VideoEncoderBackend::Software);
 }
 

@@ -256,7 +256,9 @@ bool CheckVppAndDrmPrime2Support(VADisplay va_dpy) {
     status = vaQuerySurfaceAttributes(va_dpy, vpp_config, attribs.data(),
                                       &num_attribs);
     if (status == VA_STATUS_SUCCESS) {
-      for (unsigned int i = 0; i < num_attribs; ++i) {
+      const unsigned int count =
+          std::min<unsigned int>(num_attribs, static_cast<unsigned int>(attribs.size()));
+      for (unsigned int i = 0; i < count; ++i) {
         if (attribs[i].type == VASurfaceAttribMemoryType &&
             attribs[i].value.type == VAGenericValueTypeInteger) {
           if ((static_cast<uint32_t>(attribs[i].value.value.i) &
@@ -681,8 +683,10 @@ class VppReadbackContext {
 
     auto plane_within_image = [&](uint32_t plane_idx, uint32_t row_bytes,
                                   int rows) -> bool {
-      if (plane_idx >= image.num_planes || rows <= 0 ||
-          image.pitches[plane_idx] < row_bytes) {
+      if (plane_idx >= 3 || plane_idx >= image.num_planes || rows <= 0 ||
+          image.pitches[plane_idx] < row_bytes ||
+          image.pitches[plane_idx] >
+              static_cast<uint32_t>(std::numeric_limits<int>::max())) {
         return false;
       }
       const uint64_t end =
@@ -963,7 +967,15 @@ bool SubmitVaapiVppConvert(VADisplay va_dpy,
                            int dst_height) {
   if (!va_dpy || vpp_context_id == VA_INVALID_ID ||
       src_surface == VA_INVALID_SURFACE || dst_surface == VA_INVALID_SURFACE ||
-      dst_width <= 0 || dst_height <= 0) {
+      dst_width <= 0 || dst_height <= 0 ||
+      dst_width > std::numeric_limits<uint16_t>::max() ||
+      dst_height > std::numeric_limits<uint16_t>::max() ||
+      dmabuf.crop_x() < 0 || dmabuf.crop_y() < 0 ||
+      dmabuf.crop_width() <= 0 || dmabuf.crop_height() <= 0 ||
+      dmabuf.crop_x() > std::numeric_limits<int16_t>::max() ||
+      dmabuf.crop_y() > std::numeric_limits<int16_t>::max() ||
+      dmabuf.crop_width() > std::numeric_limits<uint16_t>::max() ||
+      dmabuf.crop_height() > std::numeric_limits<uint16_t>::max()) {
     return false;
   }
 

@@ -227,17 +227,15 @@ int32_t vaapi_h264_encode_buffer_once(int32_t width,
                                       int32_t height,
                                       const VideoFrameBuffer& buffer) {
 #if defined(__linux__) && defined(USE_VAAPI_VIDEO_CODEC)
+  if (!buffer.get()) {
+    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+  }
   if (!webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
     return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
   }
   webrtc::VAAPIVideoEncoderFactory factory;
   auto formats = factory.GetSupportedFormats();
   if (formats.empty()) {
-    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
-  }
-  const webrtc::Environment env = webrtc::CreateEnvironment();
-  auto encoder = factory.Create(env, formats[0]);
-  if (!encoder) {
     return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
   }
 
@@ -254,6 +252,12 @@ int32_t vaapi_h264_encode_buffer_once(int32_t width,
                         bool /*is_end_of_temporal_unit*/) override {}
     size_t bytes_encoded = 0;
   } callback;
+
+  const webrtc::Environment env = webrtc::CreateEnvironment();
+  auto encoder = factory.Create(env, formats[0]);
+  if (!encoder) {
+    return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
+  }
 
   encoder->RegisterEncodeCompleteCallback(&callback);
 

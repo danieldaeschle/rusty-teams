@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <unordered_set>
@@ -53,6 +54,8 @@
 namespace livekit_ffi {
 
 namespace {
+
+constexpr uint32_t kMaxNegotiatedDimension = 16384;
 
 struct PipeWireApi {
   void* handle = nullptr;
@@ -327,7 +330,8 @@ std::vector<uint64_t> ExtractModifiersFromProp(
   if (value->type == SPA_TYPE_Choice) {
     const auto* choice = reinterpret_cast<const struct spa_pod_choice*>(value);
     if (choice->body.child.type != SPA_TYPE_Long ||
-        choice->body.child.size != sizeof(int64_t)) {
+        choice->body.child.size != sizeof(int64_t) ||
+        value->size < sizeof(struct spa_pod_choice_body)) {
       return result;
     }
     const uint32_t n_vals =
@@ -837,7 +841,9 @@ struct PipeWireDmaBufStream::Impl
     }
 
     const uint32_t drm_fourcc = SpaFormatToDrmFourcc(info.format);
-    if (drm_fourcc == 0 || info.size.width == 0 || info.size.height == 0) {
+    if (drm_fourcc == 0 || info.size.width == 0 || info.size.height == 0 ||
+        info.size.width > kMaxNegotiatedDimension ||
+        info.size.height > kMaxNegotiatedDimension) {
       return;
     }
 
@@ -1078,8 +1084,12 @@ struct PipeWireDmaBufStream::Impl
         return;
       }
 
-      const uint32_t n_planes = std::min<uint32_t>(
-          spa_buf->n_datas, livekit::kLinuxDmaBufMaxPlanes);
+      if (spa_buf->n_datas == 0 ||
+          spa_buf->n_datas > livekit::kLinuxDmaBufMaxPlanes) {
+        requeue_immediately();
+        return;
+      }
+      const uint32_t n_planes = spa_buf->n_datas;
       livekit::LinuxDmaBufPlaneSpec planes[livekit::kLinuxDmaBufMaxPlanes];
       for (uint32_t p = 0; p < n_planes; ++p) {
         const struct spa_data& dp = spa_buf->datas[p];
@@ -1139,7 +1149,7 @@ struct PipeWireDmaBufStream::Impl
     size_t temporary_map_len = 0;
 
     const uint64_t min_row_bytes =
-        static_cast<uint64_t>(crop_x + crop_w) * 4u;
+        (static_cast<uint64_t>(crop_x) + static_cast<uint64_t>(crop_w)) * 4u;
     if (static_cast<uint64_t>(d0.chunk->stride) < min_row_bytes) {
       requeue_immediately();
       return;
@@ -1149,9 +1159,9 @@ struct PipeWireDmaBufStream::Impl
       const uint32_t offset = d0.chunk->offset;
       const uint64_t needed =
           static_cast<uint64_t>(offset) +
-          static_cast<uint64_t>(crop_y + crop_h - 1) *
+          (static_cast<uint64_t>(crop_y) + static_cast<uint64_t>(crop_h) - 1u) *
               static_cast<uint64_t>(d0.chunk->stride) +
-          static_cast<uint64_t>(crop_x + crop_w) * 4u;
+          (static_cast<uint64_t>(crop_x) + static_cast<uint64_t>(crop_w)) * 4u;
       if (needed <= d0.maxsize) {
         pixels = static_cast<const uint8_t*>(d0.data) + offset;
       }
@@ -1161,10 +1171,11 @@ struct PipeWireDmaBufStream::Impl
       const uint64_t needed =
           static_cast<uint64_t>(d0.mapoffset) +
           static_cast<uint64_t>(d0.chunk->offset) +
-          static_cast<uint64_t>(crop_y + crop_h - 1) *
+          (static_cast<uint64_t>(crop_y) + static_cast<uint64_t>(crop_h) - 1u) *
               static_cast<uint64_t>(d0.chunk->stride) +
-          static_cast<uint64_t>(crop_x + crop_w) * 4u;
-      if (needed <= map_len) {
+          (static_cast<uint64_t>(crop_x) + static_cast<uint64_t>(crop_w)) * 4u;
+      if (needed <= map_len &&
+          map_len <= static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {
         temporary_map = mmap(nullptr, static_cast<size_t>(map_len), PROT_READ,
                              MAP_SHARED, static_cast<int>(d0.fd), 0);
         if (temporary_map != MAP_FAILED) {

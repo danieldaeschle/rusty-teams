@@ -31,6 +31,7 @@ pub const CURSOR_MODE_EMBEDDED: u32 = 2;
 
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_millis(1500);
 const PORTAL_CALL_TIMEOUT: Duration = Duration::from_secs(10);
+const PORTAL_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(40);
 
 const PROBED_RGB_FOURCCS: [u32; 4] = [
@@ -48,14 +49,31 @@ fn next_token(prefix: &str) -> String {
     format!("rusty_teams_{prefix}_{pid}_{seq}")
 }
 
-pub(crate) fn is_dmabuf_disabled_value(value: Option<&str>) -> bool {
+pub(crate) fn is_dmabuf_env_truthy(value: Option<&str>) -> bool {
     matches!(value, Some(v) if !v.is_empty() && v != "0")
+}
+
+pub(crate) fn is_dmabuf_share_opted_in() -> bool {
+    let enable = std::env::var("LK_ENABLE_VAAPI_DMABUF").ok();
+    let disable = std::env::var("LK_DISABLE_VAAPI_DMABUF").ok();
+    is_dmabuf_env_truthy(enable.as_deref()) && !is_dmabuf_env_truthy(disable.as_deref())
+}
+
+pub(crate) fn should_use_vaapi_share_encoder() -> bool {
+    let on_wayland = std::env::var("WAYLAND_DISPLAY")
+        .ok()
+        .is_some_and(|display| !display.is_empty());
+    on_wayland
+        && is_dmabuf_share_opted_in()
+        && dmabuf_ffi::is_vaapi_dmabuf_encoder_active()
+        && dmabuf_ffi::is_pipewire_runtime_available()
 }
 
 /// Pure pre-flight policy check for whether to prefer the Wayland DMA-BUF
 /// portal + PipeWire path over WebRTC's CPU `DesktopCapturer`.
 pub(crate) fn should_use_dmabuf_portal(
     wayland_display: Option<&str>,
+    enable_env: Option<&str>,
     disable_env: Option<&str>,
     vaapi_dmabuf_active: bool,
     pipewire_available: bool,
@@ -66,7 +84,8 @@ pub(crate) fn should_use_dmabuf_portal(
     let cursor_embedded =
         available_cursor_modes.is_some_and(|modes| (modes & CURSOR_MODE_EMBEDDED) != 0);
     on_wayland
-        && !is_dmabuf_disabled_value(disable_env)
+        && is_dmabuf_env_truthy(enable_env)
+        && !is_dmabuf_env_truthy(disable_env)
         && vaapi_dmabuf_active
         && pipewire_available
         && cursor_embedded
@@ -166,9 +185,11 @@ pub(crate) struct PreflightResult {
 /// back cleanly to WebRTC's built-in `DesktopCapturer`.
 pub(crate) fn preflight() -> Option<PreflightResult> {
     let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+    let enable_env = std::env::var("LK_ENABLE_VAAPI_DMABUF").ok();
     let disable_env = std::env::var("LK_DISABLE_VAAPI_DMABUF").ok();
     if wayland_display.as_deref().unwrap_or("").is_empty()
-        || is_dmabuf_disabled_value(disable_env.as_deref())
+        || !is_dmabuf_env_truthy(enable_env.as_deref())
+        || is_dmabuf_env_truthy(disable_env.as_deref())
     {
         return None;
     }
@@ -201,6 +222,7 @@ pub(crate) fn preflight() -> Option<PreflightResult> {
 
     if !should_use_dmabuf_portal(
         wayland_display.as_deref(),
+        enable_env.as_deref(),
         disable_env.as_deref(),
         vaapi_active,
         pipewire_available,
@@ -288,27 +310,31 @@ async fn wait_for_portal_response(
 }
 
 async fn close_portal_request(connection: &Connection, request_path: &str) {
-    let _ = connection
-        .call_method(
+    let _ = tokio::time::timeout(
+        PORTAL_CLOSE_TIMEOUT,
+        connection.call_method(
             Some(PORTAL_SERVICE),
             request_path,
             Some(REQUEST_INTERFACE),
             "Close",
             &(),
-        )
-        .await;
+        ),
+    )
+    .await;
 }
 
 async fn close_portal_session(connection: &Connection, session_path: &str) {
-    let _ = connection
-        .call_method(
+    let _ = tokio::time::timeout(
+        PORTAL_CLOSE_TIMEOUT,
+        connection.call_method(
             Some(PORTAL_SERVICE),
             session_path,
             Some(SESSION_INTERFACE),
             "Close",
             &(),
-        )
-        .await;
+        ),
+    )
+    .await;
 }
 
 fn extract_session_handle(results: &HashMap<String, OwnedValue>) -> Option<String> {
@@ -744,8 +770,27 @@ mod tests {
 
     #[test]
     fn preflight_enforces_all_environment_and_capability_guards() {
+        assert!(!should_use_dmabuf_portal(
+            Some("wayland-0"),
+            None,
+            None,
+            true,
+            true,
+            Some(CURSOR_MODE_EMBEDDED),
+            true,
+        ));
+        assert!(!should_use_dmabuf_portal(
+            Some("wayland-0"),
+            Some("0"),
+            None,
+            true,
+            true,
+            Some(CURSOR_MODE_EMBEDDED),
+            true,
+        ));
         assert!(should_use_dmabuf_portal(
             Some("wayland-0"),
+            Some("1"),
             None,
             true,
             true,
@@ -754,6 +799,7 @@ mod tests {
         ));
         assert!(should_use_dmabuf_portal(
             Some("wayland-1"),
+            Some("1"),
             Some("0"),
             true,
             true,
@@ -762,6 +808,7 @@ mod tests {
         ));
         assert!(!should_use_dmabuf_portal(
             None,
+            Some("1"),
             None,
             true,
             true,
@@ -770,6 +817,7 @@ mod tests {
         ));
         assert!(!should_use_dmabuf_portal(
             Some(""),
+            Some("1"),
             None,
             true,
             true,
@@ -779,6 +827,7 @@ mod tests {
         assert!(!should_use_dmabuf_portal(
             Some("wayland-0"),
             Some("1"),
+            Some("1"),
             true,
             true,
             Some(CURSOR_MODE_EMBEDDED),
@@ -786,6 +835,7 @@ mod tests {
         ));
         assert!(!should_use_dmabuf_portal(
             Some("wayland-0"),
+            Some("1"),
             None,
             false,
             true,
@@ -794,6 +844,7 @@ mod tests {
         ));
         assert!(!should_use_dmabuf_portal(
             Some("wayland-0"),
+            Some("1"),
             None,
             true,
             false,
@@ -802,6 +853,7 @@ mod tests {
         ));
         assert!(!should_use_dmabuf_portal(
             Some("wayland-0"),
+            Some("1"),
             None,
             true,
             true,
@@ -810,6 +862,7 @@ mod tests {
         ));
         assert!(!should_use_dmabuf_portal(
             Some("wayland-0"),
+            Some("1"),
             None,
             true,
             true,
@@ -818,6 +871,7 @@ mod tests {
         ));
         assert!(!should_use_dmabuf_portal(
             Some("wayland-0"),
+            Some("1"),
             None,
             true,
             true,

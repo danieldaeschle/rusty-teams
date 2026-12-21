@@ -43,6 +43,8 @@ namespace livekit {
 
 namespace {
 
+constexpr int kMaxDmaBufDimension = 16384;
+
 #if defined(__linux__)
 // Self-contained <linux/dma-buf.h> sync ABI (avoids extra kernel-header
 // dependency assumptions while staying ABI-identical on Linux).
@@ -146,8 +148,16 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> LinearDmaBufToI420(
     if (obj.fd < 0 || obj.size == 0) {
       return nullptr;
     }
+    if (plane.stride > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+      return nullptr;
+    }
     uint64_t required_end = 0;
-    const uint32_t row_bytes = static_cast<uint32_t>(crop_x + crop_w) * 4u;
+    const uint64_t row_bytes_u64 =
+        (static_cast<uint64_t>(crop_x) + static_cast<uint64_t>(crop_w)) * 4u;
+    if (row_bytes_u64 > std::numeric_limits<uint32_t>::max()) {
+      return nullptr;
+    }
+    const uint32_t row_bytes = static_cast<uint32_t>(row_bytes_u64);
     if (!ComputePlaneRequiredEnd(plane.offset, plane.stride, row_bytes,
                                  crop_y + crop_h, &required_end) ||
         required_end > obj.size) {
@@ -230,16 +240,27 @@ webrtc::scoped_refptr<webrtc::I420BufferInterface> LinearDmaBufToI420(
       return nullptr;
     }
 
+    if (y_plane.stride > static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+        uv_plane.stride > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+      return nullptr;
+    }
     // Align NV12 crop origin to even coordinates for 4:2:0 subsampling.
     const int aligned_x = crop_x & ~1;
     const int aligned_y = crop_y & ~1;
     uint64_t y_end = 0;
     uint64_t uv_end = 0;
-    const uint32_t uv_row_bytes =
-        static_cast<uint32_t>(((aligned_x + crop_w + 1) / 2) * 2);
+    const uint64_t y_row_bytes_u64 =
+        static_cast<uint64_t>(aligned_x) + static_cast<uint64_t>(crop_w);
+    const uint64_t uv_row_bytes_u64 =
+        ((y_row_bytes_u64 + 1u) / 2u) * 2u;
+    if (y_row_bytes_u64 > std::numeric_limits<uint32_t>::max() ||
+        uv_row_bytes_u64 > std::numeric_limits<uint32_t>::max()) {
+      return nullptr;
+    }
+    const uint32_t uv_row_bytes = static_cast<uint32_t>(uv_row_bytes_u64);
     const int uv_rows = (aligned_y + crop_h + 1) / 2;
     if (!ComputePlaneRequiredEnd(y_plane.offset, y_plane.stride,
-                                 static_cast<uint32_t>(aligned_x + crop_w),
+                                 static_cast<uint32_t>(y_row_bytes_u64),
                                  aligned_y + crop_h, &y_end) ||
         y_end > y_obj.size ||
         !ComputePlaneRequiredEnd(uv_plane.offset, uv_plane.stride, uv_row_bytes,
@@ -352,13 +373,17 @@ LinuxDmaBufVideoFrameBuffer::Create(
     std::function<void(uint64_t)> on_vpp_failure) {
 #if defined(__linux__)
   if (source_width <= 0 || source_height <= 0 || target_width <= 0 ||
-      target_height <= 0 || !planes || num_planes == 0 ||
+      target_height <= 0 || source_width > kMaxDmaBufDimension ||
+      source_height > kMaxDmaBufDimension ||
+      target_width > kMaxDmaBufDimension ||
+      target_height > kMaxDmaBufDimension || !planes || num_planes == 0 ||
       num_planes > kLinuxDmaBufMaxPlanes) {
     return nullptr;
   }
   if (crop_x < 0 || crop_y < 0 || crop_width <= 0 || crop_height <= 0 ||
-      crop_x + crop_width > source_width ||
-      crop_y + crop_height > source_height) {
+      crop_x > source_width || crop_y > source_height ||
+      crop_width > source_width - crop_x ||
+      crop_height > source_height - crop_y) {
     return nullptr;
   }
 
