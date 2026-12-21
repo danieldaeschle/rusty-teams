@@ -7,15 +7,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chatsvc::personal::{
-    PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_messages,
-    fetch_thread, fetch_updates, sync_token_from_updates,
+    PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_folders,
+    fetch_messages, fetch_thread, fetch_updates, sync_token_from_updates,
 };
+use chatsvc::{Folder, FolderKind, Folders};
 use chrono::{DateTime, Utc};
 use futures_util::{Stream, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::{Session, SessionConfig, Transport};
-use store::{MemberRecord, Store, UNKNOWN_USER_NAME};
+use store::{FolderRecord, MemberRecord, Store, UNKNOWN_USER_NAME};
 use teams_core::native::{
     NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
     graph_member, graph_message,
@@ -26,6 +27,7 @@ use crate::backend::{BackendEvent, ConnectionState, EventSender};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
+const FOLDERS_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 const CONVERSATIONS_PAGE_SIZE: usize = 200;
 const MAX_CONVERSATION_PAGES: usize = 10;
 const OWNER_ROLE: &str = "admin";
@@ -159,6 +161,7 @@ struct SyncCache {
     read_failures: HashMap<String, ReadFailure>,
     rosters: Rosters,
     full_conversations_synced: bool,
+    last_folders_sync: Option<Instant>,
 }
 
 /// The signed-in display name recorded by [`remember_me`], for the outbox's personal send
@@ -244,8 +247,33 @@ async fn sync_once(
             Err(error) => Err(error),
         }
     };
-    let (csa_result, conversations_result) =
-        tokio::join!(csa, fetch_all_conversations(&lanes[1], max_pages));
+    let should_sync_folders = cache
+        .last_folders_sync
+        .is_none_or(|at| at.elapsed() >= FOLDERS_SYNC_INTERVAL);
+    let folders_fut = async {
+        if should_sync_folders {
+            Some(fetch_folders(&lanes[2]).await)
+        } else {
+            None
+        }
+    };
+    let (csa_result, conversations_result, folders_result) = tokio::join!(
+        csa,
+        fetch_all_conversations(&lanes[1], max_pages),
+        folders_fut
+    );
+    let mut folders_changed = false;
+    if let Some(result) = folders_result {
+        cache.last_folders_sync = Some(Instant::now());
+        match result {
+            Ok(folders) => {
+                folders_changed = store_personal_folders(store, &folders);
+            }
+            Err(error) => {
+                crate::diagnostics::record(format!("personal folders: not refreshed: {error}"));
+            }
+        }
+    }
     let mut name_hints = HashMap::new();
     let updates = match csa_result {
         Ok(updates) => {
@@ -340,6 +368,8 @@ async fn sync_once(
         .collect();
     if !changed_chats.is_empty() {
         let _ = store.upsert_chats(&changed_chats);
+    }
+    if !changed_chats.is_empty() || folders_changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
 
@@ -1359,6 +1389,52 @@ fn needs_member_title(title: &str, kind: &str) -> bool {
         || title.split(", ").any(|part| part == UNKNOWN_USER_NAME)
 }
 
+fn folder_records_from_folders(folders: &Folders) -> Vec<FolderRecord> {
+    folders.folders.iter().map(folder_record).collect()
+}
+
+fn folder_record(folder: &Folder) -> FolderRecord {
+    let kind = match folder.kind {
+        FolderKind::Favorites => "Favorites",
+        FolderKind::UserCreated => "UserCreated",
+        FolderKind::Recent => "RecentChats",
+        FolderKind::Meeting => "MeetingChats",
+        FolderKind::Muted => "MutedChats",
+    };
+    FolderRecord {
+        id: folder.id.clone(),
+        name: folder.name.clone(),
+        kind: kind.to_owned(),
+        expanded: folder.expanded,
+        conversation_ids: folder.conversation_ids.clone(),
+    }
+}
+
+fn store_personal_folders(store: &Store, folders: &Folders) -> bool {
+    let previous = store.folders().ok();
+    let expanded_by_id: HashMap<&str, bool> = previous
+        .iter()
+        .flatten()
+        .map(|folder| (folder.id.as_str(), folder.expanded))
+        .collect();
+    let mut records = folder_records_from_folders(folders);
+    // Personal accounts have no server-side expand write-back yet, so keep local toggles.
+    for record in &mut records {
+        if let Some(&expanded) = expanded_by_id.get(record.id.as_str()) {
+            record.expanded = expanded;
+        }
+    }
+    if previous.as_ref() == Some(&records) {
+        return false;
+    }
+    let pinned_channels = store.pinned_channel_ids().unwrap_or_default();
+    if let Err(error) = store.replace_folders(&records, &pinned_channels) {
+        log::warn!("personal folders: store update failed: {error}");
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1857,5 +1933,52 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].id, "48:notes");
         assert_eq!(merged[1].id, "19:uni01_example@thread.v2");
+    }
+
+    #[test]
+    fn store_personal_folders_persists_favorites_and_custom_sections() {
+        let store = Store::open_in_memory().unwrap();
+        let folders = Folders {
+            hierarchy_version: 3,
+            order: vec!["fav".into(), "custom".into(), "recent".into()],
+            folders: vec![
+                Folder {
+                    id: "fav".into(),
+                    name: "Favorites".into(),
+                    kind: FolderKind::Favorites,
+                    expanded: true,
+                    conversation_ids: vec!["19:fav-a@thread.v2".into(), "48:notes".into()],
+                },
+                Folder {
+                    id: "custom".into(),
+                    name: "Projects".into(),
+                    kind: FolderKind::UserCreated,
+                    expanded: false,
+                    conversation_ids: vec!["19:proj-a@thread.v2".into()],
+                },
+                Folder {
+                    id: "recent".into(),
+                    name: "Recent".into(),
+                    kind: FolderKind::Recent,
+                    expanded: true,
+                    conversation_ids: Vec::new(),
+                },
+            ],
+        };
+        assert!(store_personal_folders(&store, &folders));
+        assert!(!store_personal_folders(&store, &folders));
+        store.set_folder_expanded("fav", false).unwrap();
+        assert!(!store_personal_folders(&store, &folders));
+        let stored = store.folders().unwrap();
+        assert_eq!(stored.len(), 3);
+        assert_eq!(stored[0].kind, "Favorites");
+        assert!(!stored[0].expanded);
+        assert_eq!(
+            stored[0].conversation_ids,
+            vec!["19:fav-a@thread.v2".to_owned(), "48:notes".to_owned()]
+        );
+        assert_eq!(stored[1].kind, "UserCreated");
+        assert!(!stored[1].expanded);
+        assert_eq!(stored[2].kind, "RecentChats");
     }
 }
