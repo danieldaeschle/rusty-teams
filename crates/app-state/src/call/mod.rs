@@ -58,7 +58,7 @@ pub use model::{
     TileState,
 };
 pub use options_dialog::OptionsDialog;
-pub use people::{PeopleSections, PersonRow, people_sections};
+pub use people::{PeopleSections, PersonRow, people_count, people_sections};
 pub use prejoin::{AudioChoice, JoinOptions, PendingJoin, load_join_options};
 pub use preview::CameraPreview;
 pub use record_rights::{RecordBlock, RecordFeature};

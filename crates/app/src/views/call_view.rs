@@ -1743,7 +1743,7 @@ pub fn render_call_view(
             row.child(chat_button(app, call.chat_open, state.call_chat_unread()))
         })
         .when(shows_people, |row| {
-            row.child(people_button(app, call.people_open, model.raised_hands()))
+            row.child(people_button(app, model, call.people_open))
         });
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
