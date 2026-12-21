@@ -939,7 +939,7 @@ mod tests {
     #[test]
     fn finished_download_retains_its_internet_mark() {
         let directory = tempfile::tempdir().unwrap();
-        let mut part = PartFile::create_at(&directory.path().join("download.txt")).unwrap();
+        let mut part = PartFile::create_at(&directory.path().join("download.txt"), None).unwrap();
         part.write(b"download").unwrap();
         let path = part
             .finish_from(Some("https://files.example/download?secret=token#fragment"))

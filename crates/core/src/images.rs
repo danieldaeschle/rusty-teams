@@ -109,10 +109,19 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn download_public_image(&self, key: &str) -> Result<Option<PathBuf>> {
-        let photo = self
+        let photo = match self
             .remote
             .hosted_content(&chatsvc::card_image_proxy_url(key))
-            .await?;
+            .await
+        {
+            Ok(photo) => photo,
+            // The proxy for pasted internet pictures also keeps the host from seeing the reader.
+            Err(_) => {
+                self.remote
+                    .hosted_content(&chatsvc::image_proxy_url(key))
+                    .await?
+            }
+        };
         let path = self.store_image(key, photo.bytes, photo.content_type)?;
         let _ = self.events.send(CoreEvent::ImagesChanged {
             keys: vec![key.to_owned()],
