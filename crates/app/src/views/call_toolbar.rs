@@ -50,6 +50,26 @@ pub(super) fn tool_face(
         )
 }
 
+/// A click focuses the tool, so Space presses it again, as in Teams.
+pub(super) fn on_tool_click(
+    tool: Stateful<Div>,
+    label: SharedString,
+    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    tool.focusable()
+        .role(Role::Button)
+        .aria_label(label)
+        .capture_key_down(ignore_held_space)
+        .on_click(handler)
+}
+
+/// Only a fresh Space press clicks: a Ctrl+Space hold that outlives Ctrl must not flip the mic.
+fn ignore_held_space(event: &KeyDownEvent, window: &mut Window, _: &mut App) {
+    if event.is_held && event.keystroke.key == "space" {
+        window.prevent_default();
+    }
+}
+
 pub(super) fn tool_trigger(button_id: &'static str, face: Stateful<Div>) -> Button {
     Button::new(button_id)
         .ghost()
