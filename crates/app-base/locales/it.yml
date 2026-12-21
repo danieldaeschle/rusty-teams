@@ -1195,6 +1195,7 @@ agents:
     command: Comando
     command_empty: Il comando è vuoto
     command_hint: "Il prompt viene inviato a stdin, a meno che il comando non contenga {prompt}."
+    answer_without_tool_limit: "Con \"Answer this\" questo agente può usare tutti i tuoi strumenti e server MCP senza chiedere. Un messaggio di un'altra persona potrebbe cercare di indurlo a farlo."
     distro_name: Nome distribuzione
     extra_args: Argomenti aggiuntivi
     extra_args_hint: "Aggiunti dopo il comando dell'agente."
@@ -1536,6 +1537,7 @@ regional:
     "no": Norvegia
     pl: Polonia
     se: Svezia
+    tw: Taiwan
     us: Stati Uniti
 text_viewer:
   too_large: "Questo file è troppo grande per l'anteprima (oltre %{size})."
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "Cosa deve modificare %{agent}?"
   send_feedback: "Invia a %{agent}"
   revision_waiting: "In attesa di una nuova versione da %{agent}: %{feedback}"
+  revision_unheard: "%{agent} non è connesso: %{feedback}"
+  write_myself: "Scrivi tu"
 composer:
   emoji_gifs_stickers: "Emoji, GIF e adesivi"
   placeholder: Digita un messaggio
@@ -1914,6 +1918,8 @@ composer:
   upload:
     paste_failed: "Impossibile incollare %{name}."
   table_edit:
+    select_row: "Seleziona riga"
+    select_column: "Seleziona colonna"
     insert_row_above: Inserisci riga sopra
     insert_row_below: Inserisci riga sotto
     insert_column_left: Inserisci colonna a sinistra

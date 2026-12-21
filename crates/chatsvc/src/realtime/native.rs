@@ -340,7 +340,7 @@ pub(super) struct NativeTrouter {
     retry_signal: Option<Arc<Notify>>,
     ack_counter: u64,
     surl: String,
-    registered_at: Option<Instant>,
+    registered_at: Option<tokio::time::Instant>,
     liveness: Liveness,
 }
 
@@ -593,6 +593,8 @@ impl NativeTrouter {
                         let surl = self.surl.clone();
                         if let Err(detail) = self.register(&surl).await {
                             self.forward(&status_payload("error", &detail));
+                            let _ = connection.socket.close(None).await;
+                            return Ended::Lost { was_ready: connection.ready, reason: "reregister_failed" };
                         }
                     }
                 }
@@ -817,7 +819,7 @@ impl NativeTrouter {
         ]);
         match self.session.send(request, &ic3_scope()).await {
             Ok(_) => {
-                self.registered_at = Some(Instant::now());
+                self.registered_at = Some(tokio::time::Instant::now());
                 Ok(())
             }
             Err(session::Error::Api { status, .. }) => {
@@ -1077,6 +1079,35 @@ mod tests {
             ));
             assert!(started.elapsed() >= PROOF_WAIT);
             drop(server);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn failed_registration_renewal_reconnects_a_ready_socket() {
+            let mut rig = rig(Duration::ZERO).await;
+            rig.trouter.registered_at = Some(tokio::time::Instant::now());
+            tokio::time::advance(REREGISTER_AFTER).await;
+            let (_stop_sender, mut stop) = oneshot::channel();
+            // NoBrowser cannot supply a token when the next ping renews the registration.
+            let ended = timeout(
+                PING_EVERY * 2 + SessionConfig::default().token_wait,
+                rig.trouter.drive(rig.connection, &mut stop),
+            )
+            .await;
+            assert_eq!(
+                rig._events.try_recv().unwrap(),
+                RealtimeEvent::Status(StatusEvent {
+                    kind: StatusKind::Error,
+                    detail: "registrar_failed".to_owned(),
+                })
+            );
+            assert!(matches!(
+                ended.expect("renewal failure should end the connection"),
+                Ended::Lost {
+                    was_ready: true,
+                    reason: "reregister_failed",
+                }
+            ));
+            assert!(rig._events.is_empty());
         }
     }
 

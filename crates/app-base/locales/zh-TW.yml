@@ -1195,6 +1195,7 @@ agents:
     command: "指令"
     command_empty: "指令不可為空"
     command_hint: "除非指令包含 {prompt}，否則提示詞會傳送至標準輸入（stdin）。"
+    answer_without_tool_limit: "使用「Answer this」時，此代理程式可以不經詢問使用你的所有工具和 MCP 伺服器。他人的訊息可能會試圖誘使它這麼做。"
     distro_name: "發行版本名稱"
     extra_args: "額外參數"
     extra_args_hint: "附加在代理程式指令後方。"
@@ -1536,6 +1537,7 @@ regional:
     "no": 挪威
     pl: 波蘭
     se: 瑞典
+    tw: 台灣
     us: 美國
 text_viewer:
   too_large: "此檔案太大無法預覽（超過 %{size}）。"
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "希望 %{agent} 修改什麼？"
   send_feedback: "傳送給 %{agent}"
   revision_waiting: "正在等待 %{agent} 依回饋改寫：%{feedback}"
+  revision_unheard: "%{agent} 未連線：%{feedback}"
+  write_myself: "我自己寫"
 composer:
   emoji_gifs_stickers: "表情符號、GIF 與貼圖"
   placeholder: 輸入訊息
@@ -1914,6 +1918,8 @@ composer:
   upload:
     paste_failed: "無法貼上 %{name}。"
   table_edit:
+    select_row: "選取列"
+    select_column: "選取欄"
     insert_row_above: "在上方插入列"
     insert_row_below: "在下方插入列"
     insert_column_left: "在左側插入欄"

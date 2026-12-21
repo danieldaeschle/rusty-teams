@@ -397,6 +397,8 @@ impl ConversationView {
         };
         let outgoing = scheduled_outgoing(&draft.html);
         let outbox_id = new_outbox_id();
+        self.app
+            .update(cx, |state, _| state.begin_outbox_compose(outbox_id.clone()));
         if let Some(record) = outbox_record(
             &outbox_id,
             &conversation_id,
@@ -432,7 +434,10 @@ impl ConversationView {
                 None => store.delete_outbox(&outbox_id).ok(),
                 Some(error) => store.mark_outbox_failed(&outbox_id, &error).ok(),
             };
-            app.update(cx, |state, cx| state.outbox_changed(conversation_id, cx));
+            app.update(cx, |state, cx| {
+                state.outbox_changed(conversation_id, cx);
+                state.end_outbox_compose(&outbox_id, false, cx);
+            });
         })
         .detach();
     }

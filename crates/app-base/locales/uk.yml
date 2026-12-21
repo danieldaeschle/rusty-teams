@@ -1195,6 +1195,7 @@ agents:
     command: "Команда"
     command_empty: "Команда порожня"
     command_hint: "Промпт передається в stdin, якщо в команді немає {prompt}."
+    answer_without_tool_limit: "У «Answer this» цей агент може без запиту використовувати всі ваші інструменти та MCP-сервери. Повідомлення від іншої людини може спробувати змусити його це зробити."
     distro_name: "Назва дистрибутива"
     extra_args: "Додаткові аргументи"
     extra_args_hint: "Додаються після команди агента."
@@ -1536,6 +1537,7 @@ regional:
     "no": Норвегія
     pl: Польща
     se: Швеція
+    tw: Тайвань
     us: Сполучені Штати
 text_viewer:
   too_large: "Цей файл завеликий для попереднього перегляду (понад %{size})."
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "Що має змінити %{agent}?"
   send_feedback: "Надіслати %{agent}"
   revision_waiting: "Очікування, поки %{agent} перепише: %{feedback}"
+  revision_unheard: "%{agent} не підключений: %{feedback}"
+  write_myself: "Написати самостійно"
 composer:
   emoji_gifs_stickers: "Емодзі, GIF і стікери"
   placeholder: Введіть повідомлення
@@ -1914,6 +1918,8 @@ composer:
   upload:
     paste_failed: "Не вдалося вставити %{name}."
   table_edit:
+    select_row: "Вибрати рядок"
+    select_column: "Вибрати стовпець"
     insert_row_above: "Вставити рядок вище"
     insert_row_below: "Вставити рядок нижче"
     insert_column_left: "Вставити стовпець ліворуч"

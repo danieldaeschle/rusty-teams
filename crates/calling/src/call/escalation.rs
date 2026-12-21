@@ -232,6 +232,7 @@ pub(super) async fn answer_on_new_peer(
         &session.peer,
         Some(track),
         teams_offer,
+        None,
         video,
         None,
         share,

@@ -1195,6 +1195,7 @@ agents:
     command: "Príkaz"
     command_empty: "Príkaz je prázdny"
     command_hint: "Zadanie sa odošle na štandardný vstup, pokiaľ príkaz neobsahuje {prompt}."
+    answer_without_tool_limit: "Pri „Answer this“ môže tento agent bez opýtania použiť všetky vaše nástroje a servery MCP. Správa od niekoho iného sa ho k tomu môže pokúsiť naviesť."
     distro_name: "Názov distribúcie"
     extra_args: "Ďalšie argumenty"
     extra_args_hint: "Pridajú sa za príkaz agenta."
@@ -1536,6 +1537,7 @@ regional:
     "no": Nórsko
     pl: Poľsko
     se: Švédsko
+    tw: Taiwan
     us: Spojené štáty
 text_viewer:
   too_large: "Tento súbor je príliš veľký na zobrazenie náhľadu (viac ako %{size})."
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "Čo má agent %{agent} zmeniť?"
   send_feedback: "Odoslať agentovi %{agent}"
   revision_waiting: "Čaká sa, kým agent %{agent} text prepíše: %{feedback}"
+  revision_unheard: "%{agent} nie je pripojený: %{feedback}"
+  write_myself: "Napísať sám"
 composer:
   emoji_gifs_stickers: "Emoji, GIF-y a nálepky"
   placeholder: Napíšte správu
@@ -1914,6 +1918,8 @@ composer:
   upload:
     paste_failed: "Nepodarilo sa vložiť %{name}."
   table_edit:
+    select_row: "Vybrať riadok"
+    select_column: "Vybrať stĺpec"
     insert_row_above: "Vložiť riadok nad"
     insert_row_below: "Vložiť riadok pod"
     insert_column_left: "Vložiť stĺpec vľavo"

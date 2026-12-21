@@ -1195,6 +1195,7 @@ agents:
     command: "Befehl"
     command_empty: "Der Befehl ist leer"
     command_hint: "Der Prompt geht an stdin, ausser der Befehl enthält {prompt}."
+    answer_without_tool_limit: "Bei \"Answer this\" kann dieser Agent alle deine Werkzeuge und MCP-Server ohne Rückfrage nutzen. Eine Nachricht von jemand anderem könnte versuchen, ihn dazu zu bringen."
     distro_name: "Distributionsname"
     extra_args: "Zusätzliche Argumente"
     extra_args_hint: "Werden nach dem Agentenbefehl angefügt."
@@ -1536,6 +1537,7 @@ regional:
     "no": Norwegen
     pl: Polen
     se: Schweden
+    tw: Taiwan
     us: Vereinigte Staaten
 text_viewer:
   too_large: "Diese Datei ist zu gross für die Vorschau (über %{size})."
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "Was soll %{agent} ändern?"
   send_feedback: "An %{agent} senden"
   revision_waiting: "Wartet auf neue Fassung von %{agent}: %{feedback}"
+  revision_unheard: "%{agent} ist nicht verbunden: %{feedback}"
+  write_myself: "Selbst schreiben"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs und Sticker"
   placeholder: Nachricht eingeben
@@ -1918,6 +1922,8 @@ composer:
     insert_row_below: "Zeile unterhalb einfügen"
     insert_column_left: "Spalte links einfügen"
     insert_column_right: "Spalte rechts einfügen"
+    select_row: "Zeile auswählen"
+    select_column: "Spalte auswählen"
     delete_row: "Zeile löschen"
     delete_column: "Spalte löschen"
     delete_table: "Tabelle löschen"

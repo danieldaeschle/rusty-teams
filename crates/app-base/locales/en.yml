@@ -1195,6 +1195,7 @@ agents:
     command: "Command"
     command_empty: "The command is empty"
     command_hint: "The prompt goes to stdin unless the command has {prompt}."
+    answer_without_tool_limit: "With \"Answer this\" this agent can use all your tools and MCP servers without asking. A message from someone else could try to make it do that."
     distro_name: "Distro name"
     extra_args: "Extra args"
     extra_args_hint: "Added after the agent command."
@@ -1536,6 +1537,7 @@ regional:
     "no": Norway
     pl: Poland
     se: Sweden
+    tw: Taiwan
     us: United States
 text_viewer:
   too_large: "This file is too large to preview (over %{size})."
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "What should %{agent} change?"
   send_feedback: "Send to %{agent}"
   revision_waiting: "Waiting for %{agent} to rewrite it: %{feedback}"
+  revision_unheard: "%{agent} is not connected: %{feedback}"
+  write_myself: "Write it myself"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
@@ -1918,6 +1922,8 @@ composer:
     insert_row_below: "Insert row below"
     insert_column_left: "Insert column to the left"
     insert_column_right: "Insert column to the right"
+    select_row: "Select row"
+    select_column: "Select column"
     delete_row: "Delete row"
     delete_column: "Delete column"
     delete_table: "Delete table"

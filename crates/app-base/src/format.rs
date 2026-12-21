@@ -50,7 +50,8 @@ const TWELVE_HOUR_CLOCK: &str = "%-I:%M %p";
 const TWENTY_FOUR_HOUR_CLOCK: &str = "%H:%M";
 
 /// Dates written from the year down with a unit after each number, and the time with the
-/// meridiem first, as `Intl.DateTimeFormat` writes `ko-KR`: "2026년 12월 18일", "오후 2:30".
+/// meridiem first, as `Intl.DateTimeFormat` writes `ko-KR` and `zh-TW`:
+/// "2026년 12월 18일", "오후 2:30", "2026年12月18日", "下午2:30".
 #[derive(Debug, PartialEq, Eq)]
 struct UnitDates {
     year_month: &'static str,
@@ -63,6 +64,12 @@ struct UnitDates {
     hour: &'static str,
     /// Before noon, after noon.
     meridiem: [&'static str; 2],
+    /// How a date range joins its ends, as `Intl.DateTimeFormat#formatRange`
+    /// writes it: Korean elides the shared year and month after "~"
+    /// ("2026년 12월 14일~18일"), Taiwan repeats both numeric dates around
+    /// "至" ("2026/12/14至2026/12/18").
+    range_elides: bool,
+    range_joiner: &'static str,
 }
 
 static KOREAN_DATES: UnitDates = UnitDates {
@@ -73,6 +80,20 @@ static KOREAN_DATES: UnitDates = UnitDates {
     clock: "%p %-I:%M",
     hour: "%p %-I시",
     meridiem: ["오전", "오후"],
+    range_elides: true,
+    range_joiner: "~",
+};
+
+static TAIWAN_DATES: UnitDates = UnitDates {
+    year_month: "%Y年%-m月",
+    date: "%Y年%-m月%-d日",
+    month_day: "%-m月%-d日",
+    day: "%-d日",
+    clock: "%p%-I:%M",
+    hour: "%p%-I時",
+    meridiem: ["上午", "下午"],
+    range_elides: false,
+    range_joiner: "至",
 };
 
 impl UnitDates {
@@ -89,7 +110,7 @@ pub struct DateStyle {
     clock: &'static str,
     first_day: Weekday,
     decimal: char,
-    /// Set for a language that writes a unit after each number of a date (Korean).
+    /// Set for a format that writes a unit after each number of a date (Korean, Taiwan).
     units: Option<&'static UnitDates>,
 }
 
@@ -257,9 +278,21 @@ pub fn weekday_name(day: Weekday, width: WeekdayWidth) -> String {
 
 pub fn calendar_range_label(start: NaiveDate, end: NaiveDate) -> String {
     let style = current_date_style();
-    if let Some(units) = style.and_then(|style| style.units) {
-        // As Intl.DateTimeFormat#formatRange writes ko-KR: "2026년 12월 14일~18일".
+    if let Some(style) = style
+        && let Some(units) = style.units
+    {
         let from = start.format(units.date);
+        if start == end {
+            return from.to_string();
+        }
+        if !units.range_elides {
+            return format!(
+                "{}{}{}",
+                start.format(style.day_month_year),
+                units.range_joiner,
+                end.format(style.day_month_year)
+            );
+        }
         let to = if start.year() != end.year() {
             units.date
         } else if start.month() != end.month() {
@@ -267,11 +300,7 @@ pub fn calendar_range_label(start: NaiveDate, end: NaiveDate) -> String {
         } else {
             units.day
         };
-        return if start == end {
-            from.to_string()
-        } else {
-            format!("{from}~{}", end.format(to))
-        };
+        return format!("{from}{}{}", units.range_joiner, end.format(to));
     }
     let day = |date: NaiveDate| {
         date.format(style.map_or("%-d", |style| style.day_number()))
@@ -319,10 +348,14 @@ pub fn calendar_range_label(start: NaiveDate, end: NaiveDate) -> String {
 pub fn date_style(locale: &str) -> DateStyle {
     let locale = locale.to_ascii_lowercase();
     let language = locale.split(['-', '_']).next().unwrap_or_default();
-    let units = (language == "ko").then_some(&KOREAN_DATES);
+    let units = match locale.as_str() {
+        "zh-tw" => Some(&TAIWAN_DATES),
+        _ if language == "ko" => Some(&KOREAN_DATES),
+        _ => None,
+    };
     let twelve_hour = TWELVE_HOUR_LOCALES.contains(&locale.as_str());
     let clock = match units {
-        // CLDR `ko` keeps the 12-hour clock: "오후 2:30".
+        // CLDR `ko` and `zh-TW` keep the 12-hour clock: "오후 2:30", "下午2:30".
         Some(units) => units.clock,
         None if !twelve_hour => "%H:%M",
         None if locale == "en-au" || locale == "en-nz" || locale == "en-in" => "%-I:%M %P",
@@ -795,6 +828,63 @@ mod tests {
         let thursday = date(2026, 12, 17);
         assert_eq!(weekday_date_label(thursday), "12. 17. (Thu)");
         assert_eq!(day_label(thursday, today()), "2026년 12월 17일 (Thu)");
+        set_date_locale(None);
+    }
+
+    #[test]
+    fn the_taiwan_clock_writes_the_meridiem_first_like_intl() {
+        let taiwan = Some(date_style("zh-TW"));
+        let at = |hour, minute| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        assert_eq!(clock_label_in(taiwan, &at(14, 30)), "下午2:30");
+        assert_eq!(clock_label_in(taiwan, &at(0, 5)), "上午12:05");
+        assert_eq!(clock_label_in(taiwan, &at(12, 0)), "下午12:00");
+        let hours_24 = taiwan.map(|style| style.with_twelve_hour(false));
+        assert_eq!(clock_label_in(hours_24, &at(14, 30)), "14:30");
+        let hours_12 = hours_24.map(|style| style.with_twelve_hour(true));
+        assert_eq!(clock_label_in(hours_12, &at(9, 5)), "上午9:05");
+        // Simplified Chinese keeps the 24-hour clock.
+        assert_eq!(
+            clock_label_in(Some(date_style("zh-CN")), &at(14, 30)),
+            "14:30"
+        );
+        set_date_locale(Some("zh-TW"));
+        assert_eq!(unit_hour_label(13).as_deref(), Some("下午1時"));
+        assert_eq!(unit_hour_label(0).as_deref(), Some("上午12時"));
+        set_date_locale(None);
+    }
+
+    #[test]
+    fn taiwan_dates_run_from_the_year_down_like_intl() {
+        let _guard = crate::ui_locale::locale_test_lock();
+        let date = |year, month, day| NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        set_date_locale(Some("zh-TW"));
+        assert_eq!(month_year_label(date(2026, 12, 1)), "2026年12月");
+        assert_eq!(long_date_label(date(2026, 12, 18)), "2026年12月18日");
+        assert_eq!(day_month_label(date(2026, 12, 18)), "12/18");
+        assert_eq!(date_label(date(2026, 12, 18)), "2026/12/18");
+        // A range repeats both numeric dates around 至, as
+        // Intl.DateTimeFormat#formatRange writes zh-TW; it does not elide
+        // the shared year and month the way Korean does.
+        assert_eq!(
+            calendar_range_label(date(2026, 12, 14), date(2026, 12, 18)),
+            "2026/12/14至2026/12/18"
+        );
+        assert_eq!(
+            calendar_range_label(date(2026, 11, 30), date(2026, 12, 4)),
+            "2026/11/30至2026/12/4"
+        );
+        assert_eq!(
+            calendar_range_label(date(2026, 12, 28), date(2027, 1, 1)),
+            "2026/12/28至2027/1/1"
+        );
+        assert_eq!(
+            calendar_range_label(date(2026, 12, 18), date(2026, 12, 18)),
+            "2026年12月18日"
+        );
+        // The weekday stays in the app language, after the date.
+        let thursday = date(2026, 12, 17);
+        assert_eq!(weekday_date_label(thursday), "12/17 (Thu)");
+        assert_eq!(day_label(thursday, today()), "2026年12月17日 (Thu)");
         set_date_locale(None);
     }
 

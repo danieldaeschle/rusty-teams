@@ -84,6 +84,9 @@ impl CallWindowView {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // A focused call button can vanish; the call shortcuts then still need the window.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
+            .detach();
         let viewer_app = app.clone();
         let viewer_focus = Some(focus.clone());
         let image_viewer =

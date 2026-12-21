@@ -1195,6 +1195,7 @@ agents:
     command: Komut
     command_empty: Komut boş
     command_hint: Komutta {prompt} yoksa istem stdin'e gider.
+    answer_without_tool_limit: "\"Answer this\" ile bu ajan tüm araçlarınızı ve MCP sunucularınızı sormadan kullanabilir. Başka birinin mesajı onu buna yöneltmeye çalışabilir."
     distro_name: Dağıtım adı
     extra_args: Ek argümanlar
     extra_args_hint: Agent komutundan sonra eklenir.
@@ -1536,6 +1537,7 @@ regional:
     "no": Norveç
     pl: Polonya
     se: İsveç
+    tw: Tayvan
     us: Amerika Birleşik Devletleri
 text_viewer:
   too_large: Bu dosya önizlemek için çok büyük (%{size} üzerinde).
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "%{agent} neyi değiştirmeli?"
   send_feedback: "Gönder: %{agent}"
   revision_waiting: "%{agent} metni yeniden yazana kadar bekleniyor: %{feedback}"
+  revision_unheard: "%{agent} bağlı değil: %{feedback}"
+  write_myself: "Kendim yazacağım"
 composer:
   emoji_gifs_stickers: Emoji, GIF'ler ve Çıkartmalar
   placeholder: Bir ileti yazın
@@ -1914,6 +1918,8 @@ composer:
   upload:
     paste_failed: "%{name} yapıştırılamadı."
   table_edit:
+    select_row: "Satırı seç"
+    select_column: "Sütunu seç"
     insert_row_above: Üste satır ekle
     insert_row_below: Alta satır ekle
     insert_column_left: Sola sütun ekle

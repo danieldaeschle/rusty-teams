@@ -1195,6 +1195,7 @@ agents:
     command: "Commande"
     command_empty: "La commande est vide"
     command_hint: "L'invite est envoyée sur l'entrée standard, sauf si la commande contient {prompt}."
+    answer_without_tool_limit: "Avec « Answer this », cet agent peut utiliser tous vos outils et serveurs MCP sans demander. Un message d'une autre personne pourrait tenter de l'y pousser."
     distro_name: "Nom de la distribution"
     extra_args: "Arguments supplémentaires"
     extra_args_hint: "Ajoutés après la commande de l'agent."
@@ -1536,6 +1537,7 @@ regional:
     "no": Norvège
     pl: Pologne
     se: Suède
+    tw: Taïwan
     us: États-Unis
 text_viewer:
   too_large: "Ce fichier est trop volumineux pour être prévisualisé (plus de %{size})."
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "Que doit modifier %{agent} ?"
   send_feedback: "Envoyer à %{agent}"
   revision_waiting: "En attente d'une nouvelle version de %{agent} : %{feedback}"
+  revision_unheard: "%{agent} n’est pas connecté : %{feedback}"
+  write_myself: "Écrire moi-même"
 composer:
   emoji_gifs_stickers: "Emoji, GIF et autocollants"
   placeholder: Écrivez un message
@@ -1914,6 +1918,8 @@ composer:
   upload:
     paste_failed: "Impossible de coller %{name}."
   table_edit:
+    select_row: "Sélectionner la ligne"
+    select_column: "Sélectionner la colonne"
     insert_row_above: "Insérer une ligne au-dessus"
     insert_row_below: "Insérer une ligne en dessous"
     insert_column_left: "Insérer une colonne à gauche"

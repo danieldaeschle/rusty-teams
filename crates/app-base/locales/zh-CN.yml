@@ -1195,6 +1195,7 @@ agents:
     command: "命令"
     command_empty: "命令为空"
     command_hint: "如果命令中没有 {prompt}，提示词会通过标准输入传入。"
+    answer_without_tool_limit: "使用\"Answer this\"时，此代理可以不经询问使用你的所有工具和 MCP 服务器。他人的消息可能会试图诱导它这样做。"
     distro_name: "发行版名称"
     extra_args: "附加参数"
     extra_args_hint: "追加到智能体命令之后。"
@@ -1536,6 +1537,7 @@ regional:
     "no": 挪威
     pl: 波兰
     se: 瑞典
+    tw: 台湾
     us: 美国
 text_viewer:
   too_large: "文件过大，无法预览（超过 %{size}）。"
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "希望 %{agent} 如何修改？"
   send_feedback: "发送给 %{agent}"
   revision_waiting: "正在等待 %{agent} 按以下意见改写：%{feedback}"
+  revision_unheard: "%{agent} 未连接：%{feedback}"
+  write_myself: "我自己写"
 composer:
   emoji_gifs_stickers: "表情符号、GIF 和贴纸"
   placeholder: 键入消息
@@ -1914,6 +1918,8 @@ composer:
   upload:
     paste_failed: "无法粘贴 %{name}。"
   table_edit:
+    select_row: "选择行"
+    select_column: "选择列"
     insert_row_above: "在上方插入行"
     insert_row_below: "在下方插入行"
     insert_column_left: "在左侧插入列"

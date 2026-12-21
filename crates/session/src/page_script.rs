@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::events::{TabControl, TabEvents};
+use crate::personal_account::{
+    PERSONAL_SIGN_IN_EXPRESSION, PersonalSignIn, parse_personal_sign_in,
+};
 use crate::request::Outcome;
 use crate::scope::Scope;
 use crate::session::{FETCH_SCRIPT, NOT_GRANTED_PREFIX, Session};
@@ -23,6 +26,16 @@ pub fn token_acquirer_script() -> String {
 }
 
 impl Session {
+    /// Reads the Teams Free page's ready token and account name. Bearers stay in the page.
+    pub async fn personal_sign_in(&self) -> Result<PersonalSignIn> {
+        self.ensure_live()?;
+        let body = format!("return await {PERSONAL_SIGN_IN_EXPRESSION};");
+        let value = self
+            .run_page_script(App::Personal, &body, &json!({}))
+            .await?;
+        Ok(parse_personal_sign_in(&value))
+    }
+
     /// Opens a dedicated CDP connection to the app tab. Events of the tab arrive on the stream.
     pub async fn subscribe(&self, app: App) -> Result<(TabControl, TabEvents)> {
         let (control, events) = self
@@ -126,6 +139,7 @@ impl Session {
         args: &Value,
         extra: Duration,
     ) -> Result<Value> {
+        self.ensure_live()?;
         let script = format!("(async () => {{\nconst args = {args};\n{body}\n}})");
         let expression = format!("({script})()");
         // Same cold-start race as `run_with_token`: the app tab can still hold a document
@@ -143,6 +157,8 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::session::SessionConfig;
     use crate::test_tab::ScriptedTab;
@@ -183,6 +199,107 @@ mod tests {
             .run_page_script(App::Personal, "", &json!({}))
             .await;
         assert!(matches!(outcome, Err(Error::NoAppTab)), "{outcome:?}");
+    }
+
+    struct MissingAfterRevoke {
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+
+    impl crate::transport::Transport for MissingAfterRevoke {
+        fn check(&self) -> crate::transport::BoxFuture<'_, crate::error::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _app: App,
+            _with_events: bool,
+        ) -> crate::transport::BoxFuture<
+            '_,
+            crate::error::Result<Option<crate::transport::OpenedTab>>,
+        > {
+            let entered = self.entered.clone();
+            let release = self.release.clone();
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                Ok(None)
+            })
+        }
+
+        fn wake(&self, _app: App) -> crate::transport::BoxFuture<'_, crate::error::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+        ) -> crate::transport::BoxFuture<'_, crate::error::Result<crate::transport::Diagnosis>>
+        {
+            Box::pin(async { Ok(crate::transport::Diagnosis::default()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_revoke_while_the_tab_is_missing_stays_a_withdrawn_session() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let session = Session::with_transport(
+            Arc::new(MissingAfterRevoke {
+                entered: entered.clone(),
+                release: release.clone(),
+            }),
+            SessionConfig::default(),
+        )
+        .await
+        .unwrap();
+        let pending = {
+            let session = session.clone();
+            tokio::spawn(async move { session.run_page_script(App::Teams, "", &json!({})).await })
+        };
+        entered.notified().await;
+        session.revoke();
+        release.notify_one();
+        let outcome = pending.await.unwrap();
+        assert!(
+            matches!(&outcome, Err(Error::LoginRequired(detail)) if detail == crate::PERSONAL_SESSION_WITHDRAWN),
+            "{outcome:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_revoked_session_does_not_dispatch_queued_page_work() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let first = {
+            let session = session.clone();
+            tokio::spawn(async move { session.run_page_script(App::Teams, "", &json!({})).await })
+        };
+        let started = tokio::time::Instant::now();
+        while tab.expressions().is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "the first page script never reached the tab"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let second = {
+            let session = session.clone();
+            tokio::spawn(async move { session.run_page_script(App::Teams, "", &json!({})).await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        session.revoke();
+        tab.push(json!({}));
+        let first = first.await.unwrap();
+        let second = second.await.unwrap();
+        assert!(first.is_ok(), "{first:?}");
+        assert!(
+            matches!(&second, Err(Error::LoginRequired(detail)) if detail == crate::PERSONAL_SESSION_WITHDRAWN),
+            "{second:?}"
+        );
+        assert_eq!(tab.expressions().len(), 1);
     }
 
     #[test]

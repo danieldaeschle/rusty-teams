@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use session::{
-    App, BoxFuture, Diagnosis, Error, OpenedTab, Result, TabChannel, TabCommand, TabEvent,
-    Transport, is_login_url, is_personal_terms_page,
+    App, BoxFuture, Diagnosis, Error, OpenedTab, PERSONAL_SIGN_IN_EXPRESSION, Result, TabChannel,
+    TabCommand, TabEvent, Transport, is_login_url, is_personal_terms_page, parse_personal_sign_in,
+    ready_personal_account,
 };
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -225,6 +226,33 @@ impl Transport for WebViewTransport {
                 .urls
                 .get(&App::Teams)
                 .is_some_and(|url| is_personal_terms_page(url))
+    }
+
+    /// Work startup only creates the Teams view. After a personal sign-in that view sits on
+    /// Teams Free, so the default `App::Personal` lookup would miss it.
+    fn personal_account(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let app = {
+                let state = self.state.borrow();
+                if state.urls.contains_key(&App::Personal) {
+                    App::Personal
+                } else {
+                    App::Teams
+                }
+            };
+            let on_personal = self
+                .state
+                .borrow()
+                .urls
+                .get(&app)
+                .is_some_and(|url| App::Personal.is_app_url(url));
+            if !on_personal {
+                return None;
+            }
+            let (control, _) = self.open(app, false).await.ok()??;
+            let value = control.evaluate(PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
+            ready_personal_account(&parse_personal_sign_in(&value))
+        })
     }
 }
 

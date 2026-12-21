@@ -1195,6 +1195,7 @@ agents:
     command: "Polecenie"
     command_empty: "Polecenie jest puste"
     command_hint: "Prompt trafia na stdin, chyba że polecenie zawiera {prompt}."
+    answer_without_tool_limit: "Przy „Answer this” ten agent może bez pytania używać wszystkich Twoich narzędzi i serwerów MCP. Wiadomość od innej osoby może próbować go do tego skłonić."
     distro_name: "Nazwa dystrybucji"
     extra_args: "Dodatkowe argumenty"
     extra_args_hint: "Dodawane po poleceniu agenta."
@@ -1536,6 +1537,7 @@ regional:
     "no": Norwegia
     pl: Polska
     se: Szwecja
+    tw: Tajwan
     us: Stany Zjednoczone
 text_viewer:
   too_large: "Ten plik jest zbyt duży do podglądu (ponad %{size})."
@@ -1712,6 +1714,8 @@ proposal:
   request_changes_placeholder: "Co %{agent} ma zmienić?"
   send_feedback: "Wyślij do: %{agent}"
   revision_waiting: "Czekanie, aż %{agent} to przepisze: %{feedback}"
+  revision_unheard: "%{agent} nie jest połączony: %{feedback}"
+  write_myself: "Napisz samodzielnie"
 composer:
   emoji_gifs_stickers: "Emoji, GIF-y i naklejki"
   placeholder: Wpisz wiadomość
@@ -1914,6 +1918,8 @@ composer:
   upload:
     paste_failed: "Nie udało się wkleić: %{name}."
   table_edit:
+    select_row: "Zaznacz wiersz"
+    select_column: "Zaznacz kolumnę"
     insert_row_above: "Wstaw wiersz powyżej"
     insert_row_below: "Wstaw wiersz poniżej"
     insert_column_left: "Wstaw kolumnę z lewej"
