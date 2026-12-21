@@ -248,6 +248,14 @@ pub struct AppState {
     pub scheduled_polling: bool,
     pub saved: SavedSet,
     pub downloads: app_base::downloads::Downloads,
+    pub downloads_open: bool,
+    pub(crate) downloads_open_in_title: bool,
+    /// Teams shows the title bar Downloads button while a download runs and for 10 s after the last one ends.
+    pub downloads_in_title: bool,
+    pub(crate) downloads_title_generation: u64,
+    /// The list Teams shows for 3 s when a download starts, without taking focus.
+    pub downloads_peek: bool,
+    pub(crate) downloads_peek_generation: u64,
     /// Whether the saved history snapshot was read successfully and may be overwritten.
     pub(crate) downloads_history_loaded: bool,
     pub(crate) download_requests:
@@ -539,6 +547,12 @@ impl AppState {
             saved: SavedSet::default(),
             downloads: Default::default(),
             downloads_history_loaded: false,
+            downloads_open: false,
+            downloads_open_in_title: false,
+            downloads_in_title: false,
+            downloads_title_generation: 0,
+            downloads_peek: false,
+            downloads_peek_generation: 0,
             download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
