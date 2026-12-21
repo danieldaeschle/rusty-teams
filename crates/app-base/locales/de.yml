@@ -1195,6 +1195,7 @@ agents:
     command: "Befehl"
     command_empty: "Der Befehl ist leer"
     command_hint: "Der Prompt geht an stdin, ausser der Befehl enthält {prompt}."
+    answer_without_tool_limit: "Bei \"Answer this\" kann dieser Agent alle deine Werkzeuge und MCP-Server ohne Rückfrage nutzen. Eine Nachricht von jemand anderem könnte versuchen, ihn dazu zu bringen."
     distro_name: "Distributionsname"
     extra_args: "Zusätzliche Argumente"
     extra_args_hint: "Werden nach dem Agentenbefehl angefügt."

@@ -1195,6 +1195,7 @@ agents:
     command: "Polecenie"
     command_empty: "Polecenie jest puste"
     command_hint: "Prompt trafia na stdin, chyba że polecenie zawiera {prompt}."
+    answer_without_tool_limit: "Przy „Answer this” ten agent może bez pytania używać wszystkich Twoich narzędzi i serwerów MCP. Wiadomość od innej osoby może próbować go do tego skłonić."
     distro_name: "Nazwa dystrybucji"
     extra_args: "Dodatkowe argumenty"
     extra_args_hint: "Dodawane po poleceniu agenta."

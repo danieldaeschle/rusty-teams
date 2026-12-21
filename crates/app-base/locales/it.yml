@@ -1195,6 +1195,7 @@ agents:
     command: Comando
     command_empty: Il comando è vuoto
     command_hint: "Il prompt viene inviato a stdin, a meno che il comando non contenga {prompt}."
+    answer_without_tool_limit: "Con \"Answer this\" questo agente può usare tutti i tuoi strumenti e server MCP senza chiedere. Un messaggio di un'altra persona potrebbe cercare di indurlo a farlo."
     distro_name: Nome distribuzione
     extra_args: Argomenti aggiuntivi
     extra_args_hint: "Aggiunti dopo il comando dell'agente."

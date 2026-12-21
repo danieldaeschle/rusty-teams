@@ -1195,6 +1195,7 @@ agents:
     command: Komut
     command_empty: Komut boş
     command_hint: Komutta {prompt} yoksa istem stdin'e gider.
+    answer_without_tool_limit: "\"Answer this\" ile bu ajan tüm araçlarınızı ve MCP sunucularınızı sormadan kullanabilir. Başka birinin mesajı onu buna yöneltmeye çalışabilir."
     distro_name: Dağıtım adı
     extra_args: Ek argümanlar
     extra_args_hint: Agent komutundan sonra eklenir.

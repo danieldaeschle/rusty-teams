@@ -1195,6 +1195,7 @@ agents:
     command: "명령"
     command_empty: "명령이 비어 있습니다"
     command_hint: "명령에 {prompt} 자리 표시자가 없으면 프롬프트를 stdin으로 전달합니다."
+    answer_without_tool_limit: "\"Answer this\"에서 이 에이전트는 묻지 않고 모든 도구와 MCP 서버를 사용할 수 있습니다. 다른 사람의 메시지가 이를 유도할 수 있습니다."
     distro_name: "배포판 이름"
     extra_args: "추가 인수"
     extra_args_hint: "에이전트 명령 뒤에 추가됩니다."

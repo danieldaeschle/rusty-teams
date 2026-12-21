@@ -1195,6 +1195,7 @@ agents:
     command: "命令"
     command_empty: "命令为空"
     command_hint: "如果命令中没有 {prompt}，提示词会通过标准输入传入。"
+    answer_without_tool_limit: "使用\"Answer this\"时，此代理可以不经询问使用你的所有工具和 MCP 服务器。他人的消息可能会试图诱导它这样做。"
     distro_name: "发行版名称"
     extra_args: "附加参数"
     extra_args_hint: "追加到智能体命令之后。"

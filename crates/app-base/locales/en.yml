@@ -1195,6 +1195,7 @@ agents:
     command: "Command"
     command_empty: "The command is empty"
     command_hint: "The prompt goes to stdin unless the command has {prompt}."
+    answer_without_tool_limit: "With \"Answer this\" this agent can use all your tools and MCP servers without asking. A message from someone else could try to make it do that."
     distro_name: "Distro name"
     extra_args: "Extra args"
     extra_args_hint: "Added after the agent command."

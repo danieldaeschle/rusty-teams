@@ -1195,6 +1195,7 @@ agents:
     command: "指令"
     command_empty: "指令不可為空"
     command_hint: "除非指令包含 {prompt}，否則提示詞會傳送至標準輸入（stdin）。"
+    answer_without_tool_limit: "使用「Answer this」時，此代理程式可以不經詢問使用你的所有工具和 MCP 伺服器。他人的訊息可能會試圖誘使它這麼做。"
     distro_name: "發行版本名稱"
     extra_args: "額外參數"
     extra_args_hint: "附加在代理程式指令後方。"

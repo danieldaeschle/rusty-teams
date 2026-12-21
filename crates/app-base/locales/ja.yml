@@ -1151,6 +1151,7 @@ agents:
     command: "コマンド"
     command_empty: "コマンドが空です"
     command_hint: "コマンドに {prompt} がない場合、プロンプトは stdin に渡されます。"
+    answer_without_tool_limit: "「Answer this」では、このエージェントは確認なしですべてのツールと MCP サーバーを使えます。他の人のメッセージがそうさせようとする可能性があります。"
     distro_name: "ディストリビューション名"
     extra_args: "追加の引数"
     extra_args_hint: "エージェントのコマンドの後に追加されます。"

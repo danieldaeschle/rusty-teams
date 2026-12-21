@@ -1195,6 +1195,7 @@ agents:
     command: "Commande"
     command_empty: "La commande est vide"
     command_hint: "L'invite est envoyée sur l'entrée standard, sauf si la commande contient {prompt}."
+    answer_without_tool_limit: "Avec « Answer this », cet agent peut utiliser tous vos outils et serveurs MCP sans demander. Un message d'une autre personne pourrait tenter de l'y pousser."
     distro_name: "Nom de la distribution"
     extra_args: "Arguments supplémentaires"
     extra_args_hint: "Ajoutés après la commande de l'agent."
