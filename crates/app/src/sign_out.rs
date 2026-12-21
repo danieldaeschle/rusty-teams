@@ -316,9 +316,9 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
 }
 
 /// The managed sign-in browser profiles of both contexts (Chromium and Firefox), their mode
-/// files and the MCAS marker of the old tenant. A Flatpak browser's profiles are in its own
-/// data folder unless the app runs as a Flatpak too; every known one is cleared, since the user
-/// may have switched browsers.
+/// files and the MCAS marker of the old tenant. A Flatpak or snap browser's profiles are in
+/// its own data folder unless the app runs as a Flatpak too; every known one is cleared, since
+/// the user may have switched browsers.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles(account: &Account) -> Vec<PathBuf> {
     let Some(config) = crate::linux_browser::account_browser_config(
@@ -330,10 +330,14 @@ fn browser_profiles(account: &Account) -> Vec<PathBuf> {
     let Some(parent) = config.mode_file.parent() else {
         return Vec::new();
     };
-    let flatpak_folders = directories::BaseDirs::new()
-        .map(|base| browser::flatpak_profile_folders(base.home_dir()))
+    let extra_folders = directories::BaseDirs::new()
+        .map(|base| {
+            let mut folders = browser::flatpak_profile_folders(base.home_dir());
+            folders.extend(browser::snap_profile_folders(base.home_dir()));
+            folders
+        })
         .unwrap_or_default();
-    profile_paths(account, parent, &flatpak_folders)
+    profile_paths(account, parent, &extra_folders)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -553,6 +557,32 @@ mod tests {
             !paths
                 .iter()
                 .any(|path| path.starts_with("/home/joe/.var") && path.extension().is_some()),
+            "mode and MCAS files stay next to the host profiles"
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn snap_browser_profiles_go_too() {
+        let folders = browser::snap_profile_folders(std::path::Path::new("/home/joe"));
+        let paths = super::profile_paths(
+            &store::account::Account::default(),
+            std::path::Path::new("/data"),
+            &folders,
+        );
+        for profile in [
+            "/home/joe/snap/firefox/common/rusty-teams-firefox",
+            "/home/joe/snap/firefox/common/rusty-teams-firefox-personal",
+        ] {
+            assert!(
+                paths.contains(&std::path::PathBuf::from(profile)),
+                "{profile} is not removed"
+            );
+        }
+        assert!(
+            !paths
+                .iter()
+                .any(|path| path.starts_with("/home/joe/snap") && path.extension().is_some()),
             "mode and MCAS files stay next to the host profiles"
         );
     }
