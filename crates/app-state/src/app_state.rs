@@ -1646,6 +1646,15 @@ impl AppState {
         if wanted.is_empty() {
             return;
         }
+        if self.engine.is_none() && self.personal_session.is_none() {
+            // Nothing can answer: only clear what an earlier session left loading. Marking these
+            // pending again would notify on every frame that asks for them.
+            if self.directory.settle_presence(&wanted) {
+                cx.emit(AppEvent::Directory);
+                cx.notify();
+            }
+            return;
+        }
         self.directory.mark_presence_pending(&wanted);
         if let Some(engine) = self.engine.clone() {
             self.directory.mark_presence_requested(&wanted, now);
@@ -1731,9 +1740,6 @@ impl AppState {
                 });
             })
             .detach();
-        } else if self.directory.settle_presence(&wanted) {
-            cx.emit(AppEvent::Directory);
-            cx.notify();
         }
     }
 
