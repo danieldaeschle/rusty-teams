@@ -414,10 +414,26 @@ impl NativeHttp {
                 retry_after: None,
             };
         }
-        match self.exchange(request, credential).await {
+        // each hop has its own timeout, this caps the whole chain of redirects
+        let body_len = request
+            .body_base64
+            .as_ref()
+            .map_or(0, |encoded| encoded.len() / 4 * 3);
+        let total = upload_timeout(self.timeout, body_len) + self.timeout;
+        let Ok(exchanged) = tokio::time::timeout(total, self.exchange(request, credential)).await
+        else {
+            return ApiResponse {
+                status: 0,
+                body: Value::String(format!("no answer within {} s", total.as_secs())),
+                retry_after: None,
+            };
+        };
+        match exchanged {
             Ok(response) => response,
             Err(error) => {
-                if error.is_connect() || error.is_timeout() || error.is_request() {
+                // only no connection says the direct route is down, a slow host or a
+                // big upload that times out does not
+                if error.is_connect() {
                     self.mark_down();
                 }
                 // the source chain says what failed (reset, timeout, tls), the top line only "error sending request"
