@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
@@ -41,6 +42,7 @@ pub(super) struct TableView {
     cells: Vec<Vec<Entity<TextareaState>>>,
     styles: Vec<Vec<DraftDecorations>>,
     header_rows: usize,
+    context_press: Rc<std::cell::Cell<Option<Cell>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -288,6 +290,13 @@ impl Composer {
             self.style_cells(token_id, table, cx);
             return;
         }
+        if self
+            .table_selection
+            .as_ref()
+            .is_some_and(|(id, _)| id == token_id)
+        {
+            self.table_selection = None;
+        }
         let mut subscriptions = Vec::new();
         let cells: Vec<Vec<Entity<TextareaState>>> = table
             .rows
@@ -355,6 +364,7 @@ impl Composer {
         self.tables.insert(
             token_id.to_owned(),
             TableView {
+                context_press: Rc::default(),
                 cells,
                 styles,
                 header_rows: table.header_rows(),
@@ -1079,6 +1089,7 @@ impl Composer {
             .filter(|(id, _)| id == token_id)
             .map(|(_, line)| *line);
         let draft_input = self.input.clone();
+        let cell_composer = composer.clone();
         let rows = view.cells.iter().enumerate().map(|(row, inputs)| {
             h_flex()
                 .w_full()
@@ -1091,9 +1102,56 @@ impl Composer {
                 .children(inputs.iter().enumerate().map(|(column, input)| {
                     let token_id = token_id.to_owned();
                     let focus_input = input.clone();
-                    let cell_selected =
-                        selected || line.is_some_and(|line| line.includes(Cell::new(row, column)));
+                    let cell = Cell::new(row, column);
+                    let menu_composer = cell_composer.clone();
+                    let menu_table_id = token_id.clone();
+                    let press_composer = cell_composer.clone();
+                    let press_table_id = token_id.clone();
+                    let press = view.context_press.clone();
+                    let release = press.clone();
+                    let cell_selected = selected || line.is_some_and(|line| line.includes(cell));
                     div()
+                        .capture_any_mouse_down(move |event, window, cx| {
+                            if event.button != MouseButton::Right {
+                                return;
+                            }
+                            let selected = press_composer
+                                .read_with(cx, |this, cx| {
+                                    this.selected_table_line(window, cx).is_some_and(
+                                        |(id, _, line)| id == press_table_id && line.includes(cell),
+                                    )
+                                })
+                                .unwrap_or(false);
+                            press.set(selected.then_some(cell));
+                            if selected {
+                                cx.stop_propagation();
+                            }
+                        })
+                        .capture_any_mouse_up(move |event, window, cx| {
+                            if event.button != MouseButton::Right || release.take() != Some(cell) {
+                                return;
+                            }
+                            let opened = menu_composer
+                                .update(cx, |this, cx| {
+                                    if !this.selected_table_line(window, cx).is_some_and(
+                                        |(id, _, line)| id == menu_table_id && line.includes(cell),
+                                    ) {
+                                        return false;
+                                    }
+                                    this.focus_cell(&menu_table_id, cell, window, cx);
+                                    let menu =
+                                        table_menu(NativeMenu::new(), &menu_table_id, row, column);
+                                    let position = event.position;
+                                    cx.defer_in(window, move |_, window, cx| {
+                                        menu.show(position, window, cx)
+                                    });
+                                    true
+                                })
+                                .unwrap_or(false);
+                            if opened {
+                                cx.stop_propagation();
+                            }
+                        })
                         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             if !focus_input.focus_handle(cx).is_focused(window) {
                                 focus_input.update(cx, |state, cx| state.focus(window, cx));
@@ -1132,9 +1190,13 @@ impl Composer {
                         )
                 }))
         });
+        let release_inside = view.context_press.clone();
+        let release_outside = release_inside.clone();
         Some(
             v_flex()
                 .id(ElementId::Name(format!("composer-{token_id}").into()))
+                .on_mouse_up(MouseButton::Right, move |_, _, _| release_inside.set(None))
+                .on_mouse_up_out(MouseButton::Right, move |_, _, _| release_outside.set(None))
                 .when(selected, |table| {
                     table.debug_selector(|| SELECTED_TABLE_TAG.into())
                 })

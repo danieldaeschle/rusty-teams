@@ -2499,9 +2499,8 @@ two https://c.d"
             .debug_bounds("composer/table-menu-DeleteRow")
             .expect("Delete row action");
         visual.simulate_click(row.center(), Default::default());
-        let html = visual.update(|_, cx| composer.read(cx).outgoing(cx).unwrap().html().to_owned());
-        assert!(html.contains("<td>Keep</td>"), "{html}");
-        assert!(!html.contains("<td>Remove</td>"), "{html}");
+        let rows = visual.update(|_, cx| composer.read(cx).draft.table(0).unwrap().rows.clone());
+        assert_eq!(rows, [["Name"], ["Keep"]]);
     }
 
     #[gpui_kit::test]
@@ -2546,6 +2545,26 @@ two https://c.d"
                 .debug_bounds("composer/table-selected-cell-0-1")
                 .is_none()
         );
+        let other_cell = visual
+            .debug_bounds("composer/table-selected-cell-1-0")
+            .unwrap();
+        let position = gpui_kit::point(other_cell.left() + gpui_kit::px(6.), other_cell.center().y);
+        let right = gpui_kit::MouseButton::Right;
+        visual.simulate_mouse_move(position, None, Default::default());
+        visual.simulate_mouse_up(position, right, Default::default());
+        let column =
+            visual.update(|_, cx| composer.read(cx).active_cell.as_ref().unwrap().1.column);
+        assert_eq!(column, 1);
+        visual.simulate_mouse_down(position, right, Default::default());
+        visual.simulate_mouse_up(position, right, Default::default());
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let (id, cell) = composer.active_cell.clone().unwrap();
+                assert_eq!(cell.column, 0);
+                assert!(composer.table_selection.is_some());
+                composer.focus_cell(&id, teams_core::Cell::new(1, 1), window, cx);
+            });
+        });
         visual.simulate_keystrokes("secondary-c");
         assert_eq!(
             visual
