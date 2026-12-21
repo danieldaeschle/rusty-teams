@@ -102,8 +102,8 @@ pub use google_calendar::{
     rrule_for_repeat, wait_for_code,
 };
 pub use ical::{
-    CalDavEventDraft, build_vevent, exclude_occurrence_from_ics, expand_events, parse_calendar,
-    teams_join_url,
+    CalDavEventDraft, ExpansionBudget, build_vevent, exclude_occurrence_from_ics, expand_events,
+    parse_calendar, teams_join_url,
 };
 pub use language_settings::{
     LanguageSettings, LanguageSettingsClient, TranslationBehavior, authoring_patch, behavior_patch,
