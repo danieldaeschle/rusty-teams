@@ -1271,7 +1271,7 @@ impl Browser {
             let port = config.port;
             let _ = tokio::task::spawn_blocking(move || launcher.kill_listener(port)).await;
         }
-        if config.uses_pipe() {
+        if config.uses_pipe() || config.engine == Engine::Firefox {
             let launcher = self.inner.launcher.clone();
             tokio::task::spawn_blocking(move || launcher.stop_profile_holder())
                 .await
@@ -1505,9 +1505,10 @@ impl Browser {
     async fn stop_locked(&self, kill_fallback: bool) -> Result<(), BrowserError> {
         self.forget_owner();
         if !self.alive().await || self.port_taken().await {
-            if self.inner.config.uses_pipe() {
-                // No pipe of this process answers, but another browser may still hold the
-                // profile: one an earlier app version left on a port, or one that hangs.
+            if self.inner.config.uses_pipe() || self.inner.config.engine == Engine::Firefox {
+                // No debugging channel of this process answers, but another browser may still
+                // hold the profile: one an earlier app version left on a port, or a Firefox
+                // that closed its port and hung.
                 self.set_pipe(None);
                 let launcher = self.inner.launcher.clone();
                 tokio::task::spawn_blocking(move || launcher.stop_profile_holder())
@@ -1545,6 +1546,13 @@ impl Browser {
                 port: self.inner.config.port,
                 seconds: timeouts.stop.as_secs(),
             });
+        }
+        if self.inner.config.engine == Engine::Firefox {
+            // The port can close while the process still holds the profile (Zen, #820).
+            let launcher = self.inner.launcher.clone();
+            tokio::task::spawn_blocking(move || launcher.stop_profile_holder())
+                .await
+                .map_err(|error| BrowserError::Launch(std::io::Error::other(error)))??;
         }
         self.wait_until_profile_released(pid).await;
         Ok(())

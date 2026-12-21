@@ -21,8 +21,8 @@ pub trait Launcher: Send + Sync {
     fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError>;
 
     /// Stops a browser that holds this profile without the app having started it in this run,
-    /// for example one an earlier app version left running on a debugging port. Only for the
-    /// pipe, where no port tells about such a browser.
+    /// for example one an earlier app version left running on a debugging port, or a Firefox
+    /// that closed its port and kept the profile lock.
     fn stop_profile_holder(&self) -> Result<(), BrowserError> {
         Ok(())
     }
@@ -490,6 +490,9 @@ const CHILD_POLL: Duration = Duration::from_millis(100);
 /// How long a pipe browser gets after SIGTERM before SIGKILL, when it is killed rather than
 /// stopped.
 const KILL_TERM_WAIT: Duration = Duration::from_secs(3);
+/// How long a leftover Firefox gets to write cookies before SIGTERM. At 0.2 s a cookie written
+/// just before `browser.close` was lost; at 0.5 s it was on disk (#820).
+const FIREFOX_PROFILE_RELEASE: Duration = Duration::from_millis(500);
 
 impl Launcher for SystemLauncher {
     fn spawn(&self, request: &LaunchRequest) -> Result<Option<PipeConnection>, BrowserError> {
@@ -552,6 +555,9 @@ impl Launcher for SystemLauncher {
     }
 
     fn stop_profile_holder(&self) -> Result<(), BrowserError> {
+        if self.config.engine == Engine::Firefox {
+            return self.stop_firefox_profile_holder();
+        }
         if !self.config.uses_pipe() {
             return Ok(());
         }
@@ -650,6 +656,45 @@ impl Launcher for SystemLauncher {
             self.config.engine,
             &self.config.profile,
         )
+    }
+}
+
+impl SystemLauncher {
+    /// A Firefox that closed its debugging port but still holds the profile: give it a moment
+    /// to finish writing cookies, then SIGTERM. A browser that still answers on the port is
+    /// this session's and is stopped through BiDi, never here.
+    fn stop_firefox_profile_holder(&self) -> Result<(), BrowserError> {
+        let platform = self.config.platform;
+        if !matches!(platform, Platform::Linux | Platform::Macos) {
+            return Ok(());
+        }
+        if listening(self.config.port) {
+            return Ok(());
+        }
+        let Some(pid) = crate::process::firefox_profile_holder(
+            platform,
+            &self.config.profile,
+            self.config.port,
+        ) else {
+            return Ok(());
+        };
+        log::info!("stopping a Firefox left running on this profile (pid {pid})");
+        let now = std::time::Instant::now();
+        // SIGTERM sooner than this lost a cookie written just before `browser.close` (#820).
+        let term_at = now + FIREFOX_PROFILE_RELEASE;
+        if crate::process::stop_pid(platform, &pid, term_at, term_at + crate::process::EXIT_WAIT)
+            .is_ok()
+        {
+            return Ok(());
+        }
+        match crate::process::firefox_profile_holder(
+            platform,
+            &self.config.profile,
+            self.config.port,
+        ) {
+            Some(still) if still == pid => crate::process::kill_pid(platform, &pid),
+            _ => Ok(()),
+        }
     }
 }
 
