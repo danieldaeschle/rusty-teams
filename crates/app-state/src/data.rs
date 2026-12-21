@@ -593,9 +593,9 @@ impl Directory {
 
     pub fn move_targets(&self) -> Vec<(String, String)> {
         let favorites = self.favorites().map(|folder| {
-			let name = crate::sidebar_model::favorites_name(&folder.name);
-			(folder.id.clone(), name)
-		});
+            let name = crate::sidebar_model::favorites_name(&folder.name);
+            (folder.id.clone(), name)
+        });
         favorites
             .into_iter()
             .chain(
