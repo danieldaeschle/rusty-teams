@@ -320,6 +320,7 @@ pub struct AgentRuns {
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
+    resuming_revisions: HashMap<u64, Vec<HeldRevision>>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -384,6 +385,7 @@ impl AgentRuns {
             progress_unsaved: false,
             wakeups,
             held_revisions: HashMap::new(),
+            resuming_revisions: HashMap::new(),
         };
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
         agent_runs.ensure_ticking(cx);
@@ -883,7 +885,31 @@ impl AgentRuns {
         let Some(run) = self.get(run_id).cloned() else {
             return;
         };
-        let prompt = run.pending_prompt.clone().unwrap_or_default();
+        let prompt = if let Some(revisions) = self.resuming_revisions.get_mut(&run_id) {
+            revisions.retain(|revision| {
+                crate::agent_api::revision(&revision.conversation_id, cx).is_some_and(|waiting| {
+                    waiting.proposal_id == revision.proposal_id && !waiting.delivered
+                })
+            });
+            if revisions.is_empty() {
+                self.finish(
+                    run_id,
+                    Some(RunOutcome {
+                        status: RunStatus::Stopped,
+                        exit_code: None,
+                    }),
+                    cx,
+                );
+                return;
+            }
+            revisions
+                .iter()
+                .map(|revision| revision.prompt.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        } else {
+            run.pending_prompt.clone().unwrap_or_default()
+        };
         if let Some(profile) = self
             .settings
             .agents
@@ -895,13 +921,17 @@ impl AgentRuns {
             self.mark_launching(run_id);
             let endpoint = mcp_bridge::endpoint(cx);
             self.spawn_chat(run_id, profile, prompt, endpoint, cx);
+            self.forget_resumed_revision_outcomes(run_id, cx);
             self.persist(cx);
             return;
         }
         let planned = self.launch_plan(&run, &prompt, cx);
         self.mark_launching(run_id);
         match planned {
-            Ok((plan, format)) => self.spawn(run_id, plan, format, cx),
+            Ok((plan, format)) => {
+                self.spawn(run_id, plan, format, cx);
+                self.forget_resumed_revision_outcomes(run_id, cx);
+            }
             Err(message) => self.finish(
                 run_id,
                 Some(RunOutcome {
@@ -960,6 +990,24 @@ impl AgentRuns {
                 run.push_step(tr("agent_run.starting"));
             }
         }
+    }
+
+    /// The resumed prompt already carries the revision feedback. Drop the matching
+    /// unseen outcomes only after the process actually started, so a failed launch
+    /// can still deliver them on the next tool call.
+    fn forget_resumed_revision_outcomes(&self, run_id: u64, cx: &App) {
+        let Some(run) = self.get(run_id) else {
+            return;
+        };
+        let Some(revisions) = self.resuming_revisions.get(&run_id) else {
+            return;
+        };
+        let proposal_ids: Vec<&str> = revisions
+            .iter()
+            .map(|revision| revision.proposal_id.as_str())
+            .collect();
+        let writers = vec![format!("session:{}", run.session_id)];
+        crate::agent_api::forget_unseen_outcomes(&proposal_ids, &writers, cx);
     }
 
     fn spawn_chat(
@@ -1145,6 +1193,17 @@ impl AgentRuns {
         let stopped = run.state == RunState::Stopped;
         let failed_or_done = !stopped;
         let snapshot = run.clone();
+        if let Some(revisions) = self.resuming_revisions.remove(&run_id)
+            && snapshot.state == RunState::Done
+        {
+            for revision in revisions {
+                crate::agent_api::mark_revision_delivered(
+                    &revision.conversation_id,
+                    &revision.proposal_id,
+                    cx,
+                );
+            }
+        }
         self.prune_finished();
         self.persist(cx);
         if failed_or_done {

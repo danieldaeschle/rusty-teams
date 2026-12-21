@@ -447,6 +447,7 @@ pub struct AgentProposalRecord {
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub state: String,
@@ -474,6 +475,7 @@ pub struct AgentReactionRecord {
     /// Empty for an edit or a delete.
     pub emoji: String,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub state: String,

@@ -1712,6 +1712,8 @@ proposal:
   request_changes_placeholder: "What should %{agent} change?"
   send_feedback: "Send to %{agent}"
   revision_waiting: "Waiting for %{agent} to rewrite it: %{feedback}"
+  revision_unheard: "%{agent} is not connected: %{feedback}"
+  write_myself: "Write it myself"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message

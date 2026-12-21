@@ -1092,6 +1092,54 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_later_proposal_drops_pictures_from_the_previous_draft(cx: &mut TestAppContext) {
+        use crate::views::proposal_card::{sample_entry, sample_png};
+
+        let mut typist = typist(cx);
+        load(
+            &mut typist,
+            &sample_entry("first", &[], &[sample_png(3, 0)]),
+        );
+        assert_eq!(typist.outgoing().images.len(), 1);
+        load(&mut typist, &sample_entry("second", &[], &[]));
+        assert_eq!(typist.value(), "second");
+        assert!(typist.outgoing().images.is_empty());
+        assert_eq!(
+            typist
+                .cx
+                .update(|cx| typist.composer.read(cx).tray.items().len()),
+            0
+        );
+    }
+
+    #[gpui_kit::test]
+    fn loading_a_proposal_during_an_edit_does_not_restore_the_previous_draft(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::proposal_card::sample_entry;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("previous draft", window, cx);
+                let mut draft = composer.compose(cx);
+                draft.edit = Some(super::super::EditPreview {
+                    message_id: "m-edit".into(),
+                    excerpt: "edited message".into(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.begin_edit(draft, window, cx);
+                composer.set_text("edited message", window, cx);
+            });
+        });
+        load(&mut typist, &sample_entry("proposal text", &[], &[]));
+        assert_eq!(typist.value(), "proposal text");
+        assert!(!typist.cx.update(|cx| composer.read(cx).is_editing()));
+    }
+
+    #[gpui_kit::test]
     fn proposal_images_join_the_tray_and_big_ones_become_uploads_in_a_channel(
         cx: &mut TestAppContext,
     ) {

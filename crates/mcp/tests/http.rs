@@ -866,6 +866,68 @@ async fn proposal_resolution_reaches_wait_for_event() {
 }
 
 #[tokio::test]
+async fn an_agent_that_stopped_waiting_hears_the_requested_change_once() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (_, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Sounds good"}),
+    )
+    .await;
+    let body = json_of(&body);
+    assert!(body["next"].as_str().unwrap().contains("wait_for_event"));
+    let proposal_id = body["proposal_id"].as_str().unwrap().to_owned();
+    harness
+        .hub
+        .request_revision(&proposal_id, "shorter")
+        .unwrap();
+
+    let result = call_raw(&client, "list_chats", json!({})).await;
+    let outcomes = result
+        .content
+        .get(1)
+        .and_then(|content| content.as_text())
+        .map(|text| json_of(&text.text))
+        .unwrap();
+    let outcome = &outcomes["your_outcomes"][0];
+    assert_eq!(outcome["type"], "proposal_resolved");
+    assert_eq!(outcome["proposal_id"], proposal_id.as_str());
+    assert_eq!(outcome["outcome"], "revision_requested");
+    assert_eq!(outcome["feedback"], "shorter");
+
+    assert_eq!(
+        call_raw(&client, "list_chats", json!({}))
+            .await
+            .content
+            .len(),
+        1
+    );
+    let (_, events) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    assert_eq!(json_of(&events)["events"], json!([]));
+}
+
+#[tokio::test]
+async fn wait_for_event_without_since_still_brings_an_unseen_result() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (_, body) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": ALLOWED_CHAT, "text": "Sounds good"}),
+    )
+    .await;
+    let proposal_id = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
+    assert!(harness.hub.resolve(&proposal_id, Outcome::Discarded));
+
+    let (_, events) = call(&client, "wait_for_event", json!({"timeout_seconds": 5})).await;
+    let events = json_of(&events);
+    assert_eq!(events["events"].as_array().unwrap().len(), 1);
+    assert_eq!(events["events"][0]["proposal_id"], proposal_id.as_str());
+    assert_eq!(events["events"][0]["outcome"], "discarded");
+}
+
+#[tokio::test]
 async fn without_review_messages_and_reactions_go_out_directly() {
     let harness = Harness::start(true).await;
     let mut policy = harness.hub.policy();

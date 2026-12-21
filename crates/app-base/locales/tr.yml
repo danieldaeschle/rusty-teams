@@ -1712,6 +1712,8 @@ proposal:
   request_changes_placeholder: "%{agent} neyi değiştirmeli?"
   send_feedback: "Gönder: %{agent}"
   revision_waiting: "%{agent} metni yeniden yazana kadar bekleniyor: %{feedback}"
+  revision_unheard: "%{agent} bağlı değil: %{feedback}"
+  write_myself: "Kendim yazacağım"
 composer:
   emoji_gifs_stickers: Emoji, GIF'ler ve Çıkartmalar
   placeholder: Bir ileti yazın

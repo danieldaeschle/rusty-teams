@@ -5,6 +5,7 @@ use chrono::Utc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use mcp::{MessageAction, Outcome, ReactionOutcome};
+use teams_core::MentionInput;
 
 use super::{ConversationView, ReactionAttempt, ReactionChange};
 use crate::agent_api::{self, ProposalEntry};
@@ -115,6 +116,13 @@ impl ConversationView {
     ) -> Option<AnyElement> {
         let revision = agent_api::revision(conversation_id, cx)?;
         let agent = agent_api::agent_label(revision.agent.as_deref());
+        let take_over = (!agent_api::revision_reaches_agent(&revision, cx)).then(|| {
+            let view = cx.entity();
+            let action: CardAction = Rc::new(move |window, cx| {
+                view.update(cx, |this, cx| this.write_revision_myself(window, cx));
+            });
+            action
+        });
         let conversation_id = conversation_id.to_owned();
         let dismiss: CardAction =
             Rc::new(move |_, cx| agent_api::dismiss_revision(&conversation_id, cx));
@@ -123,10 +131,50 @@ impl ConversationView {
                 agent,
                 &revision.original_text,
                 &revision.feedback,
+                take_over,
                 dismiss,
             )
             .into_any_element(),
         )
+    }
+
+    fn write_revision_myself(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let Some(revision) = agent_api::revision(&conversation_id, cx) else {
+            return;
+        };
+        let mentions: Vec<_> = revision
+            .mentions
+            .iter()
+            .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
+            .collect();
+        let Ok(images) = self
+            .app
+            .read(cx)
+            .store
+            .agent_proposal_images(&revision.proposal_id)
+        else {
+            return;
+        };
+        let pictures = images
+            .into_iter()
+            .map(|image| (image.name, image.bytes))
+            .collect();
+        if self.load_draft(
+            &revision.original_text,
+            &mentions,
+            pictures,
+            (
+                revision.reply_to_message_id.as_deref(),
+                revision.subject.as_deref(),
+            ),
+            window,
+            cx,
+        ) {
+            agent_api::dismiss_revision(&conversation_id, cx);
+        }
     }
 
     fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -267,26 +315,65 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        let reply_to = entry.proposal.reply_to_message_id.as_deref();
+        let mentions = proposal_card::mentions(&entry);
+        let pictures = picture_files(&entry);
+        if self.load_draft(
+            &entry.proposal.text,
+            &mentions,
+            pictures,
+            (
+                entry.proposal.reply_to_message_id.as_deref(),
+                entry.proposal.subject.as_deref(),
+            ),
+            window,
+            cx,
+        ) {
+            agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
+        }
+    }
+
+    fn load_draft(
+        &mut self,
+        text: &str,
+        mentions: &[MentionInput],
+        pictures: Vec<(String, Vec<u8>)>,
+        (reply_to, subject): (Option<&str>, Option<&str>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if let Some(message_id) = reply_to {
+            if self.reply_target(message_id, cx).is_none() {
+                return false;
+            }
+            // `begin_reply` still cancels an edit and restores the previous draft. Leave
+            // edit mode first so a reply takeover does not mix that draft back in.
+            if !self.in_feed() {
+                self.composer.update(cx, |composer, cx| {
+                    if composer.is_editing() {
+                        composer.abandon_edit(cx);
+                    }
+                });
+            }
             self.begin_reply(message_id, window, cx);
         } else if self.in_feed() {
             self.open_new_post(window, cx);
-            if let Some(subject) = entry.proposal.subject.as_deref() {
-                self.restore_subject(Some(subject), window, cx);
-            }
+            self.restore_subject(subject, window, cx);
         }
         let composer = match self.reply_composer.clone() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
             _ => self.composer.clone(),
         };
-        let mentions = proposal_card::mentions(&entry);
-        let pictures = picture_files(&entry);
         composer.update(cx, |composer, cx| {
-            composer.load_proposal(&entry.proposal.text, &mentions, pictures, window, cx);
+            if reply_to.is_none() {
+                composer.set_reply(None, cx);
+            }
+            let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
+            if !loaded || !composer.save_draft_now(cx) {
+                return false;
+            }
             composer.focus(window, cx);
-        });
-        agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
+            true
+        })
     }
 
     fn discard_proposal(&mut self, _: &mut Window, cx: &mut Context<Self>) {

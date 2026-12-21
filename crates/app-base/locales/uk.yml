@@ -1712,6 +1712,8 @@ proposal:
   request_changes_placeholder: "Що має змінити %{agent}?"
   send_feedback: "Надіслати %{agent}"
   revision_waiting: "Очікування, поки %{agent} перепише: %{feedback}"
+  revision_unheard: "%{agent} не підключений: %{feedback}"
+  write_myself: "Написати самостійно"
 composer:
   emoji_gifs_stickers: "Емодзі, GIF і стікери"
   placeholder: Введіть повідомлення

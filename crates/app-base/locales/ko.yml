@@ -1712,6 +1712,8 @@ proposal:
   request_changes_placeholder: "%{agent}에 요청할 변경 내용 입력"
   send_feedback: "%{agent}에 보내기"
   revision_waiting: "%{agent}에서 다시 작성하기를 기다리는 중: %{feedback}"
+  revision_unheard: "%{agent}이(가) 연결되어 있지 않습니다: %{feedback}"
+  write_myself: "직접 작성"
 composer:
   emoji_gifs_stickers: "이모지, GIF, 스티커."
   placeholder: "메시지 입력"

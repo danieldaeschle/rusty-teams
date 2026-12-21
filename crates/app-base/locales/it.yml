@@ -1712,6 +1712,8 @@ proposal:
   request_changes_placeholder: "Cosa deve modificare %{agent}?"
   send_feedback: "Invia a %{agent}"
   revision_waiting: "In attesa di una nuova versione da %{agent}: %{feedback}"
+  revision_unheard: "%{agent} non è connesso: %{feedback}"
+  write_myself: "Scrivi tu"
 composer:
   emoji_gifs_stickers: "Emoji, GIF e adesivi"
   placeholder: Digita un messaggio

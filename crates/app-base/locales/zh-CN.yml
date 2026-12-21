@@ -1712,6 +1712,8 @@ proposal:
   request_changes_placeholder: "希望 %{agent} 如何修改？"
   send_feedback: "发送给 %{agent}"
   revision_waiting: "正在等待 %{agent} 按以下意见改写：%{feedback}"
+  revision_unheard: "%{agent} 未连接：%{feedback}"
+  write_myself: "我自己写"
 composer:
   emoji_gifs_stickers: "表情符号、GIF 和贴纸"
   placeholder: 键入消息
