@@ -1,9 +1,10 @@
+use crate::app_state::AppHandle;
 use crate::views::image_memory::bounded;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{CardMedia, fallback_poster_url};
+use teams_core::CardMedia;
 
 use super::widgets::icon;
 use crate::theme;
@@ -16,23 +17,21 @@ const PLAY_GLYPH: f32 = 24.;
 const PLAY_BACKDROP: f32 = 0.6;
 const HOVER_TINT: f32 = 0.12;
 
-pub fn media_view(media: &CardMedia, id: &str) -> AnyElement {
+pub fn media_view(media: &CardMedia, id: &str, cx: &App) -> AnyElement {
     let source_url = media.source_url.clone();
     let alt_text = media.alt_text.clone();
-    let poster = match &media.poster_url {
-        Some(url) => {
-            let fallback_url = fallback_poster_url(url);
-            poster_image(url.clone())
-                .with_fallback(move || match fallback_url.clone() {
-                    Some(fallback_url) => poster_image(fallback_url)
-                        .with_fallback(placeholder)
-                        .into_any_element(),
-                    None => placeholder(),
-                })
+    let state = cx.global::<AppHandle>().0.read(cx);
+    let poster = media
+        .poster_url
+        .as_ref()
+        .filter(|url| url.starts_with("https://"))
+        .and_then(|url| state.directory.image(url))
+        .map(|entry| {
+            poster_image(entry.path.clone())
+                .with_fallback(placeholder)
                 .into_any_element()
-        }
-        None => placeholder(),
-    };
+        })
+        .unwrap_or_else(placeholder);
     div()
         .id(ElementId::Name(format!("{id}-media").into()))
         .group(SharedString::from(format!("{id}-media")))
@@ -76,8 +75,8 @@ pub fn media_view(media: &CardMedia, id: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn poster_image(url: String) -> Img {
-    img(bounded(url))
+fn poster_image(path: std::path::PathBuf) -> Img {
+    img(bounded(path))
         .size_full()
         .rounded(px(MEDIA_RADIUS))
         .object_fit(ObjectFit::Cover)

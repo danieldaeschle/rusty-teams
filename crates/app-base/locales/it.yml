@@ -2373,6 +2373,9 @@ attachments:
   upload_failed: Caricamento non riuscito.
   uploading: "Caricamento %{percent}%"
 card:
+  image_unavailable: "Immagine non disponibile"
+  unknown_app: "App sconosciuta"
+  via_app: "Tramite %{app}"
   collapse: Comprimi
   copy_code: Copia codice
   expand_lines: "Espandi (altre %{hidden} righe)"
