@@ -1,8 +1,7 @@
 (() => {
   if (!/^teams\.(cloud\.microsoft|microsoft\.com)(\.mcas\.ms)?$/.test(location.hostname)) return false;
-  const asks = Object.keys(localStorage).some((key) =>
-    /^tmp\.auth\.v1\.(?!dummy-user).+\.UserAuthState\.UserAuthState$/.test(key)
-      && /"(LoginError|InteractionRequired)"/.test(localStorage.getItem(key) || ''));
+  // the active account only, a old record of a other user must not wipe a healthy login
+  const asks = (__ASKS_FOR_SIGN_IN__)();
   if (!asks) return false;
   const dead = (key, value) => {
     if (key.startsWith('msal.') || key.startsWith('tmp.auth.v1.')) return true;

@@ -20,7 +20,9 @@ pub fn forget_sign_in_script(after: AfterForget) -> String {
         AfterForget::Blank => "'about:blank'",
         AfterForget::Teams => "location.origin + '/'",
     };
-    SCRIPT.replace("__NEXT__", next)
+    SCRIPT
+        .replace("__ASKS_FOR_SIGN_IN__", crate::ASKS_FOR_SIGN_IN_SCRIPT)
+        .replace("__NEXT__", next)
 }
 
 #[cfg(test)]
@@ -37,7 +39,8 @@ mod tests {
             assert!(!script.contains("__NEXT__"));
             let asks = script.find("if (!asks) return false").unwrap();
             assert!(asks < script.find("removeItem").unwrap());
-            assert!(script.contains("(?!dummy-user)"));
+            assert!(!script.contains("__ASKS_FOR_SIGN_IN__"));
+            assert!(script.contains(crate::ASKS_FOR_SIGN_IN_SCRIPT));
         }
     }
 }
