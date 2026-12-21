@@ -181,65 +181,87 @@ pub async fn supervise_personal(
     let expected_personal_account = expected_personal_account
         .map(|account| account.trim().to_owned())
         .filter(|account| !account.is_empty());
-    let session = loop {
-        match Session::with_transport(transport.clone(), SessionConfig::for_personal()).await {
-            Ok(session) => {
-                match check_personal_session(&session, expected_personal_account.as_deref()).await {
-                    PersonalAccountCheck::Match => break session,
-                    check => {
-                        let message = match check {
-                            PersonalAccountCheck::Mismatch => {
-                                "the Teams Free profile is signed in to a different Microsoft account"
-                            }
-                            PersonalAccountCheck::Unverified => {
-                                "the Teams Free profile could not verify the expected Microsoft account"
-                            }
-                            PersonalAccountCheck::Match => unreachable!(),
-                        };
-                        crate::diagnostics::record(format!("personal sync: {message}"));
-                        let _ =
-                            events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
-                        tokio::time::sleep(CONNECT_RETRY).await;
-                    }
-                }
-            }
-            Err(error) => {
-                let _ = events.send(BackendEvent::Connection(
-                    crate::backend::classify_session_error(&error),
-                ));
-                tokio::time::sleep(CONNECT_RETRY).await;
-            }
-        }
-    };
-    // Lets the outbox send through the same page-fetch session once it is connected.
-    let _ = events.send(BackendEvent::PersonalSession(session.clone()));
     let mut cache = SyncCache {
         rosters: saved_rosters(&store),
         ..Default::default()
     };
-    let lanes = lanes(&session);
-    let connected_at = Instant::now();
-    let mut first_pass = true;
     loop {
-        match sync_once(&lanes, &store, &events, &mut cache).await {
-            Ok(()) => {
-                if std::mem::take(&mut first_pass) {
-                    crate::diagnostics::record(format!(
-                        "personal sync: first pass done {} ms after the page answered",
-                        connected_at.elapsed().as_millis()
-                    ));
+        let session = loop {
+            match Session::with_transport(transport.clone(), SessionConfig::for_personal()).await {
+                Ok(session) => {
+                    match check_personal_session(&session, expected_personal_account.as_deref())
+                        .await
+                    {
+                        PersonalAccountCheck::Match => break session,
+                        check => {
+                            let message = match check {
+                                PersonalAccountCheck::Mismatch => {
+                                    "the Teams Free profile is signed in to a different Microsoft account"
+                                }
+                                PersonalAccountCheck::Unverified => {
+                                    "the Teams Free profile could not verify the expected Microsoft account"
+                                }
+                                PersonalAccountCheck::Match => unreachable!(),
+                            };
+                            crate::diagnostics::record(format!("personal sync: {message}"));
+                            let _ = events
+                                .send(BackendEvent::Connection(ConnectionState::LoginRequired));
+                            tokio::time::sleep(CONNECT_RETRY).await;
+                        }
+                    }
                 }
-                let _ = events.send(BackendEvent::Connection(ConnectionState::Online));
-                let _ = events.send(BackendEvent::Synced(Utc::now()));
+                Err(error) => {
+                    let _ = events.send(BackendEvent::Connection(
+                        crate::backend::classify_session_error(&error),
+                    ));
+                    tokio::time::sleep(CONNECT_RETRY).await;
+                }
             }
-            Err(error) => {
-                crate::diagnostics::record(format!("personal sync: {error}"));
-                let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
-                    error.to_string().chars().take(120).collect(),
-                )));
+        };
+        // Lets the outbox send through the same page-fetch session once it is connected.
+        let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+        let lanes = lanes(&session);
+        let connected_at = Instant::now();
+        let mut first_pass = true;
+        loop {
+            match check_personal_session(&session, expected_personal_account.as_deref()).await {
+                PersonalAccountCheck::Match => {}
+                check => {
+                    let message = match check {
+                        PersonalAccountCheck::Mismatch => {
+                            "the Teams Free profile is signed in to a different Microsoft account"
+                        }
+                        PersonalAccountCheck::Unverified => {
+                            "the Teams Free profile could not verify the expected Microsoft account"
+                        }
+                        PersonalAccountCheck::Match => unreachable!(),
+                    };
+                    crate::diagnostics::record(format!("personal sync: {message}"));
+                    let _ = events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
+                    tokio::time::sleep(CONNECT_RETRY).await;
+                    break;
+                }
             }
+            match sync_once(&lanes, &store, &events, &mut cache).await {
+                Ok(()) => {
+                    if std::mem::take(&mut first_pass) {
+                        crate::diagnostics::record(format!(
+                            "personal sync: first pass done {} ms after the page answered",
+                            connected_at.elapsed().as_millis()
+                        ));
+                    }
+                    let _ = events.send(BackendEvent::Connection(ConnectionState::Online));
+                    let _ = events.send(BackendEvent::Synced(Utc::now()));
+                }
+                Err(error) => {
+                    crate::diagnostics::record(format!("personal sync: {error}"));
+                    let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
+                        error.to_string().chars().take(120).collect(),
+                    )));
+                }
+            }
+            tokio::time::sleep(SYNC_INTERVAL).await;
         }
-        tokio::time::sleep(SYNC_INTERVAL).await;
     }
 }
 

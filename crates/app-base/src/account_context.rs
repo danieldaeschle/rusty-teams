@@ -149,7 +149,30 @@ impl AccountContext {
             std::fs::create_dir_all(parent)?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, bytes)?;
+        // Write beside the live file and rename, so an interrupted handoff cannot leave a
+        // truncated context that the next start would read as default Work.
+        if path.exists() && !path.is_file() {
+            return Err(std::io::Error::other("account context path is not a file"));
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, bytes)?;
+        if std::fs::rename(&tmp, path).is_err() {
+            // Windows cannot rename over an existing file. Move the live file aside first so a
+            // failed replace can put it back instead of leaving no context at all.
+            let backup = path.with_extension("json.bak");
+            if path.is_file() {
+                std::fs::rename(path, &backup)?;
+            }
+            match std::fs::rename(&tmp, path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&backup);
+                }
+                Err(error) => {
+                    let _ = std::fs::rename(&backup, path);
+                    return Err(error);
+                }
+            }
+        }
         // A pending switch-account flag has served its purpose once a context is persisted.
         let _ = std::fs::remove_file(skip_profile_detection_marker(path));
         Ok(())
