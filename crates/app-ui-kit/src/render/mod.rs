@@ -4,6 +4,10 @@ mod flow_text;
 pub mod hooks;
 pub mod link_menu;
 mod link_tooltip;
+#[cfg(all(test, target_os = "linux"))]
+mod mark_tests;
+#[cfg(test)]
+mod rtl_input_tests;
 #[cfg(test)]
 mod rtl_tests;
 mod selectable;
