@@ -575,23 +575,17 @@ impl CallEngine {
         Ok(target)
     }
 
+    /// Stop the realtime transport. Call and ring tasks release their own routes.
     pub async fn stop(&self) {
         let stop = self.inner.stop.lock().expect("stop lock").take();
         if let Some(stop) = stop {
             let _ = stop.send(());
         }
-        // Clear active ring routes and command senders so waiting ring tasks wake up,
-        // exit, and release their Arc<Inner> references.
-        self.inner.routes.lock().expect("routes lock").clear();
-        self.inner.rings.lock().expect("rings lock").clear();
         let tasks: Vec<JoinHandle<()>> =
             std::mem::take(&mut *self.inner.tasks.lock().expect("tasks lock"));
         for task in tasks {
             let _ = task.await;
         }
-        // Clear again once router/pump tasks have stopped in case a push raced shutdown.
-        self.inner.routes.lock().expect("routes lock").clear();
-        self.inner.rings.lock().expect("rings lock").clear();
     }
 }
 
@@ -1015,53 +1009,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stop_terminates_active_ring_tasks_and_drops_inner() {
+    async fn stop_preserves_routes_owned_by_active_calls() {
         let engine = test_engine().await;
-        let weak = Arc::downgrade(&engine.inner);
-        let ring_id = engine.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
-        let (commands_tx, commands_rx) = mpsc::unbounded_channel();
-        engine
-            .inner
-            .rings
-            .lock()
-            .expect("rings lock")
-            .insert(ring_id, commands_tx);
         let links = engine.inner.callback_links();
-        let callbacks = engine.inner.register_route(&links);
-        let participant = engine.inner.participant("part-1");
-        let timeline = Timeline::new(false);
-        let signaling = engine.inner.signaling(timeline.clone());
-
-        let ring_handle = tokio::spawn(ring_wait_loop(
-            engine.clone(),
-            dummy_notification(),
-            dummy_attached(),
-            links,
-            participant,
-            ring_id,
-            callbacks,
-            engine.inner.callback_changes(),
-            commands_rx,
-            signaling,
-            timeline,
-            Duration::from_secs(60),
-        ));
-        tokio::task::yield_now().await;
+        let mut callbacks = engine.inner.register_route(&links);
 
         engine.stop().await;
-        timeout(Duration::from_secs(2), ring_handle)
-            .await
-            .expect("ring task should finish promptly on stop")
-            .expect("ring task should not panic");
-        drop(engine);
-        assert!(
-            weak.upgrade().is_none(),
-            "Inner should be dropped with no leaked Arc cycle"
-        );
+
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        engine.inner.unregister_route(links.call_id());
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
     }
 
     #[tokio::test]
-    async fn ring_wait_loop_times_out_and_cleans_up_without_end_callback() {
+    async fn ring_wait_loop_times_out_after_stop_without_end_callback() {
         let (engine, mut events) = test_engine_with_events().await;
         let weak = Arc::downgrade(&engine.inner);
         let ring_id = engine.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
@@ -1093,6 +1060,7 @@ mod tests {
             Duration::from_millis(30),
         ));
 
+        engine.stop().await;
         timeout(Duration::from_secs(2), ring_handle)
             .await
             .expect("ring task should exit after safety timeout")
