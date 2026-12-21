@@ -1918,6 +1918,8 @@ composer:
     insert_row_below: "Zeile unterhalb einfügen"
     insert_column_left: "Spalte links einfügen"
     insert_column_right: "Spalte rechts einfügen"
+    select_row: "Zeile auswählen"
+    select_column: "Spalte auswählen"
     delete_row: "Zeile löschen"
     delete_column: "Spalte löschen"
     delete_table: "Tabelle löschen"

@@ -1914,6 +1914,8 @@ composer:
   upload:
     paste_failed: "Nepodarilo sa vložiť %{name}."
   table_edit:
+    select_row: "Vybrať riadok"
+    select_column: "Vybrať stĺpec"
     insert_row_above: "Vložiť riadok nad"
     insert_row_below: "Vložiť riadok pod"
     insert_column_left: "Vložiť stĺpec vľavo"

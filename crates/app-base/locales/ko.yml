@@ -1914,6 +1914,8 @@ composer:
   upload:
     paste_failed: "%{name}을(를) 붙여넣지 못했습니다."
   table_edit:
+    select_row: "행 선택"
+    select_column: "열 선택"
     insert_row_above: "위에 행 삽입"
     insert_row_below: "아래에 행 삽입"
     insert_column_left: "왼쪽에 열 삽입"

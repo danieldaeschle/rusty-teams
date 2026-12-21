@@ -32,7 +32,7 @@ use super::super::shortcuts::{
 use super::super::widgets::{icon, symbol};
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
-use super::table::{TableKey, TableLineMenu, is_table_token};
+use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
@@ -72,6 +72,13 @@ pub(super) fn looks_like_url(text: &str) -> bool {
 impl Composer {
     fn copy_or_cut(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.side_input_focused(window, cx) || self.link_editor.is_some() {
+            return;
+        }
+        if self.copy_table_line(window, cx) {
+            if cut {
+                self.clear_table_line(window, cx);
+            }
+            cx.stop_propagation();
             return;
         }
         let input = if let Some((id, cell)) = self.focused_cell(window, cx) {
@@ -407,11 +414,14 @@ impl Render for Composer {
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_format_bar(window, cx)))
         });
         let format_bar = format_open.then(|| self.render_format_bar(window, cx));
+        let table_remove = (!format_open && self.in_table(window, cx))
+            .then(|| self.compact_table_remove_button(cx));
         let actions = h_flex()
             .debug_selector(|| COMPOSER_ACTIONS_TAG.into())
             .flex_none()
             .gap(px(COMPOSER_BUTTON_INSET))
             .children(format_toggle)
+            .children(table_remove)
             .children(fun)
             .children(attach)
             .children(self.render_rewrite_button(cx))
@@ -504,7 +514,12 @@ impl Render for Composer {
                     let selected = context.is_selected();
                     if let Some(table) = tokens_composer
                         .read_with(cx, |this, _| {
-                            this.render_table_token(&token_id, width, selected)
+                            this.render_table_token(
+                                &token_id,
+                                width,
+                                selected,
+                                tokens_composer.clone(),
+                            )
                         })
                         .ok()
                         .flatten()
@@ -651,6 +666,9 @@ impl Render for Composer {
             }))
             .on_action(cx.listener(|this, _: &InsertTableColumnRight, window, cx| {
                 this.edit_table(TableEdit::InsertColumnRight, window, cx)
+            }))
+            .on_action(cx.listener(|this, action: &SelectTableLine, window, cx| {
+                this.select_table_line(action, window, cx)
             }))
             .on_action(cx.listener(|this, _: &DeleteTableRow, window, cx| {
                 this.edit_table(TableEdit::DeleteRow, window, cx)
@@ -855,6 +873,10 @@ impl Render for Composer {
                 if this.side_input_focused(window, cx) {
                     return;
                 }
+                if this.clear_table_line(window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.link_editor.is_none()
                     && !this.cell_has_focus(window, cx)
                     && (this.undo_conversion(window, cx)
@@ -866,6 +888,10 @@ impl Render for Composer {
             }))
             .capture_action(cx.listener(|this, _: &Delete, window, cx| {
                 if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.clear_table_line(window, cx) {
+                    cx.stop_propagation();
                     return;
                 }
                 if this.link_editor.is_none()
@@ -880,6 +906,7 @@ impl Render for Composer {
                 if this.table_picker.take().is_some()
                     || this.table_menu.take().is_some()
                     || this.code_language_menu.take().is_some()
+                    || this.table_selection.take().is_some()
                 {
                     cx.notify();
                     cx.stop_propagation();

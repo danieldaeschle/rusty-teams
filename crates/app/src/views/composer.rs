@@ -289,6 +289,7 @@ pub struct Composer {
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
+    table_selection: Option<(String, table::TableLine)>,
     cell_style: Option<(String, teams_core::Cell, TypingStyle)>,
     caret_before_table: usize,
     caret_text: String,
@@ -449,6 +450,7 @@ impl Composer {
             announcement: None,
             audience: None,
             active_cell: None,
+            table_selection: None,
             cell_style: None,
             caret_before_table: 0,
             caret_text: String::new(),
@@ -477,6 +479,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
+        if matches!(event, InputEvent::Focus | InputEvent::Change) {
+            self.table_selection = None;
+        }
         if matches!(event, InputEvent::Change) {
             self.on_change(window, cx);
             self.update_emoji(cx);
@@ -763,6 +768,7 @@ impl Composer {
         self.toolbar_dismissed = None;
         self.pending_anchors.clear();
         self.active_cell = None;
+        self.table_selection = None;
         self.cell_style = None;
         self.table_picker = None;
         self.format_popup = None;

@@ -1918,6 +1918,8 @@ composer:
     insert_row_below: "Insert row below"
     insert_column_left: "Insert column to the left"
     insert_column_right: "Insert column to the right"
+    select_row: "Select row"
+    select_column: "Select column"
     delete_row: "Delete row"
     delete_column: "Delete column"
     delete_table: "Delete table"
