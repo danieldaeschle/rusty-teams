@@ -504,14 +504,9 @@ impl Directory {
 
     pub fn move_targets(&self) -> Vec<(String, String)> {
         let favorites = self.favorites().map(|folder| {
-            let name = folder.name.trim();
-            let name = if name.is_empty() {
-                crate::sidebar_model::favorites_fallback_name()
-            } else {
-                name.to_owned()
-            };
-            (folder.id.clone(), name)
-        });
+			let name = crate::sidebar_model::favorites_name(&folder.name);
+			(folder.id.clone(), name)
+		});
         favorites
             .into_iter()
             .chain(

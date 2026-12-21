@@ -26,6 +26,14 @@ pub fn favorites_fallback_name() -> String {
     tr("sidebar.favorites")
 }
 
+/// Teams sends its default English name; keep any other name as it is.
+pub fn favorites_name(server_name: &str) -> String {
+    match server_name.trim() {
+        "" | "Favorites" => favorites_fallback_name(),
+        name => name.to_owned(),
+    }
+}
+
 pub fn empty_folder_hint() -> String {
     tr("sidebar.empty_folder")
 }
@@ -496,14 +504,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         .iter()
         .map(|folder| {
             let (kind, name) = match folder.kind {
-                FolderKind::Favorites => (
-                    SectionKind::Favorites,
-                    if folder.name.trim().is_empty() {
-                        favorites_fallback_name()
-                    } else {
-                        folder.name.clone()
-                    },
-                ),
+                FolderKind::Favorites => (SectionKind::Favorites, favorites_name(&folder.name)),
                 FolderKind::UserCreated => (SectionKind::Folder, folder.name.clone()),
                 FolderKind::Recent | FolderKind::Meeting | FolderKind::Muted => return None,
             };
