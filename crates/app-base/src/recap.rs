@@ -102,7 +102,7 @@ pub fn occurrence_label(occurrence: &Occurrence, today: NaiveDate, offset: Fixed
             format!(
                 "{}, {}",
                 format::day_label(local.date_naive(), today),
-                local.format(format::clock_format())
+                format::clock_label(&local)
             )
         },
     )
@@ -111,11 +111,7 @@ pub fn occurrence_label(occurrence: &Occurrence, today: NaiveDate, offset: Fixed
 pub fn time_label(time: Option<DateTime<Utc>>, offset: FixedOffset) -> String {
     time.map_or_else(
         || "-".to_owned(),
-        |time| {
-            time.with_timezone(&offset)
-                .format(format::clock_format())
-                .to_string()
-        },
+        |time| format::clock_label(&time.with_timezone(&offset)),
     )
 }
 

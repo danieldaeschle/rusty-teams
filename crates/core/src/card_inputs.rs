@@ -505,7 +505,8 @@ fn parse_inline_action(value: &Value) -> Option<Box<InlineAction>> {
     .then(|| {
         Box::new(InlineAction {
             action,
-            icon_url: text_field(&action_value, "iconUrl"),
+            icon_url: text_field(&action_value, "iconUrl")
+                .filter(|url| crate::adaptive_card::is_remote_image_url(url)),
         })
     })
 }
@@ -834,6 +835,14 @@ mod tests {
             inline.icon_url.as_deref(),
             Some("https://example.com/i.png")
         );
+        let internal = input(json!({
+            "type": "Input.Text", "id": "t",
+            "inlineAction": {"type": "Action.Submit", "iconUrl": "https://192.168.1.1/i.png"}
+        }));
+        let CardInputKind::Text(text) = &internal.kind else {
+            panic!("text expected");
+        };
+        assert_eq!(text.inline_action.as_ref().unwrap().icon_url, None);
         let toggling = input(json!({
             "type": "Input.Text", "id": "t",
             "inlineAction": {"type": "Action.ToggleVisibility", "title": "x", "targetElements": ["a"]}

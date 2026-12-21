@@ -8,6 +8,9 @@ use crate::time::from_millis;
 
 const SNIPPET_TOKENS: i64 = 12;
 const SENDER_FILTER: &str = "from:";
+// Removed conversations keep their cached history, but must not take a slot in the result limit.
+const LISTED_CONVERSATION: &str = "(k.conversation_id IN (SELECT id FROM chats)
+    OR k.conversation_id IN (SELECT id FROM channels))";
 
 pub const HIGHLIGHT_START: char = '\u{1}';
 pub const HIGHLIGHT_END: char = '\u{2}';
@@ -135,6 +138,7 @@ impl Store {
                    JOIN search_keys k ON k.id = message_search.rowid
                    JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
                    WHERE message_search MATCH ?1 AND (?2 IS NULL OR k.conversation_id = ?2)
+                     AND {LISTED_CONVERSATION}
                    ORDER BY m.created_at DESC LIMIT ?3)
              ORDER BY m.created_at DESC",
             HIGHLIGHT_START as u32, HIGHLIGHT_END as u32
@@ -176,6 +180,7 @@ impl Store {
                    JOIN search_keys k ON k.id = message_search.rowid
                    JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
                    WHERE message_search MATCH ?1 AND k.conversation_id IN (SELECT value FROM json_each(?2))
+                     AND {LISTED_CONVERSATION}
                    ORDER BY m.created_at DESC LIMIT ?3)
              ORDER BY m.created_at DESC",
             HIGHLIGHT_START as u32, HIGHLIGHT_END as u32

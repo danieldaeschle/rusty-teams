@@ -3,12 +3,16 @@ use std::io::Cursor;
 use std::sync::OnceLock;
 
 use ort::environment::Environment;
+#[cfg(target_os = "linux")]
+use ort::ep::ExecutionProvider as _;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor as OrtTensor;
 use tract_onnx::prelude::*;
 
 use super::model::ModelSpec;
+#[cfg(target_os = "linux")]
+use super::model::Network;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Device {
@@ -40,9 +44,14 @@ fn builder() -> Option<ort::environment::EnvironmentBuilder> {
     // Linux runtime packages can omit the development symlink. Probe first:
     // ort rc.14's process-wide loader cannot retry a failed init_from.
     #[cfg(target_os = "linux")]
-    let path = [path, "libonnxruntime.so.1", "libonnxruntime.so.1.23"]
-        .into_iter()
-        .find(|name| ort::util::probe(name).is_some_and(|v| v >= ort::MINOR_VERSION))?;
+    let path = [
+        path,
+        "libonnxruntime.so.1",
+        "libonnxruntime.so.1.24",
+        "libonnxruntime.so.1.23",
+    ]
+    .into_iter()
+    .find(|name| ort::util::probe(name).is_some_and(|v| v >= ort::MINOR_VERSION))?;
     ort::init_from(path).ok()
 }
 
@@ -52,8 +61,137 @@ fn builder() -> Option<ort::environment::EnvironmentBuilder> {
     ort::init_from(path).ok()
 }
 
+#[cfg(target_os = "linux")]
+fn node_is_rw_accessible(path: &str) -> bool {
+    let Ok(c_path) = std::ffi::CString::new(path) else {
+        return false;
+    };
+    // Use access(2) rather than open(2) so checking a runtime-suspended DRM
+    // render node does not wake a D3cold discrete GPU.
+    unsafe { libc::access(c_path.as_ptr(), libc::R_OK | libc::W_OK) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+fn drm_node_has_vendor(path: &str, expected_hex: &str) -> bool {
+    let Some(name) = path.strip_prefix("/dev/dri/") else {
+        return false;
+    };
+    let vendor_path = format!("/sys/class/drm/{name}/device/vendor");
+    std::fs::read_to_string(vendor_path)
+        .map(|vendor| vendor.trim().eq_ignore_ascii_case(expected_hex))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn has_accessible_node(paths: &[&str]) -> bool {
+    paths.iter().any(|path| node_is_rw_accessible(path))
+}
+
+#[cfg(target_os = "linux")]
+fn has_accessible_drm_vendor(paths: &[&str], vendor_hex: &str) -> bool {
+    paths
+        .iter()
+        .any(|path| node_is_rw_accessible(path) && drm_node_has_vendor(path, vendor_hex))
+}
+
+#[cfg(target_os = "linux")]
+fn openvino_device_targets(
+    override_device: Option<&str>,
+    has_npu: bool,
+    has_intel_gpu: bool,
+) -> Vec<String> {
+    if let Some(device) = override_device.map(str::trim).filter(|s| !s.is_empty()) {
+        if device.eq_ignore_ascii_case("CPU") {
+            return Vec::new();
+        }
+        return vec![device.to_owned()];
+    }
+    let mut targets = Vec::new();
+    if has_npu {
+        targets.push("NPU".to_owned());
+    }
+    if has_intel_gpu {
+        targets.push("GPU".to_owned());
+    }
+    targets
+}
+
+#[cfg(target_os = "linux")]
+fn linux_gpu_candidates() -> Vec<(String, ort::ep::ExecutionProviderDispatch)> {
+    const INTEL_PCI_VENDOR: &str = "0x8086";
+    const NVIDIA_PCI_VENDOR: &str = "0x10de";
+    const NPU_NODES: [&str; 4] = [
+        "/dev/accel/accel0",
+        "/dev/accel/accel1",
+        "/dev/accel/accel2",
+        "/dev/accel/accel3",
+    ];
+    const DRM_RENDER_NODES: [&str; 4] = [
+        "/dev/dri/renderD128",
+        "/dev/dri/renderD129",
+        "/dev/dri/renderD130",
+        "/dev/dri/renderD131",
+    ];
+
+    let mut candidates = Vec::new();
+    if ort::ep::OpenVINO::is_available().unwrap_or(false) {
+        let override_device = std::env::var("RUSTY_TEAMS_OPENVINO_DEVICE").ok();
+        let targets = openvino_device_targets(
+            override_device.as_deref(),
+            has_accessible_node(&NPU_NODES),
+            has_accessible_drm_vendor(&DRM_RENDER_NODES, INTEL_PCI_VENDOR),
+        );
+        for device in targets {
+            let label = format!("openvino({device})");
+            candidates.push((
+                label,
+                ort::ep::OpenVINO::default()
+                    .with_device_type(device)
+                    .build()
+                    .error_on_failure(),
+            ));
+        }
+    }
+    if ort::ep::CUDA::is_available().unwrap_or(false)
+        && (node_is_rw_accessible("/dev/nvidiactl")
+            || has_accessible_drm_vendor(&DRM_RENDER_NODES, NVIDIA_PCI_VENDOR))
+    {
+        candidates.push((
+            "cuda".to_owned(),
+            ort::ep::CUDA::default().build().error_on_failure(),
+        ));
+    }
+    if ort::ep::ROCm::is_available().unwrap_or(false) && node_is_rw_accessible("/dev/kfd") {
+        candidates.push((
+            "rocm".to_owned(),
+            ort::ep::ROCm::default().build().error_on_failure(),
+        ));
+    }
+    if ort::ep::WebGPU::is_available().unwrap_or(false) && has_accessible_node(&DRM_RENDER_NODES) {
+        candidates.push((
+            "webgpu".to_owned(),
+            ort::ep::WebGPU::default().build().error_on_failure(),
+        ));
+    }
+    candidates
+}
+
 pub fn gpu_available() -> bool {
-    cfg!(windows) && environment().is_some()
+    if environment().is_none() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        true
+    }
+    #[cfg(target_os = "linux")]
+    {
+        !linux_gpu_candidates().is_empty()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        false
+    }
 }
 
 struct OrtRunner {
@@ -76,33 +214,93 @@ impl Runner for OrtRunner {
     }
 }
 
+fn base_builder(
+    environment: &Environment,
+) -> std::result::Result<ort::session::builder::SessionBuilder, String> {
+    let failed = |error: ort::Error<_>| error.to_string();
+    Session::builder(environment)
+        .map_err(|error| error.to_string())?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(failed)
+}
+
+#[cfg(target_os = "linux")]
+fn with_static_dimensions(
+    builder: ort::session::builder::SessionBuilder,
+    spec: &ModelSpec,
+) -> std::result::Result<ort::session::builder::SessionBuilder, String> {
+    let failed = |error: ort::Error<_>| error.to_string();
+    match spec.network {
+        Network::MediaPipe => builder
+            .with_dimension_override("batch_size", 1)
+            .map_err(failed),
+        Network::Modnet => builder
+            .with_dimension_override("height", spec.height as i64)
+            .map_err(failed)?
+            .with_dimension_override("width", spec.width as i64)
+            .map_err(failed),
+    }
+}
+
 fn ort_runner(spec: &ModelSpec, device: Device) -> std::result::Result<OrtRunner, String> {
     let environment = environment().ok_or("onnx runtime unavailable")?;
     let failed = |error: ort::Error<_>| error.to_string();
-    let mut builder = Session::builder(environment)
-        .map_err(|error| error.to_string())?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(failed)?;
-    builder = match device {
-        Device::Cpu { threads } => builder
+    let session = match device {
+        Device::Cpu { threads } => base_builder(environment)?
             .with_intra_threads(threads)
             .map_err(failed)?
             .with_execution_providers([ort::ep::CPU::default().build().error_on_failure()])
-            .map_err(failed)?,
+            .map_err(failed)?
+            .commit_from_memory(spec.bytes())
+            .map_err(|error| error.to_string())?,
         #[cfg(windows)]
-        Device::Gpu => builder
+        Device::Gpu => base_builder(environment)?
             .with_parallel_execution(false)
             .map_err(failed)?
             .with_memory_pattern(false)
             .map_err(failed)?
             .with_execution_providers([ort::ep::DirectML::default().build().error_on_failure()])
-            .map_err(failed)?,
-        #[cfg(not(windows))]
+            .map_err(failed)?
+            .commit_from_memory(spec.bytes())
+            .map_err(|error| error.to_string())?,
+        #[cfg(target_os = "linux")]
+        Device::Gpu => {
+            let candidates = linux_gpu_candidates();
+            if candidates.is_empty() {
+                return Err("no linux gpu/npu execution provider available".to_owned());
+            }
+            let mut errors = Vec::new();
+            let mut created = None;
+            for (name, ep) in candidates {
+                let attempt = base_builder(environment)
+                    .and_then(|builder| with_static_dimensions(builder, spec))
+                    .and_then(|builder| builder.with_execution_providers([ep]).map_err(failed))
+                    .and_then(|mut builder| {
+                        builder
+                            .commit_from_memory(spec.bytes())
+                            .map_err(|error| error.to_string())
+                    });
+                match attempt {
+                    Ok(session) => {
+                        created = Some(session);
+                        break;
+                    }
+                    Err(error) => {
+                        errors.push(format!("{name}: {error}"));
+                    }
+                }
+            }
+            created.ok_or_else(|| {
+                if errors.is_empty() {
+                    "no linux gpu/npu execution provider initialized".to_owned()
+                } else {
+                    errors.join("; ")
+                }
+            })?
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         Device::Gpu => return Err("no gpu runtime on this platform".to_owned()),
     };
-    let session = builder
-        .commit_from_memory(spec.bytes())
-        .map_err(|error| error.to_string())?;
     Ok(OrtRunner {
         session,
         shape: [1, 3, spec.height, spec.width],
@@ -159,4 +357,30 @@ pub fn runner(spec: &ModelSpec, device: Device) -> std::result::Result<Box<dyn R
 #[cfg(test)]
 pub fn tract_only(spec: &ModelSpec) -> Box<dyn Runner> {
     Box::new(tract_runner(spec).expect("tract loads the model"))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::openvino_device_targets;
+
+    #[test]
+    fn openvino_prefers_npu_then_gpu_unless_overridden() {
+        assert_eq!(
+            openvino_device_targets(None, true, true),
+            vec!["NPU", "GPU"]
+        );
+        assert_eq!(openvino_device_targets(None, false, true), vec!["GPU"]);
+        assert_eq!(openvino_device_targets(None, true, false), vec!["NPU"]);
+        assert!(openvino_device_targets(None, false, false).is_empty());
+        assert_eq!(
+            openvino_device_targets(Some(" GPU.0 "), true, true),
+            vec!["GPU.0"]
+        );
+        assert_eq!(
+            openvino_device_targets(Some("   "), true, true),
+            vec!["NPU", "GPU"]
+        );
+        assert!(openvino_device_targets(Some("CPU"), true, true).is_empty());
+        assert!(openvino_device_targets(Some(" cpu "), true, true).is_empty());
+    }
 }

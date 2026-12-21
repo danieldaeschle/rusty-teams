@@ -64,6 +64,10 @@ pub trait FolderSource: Send + Sync {
     fn folders(&self) -> BoxFuture<'_, Result<Vec<ChatFolder>>>;
     fn pinned_channels(&self) -> BoxFuture<'_, Result<Vec<String>>>;
     fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>>;
+    /// Teams and channels as Teams lists them, for when Graph refuses `/me/joinedTeams`.
+    fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
+        Box::pin(async { Err(Error::Unsupported("team listing")) })
+    }
     fn section_settings(&self) -> BoxFuture<'_, Result<ChatSectionSettings>>;
     fn teams_order(&self) -> BoxFuture<'_, Result<Vec<(String, i64)>>> {
         Box::pin(async { Ok(Vec::new()) })
@@ -257,6 +261,10 @@ impl FolderSource for ChatsvcFolderSource {
         mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { Ok(self.team_admin.delete_channel(channel, mailbox).await?) })
+    }
+
+    fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
+        Box::pin(async { Ok(self.pins.team_listing().await?) })
     }
 
     fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>> {

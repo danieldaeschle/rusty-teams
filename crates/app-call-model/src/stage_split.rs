@@ -178,6 +178,7 @@ mod tests {
             mri: format!("8:orgid:p{index}"),
             display_name: format!("P{index}"),
             muted: false,
+            on_hold: false,
             in_lobby: false,
             has_video,
             sharing: false,

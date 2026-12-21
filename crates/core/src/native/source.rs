@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, Once};
 
-use chatsvc::{ChatListing, UserProfile, UserProfiles};
+use chatsvc::{ChatListing, UserProfile, UserProfiles, messages::MessageTransport};
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, stream};
 use graph::{Chat, Member, Message};
@@ -23,24 +23,53 @@ const THREADS_IN_FLIGHT: usize = 6;
 /// Profiles looked up so far; `None` when the directory does not know the id, such as a bot.
 static PROFILES: LazyLock<Mutex<HashMap<String, Option<UserProfile>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-static EXTERNAL: LazyLock<Mutex<HashMap<String, Option<String>>>> =
+/// Outsiders' organization names by user id.
+type Outsiders = HashMap<String, Option<String>>;
+/// Outsiders by the guest tenant (`None` is home) whose lookup met them; another org may know them.
+static EXTERNAL: LazyLock<Mutex<HashMap<Option<String>, Outsiders>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Ids each org's lookups classified this run, by guest tenant (`None` is home).
+static CLASSIFIED: LazyLock<Mutex<HashMap<Option<String>, HashSet<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static TENANTS: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-/// Thread members by chat, kept while the thread's roster version stays the same.
+/// Thread members by chat, keyed by the roster version and any latest membership activity.
 static ROSTERS: LazyLock<Mutex<HashMap<String, (String, Vec<NativeMember>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Profiles that came from the store and were not fetched in this run.
 static STALE_PROFILES: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
-/// Set after each sync: the next profile lookup refetches `STALE_PROFILES`, so the first sync stays fast.
-static PROFILES_REFRESH: AtomicBool = AtomicBool::new(false);
+/// Failed lookups to retry, by guest tenant (`None` is home), so another org cannot take them.
+static RETRIES: LazyLock<Mutex<HashMap<Option<String>, HashSet<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Orgs whose sync ended: their next lookup refetches `STALE_PROFILES` and its `RETRIES`.
+static REFRESH_DUE: LazyLock<Mutex<HashSet<Option<String>>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 /// Set when `ROSTERS` or `PROFILES` changed since the last save.
 static CACHES_DIRTY: AtomicBool = AtomicBool::new(false);
 /// The store is read once per process; later syncs keep the caches in memory.
 static CACHES_LOADED: Once = Once::new();
 const META_ROSTERS: &str = "native_rosters";
 const META_PROFILES: &str = "native_profiles";
+
+fn roster_key(conversation: &Value) -> String {
+    let version = &conversation["threadProperties"]["rosterVersion"];
+    let last = &conversation["lastMessage"];
+    let kind = last["messagetype"]
+        .as_str()
+        .or_else(|| last["messageType"].as_str());
+    // A membership event can arrive without a new rosterVersion. Include its
+    // identity so the next listing refreshes once, even after a restart.
+    match kind {
+        Some(
+            "ThreadActivity/AddMember"
+            | "ThreadActivity/MemberJoined"
+            | "ThreadActivity/DeleteMember"
+            | "ThreadActivity/MemberLeft",
+        ) => serde_json::json!([version, kind, last["id"]]).to_string(),
+        _ => version.to_string(),
+    }
+}
 
 /// Chats, members and messages read from the Teams chat service instead of Graph.
 pub struct NativeChats<'a> {
@@ -70,12 +99,12 @@ impl<'a> NativeChats<'a> {
             .map(|conversation| {
                 (
                     conversation["id"].as_str().unwrap_or_default().to_owned(),
-                    conversation["threadProperties"]["rosterVersion"].to_string(),
+                    roster_key(conversation),
                 )
             })
             .collect();
         let rosters: Vec<Vec<NativeMember>> = stream::iter(keys)
-            .map(|(chat_id, version)| self.roster(&listing, chat_id, version))
+            .map(|(chat_id, version)| Self::roster(&listing, chat_id, version))
             .buffered(THREADS_IN_FLIGHT)
             .collect()
             .await;
@@ -199,8 +228,7 @@ impl<'a> NativeChats<'a> {
     }
 
     async fn roster(
-        &self,
-        listing: &ChatListing,
+        listing: &ChatListing<impl MessageTransport>,
         chat_id: String,
         version: String,
     ) -> Vec<NativeMember> {
@@ -237,32 +265,41 @@ impl<'a> NativeChats<'a> {
             Err(_) => ROSTERS
                 .lock()
                 .unwrap()
-                .get(chat_id)
-                .map(|(_, members)| members.clone())
+                .get_mut(chat_id)
+                .map(|(known, members)| {
+                    // Keep the fallback, but retry even if a text message
+                    // replaces the membership event before the next sync.
+                    // A serialized roster key is never empty.
+                    if !known.is_empty() && *known != version {
+                        known.clear();
+                        CACHES_DIRTY.store(true, Ordering::Relaxed);
+                    }
+                    members.clone()
+                })
                 .unwrap_or_default(),
         }
     }
 
     async fn learn_profiles(&self, user_ids: &[String]) {
-        let stale = take_stale_profiles();
-        let unknown: Vec<String> = {
-            let known = PROFILES.lock().unwrap();
-            let mut unknown: Vec<String> = user_ids
-                .iter()
-                .filter(|user_id| !known.contains_key(*user_id))
-                .chain(&stale)
-                .cloned()
-                .collect();
-            unknown.sort();
-            unknown.dedup();
-            unknown
+        let scope = self.session.tenant();
+        let mut taken = Taken {
+            scope,
+            refetch: Some(take_stale_profiles(scope)),
         };
+        let stale: Vec<String> = taken.refetch.as_ref().map_or_else(Vec::new, |refetch| {
+            refetch
+                .saved
+                .keys()
+                .chain(&refetch.retries)
+                .cloned()
+                .collect()
+        });
+        let unknown = profiles_to_learn(scope, user_ids, &stale);
         if unknown.is_empty() {
             return;
         }
         let lookup = UserProfiles::new(self.session);
         let Ok(mut profiles) = lookup.fetch(&unknown).await else {
-            STALE_PROFILES.lock().unwrap().extend(stale);
             return;
         };
         let missing: Vec<String> = unknown
@@ -275,6 +312,9 @@ impl<'a> NativeChats<'a> {
             match lookup.fetch_federated(&missing).await {
                 Ok(federated) => {
                     let mut external = EXTERNAL.lock().unwrap();
+                    let external = external
+                        .entry(self.session.tenant().map(str::to_owned))
+                        .or_default();
                     for profile in &federated {
                         external.insert(profile.user_id.clone(), profile.tenant_name.clone());
                     }
@@ -283,17 +323,22 @@ impl<'a> NativeChats<'a> {
                 Err(_) => federated_failed = true,
             }
         }
+        let refetch = taken.finish();
+        CLASSIFIED
+            .lock()
+            .unwrap()
+            .entry(scope.map(str::to_owned))
+            .or_default()
+            .extend(unknown.iter().cloned());
         let mut known = PROFILES.lock().unwrap();
         if federated_failed {
             // Treat them as unknown for now (hides bots, stops re-asking every lookup), ask again after the next sync.
             for user_id in &missing {
                 known.entry(user_id.clone()).or_insert(None);
             }
-            STALE_PROFILES.lock().unwrap().extend(missing);
+            retry_failed(scope, missing, &refetch.saved);
         } else {
-            for user_id in unknown {
-                known.insert(user_id, None);
-            }
+            mark_unfound(&mut known, unknown, &refetch.saved);
         }
         for profile in profiles {
             known.insert(profile.user_id.clone(), Some(profile));
@@ -326,13 +371,22 @@ impl<'a> NativeChats<'a> {
 }
 
 /// Directory people for profiles found outside the own organization, remembered as external.
-pub fn remember_external(profiles: Vec<UserProfile>) -> Vec<graph::User> {
+pub fn remember_external(
+    guest_tenant: Option<&str>,
+    profiles: Vec<UserProfile>,
+) -> Vec<graph::User> {
     let mut external = EXTERNAL.lock().unwrap();
+    let external = external.entry(guest_tenant.map(str::to_owned)).or_default();
     let mut known = PROFILES.lock().unwrap();
+    let mut classified = CLASSIFIED.lock().unwrap();
+    let classified = classified
+        .entry(guest_tenant.map(str::to_owned))
+        .or_default();
     profiles
         .into_iter()
         .map(|profile| {
             external.insert(profile.user_id.clone(), profile.tenant_name.clone());
+            classified.insert(profile.user_id.clone());
             let user = graph::User {
                 id: profile.user_id.clone(),
                 display_name: profile.display_name.clone(),
@@ -346,6 +400,63 @@ pub fn remember_external(profiles: Vec<UserProfile>) -> Vec<graph::User> {
             user
         })
         .collect()
+}
+
+/// Who is on the chat's roster as last read from the chat service; empty for a 1:1.
+pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
+    ROSTERS
+        .lock()
+        .unwrap()
+        .get(chat_id)
+        .map(|(_, members)| {
+            members
+                .iter()
+                .map(|member| member.user_id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Ids the lookup did not find become unknown; only an unchanged saved one loses its profile.
+fn mark_unfound(
+    known: &mut HashMap<String, Option<UserProfile>>,
+    unfound: Vec<String>,
+    saved: &HashMap<String, Option<UserProfile>>,
+) {
+    for user_id in unfound {
+        if saved
+            .get(&user_id)
+            .is_some_and(|was| known.get(&user_id) == Some(was))
+        {
+            known.insert(user_id, None);
+        } else {
+            known.entry(user_id).or_insert(None);
+        }
+    }
+}
+
+/// Ids to look up for the org of `scope`: new ones, `stale` ones, and ones only another org classified.
+fn profiles_to_learn(scope: Option<&str>, user_ids: &[String], stale: &[String]) -> Vec<String> {
+    let known = PROFILES.lock().unwrap();
+    let classified = CLASSIFIED.lock().unwrap();
+    let here = classified.get(&scope.map(str::to_owned));
+    let elsewhere = |user_id: &String| {
+        classified
+            .iter()
+            .any(|(other, ids)| other.as_deref() != scope && ids.contains(user_id))
+    };
+    let mut unknown: Vec<String> = user_ids
+        .iter()
+        .filter(|user_id| {
+            !known.contains_key(*user_id)
+                || (here.is_none_or(|ids| !ids.contains(*user_id)) && elsewhere(user_id))
+        })
+        .chain(stale)
+        .cloned()
+        .collect();
+    unknown.sort();
+    unknown.dedup();
+    unknown
 }
 
 /// Fills the roster and profile caches from the store, once per process; unreadable data is ignored.
@@ -373,17 +484,96 @@ fn read_caches(store: &Store) {
     }
 }
 
-/// Asks the next profile lookup to refetch the profiles loaded from the store.
-pub fn refresh_saved_profiles() {
-    PROFILES_REFRESH.store(true, Ordering::Relaxed);
+/// Asks this org's next profile lookup to refetch saved profiles and retry its failed ones.
+pub fn refresh_saved_profiles(guest_tenant: Option<&str>) {
+    REFRESH_DUE
+        .lock()
+        .unwrap()
+        .insert(guest_tenant.map(str::to_owned));
 }
 
-fn take_stale_profiles() -> Vec<String> {
-    if PROFILES_REFRESH.swap(false, Ordering::Relaxed) {
-        STALE_PROFILES.lock().unwrap().drain().collect()
-    } else {
-        Vec::new()
+/// What an org's lookup refetches after its sync.
+#[derive(Debug, Default)]
+struct Refetch {
+    /// Saved profiles as they were when taken; one the lookup no longer finds becomes unknown.
+    saved: HashMap<String, Option<UserProfile>>,
+    /// This org's failed lookups; finding nobody keeps another org's profile.
+    retries: Vec<String>,
+}
+
+fn take_stale_profiles(scope: Option<&str>) -> Refetch {
+    let scope = scope.map(str::to_owned);
+    if !REFRESH_DUE.lock().unwrap().remove(&scope) {
+        return Refetch::default();
     }
+    let saved: Vec<String> = STALE_PROFILES.lock().unwrap().drain().collect();
+    let known = PROFILES.lock().unwrap();
+    Refetch {
+        saved: saved
+            .into_iter()
+            .map(|id| {
+                let was = known.get(&id).cloned().flatten();
+                (id, was)
+            })
+            .collect(),
+        retries: RETRIES
+            .lock()
+            .unwrap()
+            .remove(&scope)
+            .map(|ids| ids.into_iter().collect())
+            .unwrap_or_default(),
+    }
+}
+
+/// Refetch work a lookup took; dropping it unfinished, as when its task ends, gives it back.
+struct Taken<'a> {
+    scope: Option<&'a str>,
+    refetch: Option<Refetch>,
+}
+
+impl Taken<'_> {
+    fn finish(&mut self) -> Refetch {
+        self.refetch.take().unwrap_or_default()
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if let Some(refetch) = self.refetch.take() {
+            give_back(self.scope, refetch);
+        }
+    }
+}
+
+/// After a failed request: saved profiles go back to every org, retries stay with this one.
+fn give_back(scope: Option<&str>, refetch: Refetch) {
+    STALE_PROFILES
+        .lock()
+        .unwrap()
+        .extend(refetch.saved.into_keys());
+    retry_later(scope, refetch.retries);
+}
+
+/// After a failed outsider lookup this org retries them all; saved ones also go back to every org.
+fn retry_failed(
+    scope: Option<&str>,
+    missing: Vec<String>,
+    saved: &HashMap<String, Option<UserProfile>>,
+) {
+    STALE_PROFILES
+        .lock()
+        .unwrap()
+        .extend(missing.iter().filter(|id| saved.contains_key(*id)).cloned());
+    retry_later(scope, missing);
+}
+
+fn retry_later(scope: Option<&str>, user_ids: Vec<String>) {
+    RETRIES
+        .lock()
+        .unwrap()
+        .entry(scope.map(str::to_owned))
+        .or_default()
+        .extend(user_ids);
 }
 
 fn merge_missing<V>(known: &mut HashMap<String, V>, saved: HashMap<String, V>) {
@@ -447,10 +637,18 @@ fn remember_tenants(thread: &Value) {
     }
 }
 
-/// People of other organizations the lookups met, with their organization's name when known.
-/// A chat member whose tenant is not `home_tenant` counts too.
-pub fn external_people(home_tenant: Option<&str>) -> Vec<(String, Option<String>)> {
-    let mut people: HashMap<String, Option<String>> = EXTERNAL.lock().unwrap().clone();
+/// People of other organizations the lookups of `guest_tenant`'s session met, with their
+/// organization's name when known. A chat member whose tenant is not `home_tenant` counts too.
+pub fn external_people(
+    guest_tenant: Option<&str>,
+    home_tenant: Option<&str>,
+) -> Vec<(String, Option<String>)> {
+    let mut people: Outsiders = EXTERNAL
+        .lock()
+        .unwrap()
+        .get(&guest_tenant.map(str::to_owned))
+        .cloned()
+        .unwrap_or_default();
     if let Some(home_tenant) = home_tenant {
         for (user_id, tenant) in TENANTS.lock().unwrap().iter() {
             if tenant != home_tenant {
@@ -476,13 +674,86 @@ fn profile_email(user_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Tests that take saved profiles would otherwise take each other's.
+    static STALE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn only_membership_events_break_a_matching_roster_version() {
+        use serde_json::json;
+
+        let key = |kind: &str, id, version| {
+            super::roster_key(&json!({
+                "threadProperties": {"rosterVersion": version},
+                "lastMessage": {"messageType": kind, "id": id}
+            }))
+        };
+        let ordinary = key("Text", 1, 7);
+        assert_eq!(ordinary, "7");
+        assert_eq!(key("RichText/Html", 2, 7), ordinary);
+        assert_eq!(key("ThreadActivity/TopicUpdate", 3, 7), ordinary);
+        for kind in [
+            "ThreadActivity/AddMember",
+            "ThreadActivity/MemberJoined",
+            "ThreadActivity/DeleteMember",
+            "ThreadActivity/MemberLeft",
+        ] {
+            assert_ne!(key(kind, 1, 7), ordinary);
+            assert_ne!(key(kind, 1, 7), key(kind, 2, 7));
+            assert_ne!(key(kind, 1, 7), key(kind, 1, 8));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removal_refreshes_an_unversioned_roster_and_retries_after_failure() {
+        use super::{ChatListing, MessageTransport, NativeChats, roster_key};
+        use serde_json::json;
+        use std::cell::Cell;
+
+        struct Thread(Cell<usize>);
+        impl MessageTransport for &Thread {
+            async fn send(&self, _: session::Request) -> chatsvc::Result<session::ApiResponse> {
+                let attempt = self.0.get() + 1;
+                self.0.set(attempt);
+                let count = if attempt == 1 { 7 } else { 5 };
+                let members: Vec<_> = (0..count)
+                    .map(|i| json!({"id": format!("8:orgid:member-{i}")}))
+                    .collect();
+                Ok(session::ApiResponse {
+                    status: if attempt == 2 { 503 } else { 200 },
+                    body: json!({"members": members}),
+                    retry_after: None,
+                })
+            }
+        }
+
+        let thread = Thread(Cell::new(0));
+        let listing = ChatListing::with_transport(&thread, "emea");
+        let id = "19:roster-removal@thread.v2";
+        let before = json!({"lastMessage": {"id": "11", "messagetype": "Text"}});
+        let removed =
+            json!({"lastMessage": {"id": "12", "messagetype": "ThreadActivity/DeleteMember"}});
+        let after = json!({"lastMessage": {"id": "13", "messagetype": "Text"}});
+        let read = |chat| NativeChats::roster(&listing, id.to_owned(), roster_key(chat));
+        assert_eq!(read(&before).await.len(), 7);
+        assert_eq!(read(&removed).await.len(), 7);
+        assert_eq!(read(&after).await.len(), 5);
+        assert_eq!(read(&after).await.len(), 5);
+        assert_eq!(thread.0.get(), 3);
+        let joined =
+            json!({"lastMessage": {"id": "14", "messagetype": "ThreadActivity/MemberJoined"}});
+        assert_eq!(read(&joined).await.len(), 5);
+        assert_eq!(read(&joined).await.len(), 5);
+        assert_eq!(thread.0.get(), 4);
+        super::ROSTERS.lock().unwrap().remove(id);
+    }
+
     #[test]
     fn a_chat_member_of_another_tenant_is_external() {
         super::remember_tenants(&serde_json::json!({"members": [
             {"id": "8:orgid:tenant-test-home", "tenantId": "home"},
             {"id": "8:orgid:tenant-test-guest", "tenantId": "other"},
         ]}));
-        let people = super::external_people(Some("home"));
+        let people = super::external_people(None, Some("home"));
         assert!(
             people
                 .iter()
@@ -493,6 +764,99 @@ mod tests {
                 .iter()
                 .any(|(user_id, _)| user_id == "tenant-test-home")
         );
+    }
+
+    #[test]
+    fn an_outsider_met_in_a_guest_org_stays_internal_to_the_home_org() {
+        super::remember_external(
+            Some("guest-org"),
+            vec![chatsvc::UserProfile {
+                user_id: "scope-test-colleague".into(),
+                display_name: None,
+                email: None,
+                user_principal_name: None,
+                job_title: None,
+                department: None,
+                tenant_name: Some("Home Corp".into()),
+            }],
+        );
+        let met = |people: Vec<(String, Option<String>)>| {
+            people
+                .iter()
+                .any(|(user_id, _)| user_id == "scope-test-colleague")
+        };
+        assert!(met(super::external_people(
+            Some("guest-org"),
+            Some("guest-org")
+        )));
+        assert!(!met(super::external_people(None, Some("home"))));
+        let colleague = ["scope-test-colleague".to_owned()];
+        assert_eq!(
+            super::profiles_to_learn(None, &colleague, &[]),
+            colleague,
+            "the home org classifies a person the guest org's search found"
+        );
+        assert!(super::profiles_to_learn(Some("guest-org"), &colleague, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_profile_another_org_classified_is_looked_up_again_for_this_org() {
+        let ids = [
+            "scope-test-shared".to_owned(),
+            "scope-test-saved".to_owned(),
+        ];
+        for id in &ids {
+            super::PROFILES.lock().unwrap().insert(id.clone(), None);
+        }
+        super::CLASSIFIED
+            .lock()
+            .unwrap()
+            .entry(None)
+            .or_default()
+            .insert(ids[0].clone());
+        assert_eq!(
+            super::profiles_to_learn(Some("scope-test-guest"), &ids, &[]),
+            vec![ids[0].clone()],
+            "only the one the home org classified; a saved profile waits for the refresh"
+        );
+        assert!(super::profiles_to_learn(None, &ids, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_lookup_that_finds_nobody_keeps_the_profile_another_org_found() {
+        let profile = chatsvc::UserProfile {
+            user_id: "ann".into(),
+            display_name: Some("Ann".into()),
+            email: None,
+            user_principal_name: None,
+            job_title: None,
+            department: None,
+            tenant_name: None,
+        };
+        let newer = chatsvc::UserProfile {
+            display_name: Some("Ann B".into()),
+            ..profile.clone()
+        };
+        let mut known = std::collections::HashMap::from([
+            ("ann".to_owned(), Some(profile.clone())),
+            ("gone".to_owned(), Some(profile.clone())),
+            ("renamed".to_owned(), Some(newer)),
+        ]);
+        let saved = std::collections::HashMap::from([
+            ("gone".to_owned(), Some(profile.clone())),
+            ("renamed".to_owned(), Some(profile)),
+        ]);
+        let unfound = ["ann", "gone", "renamed", "new"]
+            .map(str::to_owned)
+            .to_vec();
+        super::mark_unfound(&mut known, unfound, &saved);
+        assert!(known["ann"].is_some());
+        assert!(known["gone"].is_none());
+        assert!(
+            known["renamed"].is_some(),
+            "a profile written during the lookup is newer than the saved one"
+        );
+        assert!(known["new"].is_none());
     }
 
     #[test]
@@ -518,7 +882,111 @@ mod tests {
     }
 
     #[test]
+    fn one_org_cannot_take_another_orgs_failed_lookup_retry() {
+        let _stale = STALE_LOCK.lock().unwrap();
+        let (a, b) = (Some("retry-test-org-a"), Some("retry-test-org-b"));
+        let guest = "retry-test-guest".to_owned();
+        super::retry_later(a, vec![guest.clone()]);
+        super::refresh_saved_profiles(b);
+        assert!(!super::take_stale_profiles(b).retries.contains(&guest));
+        assert!(
+            super::take_stale_profiles(a).retries.is_empty(),
+            "the retry waits for its own org's sync"
+        );
+        super::refresh_saved_profiles(a);
+        let for_a = super::take_stale_profiles(a);
+        assert_eq!(for_a.retries, vec![guest.clone()]);
+        assert!(
+            !for_a.saved.contains_key(&guest),
+            "finding nobody must not wipe a retry's profile"
+        );
+    }
+
+    #[test]
+    fn a_failed_request_shares_saved_profiles_again_and_keeps_its_retries() {
+        let _stale = STALE_LOCK.lock().unwrap();
+        let (a, b) = (Some("give-back-test-org-a"), Some("give-back-test-org-b"));
+        let (saved, retry) = (
+            "give-back-test-saved".to_owned(),
+            "give-back-test-retry".to_owned(),
+        );
+        super::give_back(
+            a,
+            super::Refetch {
+                saved: std::collections::HashMap::from([(saved.clone(), None)]),
+                retries: vec![retry.clone()],
+            },
+        );
+        super::refresh_saved_profiles(b);
+        let for_b = super::take_stale_profiles(b);
+        assert!(for_b.saved.contains_key(&saved) && !for_b.retries.contains(&retry));
+        super::refresh_saved_profiles(a);
+        assert_eq!(super::take_stale_profiles(a).retries, vec![retry]);
+    }
+
+    #[test]
+    fn a_failed_outsider_lookup_shares_saved_ids_again_and_retries_them_all() {
+        let _stale = STALE_LOCK.lock().unwrap();
+        let (a, b) = (
+            Some("outsider-fail-test-org-a"),
+            Some("outsider-fail-test-org-b"),
+        );
+        let (saved, own) = (
+            "outsider-fail-test-saved".to_owned(),
+            "outsider-fail-test-own".to_owned(),
+        );
+        super::retry_failed(
+            a,
+            vec![saved.clone(), own.clone()],
+            &std::collections::HashMap::from([(saved.clone(), None)]),
+        );
+        super::refresh_saved_profiles(b);
+        let for_b = super::take_stale_profiles(b);
+        assert!(for_b.saved.contains_key(&saved) && !for_b.retries.contains(&own));
+        super::refresh_saved_profiles(a);
+        let mut retries = super::take_stale_profiles(a).retries;
+        retries.sort();
+        assert_eq!(
+            retries,
+            vec![own, saved],
+            "another org refreshing the saved one must not end this org's retry"
+        );
+    }
+
+    #[test]
+    fn a_lookup_dropped_before_it_finishes_gives_its_refetch_back() {
+        let _stale = STALE_LOCK.lock().unwrap();
+        let org = Some("dropped-lookup-test-org");
+        let (saved, retry) = (
+            "dropped-lookup-test-saved".to_owned(),
+            "dropped-lookup-test-retry".to_owned(),
+        );
+        let refetch = || super::Refetch {
+            saved: std::collections::HashMap::from([(saved.clone(), None)]),
+            retries: vec![retry.clone()],
+        };
+        drop(super::Taken {
+            scope: org,
+            refetch: Some(refetch()),
+        });
+        super::refresh_saved_profiles(org);
+        let back = super::take_stale_profiles(org);
+        assert!(back.saved.contains_key(&saved));
+        assert_eq!(back.retries, vec![retry.clone()]);
+        let mut finished = super::Taken {
+            scope: org,
+            refetch: Some(refetch()),
+        };
+        finished.finish();
+        drop(finished);
+        super::refresh_saved_profiles(org);
+        let after = super::take_stale_profiles(org);
+        assert!(!after.saved.contains_key(&saved) && after.retries.is_empty());
+    }
+
+    #[test]
     fn saved_rosters_and_profiles_come_back_and_garbage_is_ignored() {
+        let _stale = STALE_LOCK.lock().unwrap();
         let store = store::Store::open_in_memory().unwrap();
         super::ROSTERS.lock().unwrap().insert(
             "19:cache-test@thread.v2".into(),
@@ -543,13 +1011,13 @@ mod tests {
             .remove("19:cache-test@thread.v2");
         super::PROFILES.lock().unwrap().remove("cache-test-bot");
         super::read_caches(&store);
-        super::refresh_saved_profiles();
+        super::refresh_saved_profiles(None);
         assert!(
-            super::take_stale_profiles()
-                .iter()
-                .any(|id| id == "cache-test-bot")
+            super::take_stale_profiles(None)
+                .saved
+                .contains_key("cache-test-bot")
         );
-        assert!(super::take_stale_profiles().is_empty());
+        assert!(super::take_stale_profiles(None).saved.is_empty());
         let rosters = super::ROSTERS.lock().unwrap();
         let (version, members) = &rosters["19:cache-test@thread.v2"];
         assert_eq!(
@@ -558,6 +1026,11 @@ mod tests {
         );
         assert_eq!(super::PROFILES.lock().unwrap()["cache-test-bot"], None);
         drop(rosters);
+        assert_eq!(
+            super::roster_user_ids("19:cache-test@thread.v2"),
+            ["cache-test-user"]
+        );
+        assert!(super::roster_user_ids("19:never-listed@thread.v2").is_empty());
         super::ROSTERS
             .lock()
             .unwrap()

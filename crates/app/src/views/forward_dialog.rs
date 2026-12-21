@@ -1,3 +1,4 @@
+use app_ui_kit::render::elements::emoji_text;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -465,7 +466,7 @@ fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
                 .text_ellipsis()
                 .text_size(px(12.5))
                 .text_color(theme::text_muted())
-                .child(text),
+                .child(emoji_text(text)),
         )
 }
 
