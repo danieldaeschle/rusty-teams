@@ -197,17 +197,18 @@ pub fn try_adopt_personal(
     )
 }
 
-/// Persist the personal path with the consumer account name the work window just signed in with.
+/// Persist the personal path with the consumer account name the work window just signed in
+/// with. Automatic handoffs always carry the account they expect the personal profile to use.
 pub fn try_adopt_personal_handoff(
     account: &Account,
-    personal_account: Option<String>,
+    personal_account: String,
 ) -> std::io::Result<AccountContext> {
     save_adopted(
         AccountContext::path(account).as_deref(),
         AccountContext {
             context: TeamsContext::Personal,
             account_key: String::new(),
-            personal_account,
+            personal_account: Some(personal_account),
         },
     )
 }

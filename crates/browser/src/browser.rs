@@ -15,6 +15,7 @@ use crate::http;
 use crate::launch::{LaunchRequest, Launcher, Owner, SystemLauncher};
 use crate::pipe::PipeConnection;
 use crate::targets::{self, APPS, App, LoginState, Mode, Tab};
+use session::{PERSONAL_SIGN_IN_EXPRESSION, PersonalSignIn, parse_personal_sign_in};
 
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,76 +28,6 @@ const QUIT_ANSWER: Duration = Duration::from_secs(2);
 /// How long Firefox gets to quit by itself after `browser.close` before SIGTERM. Firefox 162 on
 /// Linux quit in about 2 s and had written its cookies after 5 s.
 const QUIT_GRACE: Duration = Duration::from_secs(5);
-/// Personal ready check (ADR 0031): a still-valid auth.fl.teams access token in the page
-/// MSAL cache (needed for consumer authz → SkypeToken). Cookie-only probes against /me
-/// return 401 even when the SPA shell is painted. Also returns the signed-in account name
-/// when the page cache names it, so a handoff can compare the destination profile.
-const PERSONAL_SIGN_IN_EXPRESSION: &str = r#"(async () => {
-  const now = Date.now();
-  let ready = false;
-  let activeHome = null;
-  const accounts = [];
-  const add = (value, homeAccountId) => {
-    if (typeof value !== 'string') return;
-    const trimmed = value.trim();
-    if (!trimmed || !trimmed.includes('@')) return;
-    if (accounts.some((seen) => seen.name.toLowerCase() === trimmed.toLowerCase())) return;
-    accounts.push({name: trimmed, home: homeAccountId || null});
-  };
-  const fromClaims = (claims, home) => {
-    if (!claims || typeof claims !== 'object') return;
-    add(claims.preferred_username, home);
-    add(claims.upn, home);
-    add(claims.email, home);
-    add(claims.unique_name, home);
-  };
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i) || '';
-    let entry;
-    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
-    if (!entry || typeof entry !== 'object') continue;
-    if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
-    add(entry.username, entry.homeAccountId);
-    add(entry.preferred_username, entry.homeAccountId);
-    add(entry.upn, entry.homeAccountId);
-    add(entry.email, entry.homeAccountId);
-    fromClaims(entry.claims, entry.homeAccountId);
-    fromClaims(entry.idTokenClaims, entry.homeAccountId);
-    if (entry.credentialType !== 'AccessToken') continue;
-    if (entry.tokenType && entry.tokenType !== 'Bearer') continue;
-    if (typeof entry.secret !== 'string' || !entry.secret) continue;
-    if (Number(entry.expiresOn) * 1000 <= now) continue;
-    if (/auth\.fl\.teams\.microsoft\.com/i.test(entry.target || '')) ready = true;
-  }
-  const active = activeHome && accounts.find((entry) => entry.home === activeHome);
-  return {ready, account: active ? active.name : (accounts.length ? accounts[0].name : null)};
-})()"#;
-
-/// What the personal page reports about its session: a fresh consumer token and, when the
-/// page cache names one, the signed-in Microsoft account.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct PersonalSignIn {
-    pub ready: bool,
-    pub account: Option<String>,
-}
-
-pub(crate) fn parse_personal_sign_in(value: &Value) -> PersonalSignIn {
-    if let Some(ready) = value.as_bool() {
-        return PersonalSignIn {
-            ready,
-            account: None,
-        };
-    }
-    PersonalSignIn {
-        ready: value.get("ready").and_then(Value::as_bool).unwrap_or(false),
-        account: value
-            .get("account")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|account| !account.is_empty())
-            .map(str::to_owned),
-    }
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {

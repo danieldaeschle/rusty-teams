@@ -11,4 +11,8 @@ pub trait BrowserControl: Send + Sync {
 
     /// Shows the Microsoft sign-in window. `force` may open it again after the user closed it.
     fn open_login_window(&self, force: bool);
+
+    /// The app could not commit the automatic personal handoff; the browser watcher may
+    /// offer it again after a later sign-in. Default no-op for hosts without a tab watcher.
+    fn personal_handoff_failed(&self) {}
 }

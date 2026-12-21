@@ -34,6 +34,8 @@ pub struct AccountSession {
     orgs: Orgs,
     /// The guest org the window showed when the app last ran; the home org is always loaded first.
     start_org: Option<app_base::orgs::Org>,
+    /// The account an automatic handoff expects the personal profile to be signed in with.
+    personal_account: Option<String>,
     database: Option<PathBuf>,
     #[cfg(windows)]
     os_sso: bool,
@@ -90,6 +92,9 @@ impl AccountSession {
             }
         };
         let context = account_context.context;
+        let personal_account = (context == TeamsContext::Personal)
+            .then(|| account_context.personal_account.clone())
+            .flatten();
         // A refused consumer token on the work path left the Windows account signed in the work
         // profile. Start without OS single sign-on and drop that profile once, so Microsoft's
         // account picker shows instead of the same silent sign-in (issue #350). The personal path
@@ -157,6 +162,7 @@ impl AccountSession {
             context,
             orgs,
             start_org,
+            personal_account,
             database: arguments.database.clone(),
             #[cfg(windows)]
             os_sso,
@@ -213,6 +219,7 @@ impl AccountSession {
             !arguments.read_only && self.mode.capabilities().work_presence,
             user_activity::track(user_input.clone()),
             self.context,
+            self.personal_account.clone(),
             self.presence.clone(),
         );
         app_base::runtime::handle().spawn(async move {

@@ -2296,6 +2296,14 @@ impl AppState {
                 if self.relaunching {
                     return;
                 }
+                // A handoff without an account could activate a different personal profile;
+                // leave the account stop up for the user instead of relaunching blindly.
+                let Some(account) = account else {
+                    app_base::diagnostics::record(
+                        "connection: personal account refusal without an account name; staying on sign-in",
+                    );
+                    return;
+                };
                 app_base::diagnostics::record(
                     "connection: switching to the personal Teams Free path",
                 );
@@ -2303,6 +2311,9 @@ impl AppState {
                 {
                     Ok(_) => self.relaunch_once(cx, "personal path", true),
                     Err(error) => {
+                        if let Some(browser) = &self.browser {
+                            browser.personal_handoff_failed();
+                        }
                         app_base::diagnostics::record(format!(
                             "connection: could not save the personal account context: {error}"
                         ));
