@@ -1516,6 +1516,7 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
             &mut fetched_accounts,
             start,
             end,
+            &mut Vec::new(),
         )
         .await
         {

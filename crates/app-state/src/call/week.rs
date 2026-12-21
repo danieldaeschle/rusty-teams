@@ -11,6 +11,7 @@ use super::week_grid::{
     CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
 };
 use crate::app_state::AppState;
+use crate::google_calendar_sync::FailedCalendar;
 
 const CACHE_KEEP_DAYS: i64 = 90;
 const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
@@ -543,12 +544,14 @@ impl AppState {
                     return None;
                 }
                 let mut fetched_accounts = accounts.clone();
+                let mut failed = Vec::new();
                 let result = crate::google_calendar_sync::fetch_google_events(
                     &teams_account,
                     &store,
                     &mut fetched_accounts,
                     from,
                     to,
+                    &mut failed,
                 )
                 .await;
                 if result.is_ok() {
@@ -560,7 +563,7 @@ impl AppState {
                     })
                     .await;
                 }
-                Some(result)
+                Some((result, failed))
             };
             let caldav = async {
                 if !accounts.has_caldav() {
@@ -597,6 +600,7 @@ impl AppState {
             };
             let (outlook, google, caldav, ics, other_outlook) =
                 tokio::join!(outlook, google, caldav, ics, other_outlook);
+            let (google, failed_google) = google.unzip();
             // The two store merges above hold the keyring turn, so they never interleave.
             // Results go in a fixed source order, whichever finished first.
             let mut combined = Vec::new();
@@ -652,7 +656,11 @@ impl AppState {
                 &failures,
             ));
             let home = home_calendar(&accounts);
-            (chatsvc::merge_calendar_events(combined, home), failures)
+            (
+                chatsvc::merge_calendar_events(combined, home),
+                failures,
+                failed_google.unwrap_or_default(),
+            )
         });
         cx.spawn(async move |this, cx| {
             let loaded = receiver.await.unwrap_or_else(|_| {
@@ -663,6 +671,7 @@ impl AppState {
                         message: app_base::ui_locale::tr("calls.notice.calendar_load_failed"),
                         sign_in: false,
                     }],
+                    Vec::new(),
                 )
             });
             this.update(cx, |state, cx| {
@@ -670,9 +679,9 @@ impl AppState {
                     return;
                 }
                 state.calendar_week.loading = false;
-                let (events, failures) = loaded;
+                let (events, failures, failed_google) = loaded;
                 let previous = std::mem::take(&mut state.calendar_week.events);
-                let mut events = keep_failed_sources(&previous, events, &failures);
+                let mut events = keep_failed_sources(&previous, events, &failures, &failed_google);
                 retain_peek_details(&previous, &mut events);
                 state.calendar_week.events = events;
                 state.calendar_week.failures = failures;
@@ -779,13 +788,30 @@ fn cache_key(event: &CalendarEvent) -> String {
 
 /// A source that failed keeps its previous events on screen instead of blanking the week.
 /// When the round already returned some events for that source (partial calendar failure),
-/// previous events are left out so successful calendars are not duplicated.
+/// previous events are left out so successful calendars are not duplicated. For Google the
+/// calendars that failed are known, so exactly their previous events stay.
 pub(crate) fn keep_failed_sources(
     previous: &[CalendarEvent],
     mut events: Vec<CalendarEvent>,
     failures: &[CalendarLoadFailure],
+    failed_google: &[FailedCalendar],
 ) -> Vec<CalendarEvent> {
+    let calendar_failed = |event: &CalendarEvent| {
+        failed_google.iter().any(|(account, calendar)| {
+            event.account_id.as_ref() == Some(account)
+                && event.calendar_id.as_ref() == Some(calendar)
+        })
+    };
     for failure in failures {
+        if failure.source == CalendarSource::Google && !failed_google.is_empty() {
+            events.extend(
+                previous
+                    .iter()
+                    .filter(|event| event.source == failure.source && calendar_failed(event))
+                    .cloned(),
+            );
+            continue;
+        }
         if events.iter().any(|event| event.source == failure.source) {
             continue;
         }
@@ -1699,12 +1725,12 @@ mod tests {
             message: "HTTP 503".into(),
             sign_in: false,
         }];
-        let ids: Vec<_> = keep_failed_sources(&previous, fresh.clone(), &failures)
+        let ids: Vec<_> = keep_failed_sources(&previous, fresh.clone(), &failures, &[])
             .into_iter()
             .map(|event| event.object_id)
             .collect();
         assert_eq!(ids, ["google-new", "outlook-old"]);
-        let ids: Vec<_> = keep_failed_sources(&previous, fresh, &[])
+        let ids: Vec<_> = keep_failed_sources(&previous, fresh, &[], &[])
             .into_iter()
             .map(|event| event.object_id)
             .collect();
@@ -1723,11 +1749,38 @@ mod tests {
             message: "CalDAV Work: timeout".into(),
             sign_in: false,
         }];
-        let ids: Vec<_> = keep_failed_sources(&previous, fresh, &failures)
+        let ids: Vec<_> = keep_failed_sources(&previous, fresh, &failures, &[])
             .into_iter()
             .map(|event| event.object_id)
             .collect();
         assert_eq!(ids, ["caldav-new"]);
+    }
+
+    #[test]
+    fn a_failed_google_calendar_keeps_only_its_own_events() {
+        let in_calendar = |id: &str, calendar: &str, hour| CalendarEvent {
+            account_id: Some("account".into()),
+            calendar_id: Some(calendar.into()),
+            ..event(id, CalendarSource::Google, hour)
+        };
+        let previous = vec![
+            in_calendar("deleted", "loaded", 9),
+            in_calendar("kept", "failed", 10),
+        ];
+        let failures = [CalendarLoadFailure {
+            source: CalendarSource::Google,
+            message: "HTTP 503".into(),
+            sign_in: false,
+        }];
+        let failed = [("account".to_owned(), "failed".to_owned())];
+        let ids = |fresh| -> Vec<String> {
+            keep_failed_sources(&previous, fresh, &failures, &failed)
+                .into_iter()
+                .map(|event| event.object_id)
+                .collect()
+        };
+        assert_eq!(ids(Vec::new()), ["kept"]);
+        assert_eq!(ids(vec![in_calendar("new", "loaded", 8)]), ["new", "kept"]);
     }
 
     #[test]
