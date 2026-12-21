@@ -108,6 +108,7 @@ impl RetryState {
         *self = RetryState::default();
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn clear_transient(&mut self) {
         if !self.permanent {
             self.failures = 0;
@@ -197,7 +198,15 @@ impl<T: CardTransport> Link<T> {
         loop {
             tokio::select! {
                 signal = signals.recv() => {
-                    let Some(signal) = signal else { return };
+                    let Some(signal) = signal else {
+                        // The org stopped (a guest close, or the process is going away). Drop
+                        // the registration so others do not keep seeing In a call.
+                        self.unregister_now().await;
+                        while let Ok(done) = unregisters.try_recv() {
+                            let _ = done.send(());
+                        }
+                        return;
+                    };
                     self.apply(signal).await;
                 }
                 Ok(()) = self.activity.changed() => {
@@ -209,13 +218,7 @@ impl<T: CardTransport> Link<T> {
                 }
                 _ = check.tick() => self.reconcile(false).await,
                 Some(done) = unregisters.recv() => {
-                    if let Some(endpoint_id) = &self.endpoint_id {
-                        let _ = self.service.unregister_endpoint(endpoint_id).await;
-                    }
-                    for entry in &mut self.retired_endpoints {
-                        entry.retry.clear_transient();
-                    }
-                    self.retire_endpoints(Instant::now(), false).await;
+                    self.unregister_now().await;
                     let _ = done.send(());
                 }
             }
@@ -328,7 +331,6 @@ impl<T: CardTransport> Link<T> {
     async fn reconcile(&mut self, mut activity_changed: bool) {
         loop {
             let now = Instant::now();
-            let mut wanted_now = None;
             if let Some(endpoint_id) = self.endpoint_id.clone() {
                 let down_for = self.down_since.map(|since| now.duration_since(since));
                 let wanted = match down_for {
@@ -341,7 +343,6 @@ impl<T: CardTransport> Link<T> {
                     self.retry.clear_backoff();
                 }
                 let wanted_presence = *self.call_presence.borrow_and_update();
-                wanted_now = Some(wanted_presence);
                 if (!self.registered
                     || self.applied != wanted
                     || self.applied_presence != Some(wanted_presence))
@@ -360,11 +361,10 @@ impl<T: CardTransport> Link<T> {
                     }
                 }
             }
-            // Old endpoints go only once the current one carries the wanted presence: a failed
-            // replacement PUT must not leave the link without any registration.
-            let replacement_ready = self.endpoint_id.is_none()
-                || wanted_now
-                    .is_some_and(|wanted| self.registered && self.applied_presence == Some(wanted));
+            // Old endpoints go only once the current one has registered: a failed first
+            // replacement PUT must not leave the link without any registration. After that,
+            // a later failed PUT must not keep the predecessor around.
+            let replacement_ready = self.endpoint_id.is_none() || self.registered;
             if replacement_ready && self.retire_endpoints(Instant::now(), true).await {
                 self.call_presence.borrow_and_update();
                 self.retry.clear_backoff();
@@ -457,6 +457,18 @@ impl<T: CardTransport> Link<T> {
             }
         }
         crate::diagnostics::record(format!("presence: activity not reported: {error}"));
+    }
+
+    async fn unregister_now(&mut self) {
+        if let Some(endpoint_id) = &self.endpoint_id {
+            let _ = self.service.unregister_endpoint(endpoint_id).await;
+        }
+        for entry in &mut self.retired_endpoints {
+            // Last chance: a permanent DELETE backoff must not leave a predecessor registered
+            // after this link exits.
+            entry.retry.clear_backoff();
+        }
+        self.retire_endpoints(Instant::now(), false).await;
     }
 }
 
@@ -1029,6 +1041,60 @@ mod tests {
                 "PUT /endpoints/ Transport",
                 "DELETE /endpoints/b -",
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_later_failed_put_still_retries_the_predecessor_delete() {
+        // "b" registers, DELETE /endpoints/a fails, then a hangup PUT on "b" fails. The
+        // predecessor must still be removed: "b" already replaced "a".
+        let (mut link, call_presence, sent, _) =
+            link_with_presence(vec![200, 200, 200, 500, 403, 200]);
+        link.apply(LinkSignal::Endpoint("a".into())).await;
+        call_presence.send_replace(EndpointPresence::InACall);
+        link.on_call_presence_changed().await;
+        link.apply(LinkSignal::Endpoint("b".into())).await;
+        assert_eq!(
+            link.retired_endpoints
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a"]
+        );
+
+        call_presence.send_replace(EndpointPresence::Available);
+        for entry in &mut link.retired_endpoints {
+            entry.retry.clear_transient();
+        }
+        link.retry.clear_backoff();
+        link.on_call_presence_changed().await;
+        assert!(link.retired_endpoints.is_empty());
+        assert_eq!(
+            calls_with_activity(&sent).last().map(String::as_str),
+            Some("DELETE /endpoints/a - -")
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_the_signal_sender_unregisters_the_endpoint() {
+        let (link, sent, _) = link(vec![200, 200]);
+        let (signals, receiver) = mpsc::unbounded_channel();
+        let (_unregisters, unregister_rx) = mpsc::unbounded_channel();
+        let run = tokio::spawn(link.run(receiver, unregister_rx));
+        signals
+            .send(LinkSignal::Endpoint("a".into()))
+            .expect("link still running");
+        for _ in 0..50 {
+            if !sent.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        drop(signals);
+        run.await.expect("link run");
+        assert_eq!(
+            calls(&sent),
+            ["PUT /endpoints/ Transport", "DELETE /endpoints/a -"]
         );
     }
 }
