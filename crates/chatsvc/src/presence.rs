@@ -11,6 +11,7 @@ mod base;
 mod lookup;
 
 pub use base::{PresenceEndpoint, endpoint_from_answer};
+pub(crate) use lookup::non_empty_str;
 pub use lookup::{MAX_PRESENCE_IDS, PresenceLookup, UserPresence};
 
 const PRESENCE_SCOPE: &str = "user_impersonation";
@@ -18,7 +19,7 @@ const ORGID_PREFIX: &str = "8:orgid:";
 const PINNED_NOTE_SUFFIX: &str = "<pinnednote></pinnednote>";
 const NEVER_EXPIRES: &str = "9999-12-31T23:59:59.999Z";
 const NEVER_YEAR: i32 = 9999;
-const OFFLINE_ACTIVITY: &str = "OffWork";
+pub(super) const OFFLINE_ACTIVITY: &str = "OffWork";
 const WEB_USER_AGENT: &str = "Teams-V2-Web";
 const ENDPOINT_ID_HEADER: &str = "x-ms-endpoint-id";
 

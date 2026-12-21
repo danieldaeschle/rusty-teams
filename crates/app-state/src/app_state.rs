@@ -1621,27 +1621,43 @@ impl AppState {
                     chatsvc::personal::presences(&transport, &lookups).await
                 })
                 .await;
-                let updates = match found {
-                    Ok(Ok(presences)) => presences
-                        .into_iter()
-                        .map(|presence| PresenceUpdate {
-                            user_id: presence.user_id,
-                            availability: presence.availability,
-                            activity: presence.activity,
-                        })
-                        .collect::<Vec<_>>(),
+                let (updates, details) = match found {
+                    Ok(Ok(presences)) => {
+                        let mut updates = Vec::with_capacity(presences.len());
+                        let mut details = Vec::with_capacity(presences.len());
+                        for presence in presences {
+                            details.push((
+                                presence.user_id.clone(),
+                                presence.is_off_work(),
+                                presence.last_active_at,
+                            ));
+                            updates.push(PresenceUpdate {
+                                user_id: presence.user_id,
+                                availability: presence.availability,
+                                activity: presence.activity,
+                            });
+                        }
+                        (updates, details)
+                    }
                     Ok(Err(error)) => {
                         crate::diagnostics::record(format!("personal presence: {error}"));
-                        Vec::new()
+                        (Vec::new(), Vec::new())
                     }
                     Err(_) => {
                         crate::diagnostics::record("personal presence: task dropped".to_owned());
-                        Vec::new()
+                        (Vec::new(), Vec::new())
                     }
                 };
                 let _ = this.update(cx, |state, cx| {
+                    let mut detail_changed = false;
+                    for (user_id, off_work, last_active_at) in details {
+                        detail_changed |=
+                            state
+                                .directory
+                                .set_presence_detail(&user_id, off_work, last_active_at);
+                    }
                     state.apply_personal_presence(updates, cx);
-                    if state.directory.settle_presence(&ids) {
+                    if detail_changed || state.directory.settle_presence(&ids) {
                         cx.emit(AppEvent::Directory);
                         cx.notify();
                     }
