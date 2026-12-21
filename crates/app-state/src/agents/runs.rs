@@ -910,6 +910,14 @@ impl AgentRuns {
         } else {
             run.pending_prompt.clone().unwrap_or_default()
         };
+        if let Some(revisions) = self.resuming_revisions.get(&run_id) {
+            let proposal_ids: Vec<&str> = revisions
+                .iter()
+                .map(|revision| revision.proposal_id.as_str())
+                .collect();
+            let writers = vec![format!("session:{}", run.session_id)];
+            crate::agent_api::forget_unseen_outcomes(&proposal_ids, &writers, cx);
+        }
         if let Some(profile) = self
             .settings
             .agents

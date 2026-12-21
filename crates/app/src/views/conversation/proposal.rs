@@ -355,16 +355,15 @@ impl ConversationView {
             _ => self.composer.clone(),
         };
         composer.update(cx, |composer, cx| {
-            if composer.is_editing() {
-                composer.cancel_edit(window, cx);
-            }
             if reply_to.is_none() {
                 composer.set_reply(None, cx);
             }
             let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
-            composer.save_draft_now(cx);
+            if !loaded || !composer.save_draft_now(cx) {
+                return false;
+            }
             composer.focus(window, cx);
-            loaded
+            true
         })
     }
 

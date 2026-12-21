@@ -1238,6 +1238,14 @@ impl Composer {
         self.restore_draft_before_edit(window, cx);
     }
 
+    /// Leaves edit mode without putting the previous draft back. Used when a proposal or
+    /// revision is about to replace the composer contents.
+    pub fn abandon_edit(&mut self, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.draft_before_edit = None;
+        cx.notify();
+    }
+
     fn restore_draft_before_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.draft_before_edit.take() {
             Some((outgoing, image_ids, loading)) => {
@@ -1505,6 +1513,11 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.editing.is_some() {
+            self.abandon_edit(cx);
+        }
+        let dropped = self.tray.clear();
+        self.discard_uploaded(dropped, cx);
         let draft = Draft::from_markdown(text);
         self.mention_inputs.clear();
         let content =
