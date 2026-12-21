@@ -568,6 +568,7 @@ impl<R: Remote> SyncEngine<R> {
             self.store.mark_channels_read_through(*known)?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.refresh_marked_channel_mentions().await;
         Ok(())
     }
 

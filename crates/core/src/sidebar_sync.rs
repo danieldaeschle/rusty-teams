@@ -207,6 +207,17 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    pub(crate) async fn refresh_marked_channel_mentions(&self) {
+        let Ok(my_user_id) = self.my_user_id().await else {
+            return;
+        };
+        let (states, mentions) =
+            tokio::join!(self.refresh_chat_states(), self.refresh_activity_feed());
+        let known = self.app_channel_horizon_ms.lock().unwrap();
+        self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, *known);
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+    }
+
     fn apply_channel_mentions(
         &self,
         states: Option<&[ConversationState]>,

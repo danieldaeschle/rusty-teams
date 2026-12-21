@@ -1022,26 +1022,30 @@ async fn channel_pins_use_the_post_pin_routes_of_the_team_thread() {
 #[tokio::test]
 async fn channel_mentions_follow_the_activity_feed_and_mark_all_as_read() {
     let fake = Arc::new(Fake::default());
+    let newer_activity = chrono::Utc::now().timestamp_millis() + 60_000;
     fake.read_states.lock().unwrap().push((
         CHANNEL.to_owned(),
         chatsvc::ReadHorizon {
             consumed_until_ms: 5,
-            last_message_ms: 9,
+            last_message_ms: newer_activity,
             last_message_from: Some("8:orgid:user-ada".to_owned()),
             ..chatsvc::ReadHorizon::default()
         },
     ));
-    let mention = |activity_id: &str, subtype: &str| chatsvc::ActivityItem {
+    let mention = |activity_id: &str, subtype: &str, timestamp_ms| chatsvc::ActivityItem {
         message_id: activity_id.to_owned(),
         activity_id: activity_id.to_owned(),
         activity_type: "mention".to_owned(),
         activity_subtype: subtype.to_owned(),
         source_thread_id: CHANNEL.to_owned(),
-        timestamp_ms: 8,
-        version_ms: 8,
+        timestamp_ms,
+        version_ms: timestamp_ms,
         ..chatsvc::ActivityItem::default()
     };
-    fake.activity_feed.lock().unwrap().items = vec![mention("1", "person"), mention("2", "team")];
+    fake.activity_feed.lock().unwrap().items = vec![
+        mention("1", "person", 8),
+        mention("2", "team", newer_activity),
+    ];
     let engine = channel_engine(&fake).await;
     engine.refresh_sidebar().await.unwrap();
     let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
@@ -1050,19 +1054,13 @@ async fn channel_mentions_follow_the_activity_feed_and_mark_all_as_read() {
     engine.mark_all_channels_read().await.unwrap();
 
     assert_eq!(fake.calls().last().unwrap(), "mark all channels read");
-    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
-    assert!(
-        engine.store().sidebar().unwrap().teams[0]
-            .mentions
-            .is_empty()
-    );
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
+    assert_eq!((mentions.personal, mentions.team), (0, 1));
     engine.refresh_sidebar().await.unwrap();
-    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
-    assert!(
-        engine.store().sidebar().unwrap().teams[0]
-            .mentions
-            .is_empty()
-    );
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    let mentions = engine.store().sidebar().unwrap().teams[0].channel_mentions(CHANNEL);
+    assert_eq!((mentions.personal, mentions.team), (0, 1));
 }
 #[tokio::test]
 async fn activity_feed_is_stored_and_marked_read_like_teams() {

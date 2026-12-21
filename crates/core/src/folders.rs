@@ -702,14 +702,22 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn set_section_enabled(&self, section: ChatSection, enabled: bool) -> Result<()> {
         let _guard = self.chat_list_settings_lock.lock().await;
-        let previous = stored_section_settings(&self.store)?;
         self.folder_source()?
             .set_section_enabled(section, enabled)
             .await?;
-        let mut settings = previous;
-        settings.set(section, enabled);
-        if previous != settings {
-            store_section_settings(&self.store, &settings)?;
+        let key = match section {
+            ChatSection::Muted => META_MUTED_SECTION,
+            ChatSection::Meeting => META_MEETING_SECTION,
+            ChatSection::MessagePreviews => META_MESSAGE_PREVIEWS,
+            ChatSection::CombinedView => META_COMBINED_VIEW,
+        };
+        let mut values = vec![(key, enabled.to_string())];
+        if section == ChatSection::CombinedView {
+            values.push((META_ADAPTIVE_RAIL, true.to_string()));
+        }
+        if let Err(error) = self.store.set_org_meta_batch(&values) {
+            self.report(format!("cannot cache chat list setting: {error}"));
+        } else {
             let _ = self.events.send(CoreEvent::FoldersChanged);
         }
         Ok(())

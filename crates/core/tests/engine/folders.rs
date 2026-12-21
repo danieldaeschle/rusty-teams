@@ -523,6 +523,16 @@ async fn collapse_and_section_settings_go_through_the_source() {
         *source.calls.lock().unwrap(),
         ["expanded work false", "section Meeting false"]
     );
+    assert_eq!(
+        teams_core::stored_section_settings(engine.store()).unwrap(),
+        ChatSectionSettings {
+            muted: Some(false),
+            meeting: Some(false),
+            message_previews: Some(false),
+            adaptive_rail: Some(true),
+            combined_view: Some(false),
+        }
+    );
 }
 #[tokio::test]
 async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
