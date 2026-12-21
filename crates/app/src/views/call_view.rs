@@ -34,8 +34,8 @@ use super::call_organizer::{
 use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
 use super::call_toolbar::{
-    GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, split_chevron,
-    tool_face, tool_trigger,
+    GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, on_tool_click,
+    split_chevron, tool_face, tool_trigger,
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::title_bar::TITLE_BAR_HEIGHT;
@@ -598,7 +598,7 @@ fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) 
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
     });
     let app = app.clone();
-    button.on_click(move |_, _, cx| {
+    on_tool_click(button, tr("calls.chrome.mic").into(), move |_, _, cx| {
         cx.stop_propagation();
         app.update(cx, |state, cx| state.toggle_call_mute(cx));
     })
@@ -693,7 +693,7 @@ fn camera_action(
             .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.no_camera")).build(window, cx));
     }
     let app = app.clone();
-    button.on_click(move |_, _, cx| {
+    on_tool_click(button, tr("calls.chrome.camera").into(), move |_, _, cx| {
         cx.stop_propagation();
         app.update(cx, |state, cx| state.toggle_call_camera(cx));
     })
@@ -1121,7 +1121,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
 
 fn chat_button(app: &Entity<AppState>, open: bool, unread: u32) -> Stateful<Div> {
     let app = app.clone();
-    tool_face(
+    let button = tool_face(
         "call-chat",
         IconName::MessageCircle,
         tr("common.chat"),
@@ -1138,8 +1138,10 @@ fn chat_button(app: &Entity<AppState>, open: bool, unread: u32) -> Stateful<Div>
     })
     .when(unread > 0, |button| {
         button.child(corner_badge(Corner::TopRight, 4.).child(count_badge(unread, false)))
+    });
+    on_tool_click(button, tr("common.chat").into(), move |_, _, cx| {
+        app.update(cx, |state, cx| state.toggle_call_chat(cx))
     })
-    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_chat(cx)))
 }
 
 fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {

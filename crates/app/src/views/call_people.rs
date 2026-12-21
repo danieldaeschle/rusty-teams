@@ -15,7 +15,7 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::call_extras::open_invite_picker;
 use super::call_organizer::{pill, tile_menu};
-use super::call_toolbar::tool_face;
+use super::call_toolbar::{on_tool_click, tool_face};
 use super::call_view::{BANNER_HEIGHT, MENU_WIDTH};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
@@ -47,7 +47,7 @@ fn dark_text() -> Hsla {
 
 pub fn people_button(app: &Entity<AppState>, open: bool, raised_hands: usize) -> Stateful<Div> {
     let app = app.clone();
-    tool_face(
+    let button = tool_face(
         "call-people",
         IconName::Users,
         tr("calls.people.title"),
@@ -66,8 +66,10 @@ pub fn people_button(app: &Entity<AppState>, open: bool, raised_hands: usize) ->
         button.child(
             corner_badge(Corner::TopRight, 4.).child(count_badge(raised_hands as u32, false)),
         )
+    });
+    on_tool_click(button, tr("calls.people.title").into(), move |_, _, cx| {
+        app.update(cx, |state, cx| state.toggle_call_people(cx))
     })
-    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_people(cx)))
 }
 
 pub fn lock_chip(model: &CallModel) -> Option<AnyElement> {

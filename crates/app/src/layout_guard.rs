@@ -167,8 +167,8 @@ pub(crate) mod frames {
     use std::time::Instant;
 
     use calling::{
-        CallState, CallUpdate, CaptionEntry, CaptionState, RosterEntry, VideoKey, VideoPicture,
-        call_channel,
+        CallCommand, CallState, CallUpdate, CaptionEntry, CaptionState, MuteCommand, RosterEntry,
+        VideoKey, VideoPicture, call_channel,
     };
     use gpui_kit::Entity;
 
@@ -6248,6 +6248,102 @@ pub(crate) mod frames {
         });
         window.simulate_click(bounds.center(), Default::default());
         collect(window, None);
+    }
+
+    /// A call with its commands kept, and the mic tool clicked.
+    fn call_with_clicked_mic(
+        cx: &mut TestAppContext,
+    ) -> (
+        VisualTestContext,
+        Entity<AppState>,
+        tokio::sync::mpsc::UnboundedReceiver<CallCommand>,
+    ) {
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        let (commands, sent) = tokio::sync::mpsc::unbounded_channel();
+        call_window.update(|_, cx| {
+            app.update(cx, |state, _| {
+                state.call.as_mut().unwrap().commands = commands
+            });
+        });
+        let mic_group = call_window
+            .debug_bounds("shell/islands/main/call-header/controls/mic")
+            .expect("mic control rendered");
+        // The mic tool sits left of its menu chevron.
+        let mic = point(mic_group.left() + px(20.), mic_group.center().y);
+        call_window.simulate_click(mic, Default::default());
+        collect(&mut call_window, None);
+        (call_window, app, sent)
+    }
+
+    fn mute_toggles(sent: &mut tokio::sync::mpsc::UnboundedReceiver<CallCommand>) -> usize {
+        std::iter::from_fn(|| sent.try_recv().ok())
+            .filter(|command| *command == CallCommand::Mute(MuteCommand::Toggle))
+            .count()
+    }
+
+    fn dispatch_key(window: &mut VisualTestContext, event: impl gpui_kit::InputEvent) {
+        let event = event.to_platform_input();
+        window.update(|window, cx| {
+            window.dispatch_event(event, cx);
+        });
+        collect(window, None);
+    }
+
+    /// As in Teams, Space presses the call control that was clicked last.
+    #[gpui_kit::test]
+    fn space_presses_the_last_clicked_call_control(cx: &mut TestAppContext) {
+        let (mut call_window, _app, mut sent) = call_with_clicked_mic(cx);
+        for _ in 0..2 {
+            call_window.update(|window, cx| window.press("space", cx));
+            collect(&mut call_window, None);
+        }
+        assert_eq!(
+            mute_toggles(&mut sent),
+            3,
+            "one click and two presses of Space"
+        );
+    }
+
+    /// Ctrl+Space held on a focused mic, with Ctrl let go first, must not flip it.
+    #[gpui_kit::test]
+    fn a_push_to_talk_hold_does_not_press_the_focused_mic(cx: &mut TestAppContext) {
+        let (mut call_window, _app, mut sent) = call_with_clicked_mic(cx);
+        let key = |text: &str| gpui_kit::Keystroke::parse(text).unwrap();
+        let down = |keystroke, is_held| gpui_kit::KeyDownEvent {
+            keystroke,
+            is_held,
+            prefer_character_input: false,
+        };
+        dispatch_key(&mut call_window, down(key("ctrl-space"), false));
+        dispatch_key(&mut call_window, down(key("space"), true));
+        dispatch_key(
+            &mut call_window,
+            gpui_kit::KeyUpEvent {
+                keystroke: key("space"),
+            },
+        );
+        assert_eq!(mute_toggles(&mut sent), 1, "only the click toggles");
+    }
+
+    /// When the focused mic stops taking focus, the call shortcuts keep working.
+    #[gpui_kit::test]
+    fn focus_returns_to_the_call_window_when_the_focused_tool_goes(cx: &mut TestAppContext) {
+        let (mut call_window, app, _sent) = call_with_clicked_mic(cx);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().model.audio_off = true;
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        collect(&mut call_window, None);
+        call_window.simulate_keystrokes("ctrl-shift-k");
+        let hand_raised = call_window
+            .update(|_, cx| app.read(cx).call.as_ref().unwrap().model.own_hand.is_some());
+        assert!(
+            hand_raised,
+            "Ctrl+Shift+K no longer reaches the call window"
+        );
     }
 
     #[gpui_kit::test]

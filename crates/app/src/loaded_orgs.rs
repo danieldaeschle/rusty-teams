@@ -439,6 +439,7 @@ pub struct MainRoot {
     shells: Vec<(Entity<AppState>, Entity<AppShell>)>,
     shown: Entity<AppShell>,
     _subscription: Subscription,
+    _focus_lost: Subscription,
 }
 
 impl MainRoot {
@@ -456,6 +457,7 @@ impl MainRoot {
             shells: vec![(state, shell.clone())],
             shown: shell,
             _subscription: cx.subscribe_in(&orgs, window, Self::on_orgs_event),
+            _focus_lost: cx.on_focus_lost(window, Self::refocus_shown_shell),
         };
         root.claim_close(window, cx);
         root
@@ -506,6 +508,13 @@ impl MainRoot {
             }
             LoadedOrgsEvent::Closed(state) => self.shells.retain(|(known, _)| known != state),
         }
+    }
+
+    /// A focused element can vanish, like a call button when the call ends; shortcuts then
+    /// still need the shell.
+    fn refocus_shown_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown
+            .update(cx, |shell, cx| shell.restore_focus(window, cx));
     }
 
     /// The platform keeps one close handler per window, the last one set: every new shell sets its
