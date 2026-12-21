@@ -859,6 +859,7 @@ calls:
     someone: Qualcuno
     is_sharing: "%{name} sta condividendo"
     is_sharing_whiteboard: "%{name} sta condividendo una lavagna"
+    is_sharing_document: "%{name} sta condividendo un documento"
     ringing: Sta squillando
     calling: Chiamata in corso...
     left: Ha abbandonato
