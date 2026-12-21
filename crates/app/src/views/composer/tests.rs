@@ -987,6 +987,52 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn shortening_skips_a_literal_name_and_keeps_the_next_word_separate(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                composer.set_text("@Mara asked", window, cx);
+            });
+        });
+        typist.press("end");
+        typist.type_text(" @Mara");
+        typist.press("tab");
+        typist.type_text("hello");
+        typist.press("left left left left left backspace");
+        assert_eq!(typist.value(), "@Mara asked @Mara hello");
+        let outgoing = typist.outgoing();
+        let (html, _) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"@Mara asked <at id="0">Mara</at> hello"#);
+    }
+
+    #[gpui_kit::test]
+    fn undo_restores_the_mention_when_plain_text_repeats_the_surname(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.load_proposal(
+                    "@Mara Lindqvist Lindqvist",
+                    &[teams_core::MentionInput::user("u1", "Mara Lindqvist")],
+                    Vec::new(),
+                    window,
+                    cx,
+                )
+            });
+        });
+        typist.press("home right backspace");
+        assert_eq!(typist.value(), "@Mara Lindqvist");
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara");
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "@Mara Lindqvist Lindqvist");
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara Lindqvist");
+        typist.press(REDO);
+        assert_eq!(typist.outgoing().mentions[0].text, "Mara");
+    }
+
+    #[gpui_kit::test]
     fn backspace_shortens_a_person_mention_one_word_at_a_time(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();

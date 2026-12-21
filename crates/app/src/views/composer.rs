@@ -1280,8 +1280,15 @@ impl Composer {
             .iter()
             .filter_map(|span| {
                 let input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
-                if self.editing.is_some() {
-                    input.at_offset(&draft, span.range().start)
+                // Shortening a name can make it match an earlier literal @name.
+                let offset = span.range().start;
+                if self.editing.is_some()
+                    || draft
+                        .text()
+                        .get(..offset)
+                        .is_some_and(|prefix| prefix.contains(&format!("@{}", input.text)))
+                {
+                    input.at_offset(&draft, offset)
                 } else {
                     Some(input)
                 }

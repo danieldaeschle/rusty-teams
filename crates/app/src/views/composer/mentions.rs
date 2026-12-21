@@ -297,7 +297,11 @@ impl Composer {
 
         // Undo restores the original token, so keep its full-name metadata intact.
         let shortened = MentionInput::user(user_id, remaining);
-        let range = span.range().start..cursor;
+        // Keep the separator if there is more text after the caret.
+        let mut range = span.range();
+        if cursor == state.value().len() {
+            range.end = cursor;
+        }
         self.mention_counter += 1;
         let id = format!("mention-{}", self.mention_counter);
         let token = InlineToken::new(id.clone(), format!("@{remaining}"));
