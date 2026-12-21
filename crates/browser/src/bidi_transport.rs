@@ -21,12 +21,16 @@ const ENDPOINT_NAME: &str = "WebDriver BiDi";
 
 static NEXT_CHANNEL: AtomicU64 = AtomicU64::new(1);
 
-/// The transport that fits the browser: BiDi for Firefox, the CDP endpoint otherwise.
+/// The transport that fits the browser: BiDi for Firefox, the debugging pipe for a Chromium
+/// started on one, the CDP endpoint on its port otherwise.
 pub fn session_transport(browser: &Browser, endpoint: &str) -> Arc<dyn Transport> {
-    match browser.bidi() {
-        Some(bidi) => Arc::new(BidiTransport::new(bidi.clone())),
-        None => Arc::new(session::CdpTransport::new(endpoint)),
+    if let Some(bidi) = browser.bidi() {
+        return Arc::new(BidiTransport::new(bidi.clone()));
     }
+    if browser.config().uses_pipe() {
+        return Arc::new(crate::pipe_transport::PipeTransport::new(browser.clone()));
+    }
+    Arc::new(session::CdpTransport::new(endpoint))
 }
 
 pub struct BidiTransport {
@@ -140,6 +144,8 @@ struct ChannelState {
     /// BiDi channel id to the CDP binding name.
     bindings: HashMap<String, String>,
     scripts: HashSet<String>,
+    /// The channel cleaned up; a script that registers later is removed at once.
+    closed: bool,
 }
 
 type Shared = Arc<Mutex<ChannelState>>;
@@ -156,9 +162,12 @@ async fn serve(
     loop {
         tokio::select! {
             command = commands.recv(), if commands_open => match command {
-                Some(command) => {
+                Some(mut command) => {
                     let (bidi, context, state) = (bidi.clone(), context.clone(), state.clone());
                     tokio::spawn(async move {
+                        if !command.begin_dispatch() {
+                            return;
+                        }
                         let outcome =
                             translate(&bidi, &context, &state, &command.method, &command.params).await;
                         command.respond(outcome);
@@ -183,7 +192,11 @@ async fn serve(
             _ = sink_closed(&sink) => break,
         }
     }
-    let scripts = std::mem::take(&mut state.lock().expect("channel state").scripts);
+    let scripts = {
+        let mut state = state.lock().expect("channel state");
+        state.closed = true;
+        std::mem::take(&mut state.scripts)
+    };
     for script in scripts {
         let _ = bidi
             .call("script.removePreloadScript", json!({"script": script}))
@@ -306,6 +319,29 @@ async fn translate(
             "{other} is not available over WebDriver BiDi"
         ))),
     }
+}
+
+/// Cookies from every open Firefox tab, in the CDP shape `Storage.getCookies` answers.
+pub(crate) async fn all_cookies(bidi: &Bidi) -> std::result::Result<Value, BrowserError> {
+    let mut collected = Vec::new();
+    for context in bidi.contexts().await? {
+        let page = cookies(bidi, &context.id).await?;
+        if let Some(page) = page["cookies"].as_array() {
+            collected.extend(page.iter().cloned());
+        }
+    }
+    Ok(json!({"cookies": collected}))
+}
+
+/// Writes `Storage.setCookies` parameters through BiDi.
+pub(crate) async fn set_cookies(
+    bidi: &Bidi,
+    params: &Value,
+) -> std::result::Result<(), BrowserError> {
+    for cookie in params["cookies"].as_array().into_iter().flatten() {
+        set_cookie(bidi, cookie).await?;
+    }
+    Ok(())
 }
 
 /// `Storage.getCookies` for one tab, answered in the CDP shape `session::msal_key` reads.
@@ -456,11 +492,19 @@ async fn add_preload(bidi: &Bidi, state: &Shared, params: Value) -> Result<Strin
         .await
         .map_err(protocol)?;
     let script = added["script"].as_str().unwrap_or_default().to_owned();
-    state
-        .lock()
-        .expect("channel state")
-        .scripts
-        .insert(script.clone());
+    let closed = {
+        let mut state = state.lock().expect("channel state");
+        if !state.closed {
+            state.scripts.insert(script.clone());
+        }
+        state.closed
+    };
+    if closed {
+        let _ = bidi
+            .call("script.removePreloadScript", json!({"script": script}))
+            .await;
+        return Err(Error::Cdp("the tab channel closed".into()));
+    }
     Ok(script)
 }
 

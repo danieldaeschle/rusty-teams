@@ -7,6 +7,9 @@ use crate::app::{App, find_app_tab, has_login_tab};
 use crate::error::Result;
 use crate::events::{TabControl, TabEvents, open};
 use crate::http::list_targets;
+use crate::personal_account::{
+    PERSONAL_SIGN_IN_EXPRESSION, parse_personal_sign_in, ready_personal_account,
+};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type OpenedTab = (TabControl, Option<TabEvents>);
@@ -30,6 +33,12 @@ pub trait Transport: Send + Sync {
     /// Reports whether a tab for the session's configured apps is available.
     fn diagnose(&self, apps: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>>;
 
+    /// Whether the OS signed the work tab in with a personal account and Microsoft holds that
+    /// sign-in up on its terms of use. No token and no refusal ever comes from there.
+    fn os_sso_took_personal_account(&self) -> bool {
+        false
+    }
+
     /// Whether the transport accepts raw CDP methods. WebDriver BiDi does not, so session-level
     /// CDP work such as the MSAL cookie must stay off it.
     fn supports_cdp(&self) -> bool {
@@ -45,6 +54,16 @@ pub trait Transport: Send + Sync {
 
     /// While held the host must not navigate the app on its own (no parking).
     fn hold(&self, _app: App, _held: bool) {}
+
+    /// The account name the signed-in Personal page names, when that same account is ready.
+    /// Defaults to opening the Personal tab and evaluating the shared page probe.
+    fn personal_account(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let (control, _) = self.open(App::Personal, false).await.ok()??;
+            let value = control.evaluate(PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
+            ready_personal_account(&parse_personal_sign_in(&value))
+        })
+    }
 }
 
 pub struct CdpTransport {

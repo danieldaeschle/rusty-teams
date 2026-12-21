@@ -1,5 +1,7 @@
 use store::SidebarTeam;
 
+use crate::sidebar_model::channel_shows_unread;
+
 pub fn channel_filter_placeholder() -> String {
     app_base::ui_locale::tr("sidebar.filter.channel_placeholder")
 }
@@ -30,7 +32,7 @@ impl ChannelFilter {
                     .channels
                     .iter()
                     .filter(|channel| team_matches || channel.name.to_lowercase().contains(&needle))
-                    .filter(|channel| !self.unread_only || channel.unread)
+                    .filter(|channel| !self.unread_only || channel_shows_unread(entry, channel))
                     .cloned()
                     .collect();
                 (!channels.is_empty()).then(|| SidebarTeam {
@@ -144,5 +146,57 @@ mod tests {
             [("Platform".to_owned(), vec!["Releases".to_owned()])]
         );
         assert!(!ChannelFilter::default().is_active());
+    }
+
+    #[test]
+    fn unread_skips_muted_channels_unless_personally_mentioned() {
+        let mut entry = team(
+            "Platform",
+            vec![
+                channel("c1", "General", true),
+                channel("c2", "Releases", true),
+            ],
+        );
+        entry.notifications.insert(
+            "c2".to_owned(),
+            store::ChannelNotifications {
+                level: store::ChannelNotificationLevel::Off,
+                include_replies: false,
+            },
+        );
+        let filter = ChannelFilter {
+            text: String::new(),
+            unread_only: true,
+        };
+        assert_eq!(
+            names(&filter.apply(std::slice::from_ref(&entry))),
+            [("Platform".to_owned(), vec!["General".to_owned()])]
+        );
+        entry.mentions.insert(
+            "c2".to_owned(),
+            store::ChannelMentions {
+                team: 1,
+                channel: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            names(&filter.apply(std::slice::from_ref(&entry))),
+            [("Platform".to_owned(), vec!["General".to_owned()])]
+        );
+        entry.mentions.insert(
+            "c2".to_owned(),
+            store::ChannelMentions {
+                personal: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            names(&filter.apply(&[entry])),
+            [(
+                "Platform".to_owned(),
+                vec!["General".to_owned(), "Releases".to_owned()]
+            )]
+        );
     }
 }

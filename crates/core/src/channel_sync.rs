@@ -26,7 +26,10 @@ impl<R: Remote> SyncEngine<R> {
         if let Some(link) = previous.delta_link.clone() {
             let start = DeltaStart::Link(link);
             match self.fetch_channel_delta(team_id, channel_id, start).await {
-                Ok(delta) => return Ok(delta),
+                Ok(delta) => {
+                    self.announce(channel_id, !delta.is_empty());
+                    return Ok(delta);
+                }
                 Err(error) if is_invalid_delta(&error) => {
                     let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
                     if latest.delta_link == previous.delta_link {
@@ -72,10 +75,12 @@ impl<R: Remote> SyncEngine<R> {
             };
             self.store.set_sync_state(channel_id, &state)?;
         }
+        self.announce(channel_id, !delta.is_empty());
         if let Ok(extra) = self
             .fetch_channel_delta(team_id, channel_id, DeltaStart::Since(since))
             .await
         {
+            self.announce(channel_id, !extra.is_empty());
             delta.merge(extra);
         }
         Ok(delta)

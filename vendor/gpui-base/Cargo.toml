@@ -249,3 +249,6 @@ level = "allow"
 priority = -1
 
 [workspace]
+
+[patch.crates-io]
+gpui-pre = { path = "../gpui-pre" }

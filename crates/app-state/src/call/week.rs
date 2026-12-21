@@ -15,6 +15,117 @@ use crate::app_state::AppState;
 const CACHE_KEEP_DAYS: i64 = 90;
 const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
 
+const DEMO_ALLHANDS_BANNER: &str = concat!(
+    "data:image/png;base64,",
+    "iVBORw0KGgoAAAANSUhEUgAAAWgAAABgCAIAAAC/o39bAAAaSElEQVR42u3dd7cUVd7F8XkNhAs8q3PPa5mZJ40zgBIUE5gI",
+    "CigKSJJ4gUvOmAEVs4KKYAQMGGYMOPN2fPqcOtVVfbu7zt676vS9rKdr7T9Yd7GQP/Sz7Av1+/6hNHtn53aV5rQ3ajbXbcpf",
+    "njb7z2gb3P4r2ka3/25tU7L/aW1zsv/d0rlnpvzVbepft5rdtrV850G7Q2Z3RTvstijakWhTZ++YOntnsjmt7Uo2d7Rjt+9O",
+    "bY/ZHe3tNZtnNm3emNv8aPsqS541e6C155I92NrzyR56obVpdx50u+tQaoenLUrviNnd0Y663RPtmNu9x6bfezzZfa2daK/6",
+    "6Ksde+y11M5XVyabvuTZ6Q+095zbg9Ged3uotReSPdzai+2NPPJSai+PLE3vzMgys9pT79Weet9sbXsX3Na1drG9kUdfGXn0",
+    "1WSPvdaxledTe31kVbIZq96Ysbq9N80eb+8tsyeivd1afcsnZs+09mmyrZ91bNvnrc146j2792esTe/CjHXtXTRb7zZz/Qdm",
+    "T0f70G1DtI+SbbyUXmPPN6l929ib3o3GWHvfzdzyycxn2vvUbGu0z9y2mc3a9rnb9ta+6NiOL1O7Omtnetdm7TJrHvm5eeQX",
+    "s6Pt/Wp2LNpNt+M3Z+35etaeb9z2tvZte/8xduMPIBxT/rJ+AHDEavjhmPr3HQOAw6kBwJGoERKO6opXQDimLzk9ADisGhAc",
+    "IyteGQAcTg0AjliNsHA0dn8NwmHUCA+HVQOCw6qRGw6rRnA4ygsPgnAYNcLDUVlyGoSjQ41gcBg1MDisGsHhiNXww2HUCA9H",
+    "ooYPjpQaAeEwamBwzNxyZQBwxGr44Zi1++sC4IjVCAuHUQODw6kRGA6rBgTHtIUHBgCHUwOAI1YjLBy1J98D4XBqBIajvuUK",
+    "CMeMJ98dABxODQAOq0ZwOJqHfwbhMGrkh2PKn9cPAI7SwgMgHFP/vn0AcFQWnwbhMGqEhyNRwwdHSo2AcNSefBeEI1EjJBxW",
+    "DQgOo0Z4OBI1fHDEaoSFo3n4JxAOp0ZOOIwa4eFoqQHCYdUIDodRA4PDqREYjuqKcyAc0xefHgAcVg0IjpEV5wYAR33zFRAO",
+    "p0ZgODrUyIRj5uYrA4DDqgHBMWv3VwXAMeXP6wYAR6QGAsfUv20fABxODQCORI2QcFSXnwPhmL741ADgiNXwwzGy/NwA4DBq",
+    "YHAkaoSEozH6FQjHzM2XBwBHrIYfDqtGbjisGsHhKC04AMJh1AgPR3nxKRCOaQv3DwAOowYGh1UjOBwpNTxwGDXCw1HffBmE",
+    "o0ONYHAYNTA4rBrB4Uip4YFj1uhXBcARqxEWjtKC/SAcTo3AcLTUAOGYtmD/AOBwagBwxGqEhaO25l0QDqdGYDisGhAcM9a8",
+    "MwA4nBoAHLEaYeFoHvoJhMOokR+OKX9aNwA4rBoQHFP/tm0AcJTvPwXCYdQID0eihg+OlBoB4aiteQeEY2T52QHAEavhh8Oo",
+    "ER6ORA0fHCk1AsLRPPRPEI5Zo9cLgGPKn9YOAI5YDT8cVo3gcBg1MDicGoHhqCw/C8Ix/f6TA4DDqgHBYdUIDkd902UQDqdG",
+    "YDgao9dBOGZuujwAOKwaEBxWjdxwWDWCw5FSwwPH1Nu2DQCO8v0nQTgSNULCUVl2FoTDqBEejlgNPxyxGmHhMGpgcCRqhITD",
+    "qgHBMXPTxwOAI1bDD0esRj44YjXCwtGpRhYcRo3wcFg1IDimLdg3ADiMGhgcTo3AcKTU8MAxsuzsAOCob/oYhGPGmrcHAEdj",
+    "13UQDqtGcDhSanjgmLXregFwpNQICEdp/j4Qjqm3bR0AHLEafjimzd83ADicGgAciRoh4ag+8TYIh1EjPBxWDQgO87ZbeDiM",
+    "GhgcsRph4Wge/AcIh1EjPxydaoSCw6iBwWHVCA5H+b6TIBxGjfBwVJadAeHoUCMYHC01QDjsO7LB4YjV8MMRvSMbGg6nBgBH",
+    "So2AcBg1MDjsO7K3CBxODQCOWI2wcBg1MDicGoHhsGpAcJi33cLDEamBwBG9WR8ajvrGj0E4nBqB4WjsugbCYd5bCQ+HUwOA",
+    "I3qz/taAI1HDB0d0jyM0HOX7ToBwRPc4QsNRWXoGhMO9XB8YjrYaXjhiNcLCUdt4CYQjUSMkHFYNCA73mmxgOBI1fHDEatwK",
+    "cJTmj4FwtA/5BIXDqgHB0T7kExQOowYGR3LLJyQc1SfeAuFoH/IJCkdLDRCO9iGfoHA0dl4D4UiucoSEo0ONTDjah3xuAThK",
+    "88ZAONIXwMLBEavhhyN9ASwcHE4NAI70BbBwcFQffwuEI30BLBwckRoIHOkLYOHgMGpgcHQcAQsGR/PgjyAc6Qtgkx0OowYG",
+    "x7jTgYHgSKnhgWPc6cBAcFSWvgzCMe50YCA4jBoYHONOBwaCo62GF45xpwMDwVHfeRWEY9zpwEBwNA/8CMIx7nTgpIbDqQHA",
+    "0X1zNAQc5XuPg3B03xwNAYdVA4Kj++ZoCDicGgAc3TdHQ8BR23AJhKP75mgIOFpqgHB03xwNAYdRA4Oj++bo5IUjUcMHR89j",
+    "xYXDYdTA4Oh5rLhwOCqPvAzC0fNYceFwJGr44Oh5rLhwOGobPgLh6HmsuHA4IjUQOHoeKy4cDqcGAEfPY8WTFI7SvL0gHP2u",
+    "nBcLh1MDgKPflfNi4TBqYHD0u3JeLBzVx98E4eh35bxYOKwaEBz9rpwXC0d9x1UQjn5XzouFo3HgBxCOflfOJyMcpTv2gnBk",
+    "5BEKhCNRwwdHRh6hQDgqj7wEwpGRRygQjurqN0E4MvIIBcIRq+GHIyOPUCAcRg0Mjow8QoFwtNQA4cjII0w6OIwaGBzZXZWi",
+    "4OhQIxOO7K5KUXBYNSA4srsqRcFh1MDgyO6qFAVHSg0PHNldlaLgqO/4EoQju6tSFByN/T+AcGR3VSYXHE4NAA5vkKkQOMr3",
+    "HAPh8AaZCoEjVsMPhzfIVAgcTg0ADm+QqRA4ak9/CMLhDTIVAodVA4LDG2QqBA6jBgaHN8hUCBx/PPnvAuAo3bEHhAMpueWH",
+    "w6iBwYGU3PLDkVLDAwdScssPR3X1GyAcSMktPxxGDQwOpOSWH45YDT8cSMktPxxODQAOpOSWH47miX8VAIdVA4IDTEDmhMOp",
+    "AcABJiBzwlF5+CUQDjABmRMOqwYEB5iAzAmHUwOAA0xA5oSjvv1LEA4wAZkTjsb+70E4wARkTjhaahQAR+n2PSAceDs2DxyJ",
+    "Gj448HZsHjgqD78IwoG3Y/PAUV31BggH3o7NA0eihg8OvB2bB4769i9AOPB2bB44rBoQHHg7Ng8ckRp54TBqYHBQ0WkZjvI9",
+    "R0E4qOi0DIdVA4KDik7LcBg1MDio6LQMR4camXBQ0WkZDqsGBAcVnZbhaOz7HoSDik7LcLTVyAWHUwOAg63Va3CU7z4KwsHW",
+    "6jU4YjX8cLC1eg0OpwYAB1ur1+Corf8AhIOt1WtwxGr44WBr9RocRg0MDrZWr8HRPPFbAXCUbt8NwsHW6jU4jBoYHGytXoMj",
+    "pYYHDrZWr8FRXfU6CAdbq9fgMGpgcLC1eg2OlBoeONhavQZHY993IBxsrV6Do3n8twLgsGpAcLC1eg0OpwYAB1ur1+CoPPQC",
+    "CAdbq9fgsGpAcLC1eg0OpwYAB1ur1+Cob/sChIOt1WtwWDUgONhavQaHUSM/HKW5u0E42Fq9Bkeihg8OtlavwWHUwOBga/Ua",
+    "HLEafjjYWr0GR6KGDw62Vq/BUd/2OQgHW6vX4IjV8MPB1uo1OJwaOeEwamBwsLV6DY7y3UdAONhavQaHUwOAg63Va3BUV74O",
+    "wsHW6jU4ausvgnCwtXoNDqsGBAdbq9fgaIx9B8LB1uo1OJrHbxYAR2nuKAgHW6vX4CgvOgLCwdbqNTgSNXxwsLV6DY7qyvMg",
+    "HGytXoOjtu4iCAdbq9fgiNXww8HW6jU4jBoYHGytXoPDqpEbDqsGBAdbq9fgMGpgcLC1eg2ODjUy4WBr9RocVg0IDrZWr8Fh",
+    "1MDgYGv1GhwpNTxwsLV6DY7G2A0QDrZWr8HRPHazADhiNfxwsLV6DQ6nBgAHW6vX4Kg8+DwIB1ur1+CI1fDDwdbqNTicGgAc",
+    "bK1eg6O+9TMQDrZWr8Fh1YDgYGv1GhxGjfxwlOaMgnCwtXoNjvKiwyAcbK1eg8OogcHB1uo1OFJqeOBga/UaHIkaPjjYWr0G",
+    "h1EDg4Ot1WtwxGr44WBr9RocTo2ccBg1MDjYWr0Gh1UDgoOt1WtwODUAONhavQZH9bHzIBxsrV6Do7buAggHW6vX4HBqAHCw",
+    "tXoNjsbeGyAcbK1eg6N57FcQjqzX6ktzdoFwsLV6DY7yXYdBONhavQZHooYPDrZWr8FRfew1EA62Vq/BUVt7AYSDrdVrcCRq",
+    "+OBga/UaHI2934JwsLV6DQ6rBgRH1j0OqwYEB1ur1+AwamBwsLV6DY7Kg8/1hOP3rie7q+J+jgRH9z8rDYf7Shcc6Qtg0c/J",
+    "D0f066ThMGqsvRB9PQ1H9+85fQHMfaULjujrERy/93m64ej3M7PhYGv1GhxWDQgOtlavwdE8+isIR9Yhn1gNPxxsrV6Dw6kB",
+    "wMHW6jU4Kg88d4vCMe50YCA4IjVuRTjYWr0GR6yGHw62Vq/BYdTA4Mi6AFaavQuEg63Va3CU7zoEwsHW6jU4jBq94Ij+pUx/",
+    "VInekXU0dMHRgQsJh/sP3vJhP6G4OSz6wNF9czQEHLW17/eEw/049VEl8iLhI/49u69kwtH9USXmw6jhfmw/pNSf+dQs/Tml",
+    "DxxsrV6DI6WGBw62Vq/B0Tz6CwhH1unA0uydIBxsrV6Dw6oBwcHW6jU4nBoAHO2THEHhqD76KghHz2PFhcNh1YDgaB/yCQqH",
+    "UwOAg63Va3A09nwLwsHW6jU4rBoQHFk3R60aEBxsrV6Do3znIRAOtlavwZGo4YMjfQGsGw73lRwfVRwKLTUwOPpdOS8WjlgN",
+    "PxzpC2DdcEQfVdJ8aHAkavjgYGv1GhyNPd+AcLC1eg2OWA0/HFnHimM1/HCwtXoNDqMGBgdbq9fgqDzwLAjHuNOBEw5HRh5h",
+    "QuAYdzpwwuFga/UaHFYNCA62Vq/B0TzyCwhH1pXzlBoeONhavQZH+c6DIBxsrV6Do7LkWRCO7pujaTjiH+f95ujvmU8ajuyu",
+    "CgJH9j8rDUe/Jw1H31+nzzdHO779CcNR3/JJ/ZlPen9btBMOtlavwRGr4YeDrdVrcBg1MDiy8gidamTBwdbqNTisGhAcbK1e",
+    "g8OoMZngaP1fxqSCo/bUe5MKDqMGBgdbq9fgSKnhgYOt1WtwNI/8DMLh6aqAcLC1eg2OWA0/HGytXoPDqUHCEf9BbG84+j0I",
+    "HNUVr7ThQD6q5Icj+6NKS402HMhHle4r59lwsB9VnBoWju6PKuk/jmVr9Rocjd1fg3CwtXoNDqsGBIc/yITAwdbqNTjKCw+C",
+    "cLC1eg2OypLTIBwJFiHhMGpgcExfcnoAcERqIHCMrHhlUsHB1uo1OIwaGBxsrV6DI1bDDwdUcvPCwdbqNTiMGhgcbK1eg8Oq",
+    "AcER3ePo/qhS7F8Ac2oAcERv1oeGo/bkeyAc0Zv1kwcOtlavweHUAOBga/UaHM3DP4NwoAnIbDjYWr0GR2nhARAOtlavwVFZ",
+    "fBqEo33IJygciRqTA47ak+9OKjjqW65MKjgSNXxwsLV6DY7m4Z9AOIh2bAYcbK1eg6OlBggHW6vX4DBqYHB03xzt/MvmWX8B",
+    "DIejuuKcDEe/Jw1H35/TBw6rxgTD0eMbn1uutNXo+9fSyVq9BkeHGplwsLV6DQ6rBgQHF53uBwdbq9fgiNRA4GBr9RocTg0A",
+    "jp7HiguHo7r8HAjH9MWnBgBHrIYfjpHl5/4fwtEY/QqEg63Va3DEavjhoGv1PeFga/UaHKUFB0A42Fq9Bkd58SkQDrZWr71W",
+    "b9ToBUfHYjWoWr32Wn1KjQ44ak+9b5aCg63Va6/V1zdfrm++YrblShqO7o8qbK1eg8OogcHB1uo1OFJqeOBga/W94WBr9Roc",
+    "pQX7QTjYWr0GR0sNEA62Vq/B4dQA4GBr9RoctTXvgnCwtXoNDqsGBAdbq9fgcGoAcLC1eg2O5qGfQDjYWn1vONhavQaHVQOC",
+    "g63Va3CU7z8FwsHW6jU4EjV8cLC1eg2O2pp3QDjYWr0GR6yGHw62Vq/Bkajhg4Ot1WtwNA/9E4SDrdX3hoOt1WtwxGr44WBr",
+    "9RocRg0MDrZWr8FRWX4WhIOt1WtwWDUgONhavQZHfdNlEA62Vq/B0Ri9DsLB1uo1OKwaEBxsrb43HGytXoMjpYYHDrZWr8FR",
+    "vv8kCAdbq9fgqCw7C8LB1uo1OGI1/HCwtXoNDqMGBgdbq9fgsGpAcLC1eg2OWA0/HGytvjccbK1eg6NTjSw42Fq9BodVA4KD",
+    "rdVrcBg1MDjYWr0GR0oNDxxsrV6Do77pYxAOtlavwdHYdR2Eg63Va3Ck1PDAwdbqe8PB1uo1OErz94FwsLV6DY5YDT8cbK1e",
+    "g8OpAcDB1uo1OKpPvA3CwdbqNTisGhAcbK1eg8OogcHB1uo1OJoH/wHCwdbqs+5xhIbDqIHBwdbqNTjK950E4WBr9RoclWVn",
+    "QDjYWr0GR0sNEA62Vq/BEavhh4Ot1WtwODUAONhavQaHUQODg63VTyQcTg0ADrZWr8Fh1MDgYGv1GhxWDQgOtlavwRGpgcDB",
+    "1uo1OOobPwbhYGv1GhyNXddAONhavQaHUwOAg63VTyQciRo+ONhavQZH+b4TIBxsrV6Do7L0DAgHW6vX4Gir4YWDrdVrcNQ2",
+    "XgLhYGv1GhxWDQgOtlavwZGo4YODrdVPJByl+WMgHGytXoPDqgHBwdbqNTiMGhgcbK1eg6P6xFsgHGytXoOjpQYIB1ur1+Bo",
+    "7LwGwsHW6jU4OtTIhIOt1U8kHKV5YyAcbK1egyNWww8HW6vX4HBqAHCwtXoNjurjb4FwsLV6DY5IDQQOtlavwWHUwOBga/Ua",
+    "HM2DP4JwsLX6iYTDqIHBwdbqNThSanjgYGv1GhyVpS+DcLC1eg0OowYGB1ur1+Boq+GFg63Va3DUd14F4WBr9RoczQM/gnCw",
+    "tfqJhMOpAcDB1uo1OMr3HgfhYGv1GhxWDQgOtlavweHUAOBga/UaHLUNl0A42Fq9BkdLDRAOtlavwWHUwOBga/UTCUeihg8O",
+    "tlavwWHUwOBga/UaHJVHXgbhYGv1GhyJGj442Fq9Bkdtw0cgHGytXoMjUgOBg63Va3A4NQA42Fr9RMJRmrcXhIOt1WtwODUA",
+    "ONhavQaHUQODg63Va3BUH38ThIOt1WtwWDUgONhavQZHfcdVEA62Vq/B0TjwAwgHW6ufSDhKd+wF4WBr9RociRo+ONhavQZH",
+    "5ZGXQDiQ6HR+OKqr3wThyA4yFQVHrIYfju6boyHgMGpgcLC1eg2OlhogHGytfiLhMGpgcLC1eg2ODjUy4WBr9RocVg0IDrBW",
+    "nxMOowYGh7fkVggcKTU8cLQP+QSFo77jSxAOtlavwdHY/wMIB1urn0g4nBoAHGytXoOjfM8xEA62Vq/BEavhhwMpueWHw6kB",
+    "wIEkIPPDUXv6QxCO9AWwcHBYNSA42Fq9BodRA4ODrdVrcPzx5L8LgKN0xx4QDrZWr8Fh1MDgYGv1GhwpNTxwgAnInHBUV78B",
+    "wgG2Y3PCYdTA4Bh3OjAQHLEafjjYWr0Gh1MDgIOt1WtwNE/8qwA4rBoQHGytXoPDqQHAwdbqNTgqD78EwoG3Y/PAYdWA4MCj",
+    "03ngcGoAcHTfHA0BR337lyAcbK1eg6Ox/3sQDrZWr8HRUqMAOEq37wHhYGv1GhyJGj442Fq9Bkfl4RdBOKjotAxHddUbIBxU",
+    "rV6GI1HDB0fPY8WFw1Hf/gUIB1ur1+CwakBwsLV6DY5IjbxwGDUwONhavQZH+Z6jIBxsrV6Dw6oBwcHW6jU4jBoYHHg7Ng8c",
+    "HWpkwtHvynmxcFg1IDjYWr0GR2Pf9yAcbK1eg6OtRi44nBoAHGytXoOjfPdREA62Vq/BEavhhyMjj1AgHE4NAA4qOi3DUVv/",
+    "AQhHRh6hQDhiNfxwsLV6DQ6jBgYHW6vX4Gie+K0AOEq37wbhYGv1GhxGDQwOtlavwZFSwwNHdlelKDiqq14H4WBr9RocRg0M",
+    "juyuSlFwpNTwwMHW6jU4Gvu+A+Fga/UaHM3jvxUAh1UDgoOt1WtwODUAONhavQZH5aEXQDi8QaZC4LBqQHCwtXoNDqcGAIc3",
+    "yFQIHPVtX4BwsLV6DQ6rBgQHW6vX4DBq5IejNHc3CAdbq9fgSNTwwcHW6jU4jBoYHEjJLT8csRp+ONhavQZHooYPDqTklh+O",
+    "+rbPQTjYWr0GR6yGHw62Vq/B4dTICYdRA4ODrdVrcJTvPgLCwdbqNTicGgAcYAIyJxzVla+DcLC1eg2O2vqLIBxgAjInHFYN",
+    "CA62Vq/B0Rj7DoSDrdVrcDSP3ywAjtLcURAOtlavwVFedASEg63Va3AkavjgwNuxeeCorjwPwoG3Y/PAUVt3EYQDb8fmgSNW",
+    "ww8HW6vX4DBqYHCwtXoNDqtGbjisGhAcbK1eg8OogcHB1uo1ODrUyISDik7LcFg1IDio6LQMh1EDg4OKTstwpNTwwMHW6jU4",
+    "GmM3QDjYWr0GR/PYzQLgiNXww8HW6jU4nBoAHGytXoOj8uDzIBxsrV6DI1bDDwdbq9fgcGoAcLC1eg2O+tbPQDjYWr0Gh1UD",
+    "goOt1WtwGDXyw1GaMwrCwdbqNTjKiw6DcLC1eg0OowYGB1ur1+BIqeGBg63Va3AkavjgYGv1GhxGDQwOtlavwRGr4YeDrdVr",
+    "cDg1csJh1MDgYGv1GhxWDQgOtlavweHUAOBga/UaHNXHzoNwsLV6DY7augsgHGytXoPDqQHAwdbqNTgae2+AcLC1eg2O5rFf",
+    "QTjMa/W/D5/hM3yGD/kM4Rg+w2f4DOEYPsNn+AzhGD7DZ/gM4Rg+w2f4DOEYPsNn+AzhGD7DZ/gMnyEcw2f4DJ8gz/8BXOlJ",
+    "5iiX/ssAAAAASUVORK5CYII=",
+);
+
+const DEMO_ALLHANDS_BUTTON: &str = concat!(
+    "data:image/png;base64,",
+    "iVBORw0KGgoAAAANSUhEUgAAALQAAAAwCAIAAAA3jserAAAB70lEQVR42u3dx27CQBRAUf4gvZIQfi+99957+baQXgnpfRUp",
+    "OzLWvIwHTQyG7PAd3QUaLC/QkZ7LgtjXd5boz2L8BFQAR0X7vtShSkmdqUrpwKvLqvtQVWXqUR1JvVJ177FXn1X/ialGNaA6",
+    "lQZNZ6raIavh85xGzutGLqRR06XXmFe9bvwqpwnVtapBNWlKe035NU7f+M3oMtJspkm6bZrLbf5O1axb0N1Li1J88SG+lNvy",
+    "o6llRfckrZqeW9aeW+3WX/w2vBIbr9Km6S2xJbXptt/9dnQfqqRq1/SZ3JPAAQ5wgAMc4AAHOMABDnCAAxzgAAc4wAEOcIAD",
+    "HOAABzjAAQ5wgAMc5YEj6ywbh94Jg8M9j4vDPcbGoXdcHLIfGoc+3sWh9zWObN6lcQR9a+PIfx5wgKMccQgFZ6wIiCJx2ETc",
+    "sSL7zlgRIgE4DIuixkp4HPnHikBxxopFRHCU4VgBBziKxlHaWCkNR9BY+f1cygUpOMABjujhsIik/4MjaOW/IHVxlHZBCg5w",
+    "gIOxsiKf3YdgjBVwgINb2UIXpEFjBRzgiBKO8I/Pg1YUHp+HuZWN9LsVcEQUB6/seWUPDnCAAxzgAAc4wAEOcIADHOAABzjA",
+    "AQ5wgAMc4AAHOMABDnCAAxzgCMJBxL8mUBH9AAgrbCDajfn8AAAAAElFTkSuQmCC",
+);
+
 /// One calendar source that did not load for the visible range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarLoadFailure {
@@ -39,6 +150,59 @@ pub struct CalendarWeek {
     request: u64,
     range: Option<(DateTime<Utc>, DateTime<Utc>)>,
     pub(crate) from_cache: bool,
+    /// An event opened from Activity: its card opens once the grid has it.
+    peek_target: Option<PeekTarget>,
+    /// The span the user had before an event from Activity forced the full week; it comes back
+    /// when the user moves on.
+    span_before_peek: Option<CalendarSpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PeekTarget {
+    start: DateTime<Utc>,
+    /// Texts of the Activity row that may hold the subject.
+    subjects: Vec<String>,
+    /// The last grid request when the target was set: events loaded before may be stale.
+    after_request: u64,
+}
+
+impl PeekTarget {
+    /// The one event starting then, or among several the one whose subject the row names.
+    /// `complete` is false for cached events: a sole event there may not be the one asked for,
+    /// so only a subject match counts until the server answers.
+    fn find<'a>(
+        &self,
+        events: &'a [CalendarEvent],
+        complete: impl Fn(&CalendarEvent) -> bool,
+    ) -> Option<&'a CalendarEvent> {
+        let starting: Vec<&CalendarEvent> = events
+            .iter()
+            // Activity carries milliseconds; a calendar time may be finer.
+            .filter(|event| {
+                event.start.timestamp_millis() == self.start.timestamp_millis() && !event.cancelled
+            })
+            .collect();
+        if let [only] = starting[..]
+            && complete(only)
+        {
+            return Some(only);
+        }
+        // Activity collapses the whitespace of its preview, so compare both sides the same way.
+        // Two events with the same subject at the same time are ambiguous: open neither.
+        let subjects: Vec<String> = self.subjects.iter().map(|s| subject_key(s)).collect();
+        let mut named = starting
+            .into_iter()
+            .filter(|event| subjects.contains(&subject_key(&event.subject)));
+        match (named.next(), named.next()) {
+            (Some(event), None) => Some(event),
+            _ => None,
+        }
+    }
+}
+
+/// A subject as Activity shows it: whitespace collapsed to single spaces.
+fn subject_key(subject: &str) -> String {
+    subject.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl CalendarWeek {
@@ -47,6 +211,10 @@ impl CalendarWeek {
             span,
             ..CalendarWeek::default()
         }
+    }
+
+    pub(crate) fn drop_peek_target(&mut self) {
+        self.peek_target = None;
     }
 
     /// True once when a skipped load should run now.
@@ -101,10 +269,26 @@ impl AppState {
     /// The user left the calendar section; stop refreshing its range.
     pub fn close_calendar(&mut self) {
         self.calendar_week.visible = false;
+        // A card asked for from Activity must not pop up later over another tab.
+        self.leave_peek();
+    }
+
+    /// The user moved on from the event opened from Activity: its card is no longer wanted and
+    /// a span forced to show it goes back to the user's own.
+    fn leave_peek(&mut self) {
+        self.calendar_week.peek_target = None;
+        if let Some(span) = self.calendar_week.span_before_peek.take() {
+            self.calendar_week.span = span;
+        }
     }
 
     /// Reload the visible range after an agenda poll while the calendar is on screen.
     pub(crate) fn refresh_visible_calendar(&mut self, cx: &mut Context<Self>) {
+        // After a failed load the card waits for the user's Retry, not for a background
+        // refresh that could open it minutes later.
+        if !self.calendar_week.failures.is_empty() && !self.calendar_week.loading {
+            self.calendar_week.peek_target = None;
+        }
         if self.calendar_week.visible && self.calendar_week.start.is_some() {
             self.load_calendar_week(cx);
         }
@@ -123,6 +307,7 @@ impl AppState {
     }
 
     pub fn shift_calendar_week(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.leave_peek();
         let span = self.calendar_week.span;
         let layout = self.calendar_layout();
         self.calendar_week.start = Some(span.shifted(self.calendar_start(), steps, &layout));
@@ -131,6 +316,7 @@ impl AppState {
     }
 
     pub fn calendar_to_today(&mut self, cx: &mut Context<Self>) {
+        self.leave_peek();
         self.calendar_week.start = None;
         self.open_calendar(cx);
     }
@@ -179,9 +365,71 @@ impl AppState {
         self.calendar_changed(cx);
     }
 
+    /// Shows the week of an event in the calendar and opens its card once the week has loaded,
+    /// as Teams does for a calendar item in Activity. Call before the calendar tab opens.
+    pub fn show_calendar_event(
+        &mut self,
+        start: DateTime<Utc>,
+        subjects: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave_peek();
+        let date = start.with_timezone(&Local).date_naive();
+        // A work week has no weekend: an event on one opens the full week instead.
+        if !visible_dates(
+            self.calendar_week.span,
+            self.calendar_span_start(date),
+            &self.calendar_layout(),
+        )
+        .contains(&date)
+        {
+            let previous = std::mem::replace(&mut self.calendar_week.span, CalendarSpan::Week);
+            self.calendar_week.span_before_peek.get_or_insert(previous);
+        }
+        self.calendar_week.start = Some(self.calendar_span_start(date));
+        self.calendar_week.peek_target = Some(PeekTarget {
+            start,
+            subjects,
+            after_request: self.calendar_week.request,
+        });
+        if self.calendar_week.visible {
+            self.load_calendar_week(cx);
+        }
+    }
+
+    /// Another dialog opens over the calendar: the card still waiting from Activity must not pop
+    /// up over it once the week loads.
+    pub fn drop_calendar_event_peek_target(&mut self) {
+        self.calendar_week.drop_peek_target();
+    }
+
+    fn open_peek_target(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = &self.calendar_week.peek_target else {
+            return;
+        };
+        // Cached events, events of an earlier visit, and the kept events of a source that failed
+        // may stand beside the event asked for without showing it; only the events of a source
+        // that answered after the click are complete. Demo weeks load at once.
+        let week = &self.calendar_week;
+        let answered_since = self.mode.demo
+            || (!week.from_cache && !week.loading && week.request > target.after_request);
+        let complete = |event: &CalendarEvent| {
+            answered_since
+                && !week
+                    .failures
+                    .iter()
+                    .any(|failure| failure.source == event.source)
+        };
+        if let Some(event) = target.find(&week.events, complete).cloned() {
+            self.calendar_week.peek_target = None;
+            self.request_calendar_event_peek(event, cx);
+        }
+    }
+
     /// The calendar view only redraws on events. A local change still has to emit one,
     /// or the grid, the mini month and the group list stay on the previous frame.
     fn calendar_changed(&mut self, cx: &mut Context<Self>) {
+        self.open_peek_target(cx);
         self.meeting_toasts.recheck();
         cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
@@ -196,6 +444,8 @@ impl AppState {
         } else {
             start
         };
+        self.calendar_week.peek_target = None;
+        self.calendar_week.span_before_peek = None;
         self.calendar_week.span = span;
         self.calendar_week.start = Some(self.calendar_span_start(anchor));
         self.calendar_mini_month = None;
@@ -210,12 +460,14 @@ impl AppState {
     }
 
     pub fn show_calendar_date(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+        self.leave_peek();
         self.calendar_week.start = Some(self.calendar_span_start(date));
         self.request_calendar_scroll_to_now(cx);
         self.load_calendar_week(cx);
     }
 
     pub fn show_calendar_day(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+        self.calendar_week.span_before_peek = None;
         self.calendar_week.span = CalendarSpan::Day;
         self.show_calendar_date(date, cx);
     }
@@ -245,6 +497,8 @@ impl AppState {
             events.sort_by_key(|event| (event.start, event.end));
             self.calendar_week.events = events;
             self.calendar_changed(cx);
+            // The week is complete: an event from Activity that is not in it stays closed.
+            self.calendar_week.peek_target = None;
             return;
         }
         if self.calendar_week.range != Some((from, to)) {
@@ -426,6 +680,11 @@ impl AppState {
                 state.save_calendar_cache();
                 // The header date changes even when the events do not.
                 state.calendar_changed(cx);
+                // The server answered: an event from Activity that is not there stays closed.
+                // After a failure the card waits for Retry.
+                if state.calendar_week.failures.is_empty() {
+                    state.calendar_week.peek_target = None;
+                }
             })
             .ok();
         })
@@ -771,7 +1030,7 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
             ResponseType::Tentative,
         ),
         (
-            "1:1 Jonas",
+            "Q4 all-hands",
             "Jonas Ortega",
             3,
             10 * 60,
@@ -819,17 +1078,40 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
                 show_as: demo_show_as(subject, *response),
                 dial_in: None,
                 response: *response,
+                categories: demo_categories(subject),
                 ..Default::default()
             }
         })
         .map(|mut event| {
-            if event.subject == "1:1 Jonas" {
+            if event.subject == "Q4 all-hands" {
                 with_demo_details(&mut event);
             }
             event
         })
         .chain(demo_all_day(monday))
         .collect()
+}
+
+fn demo_categories(subject: &str) -> Vec<String> {
+    let name = match subject {
+        "Release review" => "Blue category",
+        "Customer sync" => "Green category",
+        "Sprint retro" => "Purple category",
+        _ => return Vec::new(),
+    };
+    vec![name.to_owned()]
+}
+
+/// The demo's categories with their Outlook color presets.
+pub fn demo_category_presets() -> std::collections::HashMap<String, u8> {
+    [
+        ("Blue category", 7),
+        ("Green category", 4),
+        ("Purple category", 8),
+    ]
+    .into_iter()
+    .map(|(name, preset)| (name.to_owned(), preset))
+    .collect()
 }
 
 /// All-day events for the demo: one runs Thursday to the next Monday, so it crosses into the
@@ -873,14 +1155,18 @@ fn with_demo_details(event: &mut CalendarEvent) {
         attendee("Lena Brandt", ResponseType::NotResponded, false),
     ];
     event.location = Some("Microsoft Teams meeting".to_owned());
-    event.body_html = Some(
-        "<p>Release 42 follow-up and the hiring plan.</p>\
+    event.body_html = Some(format!(
+        "<p>Q4 all-hands follow-up and the hiring plan.</p>\
+         <p><img src=\"{banner}\" alt=\"Q4 all-hands banner\" width=\"360\" height=\"96\"></p>\
+         <p>Use the button below to join the all-hands session.</p>\
+         <p><a href=\"https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo\"><img src=\"{click}\" alt=\"Click here\" width=\"180\" height=\"48\"></a></p>\
          <p>________________________________________________________________________________</p>\
          <p><b>Microsoft Teams meeting</b></p>\
          <p><span style=\"font-size:24px\">Join: <a href=\"https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo\">https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo</a></span></p>\
-         <p>Meeting ID: 123 456 789 0<br>Passcode: demo</p>"
-            .to_owned(),
-    );
+         <p>Meeting ID: 123 456 789 0<br>Passcode: demo</p>",
+        banner = DEMO_ALLHANDS_BANNER,
+        click = DEMO_ALLHANDS_BUTTON,
+    ));
 }
 
 #[cfg(test)]
@@ -894,7 +1180,7 @@ mod tests {
 
     use super::{
         CalendarLoadFailure, cached_events, dates_range, keep_failed_sources, load_summary,
-        save_cached_events, take_source,
+        save_cached_events, take_source, with_demo_details,
     };
     use crate::app_state::{AppState, Mode};
 
@@ -908,6 +1194,341 @@ mod tests {
             source,
             ..Default::default()
         }
+    }
+
+    /// The order of a click in Activity: the event is chosen while the calendar is closed,
+    /// then the calendar tab opens.
+    #[gpui_kit::test]
+    fn an_event_from_activity_opens_its_week_and_its_card(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.shift_calendar_week(3, cx);
+                let wanted = state
+                    .calendar_week
+                    .events
+                    .iter()
+                    .find(|event| !event.cancelled)
+                    .cloned()
+                    .expect("a demo event");
+                state.calendar_to_today(cx);
+                state.close_calendar();
+                assert!(state.take_calendar_event_peek_request().is_none());
+                state.show_calendar_event(wanted.start, vec![wanted.subject.clone()], cx);
+                state.open_calendar(cx);
+                assert_eq!(
+                    state.take_calendar_event_peek_request(),
+                    Some(wanted.clone())
+                );
+                let date = wanted.start.with_timezone(&chrono::Local).date_naive();
+                assert!(state.calendar_dates().contains(&date));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_event_from_activity_opens_from_the_cached_week_before_the_session(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let date = chrono::Local::now().date_naive() + chrono::Duration::days(21);
+                let offset = chrono::Local::now().offset().fix();
+                let start = state.calendar_span_start(date);
+                state.calendar_week.start = Some(start);
+                let (from, to) = dates_range(&state.calendar_dates(), offset);
+                state.calendar_week.start = None;
+                let mut cached = event("review", CalendarSource::Outlook, 9);
+                cached.start = from + chrono::Duration::hours(30);
+                cached.end = cached.start + chrono::Duration::minutes(30);
+                save_cached_events(&store, from, to, std::slice::from_ref(&cached));
+                state.show_calendar_event(cached.start, vec![cached.subject.clone()], cx);
+                state.open_calendar(cx);
+                assert!(state.calendar_week.from_cache);
+                assert_eq!(state.take_calendar_event_peek_request(), Some(cached));
+            })
+        });
+    }
+
+    #[test]
+    fn an_activity_time_in_milliseconds_finds_a_finer_calendar_time() {
+        let mut event = event("Review", CalendarSource::Outlook, 9);
+        event.start += chrono::Duration::nanoseconds(1_234_567);
+        let start =
+            chrono::DateTime::from_timestamp_millis(event.start.timestamp_millis()).unwrap();
+        let target = super::PeekTarget {
+            start,
+            subjects: Vec::new(),
+            after_request: 0,
+        };
+        assert_eq!(
+            target.find(std::slice::from_ref(&event), |_| true),
+            Some(&event)
+        );
+    }
+
+    #[test]
+    fn a_cached_week_opens_only_the_event_the_activity_names() {
+        let other = event("Standup", CalendarSource::Outlook, 9);
+        let target = super::PeekTarget {
+            start: other.start,
+            subjects: vec!["Review".into()],
+            after_request: 0,
+        };
+        // The cache may miss the new event: its lone neighbour is no match yet.
+        assert_eq!(target.find(std::slice::from_ref(&other), |_| false), None);
+        // The server's week is complete: the one event starting then is it.
+        assert_eq!(
+            target.find(std::slice::from_ref(&other), |_| true),
+            Some(&other)
+        );
+    }
+
+    #[test]
+    fn an_activity_subject_matches_the_event_whatever_its_spacing() {
+        let review = event("Design  review ", CalendarSource::Outlook, 9);
+        let standup = event("Standup", CalendarSource::Outlook, 9);
+        let events = [review.clone(), standup];
+        // Activity collapses the preview's whitespace; the calendar keeps the original.
+        let target = super::PeekTarget {
+            start: review.start,
+            subjects: vec!["Design review".into()],
+            after_request: 0,
+        };
+        assert_eq!(target.find(&events, |_| true), Some(&review));
+        // A cached week trusts only the subject.
+        assert_eq!(
+            target.find(std::slice::from_ref(&review), |_| false),
+            Some(&review)
+        );
+        // Two events with the same subject at the same time: neither is the one asked for.
+        let twin = event("Design review", CalendarSource::Google, 9);
+        let events = [review, twin];
+        assert_eq!(target.find(&events, |_| true), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_new_meeting_dialog_drops_the_card_waiting_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["Later".into()], cx);
+                state.open_calendar(cx);
+                state.drop_calendar_event_peek_target();
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                state.calendar_week.events = vec![late];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_weekend_event_from_activity_opens_a_week_that_shows_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.calendar_week.span = super::CalendarSpan::WorkWeek;
+                let mut date = chrono::Local::now().date_naive() + chrono::Duration::days(7);
+                while chrono::Datelike::weekday(&date) != chrono::Weekday::Sat {
+                    date += chrono::Duration::days(1);
+                }
+                let start = date
+                    .and_hms_opt(10, 0, 0)
+                    .unwrap()
+                    .and_local_timezone(chrono::Local)
+                    .unwrap()
+                    .with_timezone(&chrono::Utc);
+                state.show_calendar_event(start, vec!["Offsite".into()], cx);
+                assert!(state.calendar_dates().contains(&date));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_load_keeps_the_card_asked_for_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                // The Activity row's text is not the event subject: only the lone-event rule
+                // finds it.
+                state.show_calendar_event(start, vec!["Invited you".into()], cx);
+                state.open_calendar(cx);
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                // A week shown from an earlier visit is no answer to the click.
+                state.calendar_week.from_cache = false;
+                state.calendar_week.events = vec![late.clone()];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+                // The load fails.
+                state.calendar_week.request += 1;
+                state.calendar_week.failures = vec![CalendarLoadFailure {
+                    source: CalendarSource::Outlook,
+                    message: "offline".into(),
+                    sign_in: false,
+                }];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+                // Retry answers with the week: its card opens.
+                state.calendar_week.request += 1;
+                state.calendar_week.failures.clear();
+                state.calendar_changed(cx);
+                assert_eq!(state.take_calendar_event_peek_request(), Some(late));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_card_the_user_opens_wins_over_one_waiting_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["Later".into()], cx);
+                state.open_calendar(cx);
+                let own = event("Standup", CalendarSource::Outlook, 9);
+                state.request_calendar_event_peek(own.clone(), cx);
+                assert_eq!(state.take_calendar_event_peek_request(), Some(own));
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                state.calendar_week.events = vec![late];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_partly_failed_week_opens_only_the_event_the_activity_names(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["New review".into()], cx);
+                state.open_calendar(cx);
+                state.calendar_week.from_cache = false;
+                state.calendar_week.failures = vec![CalendarLoadFailure {
+                    source: CalendarSource::Outlook,
+                    message: "offline".into(),
+                    sign_in: false,
+                }];
+                // The failed source kept its older events: a lone one at that time is no match.
+                let mut kept = event("Standup", CalendarSource::Outlook, 9);
+                kept.start = start;
+                state.calendar_week.events = vec![kept];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+                // A background refresh while a load still runs keeps the card.
+                state.calendar_week.loading = true;
+                state.refresh_visible_calendar(cx);
+                assert!(state.calendar_week.peek_target.is_some());
+                // A background refresh after the failed load gives the card up.
+                state.calendar_week.loading = false;
+                state.refresh_visible_calendar(cx);
+                let mut wanted = event("New review", CalendarSource::Outlook, 9);
+                wanted.start = start;
+                state.calendar_week.failures.clear();
+                state.calendar_week.events = vec![wanted];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
+    }
+
+    #[test]
+    fn a_failed_source_leaves_the_lone_event_rule_to_the_sources_that_answered() {
+        let outlook = event("Standup", CalendarSource::Outlook, 9);
+        let target = super::PeekTarget {
+            start: outlook.start,
+            subjects: vec!["Review".into()],
+            after_request: 0,
+        };
+        let failed = [CalendarSource::Google];
+        let answered = |event: &CalendarEvent| !failed.contains(&event.source);
+        assert_eq!(
+            target.find(std::slice::from_ref(&outlook), answered),
+            Some(&outlook)
+        );
+        let mut google = outlook.clone();
+        google.source = CalendarSource::Google;
+        assert_eq!(target.find(std::slice::from_ref(&google), answered), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_work_week_comes_back_after_a_weekend_event_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.calendar_week.span = super::CalendarSpan::WorkWeek;
+                let mut date = chrono::Local::now().date_naive() + chrono::Duration::days(7);
+                while chrono::Datelike::weekday(&date) != chrono::Weekday::Sun {
+                    date += chrono::Duration::days(1);
+                }
+                let start = date
+                    .and_hms_opt(10, 0, 0)
+                    .unwrap()
+                    .and_local_timezone(chrono::Local)
+                    .unwrap()
+                    .with_timezone(&chrono::Utc);
+                state.show_calendar_event(start, vec!["Offsite".into()], cx);
+                assert_eq!(state.calendar_week.span, super::CalendarSpan::Week);
+                state.shift_calendar_week(1, cx);
+                assert_eq!(state.calendar_week.span, super::CalendarSpan::WorkWeek);
+                state.show_calendar_event(start, vec!["Offsite".into()], cx);
+                state.close_calendar();
+                assert_eq!(state.calendar_week.span, super::CalendarSpan::WorkWeek);
+                // A span the user picks meanwhile is theirs to keep.
+                state.show_calendar_event(start, vec!["Offsite".into()], cx);
+                state.set_calendar_span(super::CalendarSpan::Day, cx);
+                state.close_calendar();
+                assert_eq!(state.calendar_week.span, super::CalendarSpan::Day);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn leaving_the_calendar_drops_the_card_asked_for_from_activity(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let start = chrono::Utc::now() + chrono::Duration::days(14);
+                state.show_calendar_event(start, vec!["Later".into()], cx);
+                state.open_calendar(cx);
+                state.close_calendar();
+                let mut late = event("Later", CalendarSource::Outlook, 9);
+                late.start = start;
+                state.calendar_week.events = vec![late];
+                state.calendar_changed(cx);
+                assert!(state.take_calendar_event_peek_request().is_none());
+            })
+        });
     }
 
     #[gpui_kit::test]
@@ -1015,6 +1636,29 @@ mod tests {
                 assert_ne!(state.calendar_scroll_to_now, shifted);
             })
         });
+    }
+
+    #[test]
+    fn the_demo_event_body_has_a_banner_and_a_linked_click_image() {
+        let mut event = CalendarEvent::default();
+        with_demo_details(&mut event);
+        let html = event.body_html.unwrap();
+        let images: Vec<(Option<String>, Option<String>)> = teams_core::calendar_body_parts(&html)
+            .into_iter()
+            .filter_map(|part| match part {
+                teams_core::CalendarBodyPart::Image { link, alt, .. } => Some((link, alt)),
+                teams_core::CalendarBodyPart::Content(_) => None,
+            })
+            .collect();
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].1.as_deref(), Some("Q4 all-hands banner"));
+        assert_eq!(
+            images[1].0.as_deref(),
+            Some(
+                "https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo"
+            )
+        );
+        assert_eq!(images[1].1.as_deref(), Some("Click here"));
     }
 
     #[gpui_kit::test]

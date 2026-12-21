@@ -2,9 +2,12 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::call_stage::{StageMode, render_stage, share_stage_size_changed};
-use super::shortcuts::{ZoomShareIn, ZoomShareOut, ZoomShareReset};
+use super::shortcuts::{
+    PanShareDown, PanShareLeft, PanShareRight, PanShareUp, ZoomShareIn, ZoomShareOut,
+    ZoomShareReset,
+};
 use crate::app_state::AppState;
-use crate::call::ZoomStep;
+use crate::call::{PanStep, ZoomStep};
 use crate::i18n::tr;
 use crate::theme;
 use crate::window_corners::WindowCorners as _;
@@ -57,12 +60,39 @@ impl SharePopOutView {
     }
 }
 
-pub fn zoom_listener<A: Action>(
+/// Runs `change` on the app state when action `A` fires.
+fn app_listener<A: Action>(
+    app: &Entity<AppState>,
+    change: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    let app = app.clone();
+    move |_, _, cx| app.update(cx, |state, cx| change(state, cx))
+}
+
+fn zoom_listener<A: Action>(
     app: &Entity<AppState>,
     step: ZoomStep,
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-    let app = app.clone();
-    move |_, _, cx| app.update(cx, |state, cx| state.zoom_share(step, cx))
+    app_listener(app, move |state, cx| state.zoom_share(step, cx))
+}
+
+fn pan_listener<A: Action>(
+    app: &Entity<AppState>,
+    step: PanStep,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    app_listener(app, move |state, cx| state.pan_share(step, cx))
+}
+
+/// The zoom and pan shortcuts for shared content.
+pub fn on_share_view_keys<E: InteractiveElement>(element: E, app: &Entity<AppState>) -> E {
+    element
+        .on_action(zoom_listener::<ZoomShareIn>(app, ZoomStep::In))
+        .on_action(zoom_listener::<ZoomShareOut>(app, ZoomStep::Out))
+        .on_action(zoom_listener::<ZoomShareReset>(app, ZoomStep::Reset))
+        .on_action(pan_listener::<PanShareUp>(app, PanStep::Up))
+        .on_action(pan_listener::<PanShareDown>(app, PanStep::Down))
+        .on_action(pan_listener::<PanShareLeft>(app, PanStep::Left))
+        .on_action(pan_listener::<PanShareRight>(app, PanStep::Right))
 }
 
 impl Render for SharePopOutView {
@@ -100,21 +130,18 @@ impl Render for SharePopOutView {
                 window.resize(size(px(w), px(h)));
             }
         }
-        v_flex()
+        let view = v_flex()
             .id("share-pop-out")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .size_full()
             .bg(theme::background())
-            .window_corners(window, cx)
-            .on_action(zoom_listener::<ZoomShareIn>(&self.app, ZoomStep::In))
-            .on_action(zoom_listener::<ZoomShareOut>(&self.app, ZoomStep::Out))
-            .on_action(zoom_listener::<ZoomShareReset>(&self.app, ZoomStep::Reset))
-            .children(render_stage(
-                &self.app,
-                state,
-                StageMode::PopOut,
-                gpui_kit::component::window_corner_radii(window, cx),
-            ))
+            .window_corners(window, cx);
+        on_share_view_keys(view, &self.app).children(render_stage(
+            &self.app,
+            state,
+            StageMode::PopOut,
+            gpui_kit::component::window_corner_radii(window, cx),
+        ))
     }
 }

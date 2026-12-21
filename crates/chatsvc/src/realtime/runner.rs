@@ -18,7 +18,7 @@ const WORKER_TEMPLATE: &str = include_str!("../../assets/trouter.js");
 const PERSONAL_TOKEN_SCRIPT: &str = include_str!("../../assets/personal_cookie_fetch.js");
 const FORWARD_CALLBACKS_OFF: &str = "const FORWARD_CALLBACKS = false;";
 const REGISTRATION_OFF: &str = "const RINGABLE = false;";
-const WORK_REGISTRAR: &str = "'https://teams.cloud.microsoft/registrar/prod/V2/registrations'";
+const WORK_REGISTRAR: &str = "location.origin + '/registrar/prod/V2/registrations'";
 const PERSONAL_REGISTRAR: &str = "'https://teams.microsoft.com/registrar/prod/v2/registrations'";
 const BEARER_HEADER: &str = "Authorization: 'Bearer ' + state.token";
 const SKYPE_HEADER: &str = "'X-Skypetoken': state.token";
