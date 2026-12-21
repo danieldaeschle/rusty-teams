@@ -100,6 +100,8 @@ struct Inner {
     timeouts: Timeouts,
     operation: Mutex<()>,
     wanted: AtomicBool,
+    /// The idle work browser was stopped on purpose and must not come back until a call needs it.
+    asleep: AtomicBool,
     /// Teams of this profile runs behind the MCAS proxy, loaded from the marker next to the
     /// mode file.
     mcas: AtomicBool,
@@ -172,6 +174,12 @@ fn with_login_hint(urls: Vec<String>, hint: Option<&str>) -> Vec<String> {
 pub(crate) fn start_urls(apps: &[App], mcas: bool) -> Vec<String> {
     apps.iter()
         .map(|app| app.start_url(mcas).to_owned())
+        .collect()
+}
+
+pub(crate) fn park_urls(apps: &[App], mcas: bool) -> Vec<String> {
+    apps.iter()
+        .map(|app| app.park_url(mcas).to_owned())
         .collect()
 }
 
@@ -265,6 +273,7 @@ impl Browser {
                 timeouts,
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
+                asleep: AtomicBool::new(false),
                 mcas,
                 other_wait: std::sync::Mutex::new(None),
                 owner: std::sync::Mutex::new(None),
@@ -525,6 +534,7 @@ impl Browser {
     pub async fn ensure_running(&self) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         self.inner.wanted.store(true, Ordering::SeqCst);
+        let waking = self.inner.asleep.load(Ordering::SeqCst);
         if self.is_running().await {
             if self.port_taken().await {
                 return Err(BrowserError::PortTaken(self.inner.config.port));
@@ -535,14 +545,23 @@ impl Browser {
                 crate::launch::FIRST_FIREFOX_START.call_once(|| {});
             }
             self.adopt_session_locked().await?;
-            return self.ensure_tabs_locked().await;
+            self.ensure_tabs_locked().await?;
+            self.inner.asleep.store(false, Ordering::SeqCst);
+            return Ok(());
         }
-        match self.launch_locked(true).await {
+        // A sleeping session comes back on the park page, not the Teams web app.
+        let urls = if waking {
+            park_urls(self.inner.apps, self.behind_mcas())
+        } else {
+            start_urls(self.inner.apps, self.behind_mcas())
+        };
+        match self.launch_with_urls_locked(true, urls).await {
             Ok(()) => {}
             Err(BrowserError::PortBusy(_)) => self.ensure_tabs_locked().await?,
             Err(error) => return Err(error),
         }
         self.dedupe_app_tabs_locked().await;
+        self.inner.asleep.store(false, Ordering::SeqCst);
         Ok(())
     }
 
@@ -998,6 +1017,7 @@ impl Browser {
             self.clear_stale_teams_auth_locked().await;
         }
         self.inner.wanted.store(true, Ordering::SeqCst);
+        self.inner.asleep.store(false, Ordering::SeqCst);
         self.stop_locked(false).await?;
         self.launch_with_urls_locked(false, urls).await
     }
@@ -1057,6 +1077,12 @@ impl Browser {
             .await
     }
 
+    /// Headless on the park page, so sign-in does not reload the Teams web app (ADR 0059).
+    pub async fn headless_parked(&self) -> Result<(), BrowserError> {
+        self.headless_on(park_urls(self.inner.apps, self.behind_mcas()))
+            .await
+    }
+
     /// Headless again, with Teams opened in `tenant_id` so the shared tab stays in the guest org
     /// after its sign-in window hides. A plain load (`teams.cloud.microsoft/` without `tenantId`)
     /// is the home org.
@@ -1075,6 +1101,7 @@ impl Browser {
             return Ok(());
         }
         self.inner.wanted.store(true, Ordering::SeqCst);
+        self.inner.asleep.store(false, Ordering::SeqCst);
         self.stop_locked(false).await?;
         self.launch_with_urls_locked(true, urls).await
     }
@@ -1116,11 +1143,63 @@ impl Browser {
         self.stop_locked(false).await
     }
 
+    /// Stops the idle headless browser. The watchdog leaves it down until [`Browser::wake_from_sleep`].
+    /// `stop` keeps the MSAL cache-key cookie, so the next start can still read the token cache.
+    pub async fn fall_asleep(&self) -> Result<(), BrowserError> {
+        let _guard = self.inner.operation.lock().await;
+        // Same lock as wake and stop, so a wake cannot reclaim the process and then lose it.
+        self.inner.asleep.store(true, Ordering::SeqCst);
+        self.inner.wanted.store(false, Ordering::SeqCst);
+        if let Err(error) = self.stop_locked(false).await {
+            self.inner.asleep.store(false, Ordering::SeqCst);
+            self.inner.wanted.store(true, Ordering::SeqCst);
+            return Err(error);
+        }
+        log::info!("managed browser asleep");
+        Ok(())
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.inner.asleep.load(Ordering::SeqCst)
+    }
+
+    /// Starts the sleeping browser headless: parked for a token lookup, or on the Teams start URL to renew.
+    pub async fn wake_from_sleep(&self, parked: bool) -> Result<(), BrowserError> {
+        let _guard = self.inner.operation.lock().await;
+        if !self.inner.asleep.load(Ordering::SeqCst) && self.is_running().await {
+            return Ok(());
+        }
+        self.inner.wanted.store(true, Ordering::SeqCst);
+        let mcas = self.behind_mcas();
+        let urls = if parked && !mcas {
+            park_urls(self.inner.apps, mcas)
+        } else {
+            start_urls(self.inner.apps, mcas)
+        };
+        if self.is_running().await {
+            // Sleep holds this lock until the process is gone. A live process here was not asleep.
+            self.inner.asleep.store(false, Ordering::SeqCst);
+            return Ok(());
+        }
+        self.launch_with_urls_locked(true, urls).await?;
+        self.inner.asleep.store(false, Ordering::SeqCst);
+        log::info!(
+            "managed browser awake on {}",
+            if parked && !mcas {
+                "the park page"
+            } else {
+                "Teams"
+            }
+        );
+        Ok(())
+    }
+
     /// Like [`Browser::stop`], but kills the listener when it does not close in time.
     /// `Ok` only when nothing listens on the port any more.
     pub async fn stop_or_kill(&self) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         self.inner.wanted.store(false, Ordering::SeqCst);
+        self.inner.asleep.store(false, Ordering::SeqCst);
         self.stop_locked(true).await
     }
 

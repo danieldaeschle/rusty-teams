@@ -715,9 +715,16 @@ impl Session {
             *slot = Some(control);
         }
         let control = slot.as_ref().expect("connection set above");
-        let outcome = control.call(method, params).await;
+        let mut outcome = control.call(method, params.clone()).await;
         if outcome.is_err() {
             *slot = None;
+            // The tab died with a sleeping browser. Open again (which wakes it) and retry once.
+            if let Some((control, _)) = self.transport.open(app, false).await? {
+                outcome = control.call(method, params).await;
+                if outcome.is_ok() {
+                    *slot = Some(control);
+                }
+            }
         }
         outcome.map(Some)
     }
@@ -731,7 +738,7 @@ impl Session {
     /// cache. Works over CDP for WebView2 and a managed Chrome session, and over BiDi for Firefox
     /// through the `storage` module.
     pub async fn persist_msal_key(&self) -> Result<bool> {
-        if !self.can_persist_msal_key() {
+        if !self.can_persist_msal_key() || self.transport.resting() {
             return Ok(false);
         }
         let now_secs = std::time::SystemTime::now()
@@ -787,11 +794,35 @@ impl Session {
         }
         self.ensure_live()?;
         let control = slot.as_ref().expect("connection set above");
-        let outcome = control
-            .evaluate_request(expression, self.config.evaluate_timeout + extra, has_write)
+        let mut outcome = control
+            .evaluate_request(
+                expression.clone(),
+                self.config.evaluate_timeout + extra,
+                has_write,
+            )
             .await;
         if outcome.is_err() {
             *slot = None;
+            // A write that already left must not run twice. A read can reopen: after sleep the
+            // old tab connection is dead, and the reopen wakes the browser on the park page.
+            if !has_write {
+                match self.transport.open(app, false).await {
+                    Ok(Some((control, _))) => {
+                        outcome = control
+                            .evaluate_request(
+                                expression,
+                                self.config.evaluate_timeout + extra,
+                                has_write,
+                            )
+                            .await;
+                        if outcome.is_ok() {
+                            *slot = Some(control);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => return Err(error),
+                }
+            }
         }
         outcome.map(Some)
     }

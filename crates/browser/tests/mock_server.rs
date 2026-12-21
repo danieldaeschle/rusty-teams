@@ -282,6 +282,50 @@ async fn stop_closes_the_browser_over_cdp() {
 }
 
 #[tokio::test]
+async fn headless_parked_starts_on_the_park_page() {
+    let harness = harness().await;
+    harness.browser.headless_parked().await.unwrap();
+    let launches = harness.launcher.requests.lock().unwrap().clone();
+    assert_eq!(launches[0].start_urls, [PARKED_TEAMS]);
+}
+
+#[tokio::test]
+async fn watchdog_leaves_a_sleeping_browser_down_until_it_is_woken() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), fast_watchdog());
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+    harness.browser.fall_asleep().await.unwrap();
+    assert!(harness.browser.is_asleep());
+    assert!(!harness.browser.is_running().await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!harness.browser.is_running().await);
+    harness.browser.wake_from_sleep(true).await.unwrap();
+    assert!(!harness.browser.is_asleep());
+    assert!(harness.browser.is_running().await);
+    let launches = harness.launcher.requests.lock().unwrap().clone();
+    assert_eq!(launches.last().unwrap().start_urls, [PARKED_TEAMS]);
+    harness.browser.fall_asleep().await.unwrap();
+    harness.browser.wake_from_sleep(false).await.unwrap();
+    let launches = harness.launcher.requests.lock().unwrap().clone();
+    assert_eq!(launches.last().unwrap().start_urls, [TEAMS]);
+}
+
+#[tokio::test]
+async fn ensure_running_brings_a_sleeping_browser_back_on_the_park_page() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    harness.browser.fall_asleep().await.unwrap();
+    harness.browser.ensure_running().await.unwrap();
+    assert!(!harness.browser.is_asleep());
+    let launches = harness.launcher.requests.lock().unwrap().clone();
+    assert_eq!(launches.last().unwrap().start_urls, [PARKED_TEAMS]);
+}
+
+#[tokio::test]
 async fn stop_waits_for_the_browser_process_and_no_longer() {
     let limit = Duration::from_secs(10);
     let harness = harness_with_profile_release(limit).await;
