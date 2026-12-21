@@ -587,7 +587,7 @@ impl MaskSource {
     }
 
     /// How long the model took for the newest mask.
-    pub(crate) fn inference(&self) -> Duration {
+    pub fn inference(&self) -> Duration {
         Duration::from_micros(self.shared.inference_micros.load(Ordering::Relaxed))
     }
 
