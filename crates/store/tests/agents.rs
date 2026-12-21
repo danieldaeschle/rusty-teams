@@ -45,6 +45,12 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
 fn search_in_filters_before_the_limit_applies() {
     let store = Store::open_in_memory().unwrap();
     store
+        .upsert_chats(&["c1", "c2"].map(|id| store::ChatRecord {
+            id: id.to_owned(),
+            ..Default::default()
+        }))
+        .unwrap();
+    store
         .upsert_messages(&[
             message("c1", "m1", 1, "<p>budget one</p>"),
             message("c2", "m2", 2, "<p>budget two</p>"),
