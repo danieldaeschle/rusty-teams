@@ -1279,12 +1279,14 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ContentShareUpdate(body)) => {
-            if let Some(share) = whiteboard::content_share(&body).filter(|share| share.whiteboard) {
-                control.send(CallUpdate::Whiteboard(Some(share)));
+            if whiteboard::apply_content_share_update(&mut s.content_share, &body) {
+                control.send(CallUpdate::Whiteboard(s.content_share.clone()));
             }
         }
-        Ok(CallEvent::ContentShareEnd(_)) => {
-            control.send(CallUpdate::Whiteboard(None));
+        Ok(CallEvent::ContentShareEnd(body)) => {
+            if whiteboard::apply_content_share_end(&mut s.content_share, &body) {
+                control.send(CallUpdate::Whiteboard(None));
+            }
         }
         Ok(CallEvent::Transfer(event)) => match event {
             TransferEvent::Accepted => timeline.record("transfer accepted", "by the target"),

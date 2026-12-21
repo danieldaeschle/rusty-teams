@@ -672,7 +672,7 @@ calls:
     noise_suppression: ノイズ抑制
     music_mode: 音楽モード
     mic_level: マイクのレベル
-    push_to_talk: ミュート解除中 - Ctrl+Space を離すとミュートします
+    push_to_talk: ミュート解除中 - %{keys} を離すとミュートします
     hand_raised: 手を挙げています
     hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
