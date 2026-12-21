@@ -202,6 +202,50 @@ pub fn glyphs() -> impl Iterator<Item = &'static str> {
         .map(|emoji| emoji.glyph)
 }
 
+/// Unicode's emoji groups, as ordered in emojibase-data (scripts/emoji-index.py), minus Components.
+/// Each has its locale key and first emoji; a group runs until the next.
+const CATEGORIES: [(&str, &str); 9] = [
+    ("fun_picker.category.smileys", "\u{1F600}"),
+    ("fun_picker.category.people", "\u{1F44B}"),
+    ("fun_picker.category.animals", "\u{1F435}"),
+    ("fun_picker.category.food", "\u{1F347}"),
+    ("fun_picker.category.travel", "\u{1F30D}"),
+    ("fun_picker.category.activities", "\u{1F383}"),
+    ("fun_picker.category.objects", "\u{1F453}"),
+    ("fun_picker.category.symbols", "\u{1F3E7}"),
+    ("fun_picker.category.flags", "\u{1F3C1}"),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Category {
+    /// Locale key of the category name.
+    pub label: &'static str,
+    pub glyphs: Vec<&'static str>,
+}
+
+/// Every emoji, by category, in emoji order.
+pub fn categories() -> Vec<Category> {
+    categories_in(index(&app_base::ui_locale::active_language()))
+}
+
+fn categories_in(entries: &[Emoji]) -> Vec<Category> {
+    let mut categories: Vec<Category> = Vec::new();
+    for emoji in entries {
+        let starts = CATEGORIES
+            .iter()
+            .find(|(_, first)| *first == emoji.glyph)
+            .map(|(label, _)| *label);
+        match categories.last_mut() {
+            Some(category) if starts.is_none() => category.glyphs.push(emoji.glyph),
+            _ => categories.push(Category {
+                label: starts.unwrap_or(CATEGORIES[0].0),
+                glyphs: vec![emoji.glyph],
+            }),
+        }
+    }
+    categories
+}
+
 /// Ranked by: recent, exact, shortcode prefix, localized prefix, word start, contains, emoji order.
 pub fn search(query: &str, recent: &[String], limit: usize) -> Vec<Match> {
     search_in(
@@ -271,7 +315,27 @@ pub fn lookup(code: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Recent, index, lookup, search, search_in};
+    use super::{CATEGORIES, Recent, categories_in, index, lookup, search, search_in};
+
+    #[test]
+    fn every_emoji_lands_in_one_category_in_emoji_order() {
+        for language in ["en", "de"] {
+            let entries = index(language);
+            let categories = categories_in(entries);
+            let labels: Vec<_> = categories.iter().map(|category| category.label).collect();
+            let expected: Vec<_> = CATEGORIES.iter().map(|(label, _)| *label).collect();
+            assert_eq!(labels, expected, "{language}");
+            let flattened: Vec<_> = categories
+                .iter()
+                .flat_map(|category| category.glyphs.iter().copied())
+                .collect();
+            let all: Vec<_> = entries.iter().map(|emoji| emoji.glyph).collect();
+            assert_eq!(flattened, all, "{language}");
+            let flags = categories.last().unwrap();
+            assert!(flags.glyphs.contains(&"\u{1F1EB}\u{1F1F7}"), "{language}");
+            assert!(categories[0].glyphs.contains(&"\u{1F602}"), "{language}");
+        }
+    }
 
     fn glyphs(query: &str, recent: &[String]) -> Vec<&'static str> {
         search(query, recent, 7)

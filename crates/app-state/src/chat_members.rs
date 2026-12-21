@@ -1,5 +1,3 @@
-use std::cmp::Ordering;
-
 use store::ChatRecord;
 
 use crate::data::{Person, is_one_on_one};
@@ -30,7 +28,7 @@ pub fn member_rows(chat: &ChatRecord, me: Option<&Person>) -> Vec<MemberRow> {
             }
         })
         .collect();
-    rows.sort_by(|left, right| compare_names(&left.name, &right.name));
+    rows.sort_by_cached_key(|row| store::name_sort_key(&row.name));
     rows
 }
 
@@ -45,12 +43,6 @@ fn can_change_members(chat: &ChatRecord, my_user_id: Option<&str>) -> bool {
             .any(|member| member.user_id.as_deref() == Some(user_id))
     });
     is_member && !is_one_on_one(chat) && chat.members.len() >= MIN_MEMBERS_FOR_REMOVAL
-}
-
-fn compare_names(left: &str, right: &str) -> Ordering {
-    left.to_lowercase()
-        .cmp(&right.to_lowercase())
-        .then_with(|| left.cmp(right))
 }
 
 #[cfg(test)]
@@ -94,6 +86,24 @@ mod tests {
             .map(|row| row.name)
             .collect();
         assert_eq!(names, ["Anna", "Daniel", "zoe"]);
+    }
+
+    #[test]
+    fn accented_names_sort_with_their_letter() {
+        let chat = group(vec![
+            member("u1", "Zoé Martin"),
+            member("u2", "Élodie Petit"),
+            member("me", "Daniel"),
+            member("u3", "Fabien Roux"),
+        ]);
+        let names: Vec<String> = member_rows(&chat, Some(&me()))
+            .into_iter()
+            .map(|row| row.name)
+            .collect();
+        assert_eq!(
+            names,
+            ["Daniel", "Élodie Petit", "Fabien Roux", "Zoé Martin"]
+        );
     }
 
     #[test]

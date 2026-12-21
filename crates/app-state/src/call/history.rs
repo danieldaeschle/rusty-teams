@@ -27,16 +27,23 @@ pub struct CallRow {
     pub thread_id: Option<String>,
 }
 
+/// "4m 12s", "38m", "1h 5m", with the unit words of the UI language.
 pub fn duration_label(seconds: i64) -> String {
+    fn unit(key: &str, count: i64) -> String {
+        app_base::ui_locale::tr_with(key, &[("n", &count.to_string())])
+    }
     let seconds = seconds.max(0);
     let (hours, minutes, rest) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
+    let hours_text = unit("state.call.duration_hours", hours);
+    let minutes_text = unit("state.call.duration_minutes", minutes);
+    let seconds_text = unit("state.call.duration_seconds", rest);
     match (hours, minutes, rest) {
-        (0, 0, _) => format!("{rest}s"),
-        (0, minutes, 0) => format!("{minutes}m"),
-        (0, minutes, rest) if minutes < 10 => format!("{minutes}m {rest}s"),
-        (0, minutes, _) => format!("{minutes}m"),
-        (hours, 0, _) => format!("{hours}h"),
-        (hours, minutes, _) => format!("{hours}h {minutes}m"),
+        (0, 0, _) => seconds_text,
+        (0, _, 0) => minutes_text,
+        (0, minutes, _) if minutes < 10 => format!("{minutes_text} {seconds_text}"),
+        (0, _, _) => minutes_text,
+        (_, 0, _) => hours_text,
+        _ => format!("{hours_text} {minutes_text}"),
     }
 }
 
@@ -370,6 +377,7 @@ mod tests {
 
     #[test]
     fn durations_show_seconds_only_for_short_calls() {
+        let _guard = app_base::ui_locale::locale_test_lock();
         assert_eq!(duration_label(45), "45s");
         assert_eq!(duration_label(252), "4m 12s");
         assert_eq!(duration_label(240), "4m");
@@ -377,6 +385,9 @@ mod tests {
         assert_eq!(duration_label(2280), "38m");
         assert_eq!(duration_label(3600), "1h");
         assert_eq!(duration_label(3900), "1h 5m");
+        app_base::ui_locale::apply_locale("de");
+        assert_eq!(duration_label(252), "4 Min. 12 Sek.");
+        assert_eq!(duration_label(3900), "1 Std. 5 Min.");
     }
 
     #[test]

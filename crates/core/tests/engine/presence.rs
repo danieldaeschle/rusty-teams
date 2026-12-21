@@ -83,6 +83,26 @@ async fn a_group_chat_picture_is_fetched_from_its_url_into_the_avatar_cache() {
 }
 
 #[tokio::test]
+async fn an_org_bot_icon_on_the_chat_service_is_fetched_with_the_account() {
+    let fake = Arc::new(Fake::default());
+    let icon =
+        "https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-icon/views/imgpsh_fullsize";
+    fake.bot_profiles.lock().unwrap().push(chatsvc::BotProfile {
+        bot_id: "bot-notify".into(),
+        display_name: "Notify".into(),
+        image_url: Some(icon.to_owned()),
+    });
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine
+        .fetch_avatars(&ids(&["28:bot-notify"]))
+        .await
+        .unwrap();
+    assert!(fake.external_requests.lock().unwrap().is_empty());
+    assert_eq!(*fake.hosted_requests.lock().unwrap(), [icon]);
+    assert!(engine.avatar("28:bot-notify").is_some());
+}
+
+#[tokio::test]
 async fn stale_avatars_are_fetched_again() {
     let fake = Arc::new(Fake::default());
     fake.photos.lock().unwrap().insert("ada".into(), vec![9]);

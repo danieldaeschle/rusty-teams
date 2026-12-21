@@ -20,6 +20,7 @@ pub mod data_channel;
 pub mod device_watch;
 pub mod devices;
 pub mod diagnostics;
+pub mod effect_metrics;
 pub mod effects;
 pub mod end;
 pub mod engine;
@@ -78,6 +79,8 @@ pub mod state;
 pub mod timeline;
 pub mod transfer;
 pub mod trouter_events;
+#[cfg(target_os = "linux")]
+pub mod vaapi_probe;
 pub mod video_frame;
 pub mod video_layout;
 pub mod video_pattern;
@@ -87,6 +90,8 @@ pub mod video_send;
 pub mod voice_bands;
 pub mod voice_high_pass;
 pub mod wav_dump;
+#[cfg(target_os = "linux")]
+pub mod wayland_dmabuf;
 pub mod whiteboard;
 pub(crate) mod win_timer;
 
@@ -109,7 +114,7 @@ pub use health::{CallHealth, HealthSample, Limitation, NetworkLevel, TransportDe
 pub use hold::HoldState;
 pub use level::SpeakingDetector;
 pub use meeting_options::{MeetingOptions, OptionWrite};
-pub use mic_processing::{ApmConfig, DeviceTrackOptions, MicSettings, NoiseMode};
+pub use mic_processing::{ApmConfig, MicSettings, NoiseMode};
 pub use mute::MuteCommand;
 pub use organizer::{MeetingCapability, Modality, RecorderOption, modality_allowed};
 pub use push::Caller;

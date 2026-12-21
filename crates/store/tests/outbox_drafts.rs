@@ -53,6 +53,17 @@ fn outbox_rows_round_trip_with_images_oldest_first() {
 }
 
 #[test]
+fn one_sending_row_is_found_by_id_without_the_rest() {
+    let store = Store::open_in_memory().unwrap();
+    store.put_outbox(&outbox("a", "chat-1", 10)).unwrap();
+    store.put_outbox(&outbox("b", "chat-2", 20)).unwrap();
+    store.mark_outbox_failed("b", "HTTP 403").unwrap();
+    assert!(store.outbox_is_sending("a").unwrap());
+    assert!(!store.outbox_is_sending("b").unwrap());
+    assert!(!store.outbox_is_sending("missing").unwrap());
+}
+
+#[test]
 fn failed_rows_leave_the_sending_list_and_keep_their_error() {
     let store = Store::open_in_memory().unwrap();
     store.put_outbox(&outbox("a", "chat-1", 10)).unwrap();

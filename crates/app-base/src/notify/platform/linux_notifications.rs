@@ -146,11 +146,20 @@ pub struct DesktopNotifications {
     events: Mutex<Receiver<NotificationEvent>>,
     startup: Mutex<Option<Startup>>,
     worker_gone: AtomicBool,
+    supports_actions: AtomicBool,
 }
 
 struct Startup {
-    ready: Receiver<Result<(), String>>,
+    ready: Receiver<Result<Capabilities, String>>,
     since: Instant,
+}
+
+struct Capabilities {
+    supports_actions: bool,
+}
+
+fn capabilities_support_actions(caps: &[String]) -> bool {
+    caps.iter().any(|cap| cap == "actions")
 }
 
 impl DesktopNotifications {
@@ -169,6 +178,7 @@ impl DesktopNotifications {
                     Ok(runtime) => runtime,
                     Err(error) => {
                         let _ = ready_tx.send(Err(error.to_string()));
+                        waker.wake();
                         return;
                     }
                 };
@@ -183,6 +193,7 @@ impl DesktopNotifications {
                 since: Instant::now(),
             })),
             worker_gone: AtomicBool::new(false),
+            supports_actions: AtomicBool::new(false),
         })
     }
 
@@ -199,7 +210,9 @@ impl DesktopNotifications {
             return false;
         };
         let error = match pending.ready.try_recv() {
-            Ok(Ok(())) => {
+            Ok(Ok(caps)) => {
+                self.supports_actions
+                    .store(caps.supports_actions, Ordering::Relaxed);
                 *startup = None;
                 return false;
             }
@@ -210,6 +223,15 @@ impl DesktopNotifications {
         };
         log_missing_once(&error);
         true
+    }
+
+    /// Whether the connected notification daemon advertises `actions`, so incoming call and
+    /// meeting desktop notifications can carry Accept/Decline/Join/Snooze buttons on their own.
+    pub fn supports_actions(&self) -> bool {
+        if self.failed() {
+            return false;
+        }
+        self.supports_actions.load(Ordering::Relaxed)
     }
 
     /// Publishes `visible`, closes the notifications with the logical keys in `close`, and
@@ -286,13 +308,14 @@ fn fingerprint(note: &BusNotification) -> u64 {
 async fn worker(
     commands: Receiver<Command>,
     events: Sender<NotificationEvent>,
-    ready: Sender<Result<(), String>>,
+    ready: Sender<Result<Capabilities, String>>,
     waker: Waker,
 ) {
     let connection = match Connection::session().await {
         Ok(connection) => connection,
         Err(error) => {
             let _ = ready.send(Err(error.to_string()));
+            waker.wake();
             return;
         }
     };
@@ -300,10 +323,14 @@ async fn worker(
         Ok(caps) => caps,
         Err(error) => {
             let _ = ready.send(Err(error));
+            waker.wake();
             return;
         }
     };
-    let _ = ready.send(Ok(()));
+    let _ = ready.send(Ok(Capabilities {
+        supports_actions: capabilities_support_actions(&caps),
+    }));
+    waker.wake();
 
     let mut by_replace: HashMap<String, Published> = HashMap::new();
     let mut by_dbus: HashMap<u32, String> = HashMap::new();
@@ -797,5 +824,19 @@ mod tests {
         log_missing_once("test");
         log_missing_once("test again");
         assert!(MISSING_DAEMON_LOGGED.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn capabilities_detect_actions_support() {
+        assert!(capabilities_support_actions(&[
+            "body".into(),
+            "actions".into(),
+            "persistence".into()
+        ]));
+        assert!(!capabilities_support_actions(&[
+            "body".into(),
+            "action-icons".into()
+        ]));
+        assert!(!capabilities_support_actions(&[]));
     }
 }

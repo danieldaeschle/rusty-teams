@@ -7,6 +7,7 @@ use gpui_kit::Context;
 use super::outlook_reminders::{OutlookReminders, ReminderWrite, WATCH_BEFORE_LEAD_MINUTES};
 use super::week::CalendarWeek;
 use crate::app_state::{AppEvent, AppState};
+use crate::data::FolderKind;
 
 pub const LEAD_MINUTES: i64 = 5;
 pub const GRACE_MINUTES: i64 = 5;
@@ -14,6 +15,15 @@ const CHECK_EVERY_SECONDS: i64 = 1;
 /// Outside every reminder window; also catches calendar edits that did not call `recheck`.
 const IDLE_CHECK_SECONDS: i64 = 60;
 const LIVE_POLL_SECONDS: i64 = 30;
+const DISCOVERY_BATCH: usize = 6;
+// Recover starts missed during a realtime gap, even after an idle read.
+const REDISCOVER_AFTER: Duration = Duration::minutes(3);
+
+fn in_banner_window(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
+    is_eligible(event)
+        && now >= event.start - Duration::minutes(15)
+        && now <= event.end + Duration::minutes(5)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReminderPhase {
@@ -101,11 +111,7 @@ pub struct ReminderUpdate {
 }
 
 pub fn subtitle(toast: &MeetingToast, now: DateTime<Utc>, offset: FixedOffset) -> String {
-    let clock = toast
-        .start
-        .with_timezone(&offset)
-        .format(app_base::format::clock_format())
-        .to_string();
+    let clock = app_base::format::clock_label(&toast.start.with_timezone(&offset));
     match toast.phase {
         ReminderPhase::Started => app_base::ui_locale::tr_with(
             "calls.model.reminder_started",
@@ -143,6 +149,7 @@ pub struct MeetingToasts {
     next_id: u64,
     next_check: Option<DateTime<Utc>>,
     last_live_poll: Option<DateTime<Utc>>,
+    discovery_due: HashMap<String, DateTime<Utc>>,
     outlook: OutlookReminders,
 }
 
@@ -219,6 +226,7 @@ impl MeetingToasts {
         &mut self,
         events: &[&CalendarEvent],
         now: DateTime<Utc>,
+        channels: impl Iterator<Item = String>,
     ) -> Vec<String> {
         let due = self
             .last_live_poll
@@ -228,15 +236,11 @@ impl MeetingToasts {
         }
         let candidates: Vec<String> = events
             .iter()
-            .filter(|event| {
-                phase_at(event, now, false).is_some()
-                    && !self.blocked(&event_key(event), ReminderPhase::Live)
-            })
+            .filter(|event| in_banner_window(event, now))
             .filter_map(|event| event.thread_id.clone())
+            .chain(channels)
             .collect();
-        if !candidates.is_empty() {
-            self.last_live_poll = Some(now);
-        }
+        self.last_live_poll = Some(now);
         candidates
     }
 
@@ -302,7 +306,7 @@ impl MeetingToasts {
                 continue;
             };
             let subject = if event.subject.is_empty() {
-                "(No title)".to_owned()
+                app_base::ui_locale::tr("calendar.peek.no_title")
             } else {
                 event.subject.clone()
             };
@@ -353,6 +357,187 @@ fn reminder_source_events<'a>(
 }
 
 impl AppState {
+    pub fn next_live_check(&self) -> Option<DateTime<Utc>> {
+        let poll = self.meeting_toasts.last_live_poll? + Duration::seconds(LIVE_POLL_SECONDS);
+        Some(
+            self.live_meetings
+                .values()
+                .filter_map(|meeting| DateTime::from_timestamp(meeting.expiration?, 0))
+                .fold(poll, std::cmp::min),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn live_channels(&mut self) -> Vec<String> {
+        self.live_channels_at(Utc::now())
+    }
+
+    fn live_channels_at(&mut self, now: DateTime<Utc>) -> Vec<String> {
+        let folder_channels: HashSet<_> = self
+            .directory
+            .folders
+            .iter()
+            .filter(|folder| matches!(folder.kind, FolderKind::Favorites | FolderKind::UserCreated))
+            .flat_map(|folder| &folder.conversation_ids)
+            .collect();
+        let mut channels = Vec::new();
+        let mut eligible = HashSet::new();
+        let mut pending = Vec::new();
+        let due = &mut self.meeting_toasts.discovery_due;
+        for team in &self.sidebar.teams {
+            for channel in &team.channels {
+                let id = &channel.id;
+                if self.live_meetings.contains_key(id)
+                    || self.directory.pinned_channels.contains(id)
+                {
+                    channels.push(id.clone());
+                } else if folder_channels.contains(id)
+                    || (!team.hidden && crate::sidebar_model::channel_shown(team, id))
+                    || (team.hidden && crate::sidebar_model::channel_hoisted(team, id))
+                {
+                    let deadline = due.get(id).copied();
+                    if eligible.insert(id) && deadline.is_none_or(|time| time <= now) {
+                        pending.push((deadline, id));
+                    }
+                }
+            }
+        }
+        due.retain(|id, _| eligible.contains(id));
+        // Unseen channels first, then oldest deadline. Repeated failures at
+        // the top of the sidebar must not consume every batch.
+        pending.sort_by_key(|(deadline, _)| *deadline);
+        for (_, id) in pending.into_iter().take(DISCOVERY_BATCH) {
+            due.insert(id.clone(), now + REDISCOVER_AFTER);
+            channels.push(id.clone());
+        }
+        channels
+    }
+
+    pub(super) fn retry_live_discovery(&mut self, thread: &str) {
+        if let Some(deadline) = self.meeting_toasts.discovery_due.get_mut(thread) {
+            let poll = self.meeting_toasts.last_live_poll.unwrap_or_else(Utc::now);
+            *deadline = (*deadline).min(poll + Duration::seconds(LIVE_POLL_SECONDS));
+        }
+    }
+
+    pub fn tick_live_meetings(&mut self, now: DateTime<Utc>, cx: &mut Context<Self>) {
+        let before = self.live_meetings.len();
+        self.live_meetings
+            .retain(|_, meeting| meeting.is_running(now.timestamp()));
+        if before != self.live_meetings.len() {
+            cx.emit(AppEvent::LiveMeeting);
+            cx.notify();
+        }
+        if self
+            .meeting_toasts
+            .last_live_poll
+            .is_some_and(|last| now - last < Duration::seconds(LIVE_POLL_SECONDS))
+        {
+            return;
+        }
+        let channels = if self.shown
+            && !self.mode.read_only
+            && !self.mode.demo
+            && self.call_launcher.is_some()
+        {
+            self.live_channels_at(now)
+        } else {
+            Vec::new()
+        };
+        let events = reminder_source_events(&self.calendar_events, &self.calendar_week);
+        for thread in self
+            .meeting_toasts
+            .live_candidates(&events, now, channels.into_iter())
+        {
+            self.fetch_live_meeting(&thread, cx);
+        }
+    }
+
+    /// An active call can be restored even when its discovery details expire.
+    pub fn meeting_banner(&self) -> Option<(Option<&calling::meeting::LiveMeeting>, String)> {
+        if !self.shown || self.call_elsewhere || self.mode.read_only || self.prejoin.is_some() {
+            return None;
+        }
+        if let Some(call) = &self.call {
+            if call.model.kind != super::CallKind::Meeting
+                || !call.model.is_live()
+                || call.model.lobby
+            {
+                return None;
+            }
+            let target = call.meeting_target.as_ref()?;
+            let meeting = self.running_meeting(&target.thread_id).filter(|meeting| {
+                target.message_id.as_deref().unwrap_or("0")
+                    == meeting.message_id.as_deref().unwrap_or("0")
+            });
+            return Some((
+                meeting,
+                meeting
+                    .and_then(|live| live.subject.clone())
+                    .unwrap_or_else(|| call.model.title.clone()),
+            ));
+        }
+        if self.live_meetings.is_empty() {
+            return None;
+        }
+        // Meet now in a channel doesn't require a calendar invitation.
+        let selected = self
+            .selection
+            .as_ref()
+            .map(|selection| selection.conversation_id());
+        let channel = self
+            .sidebar
+            .teams
+            .iter()
+            .flat_map(|team| &team.channels)
+            .filter_map(|channel| Some((self.running_meeting(&channel.id)?, channel)))
+            .max_by_key(|(meeting, _)| {
+                (
+                    Some(meeting.thread_id.as_str()) == selected,
+                    meeting.started_at,
+                )
+            });
+        if let Some((meeting, channel)) = channel {
+            return Some((
+                Some(meeting),
+                meeting
+                    .subject
+                    .clone()
+                    .unwrap_or_else(|| channel.name.clone()),
+            ));
+        }
+        let now = Utc::now();
+        reminder_source_events(&self.calendar_events, &self.calendar_week)
+            .into_iter()
+            .filter(|event| in_banner_window(event, now))
+            .filter_map(|event| {
+                let meeting = self.running_meeting(event.thread_id.as_deref()?)?;
+                // Concurrent channel meetings share a thread, but not a post.
+                let anchor = match teams_core::parse_meeting_link(event.join_url.as_deref()?) {
+                    Some(teams_core::MeetingLink::Thread(target)) => {
+                        if target.thread_id != meeting.thread_id {
+                            return None;
+                        }
+                        target.message_id
+                    }
+                    _ => None,
+                };
+                (anchor.as_deref().unwrap_or("0") == meeting.message_id.as_deref().unwrap_or("0"))
+                    .then_some((meeting, event))
+            })
+            .max_by_key(|(_, event)| event.start)
+            .map(|(meeting, event)| {
+                (
+                    Some(meeting),
+                    if event.subject.trim().is_empty() {
+                        app_base::ui_locale::tr("calendar.peek.no_title")
+                    } else {
+                        event.subject.clone()
+                    },
+                )
+            })
+    }
+
     pub fn tick_meeting_reminders(&mut self, show: bool, cx: &mut Context<Self>) {
         let now = Utc::now();
         self.poll_outlook_reminders(now, cx);
@@ -364,14 +549,9 @@ impl AppState {
             .filter_map(|event| event.thread_id.clone())
             .filter(|thread_id| self.running_meeting(thread_id).is_some())
             .collect();
-        let live_candidates = self.meeting_toasts.live_candidates(&events, now);
         let update = self
             .meeting_toasts
             .update(&events, &live_threads, now, show);
-        // The fetches answer later; starting them after the update changes nothing.
-        for thread_id in live_candidates {
-            self.fetch_live_meeting(&thread_id, cx);
-        }
         if (in_call && self.meeting_toasts.clear()) || update.changed {
             cx.emit(AppEvent::MeetingReminder);
             cx.notify();
@@ -486,6 +666,81 @@ mod tests {
             thread_id: Some("thread".into()),
             ..event(id)
         }
+    }
+
+    fn with_channels(count: usize) -> AppState {
+        let store = store::Store::open_in_memory().unwrap();
+        let mut state = AppState::new(store.into(), Default::default());
+        state.sidebar.teams.push(store::SidebarTeam {
+            team: store::TeamRecord {
+                id: "team".into(),
+                name: "Design".into(),
+            },
+            channels: (0..count)
+                .map(|index| store::ChannelRecord {
+                    id: format!("c{index}"),
+                    team_id: "team".into(),
+                    name: format!("Channel {index}"),
+                    membership_type: None,
+                    last_message_at: None,
+                    unread: false,
+                })
+                .collect(),
+            hidden: false,
+            rights: Default::default(),
+            hidden_channel_ids: vec![],
+            notifications: Default::default(),
+            mentions: Default::default(),
+        });
+        state
+    }
+
+    #[test]
+    fn failed_reads_cannot_starve_later_channels_or_overdue_rescans() {
+        let mut state = with_channels(12);
+        let now = at(9, 0, 0);
+        let first = state.live_channels_at(now);
+        assert_eq!(first, ["c0", "c1", "c2", "c3", "c4", "c5"]);
+        state.meeting_toasts.last_live_poll = Some(now);
+        for id in &first {
+            state.retry_live_discovery(id);
+        }
+        let second = state.live_channels_at(at(9, 0, 30));
+        assert_eq!(second, ["c6", "c7", "c8", "c9", "c10", "c11"]);
+        assert_eq!(state.live_channels_at(at(9, 1, 0)), first);
+        assert!(state.live_channels_at(at(9, 1, 30)).is_empty());
+
+        // No thread updates during the gap. Both batches are now overdue.
+        assert_eq!(state.live_channels_at(at(9, 10, 0)), second);
+        assert_eq!(state.live_channels_at(at(9, 10, 30)), first);
+    }
+
+    #[test]
+    fn hidden_team_channels_in_chat_folders_share_the_discovery_budget() {
+        let mut state = with_channels(9);
+        state.sidebar.teams[0].hidden = true;
+        state.sidebar.teams[0].hidden_channel_ids.push("c0".into());
+        for (kind, ids) in [
+            (FolderKind::Favorites, vec!["c0"]),
+            (
+                FolderKind::UserCreated,
+                vec!["c1", "c2", "c3", "c4", "c5", "c6"],
+            ),
+            (FolderKind::Recent, vec!["c7"]),
+        ] {
+            state.directory.folders.push(crate::data::FolderInfo {
+                id: ids[0].into(),
+                name: ids[0].into(),
+                kind,
+                expanded: None,
+                conversation_ids: ids.into_iter().map(String::from).collect(),
+            });
+        }
+        assert_eq!(
+            state.live_channels_at(at(9, 0, 0)),
+            ["c0", "c1", "c2", "c3", "c4", "c5"]
+        );
+        assert_eq!(state.live_channels_at(at(9, 0, 30)), ["c6"]);
     }
 
     #[test]
@@ -683,33 +938,49 @@ mod tests {
     }
 
     #[test]
-    fn live_state_is_polled_every_thirty_seconds_inside_the_window() {
+    fn live_state_polling_covers_the_whole_banner_window() {
         let events = [live_event("a"), event("b")];
         let mut toasts = MeetingToasts::default();
         assert!(
             toasts
-                .live_candidates(&refs(&events), at(8, 54, 0))
+                .live_candidates(&refs(&events), at(8, 44, 59), std::iter::empty())
                 .is_empty()
         );
         assert_eq!(
-            toasts.live_candidates(&refs(&events), at(8, 55, 0)),
+            toasts.live_candidates(&refs(&events), at(8, 55, 0), std::iter::empty()),
             vec!["thread".to_owned()]
         );
         assert!(
             toasts
-                .live_candidates(&refs(&events), at(8, 55, 29))
+                .live_candidates(&refs(&events), at(8, 55, 29), std::iter::empty())
                 .is_empty()
         );
         assert_eq!(
-            toasts.live_candidates(&refs(&events), at(8, 55, 30)).len(),
+            toasts
+                .live_candidates(&refs(&events), at(8, 55, 30), std::iter::empty())
+                .len(),
             1
         );
         tick(&mut toasts, &events, at(8, 56, 0), true);
         let id = toasts.entries()[0].id;
         toasts.dismiss(id);
         assert_eq!(
-            toasts.live_candidates(&refs(&events), at(8, 57, 0)).len(),
+            toasts
+                .live_candidates(&refs(&events), at(8, 57, 0), std::iter::empty())
+                .len(),
             1
+        );
+        assert_eq!(
+            toasts.live_candidates(&refs(&events), at(9, 28, 0), std::iter::empty()),
+            ["thread"]
+        );
+        assert_eq!(
+            toasts.live_candidates(
+                &refs(&events),
+                at(9, 35, 1),
+                std::iter::once("channel".into())
+            ),
+            ["channel"]
         );
     }
 
@@ -881,10 +1152,10 @@ mod tests {
         tick(&mut toasts, &events, at(8, 55, 0), true);
         toasts.dismiss_for_good(toasts.entries()[0].id);
         assert!(!tick_live(&mut toasts, &events, at(9, 2, 0)).changed);
-        assert!(
-            toasts
-                .live_candidates(&refs(&events), at(9, 2, 0))
-                .is_empty()
+        // Closing a toast doesn't stop live status updates for the main window.
+        assert_eq!(
+            toasts.live_candidates(&refs(&events), at(9, 2, 0), std::iter::empty()),
+            ["thread"]
         );
     }
 
