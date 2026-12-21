@@ -810,6 +810,9 @@ impl AppShell {
         ) {
             return;
         }
+        if updater::updates_disabled() {
+            return;
+        }
         if !crate::linux_update::nightly(cx) {
             crate::linux_update::clear_staged_prerelease();
         }
@@ -833,7 +836,9 @@ impl AppShell {
         let demo_ready =
             self.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some();
         if !demo_ready
-            && (!updater::check(&paths) || crate::linux_update::discard_unallowed_staged(cx))
+            && (!paths.update_exe.exists()
+                || !paths.version_file.exists()
+                || crate::linux_update::discard_unallowed_staged(cx))
         {
             self.update = UpdateStatus::UpToDate;
             cx.notify();
@@ -887,7 +892,10 @@ impl AppShell {
         let demo_ready =
             self.state.read(cx).mode.demo && std::env::var_os(DEMO_UPDATE_VARIABLE).is_some();
         if !demo_ready
-            && (!updater::check(&paths) || crate::linux_update::discard_unallowed_staged(cx))
+            && (updater::updates_disabled()
+                || !paths.update_exe.exists()
+                || !paths.version_file.exists()
+                || crate::linux_update::discard_unallowed_staged(cx))
         {
             self.update = UpdateStatus::UpToDate;
             cx.notify();

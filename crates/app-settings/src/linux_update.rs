@@ -437,6 +437,9 @@ fn download(update: AvailableUpdate, cx: &mut App) {
         cx,
     );
     let tag = update.tag.clone();
+    let prerelease = update.prerelease;
+    let check_paths = paths.clone();
+    let verify_paths = paths.clone();
     let task = release_feed::download_update(update, paths, progress, cx);
     cx.spawn(async move |cx| {
         let redraw = cx.spawn(async move |cx| {
@@ -447,14 +450,34 @@ fn download(update: AvailableUpdate, cx: &mut App) {
         });
         let result = task.await;
         drop(redraw);
+        let staged_valid = if result.is_ok() {
+            cx.background_spawn(async move { updater::check(&verify_paths) })
+                .await
+        } else {
+            false
+        };
         cx.update(|cx| {
             match result {
-                Ok(()) if discard_unallowed_staged(cx) => {
-                    set_stage(Stage::Idle, cx);
-                    close_tracked_dialog(cx);
-                    return;
+                Ok(()) => {
+                    let discarded = discard_unallowed_staged(cx);
+                    if discarded || !tag_allowed(&tag, prerelease, cx) {
+                        if !discarded {
+                            release_feed::remove_staged(&check_paths);
+                        }
+                        set_stage(Stage::Idle, cx);
+                        close_tracked_dialog(cx);
+                        return;
+                    }
+                    if !staged_valid
+                        || !check_paths.update_exe.exists()
+                        || !check_paths.version_file.exists()
+                    {
+                        set_stage(Stage::Idle, cx);
+                        close_tracked_dialog(cx);
+                        return;
+                    }
+                    set_stage(Stage::Ready(tag), cx);
                 }
-                Ok(()) => set_stage(Stage::Ready(tag), cx),
                 Err(error) => {
                     log::warn!("update download failed: {error}");
                     set_stage(Stage::Failed(error), cx);
