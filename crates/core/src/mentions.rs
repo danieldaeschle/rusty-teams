@@ -153,7 +153,7 @@ fn in_plain_run(draft: &Draft, span: &Range<usize>) -> bool {
 
 /// Every `@name` a mention may sit on: whole word on both sides, in plain text, not in a link, code or half-formatted.
 pub fn plain_mention_spans(draft: &Draft, name: &str, ignore_case: bool) -> Vec<Range<usize>> {
-    mention_spans(draft, name, ignore_case, true).collect()
+    mention_spans(draft, name, ignore_case, false).collect()
 }
 
 fn mention_spans<'a>(
@@ -238,9 +238,14 @@ fn text_characters(html: &str, positioned: bool) -> Vec<TextChar> {
             offset += close + 1;
             // Match a real inline image to the draft's object boundary. Emoji
             // images must keep the same non-opening boundary as their glyphs.
-            let emoji = tag.contains("schema.skype.com/Emoji")
-                || tag.contains("schema.skype.com/CustomEmoji");
             if positioned && name == "img" && !closing {
+                let emoji =
+                    chatsvc::graph_events::attribute(tag, "itemtype").is_some_and(|itemtype| {
+                        matches!(
+                            itemtype,
+                            "http://schema.skype.com/Emoji" | crate::emoticon_tags::CUSTOM_ITEMTYPE
+                        )
+                    });
                 characters.push(TextChar {
                     character: if emoji {
                         crate::draft::CUSTOM_EMOJI_MARK
@@ -556,6 +561,10 @@ mod tests {
         let input = MentionInput::user("u1", "Ada");
         let draft = Draft::plain("word\u{fffc}@Ada then @Ada");
         let start = draft.text().rfind("@Ada").unwrap();
+        assert_eq!(
+            plain_mention_spans(&draft, "Ada", false),
+            [start..start + 4]
+        );
         assert_eq!(input.draft_range(&draft, 0), Some(start..start + 4));
 
         let prefix = r#"word<img src="../hostedContents/1/$value">@Ada then "#;
@@ -571,7 +580,7 @@ mod tests {
         let token = MentionInput::user("u1", "Ada")
             .at_offset(&draft, crate::draft::OBJECT_MARK.len_utf8())
             .unwrap();
-        let image = r#"<img src="../hostedContents/1/$value">"#;
+        let image = r#"<img src="https://example.test/schema.skype.com/Emoji.gif" alt="schema.skype.com/CustomEmoji">"#;
         let (html, placed) = apply_mentions(&format!("{image}@Ada"), &[token]);
         assert_eq!(html, format!(r#"{image}<at id="0">Ada</at>"#));
         assert_eq!(placed.len(), 1);
