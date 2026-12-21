@@ -680,6 +680,9 @@ fn pruning_removes_departed_teams_and_channels() {
     store
         .upsert_channels(&[channel("c1"), channel("c2")])
         .unwrap();
+    store
+        .upsert_messages(&[message("c1", "kept", 1), message("c2", "removed", 2)])
+        .unwrap();
     assert_eq!(
         store
             .remove_channels_except("t1", &["c1".to_owned()])
@@ -690,6 +693,10 @@ fn pruning_removes_departed_teams_and_channels() {
     let sidebar = store.sidebar().unwrap();
     assert_eq!(sidebar.teams.len(), 1);
     assert_eq!(sidebar.teams[0].channels.len(), 1);
+    assert_eq!(
+        ids_of(&store.search_messages("message", None, 1).unwrap()),
+        ["kept"]
+    );
 }
 
 #[test]
@@ -1366,9 +1373,17 @@ fn html_message(
     }
 }
 
+fn search_store() -> Store {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("c1", "Alpha", None), chat("c2", "Beta", None)])
+        .unwrap();
+    store
+}
+
 #[test]
 fn fts5_is_available_and_matches_prefixes_with_highlights() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[
             html_message(
@@ -1404,8 +1419,37 @@ fn ids_of(hits: &[store::SearchHit]) -> Vec<&str> {
 }
 
 #[test]
+fn search_skips_removed_chats_before_the_limit_and_recovers_on_return() {
+    let store = search_store();
+    store
+        .upsert_messages(&[message("c1", "new", 2), message("c2", "old", 1)])
+        .unwrap();
+    let scope = ["c1".to_owned(), "c2".to_owned()];
+    let newest = || store.search_messages("message", None, 1).unwrap();
+    assert_eq!(ids_of(&newest()), ["new"]);
+
+    store.remove_chats(&scope[..1]).unwrap();
+    assert_eq!(ids_of(&newest()), ["old"]);
+    assert!(
+        store
+            .search_messages("message", Some("c1"), 1)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        ids_of(&store.search_messages_in("message", &scope, 1).unwrap()),
+        ["old"]
+    );
+
+    store.remove_chats_except(&[]).unwrap();
+    assert!(newest().is_empty());
+    store.upsert_chats(&[chat("c1", "Alpha", None)]).unwrap();
+    assert_eq!(ids_of(&newest()), ["new"]);
+}
+
+#[test]
 fn search_filters_by_sender_and_ignores_unsearchable_input() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[
             html_message("c1", "m1", 1, "Ada Example", "<p>report</p>"),
@@ -1423,7 +1467,7 @@ fn search_filters_by_sender_and_ignores_unsearchable_input() {
 
 #[test]
 fn search_follows_edits_and_deletes() {
-    let store = Store::open_in_memory().unwrap();
+    let store = search_store();
     store
         .upsert_messages(&[html_message("c1", "m1", 1, "Ada", "<p>alpha</p>")])
         .unwrap();
