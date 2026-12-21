@@ -2398,7 +2398,9 @@ impl AppState {
                 } else {
                     self.org_live_blocked.remove(&org_id)
                 };
+                // Status shares it with the loaded guest orgs, like the sign-in marks
                 if changed {
+                    cx.emit(AppEvent::Status);
                     cx.notify();
                 }
             }
