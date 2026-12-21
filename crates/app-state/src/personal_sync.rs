@@ -1240,6 +1240,27 @@ fn enrich_titles_from_messages(store: &Store, my_user_id: &str) -> bool {
                 members_changed = true;
             }
         }
+        // If a 1:1 chat already has a real title (for example from CSA), copy it onto the
+        // single unnamed peer so Suggested people and profile cards stop showing «Unknown User».
+        let trimmed_title = chat.title.trim();
+        if chat.kind.eq_ignore_ascii_case("oneOnOne")
+            && !is_placeholder_name(trimmed_title)
+            && trimmed_title != "(only you)"
+        {
+            let other_indices: Vec<usize> = chat
+                .members
+                .iter()
+                .enumerate()
+                .filter(|(_, member)| member.user_id.as_deref() != Some(my_user_id))
+                .map(|(index, _)| index)
+                .collect();
+            if let [only] = other_indices.as_slice()
+                && is_placeholder_name(&chat.members[*only].display_name)
+            {
+                chat.members[*only].display_name = trimmed_title.to_owned();
+                members_changed = true;
+            }
+        }
         let others: Vec<&MemberRecord> = chat
             .members
             .iter()
@@ -1253,7 +1274,17 @@ fn enrich_titles_from_messages(store: &Store, my_user_id: &str) -> bool {
         let retitle = needs_member_title(&chat.title, &chat.kind);
         let title = if retitle {
             if others.is_empty() {
-                "(only you)".to_owned()
+                if chat.id == chatsvc::personal::NOTES_CONVERSATION_ID {
+                    let me = my_display_name(store);
+                    let me = me.trim();
+                    if !is_placeholder_name(me) {
+                        format!("{me} (You)")
+                    } else {
+                        "(only you)".to_owned()
+                    }
+                } else {
+                    "(only you)".to_owned()
+                }
             } else if others
                 .iter()
                 .all(|member| is_placeholder_name(&member.display_name))
@@ -1349,7 +1380,8 @@ fn chat_needs_messages(
 }
 
 fn is_placeholder_name(name: &str) -> bool {
-    name.is_empty() || name == "?" || name == UNKNOWN_USER_NAME
+    let trimmed = name.trim();
+    trimmed.is_empty() || trimmed == "?" || trimmed == UNKNOWN_USER_NAME
 }
 
 fn needs_member_title(title: &str, kind: &str) -> bool {
@@ -1857,5 +1889,53 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].id, "48:notes");
         assert_eq!(merged[1].id, "19:uni01_example@thread.v2");
+    }
+
+    #[test]
+    fn enrich_titles_backfills_unnamed_one_on_one_peer_from_chat_title() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = ChatRecord {
+            id: "19:peer-a@thread.v2".into(),
+            kind: "oneOnOne".into(),
+            title: "Ada Example".into(),
+            members: vec![
+                MemberRecord {
+                    user_id: Some("me-1".into()),
+                    display_name: "Me".into(),
+                },
+                MemberRecord {
+                    user_id: Some("peer-1".into()),
+                    display_name: UNKNOWN_USER_NAME.into(),
+                },
+            ],
+            ..ChatRecord::default()
+        };
+        store.upsert_chats(&[chat]).unwrap();
+        assert!(enrich_titles_from_messages(&store, "me-1"));
+        let updated = store.chat("19:peer-a@thread.v2").unwrap().unwrap();
+        assert_eq!(updated.members[1].display_name, "Ada Example");
+    }
+
+    #[test]
+    fn enrich_titles_names_notes_chat_with_display_name_and_you() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_meta(META_DISPLAY_NAME, "Ada Example").unwrap();
+        let notes = ChatRecord {
+            id: chatsvc::personal::NOTES_CONVERSATION_ID.into(),
+            kind: "oneOnOne".into(),
+            title: "(only you)".into(),
+            members: vec![MemberRecord {
+                user_id: Some("me-1".into()),
+                display_name: "Ada Example".into(),
+            }],
+            ..ChatRecord::default()
+        };
+        store.upsert_chats(&[notes]).unwrap();
+        assert!(enrich_titles_from_messages(&store, "me-1"));
+        let updated = store
+            .chat(chatsvc::personal::NOTES_CONVERSATION_ID)
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.title, "Ada Example (You)");
     }
 }
