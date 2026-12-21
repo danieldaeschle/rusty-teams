@@ -1,10 +1,13 @@
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use chrono::{Local, Offset as _};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
+    Disableable as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
     menu::{ContextMenuExt as _, PopupMenuItem},
@@ -48,6 +51,9 @@ pub enum SharedCommand {
     OpenInBrowser(usize),
     Download(usize),
     CopyLink(usize),
+    SelectFile(usize, bool),
+    SelectAllFiles(bool),
+    CopySelectedLinks,
     Retry,
     ToggleNewFolder,
     Upload,
@@ -67,6 +73,7 @@ pub enum Listing {
 pub struct LibraryView<'a> {
     pub path: Option<&'a LibraryPath>,
     pub listing: &'a Listing,
+    pub selected: &'a BTreeSet<usize>,
     pub new_folder: Option<&'a Entity<InputState>>,
     pub status: Option<&'a str>,
     pub download_states: Vec<Option<DownloadState>>,
@@ -221,7 +228,8 @@ fn column(width: Option<f32>) -> Div {
     }
 }
 
-fn column_header() -> Div {
+fn column_header(files: usize, selected: usize, run: &SharedRun) -> Div {
+    let run = run.clone();
     h_flex()
         .w_full()
         .flex_none()
@@ -232,6 +240,15 @@ fn column_header() -> Div {
         .text_size(px(11.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_faint())
+        .child(
+            Checkbox::new("library-select-all")
+                .accessibility_label(tr("app_menu.select_all"))
+                .checked(files > 0 && selected == files)
+                .disabled(files == 0)
+                .on_change(move |checked, window, cx| {
+                    run(SharedCommand::SelectAllFiles(*checked), window, cx)
+                }),
+        )
         .child(
             column(None)
                 .pl(px(BADGE_SIZE + 8.))
@@ -265,10 +282,12 @@ pub(crate) fn modified_text(entry: &DriveEntry) -> String {
 fn entry_row(
     index: usize,
     entry: &DriveEntry,
+    selected: bool,
     download: Option<String>,
     run: &SharedRun,
 ) -> impl IntoElement {
     let folder = entry.is_folder();
+    let select = run.clone();
     let (open_run, menu_run) = (run.clone(), run.clone());
     let name = h_flex()
         .flex_1()
@@ -301,8 +320,20 @@ fn entry_row(
         .cursor_pointer()
         .text_size(px(12.5))
         .text_color(theme::text_muted())
+        .when(selected, |row| row.bg(theme::selection()))
         .hover(|row| row.bg(theme::row_hover()))
         .on_click(move |_, window, cx| open_run(SharedCommand::Open(index), window, cx))
+        .child(div().w_4().flex_none().when(!folder, |cell| {
+            cell.child(
+                Checkbox::new(("library-check", index))
+                    .accessibility_label(entry.name.clone())
+                    .checked(selected)
+                    .on_change(move |checked, window, cx| {
+                        cx.stop_propagation();
+                        select(SharedCommand::SelectFile(index, *checked), window, cx);
+                    }),
+            )
+        }))
         .child(name)
         .child(column(Some(MODIFIED_WIDTH)).child(modified_text(entry)))
         .child(column(Some(MODIFIED_BY_WIDTH)).child(entry.modified_by.clone().unwrap_or_default()))
@@ -421,7 +452,44 @@ fn new_folder_row(input: &Entity<InputState>) -> Div {
 }
 
 pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
+    let entries = match view.listing {
+        Listing::Ready(entries) => entries.as_slice(),
+        _ => &[],
+    };
+    let files = entries.iter().filter(|entry| !entry.is_folder()).count();
     let toolbar = view.path.map(|path| {
+        if !view.selected.is_empty() {
+            let copy = run.clone();
+            let can_copy = view.selected.iter().all(|&index| {
+                entries
+                    .get(index)
+                    .is_some_and(|entry| !entry.web_url.trim().is_empty())
+            });
+            return h_flex()
+                .gap(px(4.))
+                .child(
+                    Button::new("library-copy-links")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Link)
+                        .label(tr_with(
+                            "shared_tab.copy_links",
+                            &[("count", &view.selected.len().to_string())],
+                        ))
+                        .disabled(!can_copy)
+                        .on_click(move |_, window, cx| {
+                            copy(SharedCommand::CopySelectedLinks, window, cx)
+                        }),
+                )
+                .child(tool_button(
+                    "library-clear",
+                    tr("common.cancel"),
+                    IconName::X,
+                    SharedCommand::SelectAllFiles(false),
+                    run,
+                ))
+                .into_any_element();
+        }
         h_flex()
             .flex_1()
             .min_w_0()
@@ -486,7 +554,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     .download_states
                     .get(index)
                     .and_then(|state| download_label(state.as_ref()));
-                entry_row(index, entry, download, run)
+                entry_row(index, entry, view.selected.contains(&index), download, run)
             }))
             .into_any_element(),
     };
@@ -502,7 +570,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                 .text_color(theme::accent_text())
                 .child(status.to_owned())
         }))
-        .child(column_header())
+        .child(column_header(files, view.selected.len(), run))
         .child(body)
         .into_any_element()
 }

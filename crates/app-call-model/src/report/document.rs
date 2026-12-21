@@ -92,6 +92,9 @@ pub struct MediaInfo {
     pub tls_version: String,
     pub dtls_cipher: String,
     pub srtp_cipher: String,
+    /// `mime payload fmtp` of the audio codec as negotiated; empty before media flowed.
+    pub audio_send_codec: String,
+    pub audio_receive_codec: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -375,6 +378,8 @@ impl CallRecorder {
                 tls_version: diagnostics.tls_version.clone(),
                 dtls_cipher: diagnostics.dtls_cipher.clone(),
                 srtp_cipher: diagnostics.srtp_cipher.clone(),
+                audio_send_codec: self.series.audio_send_codec.clone(),
+                audio_receive_codec: self.series.audio_receive_codec.clone(),
             },
             participants: ParticipantInfo {
                 peak_present: self.peak_participants,

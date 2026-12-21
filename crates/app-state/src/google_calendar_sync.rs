@@ -233,7 +233,10 @@ pub fn localize_error(message: &str) -> String {
     } else {
         detail.to_owned()
     };
-    app_base::ui_locale::tr_with("state.calendar.google_refresh_failed", &[("error", &detail)])
+    app_base::ui_locale::tr_with(
+        "state.calendar.google_refresh_failed",
+        &[("error", &detail)],
+    )
 }
 
 #[cfg(test)]

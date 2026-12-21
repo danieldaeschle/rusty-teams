@@ -160,6 +160,99 @@ pub struct GpuEffects {
     gpu: Arc<Shared>,
     pool: Pool,
     picture: Option<PictureOnGpu>,
+    /// Reusable cached staging buffer for GPU readback of cell means.
+    cells_scratch: Vec<u8>,
+}
+
+/// Copies mapped GPU readback bytes into cached host memory.
+///
+/// On integrated GPUs without a `HOST_COHERENT | HOST_CACHED` Vulkan memory type
+/// (such as Intel Meteor Lake / Arc), `wgpu` allocates `MAP_READ` buffers in
+/// write-combining (WC) memory. Ordinary `memcpy` loads from WC memory do not
+/// engage the 64-byte streaming load buffer and stall at ~15 MB/s (~100 ms per
+/// 720p frame); SSE4.1 `movntdqa` loads fill that buffer and remain fast on
+/// cached memory (where `movntdqa` behaves as a normal aligned load).
+fn copy_from_readback(source: &[u8], destination: &mut [u8]) {
+    assert_eq!(source.len(), destination.len());
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("sse4.1") {
+        // SAFETY: SSE4.1 was checked above and `source.len() == destination.len()`.
+        unsafe {
+            copy_from_readback_sse41(source, destination);
+        }
+        return;
+    }
+    destination.copy_from_slice(source);
+}
+
+/// # Safety
+///
+/// The caller must ensure the CPU supports SSE4.1 and `source.len() == destination.len()`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse4.1")]
+unsafe fn copy_from_readback_sse41(source: &[u8], destination: &mut [u8]) {
+    use std::arch::x86_64::{__m128i, _mm_mfence, _mm_storeu_si128, _mm_stream_load_si128};
+
+    let length = source.len();
+    let align_offset = source.as_ptr().align_offset(16).min(length);
+    let (head_source, rest_source) = source.split_at(align_offset);
+    let (head_destination, rest_destination) = destination.split_at_mut(align_offset);
+    if !head_source.is_empty() {
+        head_destination.copy_from_slice(head_source);
+    }
+
+    let body_length = rest_source.len() & !15;
+    let (body_source, tail_source) = rest_source.split_at(body_length);
+    let (body_destination, tail_destination) = rest_destination.split_at_mut(body_length);
+
+    if body_length > 0 {
+        let source_pointer = body_source.as_ptr();
+        let destination_pointer = body_destination.as_mut_ptr();
+        let mut offset = 0;
+        while offset + 64 <= body_length {
+            // SAFETY: `source_pointer` is 16-byte aligned because `rest_source` starts at
+            // `align_offset`; `offset + 64 <= body_length` keeps all four 16-byte loads and
+            // unaligned stores in bounds of disjoint slices.
+            unsafe {
+                let chunk_0 = _mm_stream_load_si128(source_pointer.add(offset).cast::<__m128i>());
+                let chunk_1 =
+                    _mm_stream_load_si128(source_pointer.add(offset + 16).cast::<__m128i>());
+                let chunk_2 =
+                    _mm_stream_load_si128(source_pointer.add(offset + 32).cast::<__m128i>());
+                let chunk_3 =
+                    _mm_stream_load_si128(source_pointer.add(offset + 48).cast::<__m128i>());
+                _mm_storeu_si128(destination_pointer.add(offset).cast::<__m128i>(), chunk_0);
+                _mm_storeu_si128(
+                    destination_pointer.add(offset + 16).cast::<__m128i>(),
+                    chunk_1,
+                );
+                _mm_storeu_si128(
+                    destination_pointer.add(offset + 32).cast::<__m128i>(),
+                    chunk_2,
+                );
+                _mm_storeu_si128(
+                    destination_pointer.add(offset + 48).cast::<__m128i>(),
+                    chunk_3,
+                );
+            }
+            offset += 64;
+        }
+        while offset + 16 <= body_length {
+            // SAFETY: `source_pointer` is 16-byte aligned and `offset + 16 <= body_length` keeps
+            // the load and unaligned store in bounds of disjoint slices.
+            unsafe {
+                let chunk = _mm_stream_load_si128(source_pointer.add(offset).cast::<__m128i>());
+                _mm_storeu_si128(destination_pointer.add(offset).cast::<__m128i>(), chunk);
+            }
+            offset += 16;
+        }
+        // Order weakly ordered WC `movntdqa` loads before buffer unmap or reuse (Intel SDM Vol. 2B).
+        _mm_mfence();
+    }
+
+    if !tail_source.is_empty() {
+        tail_destination.copy_from_slice(tail_source);
+    }
 }
 
 const UPLOAD: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE.union(wgpu::BufferUsages::COPY_DST);
@@ -270,6 +363,47 @@ impl Shared {
             Ok(())
         }
     }
+
+    /// Submits `encoder`, waits for it and hands the first `size` bytes of `readback` to `read`.
+    fn finish<R>(
+        &self,
+        encoder: wgpu::CommandEncoder,
+        readback: &wgpu::Buffer,
+        size: usize,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, GpuError> {
+        let submission = self.queue.submit(std::iter::once(encoder.finish()));
+        let size = size as u64;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        readback.map_async(wgpu::MapMode::Read, ..size, move |result| {
+            let _ = sender.send(result);
+        });
+        let deadline = Instant::now() + WAIT;
+        let mapped = self
+            .device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(WAIT),
+            })
+            .map_err(|error| GpuError::Device(error.to_string()))
+            .and_then(|_| {
+                receiver
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|error| GpuError::Device(error.to_string()))?
+                    .map_err(|error| GpuError::Device(error.to_string()))
+            })
+            // Before `read`: a frame written from a failed submission would be composed twice.
+            .and_then(|()| self.check());
+        if let Err(error) = mapped {
+            // A late or lost device: the next camera start opens a new one.
+            self.failed.store(true, Ordering::Relaxed);
+            readback.unmap();
+            return Err(error);
+        }
+        let result = read(&readback.get_mapped_range(..size));
+        readback.unmap();
+        Ok(result)
+    }
 }
 
 impl GpuEffects {
@@ -278,6 +412,7 @@ impl GpuEffects {
             gpu: shared()?,
             pool: Pool::default(),
             picture: None,
+            cells_scratch: Vec::new(),
         })
     }
 
@@ -322,48 +457,6 @@ impl GpuEffects {
                 layout: &pipeline.get_bind_group_layout(0),
                 entries: &entries,
             })
-    }
-
-    /// Submits `encoder`, waits for it and hands the first `size` bytes of `readback` to `read`.
-    fn finish<R>(
-        &self,
-        encoder: wgpu::CommandEncoder,
-        readback: &wgpu::Buffer,
-        size: usize,
-        read: impl FnOnce(&[u8]) -> R,
-    ) -> Result<R, GpuError> {
-        let submission = self.gpu.queue.submit(std::iter::once(encoder.finish()));
-        let size = size as u64;
-        let (sender, receiver) = std::sync::mpsc::channel();
-        readback.map_async(wgpu::MapMode::Read, ..size, move |result| {
-            let _ = sender.send(result);
-        });
-        let deadline = Instant::now() + WAIT;
-        let mapped = self
-            .gpu
-            .device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(WAIT),
-            })
-            .map_err(|error| GpuError::Device(error.to_string()))
-            .and_then(|_| {
-                receiver
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .map_err(|error| GpuError::Device(error.to_string()))?
-                    .map_err(|error| GpuError::Device(error.to_string()))
-            })
-            // Before `read`: a frame written from a failed submission would be composed twice.
-            .and_then(|()| self.check());
-        if let Err(error) = mapped {
-            // A late or lost device: the next camera start opens a new one.
-            self.gpu.failed.store(true, Ordering::Relaxed);
-            readback.unmap();
-            return Err(error);
-        }
-        let result = read(&readback.get_mapped_range(..size));
-        readback.unmap();
-        Ok(result)
     }
 
     fn refresh_picture(&mut self, picture: &PicturePlanes) {
@@ -550,20 +643,28 @@ impl GpuEffects {
             );
         }
         encoder.copy_buffer_to_buffer(&cells, 0, &cells_readback, 0, cells_size as u64);
-        let means: [Vec<f32>; 4] = self.finish(encoder, &cells_readback, cells_size, |bytes| {
-            std::array::from_fn(|channel| {
-                let (cells, _) = bytes.as_chunks::<16>();
-                cells
-                    .iter()
-                    .map(|cell| {
-                        f32::from_le_bytes(cell[channel * 4..][..4].try_into().expect("4 bytes"))
-                    })
-                    .collect()
-            })
-        })?;
+        self.cells_scratch.resize(cells_size, 0);
+        let scratch = &mut self.cells_scratch;
+        self.gpu
+            .finish(encoder, &cells_readback, cells_size, |bytes| {
+                copy_from_readback(bytes, scratch);
+            })?;
+        let (cell_chunks, remainder) = self.cells_scratch.as_chunks::<16>();
+        debug_assert!(remainder.is_empty());
+        let mut person = Vec::with_capacity(cell_chunks.len());
+        let mut luma_means = Vec::with_capacity(cell_chunks.len());
+        let mut blue_means = Vec::with_capacity(cell_chunks.len());
+        let mut red_means = Vec::with_capacity(cell_chunks.len());
+        for cell in cell_chunks {
+            person.push(f32::from_le_bytes(cell[0..4].try_into().expect("4 bytes")));
+            luma_means.push(f32::from_le_bytes(cell[4..8].try_into().expect("4 bytes")));
+            blue_means.push(f32::from_le_bytes(cell[8..12].try_into().expect("4 bytes")));
+            red_means.push(f32::from_le_bytes(
+                cell[12..16].try_into().expect("4 bytes"),
+            ));
+        }
 
         // Background estimates on the CPU, as `composite` makes them.
-        let [person, luma_means, blue_means, red_means] = means;
         let reach = reach(picture.is_some());
         let grid = PersonGrid::from_means(
             person,
@@ -683,9 +784,9 @@ impl GpuEffects {
             );
         }
         let (luma, blue, red) = buffer.data_mut();
-        self.finish(encoder, &output_readback, total, |bytes| {
+        self.gpu.finish(encoder, &output_readback, total, |bytes| {
             for (index, plane) in [luma, blue, red].into_iter().enumerate() {
-                plane.copy_from_slice(&bytes[offsets[index]..][..plane_sizes[index]]);
+                copy_from_readback(&bytes[offsets[index]..][..plane_sizes[index]], plane);
             }
         })
     }

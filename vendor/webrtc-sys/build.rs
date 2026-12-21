@@ -55,6 +55,7 @@ fn main() {
         "src/prohibit_libsrtp_initialization.rs",
         "src/apm.rs",
         "src/noise_hook.rs",
+        "src/vaapi_probe.rs",
         "src/audio_mixer.rs",
         "src/packet_trailer.rs",
     ];
@@ -97,6 +98,7 @@ fn main() {
         "src/prohibit_libsrtp_initialization.cpp",
         "src/apm.cpp",
         "src/noise_hook.cpp",
+        "src/vaapi_probe.cpp",
         "src/audio_mixer.cpp",
         "src/av1_bitstream.cpp",
         "src/packet_trailer.cpp",
@@ -111,9 +113,11 @@ fn main() {
     let webrtc_include = webrtc_dir.join("include");
     let webrtc_lib = webrtc_dir.join("lib");
 
-    if !webrtc_dir.exists() {
-        webrtc_sys_build::download_webrtc().unwrap();
-    }
+    // Always route through download_webrtc: it verifies an existing cache against
+    // the pinned SHA-256 stamp (re-fetching an unstamped or mismatched one) and
+    // returns early for a matching cache or an LK_CUSTOM_WEBRTC build. Guarding on
+    // `webrtc_dir.exists()` here would link a stale or tampered cache unchecked.
+    webrtc_sys_build::download_webrtc().unwrap();
 
     builder.includes(&[
         path::PathBuf::from("./include"),
@@ -345,6 +349,7 @@ fn main() {
             builder
                 .file("src/objc_video_factory.mm")
                 .file("src/objc_video_frame_buffer.mm")
+                .file("src/mac_output_format_watcher.mm")
                 .flag("-stdlib=libc++")
                 .flag("-std=c++20")
                 .flag("-Wno-nullability-completeness");

@@ -434,4 +434,39 @@ mod tests {
             MEDIAPIPE.width * MEDIAPIPE.height
         );
     }
+
+    #[test]
+    fn gpu_accelerator_runs_modnet_rungs_when_available() {
+        if !runtime::gpu_available() {
+            return;
+        }
+        let mut src = frame();
+        for spec in [MEDIAPIPE, MODNET_SMALL, MODNET_LARGE] {
+            let input = spec.input(&mut src);
+            // Headless CI runners (e.g. Windows VMs with embedded DirectML DLL
+            // but no GPU adapter) can report `gpu_available() == true` while
+            // failing to initialize or run a hardware session; treat that as skip.
+            let Ok(mut gpu) = runtime::runner(&spec, Device::Gpu) else {
+                return;
+            };
+            let Ok(actual) = gpu.run(input.clone()) else {
+                return;
+            };
+            let mut cpu =
+                runtime::runner(&spec, Device::Cpu { threads: 2 }).expect("cpu model loads");
+            let expected = cpu.run(input).expect("cpu inference");
+            assert!(spec.mask(&actual).is_some(), "{}", spec.name);
+            let mean_diff: f32 = actual
+                .iter()
+                .zip(expected.iter())
+                .map(|(a, b)| (a - b).abs())
+                .sum::<f32>()
+                / actual.len() as f32;
+            assert!(
+                mean_diff < 0.02,
+                "{}: gpu/npu mask diverged from cpu (mean_diff={mean_diff})",
+                spec.name
+            );
+        }
+    }
 }

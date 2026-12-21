@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::FormatState;
 
+use super::shortcuts::display_keys;
 use super::widgets::{icon, symbol};
 use crate::i18n::{tr, tr_args};
 use crate::theme::{self, ElevatedSurface as _};
@@ -176,8 +177,6 @@ pub fn fit_groups(available: f32, groups: &[&[FormatButton]]) -> BarFit {
     split_groups(groups, count)
 }
 
-pub const TOGGLE_SHORTCUT: &str = "Ctrl+Shift+X";
-
 pub fn toggle_tooltip(open: bool) -> String {
     let key = if open {
         "composer.format.hide"
@@ -186,7 +185,7 @@ pub fn toggle_tooltip(open: bool) -> String {
     };
     tr_args(
         key,
-        &HashMap::from([("shortcut".to_owned(), TOGGLE_SHORTCUT.to_owned())]),
+        &HashMap::from([("shortcut".to_owned(), display_keys("ctrl-shift-x"))]),
     )
 }
 

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::profile::{AgentProfile, OutputFormat};
 
 pub const UNTRUSTED_OPEN: &str = "<teams_content>";
+#[cfg(test)]
 pub const UNTRUSTED_CLOSE: &str = "</teams_content>";
 const ANSWER_TEMPLATE: &str = concat!(
     "I was asked something in a Teams chat. ",

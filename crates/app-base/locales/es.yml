@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Español
 common:
+  copied: Copiado
   cancel: Cancelar
   save: Guardar
   close: Cerrar
@@ -209,6 +210,15 @@ settings:
     behavior_never: No traducir nunca
     never_translate: No traducir nunca los mensajes en estos idiomas
   notifications:
+    weekly_pause: "Pausa semanal"
+    pause_detail: "Pausar las notificaciones en este dispositivo a las horas locales seleccionadas."
+    pause_days: "Días en que empieza la pausa"
+    pause_start: "Hora de inicio"
+    pause_end: "Hora de fin"
+    next_day: "Termina al día siguiente"
+    scheduled_now: "Pausa programada activa"
+    end_manual: "Finalizar pausa manual"
+    schedule_error: "No se pudo guardar la pausa semanal."
     flash_taskbar: Hacer parpadear la barra de tareas al recibir notificaciones
     flash_taskbar_detail: Con mensajes nuevos, hasta que abras la ventana
     play_sounds: Reproducir sonidos con las notificaciones
@@ -269,8 +279,10 @@ settings:
 rail:
   activity: Actividad
   chat: Chat
+  chat_short: Chat
   teams: Teams
   calendar: Calendario
+  calendar_short: Calendario
   calls: Llamadas
   agents: Agentes
   shortcut_activity: Abrir Actividad
@@ -321,6 +333,7 @@ quit:
   always_ask: Preguntar siempre antes de salir
   hang_up_and_quit: Colgar y salir
 tray:
+  back_to_meeting: Volver a la reunión
   open: Abrir
   quit: Salir
   do_not_disturb: No molestar
@@ -477,6 +490,7 @@ calls:
     audio_off_meeting: El audio está desactivado para esta reunión
     no_camera: No se ha encontrado ninguna cámara
     sharing_when_connected: El uso compartido empieza cuando la llamada está conectada
+    no_share_sources: No hay pantallas ni ventanas disponibles para compartir
     no_windows: No se han encontrado ventanas
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: Incluir el sonido del equipo
@@ -703,6 +717,7 @@ auth:
     sign_in_page: "Página de inicio de sesión: %{host}"
 shell:
   settings_and_more: Configuración y más
+  show_apps: Mostrar aplicaciones
 status_menu:
   guest_org: "%{name} (Invitado)"
   view_account: Ver cuenta
@@ -819,3 +834,7 @@ regional:
     pl: Polonia
     se: Suecia
     us: Estados Unidos
+shared_tab:
+  copy_links: "Copiar vínculos (%{count})"
+attachments:
+  files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.

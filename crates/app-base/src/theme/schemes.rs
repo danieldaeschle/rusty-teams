@@ -1,5 +1,6 @@
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{PoisonError, RwLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Shade {
@@ -96,11 +97,21 @@ pub struct ColorScheme {
     pub name: &'static str,
     pub dark: Palette,
     pub light: Palette,
+    /// A scheme that only exists in one shade (a custom theme) ignores the
+    /// Dark/Light choice. High contrast still wins: it is an accessibility setting.
+    pub locked_shade: Option<Shade>,
 }
 
 impl ColorScheme {
+    pub fn effective_shade(&self, shade: Shade) -> Shade {
+        match self.locked_shade {
+            Some(locked) if shade != Shade::HighContrast => locked,
+            _ => shade,
+        }
+    }
+
     pub fn palette(&self, shade: Shade) -> &Palette {
-        match shade {
+        match self.effective_shade(shade) {
             Shade::Dark => &self.dark,
             Shade::Light => &self.light,
             Shade::HighContrast => &HIGH_CONTRAST,
@@ -110,7 +121,7 @@ impl ColorScheme {
 
 const AVATAR_PALETTE: [u32; 6] = [0x9a4a22, 0x44606e, 0x8a3434, 0x4f6a3c, 0x6a4f7a, 0x2f6b63];
 
-const DARK_BASE: Palette = Palette {
+pub(super) const DARK_BASE: Palette = Palette {
     shade: Shade::Dark,
     background: 0,
     surface: 0,
@@ -166,7 +177,7 @@ const DARK_BASE: Palette = Palette {
     table_header: 0xffffff0d,
 };
 
-const LIGHT_BASE: Palette = Palette {
+pub(super) const LIGHT_BASE: Palette = Palette {
     shade: Shade::Light,
     code_surface: 0x0000000a,
     code_header_border: 0x0000000f,
@@ -268,6 +279,7 @@ pub const RUSTY_TEAMS: ColorScheme = ColorScheme {
         close_button_pressed: 0xb5271a,
         ..LIGHT_BASE
     },
+    locked_shade: None,
 };
 
 pub const TEAMS: ColorScheme = ColorScheme {
@@ -359,6 +371,7 @@ pub const TEAMS: ColorScheme = ColorScheme {
         close_button_pressed: 0xa72037,
         ..LIGHT_BASE
     },
+    locked_shade: None,
 };
 
 pub const HIGH_CONTRAST: Palette = Palette {
@@ -414,13 +427,17 @@ pub const HIGH_CONTRAST: Palette = Palette {
     ..DARK_BASE
 };
 
+/// The schemes built into the app. Custom schemes join them at run time, see
+/// [`schemes`].
 pub const SCHEMES: [&ColorScheme; 2] = [&RUSTY_TEAMS, &TEAMS];
 
-static ACTIVE_SCHEME: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_SCHEME: RwLock<Option<&'static ColorScheme>> = RwLock::new(None);
 static ACTIVE_SHADE: AtomicU8 = AtomicU8::new(0);
+/// Schemes read from theme files. A reload leaks the replaced ones: a few KB per theme change.
+static EXTRA_SCHEMES: RwLock<Vec<&'static ColorScheme>> = RwLock::new(Vec::new());
 
 thread_local! {
-    static THREAD_SCHEME: Cell<Option<usize>> = const { Cell::new(None) };
+    static THREAD_SCHEME: Cell<Option<&'static ColorScheme>> = const { Cell::new(None) };
     static THREAD_SHADE: Cell<Option<Shade>> = const { Cell::new(None) };
 }
 
@@ -428,36 +445,58 @@ pub fn default_scheme() -> &'static ColorScheme {
     SCHEMES[0]
 }
 
-pub fn scheme_by_id(id: &str) -> Option<&'static ColorScheme> {
-    SCHEMES.into_iter().find(|scheme| scheme.id == id)
+/// Every scheme the user can pick: the built-in ones, then the custom ones.
+pub fn schemes() -> Vec<&'static ColorScheme> {
+    let extra = EXTRA_SCHEMES.read().unwrap_or_else(PoisonError::into_inner);
+    SCHEMES.into_iter().chain(extra.iter().copied()).collect()
 }
 
-fn position(id: &str) -> usize {
-    SCHEMES
-        .iter()
-        .position(|scheme| scheme.id == id)
-        .unwrap_or(0)
+/// Replaces the custom schemes. A built-in id is never shadowed.
+pub fn set_extra_schemes(extra: Vec<&'static ColorScheme>) {
+    let extra: Vec<_> = extra
+        .into_iter()
+        .filter(|scheme| SCHEMES.iter().all(|builtin| builtin.id != scheme.id))
+        .collect();
+    *EXTRA_SCHEMES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = extra;
+}
+
+pub fn scheme_by_id(id: &str) -> Option<&'static ColorScheme> {
+    schemes().into_iter().find(|scheme| scheme.id == id)
 }
 
 pub fn active_scheme() -> &'static ColorScheme {
-    let index = THREAD_SCHEME
+    THREAD_SCHEME
         .with(Cell::get)
-        .unwrap_or_else(|| ACTIVE_SCHEME.load(Ordering::Relaxed));
-    SCHEMES[index.min(SCHEMES.len() - 1)]
+        .or_else(|| *ACTIVE_SCHEME.read().unwrap_or_else(PoisonError::into_inner))
+        .unwrap_or_else(default_scheme)
 }
 
+/// The shade the active scheme is drawn in: the chosen one, unless the scheme is locked.
 pub fn active_shade() -> Shade {
-    THREAD_SHADE
+    let chosen = THREAD_SHADE
         .with(Cell::get)
-        .unwrap_or_else(|| Shade::from_index(ACTIVE_SHADE.load(Ordering::Relaxed)))
+        .unwrap_or_else(|| Shade::from_index(ACTIVE_SHADE.load(Ordering::Relaxed)));
+    active_scheme().effective_shade(chosen)
 }
 
 pub fn active_palette() -> &'static Palette {
     active_scheme().palette(active_shade())
 }
 
+/// An unknown id falls back to the default scheme.
 pub fn set_active_scheme(id: &str) {
-    ACTIVE_SCHEME.store(position(id), Ordering::Relaxed);
+    *ACTIVE_SCHEME
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = Some(scheme_by_id(id).unwrap_or(SCHEMES[0]));
+}
+
+/// Takes the scheme itself, so one whose file went missing can stay in use.
+pub fn activate_scheme(scheme: &'static ColorScheme) {
+    *ACTIVE_SCHEME
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = Some(scheme);
 }
 
 pub fn set_active_shade(shade: Shade) {
@@ -465,7 +504,7 @@ pub fn set_active_shade(shade: Shade) {
 }
 
 pub fn set_thread_scheme(id: Option<&str>) {
-    THREAD_SCHEME.with(|cell| cell.set(id.map(position)));
+    THREAD_SCHEME.with(|cell| cell.set(id.map(|id| scheme_by_id(id).unwrap_or(SCHEMES[0]))));
 }
 
 pub fn set_thread_shade(shade: Option<Shade>) {

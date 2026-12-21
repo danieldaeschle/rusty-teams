@@ -106,6 +106,8 @@ pub enum DemoScene {
     Hold,
     Held,
     Consult,
+    MeetingHold,
+    MeetingHeld,
     Breakout,
     Whiteboard,
     Network,
@@ -130,6 +132,8 @@ impl DemoScene {
             "hold" => DemoScene::Hold,
             "held" => DemoScene::Held,
             "consult" => DemoScene::Consult,
+            "meeting-hold" => DemoScene::MeetingHold,
+            "meeting-held" => DemoScene::MeetingHeld,
             "breakout" => DemoScene::Breakout,
             "whiteboard" => DemoScene::Whiteboard,
             "network" => DemoScene::Network,
@@ -360,6 +364,7 @@ fn roster_of(people: &[Person], cameras: usize) -> Vec<RosterEntry> {
             mri: mri.clone(),
             display_name: name.clone(),
             muted: index % 3 == 1,
+            on_hold: false,
             in_lobby: false,
             has_video: index < cameras,
             sharing: false,
@@ -376,7 +381,7 @@ async fn run_demo_call(mut control: CallControl, script: DemoCall, scene: DemoSc
     control.send(CallUpdate::OwnIdentity {
         mri: DEMO_OWN_MRI.to_owned(),
     });
-    let (people, lobby) = match &script {
+    let (mut people, lobby) = match &script {
         DemoCall::Test => (vec![(ECHO_MRI.to_owned(), ECHO_NAME.to_owned())], false),
         DemoCall::People(callees) => (callees.clone(), false),
         DemoCall::Meeting { guests, lobby, .. } => (guests.clone(), *lobby),
@@ -406,6 +411,14 @@ async fn run_demo_call(mut control: CallControl, script: DemoCall, scene: DemoSc
         control.send(CallUpdate::Lobby(false));
     }
     let mut roster = roster_of(&people, scene.cameras());
+    if scene == DemoScene::MeetingHeld
+        && let Some(guest) = roster.last_mut()
+    {
+        guest.on_hold = true;
+        guest.has_video = false;
+        // Keep the guest in the roster, out of the simulated speakers and cameras.
+        people.pop();
+    }
     if scene == DemoScene::Sharing {
         roster.push(RosterEntry {
             mri: calling::captions::RECORDING_BOT_MRI.to_owned(),
@@ -444,7 +457,7 @@ async fn run_demo_call(mut control: CallControl, script: DemoCall, scene: DemoSc
     let sharer = matches!(script, DemoCall::Meeting { .. })
         .then(|| people.get(1).map(|person| person.0.clone()))
         .flatten()
-        .filter(|_| scene != DemoScene::Gallery);
+        .filter(|_| !matches!(scene, DemoScene::Gallery | DemoScene::MeetingHeld));
     start_scene(&control, scene);
     speak_until_hangup(control, people, roster, video, sharer, scene).await;
 }
@@ -526,6 +539,8 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::Mini
         | DemoScene::MiniOff
         | DemoScene::Consult
+        | DemoScene::MeetingHold
+        | DemoScene::MeetingHeld
         | DemoScene::Breakout
         | DemoScene::Whiteboard
         | DemoScene::Gallery
@@ -601,6 +616,7 @@ async fn speak_until_hangup(
     let mut video_ticks = 0u32;
     let mut sharing = false;
     let mut camera_on = false;
+    let mut held = false;
     let mut incoming_video = true;
     let mut blur = false;
     let mut captions_on = scene == DemoScene::Recording;
@@ -617,7 +633,7 @@ async fn speak_until_hangup(
     let mut tick = interval(LEVEL_PERIOD);
     loop {
         tokio::select! {
-            _ = video_tick.tick(), if video || camera_on => {
+            _ = video_tick.tick(), if !held && (video || camera_on) => {
                 let elapsed = started.elapsed();
                 let share_now = sharer.is_some() && (scene == DemoScene::Sharing || (SHARE_START..SHARE_END).contains(&elapsed));
                 if share_now != sharing {
@@ -627,7 +643,7 @@ async fn speak_until_hangup(
                 publish_demo_video(&control, if incoming_video { people.as_slice() } else { &[] }, video_ticks, sharing, sharer.as_deref(), camera_on.then_some(blur), scene.cameras());
                 video_ticks += 1;
             }
-            _ = tick.tick() => {
+            _ = tick.tick(), if !held => {
                 let phase = ticks % CYCLE_TICKS;
                 let remote_speaks = REMOTE_SPEAKS.contains(&phase);
                 control.send(CallUpdate::Levels {
@@ -678,7 +694,8 @@ async fn speak_until_hangup(
                     camera_on = on;
                     control.send(CallUpdate::Camera(on));
                 }
-                Some(CallCommand::SelectCamera(_) | CallCommand::SetMicSettings(_)) => {}
+                Some(CallCommand::SelectCamera(_)) => control.video.finish_camera_pick(),
+                Some(CallCommand::SetMicSettings(_)) => {}
                 Some(CallCommand::StartShare(source)) => {
                     control.send(CallUpdate::LocalShare(Some(source)));
                     if share_sound {
@@ -792,7 +809,22 @@ async fn speak_until_hangup(
                 }
                 Some(CallCommand::SetCaptionLanguage(_)) => {}
                 Some(CallCommand::ConsentToRecording) => control.send(CallUpdate::ConsentRequired(false)),
-                Some(CallCommand::Hold(hold)) => control.send(CallUpdate::Hold(if hold { HoldState::Local } else { HoldState::Active })),
+                Some(command @ (CallCommand::Hold(_) | CallCommand::HoldForSwitch)) => {
+                    let hold = command != CallCommand::Hold(false);
+                    held = hold;
+                    if hold {
+                        control.send(CallUpdate::LocalShare(None));
+                        control.send(CallUpdate::ShareSound(false));
+                    } else {
+                        tick.reset();
+                        video_tick.reset();
+                    }
+                    control.send(CallUpdate::Camera(camera_on && !hold));
+                    control.send(CallUpdate::Hold(if hold { HoldState::Local } else { HoldState::Active }));
+                    if command == CallCommand::HoldForSwitch {
+                        control.send(CallUpdate::HeldForSwitch);
+                    }
+                }
                 Some(CallCommand::Transfer { .. }) => {
                     control.send(CallUpdate::TransferResult { succeeded: true });
                     control.send(CallUpdate::Notice("Call transferred".to_owned()));

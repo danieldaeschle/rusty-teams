@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -55,6 +56,11 @@ pub enum ActivityPanelEvent {
         conversation_id: String,
         message_id: String,
         link: Option<String>,
+    },
+    /// A calendar item: Teams opens the event in its own calendar, not the link.
+    OpenEvent {
+        start: chrono::DateTime<chrono::Utc>,
+        subjects: Vec<String>,
     },
 }
 
@@ -145,10 +151,16 @@ impl ActivityPanel {
                 .messages_by_id(&entry.conversation_id, std::slice::from_ref(reply_id))
                 .is_ok_and(|found| !found.is_empty())
         });
-        let event = ActivityPanelEvent::Open {
-            conversation_id: entry.conversation_id.clone(),
-            message_id: stored_reply.unwrap_or_else(|| entry.message_id.clone()),
-            link: entry.link.clone(),
+        let calendar_item = entry
+            .calendar_event()
+            .filter(|_| self.app.read(cx).calendar_available());
+        let event = match calendar_item {
+            Some((start, subjects)) => ActivityPanelEvent::OpenEvent { start, subjects },
+            None => ActivityPanelEvent::Open {
+                conversation_id: entry.conversation_id.clone(),
+                message_id: stored_reply.unwrap_or_else(|| entry.message_id.clone()),
+                link: entry.link.clone(),
+            },
         };
         self.activity
             .update(cx, |activity, cx| activity.mark_read(id, cx));
@@ -586,7 +598,7 @@ fn marker_frame(row_group: SharedString) -> Div {
 }
 
 fn detail_text(text: String) -> Div {
-    div().truncate().child(text)
+    div().truncate().child(emoji_text(text))
 }
 
 struct ReactionImages<'a> {
@@ -676,7 +688,14 @@ fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
 fn headline(entry: &Entry, sidebar: &Sidebar, resolved_names: &HashMap<String, String>) -> String {
     let actor = entry
         .latest_actor()
-        .map(|actor| actor.display_name(resolved_names).to_owned())
+        .map(|actor| {
+            let name = actor.display_name(resolved_names);
+            if name == crate::reaction_model::UNKNOWN_REACTOR {
+                tr("common.unknown")
+            } else {
+                name.to_owned()
+            }
+        })
         .unwrap_or_default();
     let names = if entry.count > 1 && matches!(entry.kind, Kind::Reaction | Kind::Reply) {
         format!("{actor} +{}", entry.count - 1)
@@ -737,16 +756,15 @@ where
     Zone::Offset: std::fmt::Display,
 {
     let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
-    let clock = crate::format::clock_format();
     let dated = |time: &DateTime<Zone>| {
         format!(
             "{}, {}",
             crate::format::day_month_label(time.date_naive()),
-            time.format(clock)
+            crate::format::clock_label(time)
         )
     };
     let end_text = if end.date_naive() == start.date_naive() {
-        end.format(clock).to_string()
+        crate::format::clock_label(&end)
     } else {
         dated(&end)
     };

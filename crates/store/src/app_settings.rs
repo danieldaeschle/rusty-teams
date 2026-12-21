@@ -24,6 +24,7 @@ const KEYS: &[&str] = &[
     "mcp_servers",
     "notifications.settings",
     "notify_paused_until",
+    "notify_weekly_pause",
     "prejoin_options",
     "regional.format",
     "startup.open_in_background",

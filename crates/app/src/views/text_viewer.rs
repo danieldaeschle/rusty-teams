@@ -18,9 +18,10 @@ mod markdown_preview;
 use self::markdown_preview::{MarkdownPreview, PreviewToggle, Source};
 use super::attachments::file_badge;
 use crate::app_state::AppState;
+use crate::backend::Engine;
 use crate::channel_files::DownloadSource;
 use crate::demo::{DEMO_FILE_TEXT, DEMO_MARKDOWN_TEXT};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::runtime;
 use crate::theme;
@@ -160,17 +161,42 @@ impl Drop for TextViewer {
 }
 
 /// The write side of the download: appends to `buffer` until the file would pass the limit.
-fn append_capped(buffer: &mut Vec<u8>, chunk: &[u8]) -> std::io::Result<()> {
-    if (buffer.len() + chunk.len()) as u64 > PREVIEW_MAX_BYTES {
+fn append_capped(buffer: &mut Vec<u8>, chunk: &[u8], max_bytes: u64) -> std::io::Result<()> {
+    if (buffer.len() + chunk.len()) as u64 > max_bytes {
         return Err(std::io::ErrorKind::FileTooLarge.into());
     }
     buffer.extend_from_slice(chunk);
     Ok(())
 }
 
+/// Downloads a file into memory. One over `max_bytes` fails with [`is_too_large`].
+pub(super) async fn download_capped(
+    engine: &Engine,
+    open_url: &str,
+    source: &DownloadSource,
+    max_bytes: u64,
+) -> teams_core::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let write = |chunk: &[u8]| append_capped(&mut bytes, chunk, max_bytes);
+    match source {
+        DownloadSource::Share => engine.download_file(open_url, write, |_| {}).await,
+        DownloadSource::Library(file) => engine.download_library_file(file, write, |_| {}).await,
+    }
+    .map(|_| bytes)
+}
+
+pub(super) fn is_too_large(error: &teams_core::Error) -> bool {
+    matches!(error, teams_core::Error::Io(error) if error.kind() == std::io::ErrorKind::FileTooLarge)
+}
+
+pub(super) fn too_large_text(max_bytes: u64) -> String {
+    let size = format!("{} MB", max_bytes / (1024 * 1024));
+    tr_with("text_viewer.too_large", &[("size", &size)])
+}
+
 /// Cuts `text` into lines, with the `highlights` that fall inside each, rebased to the line.
 /// Highlights must be in order, as the highlighter returns them.
-fn split_lines<T: Clone>(
+pub(super) fn split_lines<T: Clone>(
     text: &str,
     highlights: &[(Range<usize>, T)],
 ) -> Vec<(String, Vec<(Range<usize>, T)>)> {
@@ -403,15 +429,7 @@ impl TextViewer {
         } else if let Some(engine) = engine {
             let url = card.open_url.clone();
             let (fetched, abort) = runtime::spawn_abortable(async move {
-                let mut bytes = Vec::new();
-                let write = |chunk: &[u8]| append_capped(&mut bytes, chunk);
-                match &source {
-                    DownloadSource::Share => engine.download_file(&url, write, |_| {}).await,
-                    DownloadSource::Library(file) => {
-                        engine.download_library_file(file, write, |_| {}).await
-                    }
-                }
-                .map(|_| bytes)
+                download_capped(&engine, &url, &source, PREVIEW_MAX_BYTES).await
             });
             viewer.abort = Some(abort);
             viewer._load = Some(cx.spawn(async move |this, cx| {
@@ -420,11 +438,7 @@ impl TextViewer {
                         cx.background_spawn(async move { build(bytes, language) })
                             .await
                     }
-                    Ok(Err(teams_core::Error::Io(error)))
-                        if error.kind() == std::io::ErrorKind::FileTooLarge =>
-                    {
-                        Phase::TooLarge
-                    }
+                    Ok(Err(error)) if is_too_large(&error) => Phase::TooLarge,
                     Ok(Err(error)) => Phase::Failed(short_error(&error)),
                     Err(error) => Phase::Failed(short_error(&error)),
                 };
@@ -615,18 +629,11 @@ impl Render for TextViewer {
                 .justify_center()
                 .child(spinner(24.))
                 .into_any_element(),
-            Phase::TooLarge => self.notice(
-                app_base::ui_locale::tr_with(
-                    "text_viewer.too_large",
-                    &[("size", &format!("{} MB", PREVIEW_MAX_BYTES / (1024 * 1024)))],
-                ),
-                true,
-            ),
+            Phase::TooLarge => self.notice(too_large_text(PREVIEW_MAX_BYTES), true),
             Phase::CantPreview => self.notice(tr("text_viewer.cant_preview"), true),
-            Phase::Failed(detail) => self.notice(
-                app_base::ui_locale::tr_with("text_viewer.failed", &[("detail", detail)]),
-                false,
-            ),
+            Phase::Failed(detail) => {
+                self.notice(tr_with("text_viewer.failed", &[("detail", detail)]), false)
+            }
             Phase::Ready(_) => div()
                 .relative()
                 .size_full()
@@ -862,9 +869,9 @@ mod tests {
     fn the_download_stops_past_the_limit() {
         let mut buffer = Vec::new();
         let half = vec![0; PREVIEW_MAX_BYTES as usize / 2];
-        assert!(append_capped(&mut buffer, &half).is_ok());
-        assert!(append_capped(&mut buffer, &half).is_ok());
-        assert!(append_capped(&mut buffer, &[0]).is_err());
+        assert!(append_capped(&mut buffer, &half, PREVIEW_MAX_BYTES).is_ok());
+        assert!(append_capped(&mut buffer, &half, PREVIEW_MAX_BYTES).is_ok());
+        assert!(append_capped(&mut buffer, &[0], PREVIEW_MAX_BYTES).is_err());
         assert_eq!(buffer.len() as u64, PREVIEW_MAX_BYTES);
     }
 }

@@ -5,7 +5,11 @@ use url::Url;
 
 use crate::error::BrowserError;
 
-const LOGIN_HOSTS: [&str; 2] = ["login.microsoftonline.com", "login.live.com"];
+const LOGIN_HOSTS: [&str; 3] = [
+    "login.microsoftonline.com",
+    "login.microsoftonline.us",
+    "login.live.com",
+];
 /// Outlook tabs earlier versions opened next to Teams; nothing uses them any more.
 const RETIRED_HOSTS: [&str; 2] = ["outlook.office.com", "outlook.cloud.microsoft"];
 /// The real app host, also when a MCAS session proxy sits in front of it
@@ -56,7 +60,12 @@ impl App {
 
     fn hosts(self) -> &'static [&'static str] {
         match self {
-            App::Teams => &["teams.cloud.microsoft", "teams.microsoft.com"],
+            App::Teams => &[
+                "teams.cloud.microsoft",
+                "teams.microsoft.com",
+                "gov.teams.microsoft.us",
+                "dod.teams.microsoft.us",
+            ],
             App::Personal => &["teams.live.com"],
         }
     }
@@ -190,7 +199,8 @@ pub(crate) fn tab_from_url(id: String, url: &str) -> Tab {
     });
     let login = secure
         .as_deref()
-        .is_some_and(|host| LOGIN_HOSTS.contains(&host));
+        .is_some_and(|host| LOGIN_HOSTS.contains(&host))
+        || session::is_login_url(url);
     let parked =
         app.is_some_and(|app| Url::parse(url).is_ok_and(|parsed| parsed.path() == app.park_path()));
     let web = Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"));
@@ -398,6 +408,16 @@ mod tests {
         let list = r#"[{"id":"L","type":"page","url":"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x"}]"#;
         let tabs = parse_tabs(list.as_bytes()).unwrap();
         assert!(tabs[0].login);
+        assert_eq!(
+            login_state(&tabs, &APPS, &HashSet::new()),
+            LoginState::Required
+        );
+    }
+
+    #[test]
+    fn a_parked_passkey_bridge_requires_visible_sign_in() {
+        let body = br#"[{"id":"F","type":"page","url":"https://login.microsoft.com/common/bridge/fido?iiv=1"}]"#;
+        let tabs = parse_tabs(body).unwrap();
         assert_eq!(
             login_state(&tabs, &APPS, &HashSet::new()),
             LoginState::Required
