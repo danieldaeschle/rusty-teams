@@ -62,7 +62,7 @@ Canonical values live in `crates/app-ui-kit/src/layout.rs` and theme apply. Do n
 | Island / card radius | 10 | Primary panels and cards (`theme.radius_lg`) |
 | Control radius | 6 | Buttons, nav items, compact chips |
 | Body text | 14 px | Default UI text size |
-| Font family | Google Sans Flex | Default product UI font; people can pick any installed font. Mono defaults to Cascadia Code / Consolas when installed |
+| Font family | Google Sans Flex | Default product UI font (the desktop font on Linux, see decision 0052); people can pick any installed font. Mono defaults to Cascadia Code / Consolas when installed |
 | `SIDEBAR_WIDTH` | 300 | Sidebar island width |
 | `RAIL_ITEM_WIDTH` | 48 | Rail item hit target |
 | `RAIL_WIDTH` | 60 | `RAIL_ITEM_WIDTH + 2 * ISLAND_GAP` |
@@ -96,7 +96,7 @@ Core roles (non-exhaustive; prefer an existing role over inventing a hex):
 
 Shades: Dark (default), Light, High contrast. Schemes: Rusty Teams and Teams (`SCHEMES` in `schemes.rs`). Changing a hex belongs in the palette / scheme tables, not in a view.
 
-Rusty Teams takes an accent preset (`theme/accent.rs`), which changes the accent, own bubble, mention and selection roles and leaves surfaces alone. Built-in palettes and accent presets meet WCAG AA for text.
+Rusty Teams has accent presets (`theme/accent.rs`). Each is a scheme of its own (`rusty-teams-blue`, ...) derived from Rusty Teams: it changes the accent, own bubble, mention and selection roles and leaves surfaces alone. Settings shows them as swatches under the scheme tiles and saves only the scheme id. Rusty Teams, its presets and high contrast meet WCAG AA for text; the Teams scheme keeps the colors Teams uses.
 
 ## Content vs look
 
