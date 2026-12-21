@@ -662,8 +662,8 @@ impl Launcher for SystemLauncher {
 impl SystemLauncher {
     /// A Firefox that closed its debugging port but still holds the profile: give it a moment
     /// to finish writing cookies, then SIGTERM. A browser that still listens on its own port
-    /// is this session's and is stopped through BiDi, never here. This start may have chosen
-    /// a different port than the leftover.
+    /// is this session's and is stopped through BiDi, never here. Another program on that
+    /// old port does not count: the next start may already have fallen back (#820).
     fn stop_firefox_profile_holder(&self) -> Result<(), BrowserError> {
         let platform = self.config.platform;
         if !matches!(platform, Platform::Linux | Platform::Macos) {
@@ -673,7 +673,7 @@ impl SystemLauncher {
         else {
             return Ok(());
         };
-        if firefox_holder_listening(platform, &pid) {
+        if firefox_holder_still_serving(platform, &pid) {
             return Ok(());
         }
         log::info!("stopping a Firefox left running on this profile (pid {pid})");
@@ -681,7 +681,7 @@ impl SystemLauncher {
         std::thread::sleep(FIREFOX_PROFILE_RELEASE);
         // Recheck after the wait: the PID may have exited and been reused.
         match crate::process::firefox_profile_holder(platform, &self.config.profile) {
-            Some(still) if still == pid && !firefox_holder_listening(platform, &pid) => {}
+            Some(still) if still == pid && !firefox_holder_still_serving(platform, &pid) => {}
             _ => return Ok(()),
         }
         let now = std::time::Instant::now();
@@ -695,8 +695,15 @@ impl SystemLauncher {
     }
 }
 
-fn firefox_holder_listening(platform: Platform, pid: &str) -> bool {
-    crate::process::firefox_debug_port(platform, pid).is_some_and(listening)
+fn firefox_holder_still_serving(platform: Platform, pid: &str) -> bool {
+    let Some(port) = crate::process::firefox_debug_port(platform, pid) else {
+        return false;
+    };
+    listening(port)
+        && !matches!(
+            crate::process::pid_listens_on(platform, pid, port),
+            Some(false)
+        )
 }
 
 /// The command that starts `executable` with `profile`. A Flatpak browser started from the

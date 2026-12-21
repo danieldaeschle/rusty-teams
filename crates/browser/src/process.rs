@@ -185,6 +185,17 @@ pub(crate) fn firefox_debug_port(platform: Platform, pid: &str) -> Option<u16> {
     process_command_line(platform, pid).and_then(|command| command_debug_port(&command))
 }
 
+/// Whether `pid` is the process listening on `port`. `Some(false)` when another process
+/// holds the port. `None` when that cannot be told: Windows, WSL, `ss`/`lsof` failed, or
+/// the socket belongs to another user.
+pub(crate) fn pid_listens_on(platform: Platform, pid: &str, port: u16) -> Option<bool> {
+    match localhost_listener(platform, port).ok()? {
+        Listener::Nobody => Some(false),
+        Listener::Hidden => None,
+        Listener::Pid(found) => Some(found.to_string() == pid),
+    }
+}
+
 fn firefox_holds_managed_profile(platform: Platform, pid: u32, profile: &str) -> bool {
     process_command_line(platform, &pid.to_string())
         .is_some_and(|command| command_runs_managed_firefox(&command, profile))
@@ -723,6 +734,16 @@ mod tests {
             command_debug_port("firefox --remote-debugging-port=9222x"),
             None
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn another_process_on_the_old_debug_port_is_not_the_firefox_holder() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let pid = std::process::id().to_string();
+        assert_eq!(pid_listens_on(Platform::Linux, &pid, port), Some(true));
+        assert_eq!(pid_listens_on(Platform::Linux, "1", port), Some(false));
     }
 
     #[cfg(unix)]
