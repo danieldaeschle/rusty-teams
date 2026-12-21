@@ -1068,35 +1068,19 @@ impl Remote for Graph {
         }
     }
 
-    /// Teams names a 1:1 chat after its two members. A existing one is used, a new one is
-    /// made on the server first (createThread), else the first message to it got a 404.
+    /// Teams names a 1:1 chat after its two members; the chat service creates it with the first message.
     async fn create_one_on_one(&self, my_user_id: &str, user_id: &str) -> Result<Chat> {
         let mut pair = [my_user_id.to_owned(), user_id.to_owned()];
         pair.sort();
         let sorted_id = format!("19:{}_{}@unq.gbl.spaces", pair[0], pair[1]);
         let reversed_id = format!("19:{}_{}@unq.gbl.spaces", pair[1], pair[0]);
         let listing = chatsvc::ChatListing::new(self.session());
-        let chat_id = if listing.conversation(&sorted_id).await.is_ok() {
-            sorted_id
-        } else if listing.conversation(&reversed_id).await.is_ok() {
+        let chat_id = if listing.conversation(&sorted_id).await.is_err()
+            && listing.conversation(&reversed_id).await.is_ok()
+        {
             reversed_id
         } else {
-            // a chat that does not exist yet: the first message to the made up id got
-            // 404 LocationLookupFailed, the message stayed "failed to send". Teams'
-            // createThread with a unique roster makes it and answers the real id
-            let members = [chatsvc::user_mri(my_user_id), chatsvc::user_mri(user_id)];
-            match ThreadMembers::new(self.session())
-                .create_one_to_one(&members)
-                .await
-            {
-                Ok(created) => created,
-                Err(error) => {
-                    log::warn!(
-                        "chat: new 1:1 not created on the server ({error}), first message makes it"
-                    );
-                    sorted_id
-                }
-            }
+            sorted_id
         };
         NativeChats::new(self.session())
             .created_chat(&chat_id, "oneOnOne", None, &pair)

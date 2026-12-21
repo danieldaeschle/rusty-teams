@@ -1,6 +1,7 @@
 pub mod activity_feed;
 pub mod activity_mentions;
 pub mod ams;
+mod authz;
 pub mod bot_profiles;
 pub mod caldav;
 pub mod calendar;
@@ -25,6 +26,7 @@ pub mod google_calendar;
 pub mod graph_events;
 pub mod ical;
 mod json_id;
+pub use authz::forget_skype_tokens;
 pub use json_id::id_text;
 pub mod language_settings;
 pub mod links;
@@ -117,7 +119,7 @@ pub use links::{
 pub use mask::mask_conversation_id;
 pub use members::{
     HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
-    TopicProblem, topic_problem, user_mri,
+    TopicProblem, topic_problem,
 };
 pub use messages::{ConversationRef, Messages};
 pub use pins::{

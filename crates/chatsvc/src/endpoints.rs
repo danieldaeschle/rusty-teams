@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use session::trusted_url::{HostRule, trusted_https_url};
-use session::{App, Method, Request, Scope, Session};
+use session::{App, Method, Request, Scope, Session, SessionLifetime};
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -64,6 +64,9 @@ pub struct ServiceEndpoints {
     pub registrar: String,
     pub presence: PresenceEndpoint,
     pub trouter_host: Option<String>,
+    /// Validated origin of the Teams tab (`location.origin`), set once `region_gtms.js` succeeds.
+    /// `None` until discovery runs, so native callers never guess a commercial host for sovereign tabs.
+    pub authz_origin: Option<String>,
 }
 
 impl Default for ServiceEndpoints {
@@ -79,6 +82,7 @@ impl Default for ServiceEndpoints {
             registrar: DEFAULT_REGISTRAR.to_owned(),
             presence: PresenceEndpoint::default(),
             trouter_host: None,
+            authz_origin: None,
         }
     }
 }
@@ -89,14 +93,25 @@ impl ServiceEndpoints {
         format!("{}/", self.ams.trim_end_matches('/'))
     }
 
-    /// authsvc on the cloud of this tenant, the host the page calls it on: the origin of the
-    /// middle tier (teams.microsoft.com for gcc, gov.teams.microsoft.us for gcc high)
-    pub fn authz_url(&self) -> String {
-        let origin = Url::parse(&self.middle_tier)
-            .ok()
-            .and_then(|url| url.host_str().map(|host| format!("https://{host}")))
-            .unwrap_or_else(|| "https://teams.cloud.microsoft".to_owned());
-        format!("{origin}/api/authsvc/v1.0/authz")
+    /// Validated `POST /api/authsvc/v1.0/authz` destination(s) within this session's Teams cloud.
+    /// Returns `None` if discovery has not yet confirmed the tab's origin. Commercial origins
+    /// (`teams.cloud.microsoft` / MCAS) include the legacy `teams.microsoft.com` fallback;
+    /// sovereign origins (`gov.teams.microsoft.us`, `dod.teams.microsoft.us`) never fall back to
+    /// commercial hosts.
+    pub fn authz_urls(&self) -> Option<Vec<String>> {
+        let origin = self.authz_origin.as_deref()?;
+        let parsed = trusted_https_url(origin, &TEAMS_FRONT_HOSTS)?;
+        let host = parsed.host_str()?;
+        let primary = format!("https://{host}/api/authsvc/v1.0/authz");
+        let commercial_primary = matches!(
+            host,
+            "teams.cloud.microsoft" | "teams.cloud.microsoft.mcas.ms"
+        );
+        if commercial_primary {
+            Some(vec![primary, FALLBACK_AUTHZ_URL.to_owned()])
+        } else {
+            Some(vec![primary])
+        }
     }
 
     /// Rewrites a default commercial (`emea`) service URL to this tenant's discovered cloud and
@@ -177,6 +192,7 @@ struct DiscoveredFields {
     registrar: Option<String>,
     presence: Option<PresenceEndpoint>,
     trouter_host: Option<String>,
+    authz_origin: Option<String>,
 }
 
 impl DiscoveredFields {
@@ -216,6 +232,7 @@ impl DiscoveredFields {
             registrar: self.registrar.or_else(|| previous.registrar.clone()),
             presence: previous.presence.clone().or(self.presence),
             trouter_host: previous.trouter_host.clone().or(self.trouter_host),
+            authz_origin: previous.authz_origin.clone().or(self.authz_origin),
         }
     }
 
@@ -232,6 +249,7 @@ impl DiscoveredFields {
             registrar: self.registrar.unwrap_or(defaults.registrar),
             presence: self.presence.unwrap_or(defaults.presence),
             trouter_host: self.trouter_host,
+            authz_origin: self.authz_origin,
         }
     }
 }
@@ -240,29 +258,45 @@ struct Known {
     fields: DiscoveredFields,
     endpoints: ServiceEndpoints,
     retry_at: Option<Instant>,
+    session: SessionLifetime,
 }
 
-static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::new(Mutex::default);
-static DISCOVER_LOCKS: LazyLock<Mutex<HashMap<Option<String>, Arc<Mutex<()>>>>> =
+/// Discovery is per session and tenant. Home sessions all have `tenant == None`, so a
+/// tenant-only key would let a commercial home session hand its `authz_origin` to a
+/// government home session in the same process.
+type EndpointKey = (u64, Option<String>);
+
+fn endpoint_cache_key(cache_id: u64, tenant: Option<&str>) -> EndpointKey {
+    (cache_id, tenant.map(str::to_owned))
+}
+
+fn endpoint_key(session: &Session) -> EndpointKey {
+    endpoint_cache_key(session.cache_key().0, session.tenant())
+}
+
+static ENDPOINTS: LazyLock<Mutex<HashMap<EndpointKey, Known>>> = LazyLock::new(Mutex::default);
+static DISCOVER_LOCKS: LazyLock<Mutex<HashMap<EndpointKey, Arc<Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 
 pub async fn resolve(session: &Session) -> ServiceEndpoints {
-    let tenant = session.tenant().map(str::to_owned);
-    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
+    let key = endpoint_key(session);
+    if let Some(known) = ENDPOINTS.lock().await.get(&key)
         && known
             .retry_at
             .is_none_or(|retry_at| Instant::now() < retry_at)
     {
         return known.endpoints.clone();
     }
-    let lock = DISCOVER_LOCKS
-        .lock()
-        .await
-        .entry(tenant.clone())
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone();
+    let lock = {
+        let mut locks = DISCOVER_LOCKS.lock().await;
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        locks
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
     let _guard = lock.lock().await;
-    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
+    if let Some(known) = ENDPOINTS.lock().await.get(&key)
         && known
             .retry_at
             .is_none_or(|retry_at| Instant::now() < retry_at)
@@ -271,7 +305,8 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     }
     let discovered = discover(session).await;
     let mut cache = ENDPOINTS.lock().await;
-    let merged = match (discovered, cache.get(&tenant)) {
+    cache.retain(|_, known| !known.session.ended());
+    let merged = match (discovered, cache.get(&key)) {
         (Some(found), Some(existing)) => found.merge_over(&existing.fields),
         (Some(found), None) => found,
         (None, Some(existing)) => existing.fields.clone(),
@@ -280,25 +315,26 @@ pub async fn resolve(session: &Session) -> ServiceEndpoints {
     let retry_at = (!merged.is_complete()).then(|| Instant::now() + RETRY_AFTER_FAILURE);
     let endpoints = merged.clone().into_endpoints();
     cache.insert(
-        tenant,
+        key,
         Known {
             fields: merged,
             endpoints: endpoints.clone(),
             retry_at,
+            session: session.lifetime(),
         },
     );
     endpoints
 }
 
-/// Sets the presence route of this tenant, used when the proxy refuses and presence goes to
+/// Sets the presence route of this session, used when the proxy refuses and presence goes to
 /// its host direct. merge_over keeps it pinned, so a later rediscovery dont bring the proxy back
 pub async fn pin_presence(session: &Session, presence: PresenceEndpoint) {
-    let tenant = session.tenant().map(str::to_owned);
-    if let Some(known) = ENDPOINTS.lock().await.get_mut(&tenant) {
+    let key = endpoint_key(session);
+    if let Some(known) = ENDPOINTS.lock().await.get_mut(&key) {
         known.fields.presence = Some(presence.clone());
         known.endpoints.presence = presence;
     } else {
-        log::warn!("presence: no endpoints known yet for this tenant, route not pinned");
+        log::warn!("presence: no endpoints known yet for this session, route not pinned");
     }
 }
 
@@ -308,9 +344,14 @@ async fn discover(session: &Session) -> Option<DiscoveredFields> {
         .run_with_token(App::Teams, &scope, DISCOVER_BODY, &json!({}), false)
         .await
         .ok()?;
+    let origin = answer
+        .get("origin")
+        .and_then(Value::as_str)
+        .and_then(|raw| clean_origin_url(raw, &TEAMS_FRONT_HOSTS));
     if let Some(gtms) = answer.get("regionGtms")
-        && let Some(discovered) = discover_from_region_gtms(gtms)
+        && let Some(mut discovered) = discover_from_region_gtms(gtms)
     {
+        discovered.authz_origin = origin;
         return Some(discovered);
     }
     // Fallback only for commercial-origin tabs on network/CORS (status 0) or 401
@@ -329,7 +370,9 @@ async fn discover(session: &Session) -> Option<DiscoveredFields> {
     if !fallback.is_success() {
         return None;
     }
-    discover_from_region_gtms(fallback.body.get("regionGtms")?)
+    let mut discovered = discover_from_region_gtms(fallback.body.get("regionGtms")?)?;
+    discovered.authz_origin = Some("https://teams.microsoft.com".to_owned());
+    Some(discovered)
 }
 
 pub fn from_region_gtms(gtms: &Value) -> Option<ServiceEndpoints> {
@@ -468,6 +511,7 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
         registrar,
         presence,
         trouter_host,
+        authz_origin: None,
     };
     (!fields.is_empty()).then_some(fields)
 }
@@ -617,26 +661,6 @@ mod tests {
         assert_eq!(
             endpoints.rewrite_url("https://graph.microsoft.com/v1.0/me"),
             "https://graph.microsoft.com/v1.0/me"
-        );
-    }
-
-    #[test]
-    fn authz_goes_to_the_cloud_of_the_tenant() {
-        let gcc =
-            from_region_gtms(&json!({"middleTier": "https://teams.microsoft.com/api/mt/gcc/"}));
-        let gov =
-            from_region_gtms(&json!({"middleTier": "https://gov.teams.microsoft.us/api/mt/usgov"}));
-        assert_eq!(
-            gcc.unwrap().authz_url(),
-            "https://teams.microsoft.com/api/authsvc/v1.0/authz"
-        );
-        assert_eq!(
-            gov.unwrap().authz_url(),
-            "https://gov.teams.microsoft.us/api/authsvc/v1.0/authz"
-        );
-        assert_eq!(
-            ServiceEndpoints::default().authz_url(),
-            "https://teams.cloud.microsoft/api/authsvc/v1.0/authz"
         );
     }
 
@@ -841,5 +865,52 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[test]
+    fn endpoint_cache_keys_keep_home_sessions_apart() {
+        let commercial_home = endpoint_cache_key(1, None);
+        let government_home = endpoint_cache_key(2, None);
+        let same_session_guest = endpoint_cache_key(1, Some("tenant-guest"));
+        assert_ne!(commercial_home, government_home);
+        assert_ne!(commercial_home, same_session_guest);
+        assert_eq!(commercial_home, endpoint_cache_key(1, None));
+    }
+
+    #[test]
+    fn authz_urls_preserve_cloud_isolation() {
+        assert_eq!(ServiceEndpoints::default().authz_urls(), None);
+
+        let commercial = ServiceEndpoints {
+            authz_origin: Some("https://teams.cloud.microsoft".into()),
+            ..ServiceEndpoints::default()
+        };
+        assert_eq!(
+            commercial.authz_urls(),
+            Some(vec![
+                "https://teams.cloud.microsoft/api/authsvc/v1.0/authz".into(),
+                "https://teams.microsoft.com/api/authsvc/v1.0/authz".into(),
+            ])
+        );
+
+        for sovereign in [
+            "https://gov.teams.microsoft.us",
+            "https://dod.teams.microsoft.us",
+        ] {
+            let endpoints = ServiceEndpoints {
+                authz_origin: Some(sovereign.into()),
+                ..ServiceEndpoints::default()
+            };
+            assert_eq!(
+                endpoints.authz_urls(),
+                Some(vec![format!("{sovereign}/api/authsvc/v1.0/authz")])
+            );
+        }
+
+        let untrusted = ServiceEndpoints {
+            authz_origin: Some("https://evil.example".into()),
+            ..ServiceEndpoints::default()
+        };
+        assert_eq!(untrusted.authz_urls(), None);
     }
 }

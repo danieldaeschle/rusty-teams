@@ -241,6 +241,7 @@ impl LoadedOrgs {
         // Its own sync tells again when it needs a sign-in.
         self.home.update(cx, |state, _| {
             state.org_sign_in.remove(&org.id);
+            state.org_live_blocked.remove(&org.id);
         });
         let state = self.setup.open_state(org, &self.home, cx);
         if self.setup.mode.demo {
@@ -406,12 +407,12 @@ impl LoadedOrgs {
             .map(|guest| guest.org.id.clone())
             .collect();
         let home = self.home.read(cx);
-        let (list, sign_in, unread) = (
+        let (list, sign_in, live_blocked, unread) = (
             home.orgs.list.clone(),
             home.org_sign_in.clone(),
+            home.org_live_blocked.clone(),
             home.org_unread.clone(),
         );
-        let live_blocked = home.org_live_blocked.clone();
         for guest in &self.guests {
             // A guest kept open for its call keeps its own org, so it still knows who it is.
             let mut list = list.clone();

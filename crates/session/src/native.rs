@@ -101,24 +101,6 @@ const BAD_BASE64: &str = "request body is no valid base64";
 /// Start of the reason when there was no connection at all, so nothing was sent.
 const NOT_CONNECTED: &str = "not connected";
 
-/// A failed exchange. `answered`: a server already took an earlier hop (a write that got a
-/// redirect), so a failed connect after it does not mean nothing was sent
-#[derive(Debug)]
-struct Failed {
-    error: reqwest::Error,
-    answered: bool,
-}
-
-impl From<reqwest::Error> for Failed {
-    // a error after the first answer, reading a body
-    fn from(error: reqwest::Error) -> Self {
-        Failed {
-            error,
-            answered: true,
-        }
-    }
-}
-
 /// True when the page may send this request again: the direct one never reached the server,
 /// or it is a GET that is safe to repeat. A write that timed out or lost its connection may
 /// have arrived, sending it again could post a message twice.
@@ -133,15 +115,6 @@ pub(crate) fn page_may_retry(request: &Request, answer: &ApiResponse) -> bool {
         return false;
     }
     matches!(request.method, Method::Get) || reason.starts_with(NOT_CONNECTED)
-}
-
-/// A slow uplink still sends this much per second: a upload gets this much more time
-/// on top of the normal timeout, a big image did not fit in it.
-const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 64 * 1024;
-
-/// The time for one request with `body_bytes` to send.
-fn upload_timeout(base: Duration, body_bytes: usize) -> Duration {
-    base + Duration::from_secs(body_bytes as u64 / SLOW_UPLINK_BYTES_PER_SECOND)
 }
 
 impl NativeHttp {
@@ -364,7 +337,11 @@ impl NativeHttp {
             }
             answers.extend(join_all(pending).await);
         }
-        if answers.iter().any(|answer| answer.status == 401) {
+        if requests
+            .iter()
+            .zip(&answers)
+            .any(|(request, answer)| !request.anonymous && answer.status == 401)
+        {
             self.forget(scope);
         }
         Some(answers)
@@ -433,13 +410,10 @@ impl NativeHttp {
             };
         }
         // each hop has its own timeout, this caps the whole chain of redirects
-        let body_len = request
-            .body_base64
-            .as_ref()
-            .map_or(0, |encoded| encoded.len() / 4 * 3);
-        let total = upload_timeout(self.timeout, body_len) + self.timeout;
-        let Ok(exchanged) = tokio::time::timeout(total, self.exchange(request, credential)).await
-        else {
+        let total = self.timeout * 2 + upload_timeout(request);
+        let mut answered = false;
+        let exchange = self.exchange(request, credential, &mut answered);
+        let Ok(exchanged) = tokio::time::timeout(total, exchange).await else {
             return ApiResponse {
                 status: 0,
                 body: Value::String(format!("no answer within {} s", total.as_secs())),
@@ -448,19 +422,19 @@ impl NativeHttp {
         };
         match exchanged {
             Ok(response) => response,
-            Err(Failed { error, answered }) => {
+            Err(error) => {
                 // only no connection says the direct route is down, a slow host or a
                 // big upload that times out does not
-                if error.is_connect() && !answered {
+                let never_sent = error.is_connect() && !answered;
+                if never_sent {
                     self.mark_down();
                 }
                 // the source chain says what failed (reset, timeout, tls), the top line only "error sending request"
-                let connected = answered || !error.is_connect();
                 let error = error.without_url();
-                let mut reason = if connected {
-                    error.to_string()
-                } else {
+                let mut reason = if never_sent {
                     format!("{NOT_CONNECTED}: {error}")
+                } else {
+                    error.to_string()
                 };
                 let mut source = std::error::Error::source(&error);
                 while let Some(inner) = source {
@@ -486,7 +460,9 @@ impl NativeHttp {
         &self,
         request: &Request,
         credential: Option<&(App, String)>,
-    ) -> Result<ApiResponse, Failed> {
+        answered: &mut bool,
+    ) -> reqwest::Result<ApiResponse> {
+        let timeout = self.timeout + upload_timeout(request);
         let mut url = request.url.clone();
         let mut verb = request.method;
         let mut body = request.body.clone();
@@ -507,13 +483,11 @@ impl NativeHttp {
                         credential,
                         strip_credentials,
                         strip_body_headers,
+                        timeout,
                     },
                 )
-                .await
-                .map_err(|error| Failed {
-                    error,
-                    answered: redirects > 0,
-                })?;
+                .await?;
+            *answered = true;
             let status = response.status().as_u16();
             if is_redirect(status)
                 && redirects < MAX_REDIRECTS
@@ -534,7 +508,7 @@ impl NativeHttp {
                 }
                 // The bearer credential and request credential headers follow one rule:
                 // keep both on the same origin or in the chatsvc host family, drop both elsewhere.
-                if !redirect_carries_credentials(&url, &next) {
+                if !trusted {
                     strip_credentials = true;
                     credential = None;
                 }
@@ -607,16 +581,14 @@ impl NativeHttp {
         request: &Request,
         send: SendOnce<'_>,
     ) -> reqwest::Result<reqwest::Response> {
-        let mut builder = self.client.request(reqwest_method(send.verb), send.url);
+        let mut builder = self
+            .client
+            .request(reqwest_method(send.verb), send.url)
+            .timeout(send.timeout);
         let mut has_content_type = false;
         for (name, value) in &request.headers {
             let lower = name.to_ascii_lowercase();
-            if send.strip_credentials
-                && matches!(
-                    lower.as_str(),
-                    "authorization" | "cookie" | "proxy-authorization"
-                )
-            {
+            if send.strip_credentials && is_credential_header(&lower) {
                 continue;
             }
             if send.strip_body_headers
@@ -639,9 +611,7 @@ impl NativeHttp {
         if let Some(encoded) = send.body_base64 {
             // checked in execute, so the decode does not fail here
             let body = STANDARD.decode(encoded).unwrap_or_default();
-            builder = builder
-                .timeout(upload_timeout(self.timeout, body.len()))
-                .body(body);
+            builder = builder.body(body);
         } else if let Some(body) = send.body {
             if !has_content_type {
                 builder = builder.header("Content-Type", "application/json");
@@ -663,6 +633,25 @@ struct SendOnce<'a> {
     credential: Option<&'a (App, String)>,
     strip_credentials: bool,
     strip_body_headers: bool,
+    timeout: Duration,
+}
+
+pub(crate) fn is_credential_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "authorization" | "proxy-authorization" | "cookie" | "x-skypetoken" | "authentication"
+    )
+}
+
+/// Extra allowance for large binary uploads (such as AMS images) on a slow uplink.
+const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 128 * 1024;
+
+fn upload_timeout(request: &Request) -> Duration {
+    let Some(encoded) = &request.body_base64 else {
+        return Duration::ZERO;
+    };
+    let decoded_estimate = (encoded.len() as u64 / 4) * 3;
+    Duration::from_secs(decoded_estimate / SLOW_UPLINK_BYTES_PER_SECOND)
 }
 
 const MAX_REDIRECTS: usize = 10;
@@ -811,15 +800,28 @@ mod tests {
         assert!(again, "{:?}", answer.body);
     }
 
-    #[test]
-    fn a_big_upload_gets_more_time_than_the_normal_timeout() {
-        let base = Duration::from_secs(60);
-        assert_eq!(upload_timeout(base, 1000), base);
-        // 6 MB on 64 KiB/s is 91 s more
-        assert_eq!(
-            upload_timeout(base, 6_000_000),
-            base + Duration::from_secs(91)
-        );
+    #[tokio::test]
+    async fn a_write_that_was_answered_with_a_redirect_is_not_sent_again() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gone = closed.local_addr().unwrap();
+        drop(closed);
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut bytes).await;
+            let answer = format!(
+                "HTTP/1.1 303 See Other\r\nLocation: http://{gone}/\r\nContent-Length: 0\r\n\r\n"
+            );
+            tokio::io::AsyncWriteExt::write_all(&mut socket, answer.as_bytes())
+                .await
+                .unwrap();
+        });
+        let (answer, again) = post_to(address).await;
+        server.await.unwrap();
+        assert_eq!(answer.status, 0);
+        assert!(!again, "{:?}", answer.body);
     }
 
     #[test]
@@ -901,7 +903,10 @@ mod tests {
             String::from_utf8_lossy(&head[..read]).to_lowercase()
         });
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
-        let answer = http.exchange(&Request::delete(&url), None).await.unwrap();
+        let answer = http
+            .exchange(&Request::delete(&url), None, &mut false)
+            .await
+            .unwrap();
         assert_eq!(answer.status, 200);
         assert!(server.await.unwrap().contains("content-length: 0"));
     }
@@ -958,7 +963,10 @@ mod tests {
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
         let request = Request::with_body(Method::Post, &url, json!({"content": "<p>hi</p>"}));
         let credential = (App::Teams, "secret-token".to_owned());
-        let answer = http.exchange(&request, Some(&credential)).await.unwrap();
+        let answer = http
+            .exchange(&request, Some(&credential), &mut false)
+            .await
+            .unwrap();
         assert_eq!(answer.status, 201);
         assert_eq!(answer.body["OriginalArrivalTime"], json!(1727203440000u64));
         let (first_request, second_request) = server.await.unwrap();
@@ -1039,7 +1047,11 @@ mod tests {
             .headers
             .push(("Content-Range".into(), "bytes 0-1/2".into()));
         let answer = http
-            .exchange(&request, Some(&(App::Teams, "token".to_owned())))
+            .exchange(
+                &request,
+                Some(&(App::Teams, "token".to_owned())),
+                &mut false,
+            )
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
@@ -1082,7 +1094,11 @@ mod tests {
             .headers
             .push(("Authorization".into(), "Bearer header-token".into()));
         let answer = http
-            .exchange(&request, Some(&(App::Teams, "secret-token".to_owned())))
+            .exchange(
+                &request,
+                Some(&(App::Teams, "secret-token".to_owned())),
+                &mut false,
+            )
             .await
             .unwrap();
         assert_eq!(answer.status, 200);
@@ -1114,11 +1130,79 @@ mod tests {
         let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
         let request = Request::with_body(Method::Post, &url, json!({"content": "secret"}));
         let answer = http
-            .exchange(&request, Some(&(App::Teams, "token".to_owned())))
+            .exchange(
+                &request,
+                Some(&(App::Teams, "token".to_owned())),
+                &mut false,
+            )
             .await
             .unwrap();
         assert_eq!(answer.status, 307);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cross_origin_redirect_drops_skype_token_header() {
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_url = format!("http://{}/start", first.local_addr().unwrap());
+        let second_url = format!("http://{}/target", second.local_addr().unwrap());
+        let target_header = second_url.clone();
+        let s1 = tokio::spawn(async move {
+            let (mut stream, _) = first.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {target_header}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            tokio::io::AsyncWriteExt::write_all(&mut stream, resp.as_bytes())
+                .await
+                .unwrap();
+        });
+        let s2 = tokio::spawn(async move {
+            let (mut stream, _) = second.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let n = tokio::io::AsyncReadExt::read(&mut stream, &mut buf)
+                .await
+                .unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            assert!(!req.contains("x-skypetoken"), "leaked header: {req}");
+            assert!(!req.contains("authorization"), "leaked header: {req}");
+            tokio::io::AsyncWriteExt::write_all(
+                &mut stream,
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            )
+            .await
+            .unwrap();
+        });
+        let http = NativeHttp::new(Duration::from_secs(5), 1024).unwrap();
+        let mut request = Request::get(&first_url);
+        request
+            .headers
+            .push(("x-skypetoken".into(), "secret-skype".into()));
+        let answer = http
+            .exchange(
+                &request,
+                Some(&(App::Teams, "bearer-secret".into())),
+                &mut false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        s1.await.unwrap();
+        s2.await.unwrap();
+    }
+
+    #[test]
+    fn upload_timeout_scales_with_encoded_payload_size() {
+        assert_eq!(
+            upload_timeout(&Request::get("https://example.test")),
+            Duration::ZERO
+        );
+        // 512 KiB binary -> ~699_052 base64 chars -> ~4 seconds at 128 KiB/s.
+        let mut req = Request::get("https://example.test");
+        req.body_base64 = Some("A".repeat(699_052));
+        assert_eq!(upload_timeout(&req), Duration::from_secs(4));
     }
 
     #[test]
